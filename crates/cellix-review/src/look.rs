@@ -611,6 +611,8 @@ impl Place {
             New::File(text, runs, mode) => {
                 let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
                 let fresh = Mode::from_raw_mode(if *runs { 0o777 } else { 0o666 });
+                #[cfg(test)]
+                tests::just_before_it_is_made();
                 let mut file = fs::File::from(openat(&self.folder, name, flags, fresh)?);
                 let written = file.write_all(text).and_then(|()| match mode {
                     Some(mode) => file.set_permissions(fs::Permissions::from_mode(*mode)),
@@ -770,6 +772,8 @@ impl Place {
             return Err(std::io::Error::other("a link can't be made here"));
         };
         let path = self.folder.join(name);
+        #[cfg(test)]
+        tests::just_before_it_is_made();
         let mut file = fs::File::create_new(&path)?;
         // Asked of the file while it's held open: by its name, another put there would be taken
         // for the one made here (codex-review).
@@ -830,6 +834,7 @@ mod tests {
         static LAST: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static READING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         static READ: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        static MAKING: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
         #[cfg(not(unix))]
         static MADE: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     }
@@ -860,6 +865,13 @@ mod tests {
     #[cfg(not(unix))]
     pub(super) fn once_it_is_made() {
         if let Some(change) = MADE.take() {
+            change();
+        }
+    }
+
+    /// Runs what a test put between the last look and a file being made.
+    pub(super) fn just_before_it_is_made() {
+        if let Some(change) = MAKING.take() {
             change();
         }
     }
@@ -1576,6 +1588,41 @@ mod tests {
                 assert_eq!(read(&root, "f").as_deref(), Some("new"));
             }
         }
+    }
+
+    /// A file that comes where none was after even the last look isn't written over.
+    #[test]
+    fn a_file_that_comes_after_the_last_look_stays() {
+        let dir = repo();
+        let root = dir.path().to_path_buf();
+        write(&root, "f", "was\n");
+        commit_all(&root);
+        fs::remove_file(root.join("f")).unwrap();
+        let asked = ask_discard(&root, &entry(&root, "f")).unwrap();
+        let at = root.clone();
+        MAKING.set(Some(Box::new(move || write(&at, "f", "new\n"))));
+        discard(&root, &asked).unwrap_err();
+        assert_eq!(read(&root, "f").as_deref(), Some("new\n"));
+    }
+
+    /// Folders made for a file that then isn't made are taken away again, and one another moved
+    /// meanwhile stays where it is.
+    #[cfg(unix)]
+    #[test]
+    fn folders_made_for_a_file_that_isnt_go_again() {
+        let dir = repo();
+        let root = dir.path().to_path_buf();
+        write(&root, "a/b/f", "was\n");
+        commit_all(&root);
+        fs::remove_dir_all(root.join("a")).unwrap();
+        let asked = ask_discard(&root, &entry(&root, "a/b/f")).unwrap();
+        let at = root.clone();
+        LAST.set(Some(Box::new(move || {
+            fs::rename(at.join("a/b"), at.join("moved")).unwrap();
+        })));
+        let said = discard(&root, &asked).unwrap_err().to_string();
+        assert!(said.ends_with("its folder was moved"), "{said}");
+        assert!(!root.join("a").exists() && root.join("moved").is_dir());
     }
 
     /// Another's file or link under the name of what was written beside a file, or text written

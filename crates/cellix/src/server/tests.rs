@@ -649,9 +649,16 @@ fn the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo() {
     }
 }
 
-/// The tabs and unsaved edits as the folder's `state.json` holds them.
+/// The unsaved text the folder's `state.json` holds, or none without one. Only that: the record
+/// also has the folder's path, whose random letters can be any a test looks for (#375).
 fn kept_text(root: &Path) -> String {
-    std::fs::read_to_string(crate::hold::folder_of(root).join("state.json")).unwrap_or_default()
+    let Ok(record) = std::fs::read(crate::hold::folder_of(root).join("state.json")) else {
+        return String::new();
+    };
+    let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    let unsaved =
+        (record["files"].as_array().unwrap().iter()).filter_map(|f| f["unsaved"].as_str());
+    unsaved.collect::<Vec<_>>().join("\n")
 }
 
 /// A write of the unsaved edits that fails is tried again: until it's on disk the server
@@ -1358,6 +1365,8 @@ fn a_stop_from_desktop_ends_only_what_it_showed() {
         ended |= step(&mut core, &mut desk, &mut held);
     }
     assert!(ended, "what it showed is stopped");
+    let record = crate::hold::folder_of(&root).join("state.json");
+    assert!(record.is_file(), "it kept its tabs");
     assert!(!kept_text(&root).contains("zz"), "{}", kept_text(&root));
 }
 
@@ -3060,6 +3069,9 @@ fn go_to_tab_from_one_window_opens_the_agent_in_that_window_only() {
                 target: crate::inbox::Target::Session("Claude Code".to_string()),
                 occurrence: 0,
             });
+            // The tab it came from, as the agent's own news tells it.
+            let tab = core.app_mut().dock_for_test().sessions[0].tab_key();
+            core.app_mut().inbox.remember_tab(key, Some(tab));
         };
         asks(&mut core, "permission:claude");
         desktop
@@ -4975,5 +4987,763 @@ fn an_unchanged_resize_lets_go_of_that_terminals_drags_alone() {
         windows[index].send(&ClientMsg::Resize(display)).unwrap();
         core.step(Instant::now());
         assert_eq!(drags(&mut core), after, "after window {index}'s");
+    }
+}
+
+#[cfg(unix)]
+#[path = "../../tests/support/signal.rs"]
+mod signal;
+
+/// The word to stop isn't lost as the server ends: a real host is held so its queue stands, the
+/// server goes by `release` and `end` in a process of its own, and the host hears it once it
+/// reads on. Lost, the agent worked on with no server to stop it (#347).
+#[cfg(unix)]
+#[test]
+fn the_word_to_stop_reaches_a_slow_host_as_the_server_ends() {
+    let Some(mut server) = Stopping::new(1, Reads::Held) else {
+        return;
+    };
+    // Held on for a moment as the server goes: one that waits for nothing is gone by then.
+    let gone = server.ends_within(Duration::from_millis(500));
+    server.go_on();
+    server.ended();
+    assert!(
+        server.heard(),
+        "the word to stop was lost as the server ended: it waited {}, and its agent runs on",
+        !gone
+    );
+}
+
+/// Nor is the word that a program was seen to end, as a server that keeps its sessions steps
+/// down: lost, the host waited on for someone to hear of it (#347).
+#[cfg(unix)]
+#[test]
+fn the_word_that_a_program_ended_reaches_a_slow_host_as_the_server_ends() {
+    let Some(mut server) = Stopping::by(Ends::Seen, 1, Reads::Held) else {
+        return;
+    };
+    let gone = server.ends_within(Duration::from_millis(500));
+    server.go_on();
+    server.ended();
+    assert!(
+        server.heard(),
+        "the word that its program was seen to end was lost as the server ended: it waited {}, \
+         and its host waits on",
+        !gone
+    );
+    assert_eq!(server.ran_on(), "", "one that ended isn't running");
+}
+
+/// Hosts that never read don't keep the server from ending: it waits two seconds for them all
+/// together, never for one after another, and says which agents run on, as the workspace opens
+/// again (#347).
+#[cfg(unix)]
+#[test]
+fn hosts_that_never_read_dont_keep_the_server_from_ending() {
+    let Some(mut server) = Stopping::new(3, Reads::Held) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    // One after another would be six.
+    assert!(took < Duration::from_millis(4500), "it took {took:?}");
+    let said = server.ran_on();
+    for name in ["helper-0", "helper-1", "helper-2"] {
+        let words = format!("{name} may still be running");
+        assert!(said.contains(&words), "{words:?} isn't in {said:?}");
+    }
+    assert!(
+        took > Duration::from_millis(1500),
+        "it waited only {took:?}"
+    );
+    // Opened again, once they read on: each is named, and the bar says how many. On the bar
+    // alone, only the first of the three showed (codex-review on #347, 4).
+    server.go_on();
+    for opening in [true, false] {
+        let shown = server.reopened();
+        for name in ["helper-0", "helper-1", "helper-2"] {
+            let row = format!("row: {name} may still be running\n");
+            assert_eq!(shown.contains(&row), opening, "{row:?} in {shown}");
+        }
+        let count = "3 sessions may still be running";
+        assert_eq!(shown.contains(count), opening, "{count:?} in {shown}");
+    }
+}
+
+/// An agent whose host let the server go is told nothing by a stop, and runs on: that's said as
+/// the workspace opens again, without waiting for what can't come (codex-review on #347).
+#[cfg(unix)]
+#[test]
+fn an_agent_whose_host_let_the_server_go_is_named_as_left_running() {
+    let Some(mut server) = Stopping::new(1, Reads::Gone) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    let said = server.ran_on();
+    assert!(said.contains("helper-0 may still be running"), "{said:?}");
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    assert!(took < Duration::from_millis(1500), "it took {took:?}");
+}
+
+/// Ended by a signal, as at a logout, the server waits a second at most for a held host, which a
+/// tab closed just before left a word for: launchd gives it five in all (#347).
+#[cfg(unix)]
+#[test]
+fn a_signal_waits_a_second_at_most_for_a_held_host() {
+    let Some(mut server) = Stopping::by(Ends::Signal, 1, Reads::Held) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    assert!(took < Duration::from_millis(1800), "it took {took:?}");
+    let said = server.ran_on();
+    assert!(said.contains("helper-0 may still be running"), "{said:?}");
+    assert!(took > Duration::from_millis(700), "it waited only {took:?}");
+}
+
+/// An ordinary stop is kept waiting by nothing: every agent hears it, one or several, and the
+/// server doesn't sit its two seconds out (#347).
+#[cfg(unix)]
+#[test]
+fn an_ordinary_stop_waits_for_nothing_and_reaches_every_agent() {
+    for agents in [1, 5] {
+        let Some(mut server) = Stopping::new(agents, Reads::On) else {
+            return;
+        };
+        server.ended();
+        let took = server.took();
+        println!("the end of a server with {agents} agents took {took:?}");
+        assert!(server.heard(), "of {agents} agents, not all were told");
+        assert_eq!(server.ran_on(), "");
+        assert!(took < Duration::from_millis(1500), "{agents}: {took:?}");
+    }
+}
+
+/// Stop and Quit keeps an agent's record to resume, but offers it only once the agent ended:
+/// with its host held behind a full queue, the word to stop never arrives and the agent runs on.
+/// Its host settles the record at a late end, with no server there (#360).
+#[cfg(unix)]
+#[test]
+fn a_quits_record_is_offered_to_resume_only_once_its_agent_ended() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::Held) else {
+        return;
+    };
+    server.ended();
+    let said = server.ran_on();
+    assert!(said.contains("Codex may still be running"), "{said:?}");
+    // Tied to its launch, whose token is in no words.
+    let notes = std::fs::read(&server.beside("stopped", "json")[0]).unwrap();
+    let notes: serde_json::Value = serde_json::from_slice(&notes).unwrap();
+    assert!(!said.contains(notes["id"].as_str().unwrap()), "{said:?}");
+    assert!(said.contains('\t'), "tied to no launch: {said:?}");
+    assert_eq!(server.beside("stopped", "json").len(), 1, "not kept");
+    let marks = server.beside("stopped", "unsure");
+    assert_eq!(marks.len(), 1, "offered to resume beside the running agent");
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex may run"), "{shown}");
+    server.go_on();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    assert!(marks[0].exists(), "settled though it runs");
+    std::fs::write(server.place.join("done"), "").unwrap();
+    by_and_by("its record was never settled", || !marks[0].exists());
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex stopped"), "{shown}");
+    // It was gone before it was asked again.
+    assert!(!shown.contains("was still running after"), "{shown}");
+}
+
+/// A word to stop that was written proves nothing of a host that hasn't read it: opened again,
+/// the agent is said to maybe run, never offered as any other, and ends once its host reads on
+/// (codex-review on #360, 1).
+#[cfg(unix)]
+#[test]
+fn a_stop_written_but_not_read_leaves_a_way_back_to_its_agent() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::Unread) else {
+        return;
+    };
+    server.ended();
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex may run"), "{shown}");
+    assert!(shown.contains("row: Codex may still be running"), "{shown}");
+    server.go_on();
+    assert!(server.heard(), "its agent runs on");
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex stopped"), "{shown}");
+    assert!(!shown.contains("was still running after"), "{shown}");
+}
+
+/// A host that let the server go before it read the word to stop is told again by the next
+/// open, which then offers its agent to resume, with no tab for one about to go
+/// (codex-review on #360, 1).
+#[cfg(unix)]
+#[test]
+fn the_next_open_tells_an_agent_a_quit_never_reached_to_stop() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::Gone) else {
+        return;
+    };
+    server.ended();
+    std::thread::sleep(Duration::from_millis(500));
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    std::fs::write(server.place.join("settles"), "").unwrap();
+    let shown = server.reopened();
+    assert!(shown.contains("card: Codex stopped"), "{shown}");
+    assert!(!shown.contains("live: "), "it was given a tab: {shown}");
+    assert!(server.heard(), "its agent runs on");
+    // It had worked on until then, and never ends without a word.
+    let title = "Codex was still running after you stopped it";
+    let led = server.place.join("led");
+    assert!(shown.contains(&format!("row: {title}\n")), "{shown}");
+    assert!(led.exists(), "its row didn't lead to its card: {shown}");
+    std::fs::remove_file(&led).unwrap();
+    assert!(
+        !shown.contains("row: Codex may still be running"),
+        "{shown}"
+    );
+    let shown = server.reopened();
+    assert!(
+        !shown.contains(title) && !led.exists(),
+        "said twice: {shown}"
+    );
+}
+
+/// A stopped record of one launch whose mark names another, live at that name, tells nobody to
+/// stop: not where that other is a tab here, nor where it has none (codex-review on #360, 1).
+#[cfg(unix)]
+#[test]
+fn a_mark_that_names_another_launch_stops_no_agent() {
+    let Some(mut server) = Stopping::by(Ends::Keep, 2, Reads::On) else {
+        return;
+    };
+    server.ended();
+    let mut live = server.beside("", "json");
+    // Beside the workspace's own state.
+    live.retain(|path| path.with_extension("sock").exists());
+    assert_eq!(live.len(), 2, "SET-UP: {live:?}");
+    let other = std::fs::read(&live[0]).unwrap();
+    let said: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&live[1]).unwrap()).unwrap();
+    let aside = live[1].parent().unwrap().join("stopped");
+    if !aside.exists() {
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&aside)
+            .unwrap();
+    }
+    let kept = aside.join(live[1].file_name().unwrap());
+    std::fs::write(&kept, other).unwrap();
+    let mark = kept.with_extension("unsure");
+    std::fs::write(&mark, format!("quit {}", said["id"].as_str().unwrap())).unwrap();
+    let old = std::time::SystemTime::now() - Duration::from_secs(60);
+    let file = std::fs::File::options().write(true).open(&mark).unwrap();
+    file.set_modified(old).unwrap();
+    for tab in [true, false] {
+        if !tab {
+            // Nothing beside its socket joins it.
+            std::fs::remove_file(&live[1]).unwrap();
+        }
+        let shown = server.reopened();
+        assert_eq!(shown.contains("may run"), !tab, "{shown}");
+        std::thread::sleep(Duration::from_secs(1));
+        for agent in &server.agents {
+            assert!(
+                agent.0.signal(0),
+                "an agent was stopped, tab {tab}: {shown}"
+            );
+        }
+        assert!(mark.exists(), "settled by another's word");
+    }
+}
+
+/// Stop and Quit where no server holds the workspace leaves the same way back: with its host
+/// held, the agent is never resumed beside itself; let go, it ends, and Resume brings one live
+/// tab with the same conversation (codex-review on #360, 5).
+#[cfg(unix)]
+#[test]
+fn a_quit_without_a_server_brings_back_one_agent_with_its_conversation() {
+    for reads in [Reads::Held, Reads::Unread] {
+        let Some(mut server) = Stopping::by(Ends::Alone, 1, reads) else {
+            return;
+        };
+        server.ended();
+        std::fs::write(server.place.join("resume"), "").unwrap();
+        let shown = server.reopened();
+        assert!(shown.contains("card: Codex may run"), "{shown}");
+        assert!(!shown.contains("live: "), "resumed beside itself: {shown}");
+        server.go_on();
+        let shown = server.reopened();
+        assert!(server.heard(), "the first one runs on");
+        assert_eq!(shown.matches("live: Codex").count(), 1, "{shown}");
+        assert!(!shown.contains("card: "), "{shown}");
+        let resumed = std::fs::read_to_string(server.place.join("resumed")).unwrap();
+        assert!(resumed.contains("abc-123"), "{resumed}");
+        assert_eq!(resumed.lines().count(), 1, "started twice: {resumed}");
+    }
+}
+
+/// An ordinary Stop and Quit waits for no agent to end: its host settles the record (#360).
+#[cfg(unix)]
+#[test]
+fn a_quit_leaves_its_record_to_a_host_that_settles_it() {
+    let Some(mut server) = Stopping::by(Ends::Quit, 1, Reads::On) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    assert!(took < Duration::from_millis(1500), "it took {took:?}");
+    assert!(server.heard(), "its agent runs on");
+    assert_eq!(server.ran_on(), "");
+    assert_eq!(server.beside("stopped", "json").len(), 1, "not kept");
+    assert!(server.beside("stopped", "unsure").is_empty(), "not settled");
+}
+
+/// Whether the hosts read while their server ends.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq)]
+enum Reads {
+    On,
+    Held,
+    /// Held with nothing queued to them: what's sent is written, and not read.
+    Unread,
+    /// Their connections to it are gone.
+    Gone,
+}
+
+/// How the server is ended: asked to stop, or by what a signal does.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    Stop,
+    Signal,
+    /// Asked to step down, keeping sessions, as it has just seen its agents end.
+    Seen,
+    /// By Stop and Quit, of an agent that can be resumed.
+    Quit,
+    /// So, where no server holds the workspace.
+    Alone,
+    /// Asked to step down, keeping sessions.
+    Keep,
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn by_and_by(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(30), "SET-UP: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Ends a process a test leaves, only while it's still the one kept.
+#[cfg(unix)]
+struct EndsKept(signal::Kept);
+
+#[cfg(unix)]
+impl Drop for EndsKept {
+    fn drop(&mut self) {
+        self.0.signal(libc::SIGKILL);
+    }
+}
+
+/// A server told to end with agents in real hosts: this test run again as the server, whose
+/// process exits as a server's does, and as each host. Tells what became of them.
+#[cfg(unix)]
+struct Stopping {
+    // Ended before their folder goes.
+    server: std::process::Child,
+    hosts: Vec<EndsKept>,
+    agents: Vec<EndsKept>,
+    place: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Stopping {
+    const ROLE: &str = "CELLIX_TEST_STOPPING";
+    const PLACE: &str = "CELLIX_TEST_PLACE";
+    const SOCKET: &str = "CELLIX_TEST_SOCKET";
+
+    /// `by`, of a server asked to stop.
+    fn new(agents: usize, reads: Reads) -> Option<Self> {
+        Self::by(Ends::Stop, agents, reads)
+    }
+
+    /// The server as it begins to end, or none in the processes it runs itself, whose part is
+    /// played by then.
+    fn by(ends: Ends, agents: usize, reads: Reads) -> Option<Self> {
+        let place = || PathBuf::from(std::env::var_os(Self::PLACE).unwrap());
+        match std::env::var(Self::ROLE).as_deref() {
+            Ok("host") => {
+                let socket = PathBuf::from(std::env::var_os(Self::SOCKET).unwrap());
+                crate::hold::serve(&socket).unwrap();
+                None
+            }
+            Ok("reopen") => Self::reopen(&place()),
+            Ok(agents) => Self::serve(&place(), agents.parse().unwrap(), ends),
+            Err(_) => Some(Self::start(agents, reads, ends)),
+        }
+    }
+
+    /// The next open's part: its Notifications' titles, the cards of what stopped and the tabs of
+    /// what runs, then its screen at 80 columns. A card that may still run is waited for until
+    /// it's settled, or said in Notifications too; what stopped is resumed first where the test
+    /// asks for it.
+    fn reopen(place: &Path) -> ! {
+        let mut app = App::new(place.join("work"), (80, 24));
+        app.restore_state();
+        app.rejoin_sessions();
+        let within = |most: u64, app: &mut App, done: &dyn Fn(&mut App) -> bool| {
+            let start = Instant::now();
+            while !done(app) && start.elapsed() < Duration::from_secs(most) {
+                app.poll();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        let unsure = |s: &crate::dock::Session| s.stopped.as_ref().is_some_and(|r| r.unsure);
+        // Said as it opened, that's not waited for but where the test wants it settled.
+        let settles = place.join("settles").exists();
+        // One nobody may be told of stays as it is.
+        let unknown = |s: &crate::dock::Session| {
+            (s.stopped.as_ref()).is_some_and(|r| r.asked == Some(crate::hold::Asked::Unknown))
+        };
+        within(25, &mut app, &|app| {
+            if app.held_sessions().iter().any(unknown) {
+                return true;
+            }
+            let runs = |w: &crate::inbox::Waiting| w.title.ends_with(" may still be running");
+            let unsure = app.held_sessions().iter().any(unsure);
+            (!unsure && !app.telling_again())
+                || (unsure && !settles && app.inbox.items.iter().any(runs))
+        });
+        // What's said of it is looked for twice a second.
+        within(1, &mut app, &|_| false);
+        if place.join("resume").exists() {
+            let agent = place.join("agent.sh");
+            crate::test_program::write_program(
+                &agent,
+                format!(
+                    "#!/bin/sh\necho \"$*\" >> '{0}/resumed'\n\
+                     i=0; while [ -d '{0}' ] && [ $i -lt 1200 ]; do i=$((i+1)); sleep 0.05; done\n",
+                    place.display()
+                ),
+            )
+            .unwrap();
+            let count = app.resume_held(place.join("host.sh"), agent.display().to_string());
+            if count > 0 {
+                within(20, &mut app, &|_| place.join("resumed").exists());
+            }
+        }
+        let mut shown: String = (app.inbox.items.iter())
+            .map(|item| format!("row: {}\n", item.title))
+            .collect();
+        if app.row_leads_to_card("Codex was still running", "Codex") {
+            std::fs::write(place.join("led"), "").unwrap();
+        }
+        for session in app.held_sessions() {
+            shown.push_str(&match &session.stopped {
+                Some(record) if record.unsure => format!("card: {} may run\n", session.name),
+                Some(_) => format!("card: {} stopped\n", session.name),
+                None => format!("live: {}\n", session.name),
+            });
+        }
+        let mut grid = Grid::new(80, 24, app.background());
+        app.draw(&mut grid);
+        shown.push_str(&grid.text());
+        std::fs::write(place.join("shown"), shown).unwrap();
+        std::process::exit(0);
+    }
+
+    /// What the workspace shows, opened again.
+    fn reopened(&self) -> String {
+        let test = std::thread::current().name().unwrap().to_string();
+        let shown = self.place.join("shown");
+        let _ = std::fs::remove_file(&shown);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(Self::ROLE, "reopen")
+            .env(Self::PLACE, &self.place)
+            .env("XDG_CACHE_HOME", self.place.join("cache"))
+            .env(crate::apart::WAY_VAR, "session")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        std::fs::read_to_string(shown).unwrap_or_else(|e| panic!("SET-UP: {e}: {out:?}"))
+    }
+
+    /// The server's part.
+    fn serve(place: &Path, agents: usize, ends: Ends) -> ! {
+        let mut app = App::new(place.join("work"), (80, 24));
+        app.restore_state();
+        let mut core = Core::new(app, None);
+        for n in 0..agents {
+            // Its own number and its host's, which started it.
+            // Nothing it's sent is echoed. Linux echoes all of it, and with the server held, its
+            // host's word that it ended stayed queued behind that as the host was held again.
+            let script = format!(
+                "stty -echo; echo $$ $PPID > '{0}/new-{n}'; mv '{0}/new-{n}' '{0}/agent-{n}'; \
+                 i=0; while [ -d '{0}' ] && [ ! -e '{0}/done' ] && [ $i -lt 2400 ]; do \
+                 i=$((i+1)); sleep 0.05; done",
+                place.display()
+            );
+            let name = match ends {
+                Ends::Quit | Ends::Alone => "Codex".to_string(),
+                _ => format!("helper-{n}"),
+            };
+            core.app.start_held(place.join("host.sh"), &name, &script);
+        }
+        assert_eq!(core.app.held_sessions().len(), agents);
+        if matches!(ends, Ends::Quit | Ends::Alone) {
+            // What its hooks leave, which resumes it.
+            for session in core.app.held_sessions() {
+                let word = session.socket().unwrap().with_extension("agent");
+                std::fs::write(word, r#"{"agent":"Codex","session":"abc-123"}"#).unwrap();
+            }
+        }
+        let tell = |name: &str, said: String| {
+            std::fs::write(place.join("new"), said).unwrap();
+            std::fs::rename(place.join("new"), place.join(name)).unwrap();
+        };
+        tell("started", String::new());
+        by_and_by("never told to end", || {
+            place.join("fill").exists() || place.join("end").exists()
+        });
+        if place.join("cut").exists() {
+            for session in core.app.held_sessions() {
+                session.cut_off();
+            }
+        }
+        if place.join("fill").exists() {
+            for session in core.app.held_sessions() {
+                // In small writes: one large one goes on inside the system.
+                for _ in 0..4 << 10 {
+                    session.write(&[b'x'; 1 << 10]);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            for session in core.app.held_sessions() {
+                assert!(session.unwritten() > 1 << 20, "SET-UP: no queue stands");
+            }
+            tell("filled", String::new());
+        }
+        if ends == Ends::Seen {
+            by_and_by("never saw its agents end", || {
+                core.step(Instant::now());
+                core.app.held_sessions().iter().all(|s| s.seen_to_end())
+            });
+            let queued = |s: &crate::dock::Session| s.unwritten() > 1 << 20;
+            assert!(
+                core.app.held_sessions().iter().all(queued),
+                "SET-UP: no queue"
+            );
+        }
+        tell("ending", String::new());
+        if ends == Ends::Signal {
+            // What closing its tab says to a host, just before.
+            core.app.stop_sessions();
+        }
+        let began = Instant::now();
+        match ends {
+            Ends::Stop => {
+                core.release(false, false).unwrap();
+                core.end(ByeReason::Stopped);
+            }
+            Ends::Signal => core.leave_signalled(false).unwrap(),
+            Ends::Quit => {
+                core.app.stop_for_quit();
+                core.end(ByeReason::Stopped);
+            }
+            Ends::Alone => core.app.quit_alone(),
+            Ends::Seen | Ends::Keep => {
+                core.release(true, false).unwrap();
+                core.end(ByeReason::Upgrading);
+            }
+        }
+        tell("took", began.elapsed().as_micros().to_string());
+        drop(core);
+        std::process::exit(0);
+    }
+
+    fn start(agents: usize, reads: Reads, ends: Ends) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("cxw-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let place = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(place.join("work")).unwrap();
+        let program = std::env::current_exe().unwrap();
+        let test = std::thread::current().name().unwrap().to_string();
+        // Its socket is a filter that names no test, and tells this host from any other.
+        crate::test_program::write_program(
+            &place.join("host.sh"),
+            format!(
+                "#!/bin/sh\nexport {}=host {}=\"$2\"\n\
+                 exec '{}' --exact '{test}' --nocapture \"$2\"\n",
+                Self::ROLE,
+                Self::SOCKET,
+                program.display()
+            ),
+        )
+        .unwrap();
+        let log = std::fs::File::create(place.join("server.txt")).unwrap();
+        let server = std::process::Command::new(&program)
+            .args(["--exact", &test, "--nocapture"])
+            .env(Self::ROLE, agents.to_string())
+            .env(Self::PLACE, &place)
+            .env("XDG_CACHE_HOME", place.join("cache"))
+            .env(crate::apart::WAY_VAR, "session")
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let mut this = Self {
+            server,
+            hosts: Vec::new(),
+            agents: Vec::new(),
+            place: place.clone(),
+            _dir: dir,
+        };
+        let named = place.display().to_string();
+        for n in 0..agents {
+            this.wait_for(&format!("agent-{n}"));
+            let said = std::fs::read_to_string(place.join(format!("agent-{n}"))).unwrap();
+            let mut pids = said.split_whitespace().map(|pid| pid.parse().unwrap());
+            let agent = signal::Kept::new(pids.next().unwrap(), &named);
+            this.agents.push(EndsKept(agent));
+            let host = signal::Kept::new(pids.next().unwrap(), &named);
+            this.hosts.push(EndsKept(host));
+        }
+        this.wait_for("started");
+        if reads == Reads::Held {
+            assert!(this.signal_hosts(libc::SIGSTOP), "SET-UP: no host to hold");
+            std::fs::write(place.join("fill"), "").unwrap();
+            if ends == Ends::Seen {
+                this.wait_for("filled");
+                this.agents_end_unheard(&test);
+            }
+        } else {
+            if reads == Reads::Gone {
+                std::fs::write(place.join("cut"), "").unwrap();
+            }
+            if reads == Reads::Unread {
+                assert!(this.signal_hosts(libc::SIGSTOP), "SET-UP: no host to hold");
+            }
+            std::fs::write(place.join("end"), "").unwrap();
+        }
+        this.wait_for("ending");
+        this
+    }
+
+    /// Its agents end, and their hosts say so while the server is held; each host is held again
+    /// before the server hears it, so its answer waits behind what fills the queue.
+    fn agents_end_unheard(&self, test: &str) {
+        let server = signal::Kept::new(self.server.id(), test);
+        assert!(server.signal(libc::SIGSTOP), "SET-UP: no server to hold");
+        self.go_on();
+        std::fs::write(self.place.join("done"), "").unwrap();
+        by_and_by("the agents never ended", || {
+            !self.agents.iter().any(|agent| agent.0.signal(0))
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(self.signal_hosts(libc::SIGSTOP), "SET-UP: a host went");
+        assert!(server.signal(libc::SIGCONT), "SET-UP: the server went");
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(self.place.join("server.txt")).unwrap_or_default()
+    }
+
+    /// Waits for what the server, or an agent, leaves as it gets there.
+    #[track_caller]
+    fn wait_for(&mut self, name: &str) {
+        by_and_by(name, || {
+            let there = self.place.join(name).exists();
+            let gone = self.server.try_wait().unwrap();
+            assert!(
+                there || gone.is_none(),
+                "SET-UP: {name}: {gone:?} {}",
+                self.said()
+            );
+            there
+        });
+    }
+
+    fn signal_hosts(&self, signal: i32) -> bool {
+        let hosts: Vec<&signal::Kept> = self.hosts.iter().map(|h| &h.0).collect();
+        signal::Kept::signal_all(&hosts, signal).iter().all(|s| *s)
+    }
+
+    /// Lets the held hosts read on.
+    fn go_on(&self) {
+        assert!(self.signal_hosts(libc::SIGCONT), "SET-UP: a held host went");
+    }
+
+    /// Whether the server's process is gone within `within`.
+    fn ends_within(&mut self, within: Duration) -> bool {
+        let start = Instant::now();
+        while self.server.try_wait().unwrap().is_none() {
+            if start.elapsed() > within {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[track_caller]
+    fn ended(&mut self) {
+        assert!(
+            self.ends_within(Duration::from_secs(30)),
+            "the server never ended: {}",
+            self.said()
+        );
+        let how = self.server.wait().unwrap();
+        assert!(how.success(), "SET-UP: {how:?} {}", self.said());
+    }
+
+    /// How long the server took from its first word to stop to having ended.
+    fn took(&self) -> Duration {
+        let said = std::fs::read_to_string(self.place.join("took")).unwrap();
+        Duration::from_micros(said.parse().unwrap())
+    }
+
+    /// Whether every agent and its host end, given ten seconds.
+    fn heard(&self) -> bool {
+        let start = Instant::now();
+        while (self.hosts.iter().chain(&self.agents)).any(|kept| kept.0.signal(0)) {
+            if start.elapsed() > Duration::from_secs(10) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    /// The files with `extension` in `folder` of its workspace's sessions.
+    fn beside(&self, folder: &str, extension: &str) -> Vec<PathBuf> {
+        let sessions = std::fs::read_dir(self.place.join("cache/cellix/sessions")).unwrap();
+        (sessions.flatten())
+            .filter_map(|session| std::fs::read_dir(session.path().join(folder)).ok())
+            .flat_map(|entries| entries.flatten().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == extension))
+            .collect()
+    }
+
+    /// What the server left to be said as the workspace opens again.
+    fn ran_on(&self) -> String {
+        let sessions = self.place.join("cache/cellix/sessions");
+        let kept = std::fs::read_dir(sessions).unwrap().flatten();
+        kept.filter_map(|folder| std::fs::read_to_string(folder.path().join("ran-on")).ok())
+            .collect()
     }
 }

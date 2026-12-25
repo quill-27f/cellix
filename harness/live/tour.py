@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 818 if CELLS else 842
+SCENES_IN_ALL = 826 if CELLS else 850
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2358,6 +2358,11 @@ def team_scenes(scratch):
         ("170-agent-asks-full", [*asks, *command("View: Toggle Maximized Side Pane"),
                                  ["until", "⤡"],
                                  ["until", "wants to start"], ["wait", 0.6]], {}),
+        # The wish in Notifications: a press shows the card that asks (#365).
+        ("170-agent-asks-inbox", [*asks, *SHOW_NOTIFICATIONS, ["until", "NEEDS YOU"],
+                                  ["move", *ON("wants to start")], ["wait", 0.5]], {}),
+        ("170-agent-asks-inbox-narrow", [*asks, *SHOW_NOTIFICATIONS, ["until", "NEEDS YOU"],
+                                         ["move", *ON("wants to start")], ["wait", 0.5]], {"size": "100x40"}),
         ("171-agent-started", allowed, {}),
         ("172-agents-helper", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["wait", 0.6]], {}),
         ("173-peek", [*allowed, *LIST_AGENTS, ["until", "reviewer"], ["click", *ON("reviewer")], ["until", "Open in Tab"], ["wait", 0.8]], {}),
@@ -3611,6 +3616,7 @@ def compass_scenes(scratch):
              "266-manage-harness-start-over", "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
              "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
              "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+             "366-manage-harness-lead-unclear", "367-manage-harness-lead-unclear-72",
              "298-manage-harness-settings", "299-manage-harness-settings-72",
              "332-manage-harness-reported", "333-manage-harness-reported-72",
              "334-manage-harness-pace", "335-manage-harness-pace-72",
@@ -3827,6 +3833,7 @@ def compass_scenes(scratch):
                                               "267-manage-harness-start-over-ask", "268-manage-harness-remove-ask-72",
                                               "269-manage-harness-assign-ask", "270-manage-harness-nothing-pinned", "271-manage-harness-nothing-pinned-72",
                                               "296-manage-harness-lead-failed", "297-manage-harness-assigned",
+                                              "366-manage-harness-lead-unclear", "367-manage-harness-lead-unclear-72",
                                               "298-manage-harness-settings", "299-manage-harness-settings-72",
                                               "332-manage-harness-reported", "333-manage-harness-reported-72",
                                               "334-manage-harness-pace", "335-manage-harness-pace-72",
@@ -3848,6 +3855,11 @@ def compass_scenes(scratch):
     catch_up_scenes(scratch, tracked, side)
     many_scenes(scratch, tracked, side)
     compass_home(tracked, track=False)
+
+
+def approval_key(root):
+    """What Cellix names a project's approvals by (harness_revisions.rs, record_file)."""
+    return hashlib.sha256(b"cellix-harness-workspace-v1\0" + os.fsencode(os.path.realpath(root))).hexdigest()
 
 
 def approved_brief_scene(scratch, brief):
@@ -4029,6 +4041,33 @@ def approved_brief_scene(scratch, brief):
            ["wait", 0.4]],
           cwd=root, size="150x44", env={"PATH": f"{failing}:{os.environ['PATH']}"},
           expect="failed to start")
+    # The lead's start cut short as its host was being started, as by a crash: what's kept says
+    # so, and starting it again says that it may be running, never that it failed.
+    record = os.path.join(HOME, ".config/cellix/harness-revisions", approval_key(root) + ".json")
+    with open(record, "rb") as kept:
+        before = kept.read()
+    history = json.loads(before)
+    token = hashlib.sha256(b"a start cut short").hexdigest()
+    history["lead_starts"] = {history["revisions"][-1]["id"]: {
+        "provider": "codex", "token_hash": token, "state": "opening", "attempt": 1, "boot": None,
+        "held": None, "host_directory": None, "pid": None, "issue": None}}
+    history["schema_version"] = max(history["schema_version"], 8)
+    with open(record, "w") as kept:
+        json.dump(history, kept)
+    mark = record[:-len("json")] + "opening"
+    with open(mark, "w") as said:
+        said.write(token + " spawning")
+    os.chmod(mark, 0o600)
+    for scene, size in [("366-manage-harness-lead-unclear", "150x44"),
+                        ("367-manage-harness-lead-unclear-72", "72x44")]:
+        shoot(scene, [*manage, ["click", *ON("Start the lead")], ["until", "may be running"],
+                      ["until", "Retry"], ["wait", 0.4]],
+              cwd=root, size=size, env={"PATH": f"{failing}:{os.environ['PATH']}"},
+              expect="may be running")
+    # As it was, for the scenes after these.
+    with open(record, "wb") as kept:
+        kept.write(before)
+    os.remove(mark)
     # What an agent reported wrong with its setup, under Now until it's cleared, wide and at
     # 72 columns; and Harness settings' Pace with Finish fast and a time limit picked (to-do
     # #123). Set back after, for the scenes that follow.
@@ -4262,6 +4301,18 @@ def bar_counts(scratch):
               CODE_FILE, env=asks, size="150x44", **light)
         shoot(f"148-bar-three-need-you{look}", [*ask, *ask, *ask, *file, ["until-painted", "An agent needs you (3)"]],
               CODE_FILE, env=asks, size="150x44", **light)
+    # A finished turn whose tab has closed since, beside another agent of its name: its button
+    # says that it lists the agents, never that it goes to a tab (#365).
+    # Its tab's own ×, after the file's, and Stop, as the agent in it still runs. The dialog
+    # takes an answer once it has stood a moment.
+    closed = [*one, *one, ["wait", 1.0], ["click", *ON("×", 0, 0, 1)], ["until", "Stop Claude Code?"],
+              ["wait", 1.0], ["keys", "\t"], ["wait", 1.0], ["keys", "\r"], ["gone", "Stop Claude Code?"],
+              ["wait", 0.6],
+              *SHOW_NOTIFICATIONS, ["until", "finished its turn"], ["move", *ON("finished its turn")],
+              ["wait", 0.5]]
+    for look, how in [("", {}), ("-light", {"background": "eff1f5"}), ("-narrow", {"size": "100x40"})]:
+        shoot(f"149-notifications-tab-closed{look}", closed, CODE_FILE, env=path, expect="Show Agents",
+              **{"size": "150x44", **how})
 
 
 def agent_clashes(scratch):
@@ -6699,6 +6750,26 @@ with scene_home.tour_root(binary) as made:
         shoot(lead_scene, [*command("Harness: Set up project"), ["until", "Approve"]],
               ".cellix/harness.json", cwd=lead_review, size="118x44",
               expect="Draft saved, not approved")
+    # Approved while another start holds the lead's opening: the page says that it may be running.
+    unclear_scene = "368-setup-approve-lead-unclear"
+    if not os.environ.get("TOUR_ONLY") or unclear_scene in os.environ["TOUR_ONLY"].split(","):
+        busy = os.path.join(scratch, "pressure-log")
+        os.makedirs(os.path.join(busy, ".cellix"))
+        with open(os.path.join(busy, ".cellix", "harness.json"), "wb") as proposal:
+            subprocess.run([binary, "harness", "preview", "--objective", "Inspect pressure readings",
+                            "--criterion", "Flag the failed sensor", "--lead", "claude"],
+                           stdout=proposal, check=True, cwd=busy)
+        approvals = HOME
+        for part in (".config", "cellix", "harness-revisions"):
+            approvals = os.path.join(approvals, part)
+            os.makedirs(approvals, mode=0o700, exist_ok=True)
+        with open(os.path.join(approvals, approval_key(busy) + ".opening"), "w") as held:
+            os.chmod(held.name, 0o600)
+            fcntl.flock(held, fcntl.LOCK_EX)
+            shoot(unclear_scene,
+                  [*command("Harness: Set up project"), ["until", "Approve"],
+                   ["click", *FOOT("Approve")], ["until", "may be running"], ["wait", 0.4]],
+                  ".cellix/harness.json", cwd=busy, size="118x44", expect="may be running")
     compass_scenes(scratch)
 
 if FAILED:

@@ -22,7 +22,7 @@ pub(super) struct Watch {
 impl App {
     /// The tabs to look at, each by the name its tab goes by without its branch, and the
     /// process its program runs as. A browser's tab runs nothing of the project's.
-    fn clash_tabs(&self) -> Vec<Tab> {
+    pub(super) fn clash_tabs(&self) -> Vec<Tab> {
         let names = self.dock.session_names();
         (self.dock.sessions.iter().zip(names))
             .filter(|(s, _)| !s.exited && !s.browser)
@@ -35,6 +35,7 @@ impl App {
                 };
                 Some(Tab {
                     name,
+                    key: s.tab_key(),
                     pid: s.program_pid()?,
                 })
             })
@@ -90,8 +91,9 @@ impl App {
             self.inbox.drop_key(key);
         }
         for clash in &found {
-            // Another agent on the same port, or the same two meeting otherwise, is another
-            // clash: it takes the old one's place, though that was let go of.
+            // Another tab on the same port, or the same two meeting otherwise, is another clash:
+            // it takes the old one's place, though that was let go of, or its row went on to the
+            // tab that had let go of the port (codex-review on #365).
             if self.clashes.now.iter().any(|c| c.same(clash)) {
                 continue;
             }
@@ -108,6 +110,8 @@ impl App {
                 since: std::time::Instant::now(),
                 target: WaitTarget::Session(clash.agents().0.to_string()),
             });
+            let tab = clash.tabs().0.to_string();
+            self.inbox.remember_tab(&clash.key(), Some(tab));
             self.say(clash.title());
         }
         self.clashes.now = found;

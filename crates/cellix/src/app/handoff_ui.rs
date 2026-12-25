@@ -613,7 +613,7 @@ pub(super) fn stop_kept(
                  {machine}. {UNSURE}"
             ));
         }
-        crate::hold::seen_ended(socket);
+        held.settle_seen();
         Ok(claim)
     }
     #[cfg(not(unix))]

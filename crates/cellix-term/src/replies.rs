@@ -47,10 +47,13 @@ enum State {
     Apc(u8),
     /// `ESC [` and so many parameter bytes of an answer: device attributes (`? 62 ; 22 c`), a
     /// mode's report (`? 1016 ; 2 $ y`), keyboard flags (`? 1 u`), or a size (`6 ; 37 ; 17 t`).
+    /// Or what nobody asked, that the system went dark or light (`? 997 ; 1 n`), of which so many
+    /// bytes past the `?` are as they'd be.
     Csi {
         private: bool,
         dollar: bool,
         len: u8,
+        theme: u8,
     },
     /// The rest of a CSI whose start a wait read: up to its final byte, whatever it is.
     CsiTail(u8),
@@ -86,6 +89,7 @@ impl State {
                         private: false,
                         dollar: false,
                         len: 0,
+                        theme: 0,
                     },
                     Step::Hold,
                 ),
@@ -97,7 +101,8 @@ impl State {
                 private,
                 dollar,
                 len,
-            } => csi(private, dollar, len, byte),
+                theme,
+            } => csi(private, dollar, len, theme, byte),
             State::CsiTail(len) => match byte {
                 0x20..=0x3f if len < CSI_LONG => (State::CsiTail(len + 1), Step::Drop),
                 0x40..=0x7e => (State::Idle, Step::Drop),
@@ -165,26 +170,36 @@ fn started(osc: bool, n: u8, byte: u8) -> (State, Step) {
 }
 
 /// The next byte of a CSI that may be an answer, held until its final byte says it is one.
-fn csi(private: bool, dollar: bool, len: u8, byte: u8) -> (State, Step) {
+fn csi(private: bool, dollar: bool, len: u8, theme: u8, byte: u8) -> (State, Step) {
+    let goes_on = match theme {
+        0..=3 => b"997;"[usize::from(theme)] == byte,
+        _ => theme == 4 && matches!(byte, b'1' | b'2'),
+    };
+    // Only where each byte since the `?` has been one of its own.
+    let theme = theme + u8::from(private && len == theme + 1 && goes_on);
     let more = |private, dollar| {
         (
             State::Csi {
                 private,
                 dollar,
                 len: len + 1,
+                theme,
             },
             Step::Hold,
         )
     };
     let done = (State::Idle, Step::Drop);
+    // The `?` isn't one of them, nor is what ends them: as the crossterm fork counts.
+    let numbers = len - u8::from(private);
+    let room = numbers < CSI_LONG && !dollar;
     match byte {
-        _ if len >= CSI_LONG => (State::Idle, Step::Miss),
         b'?' if len == 0 => more(true, false),
-        b'0'..=b'9' if !dollar => more(private, false),
-        b';' if len > 0 && !dollar => more(private, false),
+        b'0'..=b'9' if room => more(private, false),
+        b';' if room && numbers > 0 => more(private, false),
         b'$' if private && len > 1 && !dollar => more(true, true),
         b'y' if dollar => done,
         b'c' | b'u' if private && len > 1 && !dollar => done,
+        b'n' if theme == 5 && len == 6 => done,
         b't' if !private && len > 0 && !dollar => done,
         _ => (State::Idle, Step::Miss),
     }
@@ -523,22 +538,44 @@ mod tests {
             b"\x1b[?62;22x",
             b"\x1b[6;37;17A",
             b"\x1b[?1016$c",
+            b"\x1b[?;1c",
+            b"\x1b[?;1u",
+            b"\x1b[?;1$y",
+            b"\x1b[?c",
+            b"\x1b[?997;3n",
+            b"\x1b[?997;12n",
+            b"\x1b[?1997;1n",
+            b"\x1b[?99;71n",
+            b"\x1b[997;1n",
             b"\x1bx\x1b\x1b]q",
             b"\x1b\\",
         ] {
-            assert_eq!(
-                whole(&[typed]),
-                typed,
-                "{:?}",
-                String::from_utf8_lossy(typed)
-            );
+            let apart: Vec<_> = typed.chunks(1).collect();
+            for sent in [vec![typed], apart] {
+                assert_eq!(whole(&sent), typed, "{:?}", String::from_utf8_lossy(typed));
+            }
         }
+        // As many numbers as the crossterm fork takes for an answer's, and one more.
+        let long = |count| [b"\x1b[?".as_slice(), &vec![b'1'; count], b"c"].concat();
+        assert_eq!(whole(&[&long(48)]), b"");
+        assert_eq!(whole(&[&long(49)]), long(49));
         // Held while it may be an answer's start, and given back once no more comes.
         let mut replies = Replies::default();
         assert!(filtered(&mut replies, &[b"\x1b]1"]).is_empty());
         assert_eq!(replies.release(), b"\x1b]1");
         // An answer right after a key that looked like one's start: the key, then nothing.
         assert_eq!(whole(&[b"\x1b\x1b]11;rgb:1/1/1\x07"]), b"\x1b");
+    }
+
+    /// That the system went dark or light, which a program before Cellix may have asked to be told
+    /// and left on, is no typing where it comes as keys, whole or a byte at a time.
+    #[test]
+    fn the_word_that_the_system_went_dark_is_not_typed() {
+        for said in [b"\x1b[?997;1n", b"\x1b[?997;2n"] {
+            assert_eq!(whole(&[said, b"x"]), b"x");
+            let apart: Vec<_> = said.chunks(1).collect();
+            assert_eq!(whole(&apart), b"");
+        }
     }
 
     /// Held starts wait a moment for their rest only while answers are owed.

@@ -2074,6 +2074,201 @@ fn manage_keeps_the_pending_start_and_offers_the_matching_recovery_action() {
     }
 }
 
+/// A start that can't be told either way is never said to have failed, in Manage harness or beside
+/// the approval: it says the lead may be running, why, and what helps (claude-1).
+#[cfg(unix)]
+#[test]
+fn a_lead_that_may_run_is_never_said_to_have_failed() {
+    use crate::{ask::Cli, harness_revisions::lead_start};
+    let _home = Home::new();
+    for managed in [true, false] {
+        let (_dir, root) = project();
+        approved_with_roles(&root);
+        let mut app = App::new(root, (150, 60));
+        app.agents.pretend_installed(&["claude", "codex"]);
+        app.run(if managed {
+            Command::ManageProjectHarness
+        } else {
+            Command::SetupProjectHarness
+        });
+        let (send, heard) = std::sync::mpsc::channel();
+        app.setup_page.as_mut().unwrap().lead_start = Some(heard);
+        let why = "Launch of harness-lead-0123456789ab is unconfirmed";
+        send.send(Err(lead_start::issue(why, Cli::Claude))).unwrap();
+        lead_answered(&mut app);
+        // Without the marks at a row's edge, so words that wrap read whole.
+        let text: String = (screen(&app).text().chars())
+            .filter(|c| !matches!(u32::from(*c), 0xE000..=0xF8FF | 0xF0000..=0x10FFFF))
+            .collect();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for words in ["ay be running", "restart the computer", "Open Agents"] {
+            assert!(
+                text.contains(words),
+                "{managed}: {words:?} missing:\n{text}"
+            );
+        }
+        for words in ["didn't start", "failed", "Running"] {
+            assert!(!text.contains(words), "{managed}: {words:?}:\n{text}");
+        }
+    }
+}
+
+/// Beside the approval, a lead that may be running is said in the colour Manage harness has for
+/// it, and one that didn't start in an error's (claude-1).
+#[cfg(unix)]
+#[test]
+fn a_lead_that_may_run_isnt_said_as_an_error_beside_the_approval() {
+    use crate::{ask::Cli, harness_revisions::lead_start, setup_page::guess_colour};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = App::new(root, (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::SetupProjectHarness);
+    let (amber, error) = (guess_colour(&app.view.theme), app.view.theme.error);
+    assert_ne!(amber, error);
+    for (why, words, colour) in [
+        (
+            "Launch of harness-lead-0123456789ab is unconfirmed",
+            "The lead may be running",
+            amber,
+        ),
+        ("native_output_unavailable", "The lead didn't start", error),
+    ] {
+        let (send, heard) = std::sync::mpsc::channel();
+        app.setup_page.as_mut().unwrap().lead_start = Some(heard);
+        send.send(Err(lead_start::at_approval(why, Cli::Claude)))
+            .unwrap();
+        lead_answered(&mut app);
+        let grid = screen(&app);
+        let (x, y) = place(&grid, words);
+        assert_eq!(grid.cell(x, y).style.fg, colour, "{words}");
+    }
+}
+
+/// Manage harness for a lead in `lead`, whose start then failed, said as `why`.
+#[cfg(unix)]
+fn after_a_failed_start(root: &Path, lead: &str, why: &str) -> App {
+    use crate::harness_revisions::leadership::{self, Action, Request};
+    use crate::harness_revisions::{lead_start, manage};
+    let read = manage::read(root).unwrap();
+    if read.lead.as_deref() != Some(lead) || !read.lead_recorded {
+        leadership::record(
+            root,
+            Request {
+                expected_sequence: read.sequence,
+                approved_revision: read.revision,
+                request_id: "test-lead".into(),
+                action: Action::Transfer {
+                    provider: lead.into(),
+                },
+                reason: "The test's lead".into(),
+            },
+        )
+        .unwrap();
+    }
+    let mut app = App::new(root.to_path_buf(), (150, 60));
+    app.agents.pretend_installed(&["claude", "codex"]);
+    app.run(Command::ManageProjectHarness);
+    let (send, heard) = std::sync::mpsc::channel();
+    app.setup_page.as_mut().unwrap().lead_start = Some(heard);
+    let cli = crate::ask::Cli::from_setting(lead).unwrap();
+    send.send(Err(lead_start::issue(why, cli))).unwrap();
+    lead_answered(&mut app);
+    app
+}
+
+/// While the lead may be running, its start in the other agent isn't offered, whichever leads:
+/// it would be refused. One that's known not to have started offers it (claude-1).
+#[cfg(unix)]
+#[test]
+fn a_lead_that_may_run_is_offered_in_no_other_agent() {
+    let _home = Home::new();
+    for (lead, other) in [("claude", "Codex"), ("codex", "Claude Code")] {
+        let (_dir, root) = project();
+        approved_with_roles(&root);
+        let other = format!("[Start in {other}]");
+        for (why, offered) in [
+            ("native_output_unavailable", true),
+            ("Launch of harness-lead-0123456789ab is unconfirmed", false),
+        ] {
+            let text = screen(&after_a_failed_start(&root, lead, why)).text();
+            assert!(text.contains("[Retry]"), "{lead}: {text}");
+            assert_eq!(text.contains(&other), offered, "{lead}, {why}: {text}");
+        }
+    }
+}
+
+/// Start in the other agent moves the lead only where that start isn't refused: another window
+/// may have opened one since this page said its own failed. The question stays, with why; the
+/// lead moves once nothing stands in the way (claude-1).
+#[cfg(unix)]
+#[test]
+fn a_start_thats_refused_never_moves_the_lead() {
+    use crate::harness_revisions::{lead_start, manage};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let leads = || manage::read(&root).unwrap().lead;
+    let mut app = after_a_failed_start(&root, "claude", "native_output_unavailable");
+    press(&mut app, "[Start in Codex]");
+    lead_start::leave_opening(&root, crate::ask::Cli::Claude);
+    press(&mut app, "[Move the lead]");
+    let page = app.setup_page.as_ref().unwrap();
+    let (said, problem) = page.note.clone().unwrap();
+    assert!(
+        problem && said.contains("Not moved: the lead may be running"),
+        "{said}"
+    );
+    assert!(page.ask.is_some() && page.lead_start.is_none());
+    assert_eq!(leads().as_deref(), Some("claude"));
+    // Now says what's known since, under the question and once it's let go.
+    let now_says_so = |app: &App| {
+        let text = screen(app).text();
+        for words in ["Lead unclear", "may be running", "[Retry]", "[Open Agents]"] {
+            assert!(text.contains(words), "{words:?} missing:\n{text}");
+        }
+        for words in ["failed", "didn't start.", "Start in"] {
+            assert!(!text.contains(words), "{words:?}:\n{text}");
+        }
+    };
+    now_says_so(&app);
+    press(&mut app, "[Cancel]");
+    assert!(app.setup_page.as_ref().unwrap().ask.is_none());
+    now_says_so(&app);
+
+    // Paused by another process as the question stands: nothing moves either.
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = after_a_failed_start(&root, "claude", "native_output_unavailable");
+    press(&mut app, "[Start in Codex]");
+    crate::harness_revisions::run_control::record(&root, "elsewhere", "Not now", None).unwrap();
+    press(&mut app, "[Move the lead]");
+    let page = app.setup_page.as_ref().unwrap();
+    let (said, _) = page.note.clone().unwrap();
+    assert!(said.contains("Not moved: the harness is paused"), "{said}");
+    assert!(page.ask.is_some() && page.lead_start.is_none());
+    assert_eq!(manage::read(&root).unwrap().lead.as_deref(), Some("claude"));
+
+    let (_dir, root) = project();
+    approved_with_roles(&root);
+    let mut app = after_a_failed_start(&root, "claude", "native_output_unavailable");
+    press(&mut app, "[Start in Codex]");
+    // This start is a real one: only a broker looks for an agent's program, or runs it, and
+    // this folder has none, so it never comes to the person's own Codex.
+    assert!(!cellix_agent::socket_path(&root).exists());
+    press(&mut app, "[Move the lead]");
+    let read = manage::read(&root).unwrap();
+    assert_eq!(read.lead.as_deref(), Some("codex"));
+    assert!(app.setup_page.as_ref().unwrap().lead_start.is_some());
+    lead_answered(&mut app);
+    let (said, _) = app.setup_page.as_ref().unwrap().team_note.clone().unwrap();
+    assert!(said.contains("workspace broker didn't answer"), "{said}");
+    let launch = lead_start::inspect(&root).unwrap()["launch"].clone();
+    assert_eq!(launch["state"], "requested", "taken up by a broker");
+    assert!(app.dock.sessions.is_empty());
+}
+
 /// A recorded approval that can't be used, as one from before a restart that changed its
 /// folder's disk number, says so on the setup page with the way out, where a harness never
 /// approved says nothing of the kind; and Give still offers the harness, saying why it can't

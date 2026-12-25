@@ -60,10 +60,12 @@ mod tests {
         let tabs = [
             Tab {
                 name: "Claude Code".into(),
+                key: "Claude Code".into(),
                 pid: 10,
             },
             Tab {
                 name: "Terminal".into(),
+                key: "Terminal".into(),
                 pid: 20,
             },
         ];

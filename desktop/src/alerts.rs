@@ -14,6 +14,20 @@ const HISTORY: usize = 64;
 pub(crate) const GO_TO_TAB: &str = "Go to Tab";
 /// The button of an answer to a comment, as the terminal's Notifications has it.
 const OPEN_THREAD: &str = "Open Thread";
+
+/// What the button that opens a row of `kind` says, by the key of what it opens where that still
+/// waits, and whether its tab is `unknown`, which lists the agents.
+fn opens(key: Option<&str>, kind: &str, unknown: bool) -> &'static str {
+    let Some(key) = key else {
+        return "Open workspace";
+    };
+    let own = if kind == "Reply" {
+        OPEN_THREAD
+    } else {
+        GO_TO_TAB
+    };
+    cellix_wire::InboxItem::pressed(key, unknown).unwrap_or(own)
+}
 const GAP: Duration = Duration::from_secs(5);
 /// How long a workspace is in front before its finished news counts as seen (#171).
 const SEEN: Duration = Duration::from_secs(2);
@@ -34,6 +48,9 @@ pub struct Item {
     /// to that workspace's own server; it's never drawn or said.
     #[serde(skip)]
     pub key: Option<String>,
+    /// No tab is known to be its agent's, so opening it lists the agents: from a summary.
+    #[serde(skip)]
+    pub unknown_tab: bool,
     /// The agent that asks, by its tab's name: from a summary, as `key` is, and only for an
     /// ask. A workspace's line in the sidebar names it (#171).
     #[serde(skip)]
@@ -42,6 +59,17 @@ pub struct Item {
     /// this request alone. 0 where it isn't known.
     #[serde(skip)]
     pub occurrence: u64,
+    /// What a note says under its title, where its key says it's one: a kernel's process and
+    /// where to end it, which tells two of one notebook apart. From a summary.
+    #[serde(skip)]
+    pub detail: Option<String>,
+}
+
+impl Item {
+    /// Whether it's a note, by its key, rather than something done.
+    fn is_note(&self) -> bool {
+        (self.key.as_deref()).is_some_and(cellix_wire::InboxItem::is_note)
+    }
 }
 
 /// How long a dismissed request may still be in what its server says before it's shown again:
@@ -322,6 +350,8 @@ impl Center {
                     age: *age,
                     key: None,
                     occurrence: 0,
+                    unknown_tab: false,
+                    detail: None,
                     // The agent an ask names first, as a hook's detail has it.
                     who: (text.split_once(" asks").map(|(who, _)| who.to_owned()))
                         .filter(|_| *needs),
@@ -336,6 +366,47 @@ impl Center {
                 }
             }
         }
+    }
+
+    /// Rows with no tab to go to, as a workspace sends them: an agent's wish to start another,
+    /// which its card asks, and a finished turn whose tab has closed since (#365). With
+    /// `kernel`, that turn and a notebook's kernel nobody saw end, a note that opens it (#322).
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) fn preview_no_tab(&mut self, entry: &Bookmark, kernel: bool) {
+        self.preview = true;
+        let row = |key: &str, kind: &str, title: &str, age| Item {
+            id: key.into(),
+            announce: None,
+            title: title.into(),
+            kind: kind.into(),
+            needs: kind == "Permission",
+            age,
+            key: Some(key.into()),
+            occurrence: 0,
+            unknown_tab: true,
+            detail: None,
+            who: None,
+        };
+        let first = match kernel {
+            true => row(
+                "kernel:7",
+                "Finished",
+                "The kernel of analysis.ipynb may still run",
+                60,
+            ),
+            false => row(
+                "start:reviewer#1",
+                "Permission",
+                "Claude Code wants to start Codex as reviewer",
+                60,
+            ),
+        };
+        let done = row("done:1", "Finished", "Codex finished its turn", 240);
+        let mut items = [first, done];
+        items[0].detail = kernel.then(|| {
+            "Process 48213 wasn't seen to end. If it still runs, end it in Activity Monitor".into()
+        });
+        self.sync(entry, &items, Some(Instant::now()), true);
     }
 
     fn sync(&mut self, entry: &Bookmark, items: &[Item], at: Option<Instant>, live: bool) {
@@ -370,6 +441,7 @@ impl Center {
         let waiting: Vec<Waiting> = (rows.iter())
             .map(|(r, title)| Waiting {
                 kind: &r.item.kind,
+                key: r.item.key.as_deref(),
                 title,
                 who: r.item.who.as_deref(),
                 age: r.age(now),
@@ -428,9 +500,10 @@ impl Center {
     }
 
     /// Whether a row is finished news rather than something still waiting on
-    /// the person: everything but a request that's current.
+    /// the person: everything but a request that's current, and a note that only Dismiss
+    /// takes away while it stands (`InboxItem::is_note`).
     fn finished(row: &Row) -> bool {
-        !row.dismissed && !(row.item.needs && row.current)
+        !row.dismissed && !((row.item.needs || row.item.is_note()) && row.current)
     }
 
     /// How many rows Clear finished would take away.
@@ -560,7 +633,7 @@ fn approval_colour(ui: &Ui) -> egui::Color32 {
 /// What a notification wants of the person as a pill of its colour, its shape and its verb in
 /// it, every pill as wide as the widest verb's so the titles line up, with more than 8 px of
 /// air before the shape and after the verb (#127, the person's pick C).
-fn want_pill(ui: &mut Ui, kind: &str) -> egui::Response {
+fn want_pill(ui: &mut Ui, want: cellix_components::want::Want) -> egui::Response {
     use cellix_components::want::Want;
     let theme = cellix_components::theme::Theme::named(Some(if ui.visuals().dark_mode {
         "dark"
@@ -582,7 +655,6 @@ fn want_pill(ui: &mut Ui, kind: &str) -> egui::Response {
     // Tall enough that the ring keeps 8 px of air over and under it.
     let size = vec2(AIR + SHAPE + GAP + widest + AIR, 22.);
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    let want = Want::of_kind(kind);
     let fill = rgb(want.colour(&theme));
     let ink = rgb(want.ink(&theme));
     let p = ui.painter();
@@ -920,13 +992,23 @@ impl Desktop {
                             ui.horizontal(|ui| {
                                 // What it wants of the person, the same pill as in the
                                 // terminal and the App's list (#127).
-                                want_pill(ui, &row.item.kind)
-                                    .on_hover_text(category(&row.item.kind));
+                                let (kind, key) = (&row.item.kind, row.item.key.as_deref());
+                                let about = match row.item.is_note() {
+                                    true => "Notebook kernel",
+                                    false => category(kind),
+                                };
+                                let want = cellix_components::want::Want::of_row(kind, key);
+                                want_pill(ui, want).on_hover_text(about);
                                 ui.add(
                                     Label::new(RichText::new(title(&row.item.title)).size(15.))
                                         .truncate(),
                                 );
                             });
+                            if let Some(detail) = &row.item.detail {
+                                ui.add_space(3.);
+                                let words = RichText::new(detail).size(12.).color(muted);
+                                ui.add(Label::new(words).wrap());
+                            }
                             ui.add_space(3.);
                             ui.horizontal_wrapped(|ui| {
                                 // The pills Open and Stop are on the Ports tab: one button
@@ -937,13 +1019,8 @@ impl Desktop {
                                 // What still waits, by its key, opens where it waits, as Go to
                                 // Tab does in the terminal; the rest opens its workspace.
                                 let key = row.item.key.clone().filter(|_| row.current);
-                                let word = if key.is_some() && row.item.kind == "Reply" {
-                                    OPEN_THREAD
-                                } else if key.is_some() {
-                                    GO_TO_TAB
-                                } else {
-                                    "Open workspace"
-                                };
+                                let word =
+                                    opens(key.as_deref(), &row.item.kind, row.item.unknown_tab);
                                 let open = Button::new(RichText::new(word).color(accent))
                                     .fill(accent.gamma_multiply(0.12))
                                     .corner_radius(pill);
@@ -1045,6 +1122,8 @@ mod tests {
             kind: if needs { "Plan" } else { "TestFailed" }.into(),
             age: 0,
             key: None,
+            unknown_tab: false,
+            detail: None,
             who: None,
             occurrence: 0,
         }
@@ -1142,6 +1221,28 @@ mod tests {
             .filter(|r| !r.dismissed)
             .count();
         assert_eq!(left, 1, "a cleared update stays cleared");
+    }
+
+    /// A kernel that may still run is a note, not something done: Clear finished leaves it, its
+    /// workspace's line says so, and Dismiss alone takes it away (#322).
+    #[test]
+    fn a_kernels_note_is_no_finished_turn() {
+        let start = Instant::now();
+        let mut center = Center::default();
+        let local = bookmark("");
+        let mut kernel = item("kernel", false);
+        kernel.kind = "Finished".into();
+        kernel.key = Some("kernel:7".into());
+        center.sync(&local, &[kernel], Some(start), true);
+        assert_eq!(
+            center.line(&local).map(|line| line.want),
+            Some(cellix_components::want::Want::Notice)
+        );
+        assert_eq!(center.finished_count(), 0);
+        center.clear_finished();
+        assert!(!center.sources[0].rows[0].dismissed);
+        center.sources[0].rows[0].dismiss();
+        assert!(center.line(&local).is_none());
     }
 
     #[test]
@@ -1582,6 +1683,8 @@ mod tests {
         let (orchard, docs) = (tab("orchard"), tab("docs"));
         app.tabs.extend([orchard, docs]);
         let ask = "start:claude#1";
+        // A wish to start another is asked by its card, which is what a press shows.
+        const SHOWS: &str = "Show Question";
         let mut server = serve(&mut app.tabs[0].client, &ctx, &[ask]);
         let show = |app: &mut Desktop| {
             app.select(1);
@@ -1592,11 +1695,11 @@ mod tests {
         };
         let words = show(&mut app);
         assert!(
-            words.iter().any(|w| w == GO_TO_TAB) && !words.iter().any(|w| w == "Open workspace"),
+            words.iter().any(|w| w == SHOWS) && !words.iter().any(|w| w == "Open workspace"),
             "{words:?}"
         );
         // Live: its workspace comes forward, and its server is asked at once.
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         assert_eq!((app.current, app.page == crate::Page::Session), (0, true));
         assert_eq!(commands(&mut server), [WireCommand::Attend(ask.into())]);
         // Away, as when the Mac slept: the row is last known, and still goes there.
@@ -1606,7 +1709,7 @@ mod tests {
             words.iter().any(|w| w == "Offline · last known"),
             "{words:?}"
         );
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         assert_eq!(app.current, 0);
         assert_eq!(app.tabs[0].client.going_and_said(), (Some(ask), None));
         assert!(
@@ -1619,7 +1722,7 @@ mod tests {
         // Answered while it was away: it opens, says so, and asks its server nothing.
         app.tabs[0].client.fake_away();
         show(&mut app);
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         let mut later = serve(&mut app.tabs[0].client, &ctx, &[]);
         assert_eq!(app.current, 0);
         assert!(commands(&mut later).is_empty());
@@ -1631,7 +1734,7 @@ mod tests {
         let mut again = serve(&mut app.tabs[0].client, &ctx, &[ask]);
         app.tabs[0].client.fake_away();
         show(&mut app);
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
         app.select(1);
         assert_eq!(app.tabs[0].client.going_and_said().0, None);
         let mut quiet = serve(&mut app.tabs[0].client, &ctx, &[ask]);
@@ -1641,8 +1744,8 @@ mod tests {
         let mut docs = serve(&mut app.tabs[1].client, &ctx, &[theirs]);
         app.tabs[0].client.fake_away();
         show(&mut app);
-        press(&mut app, &ctx, ("orchard", GO_TO_TAB));
-        press(&mut app, &ctx, ("docs", GO_TO_TAB));
+        press(&mut app, &ctx, ("orchard", SHOWS));
+        press(&mut app, &ctx, ("docs", SHOWS));
         assert_eq!(app.current, 1);
         assert_eq!(commands(&mut docs), [WireCommand::Attend(theirs.into())]);
         assert_eq!(app.tabs[0].client.going_and_said().0, None);
@@ -2331,5 +2434,68 @@ exec '{cli}' "$@""#,
             let words = paint(&mut app, &ctx, vec![]);
             assert_eq!(words.iter().any(|w| w.0 == "Needs you"), needs, "{kind:?}");
         }
+    }
+
+    /// A row of a session no agent here is known to be says that it lists them, as the terminal's
+    /// does, never that it goes to a tab (codex-review on #347).
+    #[test]
+    fn a_row_of_an_earlier_session_says_it_lists_the_agents() {
+        assert_eq!(opens(Some("runs:12"), "Finished", false), "Show Agents");
+        assert_eq!(opens(Some("ended:12"), "Finished", false), "Show Agents");
+        assert_eq!(
+            opens(Some("stopped-since:1-2"), "Finished", true),
+            "Show to Resume"
+        );
+        assert_eq!(opens(Some("kernel:7"), "Finished", true), "Open Notebook");
+        assert_eq!(opens(Some("done:a"), "Finished", false), GO_TO_TAB);
+        assert_eq!(opens(Some("done:a"), "Reply", false), OPEN_THREAD);
+        assert_eq!(opens(None, "Reply", false), "Open workspace");
+    }
+
+    /// Under a kernel's note stand its process and where to end it, whole, so two of one
+    /// notebook are told apart (#322).
+    #[cfg(unix)]
+    #[test]
+    fn a_kernels_card_shows_its_process() {
+        use cellix_wire::InboxKind as Wire;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        let title = "The kernel of analysis.ipynb may still run";
+        let note = |key, says| waits(Wire::Finished, key, title, says, 5);
+        let says = [
+            "Process 41 wasn't seen to end",
+            "Process 42 wasn't seen to end",
+        ];
+        let items = vec![note("kernel:a-1", says[0]), note("kernel:a-2", says[1])];
+        let _server = serve_items(&mut app.tabs[0].client, &ctx, items);
+        app.notify(&ctx);
+        app.page = crate::Page::Notifications;
+        let words = paint(&mut app, &ctx, vec![]);
+        for says in says {
+            assert!(words.iter().any(|w| w.0 == says), "{says}: {words:?}");
+        }
+    }
+
+    /// A row whose agent's tab isn't known says that it lists the agents, and a wish to start
+    /// another that it shows its question, tab or none: what the workspace does at the press.
+    #[test]
+    fn a_row_without_a_known_tab_never_says_it_goes_to_one() {
+        for key in [
+            "ask:a",
+            "done:a",
+            "compacting:a",
+            "context:1-2",
+            "clash:port:3000",
+        ] {
+            assert_eq!(opens(Some(key), "Question", false), GO_TO_TAB, "{key}");
+            assert_eq!(opens(Some(key), "Question", true), "Show Agents", "{key}");
+        }
+        for unknown in [false, true] {
+            let start = opens(Some("start:helper#1"), "Permission", unknown);
+            assert_eq!(start, "Show Question");
+        }
+        assert_eq!(opens(Some("reply:1"), "Reply", false), OPEN_THREAD);
+        assert_eq!(opens(None, "Question", true), "Open workspace");
     }
 }

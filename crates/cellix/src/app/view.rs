@@ -194,6 +194,9 @@ pub struct View {
     /// The workspace's question as this window last drew it, which its keys and presses
     /// answer against (`App::confirm_seen`).
     pub(super) dialog_drawn: std::cell::RefCell<Option<super::DialogDrawn>>,
+    /// The kernels nobody saw end that this window's draws say at the foot now, and the first
+    /// draw that did (`App::note_unsure_drawn`).
+    pub(super) unsure_drawn: std::cell::RefCell<Option<UnsureDrawn>>,
     /// The stopped session whose card this window drew last, by its tab's key, until a press
     /// on the card takes it: a press answers the card that was drawn when it was made, once
     /// (#137, codex-106 on a485b0d0).
@@ -430,6 +433,7 @@ impl View {
             status_browser: std::cell::Cell::new(None),
             status_zoom: std::cell::Cell::new(None),
             dialog_drawn: std::cell::RefCell::new(None),
+            unsure_drawn: std::cell::RefCell::new(None),
             card_drawn: std::cell::RefCell::new(None),
             todo_rows: std::cell::RefCell::default(),
             draws: std::cell::RefCell::default(),
@@ -577,6 +581,20 @@ pub struct Outgoing {
     pub attention: Option<&'static str>,
 }
 
+impl View {
+    /// Those of `unsure_drawn` once the window has shown that draw, and whether in full.
+    pub(super) fn unsure_shown(&self) -> Vec<(u64, bool)> {
+        let drawn = self.unsure_drawn.borrow();
+        let shown = drawn
+            .as_ref()
+            .filter(|(number, _)| self.draws.borrow().seen(*number));
+        shown.map_or_else(Vec::new, |(_, ids)| ids.clone())
+    }
+}
+
+/// A draw's number, and the kernels nobody saw end that its foot said, each with whether in full.
+type UnsureDrawn = (u64, Vec<(u64, bool)>);
+
 /// What came of a server's window trying to let its workspace go on Quit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LetGo {
@@ -697,7 +715,9 @@ impl App {
         if !self.view.steady {
             return LetGo::NotServed;
         }
-        if !self.keep_running && (self.stop_confirmed || !self.dock.busy().is_empty()) {
+        self.save_results();
+        let runs = !self.dock.busy().is_empty() || self.cells_run() || self.results_refused();
+        if !self.keep_running && (self.stop_confirmed || runs) {
             return LetGo::NotServed;
         }
         // The edits are let go of only once they're on disk: otherwise the window asks about
@@ -717,6 +737,7 @@ impl App {
     /// A window went: its view goes with it. The last view stays, since an `App` always
     /// draws for one.
     pub fn remove_view(&mut self, view: ViewId) {
+        self.retire_leaving(view);
         if let Some(at) = self.views.parked.iter().position(|(id, _)| *id == view) {
             self.views.parked.remove(at);
         } else if view == self.views.current && !self.views.parked.is_empty() {
@@ -1192,7 +1213,7 @@ impl App {
                     title: item.title.clone(),
                     detail: item.detail.clone(),
                     ago_ms: ago(item.since),
-                    target: target_to_wire(&item.target),
+                    target: target_to_wire(&self.listed_target(item)),
                     answerable: self.answerable(&item.key),
                     folder: String::new(),
                     place: title.clone(),

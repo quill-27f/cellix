@@ -2,7 +2,7 @@ cellix-crossterm is crossterm 0.29.0 (https://github.com/crossterm-rs/crossterm,
 LICENSE), published under another name so that every way of installing Cellix, crates.io
 included, has the changes below. The library is still named `crossterm`.
 
-What changed, and only this, in three parts. Each change is marked "cellix-crossterm".
+What changed, and only this, in four parts. Each change is marked "cellix-crossterm".
 
 The first is in src/event/source/unix/mio.rs, the input source on macOS and the other Unix
 systems without the use-dev-tty feature.
@@ -52,6 +52,19 @@ give unless it's used.
   repeated or a button going down, after which the tty isn't read again until more is there.
   Anything else it turns out to be is given. Without a call to it, every sequence gives its
   event, as upstream.
+
+The fourth is what begins `ESC [ ?`, in src/event/sys/unix/parse.rs, source/unix.rs, mio.rs and
+tty.rs. Upstream waits for a `c` or a `u` behind it, whatever comes before one, so a report of
+another kind held every key, press and focus change till then.
+
+- Only a terminal's report goes on with it: numbers and `;`, at most 48 bytes, and then `c`, `u` or
+  `$ y`, or `997 ; 1 n` and `997 ; 2 n`, that the system went dark or light. The last two kinds are
+  dropped as they're read, since upstream has no event for them.
+- At the first byte that isn't one's, or 250 ms after the `?` however it's cut, what there was is
+  keys, given in order, and what came next is what it is by itself. Where the program reads again
+  only after that and finds all the rest there, it's dropped, and counts as no answer.
+- The `?` of keys given back so has KeyEventState::NO_REPORT, so that a program which looks for
+  answers in keys itself knows that these have been held for one.
 
 What else differs from crossterm's package: its examples, CHANGELOG and docs are left out, with
 the dev-dependencies only the examples used. Its doc tests aren't run

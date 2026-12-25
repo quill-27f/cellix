@@ -615,6 +615,49 @@ thread_local! {
     pub(crate) static AFTER_NUMBERED: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
 }
 
+/// An edit at one place: what stands there, what's put in its place, and where the caret
+/// is in that.
+struct Tracked {
+    from: usize,
+    to: usize,
+    text: String,
+    caret: usize,
+}
+
+/// What a tracked deletion takes at one place.
+#[derive(Clone, Copy, Debug)]
+struct Take {
+    from: usize,
+    to: usize,
+    how: Taken,
+}
+
+/// How it takes it. In the order in which one counts where two take the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Taken {
+    /// It simply goes: a line's end, or words of a suggestion.
+    Gone,
+    /// The character next to a caret, crossed out.
+    Next,
+    /// What's selected, crossed out.
+    Selected,
+    /// Nothing: a caret that stays.
+    Nothing,
+}
+
+impl Taken {
+    fn is_crossed(self) -> bool {
+        matches!(self, Self::Next | Self::Selected)
+    }
+}
+
+/// `text` with `end` for each `\n`, and where the place `at` in it is then.
+fn ending_so(text: &str, at: usize, end: &str) -> (String, usize) {
+    let ends = text.chars().take(at).filter(|c| *c == '\n').count();
+    let at = at + ends * (end.len() - 1);
+    (cellix_core::line_end::ending(text, end), at)
+}
+
 impl Editor {
     pub fn new(buffer: Buffer, measure: Rc<dyn Measure>, registry: Rc<Registry>) -> Self {
         // A file of definitions is code: it has no page to show.
@@ -1918,15 +1961,18 @@ impl Editor {
         let at_end = head == start + line.chars().count();
         match rendered::enter_intent(&line) {
             Intent::Continue(marker) if at_end => {
-                self.buffer
-                    .replace(&mut self.selections, &format!("\n{marker}"));
+                let text = self.with_its_ends(&format!("\n{marker}"));
+                self.buffer.replace(&mut self.selections, &text);
             }
             Intent::EndList(hidden) => {
                 self.buffer
                     .replace_range(&mut self.selections, start, start + hidden, "");
                 self.selections.set_single(Selection::cursor(start));
             }
-            _ => self.buffer.replace(&mut self.selections, "\n"),
+            _ => {
+                let end = self.with_its_ends("\n");
+                self.buffer.replace(&mut self.selections, &end);
+            }
         }
     }
 
@@ -1957,18 +2003,57 @@ impl Editor {
         }
     }
 
-    /// Backspace at the start of an item or heading removes its marker in one step.
-    fn backspace_on_page(&mut self) {
-        let (line, start) = self.line_of_head();
-        let hidden = rendered::hidden_prefix(&line);
-        let primary = self.selections.primary();
-        if primary.is_empty() && hidden > 0 && primary.head == start + hidden {
-            self.buffer
-                .replace_range(&mut self.selections, start, start + hidden, "");
-            self.selections.set_single(Selection::cursor(start));
-        } else {
-            self.buffer.delete_backward(&mut self.selections);
+    /// The selections with each caret where the page shows it. The editor's own stay as they are,
+    /// for an undo to give back.
+    fn places_on_page(&self, area: Rect) -> Selections {
+        let rows = self.page(area);
+        let mut places = self.selections.clone();
+        places.move_carets(|at| rendered::snap(&rows, at));
+        places.stand_whole(self.buffer.rope());
+        places
+    }
+
+    /// Deletes what's selected `from` each place, or what's next to its caret. Backspace right
+    /// after the marks a line starts with, which the page hides, takes those whole: a heading or
+    /// a list item becomes a paragraph.
+    fn delete_on_page(&mut self, from: &Selections, forward: bool) {
+        let rope = self.buffer.rope();
+        let mut ranges: Vec<(usize, usize)> = (from.iter())
+            .map(|s| {
+                if !s.is_empty() {
+                    return (s.start(), s.end());
+                }
+                if forward {
+                    return (s.head, cellix_core::line_end::after(rope, s.head));
+                }
+                // The page's lines end at a line feed alone.
+                let back = rope.chars_at(s.head).reversed();
+                let start = s.head - back.take_while(|c| *c != '\n').count();
+                let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
+                let line: String = rest.collect();
+                let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
+                if hidden > 0 && s.head == start + hidden {
+                    (start, s.head)
+                } else {
+                    (cellix_core::line_end::before(rope, s.head), s.head)
+                }
+            })
+            .collect();
+        ranges.sort_unstable();
+        let mut plans: Vec<Tracked> = Vec::new();
+        for (from, to) in ranges {
+            match plans.last_mut() {
+                // What two of them take goes once.
+                Some(last) if from < last.to => last.to = last.to.max(to),
+                _ => plans.push(Tracked {
+                    from,
+                    to,
+                    text: String::new(),
+                    caret: 0,
+                }),
+            }
         }
+        self.track(plans);
     }
 
     /// Tab moves between table cells, and otherwise indents.
@@ -2152,6 +2237,30 @@ impl Editor {
 
     fn line_len(&self, line: usize) -> usize {
         self.buffer.position(line, usize::MAX) - self.buffer.rope().line_to_char(line)
+    }
+
+    /// `text`, whose lines end in `\n`, with each ending as the file's own do.
+    fn with_its_ends(&self, text: &str) -> String {
+        let end = cellix_core::line_end::of(self.buffer.rope());
+        cellix_core::line_end::ending(text, end)
+    }
+
+    /// What the lines from `first` to `last` end in, by the first: the file's own where they're
+    /// one.
+    fn ends_between(&self, first: usize, last: usize) -> &'static str {
+        if first == last {
+            cellix_core::line_end::of(self.buffer.rope())
+        } else if self.end_of_line(first).ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// What ends this line, whichever it is, and nothing on the last.
+    fn end_of_line(&self, line: usize) -> String {
+        let text = self.buffer.rope().line(line).to_string();
+        text[text.trim_end_matches(['\n', '\r']).len()..].to_string()
     }
 
     pub fn line_text(&self, line: usize) -> String {
@@ -3264,18 +3373,27 @@ impl Editor {
         if self.run_view(command, area) {
             return;
         }
+        // Not what the next match is looked for by, which was found as it is.
+        if !matches!(
+            command,
+            Command::SelectNextMatch | Command::SelectAllMatches
+        ) {
+            self.stand_whole();
+        }
         let page = area.h.max(2) as usize - 1;
         if self.rendered {
             let text_area = self.text_area(area);
             self.prepare_for_command(command, text_area);
             let handled = match command {
                 Command::Move(direction, extend) => self.move_on_page(text_area, direction, extend),
-                Command::DeleteBackward if self.tracking => {
-                    self.tracked_delete(false);
-                    true
-                }
-                Command::DeleteForward if self.tracking => {
-                    self.tracked_delete(true);
+                Command::DeleteBackward | Command::DeleteForward => {
+                    let forward = command == Command::DeleteForward;
+                    let from = self.places_on_page(text_area);
+                    if self.tracking {
+                        self.tracked_delete(&from, forward, true);
+                    } else {
+                        self.delete_on_page(&from, forward);
+                    }
                     true
                 }
                 Command::Newline if self.selection_in_table(text_area) => {
@@ -3292,10 +3410,6 @@ impl Editor {
                 }
                 Command::Newline => {
                     self.enter_on_page();
-                    true
-                }
-                Command::DeleteBackward => {
-                    self.backspace_on_page();
                     true
                 }
                 Command::Indent => {
@@ -3497,15 +3611,19 @@ impl Editor {
         true
     }
 
+    /// No edit and no motion goes by a place between the halves of a `\r\n`, where a found `\n`
+    /// can leave the caret. Each begins with this, before it looks where the caret is.
+    pub(crate) fn stand_whole(&mut self) {
+        self.selections.stand_whole(self.buffer.rope());
+    }
+
     /// Edits start from a visible place. Moves start wherever the caret is.
     fn prepare_for_command(&mut self, command: Command, area: Rect) {
-        if matches!(
-            command,
-            Command::Newline | Command::DeleteBackward | Command::DeleteForward | Command::Indent
-        ) {
+        if matches!(command, Command::Newline | Command::Indent) {
+            let rows = self.page(area);
             let primary = self.selections.primary();
             if primary.is_empty() {
-                let at = rendered::snap(&self.page(area), primary.head);
+                let at = rendered::snap(&rows, primary.head);
                 self.selections.set_single(Selection::cursor(at));
             }
         }
@@ -3537,7 +3655,9 @@ impl Editor {
     /// bracket on a line of its own: at each caret by what stands around it, once what's selected
     /// there has gone.
     fn newline(&mut self) {
+        self.stand_whole();
         let rope = self.buffer.rope();
+        let end = self.with_its_ends("\n");
         let texts: Vec<(String, usize)> = (self.selections.iter())
             .map(|s| {
                 let line = rope.line(rope.char_to_line(s.start()));
@@ -3557,10 +3677,10 @@ impl Editor {
                 } else {
                     String::new()
                 };
-                let inner = format!("\n{indent}{unit}");
+                let inner = format!("{end}{indent}{unit}");
                 let caret = inner.chars().count();
                 let closing = if closes {
-                    format!("\n{indent}")
+                    format!("{end}{indent}")
                 } else {
                     String::new()
                 };
@@ -3574,6 +3694,7 @@ impl Editor {
     /// Types a character, closing brackets and quotes, wrapping a selection in them, and
     /// stepping over a closing one that's already there.
     pub fn type_char(&mut self, c: char) {
+        self.stand_whole();
         if self.tracking && self.rendered {
             self.tracked_type(c.encode_utf8(&mut [0; 4]));
             return;
@@ -3694,7 +3815,12 @@ impl Editor {
                 }
             })
             .collect();
-        let text = changed.join("\n");
+        // Each keeps the end it had.
+        let ends = (first..last).map(|line| self.end_of_line(line));
+        let ends = ends.chain([String::new()]);
+        let text: String = (changed.into_iter().zip(ends))
+            .flat_map(|(line, end)| [line, end])
+            .collect();
         self.buffer
             .replace_range(&mut self.selections, start, end, &text);
         self.selections
@@ -3715,21 +3841,25 @@ impl Editor {
         let Some(other) = other else {
             return;
         };
-        let head = self.selections.primary().head;
+        // From between the halves of the line's end, as from before it.
+        let head = self.selections.primary().head.min(end);
         let block = rope.slice(start..end).to_string();
         let neighbour = self.line_text(other);
+        // The upper one's end stays between them, and the lower one's, if any, after both.
+        let between = self.end_of_line(if by < 0 { other } else { last });
         let (from, to, text, moved) = if by < 0 {
             let from = rope.line_to_char(other);
             (
                 from,
                 end,
-                format!("{block}\n{neighbour}"),
+                format!("{block}{between}{neighbour}"),
                 from + head - start,
             )
         } else {
             let to = rope.line_to_char(other) + neighbour.chars().count();
-            let shift = neighbour.chars().count() + 1;
-            (start, to, format!("{neighbour}\n{block}"), head + shift)
+            let shift = neighbour.chars().count() + between.len();
+            let text = format!("{neighbour}{between}{block}");
+            (start, to, text, head + shift)
         };
         self.buffer
             .replace_range(&mut self.selections, from, to, &text);
@@ -3746,9 +3876,9 @@ impl Editor {
         } else {
             rope.len_chars()
         };
-        // The last line takes the newline before it instead.
-        let start = if end == rope.len_chars() && first > 0 && start > 0 {
-            start - 1
+        // The last line, with no end of its own, takes the one before it instead.
+        let start = if last + 1 == lines && first > 0 {
+            cellix_core::line_end::before(rope, start)
         } else {
             start
         };
@@ -3770,9 +3900,9 @@ impl Editor {
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         let (at, text) = if above {
-            (start, format!("{indent}\n"))
+            (start, self.with_its_ends(&format!("{indent}\n")))
         } else {
-            (end, format!("\n{indent}"))
+            (end, self.with_its_ends(&format!("\n{indent}")))
         };
         self.buffer
             .replace_range(&mut self.selections, at, at, &text);
@@ -3787,11 +3917,11 @@ impl Editor {
     fn duplicate_line(&mut self) {
         let (_, _, start, end) = self.selected_lines();
         let block = self.buffer.rope().slice(start..end).to_string();
-        let head = self.selections.primary().head;
-        let copy = format!("\n{block}");
+        let head = self.selections.primary().head.min(end);
+        let copy = format!("{}{block}", self.with_its_ends("\n"));
         self.buffer
             .replace_range(&mut self.selections, end, end, &copy);
-        let at = head + block.chars().count() + 1;
+        let at = head + copy.chars().count();
         self.selections.set_single(Selection::cursor(at));
     }
 
@@ -3853,6 +3983,7 @@ impl Editor {
 
     /// Deletes from the cursor to where a motion lands, or just the selection if any.
     fn delete_to(&mut self, motion: Motion) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             let mut moved = self.selections.clone();
@@ -3863,12 +3994,12 @@ impl Editor {
             (primary.start(), primary.end())
         };
         if self.tracking && self.rendered {
-            self.selections.set_single(Selection {
+            let taken = Selections::single(Selection {
                 anchor: start,
                 head: end,
                 goal: None,
             });
-            self.tracked_delete(false);
+            self.tracked_delete(&taken, false, false);
             return;
         }
         self.buffer
@@ -3877,6 +4008,7 @@ impl Editor {
     }
 
     fn toggle_inline(&mut self, marker: &str) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             self.buffer.word_at(primary.head)
@@ -3941,6 +4073,7 @@ impl Editor {
     }
 
     fn toggle_lines(&mut self, format: Format) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
@@ -3962,6 +4095,7 @@ impl Editor {
 
     /// Wraps the word or selection in a command, or takes it back out.
     fn toggle_command(&mut self, open: &str) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             self.buffer.word_at(primary.head)
@@ -4008,6 +4142,7 @@ impl Editor {
     }
 
     fn set_section(&mut self, level: u8) {
+        self.stand_whole();
         let (line, plain) = self.line_as_text();
         let start = self.buffer.rope().line_to_char(line);
         let end = start + self.line_len(line);
@@ -4025,6 +4160,7 @@ impl Editor {
 
     /// Puts the selected lines in an environment, each one an `\\item` if it's a list.
     fn wrap_environment(&mut self, name: &str, items: bool) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
@@ -4087,6 +4223,7 @@ impl Editor {
 
     /// Makes the word or selection a link to `address`.
     pub fn make_link(&mut self, address: &str) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             self.buffer.word_at(primary.head)
@@ -4133,6 +4270,7 @@ impl Editor {
 
     /// Puts text in a block of its own below this line, with the caret `caret` chars in.
     pub fn insert_block(&mut self, block: &str, caret: usize) {
+        self.stand_whole();
         let head = self.selections.primary().head;
         let rope = self.buffer.rope();
         let line = rope.char_to_line(head);
@@ -4210,10 +4348,18 @@ impl Editor {
     }
 
     /// The one place a file is written from. A notebook's results that couldn't be saved are
-    /// noted, however it was to be saved, until a save succeeds (#304).
+    /// noted, however it was to be saved, until a save succeeds (#304). One whose file changed
+    /// under it is written only `over` what the person was asked about, whoever saves: its
+    /// results are saved without a key pressed, and went over a newer file (#322).
     fn write(&mut self, over: Option<cellix_core::OnDisk>) -> io::Result<()> {
         let results = self.notebook.as_ref().is_some_and(Notebook::unsaved);
-        let written = self.write_through(over);
+        let written = if self.notebook.is_some() && self.conflict && over.is_none() {
+            // Refused as any save over a changed file is, so whoever saves asks as for that.
+            let deleted = self.buffer.seen_disk() == Some(cellix_core::OnDisk::Absent);
+            Err(io::Error::other(cellix_core::ChangedOnDisk { deleted }))
+        } else {
+            self.write_through(over)
+        };
         self.results_failed = results && written.is_err();
         written
     }
@@ -4235,6 +4381,12 @@ impl Editor {
             book.saved(&page);
         }
         Ok(())
+    }
+
+    /// Whether its file lacks something it holds: edits, or a cell's finished result, which can
+    /// wait there with the text as saved, as while another cell runs (#322).
+    pub fn holds_unsaved(&self) -> bool {
+        self.buffer.is_dirty() || self.notebook.as_ref().is_some_and(Notebook::unsaved)
     }
 
     /// Saves the results of cells that ran, where nothing else here waits to be saved: they
@@ -4372,6 +4524,7 @@ impl Editor {
 
     /// Adds a cell after the one the caret is in, with the caret ready in it.
     pub fn insert_cell(&mut self, code: bool) {
+        self.stand_whole();
         let language = self
             .notebook
             .as_ref()
@@ -4592,19 +4745,12 @@ impl Editor {
         self.tracking
     }
 
-    /// Where typing goes: a caret inside something crossed out stands after it.
-    fn tracked_head(&self, changes: &[Change]) -> usize {
-        let head = self.selections.primary().head;
-        let deleted = changes
-            .iter()
-            .find(|c| c.kind == Kind::Delete && c.start < head && head < c.end);
-        deleted.map_or(head, |c| c.end)
-    }
-
     /// Takes out what's selected, as a suggestion if changes are being tracked.
     pub fn cut_selection(&mut self) {
+        self.stand_whole();
         if self.tracking && self.rendered {
-            self.tracked_delete(false);
+            // Where nothing is selected, nothing was copied either.
+            self.tracked_delete(&self.selections.clone(), false, false);
         } else {
             self.buffer.replace(&mut self.selections, "");
         }
@@ -4613,8 +4759,8 @@ impl Editor {
     /// Puts what's pasted, whose lines end in `\n`, at the caret or over what's selected, each
     /// line ending as the file's own do; as a suggestion if changes are being tracked.
     pub fn paste(&mut self, text: &str) {
-        let end = cellix_core::line_end::of(self.buffer.rope());
-        let text = cellix_core::line_end::ending(text, end);
+        self.stand_whole();
+        let text = self.with_its_ends(text);
         if self.tracking && self.rendered {
             self.tracked_type(&text);
         } else {
@@ -4622,70 +4768,225 @@ impl Editor {
         }
     }
 
-    /// Adds text as a suggestion, joining the one the caret is at the end of.
-    fn tracked_type(&mut self, text: &str) {
-        if !self.selections.primary().is_empty() {
-            self.tracked_delete(false);
-            let changes = self.changes();
-            let head = self.selections.primary().head;
-            if let Some(change) = changes.iter().find(|c| c.start == head) {
-                self.selections.set_single(Selection::cursor(change.end));
-            }
-        }
-        let changes = self.changes();
-        let head = self.tracked_head(&changes);
-        let (open, close) = self.syntax().insertion();
-        let closing = close.chars().count();
-        let joins = changes
-            .iter()
-            .find(|c| c.kind == Kind::Insert && c.start < head && head <= c.end);
-        let (at, typed) = match joins {
-            Some(change) => (head.min(change.end - closing), text.to_string()),
-            None => (head, format!("{open}{text}{close}")),
+    /// The line's end that the character at `at` is part of, whole, or that character alone.
+    fn whole_at(&self, at: usize) -> (usize, usize) {
+        let rope = self.buffer.rope();
+        let start = match self.char_at(at) {
+            Some('\n') => cellix_core::line_end::before(rope, at + 1),
+            _ => at,
         };
-        self.buffer
-            .replace_range(&mut self.selections, at, at, &typed);
-        let caret = match joins {
-            Some(_) => at + text.chars().count(),
-            None => at + open.chars().count() + text.chars().count(),
-        };
-        self.selections.set_single(Selection::cursor(caret));
+        (start, cellix_core::line_end::after(rope, start))
     }
 
-    /// Crosses out what's selected or next to the caret. Words the suggestion added simply
-    /// go, since nobody has seen them yet.
-    fn tracked_delete(&mut self, forward: bool) {
-        let primary = self.selections.primary();
-        let changes = self.changes();
-        let (open, close) = self.syntax().deletion();
-        if !primary.is_empty() {
-            let text = self
-                .buffer
-                .rope()
-                .slice(primary.start()..primary.end())
-                .to_string();
-            let lines: Vec<String> = text
-                .split('\n')
-                .map(|line| {
-                    if line.is_empty() {
-                        String::new()
-                    } else {
-                        format!("{open}{line}{close}")
-                    }
-                })
-                .collect();
-            let start = primary.start();
-            self.buffer.replace_range(
-                &mut self.selections,
-                start,
-                primary.end(),
-                &lines.join("\n"),
-            );
-            self.selections.set_single(Selection::cursor(start));
-            return;
+    /// Makes edits, worked out on the text as it is and in order, as one step to undo, with a
+    /// caret in each.
+    fn track(&mut self, plans: Vec<Tracked>) {
+        let (mut edits, mut placed, mut shift) = (Vec::new(), Vec::new(), 0isize);
+        for plan in plans {
+            let at = (plan.from as isize + shift) as usize;
+            placed.push(Selection::cursor(at + plan.caret));
+            shift += plan.text.chars().count() as isize - (plan.to - plan.from) as isize;
+            if plan.from < plan.to || !plan.text.is_empty() {
+                edits.push((plan.from, plan.to, plan.text));
+            }
         }
-        let head = self.selections.primary().head;
-        let total = self.buffer.rope().len_chars();
+        self.buffer
+            .edit_ranges_placing(&mut self.selections, &edits, placed);
+    }
+
+    /// What's from `from` to `to` crossed out, and where what's put over it goes in that: behind
+    /// the first line's words. A line's end is no word: it stays as it is, outside the marks.
+    fn crossed(&self, from: usize, to: usize) -> (String, usize) {
+        let (open, close) = self.syntax().deletion();
+        let text = self.buffer.rope().slice(from..to).to_string();
+        let mut behind = None;
+        let lines = text.split_inclusive('\n').map(|line| {
+            // A carriage return by itself is a character like any other.
+            let words = (line.strip_suffix("\r\n"))
+                .or_else(|| line.strip_suffix('\n'))
+                .unwrap_or(line);
+            let end = &line[words.len()..];
+            let marked = if words.is_empty() {
+                String::new()
+            } else {
+                format!("{open}{words}{close}")
+            };
+            behind.get_or_insert(marked.chars().count());
+            format!("{marked}{end}")
+        });
+        let crossed = lines.collect();
+        (crossed, behind.unwrap_or(0))
+    }
+
+    /// Adds text as a suggestion at each caret, joining the one it's at the end of, or over what
+    /// each selection holds.
+    fn tracked_type(&mut self, text: &str) {
+        self.stand_whole();
+        let changes = self.changes();
+        let (open, close) = self.syntax().insertion();
+        let (opening, closing) = (open.chars().count(), close.chars().count());
+        let long = text.chars().count();
+        let plan = |s: &Selection| {
+            let whole = format!("{open}{text}{close}");
+            if !s.is_empty() {
+                let (mut crossed, behind) = self.crossed(s.start(), s.end());
+                let byte = crossed.char_indices().nth(behind);
+                crossed.insert_str(byte.map_or(crossed.len(), |(byte, _)| byte), &whole);
+                return Tracked {
+                    from: s.start(),
+                    to: s.end(),
+                    text: crossed,
+                    caret: behind + opening + long,
+                };
+            }
+            // A caret inside something crossed out stands after it.
+            let inside = |c: &&Change| c.kind == Kind::Delete && c.start < s.head && s.head < c.end;
+            let head = changes.iter().find(inside).map_or(s.head, |c| c.end);
+            let joins = |c: &&Change| c.kind == Kind::Insert && c.start < head && head <= c.end;
+            let (at, text, caret) = match changes.iter().find(joins) {
+                Some(change) => (head.min(change.end - closing), text.to_string(), long),
+                None => (head, whole, opening + long),
+            };
+            Tracked {
+                from: at,
+                to: at,
+                text,
+                caret,
+            }
+        };
+        let mut plans: Vec<Tracked> = self.selections.iter().map(plan).collect();
+        plans.sort_by_key(|plan| plan.from);
+        let mut apart: Vec<Tracked> = Vec::new();
+        for mut plan in plans {
+            if let Some(last) = apart.last() {
+                // Two carets inside one crossing out both stand after it: that's one place.
+                if (last.from, last.to) == (plan.from, plan.to) {
+                    continue;
+                }
+                // And one may stand in what's selected behind it by that.
+                plan.from = plan.from.max(last.to);
+                plan.to = plan.to.max(plan.from);
+            }
+            apart.push(plan);
+        }
+        self.track(apart);
+    }
+
+    /// Crosses out what's selected `from` each place, and what's next to each caret if they're to
+    /// take that too. The editor's own selections are only what an undo gives back.
+    /// Words a suggestion added simply go, since nobody has seen them yet.
+    fn tracked_delete(&mut self, from: &Selections, forward: bool, at_carets: bool) {
+        let changes = self.changes();
+        let mut takes: Vec<Take> = (from.iter())
+            .map(|s| {
+                let selected = Take {
+                    from: s.start(),
+                    to: s.end(),
+                    how: if s.is_empty() {
+                        Taken::Nothing
+                    } else {
+                        Taken::Selected
+                    },
+                };
+                let next = s.is_empty() && at_carets;
+                next.then(|| self.taken_at(s.head, forward, &changes))
+                    .flatten()
+                    .unwrap_or(selected)
+            })
+            .collect();
+        takes.sort_by_key(|take| (take.from, std::cmp::Reverse(take.to), take.how));
+        takes.dedup_by(|b, a| (b.from, b.to) == (a.from, a.to));
+        // The last of a suggestion takes its marks with it, whichever carets took it.
+        let (added_open, added_close) = self.syntax().insertion();
+        for change in changes.iter().filter(|c| c.kind == Kind::Insert) {
+            let from = change.start + added_open.chars().count();
+            let to = change.end - added_close.chars().count();
+            let of_it =
+                |take: &&Take| take.how == Taken::Gone && from <= take.from && take.to <= to;
+            let gone: usize = takes.iter().filter(of_it).map(|t| t.to - t.from).sum();
+            if gone > 0 && gone >= to - from {
+                takes.retain(|take| !of_it(&take));
+                takes.push(Take {
+                    from: change.start,
+                    to: change.end,
+                    how: Taken::Gone,
+                });
+            }
+        }
+        takes.sort_by_key(|take| (take.from, std::cmp::Reverse(take.to), take.how));
+        let mut apart: Vec<Take> = Vec::new();
+        for mut take in takes {
+            if let Some(last) = apart.last_mut() {
+                // What another takes whole goes with that.
+                if take.to <= last.to && take.from < last.to {
+                    continue;
+                }
+                if take.from < last.to {
+                    // Partly: a suggestion goes whole, and what's selected beside it is crossed.
+                    if take.how == Taken::Gone {
+                        last.to = take.from;
+                    } else {
+                        take.from = last.to;
+                    }
+                } else if take.from == last.to
+                    && take.how.is_crossed()
+                    && last.how.is_crossed()
+                    && (take.how == Taken::Next || last.how == Taken::Next)
+                {
+                    last.to = take.to;
+                    last.how = last.how.max(take.how);
+                    continue;
+                }
+            }
+            apart.push(take);
+        }
+        let opening = self.syntax().deletion().0.chars().count();
+        let plans = (apart.iter().enumerate())
+            .map(|(index, take)| {
+                let &Take { from, to, how } = take;
+                if !how.is_crossed() {
+                    let text = String::new();
+                    return Tracked {
+                        from,
+                        to,
+                        text,
+                        caret: 0,
+                    };
+                }
+                let (text, _) = self.crossed(from, to);
+                // Next to a crossing out, it joins that one.
+                let joins = !forward
+                    && how == Taken::Next
+                    && (changes.iter()).any(|c| c.kind == Kind::Delete && c.start == to)
+                    && (apart.get(index + 1)).is_none_or(|next| next.from >= to + opening);
+                if joins {
+                    let gone = self.buffer.rope().slice(from..to);
+                    return Tracked {
+                        from,
+                        to: to + opening,
+                        text: format!("{}{gone}", self.syntax().deletion().0),
+                        caret: 0,
+                    };
+                }
+                let caret = if forward && how == Taken::Next {
+                    text.chars().count()
+                } else {
+                    0
+                };
+                Tracked {
+                    from,
+                    to,
+                    text,
+                    caret,
+                }
+            })
+            .collect();
+        self.track(plans);
+    }
+
+    /// What a caret at `head` takes of what's before it, or after it: a character, a line's end,
+    /// or all of an empty suggestion. None at the text's edge.
+    fn taken_at(&self, head: usize, forward: bool, changes: &[Change]) -> Option<Take> {
         // Step over what's already crossed out, as the page shows it as gone.
         let settled = changes.iter().find(|c| {
             c.kind == Kind::Delete
@@ -4696,71 +4997,33 @@ impl Editor {
                 }
         });
         let head = settled.map_or(head, |c| if forward { c.end } else { c.start });
-        let at = if forward {
-            (head < total).then_some(head)
-        } else {
-            head.checked_sub(1)
-        };
-        let Some(at) = at else {
-            return;
-        };
+        let at = if forward { head } else { head.checked_sub(1)? };
+        self.char_at(at)?;
         let (added_open, added_close) = self.syntax().insertion();
+        let inner = |c: &Change| {
+            (c.start + added_open.chars().count())..(c.end - added_close.chars().count())
+        };
         let added = changes.iter().find(|c| {
-            let inner =
-                (c.start + added_open.chars().count())..(c.end - added_close.chars().count());
-            c.kind == Kind::Insert && (inner.contains(&at) || (!forward && head == c.end))
+            c.kind == Kind::Insert && (inner(c).contains(&at) || (!forward && head == c.end))
         });
-        if let Some(change) = added {
-            // The last of a suggestion takes its markers with it.
-            if change.new.chars().count() <= 1 {
-                self.buffer
-                    .replace_range(&mut self.selections, change.start, change.end, "");
-                self.selections.set_single(Selection::cursor(change.start));
-                return;
+        let (from, to, how) = match added {
+            Some(change) if inner(change).is_empty() => (change.start, change.end, Taken::Gone),
+            Some(change) => {
+                let last = inner(change).end - 1;
+                let (from, to) = self.whole_at(if head == change.end { last } else { at });
+                (from, to, Taken::Gone)
             }
-            let inner_end = change.end - added_close.chars().count();
-            let at = if head == change.end {
-                inner_end - 1
-            } else {
-                at
-            };
-            self.buffer
-                .replace_range(&mut self.selections, at, at + 1, "");
-            self.selections.set_single(Selection::cursor(at));
-            return;
-        }
-        let Some(gone) = self.char_at(at) else {
-            return;
+            None => {
+                let (from, to) = self.whole_at(at);
+                let how = if self.char_at(to - 1) == Some('\n') {
+                    Taken::Gone
+                } else {
+                    Taken::Next
+                };
+                (from, to, how)
+            }
         };
-        if gone == '\n' {
-            self.buffer
-                .replace_range(&mut self.selections, at, at + 1, "");
-            self.selections.set_single(Selection::cursor(at));
-            return;
-        }
-        // Next to a crossing out, it joins that one.
-        let opening = open.chars().count();
-        if let (false, Some(change)) = (
-            forward,
-            changes
-                .iter()
-                .find(|c| c.kind == Kind::Delete && c.start == head),
-        ) {
-            let joined = format!("{open}{gone}");
-            self.buffer
-                .replace_range(&mut self.selections, at, change.start + opening, &joined);
-            self.selections.set_single(Selection::cursor(at));
-            return;
-        }
-        let crossed = format!("{open}{gone}{close}");
-        self.buffer
-            .replace_range(&mut self.selections, at, at + 1, &crossed);
-        let caret = if forward {
-            at + crossed.chars().count()
-        } else {
-            at
-        };
-        self.selections.set_single(Selection::cursor(caret));
+        Some(Take { from, to, how })
     }
 
     /// The line that names the image the caret is on. A paper's figure counts as a whole.
@@ -4861,6 +5124,7 @@ impl Editor {
 
     /// Types text where the caret is.
     pub fn insert_text(&mut self, text: &str) {
+        self.stand_whole();
         self.buffer.replace(&mut self.selections, text);
     }
 
@@ -4875,6 +5139,7 @@ impl Editor {
     /// Inserts a symbol or template. Inside a formula it goes in where the caret is, and
     /// anywhere else it starts a new formula.
     pub fn insert_math(&mut self, symbol: &Symbol) {
+        self.stand_whole();
         let display = if self.dialect() == Dialect::Latex {
             ("\\begin{equation}\n", "\n\\end{equation}")
         } else {
@@ -4998,49 +5263,57 @@ impl Editor {
 
     /// Changes the table the caret is in, and leaves the caret in the cell that matters.
     pub fn edit_table(&mut self, edit: TableEdit) {
+        self.stand_whole();
         let Some((first, last, row, column)) = self.table_at_caret() else {
             return;
         };
         let rope = self.buffer.rope();
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
-        let text = rope.slice(start..end).to_string();
+        // It's rebuilt with `\n`, and has its own ends again as it's put back.
+        let own = self.ends_between(first, last);
+        let raw = rope.slice(start..end).to_string();
+        let text = raw.replace("\r\n", "\n");
+        let with_ends = |table: &str, at: usize| {
+            let (table, at) = ending_so(table, at, own);
+            (table, start + at)
+        };
+        let behind = cellix_core::line_end::after(rope, end);
         if let Dialect::Data(separator) = self.dialect() {
             if let Some((table, at)) =
                 cellix_doc::table::edit_rows(&text, separator, row, column, edit)
             {
+                let (table, at) = with_ends(&table, at);
                 self.buffer
                     .replace_range(&mut self.selections, start, end, &table);
-                self.selections.set_single(Selection::cursor(start + at));
+                self.selections.set_single(Selection::cursor(at));
             }
             return;
         }
         if self.html_table_lines(first).is_some() {
-            let head = self.selections.primary().head;
+            let head = self.selections.primary().head.saturating_sub(start);
+            let before: String = raw.chars().take(head).collect();
+            let inside = before.replace("\r\n", "\n").chars().count();
             let Some(mut table) = cellix_doc::cells::Table::html(&text) else {
                 return;
             };
-            let Some(place) = table.locate(head.saturating_sub(start)) else {
+            let Some(place) = table.locate(inside) else {
                 return;
             };
             match table.edit(edit, place) {
                 Some((table, at)) => {
+                    let (table, at) = with_ends(&table, at);
                     self.buffer
                         .replace_range(&mut self.selections, start, end, &table);
-                    self.selections.set_single(Selection::cursor(start + at));
+                    self.selections.set_single(Selection::cursor(at));
                 }
                 None if matches!(
                     edit,
                     TableEdit::Delete | TableEdit::DeleteRow | TableEdit::DeleteColumn
                 ) =>
                 {
-                    let total = self.buffer.rope().len_chars();
-                    self.buffer.replace_range(
-                        &mut self.selections,
-                        start,
-                        (end + 1).min(total),
-                        "",
-                    );
+                    self.buffer
+                        .replace_range(&mut self.selections, start, behind, "");
                     self.selections.set_single(Selection::cursor(start));
                 }
                 None => {}
@@ -5050,26 +5323,27 @@ impl Editor {
         if self.dialect() == Dialect::Latex {
             let table = cellix_doc::latex::edit_tabular(&text, row, column, edit);
             let table = table.unwrap_or_default();
-            self.buffer
-                .replace_range(&mut self.selections, start, end, &table);
             let row = row + usize::from(edit == TableEdit::RowBelow);
             let column = column + usize::from(edit == TableEdit::ColumnRight);
             let at = cellix_doc::latex::tabular_cell_offset(&table, row, column);
-            self.selections.set_single(Selection::cursor(start + at));
+            let (table, at) = with_ends(&table, at);
+            self.buffer
+                .replace_range(&mut self.selections, start, end, &table);
+            self.selections.set_single(Selection::cursor(at));
             return;
         }
         match cellix_doc::table::apply(&text, row, column, edit) {
             Some((table, row, column)) => {
+                let at = cellix_doc::table::cell_offset(&table, row, column);
+                let (table, at) = with_ends(&table, at);
                 self.buffer
                     .replace_range(&mut self.selections, start, end, &table);
-                let at = start + cellix_doc::table::cell_offset(&table, row, column);
                 self.selections.set_single(Selection::cursor(at));
             }
             None => {
                 // Whatever's after the table closes up behind it.
-                let total = self.buffer.rope().len_chars();
                 self.buffer
-                    .replace_range(&mut self.selections, start, (end + 1).min(total), "");
+                    .replace_range(&mut self.selections, start, behind, "");
                 self.selections.set_single(Selection::cursor(start));
             }
         }
@@ -5160,6 +5434,7 @@ impl Editor {
     /// what the table now needs; what's returned is what it needs that this file can't load,
     /// having no preamble of its own.
     pub fn edit_cells(&mut self, edit: CellEdit) -> Option<Vec<Package>> {
+        self.stand_whole();
         if self.buffer.read_only {
             return None;
         }
@@ -5168,13 +5443,15 @@ impl Editor {
         let rope = self.buffer.rope();
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
-        let text = rope.slice(start..end).to_string();
+        let own = self.ends_between(first, last);
+        let text = rope.slice(start..end).to_string().replace("\r\n", "\n");
         let mut table = match block.form {
             CellForm::Tex => cellix_doc::cells::Table::tex(&text)?,
             CellForm::Html => cellix_doc::cells::Table::html(&text)?,
             CellForm::Markdown => cellix_doc::cells::Table::from_markdown(&text)?,
         };
         let (written, caret) = table.apply(edit, block.from, block.to)?;
+        let (written, caret) = ending_so(&written, caret, own);
         let mut packages = if block.form == CellForm::Tex {
             Package::needed(&written)
         } else {
@@ -5185,6 +5462,9 @@ impl Editor {
         if !packages.is_empty()
             && let Some(more) = cellix_doc::cells::preamble_edits(&self.buffer.text(), &packages)
         {
+            let more: Vec<_> = (more.into_iter())
+                .map(|(from, to, inserted)| (from, to, self.with_its_ends(&inserted)))
+                .collect();
             for (from, to, inserted) in &more {
                 if *to <= start {
                     shift += inserted.chars().count() as isize - (to - from) as isize;
@@ -5253,6 +5533,7 @@ impl Editor {
 
     /// Puts the selected lines in a fenced block, with the caret on its first line.
     fn fence_lines(&mut self) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
@@ -5268,6 +5549,7 @@ impl Editor {
 
     /// Adds a new table below this line, with its first heading selected to type over.
     pub fn insert_table(&mut self, rows: usize, columns: usize) {
+        self.stand_whole();
         if self.dialect() == Dialect::Latex {
             let table = cellix_doc::latex::new_table(rows, columns);
             let first = table.find("Column 1").unwrap_or(0);

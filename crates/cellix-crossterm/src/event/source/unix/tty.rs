@@ -13,7 +13,11 @@ use filedescriptor::{poll, pollfd, POLLIN};
 
 #[cfg(feature = "event-stream")]
 use crate::event::sys::Waker;
-use crate::event::{source::EventSource, sys::unix::parse::parse_event, InternalEvent};
+use crate::event::{
+    source::EventSource,
+    sys::unix::parse::{parse_event, report_goes_on},
+    InternalEvent,
+};
 use crate::terminal::sys::file_descriptor::{tty_fd, FileDesc};
 
 /// Holds a prototypical Waker and a receiver we can wait on when doing select().
@@ -245,6 +249,7 @@ impl EventSource for UnixInternalEventSource {
         let now = std::time::Instant::now();
         self.parser.held = self.parser.held.map(|_| now);
         self.parser.opening = self.parser.opening.map(|_| now);
+        self.parser.report = self.parser.report.map(|_| now);
     }
 
     #[cfg(feature = "event-stream")]
@@ -277,6 +282,8 @@ struct Parser {
     // cellix-crossterm: until when what may be a paste's opening, joined so, may be another
     // sequence's start as well.
     opening: Option<std::time::Instant>,
+    // cellix-crossterm: until when what began `ESC [ ?` may be a report of the terminal's.
+    report: Option<std::time::Instant>,
     // cellix-crossterm: whether the read that Esc ended was a full one, so what follows was most
     // likely sent with it.
     full: bool,
@@ -309,6 +316,7 @@ impl Default for Parser {
             joined: false,
             second: false,
             opening: None,
+            report: None,
             full: false,
         }
     }
@@ -364,19 +372,24 @@ impl Parser {
     // and each byte after it what it is by itself, as if none had been held.
     fn give_back(&mut self) {
         let rest = self.buffer.split_off(1);
+        let report = rest.starts_with(b"[?");
         self.buffer.clear();
         if !std::mem::take(&mut self.second) {
             self.internal_events.push_back(super::esc());
         }
         self.held = None;
         self.opening = None;
+        self.report = None;
         self.joined = false;
         self.expired = false;
         for byte in rest {
             self.buffer.push(byte);
             match parse_event(&self.buffer, true) {
                 Ok(None) => {}
-                Ok(Some(event)) => {
+                Ok(Some(mut event)) => {
+                    if report && byte == b'?' {
+                        super::no_report(&mut event);
+                    }
                     self.internal_events.push_back(event);
                     self.buffer.clear();
                 }
@@ -411,6 +424,26 @@ impl Parser {
                 self.give_back();
             }
         }
+        // cellix-crossterm: nor does a report of the terminal's go on once its time is up. Where
+        // the program was busy then and the rest is here, all of it, it isn't typed, but it's
+        // no answer either.
+        let mut buffer = buffer;
+        if self
+            .report
+            .map_or(false, |until| until <= std::time::Instant::now())
+        {
+            match super::report_ends(&self.buffer, buffer) {
+                Some(rest) => {
+                    buffer = &buffer[rest..];
+                    self.buffer.clear();
+                    self.report = None;
+                    self.joined = false;
+                    self.second = false;
+                    self.expired = false;
+                }
+                None => self.give_back(),
+            }
+        }
         // cellix-crossterm: whether what's unfinished after this began in it.
         let mut fresh = self.buffer.is_empty();
         self.dropped = false;
@@ -420,6 +453,11 @@ impl Parser {
 
             // cellix-crossterm: nor does an Esc go on with it, however soon.
             if self.joined && *byte == b'\x1B' {
+                self.give_back();
+                fresh = true;
+            }
+            // cellix-crossterm: nor does what's no part of a report go on with one's start.
+            if self.buffer.starts_with(b"\x1B[?") && !report_goes_on(&self.buffer, *byte) {
                 self.give_back();
                 fresh = true;
             }
@@ -438,7 +476,8 @@ impl Parser {
                 self.expired = false;
                 fresh = true;
                 // With a third right behind it, that one is a key of its own.
-                self.second = pair;
+                // What it begins with a `[` isn't, if that's keys after all.
+                self.second = pair || self.buffer.len() == 2;
             }
             // cellix-crossterm: an Esc that ends the read is held (`lone_esc`).
             let more = more || self.buffer == b"\x1B";
@@ -446,7 +485,9 @@ impl Parser {
             match parse_event(&self.buffer, more) {
                 Ok(Some(ie)) => {
                     // cellix-crossterm: by what it turned out to be.
-                    if !self.expired || !super::presses(&ie) {
+                    if ie == InternalEvent::Report {
+                        self.dropped = true;
+                    } else if !self.expired || !super::presses(&ie) {
                         self.internal_events.push_back(ie);
                     } else {
                         self.dropped = true;
@@ -491,7 +532,14 @@ impl Parser {
         // text would be typed, with its Enters.
         let opening = self.buffer.len() > 2 && b"\x1B[200~".starts_with(&self.buffer);
         let until = std::time::Instant::now() + super::ESC_FOR;
-        if self.joined && opening {
+        // cellix-crossterm: a report has its time from the `?`, however it's cut.
+        if fresh {
+            self.report = None;
+        }
+        if self.buffer.starts_with(b"\x1B[?") {
+            let from = std::time::Instant::now();
+            self.held = Some(*self.report.get_or_insert(from + super::REPORT_FOR));
+        } else if self.joined && opening {
             let now = std::time::Instant::now();
             self.opening = Some(if late { now } else { until });
         } else if self.joined || self.buffer == b"\x1B" {

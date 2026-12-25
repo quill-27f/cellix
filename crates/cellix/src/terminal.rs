@@ -1182,16 +1182,20 @@ fn bytes_of(event: &ct::Event) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// How long to wait for more input before giving back what's held. Inside a clipboard message
-/// the rest is on its way: it's waited for, rather than drawing a frame each time the
+/// How long to wait for more input, with none there, before giving back what's held. Inside a
+/// clipboard message the rest is on its way: it's waited for, rather than drawing a frame each time the
 /// terminal's pipe runs dry. So is what may start an answer while answers are owed, and,
 /// where paste events are on, whatever the answers' filter holds, since it's held before the
 /// clipboard's reader sees it and may start a message: an Alt+] alone waited there before.
 /// So does a file transfer under way, whose packets each start with an ESC.
 fn patience(osc: &Osc, replies: &cellix_term::Replies<ct::Event>, now: Instant) -> Duration {
     let listening = osc.on || osc.transfer_on;
-    let waiting = osc.reading() || replies.waiting(now) || (listening && replies.holding());
-    if waiting { OSC_PATIENCE } else { LOOK }
+    let held = replies.waiting(now) || (listening && replies.holding());
+    if osc.reading() || held {
+        OSC_PATIENCE
+    } else {
+        LOOK
+    }
 }
 
 /// Gives what the answers' filter let through to `osc`, and what that makes of it.
@@ -1231,17 +1235,41 @@ fn read_events(
     replies: &mut cellix_term::Replies<ct::Event>,
     messages: &mut Vec<(Msg, String)>,
 ) -> io::Result<(Vec<ct::Event>, bool)> {
-    let read = ct::read()?;
+    read_from((ct::read, ct::poll), osc, replies, messages)
+}
+
+/// The same, of a terminal that's read and polled so.
+fn read_from(
+    (read, poll): (
+        impl FnOnce() -> io::Result<ct::Event>,
+        impl Fn(Duration) -> io::Result<bool>,
+    ),
+    osc: &mut Osc,
+    replies: &mut cellix_term::Replies<ct::Event>,
+    messages: &mut Vec<(Msg, String)>,
+) -> io::Result<(Vec<ct::Event>, bool)> {
+    let read = read()?;
     crate::input_trace::note(|| format!("window read {}", crate::input_trace::event(&read)));
     let bytes = bytes_of(&read);
+    let no_report = matches!(
+        &read,
+        ct::Event::Key(key) if key.state.contains(ct::KeyEventState::NO_REPORT)
+    );
     let mut events = Vec::new();
+    // Held for a report where it's read, and given back from there: it's no answer's start,
+    // though the rest of one is here by now, so what's held of it is typed as it is.
+    if no_report {
+        for event in replies.release() {
+            through_osc(osc, event, &mut events, messages);
+        }
+    }
     // The terminal's answers first, then its clipboard's messages.
     for event in replies.take(read, bytes.as_deref()) {
         through_osc(osc, event, &mut events, messages);
     }
     // The Esc just read may have another behind it, held: this wait may be the one its rest ends.
     note_begun();
-    let more = ct::poll(patience(osc, replies, Instant::now()))?;
+    let more = poll(patience(osc, replies, Instant::now()))?;
     crate::input_trace::note(|| {
         format!(
             "window read gives {} events, more {more}, held: message {} answer {}",
@@ -3751,6 +3779,89 @@ mod tests {
         let mut window = Some((100, 40, 2000, 1600));
         assert!(window_changed(&mut window, new, false));
         assert!(!window_changed(&mut window, new, false));
+    }
+
+    /// What `read_from` gives for these, each piece so many milliseconds in and read whole, and
+    /// how long it waited in all with nothing there.
+    #[cfg(unix)]
+    fn read_apart(pieces: &[(u64, &str)]) -> (String, Duration) {
+        use std::cell::{Cell, RefCell};
+        use std::collections::VecDeque;
+        let keys = |(at, text): &(u64, &str)| {
+            let at = Duration::from_millis(*at);
+            let key = |c| match c {
+                '\x1b' => KeyCode::Esc,
+                c => KeyCode::Char(c),
+            };
+            // As the fork gives a report's start whose time was up, all in one piece.
+            let held = text.starts_with("\x1b[?");
+            let given = |c| {
+                let mut key = ct::KeyEvent::from(key(c));
+                if held && c == '?' {
+                    key.state = ct::KeyEventState::NO_REPORT;
+                }
+                (at, key)
+            };
+            text.chars().map(given).collect::<Vec<_>>()
+        };
+        let left: RefCell<VecDeque<_>> = RefCell::new(pieces.iter().flat_map(keys).collect());
+        let now = Cell::new(Duration::ZERO);
+        let waited = Cell::new(Duration::ZERO);
+        let poll = |wait: Duration| {
+            let next = left.borrow().front().map(|(at, _)| *at);
+            let until = next.map_or(wait, |at| at.saturating_sub(now.get()).min(wait));
+            now.set(now.get() + until);
+            waited.set(waited.get() + until);
+            Ok(next.is_some_and(|at| at <= now.get()))
+        };
+        let (mut osc, mut replies) = (Osc::new(true), cellix_term::Replies::default());
+        let mut given = String::new();
+        while !left.borrow().is_empty() {
+            let read = || {
+                let (at, key) = left.borrow_mut().pop_front().unwrap();
+                now.set(now.get().max(at));
+                Ok(ct::Event::Key(key))
+            };
+            let (events, _) =
+                read_from((read, poll), &mut osc, &mut replies, &mut Vec::new()).unwrap();
+            given.extend(events.iter().map(|event| match event {
+                ct::Event::Key(key) => match key.code {
+                    KeyCode::Char(c) => c,
+                    _ => '\x1b',
+                },
+                other => panic!("{other:?}"),
+            }));
+        }
+        (given, waited.get())
+    }
+
+    /// An answer whose Esc was given as a key before the rest came is put together here, as
+    /// each piece comes. One that began `ESC [ ?` in one piece and stopped has had its time where
+    /// it was read: it's keys at once (codex-review on c120c0ea4, 2), and so is the rest, however
+    /// soon it's there (on 1041eac99, 1).
+    #[cfg(unix)]
+    #[test]
+    fn a_reports_rest_is_waited_for_once() {
+        for (start, end) in [("[?62;", "22c"), ("[?997;", "1n"), ("[?1016;", "2$y")] {
+            let end = format!("{end}x");
+            // The rest right behind that Esc or later.
+            for next in [0, 1, 80] {
+                let (given, _) = read_apart(&[(0, "\x1b"), (next, start), (next + 20, &end)]);
+                assert_eq!(given, "x", "{start} after {next} ms");
+            }
+            let whole = format!("\x1b{start}");
+            let (given, waited) = read_apart(&[(0, &whole)]);
+            assert_eq!(given, whole);
+            assert!(waited < Duration::from_millis(1), "{start}: {waited:?}");
+            for next in [0, 1, 80] {
+                let (given, _) = read_apart(&[(0, &whole), (next, &end)]);
+                assert_eq!(given, format!("{whole}{end}"), "after {next} ms");
+            }
+        }
+        // An Esc alone has its moment.
+        let (given, waited) = read_apart(&[(0, "\x1b")]);
+        assert_eq!(given, "\x1b");
+        assert!(waited >= OSC_PATIENCE);
     }
 
     /// Desktop's window is looked at once a turn: a resize between two looks gave the new size to

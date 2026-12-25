@@ -459,6 +459,12 @@ window's columns changed, an agent may have come to stand where the file was pic
 side pane at the left and the window widened, and is given its name. Restarting the server ends all
 three.
 
+What begins `ESC [ ?` is held only while it can be one of the terminal's reports, and for 250 ms
+at most from the `?`: at the first byte that can't belong to one, or once that time is up, it's
+keys, and what follows is read afresh. crossterm held everything behind it till a `c` or a `u` came,
+so a report nobody had asked for, as of the system going dark where a program before Cellix had
+left those notices on, left the window deaf to keys and mouse. That report and a mode's are dropped.
+
 The answers come on the input the keys come on, and one that comes after its wait (250 ms,
 three times that past tmux) has run out, over a slow link or on a loaded machine, is read by
 the loop. crossterm makes keys of what it doesn't know, so a late background answer was typed
@@ -1361,6 +1367,15 @@ passes lines of JSON between Jupyter's client library and Cellix, using the proj
 it has one. Outputs land under each cell as they come, and are saved with the notebook. A notebook
 gets its own bar with Run, Run All, Interrupt, Restart, adding cells and what the kernel is doing,
 and Jupyter's keys: Shift+Enter runs and moves on, Ctrl+Enter runs and stays.
+
+A notebook's cells are work, as an agent is: closing its tab, quitting and stopping the workspace's
+server ask before they stop one, and a server stays while one runs. The runner ends its kernel and
+says so, within a bound; where nobody saw it end, Cellix says that rather than that it stopped, and
+never signals a process by its number. A result that can't go into the file is kept with the unsaved
+edits, goes back only into its own cell, and is never put over a file that changed. A kernel nobody
+saw end is a note in Notifications, by its row's key, with its process and where to end it. A
+terminal's own report to Desktop (OSC 777) carries no keys, so a Desktop that has only that shows
+the row as done, without its process.
 
 CSV and TSV files open as a table on the same page, with cells edited in place and rows and columns
 from the menu. A long file shows its first 2,000 rows and says so. Every table moves like a sheet:
@@ -3399,6 +3414,14 @@ a write that failed, stops nothing; the quit is let go, the windows are told it 
 and it isn't tried again unasked. A server's window whose Quit can't put what it leaves on disk
 stays and says so, stopping nothing; unsaved files are asked about first, as with no server.
 
+What a server tells an agent's host is queued and written off its main loop. So as it ends it
+waits for its last words to be written, at the one place every end goes through (`Core::end`,
+`last_words`): the word to stop, and that a program was seen to end. Two seconds at most for all
+hosts together, one where a signal ends it, as launchd gives it five in all. Each word is judged by
+its own write, for the host it was meant for, never by what's queued before or behind it. An agent
+it isn't known to have reached, and that wasn't heard to end, is named as maybe still running, in
+the log and as the workspace opens again (#347).
+
 A host serves every Cellix that connects, as two
 computers on one machine; all see its output, and the program takes the size of whichever typed
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks
@@ -3546,7 +3569,24 @@ Stop and Quit keeps the same for each agent whose hooks left its session id, bef
 remembered are two things, and a user who stopped to restart his machine read Stop as
 forgetting his agents, so the dialog keeps the two apart: Keep Running lets them go on working
 while Cellix is closed; Stop and Quit stops them now; either way they're here next time, with
-their conversations. "Stops", not "ends", which read as ending the conversation. While
+their conversations. "Stops", not "ends", which read as ending the conversation.
+
+A stop that was asked isn't an agent that ended, so that record is marked first as what may still
+run here (`Held::keep_to_quit`), by the launch's own token, and is offered to resume with the rest
+only once the mark is gone. The agent's host takes it away as its program ends, so also for an end
+that comes late, with no server there. A word that was written may never have been read, so the
+next open tells that very launch to stop again, off its loop, until its end is heard or nothing is
+there to tell (`hold::stop_again`): only where the record, its mark and the host all name it, and
+never a live tab. It gets no tab meanwhile, and its card says "May still be running", and why. An
+end proven after that is said in Notifications, whose row leads to the card that resumes it; a row
+that says one may still run is tied to its launch, and goes only at that launch's end.
+Nobody takes away a move's mark for a quit, another launch's, or one that can't
+be read. A quit keeps only notes proven to be its own and writes over no other record at that
+name; where it can't tell, that agent isn't stopped, and is named. A host from before says it
+can't take the mark away, and the server waits for that agent's end instead, within the time its
+last words have; one from before tokens is joined again by its notes (#360).
+
+While
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
 this workspace", with Close Here Only first and Stop Everywhere as the explicit choice: a stop
@@ -5047,7 +5087,9 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   everywhere. A row's mark is on its colour's wash; under the pointer it shows its action (Go to
   Tab, Open Plan, Show Session, Open Thread, See Failures) and an × to let it go. An agent's own
   question is answered in its own dialog, so its row goes to the very tab that asked, found by the
-  session its news came from (two Claude Code tabs went to the first of that name); Cellix's own
+  session its news came from (two Claude Code tabs went to the first of that name). The inbox keeps
+  the tab each row came from as it's noted; a name proves none, so where that tab has closed or was
+  never known the row lists the agents, and never brings another agent's tab forward (#365). Cellix's own
   question, one agent's leave to start another, goes to its card the same way. In 0.39.2 no row
   answered a request (`above::LISTS_ANSWER`): a list couldn't prove on the wire which request
   the person saw. From 0.40 (#172, wire 1.43) the terminal's layer answers an ACP agent's ask and
@@ -5661,8 +5703,10 @@ kept with the pane in the folder's `state.json`, by the session's host's socket,
 it again when the next run joins the session, and named nothing it takes its own name again.
 What a tab's mark says comes from the agent's hooks, through the tab whose agent has that
 session's id, or whose agent is the hooks' process (the `pid` their news carries), or else the
-one running tab of that agent, and from a program's own OSC 7501 reports for its tab; hooks win
-there as everywhere.
+one running tab of that agent unless the news is proven to come from elsewhere (#367): it names
+a closed tab, runs in another terminal, or the tab's own agent runs and has spoken. What can't be
+told goes to the tab, as a lost question is worse than one at the wrong tab. It comes too from a
+program's own OSC 7501 reports for its tab; hooks win there as everywhere.
 
 Naming doesn't depend on which `cellix` the hooks run. On a machine with an older `cellix`
 first on the PATH, the hooks sent state, so spinners turned, but no prompt and maybe no
@@ -7893,6 +7937,10 @@ broker lists it and a restart knows it. Before the harness is approved there are
 `--role` and `cellix agent role` refuse, saying to link it once it's approved and how; nothing
 links by itself on approval.
 
+A lead's start holds a lock file beside the approval record until its host is recorded, and says in it
+when a host is about to be started. If Cellix ends before that, the next press opens the lead again. If
+it ends after, the lead may run: none is opened, and the page says so, why, and what helps. A host that
+answers by the lead's name proves nothing, as it may be another attempt's.
 The broker checks the native account before passing a lead start to the desk.
 Only a lead start allows for the bounded account check as well as the ordinary
 reply time. Opening Manage from Review keeps that start in progress. For a
@@ -8286,7 +8334,9 @@ system notifications without putting project content in a system banner. Returni
 to a workspace still requires a separate action to answer a prompt.
 
 Over the wire, a summary's rows carry their keys, which Desktop keeps but never draws
-or says. A row that still waits has Go to Tab: it brings its workspace forward and
+or says. A row that still waits has Go to Tab, or what a press does where no tab is known
+for it: Show Agents, where the row's target names no agent, and Show Question for an agent's
+wish to start another, whose card asks. Pressed, it brings its workspace forward and
 sends `Attend` with that key to that workspace's own server, which opens the tab in
 Desktop's view only. Pressed while the workspace is away, the key is held until it is
 back and a summary since the press still has it; otherwise the workspace opens and says

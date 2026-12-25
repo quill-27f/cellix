@@ -997,6 +997,59 @@ fn desktop_stops_only_what_its_question_named() {
     app.back();
 }
 
+/// The last window on a workspace where only a notebook's cells run asks before it closes, and
+/// names them. It offers Keep Running just where the workspace's server can keep them, and the
+/// system's quit never stops what it can't (#322).
+#[test]
+#[cfg(unix)]
+fn the_last_window_asks_about_a_notebooks_cells() {
+    use cellix_wire::{QuitState, Summary};
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for can_keep in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+        // As the workspace's own summary says it, with no session beside the notebook.
+        let summary = Summary {
+            quit: QuitState {
+                can_keep,
+                has_jobs: true,
+                ends: vec!["cells in analysis.ipynb".into()],
+                stop: Some("t1".into()),
+                ..QuitState::default()
+            },
+            ..Summary::default()
+        };
+        let mut workspace = shell_tab(dir.path(), "orchard");
+        workspace.entry.kind = Kind::Local;
+        workspace.client.pretend_workspace(&summary);
+        app.tabs.push(workspace);
+        app.select(0);
+        app.ask_close(Scope::Window);
+        assert!(app.close_asks());
+        crate::tests::frame(&mut app, &ctx, None);
+        let text = crate::tests::frame(&mut app, &ctx, None);
+        assert!(app.page == Page::Close, "asked, not closed");
+        assert_eq!(app.tabs.len(), 1);
+        for words in [
+            "Quit Cellix Desktop?",
+            "cells in analysis.ipynb",
+            "Stop and Quit",
+        ] {
+            assert!(text.contains(words), "{words}: {text}");
+        }
+        assert_eq!(text.contains("Keep Running"), can_keep, "{text}");
+        app.back();
+        if !can_keep {
+            app.watch_quit(&ctx);
+            assert!(quit::request(true));
+            app.watch_quit(&ctx);
+            assert!(app.page == Page::Close, "asked, not stopped");
+            app.back();
+        }
+    }
+}
+
 /// Closing a workspace, or a machine's, names what its Stop ends as quitting does, each
 /// agent and job by name under its workspace, and says where nothing runs (#151).
 #[test]

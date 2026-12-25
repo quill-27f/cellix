@@ -15,6 +15,16 @@ const MANAGE_TAB: &str = "Manage harness";
 /// The built-in role that reads a project and proposes a harness for it.
 const ARCHITECT: &str = "Harness Architect";
 
+/// That the lead didn't start, or that it may have, ended by `rest`.
+fn not_started(issue: &setup::LeadIssue, rest: &str) -> String {
+    let said = if issue.unsure {
+        "The lead may be running"
+    } else {
+        "The lead didn't start"
+    };
+    format!("{said}{rest}")
+}
+
 impl App {
     /// Opens the page: the Review of the workspace's saved harness where it has one (only to
     /// read where it's approved as saved), and otherwise the questions, which an existing
@@ -203,9 +213,30 @@ impl App {
             self.reveal_work_note();
             return;
         }
+        // What a refusal says of the lead, where it's that it may be running.
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut unsure: Option<setup::LeadIssue> = None;
         #[cfg(unix)]
-        let done =
-            crate::harness_revisions::manage::record(&page.root, &manage, &ask, page.reason.text());
+        let done = if page.start_after_move {
+            // Moved to be started there: not where that start would be refused.
+            use crate::harness_revisions::{lead_start, manage as managing};
+            let reason = page.reason.text();
+            let moved = lead_start::Move::begin(&page.root)
+                .map_err(|e| e.to_string())
+                .and_then(|to| {
+                    managing::record_if(&page.root, &manage, &ask, reason, |h| to.may(h))
+                });
+            moved.map_err(|why| {
+                let leads = manage.lead.as_deref();
+                let cli = leads.and_then(crate::ask::Cli::from_setting);
+                let (said, issue) =
+                    lead_start::unmoved(&why, cli.unwrap_or(crate::ask::Cli::Claude));
+                unsure = issue;
+                said
+            })
+        } else {
+            crate::harness_revisions::manage::record(&page.root, &manage, &ask, page.reason.text())
+        };
         #[cfg(not(unix))]
         let done: Result<String, String> = {
             let _ = (&ask, &manage);
@@ -245,6 +276,12 @@ impl App {
             Err(why) => {
                 page.note = Some((why, true));
                 page.focus = Some(SetupHit::Field(Field::Reason));
+                if let Some(issue) = unsure {
+                    let said = format!("{} {}", not_started(&issue, "."), issue.why);
+                    page.team_note = Some((said, true));
+                    page.lead_failed = true;
+                    page.lead_why = Some(issue);
+                }
                 return;
             }
         }
@@ -2228,7 +2265,7 @@ impl App {
                 }
                 (Err(issue), false) => {
                     page.lead_failed = true;
-                    page.note = Some((format!("The lead didn't start. {}", issue.why), true));
+                    page.note = Some((format!("{} {}", not_started(&issue, "."), issue.why), true));
                     page.lead_why = Some(issue);
                 }
                 // Team's press: the roles held for the lead open now it has started.
@@ -2239,8 +2276,6 @@ impl App {
                 }
                 (Err(issue), true) => {
                     page.lead_failed = true;
-                    let why = issue.why.clone();
-                    page.lead_why = Some(issue);
                     let held = if after.is_empty() {
                         String::new()
                     } else {
@@ -2248,7 +2283,9 @@ impl App {
                         format!(", so {} wasn't opened.", names.join(", "))
                     };
                     let held = if held.is_empty() { ".".into() } else { held };
-                    page.team_note = Some((format!("The lead didn't start{held} {why}"), true));
+                    let said = format!("{} {}", not_started(&issue, &held), issue.why);
+                    page.team_note = Some((said, true));
+                    page.lead_why = Some(issue);
                 }
             }
             changed = true;

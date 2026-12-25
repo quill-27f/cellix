@@ -197,6 +197,7 @@ impl TextBox {
     /// Puts `inserted` in place of what's selected, or at the caret, and the caret after it:
     /// a paste, or words a list put in. One step of undo.
     pub fn insert(&mut self, inserted: &str) {
+        self.selections.stand_whole(self.buffer.rope());
         self.buffer.replace(&mut self.selections, inserted);
         self.sync();
     }
@@ -224,6 +225,7 @@ impl TextBox {
         if self.selection().is_none() {
             return false;
         }
+        self.selections.stand_whole(self.buffer.rope());
         self.buffer.replace(&mut self.selections, "");
         self.sync();
         true

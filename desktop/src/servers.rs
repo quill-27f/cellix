@@ -160,8 +160,13 @@ impl Server {
             Some(n) => said.push(format!("{n} windows")),
             None => {}
         }
-        if !self.running.is_empty() {
-            said.push(format!("{} running", and_list(&self.running)));
+        let (idle, running): (Vec<_>, Vec<_>) =
+            self.running.iter().cloned().partition(|name| idle(name));
+        if !running.is_empty() {
+            said.push(format!("{} running", and_list(&running)));
+        }
+        if !idle.is_empty() {
+            said.push(and_list(&idle));
         }
         said.join("  ·  ")
     }
@@ -194,6 +199,9 @@ impl Server {
         let stops = match self.running.len() {
             0 => None,
             1 => Some(format!("stops {}", self.running[0])),
+            _ if self.running.iter().any(|name| idle(name)) => {
+                Some(format!("stops {}", and_list(&self.running)))
+            }
             n => Some(format!(
                 "stops all {n} running: {}",
                 and_list(&self.running)
@@ -205,6 +213,12 @@ impl Server {
             (Some(one), None) | (None, Some(one)) => Some(format!("This {one}.")),
         }
     }
+}
+
+/// Whether a stop's list names a notebook's kernel with nothing to run, which goes with its
+/// variables: words of its own, not something that's running.
+fn idle(name: &str) -> bool {
+    name.ends_with("'s idle kernel with its variables")
 }
 
 fn and_list(names: &[String]) -> String {
@@ -563,6 +577,21 @@ mod tests {
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].name(), "orchard");
         assert_eq!(rows[0].detail(), "2 windows  ·  claude-1 and tests running");
+        // A notebook's idle kernel isn't called running (#322).
+        let mut row = rows[0].clone();
+        row.windows = None;
+        row.running = vec![
+            "claude-1".into(),
+            "analysis.ipynb's idle kernel with its variables".into(),
+        ];
+        assert_eq!(
+            row.detail(),
+            "claude-1 running  ·  analysis.ipynb's idle kernel with its variables"
+        );
+        assert_eq!(
+            row.stop_ends().unwrap(),
+            "This stops claude-1 and analysis.ipynb's idle kernel with its variables."
+        );
         assert_eq!(rows[0].usage(), "212 MB  ·  3% CPU");
         assert_eq!(
             rows[0].stop_ends().as_deref(),
