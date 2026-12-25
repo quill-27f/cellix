@@ -327,6 +327,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.page = Page::Machine;
             app.monitor.made_up_past();
             app.monitor.awaits = monitor::Awaits::InItsBox;
+            // The list's end, where the box and what's under it stand.
+            app.monitor.to_end = true;
             app.library.theme = if scene == "monitor-whole-light" {
                 Theme::Light
             } else {

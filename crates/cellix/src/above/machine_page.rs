@@ -187,25 +187,13 @@ fn picture(
     let rows = chart_rows(narrow);
     // 8 px of air between one area's edge and the next.
     let gap = if cells { 1.0 } else { 0.6 };
-    let measure = ink.measure;
     let inset = if cells { 0.0 } else { 1.1 };
     let total = f32::from(right - x);
     let areas = folded(ink, whole, areas, (total, gap, inset), (by_cpu, cores));
     let shares = model::shares(whole, &areas);
     let across = total - gap * (areas.len().saturating_sub(1)) as f32;
-    // What must be said by name is never narrower than it: the others give the room.
-    let least: Vec<f32> = (areas.iter())
-        .map(|area| {
-            let word = match area.look {
-                Look::Else => area.name.split(' ').next().unwrap_or_default(),
-                Look::Box => &area.name,
-                _ if area.key.is_none() && area.look == Look::Workspace => &area.name,
-                _ => return 0.0,
-            };
-            (measure.width(word, font(100, true)) + inset * 2.0).ceil()
-        })
-        .collect();
-    let wides = model::area_widths(&areas, &shares, across, &least);
+    // Each as wide as its share and no wider, so none is wider than one that holds more.
+    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
     let mut at = f32::from(x);
     let quiet = theme.secondary_words();
     let ground = theme.text.bg;
@@ -270,8 +258,14 @@ fn picture(
             Some((first, rest)) if long && area.look == Look::Else => (first, Some(rest)),
             _ => (area.name.as_str(), None),
         };
+        let fits = |words: &str| ink.measure.width(words, font(NOTE, false)) <= room;
+        let two =
+            model::split_size(&area.said).filter(|_| area.look == Look::Else && !fits(&area.said));
         let named = ink.measure.width(name, font(100, true)) <= room
-            && ink.measure.width(&area.said, font(NOTE, false)) <= room;
+            && match two {
+                Some((how, size)) => fits(how) && fits(size),
+                None => fits(&area.said),
+            };
         let back = ink.ground;
         ink.ground = fill
             .filter(|_| area.look == Look::Workspace)
@@ -294,7 +288,15 @@ fn picture(
                 Look::Box if ink.measure.width(&boxed, font(NOTE, false)) <= room => &boxed,
                 _ => &area.said,
             };
-            ink.words_at((start, cell, under), said, (quiet, false, NOTE), last);
+            match two {
+                Some((how, size)) => {
+                    ink.words_at((start, cell, under), how, (quiet, false, NOTE), last);
+                    ink.words_at((start, cell, under + 1), size, (quiet, false, NOTE), last);
+                }
+                None => {
+                    ink.words_at((start, cell, under), said, (quiet, false, NOTE), last);
+                }
+            }
         } else {
             if on {
                 under = Some((at, format!("{} · {}", area.name, area.said)));
@@ -396,27 +398,27 @@ fn parts_of(
         };
         name.max(note) + inset * 2.0
     };
-    let parts: Vec<model::Part> = area.parts.to_vec();
-    let rough = wide - gap * (parts.len() + 1) as f32;
-    let parts = model::fold(
-        parts,
-        |part| part.value,
-        |part| rough * (part.value / area.value) as f32 >= needs(part),
-        |small| model::more_parts(small, by_cpu, cores),
-    );
+    let room = wide - gap * 2.0;
+    let rough = wide - gap * (area.parts.len() + 1) as f32;
+    let shows = |part: &model::Part| rough * (part.value / area.value) as f32 >= needs(part);
+    let holds_name = |part: &model::Part| needs(part).ceil() <= room;
+    let parts = model::drawn_parts(&area.parts, holds_name, shows, (by_cpu, cores));
     let across = wide - gap * (parts.len() + 1) as f32;
-    let wides: Vec<f32> = (parts.iter())
-        .map(|part| across * (part.value / area.value) as f32)
-        .collect();
-    let least: Vec<f32> = parts.iter().map(|part| needs(part).ceil()).collect();
-    // An area with no room for the names of its pieces shows none: the list has them.
-    if least.iter().sum::<f32>() > wides.iter().sum::<f32>() {
+    let wides = model::part_widths(&parts, area.value, across, |part| needs(part).ceil());
+    // An area with no room for the name of any piece shows none: the list has them.
+    let named = |(part, wide): (&model::Part, &f32)| {
+        ink.measure.width(&part.name, font(NOTE, false)) <= *wide - inset * 2.0
+    };
+    if !parts.iter().zip(&wides).any(named) {
         return;
     }
     let mut at = at + gap;
     let plain = theme.quiet_button(theme.quiet_button(theme.text.bg));
-    for (part, wide) in parts.iter().zip(model::widths(&wides, &least)) {
-        let wide = wide.max(0.0);
+    for (part, wide) in parts.iter().zip(wides) {
+        // Nor one that holds next to nothing.
+        if wide < 0.25 {
+            continue;
+        }
         let fill = match part.hot {
             true => mix(theme.text.bg, theme.attention, 0.24),
             false => plain,

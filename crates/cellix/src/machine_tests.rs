@@ -615,7 +615,7 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
             id: ProcId { pid, started: 1 },
             kind,
             tie: None,
-            load: load(0.3, 0.0),
+            load: load(1.2, 0.0),
         })
         .collect();
     spaces.machine_read(busy);
@@ -1425,6 +1425,102 @@ fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
 }
 
 #[test]
+fn everything_elses_size_takes_two_rows_where_one_has_no_room() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    busy.elsewhere = load(2.1, 2.0);
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let names = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("Free"))
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    assert!(
+        grid.row_text(names).contains("Everything"),
+        "{}",
+        grid.text()
+    );
+    assert!(
+        grid.row_text(names + 2).contains("2.1 GB"),
+        "{}",
+        grid.text()
+    );
+}
+
+/// The chart's areas as drawn, left to right.
+fn areas_drawn(grid: &Grid) -> Vec<i32> {
+    let mut drawn: Vec<(i32, i32)> = (grid.paint.iter())
+        .filter_map(|paint| match paint {
+            cellix_render::Paint::Panel {
+                bounds, radius: 22, ..
+            } if bounds.h > 3 * cellix_render::UNIT => Some((bounds.x, bounds.w)),
+            _ => None,
+        })
+        // The areas are the tall ones: the buttons over them are panels of the same corner.
+        .collect();
+    drawn.sort_unstable();
+    drawn.dedup();
+    drawn.into_iter().map(|(_, w)| w).collect()
+}
+
+#[test]
+fn an_area_is_as_wide_as_what_it_holds_and_no_wider() {
+    for width in [170, 72] {
+        let (_dir, mut spaces) = window(width);
+        let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+        spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+        let mut busy = short();
+        busy.elsewhere = load(1.1, 2.0);
+        spaces.machine_read(busy);
+        for by_cpu in [false, true] {
+            if by_cpu {
+                key(&mut spaces, Key::Char('c'));
+            }
+            let grid = screen(&spaces);
+            let drawn = areas_drawn(&grid);
+            // What each holds, left to right: the workspaces, everything else, what no
+            // reading accounts for, and what's free or idle.
+            let holds: &[f64] = match by_cpu {
+                false => &[11.2, 6.4, 2.1, 1.1, 6.7, 4.5],
+                true => &[41.0, 14.0, 3.0, 2.0, 4.0, 36.0],
+            };
+            assert_eq!(drawn.len(), holds.len(), "{drawn:?}\n{}", grid.text());
+            for (a, wa) in holds.iter().zip(&drawn) {
+                for (b, wb) in holds.iter().zip(&drawn) {
+                    assert!(a <= b || wa >= wb, "{holds:?} {drawn:?}\n{}", grid.text());
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_narrow_page_has_stop_on_the_jobs_row_pointed_at_or_picked() {
+    let (_dir, mut spaces) = narrow();
+    let stops = |spaces: &Workspaces| {
+        let at = row(spaces, "cargo tes");
+        screen(spaces).row_text(at).contains("Stop")
+    };
+    // The job the headline is about is named in the picture, not one of its "more". (A grid's
+    // text cuts words drawn between its columns.)
+    let text = screen(&spaces).text();
+    assert!(text.contains("cargo tes  3 more"), "{text}");
+    assert!(!stops(&spaces));
+    let y = row(&spaces, "cargo tes");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    assert!(stops(&spaces), "{}", screen(&spaces).text());
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
+    assert!(!stops(&spaces));
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    assert!(stops(&spaces), "{}", screen(&spaces).text());
+    key(&mut spaces, Key::Enter);
+    let text = screen(&spaces).text();
+    assert!(text.contains("Keep Running"), "{text}");
+    assert_eq!(spaces.take_job_stop(), None);
+}
+
+#[test]
 fn a_narrow_list_says_each_jobs_age_whole() {
     let (_dir, mut spaces) = window(72);
     let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
@@ -1755,7 +1851,7 @@ fn a_machine_picture_says_at_least_where_its_list_does() {
             let grid = screen(&spaces);
             let said = format!("Claude 1 · at least {number}");
             assert_eq!(grid.text().contains(&said), part, "{by}: {}", grid.text());
-            let line = grid.row_text(row(&spaces, "cargo test"));
+            let line = grid.row_text(row(&spaces, "cargo tes"));
             let said = format!("at least {number}");
             assert_eq!(line.contains(&said), part, "{by}: {line}");
         }
@@ -1854,7 +1950,7 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     assert!(text.contains(said), "{text}");
     let rest = grid.row_text(row(&spaces, "Everything else"));
     assert!(rest.contains("not known"), "{rest}");
-    let job = grid.row_text(row(&spaces, "cargo test"));
+    let job = grid.row_text(row(&spaces, "cargo tes"));
     assert!(job.contains("2.7 GB of it in memory now"), "{job}");
     assert!(job.contains("23.9 GB"), "{job}");
     let most = "23.9 GB, 2.7 GB of it in memory now";
@@ -1881,7 +1977,7 @@ fn a_machine_row_that_is_a_part_says_no_exact_amount_in_memory() {
     let place = grid.row_text(row(&spaces, "harbor"));
     assert!(place.contains("at least 29 GB"), "{place}");
     assert!(!place.contains("in memory now"), "{place}");
-    let job = grid.row_text(row(&spaces, "cargo test"));
+    let job = grid.row_text(row(&spaces, "cargo tes"));
     assert!(job.contains("2.7 GB of it in memory now"), "{job}");
 }
 

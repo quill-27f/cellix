@@ -424,8 +424,9 @@ impl Desktop {
                     Awaits::Sign => {
                         (self.tabs.iter()).any(|tab| tab.client.memory_short().is_some())
                     }
-                    Awaits::InItsBox => (self.monitor.readings.lines().iter())
-                        .any(|line| matches!(line.key, Row::Away(_)) && line.under.is_some()),
+                    Awaits::InItsBox => ui
+                        .ctx()
+                        .data(|data| data.get_temp(egui::Id::unique(BOXED_IN_VIEW)) == Some(true)),
                 };
                 if self.monitor.frames > 20 && come {
                     crate::visual::capture(ui.ctx(), "Machine");
@@ -628,6 +629,10 @@ fn dashed(ui: &Ui, block: Rect, stroke: Stroke) {
     ui.painter().extend(dashes);
 }
 
+/// Whether the row of a workspace standing in its box was drawn in view, for its scene.
+#[cfg(all(feature = "visual", unix))]
+const BOXED_IN_VIEW: &str = "monitor-boxed-in-view";
+
 /// The areas side by side, each as wide as its share; gives the row a press on one picks.
 fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Row> {
     let Some((whole, areas)) = model::areas(page, busy) else {
@@ -653,19 +658,8 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let areas = folded(ui, whole, areas, rect.width(), (page.by_cpu, cores));
     let shares = model::shares(whole, &areas);
     let across = rect.width() - AREA_GAP * areas.len().saturating_sub(1) as f32;
-    // What must be said by name is never narrower than it: the others give the room.
-    let least: Vec<f32> = (areas.iter())
-        .map(|area| {
-            let word = match area.look {
-                model::Look::Else => area.name.split(' ').next().unwrap_or_default(),
-                model::Look::Box => &area.name,
-                model::Look::Workspace if area.key.is_none() => &area.name,
-                _ => return 0.,
-            };
-            (width(ui, word, 13.) + 18.).ceil()
-        })
-        .collect();
-    let wides = model::area_widths(&areas, &shares, across, &least);
+    // Each as wide as its share and no wider, so none is wider than one that holds more.
+    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
     let mut at = rect.left();
     let mut pressed = None;
     for (area, wide) in areas.iter().zip(wides) {
@@ -707,7 +701,15 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             Some((first, rest)) if long && area.look == model::Look::Else => (first, Some(rest)),
             _ => (area.name.as_str(), None),
         };
-        if width(ui, name, 13.) <= room.width() && width(ui, &area.said, 12.) <= room.width() {
+        // Everything else's size takes two lines where one has no room for it, as its name does.
+        let fits = |ui: &Ui, words: &str| width(ui, words, 12.) <= room.width();
+        let two = model::split_size(&area.said)
+            .filter(|_| area.look == model::Look::Else && !fits(ui, &area.said));
+        let said_fits = match two {
+            Some((how, size)) => fits(ui, how) && fits(ui, size),
+            None => fits(ui, &area.said),
+        };
+        if width(ui, name, 13.) <= room.width() && said_fits {
             let ink = if matches!(area.look, model::Look::Workspace | model::Look::Box) {
                 text
             } else {
@@ -730,7 +732,14 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
                 _ => &area.said,
             };
             let under = room.min + vec2(0., down);
-            words(ui, block, under, Align2::LEFT_TOP, said, 12., weak);
+            match two {
+                Some((how, size)) => {
+                    words(ui, block, under, Align2::LEFT_TOP, how, 12., weak);
+                    let under = under + vec2(0., 16.);
+                    words(ui, block, under, Align2::LEFT_TOP, size, 12., weak);
+                }
+                None => words(ui, block, under, Align2::LEFT_TOP, said, 12., weak),
+            }
         }
         let total: f64 = area.parts.iter().map(|p| p.value).sum();
         if total <= 0. || wide < 32. {
@@ -750,23 +759,19 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             (width(ui, &part.name, 12.).max(note) + 16.).ceil()
         };
         let rough = foot.width() - GAP * area.parts.len().saturating_sub(1) as f32;
-        let parts = model::fold(
-            area.parts.to_vec(),
-            |part| part.value,
-            |part| rough * (part.value / area.value) as f32 >= needs(ui, part),
-            |small| model::more_parts(small, page.by_cpu, cores),
-        );
+        let shows =
+            |part: &model::Part| rough * (part.value / area.value) as f32 >= needs(ui, part);
+        let holds_name = |part: &model::Part| needs(ui, part) <= foot.width();
+        let parts = model::drawn_parts(&area.parts, holds_name, shows, (page.by_cpu, cores));
         let across = foot.width() - GAP * parts.len().saturating_sub(1) as f32;
-        let wides: Vec<f32> = (parts.iter())
-            .map(|part| across * (part.value / area.value) as f32)
-            .collect();
-        let least: Vec<f32> = parts.iter().map(|part| needs(ui, part)).collect();
-        // An area with no room for the names of its pieces shows none: the list has them.
-        if least.iter().sum::<f32>() > wides.iter().sum::<f32>() {
+        let wides = model::part_widths(&parts, area.value, across, |part| needs(ui, part));
+        // An area with no room for the name of any piece shows none: the list has them.
+        let named = |(part, wide): (&model::Part, &f32)| width(ui, &part.name, 12.) <= *wide - 16.;
+        if !parts.iter().zip(&wides).any(named) {
             continue;
         }
         let mut x = foot.left();
-        for (part, wide) in parts.iter().zip(model::widths(&wides, &least)) {
+        for (part, wide) in parts.iter().zip(wides) {
             let wide = wide.max(0.);
             let piece = Rect::from_min_size(pos2(x, foot.top()), vec2(wide, foot.height()));
             x += wide + GAP;
@@ -951,6 +956,11 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
             Some(why) => response.on_hover_text(why),
             None => response,
         };
+        #[cfg(all(feature = "visual", unix))]
+        if away && line.under.is_some() {
+            let seen = ui.clip_rect().contains_rect(row);
+            ui.data_mut(|data| data.insert_temp(egui::Id::unique(BOXED_IN_VIEW), seen));
+        }
         if reveal == Some(n) {
             response.scroll_to_me(None);
         }
@@ -1427,7 +1437,8 @@ mod tests {
                 tie: None,
                 load: Load {
                     cpu: Some(0.0),
-                    memory: Some(1 << 28),
+                    // Three in one have room for their words; one alone has none.
+                    memory: Some(5 << 28),
                     ..Load::default()
                 },
             })

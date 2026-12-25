@@ -1354,19 +1354,60 @@ pub fn more_areas(small: &[Area], by_cpu: bool, cores: u32) -> Area {
     }
 }
 
-/// The areas' widths across `across`: what's free or idle has its true share, whatever the
-/// others need, and they share the rest, each no narrower than its `least` where that fits.
-pub fn area_widths(areas: &[Area], shares: &[f64], across: f32, least: &[f32]) -> Vec<f32> {
-    let mut wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
-    let others: Vec<usize> = (0..areas.len())
-        .filter(|at| areas[*at].look != Look::Free)
+// No piece is drawn wider than one that holds more (#390): an area is as wide as its share and
+// no wider for what it says, so its words stand where they fit and nowhere else.
+
+/// A size that's only about or at least one, as how sure it is and the size.
+pub fn split_size(said: &str) -> Option<(&str, &str)> {
+    (["about", "at least"].into_iter())
+        .find_map(|how| Some((how, said.strip_prefix(how)?.strip_prefix(' ')?)))
+}
+
+/// A workspace's parts as its area draws them: none that holds nothing, the small ones in one,
+/// and the one the headline is about kept out of those while its name fits the area.
+pub fn drawn_parts(
+    parts: &[Part],
+    holds_name: impl Fn(&Part) -> bool,
+    shows: impl Fn(&Part) -> bool,
+    (by_cpu, cores): (bool, u32),
+) -> Vec<Part> {
+    let (hot, others): (Vec<Part>, Vec<Part>) = (parts.iter())
+        .filter(|part| part.value > 0.0)
+        .cloned()
+        .partition(|part| part.hot && holds_name(part));
+    let mut parts = fold(
+        others,
+        |part| part.value,
+        shows,
+        |small| more_parts(small, by_cpu, cores),
+    );
+    parts.extend(hot);
+    parts.sort_by(|a, b| b.value.total_cmp(&a.value));
+    parts
+}
+
+/// Each part's share of `across`. The hot one alone is made as wide as `needs` says, and only
+/// where none holds more than it, so no part is ever wider than one that does.
+pub fn part_widths(
+    parts: &[Part],
+    whole: f64,
+    across: f32,
+    needs: impl Fn(&Part) -> f32,
+) -> Vec<f32> {
+    let wides: Vec<f32> = (parts.iter())
+        .map(|part| across * (part.value / whole) as f32)
         .collect();
-    let given: Vec<f32> = others.iter().map(|at| wides[*at]).collect();
-    let needed: Vec<f32> = others.iter().map(|at| least[*at]).collect();
-    for (at, wide) in others.into_iter().zip(widths(&given, &needed)) {
-        wides[at] = wide;
-    }
-    wides
+    let most = parts.iter().map(|part| part.value).fold(0.0, f64::max);
+    let room: f32 = wides.iter().sum();
+    let least: Vec<f32> = (parts.iter())
+        .map(
+            |part| match part.hot && part.value >= most && needs(part) <= room {
+                true => needs(part),
+                false => 0.0,
+            },
+        )
+        .collect();
+    widths(&wides, &least)
 }
 
 /// `widths`, none under its `least`: the others give the room, each in proportion, and they
@@ -1713,23 +1754,51 @@ mod tests {
     }
 
     #[test]
-    fn widths_give_out_no_more_than_there_is_and_keep_what_is_free() {
-        let out = widths(&[5.0, 5.0, 5.0], &[7.0, 8.0, 10.0]);
-        assert!(out.iter().sum::<f32>() <= 15.0, "{out:?}");
-        assert_eq!(widths(&[10.0, 0.0], &[0.0, 8.0]), [10.0, 0.0]);
-        let area = |look| Area {
-            count: 1,
+    fn no_part_is_drawn_wider_than_one_that_holds_more() {
+        let part = |name: &str, value: f64, hot: bool| Part {
             part: false,
-            name: String::new(),
-            value: 1.0,
-            said: String::new(),
-            key: None,
-            look,
-            parts: Vec::new(),
+            name: name.into(),
+            note: String::new(),
+            value,
+            hot,
         };
-        let areas = [area(Look::Free), area(Look::Else)];
-        let wides = area_widths(&areas, &[0.9, 0.1], 100.0, &[0.0, 20.0]);
-        assert_eq!(wides, [90.0, 10.0]);
+        let ordered = |parts: &[Part], wides: &[f32]| {
+            for (a, wa) in parts.iter().zip(wides) {
+                for (b, wb) in parts.iter().zip(wides) {
+                    assert!(a.value <= b.value || wa >= wb, "{wides:?}");
+                }
+            }
+        };
+        for hot in 0..4 {
+            let parts: Vec<Part> = [6.1, 2.4, 1.5, 0.1]
+                .into_iter()
+                .enumerate()
+                .map(|(at, value)| part("p", value, at == hot))
+                .collect();
+            for needs in [1.0, 40.0, 70.0, 200.0] {
+                ordered(&parts, &part_widths(&parts, 10.1, 101.0, |_| needs));
+            }
+        }
+    }
+
+    #[test]
+    fn the_hot_part_keeps_its_name_and_a_part_with_nothing_has_no_piece() {
+        let part = |name: &str, value: f64, hot: bool| Part {
+            part: false,
+            name: name.into(),
+            note: String::new(),
+            value,
+            hot,
+        };
+        let parts = [
+            part("cargo test", 6.1, true),
+            part("Codex 1", 2.4, false),
+            part("rest", 1.5, false),
+            part("idle", 0.0, false),
+        ];
+        let drawn = drawn_parts(&parts, |_| true, |_| false, (false, 10));
+        let names: Vec<&str> = drawn.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["cargo test", "2 more"]);
     }
 
     #[test]
