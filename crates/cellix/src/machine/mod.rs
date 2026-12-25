@@ -566,6 +566,30 @@ impl Steady {
     }
 }
 
+/// Where a process started with `environment` keeps its sessions, by the two names that say so and
+/// as `hold::sessions_base` has it. None where neither is there, as where the system hides it.
+/// Nothing else of an environment is looked at, and none of it is kept.
+#[cfg_attr(not(any(target_os = "linux", target_os = "macos")), allow(dead_code))]
+fn sessions_in<'a>(environment: impl Iterator<Item = &'a [u8]>) -> Option<PathBuf> {
+    let (mut cache, mut home) = (None, None);
+    for entry in environment {
+        let path = |value: &[u8]| std::str::from_utf8(value).ok().map(PathBuf::from);
+        // The first of a name is the one a program is given.
+        if let Some(value) = entry.strip_prefix(b"XDG_CACHE_HOME=") {
+            cache.get_or_insert_with(|| path(value));
+        } else if let Some(value) = entry.strip_prefix(b"HOME=") {
+            home.get_or_insert_with(|| path(value));
+        }
+    }
+    let cache = match cache {
+        Some(cache) => cache?,
+        None => home??.join(".cache"),
+    };
+    cache
+        .is_absolute()
+        .then(|| cache.join("cellix").join("sessions"))
+}
+
 /// Whether what's shown is made up, as the tour's: then nothing here is read beside it.
 pub(crate) fn made_up() -> bool {
     cfg!(debug_assertions) && std::env::var_os("CELLIX_SCENE_MACHINE").is_some()

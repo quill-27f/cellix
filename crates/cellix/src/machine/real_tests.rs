@@ -100,6 +100,7 @@ fn only_another_caches_server_is_left_out() {
     let folder = std::path::PathBuf::from("/w/shop");
     let base = std::path::Path::new("/c/sessions");
     let now = system::reading().unwrap();
+    let id = now.procs[&std::process::id()].id;
     let listed = |kept: Option<&str>| cellix_agent::route::Found {
         socket: cellix_agent::socket_path(&folder),
         facts: Some(
@@ -126,13 +127,13 @@ fn only_another_caches_server_is_left_out() {
         // The workspace in the list, with no session, and in no list at all.
         for in_list in [true, false] {
             let says = Says {
-                servers: [folder.clone()].into(),
+                servers: [(folder.clone(), vec![id])].into(),
                 whole: true,
                 ..Says::default()
             };
             let look = Look {
                 now: &now,
-                says: of_cache(says, servers.as_deref(), base),
+                says: of_cache(says, servers.as_deref(), &|_| None, base),
                 folders: true,
             };
             let asked = Asked {
@@ -146,6 +147,61 @@ fn only_another_caches_server_is_left_out() {
             assert_eq!(found.places.len(), usize::from(stays && in_list), "{n}");
             assert_eq!(found.again, stays, "{n} {in_list}");
         }
+    }
+}
+
+/// Without a word of its own, a server is another cache's where its environment says so.
+#[test]
+fn a_servers_environment_says_whose_cache_it_has() {
+    use super::found::Says;
+    use super::reader::of_cache;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().join("c/cellix/sessions");
+    std::fs::create_dir_all(&base).unwrap();
+    std::os::unix::fs::symlink(dir.path().join("c"), dir.path().join("link")).unwrap();
+    let id = ProcId { pid: 5, started: 1 };
+    let says = Says {
+        servers: [("/w/shop".into(), vec![id])].into(),
+        whole: true,
+        ..Says::default()
+    };
+    for (at, stays) in [
+        (None, true),
+        (Some(base.clone()), true),
+        (Some(dir.path().join("link/cellix/sessions")), true),
+        (Some("/tmp/another/cellix/sessions".into()), false),
+    ] {
+        let said = of_cache(says.clone(), Some(&[]), &|_| at.clone(), &base);
+        assert_eq!(!said.servers.is_empty(), stays, "{at:?}");
+    }
+}
+
+/// Stands for a program of this user's while another test looks at it.
+#[test]
+#[ignore = "only started by the test below"]
+fn naps() {
+    std::thread::sleep(Duration::from_secs(60));
+}
+
+/// The system gives the environment of this user's own programs, by which a server is told.
+#[test]
+fn a_program_of_ones_own_says_where_it_keeps_its_sessions() {
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
+        .args(["--exact", "machine::real_tests::naps", "--ignored"])
+        .env("XDG_CACHE_HOME", "/tmp/another's cache")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    let child = Runs(command.spawn().unwrap());
+    let wanted = std::path::PathBuf::from("/tmp/another's cache/cellix/sessions");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while system::sessions(child.id()).as_ref() != Some(&wanted) {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            system::sessions(child.id())
+        );
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 

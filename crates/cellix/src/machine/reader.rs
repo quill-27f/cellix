@@ -184,7 +184,12 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
     // SAFETY: it only reads this process's user.
     let me = unsafe { libc::geteuid() };
     let says = Says::of(&now, me, &args, &system::still);
-    let says = of_cache(says, servers.as_deref(), base);
+    // Asked again who it is after that, so it's this very process's.
+    let sessions = |id| {
+        let at = system::sessions(id)?;
+        (system::still(id) == super::found::Still::Runs(me)).then_some(at)
+    };
+    let says = of_cache(says, servers.as_deref(), &sessions, base);
     let look = Look {
         now: &now,
         says,
@@ -200,26 +205,38 @@ fn under(base: &Path, path: &Path) -> bool {
 }
 
 /// `says` without what's known to be another cache's, as a test's: a host by its socket, which
-/// isn't under `base`, and a server by what it said for itself among `servers`. One that runs and
-/// isn't among them stays, since nothing says whose it is: its socket may have been cleaned away,
-/// or it started since they were asked.
+/// isn't under `base`, and a server by what it said for itself among `servers`, or by where its
+/// environment has it keep its `sessions`. One that says neither stays, since nothing says whose
+/// it is: its socket may have been cleaned away, or it started since they were asked.
 #[cfg(unix)]
 pub(super) fn of_cache(
     mut says: super::found::Says,
     servers: Option<&[cellix_agent::route::Found]>,
+    sessions: &dyn Fn(super::ProcId) -> Option<PathBuf>,
     base: &Path,
 ) -> super::found::Says {
     says.hosts.retain(|socket, _| under(base, socket));
-    says.servers.retain(|folder| {
+    says.servers.retain(|folder, ids| {
         let socket = cellix_agent::socket_path(folder);
         let mut all = servers.unwrap_or_default().iter();
         let facts = all
             .find(|found| found.socket == socket)
             .and_then(|found| found.facts.as_ref());
-        let kept = facts.and_then(|facts| facts.kept.as_deref());
-        kept.is_none_or(|kept| under(base, Path::new(kept)))
+        if let Some(kept) = facts.and_then(|facts| facts.kept.as_deref()) {
+            return under(base, Path::new(kept));
+        }
+        ids.retain(|id| sessions(*id).is_none_or(|at| same(base, &at)));
+        !ids.is_empty()
     });
     says
+}
+
+/// Whether both are one folder, by their own paths or where links lead.
+#[cfg(unix)]
+fn same(a: &Path, b: &Path) -> bool {
+    a == b
+        || a.canonicalize()
+            .is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
 }
 
 /// Which process is `folder`'s server, among `all` that were found.

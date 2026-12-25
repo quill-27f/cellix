@@ -8237,7 +8237,8 @@ gives what each workspace, agent and job costs. Two rules stand over it.
   nothing. Every process of the table was read, every Cellix process of this user said what it is,
   and every folder of sessions could be listed. Else it isn't known, and is asked for again at the
   next reading. A host or server that says it runs and is in no list, as where its project's folder
-  was renamed, is a part missing too; only one known to be another cache's is left out. Two limits
+  was renamed, is a part missing too; only one known to be another cache's is left out,
+  by its own word or by `HOME` and `XDG_CACHE_HOME` in its environment. Two limits
   are fine for showing, and are never proof for a stop: Cellix's processes are known by names that
   begin with `cellix`, and a look for workspaces stands for ten seconds.
 
@@ -8258,8 +8259,8 @@ for them (`machine::Gauge`). Memory runs short, and stops doing so, once two rea
 Of a command line only this is shown: the program's plain name, what it's told to do where that's on
 a list, and the plain name of a script. No option, address or setting. The name of a script, its
 file's or the one npm runs it by, is free text the person chose, and is shown as it is: nothing is
-promised about what they put in one. Of an environment one name alone is looked for, `CELLIX_HELD`,
-and nothing of the rest is kept.
+promised about what they put in one. Of a process's environment `CELLIX_HELD` alone is looked for, and
+of a Cellix server's those two names; nothing of the rest is kept, shown or logged.
 
 ## Desktop host
 

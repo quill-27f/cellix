@@ -22,6 +22,11 @@ pub fn totals() -> Totals {
 #[derive(Default)]
 pub struct Asked;
 
+#[allow(dead_code)]
+pub fn sessions(_: ProcId) -> Option<PathBuf> {
+    None
+}
+
 impl Clues for Asked {
     fn held(&self, _: ProcId) -> Option<PathBuf> {
         None

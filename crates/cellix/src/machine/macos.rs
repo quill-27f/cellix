@@ -308,6 +308,14 @@ fn like_environment(arg: &[u8]) -> bool {
     name.len() < arg.len() && !name.is_empty() && name.iter().all(word)
 }
 
+/// Where the process `id` keeps its sessions, if it's Cellix's, by its environment. The system
+/// hides that of its own programs.
+pub fn sessions(id: ProcId) -> Option<PathBuf> {
+    let start = start(id.pid)?;
+    let (_, environment) = arguments(&start)?;
+    super::sessions_in(environment)
+}
+
 impl Clues for Asked {
     fn held(&self, id: ProcId) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt;

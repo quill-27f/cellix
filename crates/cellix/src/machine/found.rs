@@ -59,8 +59,8 @@ pub(super) enum Still {
 pub(super) struct Says {
     /// The hosts by the socket each serves.
     pub hosts: HashMap<PathBuf, Vec<ProcId>>,
-    /// The folders servers run for.
-    pub servers: HashSet<PathBuf>,
+    /// The servers by the folder each runs for.
+    pub servers: HashMap<PathBuf, Vec<ProcId>>,
     /// Whether every one of this user's said.
     pub whole: bool,
 }
@@ -99,7 +99,8 @@ impl Says {
                     hosts.or_default().push(proc.id);
                 }
                 [_, "serve" | "workspace-broker", folder] | [_, "serve", "--after", folder] => {
-                    says.servers.insert(folder.into());
+                    let servers = says.servers.entry(folder.into());
+                    servers.or_default().push(proc.id);
                 }
                 _ => {}
             }
@@ -188,7 +189,7 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
         .collect();
     let folders: HashSet<&PathBuf> = asked.iter().map(|place| &place.folder).collect();
     let all_listed = says.hosts.keys().all(|socket| sockets.contains(socket))
-        && says.servers.iter().all(|folder| folders.contains(folder));
+        && says.servers.keys().all(|folder| folders.contains(folder));
     let mut answers: HashMap<u32, usize> = HashMap::new();
     for place in &asked {
         let peers = place.entries.iter().map(|entry| entry.peer);
@@ -218,7 +219,7 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
                 Peer::Unsaid => place.whole = false,
                 // A busy one says it's there.
                 Peer::Silent => {
-                    place.whole &= look.ended(says.servers.contains(&place.folder));
+                    place.whole &= look.ended(says.servers.contains_key(&place.folder));
                 }
                 Peer::AnotherCaches => {}
             }

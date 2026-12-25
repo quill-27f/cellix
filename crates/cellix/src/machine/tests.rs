@@ -637,7 +637,7 @@ fn says(hosts: &[(&str, ProcId)]) -> Says {
     let hosts = hosts.iter();
     Says {
         hosts: hosts.map(|(at, id)| (at.into(), vec![*id])).collect(),
-        servers: HashSet::new(),
+        servers: HashMap::new(),
         whole: true,
     }
 }
@@ -808,7 +808,7 @@ fn a_session_a_partial_table_lacks_hasnt_ended() {
     assert!(found.whole && !found.again, "all of it known");
     // The server doesn't answer, and a process says it's that folder's: a busy one.
     let mut busy = says(&[]);
-    busy.servers.insert("/w/shop".into());
+    busy.servers.insert("/w/shop".into(), vec![id(10, 1)]);
     let silent = Asked {
         server: Peer::Silent,
         ..asked(&entries)
@@ -878,10 +878,9 @@ fn one_of_cellixs_that_doesnt_say_leaves_a_doubt() {
         _ => vec!["cellix".to_string()],
     };
     let says = Says::of(&now, ME, &args, &|_| runs);
-    assert_eq!(
-        says.servers,
-        HashSet::from(["/w/shop".into(), "/w/i".into()])
-    );
+    let shop = ("/w/shop".into(), vec![id(10, 1)]);
+    let inner = ("/w/i".into(), vec![id(40, 1)]);
+    assert_eq!(says.servers, HashMap::from([shop, inner]));
 }
 
 /// A host or a server that says it runs and is in no list, as where its folder was removed, or a
@@ -906,9 +905,9 @@ fn what_runs_in_no_list_is_missed() {
     let more = [own[0], ("/s/removed.sock", id(30, 2))];
     assert!(!whole(says(&more), true), "a host in no list");
     let mut server = says(&own);
-    server.servers.insert("/w/shop".into());
+    server.servers.insert("/w/shop".into(), vec![id(10, 1)]);
     assert!(whole(server.clone(), true));
-    server.servers.insert("/w/removed".into());
+    server.servers.insert("/w/removed".into(), vec![id(40, 1)]);
     assert!(!whole(server, true), "a server in no list");
 }
 
@@ -983,6 +982,30 @@ fn a_session_that_stops_answering_keeps_its_work_from_the_others() {
     let owners = whose(&now, &places, &mut ties, &told).whose;
     assert_eq!(owners[&id(50, 5)], Whose::Unknown(Some(0)), "seen before");
     assert_eq!(owners[&id(60, 5)], Whose::Unknown(Some(0)), "by its name");
+}
+
+/// Only two names of an environment say where Cellix keeps its sessions, and nothing is said where
+/// neither is there, or what they give is no folder's whole path.
+#[test]
+fn an_environment_says_only_where_the_sessions_are_kept() {
+    let at = |entries: &[&str]| {
+        let entries = entries.iter().map(|entry| entry.as_bytes());
+        sessions_in(entries).map(|at| at.display().to_string())
+    };
+    let home = Some("/h/.cache/cellix/sessions".to_string());
+    let cache = Some("/c/cellix/sessions".to_string());
+    assert_eq!(at(&["TOKEN=secret", "HOME=/h", "PATH=/bin"]), home);
+    assert_eq!(at(&["HOME=/h", "XDG_CACHE_HOME=/c"]), cache);
+    assert_eq!(at(&["XDG_CACHE_HOME=/c", "XDG_CACHE_HOME=/d"]), cache);
+    for unsaid in [
+        &[][..],
+        &["TOKEN=secret"],
+        &["MY_HOME=/h"],
+        &["HOME=h"],
+        &["HOME=/h", "XDG_CACHE_HOME="],
+    ] {
+        assert_eq!(at(unsaid), None, "{unsaid:?}");
+    }
 }
 
 /// The sign comes and goes with two readings in a row, a page with what it shows at first.

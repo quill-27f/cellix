@@ -140,6 +140,12 @@ pub fn totals() -> Totals {
 #[derive(Default)]
 pub struct Asked;
 
+/// Where the process `id` keeps its sessions, if it's Cellix's, by its environment.
+pub fn sessions(id: ProcId) -> Option<PathBuf> {
+    let all = std::fs::read(format!("/proc/{}/environ", id.pid)).ok()?;
+    super::sessions_in(all.split(|byte| *byte == 0))
+}
+
 impl Clues for Asked {
     fn held(&self, id: ProcId) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt;
