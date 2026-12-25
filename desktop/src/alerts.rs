@@ -14,6 +14,15 @@ const HISTORY: usize = 64;
 pub(crate) const GO_TO_TAB: &str = "Go to Tab";
 /// The button of an answer to a comment, as the terminal's Notifications has it.
 const OPEN_THREAD: &str = "Open Thread";
+
+/// What the button that opens a row says, by the key of what it opens where that still waits.
+fn opens(key: Option<&str>, kind: &str) -> &'static str {
+    match key {
+        Some(_) if kind == "Reply" => OPEN_THREAD,
+        Some(key) => cellix_wire::InboxItem::press(key).unwrap_or(GO_TO_TAB),
+        None => "Open workspace",
+    }
+}
 const GAP: Duration = Duration::from_secs(5);
 /// How long a workspace is in front before its finished news counts as seen (#171).
 const SEEN: Duration = Duration::from_secs(2);
@@ -937,13 +946,7 @@ impl Desktop {
                                 // What still waits, by its key, opens where it waits, as Go to
                                 // Tab does in the terminal; the rest opens its workspace.
                                 let key = row.item.key.clone().filter(|_| row.current);
-                                let word = if key.is_some() && row.item.kind == "Reply" {
-                                    OPEN_THREAD
-                                } else if key.is_some() {
-                                    GO_TO_TAB
-                                } else {
-                                    "Open workspace"
-                                };
+                                let word = opens(key.as_deref(), &row.item.kind);
                                 let open = Button::new(RichText::new(word).color(accent))
                                     .fill(accent.gamma_multiply(0.12))
                                     .corner_radius(pill);
@@ -2331,5 +2334,16 @@ exec '{cli}' "$@""#,
             let words = paint(&mut app, &ctx, vec![]);
             assert_eq!(words.iter().any(|w| w.0 == "Needs you"), needs, "{kind:?}");
         }
+    }
+
+    /// A row of a session no agent here is known to be says that it lists them, as the terminal's
+    /// does, never that it goes to a tab (codex-review on #347).
+    #[test]
+    fn a_row_of_an_earlier_session_says_it_lists_the_agents() {
+        assert_eq!(opens(Some("runs:12"), "Finished"), "Show Agents");
+        assert_eq!(opens(Some("ended:12"), "Finished"), "Show Agents");
+        assert_eq!(opens(Some("done:a"), "Finished"), GO_TO_TAB);
+        assert_eq!(opens(Some("done:a"), "Reply"), OPEN_THREAD);
+        assert_eq!(opens(None, "Reply"), "Open workspace");
     }
 }

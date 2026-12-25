@@ -1181,6 +1181,10 @@ mod host {
             match *self {}
         }
 
+        pub fn stop(&self, _name: &str) {
+            match *self {}
+        }
+
         pub fn watch(&self) -> io::Result<()> {
             match *self {}
         }

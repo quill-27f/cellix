@@ -122,6 +122,13 @@ pub struct Waiting {
     pub occurrence: u64,
 }
 
+impl Waiting {
+    /// What a press on its row does, as the row's button says.
+    pub(crate) fn action(&self) -> &'static str {
+        cellix_wire::InboxItem::press(&self.key).unwrap_or(self.kind.action())
+    }
+}
+
 /// A new occurrence: counted up from when this process began, so one from an earlier server
 /// on the folder never names one of this one's. Never 0.
 pub fn occurrence() -> u64 {

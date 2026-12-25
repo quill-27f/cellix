@@ -4977,3 +4977,491 @@ fn an_unchanged_resize_lets_go_of_that_terminals_drags_alone() {
         assert_eq!(drags(&mut core), after, "after window {index}'s");
     }
 }
+
+#[cfg(unix)]
+#[path = "../../tests/support/signal.rs"]
+mod signal;
+
+/// The word to stop isn't lost as the server ends: a real host is held so its queue stands, the
+/// server goes by `release` and `end` in a process of its own, and the host hears it once it
+/// reads on. Lost, the agent worked on with no server to stop it (#347).
+#[cfg(unix)]
+#[test]
+fn the_word_to_stop_reaches_a_slow_host_as_the_server_ends() {
+    let Some(mut server) = Stopping::new(1, Reads::Held) else {
+        return;
+    };
+    // Held on for a moment as the server goes: one that waits for nothing is gone by then.
+    let gone = server.ends_within(Duration::from_millis(500));
+    server.go_on();
+    server.ended();
+    assert!(
+        server.heard(),
+        "the word to stop was lost as the server ended: it waited {}, and its agent runs on",
+        !gone
+    );
+}
+
+/// Nor is the word that a program was seen to end, as a server that keeps its sessions steps
+/// down: lost, the host waited on for someone to hear of it (#347).
+#[cfg(unix)]
+#[test]
+fn the_word_that_a_program_ended_reaches_a_slow_host_as_the_server_ends() {
+    let Some(mut server) = Stopping::by(Ends::Seen, 1, Reads::Held) else {
+        return;
+    };
+    let gone = server.ends_within(Duration::from_millis(500));
+    server.go_on();
+    server.ended();
+    assert!(
+        server.heard(),
+        "the word that its program was seen to end was lost as the server ended: it waited {}, \
+         and its host waits on",
+        !gone
+    );
+    assert_eq!(server.ran_on(), "", "one that ended isn't running");
+}
+
+/// Hosts that never read don't keep the server from ending: it waits two seconds for them all
+/// together, never for one after another, and says which agents run on, as the workspace opens
+/// again (#347).
+#[cfg(unix)]
+#[test]
+fn hosts_that_never_read_dont_keep_the_server_from_ending() {
+    let Some(mut server) = Stopping::new(3, Reads::Held) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    // One after another would be six.
+    assert!(took < Duration::from_millis(4500), "it took {took:?}");
+    let said = server.ran_on();
+    for name in ["helper-0", "helper-1", "helper-2"] {
+        let words = format!("{name} may still be running");
+        assert!(said.contains(&words), "{words:?} isn't in {said:?}");
+    }
+    assert!(
+        took > Duration::from_millis(1500),
+        "it waited only {took:?}"
+    );
+    // Opened again, once they read on: each is named, and the bar says how many. On the bar
+    // alone, only the first of the three showed (codex-review on #347, 4).
+    server.go_on();
+    for opening in [true, false] {
+        let shown = server.reopened();
+        for name in ["helper-0", "helper-1", "helper-2"] {
+            let row = format!("row: {name} may still be running\n");
+            assert_eq!(shown.contains(&row), opening, "{row:?} in {shown}");
+        }
+        let count = "3 sessions may still be running";
+        assert_eq!(shown.contains(count), opening, "{count:?} in {shown}");
+    }
+}
+
+/// An agent whose host let the server go is told nothing by a stop, and runs on: that's said as
+/// the workspace opens again, without waiting for what can't come (codex-review on #347).
+#[cfg(unix)]
+#[test]
+fn an_agent_whose_host_let_the_server_go_is_named_as_left_running() {
+    let Some(mut server) = Stopping::new(1, Reads::Gone) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    let said = server.ran_on();
+    assert!(said.contains("helper-0 may still be running"), "{said:?}");
+    assert!(server.agents[0].0.signal(0), "SET-UP: its agent ended");
+    assert!(took < Duration::from_millis(1500), "it took {took:?}");
+}
+
+/// Ended by a signal, as at a logout, the server waits a second at most for a held host, which a
+/// tab closed just before left a word for: launchd gives it five in all (#347).
+#[cfg(unix)]
+#[test]
+fn a_signal_waits_a_second_at_most_for_a_held_host() {
+    let Some(mut server) = Stopping::by(Ends::Signal, 1, Reads::Held) else {
+        return;
+    };
+    server.ended();
+    let took = server.took();
+    assert!(took < Duration::from_millis(1800), "it took {took:?}");
+    let said = server.ran_on();
+    assert!(said.contains("helper-0 may still be running"), "{said:?}");
+    assert!(took > Duration::from_millis(700), "it waited only {took:?}");
+}
+
+/// An ordinary stop is kept waiting by nothing: every agent hears it, one or several, and the
+/// server doesn't sit its two seconds out (#347).
+#[cfg(unix)]
+#[test]
+fn an_ordinary_stop_waits_for_nothing_and_reaches_every_agent() {
+    for agents in [1, 5] {
+        let Some(mut server) = Stopping::new(agents, Reads::On) else {
+            return;
+        };
+        server.ended();
+        let took = server.took();
+        println!("the end of a server with {agents} agents took {took:?}");
+        assert!(server.heard(), "of {agents} agents, not all were told");
+        assert_eq!(server.ran_on(), "");
+        assert!(took < Duration::from_millis(1500), "{agents}: {took:?}");
+    }
+}
+
+/// Whether the hosts read while their server ends.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq)]
+enum Reads {
+    On,
+    Held,
+    /// Their connections to it are gone.
+    Gone,
+}
+
+/// How the server is ended: asked to stop, or by what a signal does.
+#[cfg(unix)]
+#[derive(Clone, Copy, PartialEq)]
+enum Ends {
+    Stop,
+    Signal,
+    /// Asked to step down, keeping sessions, as it has just seen its agents end.
+    Seen,
+}
+
+#[cfg(unix)]
+#[track_caller]
+fn by_and_by(what: &str, mut done: impl FnMut() -> bool) {
+    let start = Instant::now();
+    while !done() {
+        assert!(start.elapsed() < Duration::from_secs(30), "SET-UP: {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Ends a process a test leaves, only while it's still the one kept.
+#[cfg(unix)]
+struct EndsKept(signal::Kept);
+
+#[cfg(unix)]
+impl Drop for EndsKept {
+    fn drop(&mut self) {
+        self.0.signal(libc::SIGKILL);
+    }
+}
+
+/// A server told to end with agents in real hosts: this test run again as the server, whose
+/// process exits as a server's does, and as each host. Tells what became of them.
+#[cfg(unix)]
+struct Stopping {
+    // Ended before their folder goes.
+    server: std::process::Child,
+    hosts: Vec<EndsKept>,
+    agents: Vec<EndsKept>,
+    place: PathBuf,
+    _dir: tempfile::TempDir,
+}
+
+#[cfg(unix)]
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+#[cfg(unix)]
+impl Stopping {
+    const ROLE: &str = "CELLIX_TEST_STOPPING";
+    const PLACE: &str = "CELLIX_TEST_PLACE";
+    const SOCKET: &str = "CELLIX_TEST_SOCKET";
+
+    /// `by`, of a server asked to stop.
+    fn new(agents: usize, reads: Reads) -> Option<Self> {
+        Self::by(Ends::Stop, agents, reads)
+    }
+
+    /// The server as it begins to end, or none in the processes it runs itself, whose part is
+    /// played by then.
+    fn by(ends: Ends, agents: usize, reads: Reads) -> Option<Self> {
+        let place = || PathBuf::from(std::env::var_os(Self::PLACE).unwrap());
+        match std::env::var(Self::ROLE).as_deref() {
+            Ok("host") => {
+                let socket = PathBuf::from(std::env::var_os(Self::SOCKET).unwrap());
+                crate::hold::serve(&socket).unwrap();
+                None
+            }
+            Ok("reopen") => Self::reopen(&place()),
+            Ok(agents) => Self::serve(&place(), agents.parse().unwrap(), ends),
+            Err(_) => Some(Self::start(agents, reads, ends)),
+        }
+    }
+
+    /// The next open's part: its Notifications' titles, then its screen at 80 columns.
+    fn reopen(place: &Path) -> ! {
+        let mut app = App::new(place.join("work"), (80, 24));
+        app.restore_state();
+        app.rejoin_sessions();
+        let mut shown: String = (app.inbox.items.iter())
+            .map(|item| format!("row: {}\n", item.title))
+            .collect();
+        let mut grid = Grid::new(80, 24, app.background());
+        app.draw(&mut grid);
+        shown.push_str(&grid.text());
+        std::fs::write(place.join("shown"), shown).unwrap();
+        std::process::exit(0);
+    }
+
+    /// What the workspace shows, opened again.
+    fn reopened(&self) -> String {
+        let test = std::thread::current().name().unwrap().to_string();
+        let shown = self.place.join("shown");
+        let _ = std::fs::remove_file(&shown);
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", &test, "--nocapture"])
+            .env(Self::ROLE, "reopen")
+            .env(Self::PLACE, &self.place)
+            .env("XDG_CACHE_HOME", self.place.join("cache"))
+            .env(crate::apart::WAY_VAR, "session")
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        std::fs::read_to_string(shown).unwrap_or_else(|e| panic!("SET-UP: {e}: {out:?}"))
+    }
+
+    /// The server's part.
+    fn serve(place: &Path, agents: usize, ends: Ends) -> ! {
+        let mut app = App::new(place.join("work"), (80, 24));
+        app.restore_state();
+        let mut core = Core::new(app, None);
+        for n in 0..agents {
+            // Its own number and its host's, which started it.
+            let script = format!(
+                "echo $$ $PPID > '{0}/new-{n}'; mv '{0}/new-{n}' '{0}/agent-{n}'; \
+                 i=0; while [ -d '{0}' ] && [ ! -e '{0}/done' ] && [ $i -lt 2400 ]; do \
+                 i=$((i+1)); sleep 0.05; done",
+                place.display()
+            );
+            let name = format!("helper-{n}");
+            core.app.start_held(place.join("host.sh"), &name, &script);
+        }
+        assert_eq!(core.app.held_sessions().len(), agents);
+        let tell = |name: &str, said: String| {
+            std::fs::write(place.join("new"), said).unwrap();
+            std::fs::rename(place.join("new"), place.join(name)).unwrap();
+        };
+        tell("started", String::new());
+        by_and_by("never told to end", || {
+            place.join("fill").exists() || place.join("end").exists()
+        });
+        if place.join("cut").exists() {
+            for session in core.app.held_sessions() {
+                session.cut_off();
+            }
+        }
+        if place.join("fill").exists() {
+            for session in core.app.held_sessions() {
+                // In small writes: one large one goes on inside the system.
+                for _ in 0..4 << 10 {
+                    session.write(&[b'x'; 1 << 10]);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            for session in core.app.held_sessions() {
+                assert!(session.unwritten() > 1 << 20, "SET-UP: no queue stands");
+            }
+            tell("filled", String::new());
+        }
+        if ends == Ends::Seen {
+            by_and_by("never saw its agents end", || {
+                core.step(Instant::now());
+                core.app.held_sessions().iter().all(|s| s.seen_to_end())
+            });
+            let queued = |s: &crate::dock::Session| s.unwritten() > 1 << 20;
+            assert!(
+                core.app.held_sessions().iter().all(queued),
+                "SET-UP: no queue"
+            );
+        }
+        tell("ending", String::new());
+        if ends == Ends::Signal {
+            // What closing its tab says to a host, just before.
+            core.app.stop_sessions();
+        }
+        let began = Instant::now();
+        match ends {
+            Ends::Stop => {
+                core.release(false, false).unwrap();
+                core.end(ByeReason::Stopped);
+            }
+            Ends::Signal => core.leave_signalled(false).unwrap(),
+            Ends::Seen => {
+                core.release(true, false).unwrap();
+                core.end(ByeReason::Upgrading);
+            }
+        }
+        tell("took", began.elapsed().as_micros().to_string());
+        drop(core);
+        std::process::exit(0);
+    }
+
+    fn start(agents: usize, reads: Reads, ends: Ends) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("cxw-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let place = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(place.join("work")).unwrap();
+        let program = std::env::current_exe().unwrap();
+        let test = std::thread::current().name().unwrap().to_string();
+        // Its socket is a filter that names no test, and tells this host from any other.
+        crate::test_program::write_program(
+            &place.join("host.sh"),
+            format!(
+                "#!/bin/sh\nexport {}=host {}=\"$2\"\n\
+                 exec '{}' --exact '{test}' --nocapture \"$2\"\n",
+                Self::ROLE,
+                Self::SOCKET,
+                program.display()
+            ),
+        )
+        .unwrap();
+        let log = std::fs::File::create(place.join("server.txt")).unwrap();
+        let server = std::process::Command::new(&program)
+            .args(["--exact", &test, "--nocapture"])
+            .env(Self::ROLE, agents.to_string())
+            .env(Self::PLACE, &place)
+            .env("XDG_CACHE_HOME", place.join("cache"))
+            .env(crate::apart::WAY_VAR, "session")
+            .stdin(std::process::Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let mut this = Self {
+            server,
+            hosts: Vec::new(),
+            agents: Vec::new(),
+            place: place.clone(),
+            _dir: dir,
+        };
+        let named = place.display().to_string();
+        for n in 0..agents {
+            this.wait_for(&format!("agent-{n}"));
+            let said = std::fs::read_to_string(place.join(format!("agent-{n}"))).unwrap();
+            let mut pids = said.split_whitespace().map(|pid| pid.parse().unwrap());
+            let agent = signal::Kept::new(pids.next().unwrap(), &named);
+            this.agents.push(EndsKept(agent));
+            let host = signal::Kept::new(pids.next().unwrap(), &named);
+            this.hosts.push(EndsKept(host));
+        }
+        this.wait_for("started");
+        if reads == Reads::Held {
+            assert!(this.signal_hosts(libc::SIGSTOP), "SET-UP: no host to hold");
+            std::fs::write(place.join("fill"), "").unwrap();
+            if ends == Ends::Seen {
+                this.wait_for("filled");
+                this.agents_end_unheard(&test);
+            }
+        } else {
+            if reads == Reads::Gone {
+                std::fs::write(place.join("cut"), "").unwrap();
+            }
+            std::fs::write(place.join("end"), "").unwrap();
+        }
+        this.wait_for("ending");
+        this
+    }
+
+    /// Its agents end, and their hosts say so while the server is held; each host is held again
+    /// before the server hears it, so its answer waits behind what fills the queue.
+    fn agents_end_unheard(&self, test: &str) {
+        let server = signal::Kept::new(self.server.id(), test);
+        assert!(server.signal(libc::SIGSTOP), "SET-UP: no server to hold");
+        self.go_on();
+        std::fs::write(self.place.join("done"), "").unwrap();
+        by_and_by("the agents never ended", || {
+            !self.agents.iter().any(|agent| agent.0.signal(0))
+        });
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(self.signal_hosts(libc::SIGSTOP), "SET-UP: a host went");
+        assert!(server.signal(libc::SIGCONT), "SET-UP: the server went");
+    }
+
+    fn said(&self) -> String {
+        std::fs::read_to_string(self.place.join("server.txt")).unwrap_or_default()
+    }
+
+    /// Waits for what the server, or an agent, leaves as it gets there.
+    #[track_caller]
+    fn wait_for(&mut self, name: &str) {
+        by_and_by(name, || {
+            let there = self.place.join(name).exists();
+            let gone = self.server.try_wait().unwrap();
+            assert!(
+                there || gone.is_none(),
+                "SET-UP: {name}: {gone:?} {}",
+                self.said()
+            );
+            there
+        });
+    }
+
+    fn signal_hosts(&self, signal: i32) -> bool {
+        let hosts: Vec<&signal::Kept> = self.hosts.iter().map(|h| &h.0).collect();
+        signal::Kept::signal_all(&hosts, signal).iter().all(|s| *s)
+    }
+
+    /// Lets the held hosts read on.
+    fn go_on(&self) {
+        assert!(self.signal_hosts(libc::SIGCONT), "SET-UP: a held host went");
+    }
+
+    /// Whether the server's process is gone within `within`.
+    fn ends_within(&mut self, within: Duration) -> bool {
+        let start = Instant::now();
+        while self.server.try_wait().unwrap().is_none() {
+            if start.elapsed() > within {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    #[track_caller]
+    fn ended(&mut self) {
+        assert!(
+            self.ends_within(Duration::from_secs(30)),
+            "the server never ended: {}",
+            self.said()
+        );
+        let how = self.server.wait().unwrap();
+        assert!(how.success(), "SET-UP: {how:?} {}", self.said());
+    }
+
+    /// How long the server took from its first word to stop to having ended.
+    fn took(&self) -> Duration {
+        let said = std::fs::read_to_string(self.place.join("took")).unwrap();
+        Duration::from_micros(said.parse().unwrap())
+    }
+
+    /// Whether every agent and its host end, given ten seconds.
+    fn heard(&self) -> bool {
+        let start = Instant::now();
+        while (self.hosts.iter().chain(&self.agents)).any(|kept| kept.0.signal(0)) {
+            if start.elapsed() > Duration::from_secs(10) {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        true
+    }
+
+    /// What the server left to be said as the workspace opens again.
+    fn ran_on(&self) -> String {
+        let sessions = self.place.join("cache/cellix/sessions");
+        let kept = std::fs::read_dir(sessions).unwrap().flatten();
+        kept.filter_map(|folder| std::fs::read_to_string(folder.path().join("ran-on")).ok())
+            .collect()
+    }
+}

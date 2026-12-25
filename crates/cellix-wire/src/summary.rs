@@ -144,6 +144,26 @@ pub struct InboxItem {
 }
 
 impl InboxItem {
+    /// Begins the key of a session that may still be running, as Cellix ended before it was known
+    /// to have stopped.
+    pub const RUNS: &str = "runs:";
+    /// Begins the key of a session that ended with Cellix's server.
+    pub const ENDED: &str = "ended:";
+
+    /// Whether `key` is of a session of an earlier Cellix, which none here is known to be: a
+    /// press on its row lists the agents, never brings one forward (codex-review on #347).
+    pub fn of_none_here(key: &str) -> bool {
+        key.starts_with(Self::RUNS) || key.starts_with(Self::ENDED)
+    }
+
+    /// What the button on the row of `key` says, where that isn't its kind's own word: the same
+    /// in the terminal and in Desktop.
+    pub fn press(key: &str) -> Option<&'static str> {
+        Self::of_none_here(key).then_some("Show Agents")
+    }
+}
+
+impl InboxItem {
     /// What a row answering this request was drawn from, as both ends make it: its words and
     /// what it offers, each field length-prefixed so no two requests trade characters between
     /// fields (#172). A window sends it back with its answer, and the workspace makes it again

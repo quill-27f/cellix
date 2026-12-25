@@ -51,6 +51,8 @@ pub mod integrations;
 mod kernel;
 pub(crate) use cellix_components::{keys, vscode_import};
 mod kitty;
+#[cfg(unix)]
+mod last_words;
 mod linger;
 mod measures;
 mod menu;

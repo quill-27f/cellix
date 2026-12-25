@@ -596,6 +596,8 @@ const PAN_START: f32 = 0.75;
 /// How long the hint on moving a wide page stays, unless a pan sends it away first.
 const PAN_HINT: std::time::Duration = std::time::Duration::from_secs(5);
 const PAN_HINT_TEXT: &str = "Drag to move around · Shift+scroll goes sideways";
+/// Said as the row of a session of an earlier Cellix lists the agents.
+const NONE_KNOWN: &str = "No agent here is known to be it";
 /// What a menu, question or prompt says when what it was opened on went meanwhile (#134).
 const TAB_GONE: &str = "That tab was closed meanwhile, so nothing was done.";
 /// The agents a menu would have moved in the lists aren't those it named as it opened.
@@ -25559,11 +25561,14 @@ impl App {
                     .sessions
                     .iter()
                     .position(|s| live(s) && s.name == *agent);
-                match reported
+                let own = reported
                     .or(exact)
                     .or(named)
-                    .or_else(|| self.dock.sessions.iter().position(live))
-                {
+                    .or_else(|| self.dock.sessions.iter().position(live));
+                // None here is known to be a session of an earlier Cellix: whichever came forward,
+                // closing it closed the wrong one.
+                let none_here = cellix_wire::InboxItem::of_none_here(&item.key);
+                match own.filter(|_| !none_here) {
                     // A helper has no tab to bring forward: it's looked at in peek.
                     Some(index)
                         if !self.dock.sessions[index].tabbed
@@ -25584,7 +25589,11 @@ impl App {
                         self.dock.open = true;
                         self.refresh_agents();
                         self.dock.show_list();
-                        self.say(crate::inbox::TAB_GONE);
+                        self.say(if none_here {
+                            format!("{}. {NONE_KNOWN}", item.title)
+                        } else {
+                            crate::inbox::TAB_GONE.to_string()
+                        });
                     }
                 }
             }
@@ -25598,8 +25607,9 @@ impl App {
             // Compass's rows aren't in a workspace's own list, so none is found above.
             WaitTarget::Compass => {}
         }
-        // An answer goes once its words have shown (`read_answer`).
-        if item.kind == Waits::Finished {
+        // An answer goes once its words have shown (`read_answer`), and one that may still be running
+        // is there to be looked for until it's dismissed.
+        if item.kind == Waits::Finished && !item.key.starts_with(cellix_wire::InboxItem::RUNS) {
             self.inbox.drop_key(&item.key);
         }
     }
@@ -50445,6 +50455,53 @@ chmod +x terminal-browser"#,
         );
     }
 
+    /// A press on the row of a session that may still be running, or of one that ended with the
+    /// server, lists the agents and says that none is known to be it, whatever runs here, one of
+    /// its name included: it brought the first agent forward, and closing what came up closed
+    /// the wrong one (codex-review on #347). What may still run stays listed until it's
+    /// dismissed.
+    #[test]
+    #[cfg(unix)]
+    fn a_row_of_an_earlier_session_lists_the_agents_and_picks_none() {
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        let said = "Codex may still be running: its host held on\n\
+                    Claude Code may still be running: Cellix's server was stopped\n\
+                    Claude Code may still be running: its host held on\n\
+                    Gemini CLI ended at 09:41 when Cellix's server stopped. Its text wasn't kept.\n";
+        fs::write(folder.join("ran-on"), said).unwrap();
+        let sleeps = ["sh".to_string(), "-c".into(), "sleep 20".into()];
+        for name in ["Codex", "Claude Code", "Claude Code"] {
+            app.start_session(name, &sleeps, &[], dir.path());
+        }
+        app.say_ran_on(&folder);
+        let bar = app.message.borrow().clone();
+        assert!(
+            bar.starts_with("3 sessions may still be running; 1 session"),
+            "{bar}"
+        );
+        let rows = app.inbox.items.clone();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for row in &rows {
+            app.dock.front = Front::Session;
+            app.dock.active = Some(0);
+            app.dock.focused = true;
+            assert_eq!(row.action(), "Show Agents");
+            app.attend(&row.key);
+            assert_eq!(app.dock.front, Front::Agents, "{}", row.title);
+            assert!(!app.dock.focused, "an agent took the keyboard");
+            let bar = app.message.borrow().clone();
+            assert!(
+                bar.starts_with(&row.title) && bar.contains("No agent here"),
+                "{bar}"
+            );
+            let kept = app.inbox.items.iter().any(|item| item.key == row.key);
+            assert_eq!(kept, row.title.contains("may still"), "{}", row.title);
+        }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
     /// Resume looks at a record's marks again: one marked since its card was drawn, as moving
     /// by a move another Cellix began, isn't resumed, by Resume All nor its own Resume, and its
     /// card then says where it may be running; one that may still run here isn't resumed at
@@ -51060,7 +51117,14 @@ chmod +x terminal-browser"#,
         );
         app.rejoin_sessions();
         let said = app.message.borrow().clone();
-        assert!(said.contains("Codex ran on as Cellix quit"), "{said}");
+        assert!(said.contains("1 session may still be running"), "{said}");
+        let row = (app.inbox.items.iter()).find(|w| w.title == "Codex ran on as Cellix quit");
+        let why = row.map(|w| w.detail.as_str()).unwrap_or_default();
+        assert!(
+            why.starts_with("couldn't write in"),
+            "{:?}",
+            app.inbox.items
+        );
         assert!(!folder.join("ran-on").exists(), "it would be said again");
         let _ = fs::remove_dir_all(&folder);
     }

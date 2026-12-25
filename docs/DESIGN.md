@@ -3399,6 +3399,14 @@ a write that failed, stops nothing; the quit is let go, the windows are told it 
 and it isn't tried again unasked. A server's window whose Quit can't put what it leaves on disk
 stays and says so, stopping nothing; unsaved files are asked about first, as with no server.
 
+What a server tells an agent's host is queued and written off its main loop. So as it ends it
+waits for its last words to be written, at the one place every end goes through (`Core::end`,
+`last_words`): the word to stop, and that a program was seen to end. Two seconds at most for all
+hosts together, one where a signal ends it, as launchd gives it five in all. Each word is judged by
+its own write, for the host it was meant for, never by what's queued before or behind it. An agent
+it isn't known to have reached, and that wasn't heard to end, is named as maybe still running, in
+the log and as the workspace opens again (#347).
+
 A host serves every Cellix that connects, as two
 computers on one machine; all see its output, and the program takes the size of whichever typed
 into it last, as tmux does. The program is told its socket (`CELLIX_HELD`), and an agent's hooks

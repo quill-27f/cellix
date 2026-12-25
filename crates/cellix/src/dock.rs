@@ -1624,6 +1624,23 @@ impl Session {
         }
     }
 
+    /// Bytes queued to its host and not yet written.
+    #[cfg(all(test, unix))]
+    pub(crate) fn unwritten(&self) -> usize {
+        match &self.link {
+            Link::Held(held) => held.unwritten(),
+            _ => 0,
+        }
+    }
+
+    /// Its host's connection goes, as where the host lets a viewer go.
+    #[cfg(all(test, unix))]
+    pub(crate) fn cut_off(&self) {
+        if let Link::Held(held) = &self.link {
+            held.leave();
+        }
+    }
+
     /// How full its agent's context is, as the tab says it: `62%`.
     pub fn context(&self) -> Option<String> {
         let percent = self.usage.as_ref()?.percent()?;
@@ -3121,7 +3138,7 @@ impl Session {
         }
         match &mut self.link {
             Link::Own { killer, .. } => killer.kill(),
-            Link::Held(held) => held.kill(),
+            Link::Held(held) => held.stop(&self.name),
             Link::Gone => {}
         }
         true

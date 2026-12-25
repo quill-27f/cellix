@@ -3251,6 +3251,77 @@ fn server_stop_refuses_while_an_agent_runs_and_ends_both_with_yes() {
     assert_eq!(none.status.code(), Some(3), "{none:?}");
 }
 
+/// A host this test started, held with SIGSTOP and let go again, also where the test fails.
+struct Paused(signal::Kept);
+
+impl Paused {
+    fn new(kept: &signal::Kept) -> Self {
+        assert!(
+            kept.signal(libc::SIGSTOP),
+            "{kept:?} ended before its pause"
+        );
+        Self(kept.clone())
+    }
+}
+
+impl Drop for Paused {
+    fn drop(&mut self) {
+        self.0.signal(libc::SIGCONT);
+    }
+}
+
+/// Ends a host a failed test leaves, its program with it, only while it's still the one kept.
+struct EndsHost(signal::Kept);
+
+impl Drop for EndsHost {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.0.signal(libc::SIGKILL);
+        }
+    }
+}
+
+/// The host that runs `helper`: its parent, as the system says, and a host of `place`'s own.
+fn host_of(place: &Place, helper: u32) -> signal::Kept {
+    let out = (Command::new("ps").args(["-o", "ppid=", "-p", &helper.to_string()]))
+        .output()
+        .unwrap();
+    let pid: u32 = String::from_utf8_lossy(&out.stdout).trim().parse().unwrap();
+    let cache = place.cache().display().to_string();
+    let what = signal::started(pid).unwrap();
+    assert!(
+        what.contains("session-host") && what.contains(&cache),
+        "{what}"
+    );
+    signal::Kept::new(pid, &cache)
+}
+
+/// `cellix server stop` ends the server in time though an agent's host is held, and names the
+/// agent it left running; let go, that host hears the word all the same (#347).
+#[test]
+fn server_stop_ends_beside_a_held_host_that_hears_the_word_later() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    let helper = start_helper(&mut client, &place, "helper");
+    let host = host_of(&place, helper);
+    let _ends = (EndsOnFailure(&place, None), EndsHost(host.clone()));
+    let paused = Paused::new(&host);
+    let began = Instant::now();
+    let stopped = server(&place, &["stop", "--yes", &folder.display().to_string()]);
+    let took = began.elapsed();
+    assert!(stopped.status.success(), "{stopped:?}");
+    assert!(took < Duration::from_secs(15), "held up for {took:?}");
+    let said = String::from_utf8_lossy(&stopped.stdout);
+    assert!(
+        said.contains("helper runs there, left running"),
+        "{stopped:?}"
+    );
+    drop(paused);
+    wait_until("its host never heard it", || !host.signal(0));
+    wait_until("the agent outlived its host", || !alive(helper));
+}
+
 /// What `cellix server ls` says a stop ends is the server's own count, and a stop given the
 /// token it listed ends nothing that wasn't listed: once an agent starts, the old token stops
 /// nothing, and the new one stops both (Codex on #107, 11 and 12).

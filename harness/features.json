@@ -22840,5 +22840,47 @@
     "title": "On macOS a window taken by a server that then went reads what it said and its end",
     "test": "an_attach_answered_then_closed_is_read_to_its_end",
     "passes": false
+  },
+  {
+    "id": "server-stop-word-kept",
+    "milestone": 17,
+    "title": "A stop's word to an agent's host isn't lost as the server ends, also where the host is slow to read (#347)",
+    "test": "the_word_to_stop_reaches_a_slow_host_as_the_server_ends",
+    "passes": false
+  },
+  {
+    "id": "server-seen-word-kept",
+    "milestone": 17,
+    "title": "That an agent was seen to end reaches a slow host as the server ends, so the host goes too (#347)",
+    "test": "the_word_that_a_program_ended_reaches_a_slow_host_as_the_server_ends",
+    "passes": false
+  },
+  {
+    "id": "server-stop-word-bounded",
+    "milestone": 17,
+    "title": "Hosts that never read keep a server from ending for two seconds at most, all together, and their agents are named as maybe running (#347)",
+    "test": "hosts_that_never_read_dont_keep_the_server_from_ending",
+    "passes": false
+  },
+  {
+    "id": "server-signal-word-bounded",
+    "milestone": 17,
+    "title": "Ended by a signal, a server waits a second at most for a held host (#347)",
+    "test": "a_signal_waits_a_second_at_most_for_a_held_host",
+    "passes": false
+  },
+  {
+    "id": "server-stop-word-judged",
+    "milestone": 17,
+    "title": "A word to stop is judged by its own write, not by what's queued before or behind it (#347)",
+    "test": "a_word_to_stop_is_judged_by_its_own_write",
+    "passes": false
+  },
+  {
+    "id": "server-stop-beside-held-host",
+    "milestone": 17,
+    "title": "cellix server stop ends in time beside a held host and names its agent, which hears the word later (#347)",
+    "test": "server_stop_ends_beside_a_held_host_that_hears_the_word_later",
+    "passes": false
   }
 ]

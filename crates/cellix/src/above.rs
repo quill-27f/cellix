@@ -2135,7 +2135,7 @@ fn notification(
     let buttons: u16 = [
         (row.asked.allow_once && allows, ALLOW),
         (row.asked.reject_once, DENY),
-        (true, item.kind.action()),
+        (true, item.action()),
     ]
     .into_iter()
     .filter(|(offered, _)| *offered)
@@ -2200,7 +2200,7 @@ fn notification(
                 Hit::Answer(named.clone(), answer(false)),
             );
         }
-        let action = item.kind.action();
+        let action = item.action();
         let wide = ink.button_width(action);
         let at = end.saturating_sub(wide + 1);
         ink.button((at, r), action, false, Hit::Attend(named.clone()));

@@ -151,6 +151,45 @@ impl App {
         self.dock.stop_all();
     }
 
+    /// Waits for the last words to this workspace's hosts to be written, as the server ends
+    /// (#347): to stop, or that a program was seen to end. For `within` at most, all together: a
+    /// host that's held or stuck doesn't keep the server from ending. An agent the word to stop
+    /// isn't known to have reached, and that isn't known to have ended, is named, in the log and
+    /// as the workspace opens again.
+    pub(crate) fn finish_last_words(&mut self, within: std::time::Duration) {
+        #[cfg(not(unix))]
+        let _ = within;
+        #[cfg(unix)]
+        {
+            let folder = crate::hold::folder_of(self.workspace.root());
+            let said: Vec<String> = (crate::last_words::finish(&folder, within).iter())
+                .map(|name| {
+                    format!(
+                        "{} may still be running: Cellix ended before the word to stop is known \
+                         to have reached it",
+                        crate::hold::shown(name)
+                    )
+                })
+                .collect();
+            if !said.is_empty() {
+                self.note_ran_on(&said);
+            }
+        }
+    }
+
+    /// Starts `script` in a host that `program` is run as, as a server starts an agent.
+    #[cfg(all(test, unix))]
+    pub(crate) fn start_held(&mut self, program: std::path::PathBuf, name: &str, script: &str) {
+        self.host_program = Some(program);
+        self.start_stand_in(name, script);
+    }
+
+    /// The sessions `start_held` started.
+    #[cfg(all(test, unix))]
+    pub(crate) fn held_sessions(&mut self) -> &mut [crate::dock::Session] {
+        &mut self.dock.sessions
+    }
+
     /// Ends what runs in this process itself, an ACP agent's conversation or a terminal no
     /// host holds, as the server ends by a signal: each is said, with the time, in
     /// `server.log` and for the next open (`say_ran_on`), as its text isn't kept. What runs
@@ -257,7 +296,8 @@ impl App {
     /// once: the file goes as it's read. What ended with the server is a row each in
     /// Notifications, dismissed as a finished turn is, and the status line says only how
     /// many: one sentence each there pushed the file's own words off a narrow bar, and was
-    /// cut short at the second (ui-expert, 0.40). The rest is said there as before.
+    /// cut short at the second (ui-expert, 0.40). So is what may still be running, in words that
+    /// never say it ended: of three on the bar, only the first showed (codex-review on #347).
     pub(crate) fn say_ran_on(&mut self, folder: &std::path::Path) {
         let file = folder.join(RAN_ON);
         let Ok(said) = crate::hold::read_small(&file, 1 << 16) else {
@@ -267,26 +307,38 @@ impl App {
         let _ = std::fs::remove_file(&file);
         let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
         // A 0.39 server said it "was stopped", so its lines are listed too.
-        let (ended, rest): (Vec<&str>, Vec<&str>) = lines
+        // What may still be running first, whatever else its name or its reason says.
+        let (running, rest): (Vec<&str>, Vec<&str>) =
+            (lines.iter()).partition(|l| may_run(l).is_some());
+        let (ended, rest): (Vec<&str>, Vec<&str>) = rest
             .iter()
             .partition(|l| l.contains(SERVER_STOPPED) || l.contains("server was stopped"));
-        for line in &ended {
-            let (title, detail) = match line.split_once(". ") {
-                Some((title, detail)) => (title, detail.trim_end_matches('.')),
-                None => (line.trim_end_matches('.'), ""),
-            };
+        const ENDED: &str = cellix_wire::InboxItem::ENDED;
+        const RUNS: &str = cellix_wire::InboxItem::RUNS;
+        let rows = (ended.iter())
+            .map(|line| match line.split_once(". ") {
+                Some((title, detail)) => (ENDED, title, detail.trim_end_matches('.')),
+                None => (ENDED, line.trim_end_matches('.'), ""),
+            })
+            .chain((running.iter().filter_map(|line| may_run(line))).map(|(t, d)| (RUNS, t, d)));
+        for (what, title, detail) in rows {
             self.inbox.note(crate::inbox::Waiting {
                 kind: crate::inbox::Kind::Finished,
-                key: format!("ended:{}", crate::inbox::occurrence()),
+                key: format!("{what}{}", crate::inbox::occurrence()),
                 title: title.to_string(),
                 detail: detail.to_string(),
                 since: std::time::Instant::now(),
-                // Its tab is gone: a press lists the agents, which can start another.
+                // No tab here is known to be its: a press lists the agents.
                 target: crate::inbox::Target::Session(String::new()),
                 occurrence: 0,
             });
         }
         let mut words: Vec<String> = rest.iter().map(|l| l.to_string()).collect();
+        match running.len() {
+            0 => {}
+            1 => words.push("1 session may still be running".to_string()),
+            many => words.push(format!("{many} sessions may still be running")),
+        }
         if !ended.is_empty() {
             words.push(ended_pointer(&ended));
         }
@@ -407,6 +459,16 @@ const SERVER_STOPPED: &str = "when Cellix's server stopped";
 
 /// What that leaves: an ACP conversation's text, or a terminal's no host held, isn't kept.
 const NOT_KEPT: &str = "Its text wasn't kept";
+
+/// What a line of `RAN_ON` says of a session that may still be running, and why, where it's one.
+fn may_run(line: &str) -> Option<(&str, &str)> {
+    [" may still be running", " ran on as Cellix quit"]
+        .iter()
+        .find_map(|said| {
+            let at = line.find(&format!("{said}: "))? + said.len();
+            Some((&line[..at], &line[at + 2..]))
+        })
+}
 
 /// The status line's word on what ended with the server, its rows being in Notifications:
 /// how many, and when, where every one says the same time. "2 agent conversations ended at

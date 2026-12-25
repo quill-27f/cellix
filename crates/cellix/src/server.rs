@@ -79,6 +79,11 @@ const IN_FLIGHT: u64 = 3;
 const FRAME_GAP: Duration = Duration::from_millis(16);
 /// The workspace's tick: the disk look, timers, what waits.
 const TICK: Duration = Duration::from_millis(500);
+/// How long an ending server waits, in all, for its last words to its hosts to be written.
+const LAST_WORDS: Duration = Duration::from_secs(2);
+/// That, ended by a signal: launchd gives it five seconds in all, and it stops nothing itself,
+/// so only a tab closed, or a program seen to end, just before can have left a word.
+const LAST_WORDS_SIGNALLED: Duration = Duration::from_secs(1);
 /// The least time between two summaries.
 const SUMMARY_GAP: Duration = Duration::from_millis(500);
 /// How long a connection has to say who it is.
@@ -831,7 +836,7 @@ impl Core {
             return Err(format!("its unsaved edits couldn't be kept on disk ({e})"));
         }
         self.app.end_unhosted_said();
-        self.end(ByeReason::Shutdown);
+        self.end_within(ByeReason::Shutdown, LAST_WORDS_SIGNALLED);
         Ok(())
     }
 
@@ -898,10 +903,17 @@ impl Core {
 
     /// Ends the server, once `leave` has kept what it holds.
     fn end(&mut self, reason: ByeReason) {
+        self.end_within(reason, LAST_WORDS);
+    }
+
+    /// `end`, waiting `within` at most for the last words to its hosts to be written.
+    fn end_within(&mut self, reason: ByeReason, within: Duration) {
         if self.ended.is_some() {
             return;
         }
         self.ended = Some(reason);
+        // Before anyone is told it went, and so before this process can go.
+        self.app.finish_last_words(within);
         let bye = ServerMsg::Bye { reason };
         for client in &mut self.clients {
             client.send(&bye);

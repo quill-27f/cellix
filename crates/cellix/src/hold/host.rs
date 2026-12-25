@@ -72,12 +72,16 @@ const ALTERNATE: [u16; 3] = [47, 1047, 1049];
 /// The longest unfinished private mode sequence carried from one output to the next.
 const LONGEST_MODES: usize = 64;
 
-fn send_frame(stream: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
     let mut frame = Vec::with_capacity(payload.len() + 5);
     frame.push(kind);
     frame.extend((payload.len() as u32).to_be_bytes());
     frame.extend(payload);
-    stream.write_all(&frame)
+    frame
+}
+
+fn send_frame(stream: &mut impl Write, kind: u8, payload: &[u8]) -> io::Result<()> {
+    stream.write_all(&frame(kind, payload))
 }
 
 /// The token a host says first, of `length` bytes, all of it by `deadline`: refused if what
@@ -1485,8 +1489,7 @@ impl Held {
         let foreground = self.foreground.clone();
         let size = self.size.clone();
         let replayed = self.replayed.clone();
-        let said_ended = self.ended.clone();
-        let mut replies = self.out.clone();
+        let (replies, to) = (self.out.clone(), self.to());
         let mut trace = PtyTrace::start(&self.socket, "received");
         std::thread::Builder::new().spawn(move || {
             let mut past = true;
@@ -1506,9 +1509,10 @@ impl Held {
                         }
                     }
                     EXITED => {
-                        said_ended.store(true, Ordering::SeqCst);
-                        // Use the same queue as WATCH so the host sees the role first.
-                        let _ = send_frame(&mut replies, SEEN, &[]);
+                        // Use the same queue as WATCH so the host sees the role first. The end
+                        // is known here (`ended`) with that word, as a process that knows it
+                        // may end at once.
+                        crate::last_words::seen(&replies, to, &frame(SEEN, &[]));
                         break;
                     }
                     AT_PROMPT => {
@@ -1565,8 +1569,29 @@ impl Held {
         let _ = self.stream.shutdown(std::net::Shutdown::Both);
     }
 
+    /// Bytes queued to the host and not yet written.
+    #[cfg(test)]
+    pub(crate) fn unwritten(&self) -> usize {
+        self.out.waiting()
+    }
+
+    /// Who a last word to this host is for.
+    fn to(&self) -> crate::last_words::To {
+        crate::last_words::To {
+            socket: self.socket.clone(),
+            id: self.id.clone(),
+            ended: self.ended.clone(),
+        }
+    }
+
     pub fn kill(&self) {
-        let _ = send_frame(&mut self.out.clone(), KILL, &[]);
+        crate::last_words::stop(&self.out, self.to(), None, &frame(KILL, &[]));
+    }
+
+    /// Tells it to stop what it runs, called `name`: queued, as all that's sent it is, so a
+    /// server that ends waits for it to be written first (`last_words::finish`).
+    pub fn stop(&self, name: &str) {
+        crate::last_words::stop(&self.out, self.to(), Some(name), &frame(KILL, &[]));
     }
 }
 
