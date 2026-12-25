@@ -275,15 +275,16 @@ impl Monitor {
 
     /// Shows why, and none of the numbers read before: they'd pass for new ones.
     fn fail(&mut self, why: String) {
-        let mut failed = Self {
+        let failed = Self {
             failed: Some(why),
             ..Self::default()
         };
         // A scene still waits for what it pictures: the error page isn't it.
         #[cfg(all(any(test, feature = "visual"), unix))]
-        {
-            failed.awaits = self.awaits;
-        }
+        let failed = Self {
+            awaits: self.awaits,
+            ..failed
+        };
         *self = failed;
     }
 

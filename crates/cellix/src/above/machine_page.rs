@@ -780,25 +780,6 @@ fn list(
             true => format!("? {}", line.name),
             false => line.name.clone(),
         };
-        let end = ink.words((at + 3, r), &name, (color, strong, 100), name_right);
-        let after = end + 1.0;
-        let room = f32::from(name_right) - after;
-        // Whole or not at all: a cut age says nothing.
-        let note = (model::notes(line).into_iter())
-            .map(|said| format!("· {said}"))
-            .find(|note| ink.measure.width(note, font(NOTE, false)) <= room);
-        let shown = !narrow
-            || line.ended
-            || line.unsure
-            || matches!(line.key, Key::Job(_) | Key::Box(_))
-            || (!line.part && line.load.in_memory().is_some());
-        let note = note.filter(|_| shown);
-        let mut after = after;
-        if let Some(note) = &note {
-            let cell = after.ceil() as u16;
-            ink.words_at((after, cell, r), note, (quiet, false, NOTE), name_right);
-            after += ink.measure.width(note, font(NOTE, false)) + 1.0;
-        }
         // Why it has no Stop: on its own row, pointed at or picked, where the page is wide
         // enough for it beside the name, any age, figures and a button. Where it isn't, it's a
         // line of its own under the row, there all the time: it covers no other row, and none
@@ -824,10 +805,31 @@ fn list(
                 let words = now.filter(|words| words.len() <= rows);
                 (rows as u16, words.unwrap_or_default())
             });
+        let end = ink.words((at + 3, r), &name, (color, strong, 100), name_right);
+        let after = end + 1.0;
+        // A reason to stand here takes its room first: the note says what fits in what's left.
         let beside = (line.why.as_deref())
             .filter(|_| under.is_none() && (on || chosen))
             .map(said)
             .filter(|(width, _)| *width <= f32::from(name_right) - after);
+        let kept = beside.as_ref().map_or(0.0, |(width, _)| width + 1.0);
+        let room = f32::from(name_right) - after - kept;
+        // Whole or not at all: a cut age says nothing.
+        let note = (model::notes(line).into_iter())
+            .map(|said| format!("· {said}"))
+            .find(|note| ink.measure.width(note, font(NOTE, false)) <= room);
+        let shown = !narrow
+            || line.ended
+            || line.unsure
+            || matches!(line.key, Key::Job(_) | Key::Box(_))
+            || (!line.part && line.load.in_memory().is_some());
+        let note = note.filter(|_| shown);
+        let mut after = after;
+        if let Some(note) = &note {
+            let cell = after.ceil() as u16;
+            ink.words_at((after, cell, r), note, (quiet, false, NOTE), name_right);
+            after += ink.measure.width(note, font(NOTE, false)) + 1.0;
+        }
         if let Some((_, words)) = beside {
             let cell = after.ceil() as u16;
             ink.words_at((after, cell, r), &words, (quiet, false, NOTE), name_right);

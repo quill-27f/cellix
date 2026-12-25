@@ -1127,6 +1127,18 @@ fn a_reason_is_never_cut_beside_a_long_name_or_as_it_comes_while_held() {
     let text = screen(&spaces).text();
     assert!(text.contains("from its agent’s tab"), "{text}");
 
+    // And beside a note that says how little of its charge is in memory, which gives way.
+    let (_dir, mut spaces) = window(130);
+    let mut busy = with("cargo test", Some(Why::Interpreter("python".to_string())));
+    let job = &mut busy.workspaces[1].sessions[0].jobs[0];
+    job.load = load(23.9, 31.0);
+    job.load.resident = Some(gib(2.7));
+    spaces.machine_read(busy);
+    let y = row(&spaces, "cargo test");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("from its agent’s tab"), "{text}");
+
     // A reason that comes while the row is held, with no room made for it.
     let (_dir, mut spaces) = window(72);
     spaces.machine_read(with("cargo test", None));
