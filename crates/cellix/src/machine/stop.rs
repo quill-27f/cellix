@@ -226,7 +226,7 @@ impl Order {
     pub fn late(&self, now: Moment) -> bool {
         let steady = now.steady.saturating_duration_since(self.given.steady);
         let wall = now.wall.duration_since(self.given.wall);
-        steady >= IN_TIME || wall.is_ok_and(|w| w >= IN_TIME) || wall.is_err()
+        steady >= IN_TIME || wall.map_or(true, |wall| wall >= IN_TIME)
     }
 
     /// Ends it before anything was sent: the time is over, or the window goes. False where sending

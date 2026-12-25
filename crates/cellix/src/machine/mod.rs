@@ -120,6 +120,9 @@ pub struct Session {
     /// Its socket as its own host was started with it, where that leads there by a link: its
     /// program's environment has it so.
     pub linked: Option<PathBuf>,
+    /// Whether its host proved to be the one that serves this very socket: more than it takes to
+    /// say whose work something is, and what stopping any of it takes.
+    pub proven: bool,
 }
 
 /// A session that runs something, where what that is couldn't be told.

@@ -325,7 +325,7 @@ fn an_order_is_sent_once() {
     let (all, plan) = job();
     let stand = Stand::of(&all);
     let order = Order::given(stand.now());
-    let mut again = || send(&stand, &order, &plan.agreed, &mut || Ok(plan.clone()));
+    let again = || send(&stand, &order, &plan.agreed, &mut || Ok(plan.clone()));
     assert!(again().is_ok());
     assert_eq!(again(), Err(Nothing::Late));
     assert_eq!(*stand.asked.borrow(), [20, 21, 22]);

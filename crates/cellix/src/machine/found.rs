@@ -162,6 +162,8 @@ pub(super) struct Entry {
     pub name: String,
     pub notes: Option<Notes>,
     pub peer: Peer,
+    /// Whether that very process said the token its notes name.
+    pub greets: bool,
 }
 
 /// A workspace's folder, and what came of asking all there.
@@ -293,6 +295,7 @@ fn entry_in(
             let program = claimed.filter(|p| now.parent(p).is_some_and(|p| p.id == host));
             match (program, entry.notes) {
                 (Some(program), Some(notes)) => place.sessions.push(Session {
+                    proven: entry.greets && serve.contains(&host) && linked(host).is_none(),
                     socket: entry.socket,
                     name: notes.name,
                     kind: notes.kind,

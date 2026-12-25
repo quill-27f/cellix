@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 mod host;
 #[cfg(unix)]
-pub(crate) use host::connect_within as reach_host;
+pub(crate) use host::{connect_within as reach_host, greets};
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
 pub use host::{

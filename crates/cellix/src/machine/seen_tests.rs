@@ -380,6 +380,7 @@ fn host_row(row: &str, case: Host, (sessions, unknown, cost, whole): Page) {
             program,
         }),
         peer: *peer,
+        greets: true,
     });
     let asked = Asked {
         folder: SHOP.into(),
@@ -542,6 +543,7 @@ fn what_a_host_started_by_a_link_left_is_its_sessions() {
                 program: 31,
             }),
             peer: Peer::Is(30),
+            greets: true,
         };
         let asked = Asked {
             folder: SHOP.into(),
@@ -576,6 +578,7 @@ fn host_answers_and_what_it_ran_has_ended() {
         name: "a".into(),
         notes: None,
         peer: Peer::Is(30),
+        greets: true,
     };
     let asked = Asked {
         folder: SHOP.into(),
@@ -624,4 +627,53 @@ fn whose_cache_it_is_is_told_once() {
     assert_eq!(caches.server(&folder, &now, &says), Peer::Is(10));
     assert_eq!(caches.ours(says).servers.len(), 1);
     assert_eq!(asked.get(), 1);
+}
+
+/// Whose a session's work is can be said by who answers for it. That its host is the one that
+/// serves this very socket takes its token too, and its own word for that path.
+#[test]
+fn a_host_is_proven_by_its_token_and_the_path_it_serves() {
+    for (greets, serves, proven) in [
+        (true, Some("/c/1/a.sock"), true),
+        (false, Some("/c/1/a.sock"), false),
+        (true, Some("/c/1/b.sock"), false),
+        (true, None, false),
+    ] {
+        let now = table(&[30]);
+        let entry = Entry {
+            socket: "/c/1/a.sock".into(),
+            name: "a".into(),
+            notes: Some(Notes {
+                name: "a".into(),
+                kind: "claude".into(),
+                program: 31,
+            }),
+            peer: Peer::Is(30),
+            greets,
+        };
+        let asked = Asked {
+            folder: SHOP.into(),
+            server: Peer::Silent,
+            entries: vec![entry],
+            whole: true,
+        };
+        let serves = serves.map(|at| (PathBuf::from(at), vec![id(30)]));
+        let look = Look {
+            now: &now,
+            says: Says {
+                hosts: serves.into_iter().collect(),
+                whole: true,
+                ..Says::default()
+            },
+            folders: true,
+        };
+        let found = joined(vec![asked], &look);
+        let session = &found.places[0].sessions[0];
+        assert_eq!(session.proven, proven, "{greets} {:?}", look.says.hosts);
+        assert_eq!(
+            session.host,
+            Some(id(30)),
+            "its work is its own all the same"
+        );
+    }
 }

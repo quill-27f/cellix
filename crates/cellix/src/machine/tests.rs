@@ -42,6 +42,7 @@ fn session(name: &str, kind: &str, host: ProcId, program: ProcId) -> Session {
         host: Some(host),
         program,
         linked: None,
+        proven: true,
     }
 }
 
@@ -658,6 +659,7 @@ fn asked(entries: &[(&str, Option<u32>, Peer)]) -> Asked {
             program,
         }),
         peer: *peer,
+        greets: true,
     };
     Asked {
         folder: "/w/shop".into(),

@@ -2666,6 +2666,7 @@ fn a_look_never_gives_one_host_the_program_of_another() {
         assert!(place.whole && place.unknown.is_empty(), "{place:?}");
         assert_eq!(place.sessions.len(), 1, "{place:?}");
         assert_eq!(place.sessions[0].program.pid, pid(held));
+        assert!(place.sessions[0].proven, "{place:?}");
         assert_eq!(
             place.sessions[0].host.unwrap().pid,
             held.peer_pid().unwrap()
@@ -2712,6 +2713,58 @@ fn a_look_never_gives_one_host_the_program_of_another() {
         hosts[0].peer_pid().unwrap()
     );
     assert_eq!(places[1].sessions[0].program.pid, theirs);
+}
+
+/// A look at the machine asks each host who it is and goes: whoever is joined to a busy one still
+/// has all it says and its size, and one whose program ended still waits to be seen (#381).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_look_disturbs_neither_a_busy_host_nor_one_that_waits_to_be_seen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let project = root.join("shop");
+    std::fs::create_dir(&project).unwrap();
+    let kept = sessions(&root, "held");
+    let mut end = EndHeld::new();
+    let busy = "n=0; while [ $n -lt 4000 ]; do n=$((n+1)); echo line $n.; done; \
+                echo all; read said; echo got $said; stty size; sleep 600; echo";
+    let busy = start(&kept, &job("Busy", busy, &project));
+    let (seen, _) = attach(&busy);
+    let done = start(&kept, &job("Done", "echo up; read said", &project));
+    let (seen_done, _) = attach(&done);
+    read_until(&seen_done, "up");
+    let waits = done.peer_pid().unwrap() as i32;
+    let at = done.socket.clone();
+    done.keys().unwrap().write_all(b"on\n").unwrap();
+    done.leave();
+    drop(seen_done);
+    end.hold(&busy);
+
+    let folders = vec![(kept, Some(project))];
+    let deadline = Instant::now() + Duration::from_secs(20);
+    // Till the one's program has ended, and a few times after.
+    let mut after = 0;
+    while after < 5 {
+        let found = cellix::machine::look(folders.clone(), &root).unwrap();
+        let idle = found.places.iter().flat_map(|place| &place.idle);
+        after += usize::from(idle.into_iter().any(|id| id.pid as i32 == waits));
+        assert!(Instant::now() < deadline, "{found:?}");
+    }
+    assert!(
+        running(waits),
+        "a look was taken for somebody seeing it end"
+    );
+    let said = read_until(&seen, "all");
+    for n in [1, 2000, 4000] {
+        assert!(said.contains(&format!("line {n}.")), "{n}");
+    }
+    busy.keys().unwrap().write_all(b"it\n").unwrap();
+    let said = read_until(&seen, "24 80");
+    assert!(said.contains("got it"), "{said}");
+    // Whoever joins the other now still hears that it ended.
+    let (seen, over) = attach(&held_at(&at));
+    read_until(&seen, "up");
+    over.recv_timeout(Duration::from_secs(10)).unwrap();
 }
 
 // Every test build stands in a home of its own (#166).

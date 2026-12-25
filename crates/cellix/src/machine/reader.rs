@@ -168,7 +168,8 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
                 entries
                     .map(|(name, at, entry)| {
                         // One whose look failed runs, for all that's known.
-                        let (notes, peer) = entry.join().unwrap_or((None, Peer::Unsaid));
+                        let (notes, peer, greets) =
+                            entry.join().unwrap_or((None, Peer::Unsaid, false));
                         let file = at.file_stem().map(|s| s.to_string_lossy());
                         let name = match file {
                             Some(file) if name == crate::hold::UNREAD => file.into_owned(),
@@ -179,6 +180,7 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
                             name,
                             notes,
                             peer,
+                            greets,
                         }
                     })
                     .collect()
@@ -393,23 +395,25 @@ fn peer(connected: &std::io::Result<Option<u32>>) -> super::found::Peer {
     }
 }
 
-/// What the notes beside `socket` say, and which process answers there. Notes that changed while
-/// it was asked are no word of either.
+/// What the notes beside `socket` say, which process answers there, and whether that one says the
+/// token they name. Notes that changed while it was asked are no word of any of it.
 #[cfg(unix)]
-fn entry(socket: &Path, answers: bool) -> (Option<super::found::Notes>, super::found::Peer) {
+fn entry(socket: &Path, answers: bool) -> (Option<super::found::Notes>, super::found::Peer, bool) {
     use super::found::Peer;
     const WAIT: Duration = Duration::from_millis(500);
     let before = notes(socket);
-    let peer = if answers {
+    let (mut who, mut greets) = (Peer::Silent, false);
+    if answers {
         let stream = crate::hold::reach_host(socket, WAIT);
-        peer(&stream.map(|stream| cellix_agent::route::stream_peer(&stream)))
-    } else {
-        Peer::Silent
-    };
-    (
-        before.filter(|said| notes(socket).as_ref() == Some(said)),
-        peer,
-    )
+        who = peer(&(stream.as_ref()).map_or_else(
+            |e| Err(e.kind().into()),
+            |stream| Ok(cellix_agent::route::stream_peer(stream)),
+        ));
+        greets = stream.is_ok_and(|stream| crate::hold::greets(stream, socket, WAIT));
+    }
+    let said = before.filter(|said| notes(socket).as_ref() == Some(said));
+    let greets = greets && said.is_some();
+    (said, who, greets)
 }
 
 #[cfg(unix)]
