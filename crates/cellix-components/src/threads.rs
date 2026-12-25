@@ -1038,6 +1038,10 @@ enum Line {
     ReplyPost(u32, usize, Option<PostState>, usize),
     /// A row of why a post failed, small and in the error's colour.
     Failure(String),
+    /// On a short card of a remote doc's comment, whose replies aren't on it: how many it has,
+    /// and in the error's colour what became of the reviewer's own that isn't on the doc for
+    /// sure. A press opens the card.
+    Replies(u32, String, String),
     /// At the top of the pane: Validate All, Polish All and Post All Drafts, those that have
     /// something to do.
     Bulk(Vec<&'static str>),
@@ -1159,6 +1163,55 @@ fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Opti
         said.push(format!("Waiting for {agent}\u{2026}"));
     }
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
+}
+
+/// What a short card on a remote doc says of its replies: how many, and which of the reviewer's
+/// own may have been posted or weren't, on one row where that fits `room`. Its buttons stand
+/// under it always, so it can't take their place as a local card's note does.
+fn short_replies(thread: &Thread, room: f32, measure: &dyn Measure) -> Vec<Line> {
+    use cellix_wire::review::threads::Sent;
+    if thread.replies.is_empty() {
+        return Vec::new();
+    }
+    let own = thread.replies.iter().filter(|r| r.author == YOU);
+    let sent: Vec<_> = own.filter_map(|r| r.remote.as_ref()).collect();
+    let doubted = (sent.iter())
+        .filter(|r| r.doubted && r.state == Sent::Posting)
+        .count();
+    let failed = (sent.iter())
+        .filter(|r| matches!(r.state, Sent::Failed { .. }))
+        .count();
+    let whose = |count: usize| match sent.len() {
+        1 => "yours".to_string(),
+        _ => format!("{count} of yours"),
+    };
+    let mut warned = Vec::new();
+    if doubted > 0 {
+        warned.push(format!("{} may have been posted", whose(doubted)));
+    }
+    if failed > 0 {
+        let were = if failed == 1 { "wasn't" } else { "weren't" };
+        warned.push(format!("{} {were} posted", whose(failed)));
+    }
+    let count = replies_note(thread.replies.len());
+    let warned = warned.join(" \u{b7} ");
+    if warned.is_empty() {
+        return vec![Line::Replies(thread.id, count, warned)];
+    }
+    let before = format!("{count} \u{b7} ");
+    let whole = format!("{before}{warned}");
+    // The cells hold a letter each, whatever is painted over them.
+    let wide = measure
+        .width(&whole, small())
+        .max(whole.chars().count() as f32);
+    if wide <= room {
+        return vec![Line::Replies(thread.id, before, warned)];
+    }
+    let rows = wrap(&warned, room, measure).into_iter();
+    std::iter::once((count, String::new()))
+        .chain(rows.map(|row| (String::new(), row)))
+        .map(|(count, warned)| Line::Replies(thread.id, count, warned))
+        .collect()
 }
 
 /// How many rows of its words a short card shows.
@@ -2862,6 +2915,7 @@ pub fn card_at(area: Rect, shown: Shown, top: usize, y: u16, measure: &dyn Measu
         | Line::BoxRow(id, ..)
         | Line::BoxChoice(id, ..)
         | Line::ReplyPost(id, ..)
+        | Line::Replies(id, ..)
         | Line::Send(id, _) => *id,
         Line::Picture { thread, .. } => *thread,
         _ => return None,
@@ -3748,6 +3802,9 @@ fn lay_out(
             let room = small_width(width, measure);
             out.extend(wrap(&said, room, measure).into_iter().map(Line::Failure));
         }
+        if short && posting.is_some() {
+            out.extend(short_replies(thread, small_width(width, measure), measure));
+        }
         let answers = thread.replies.len();
         // The last word a rewrite: it's for the reviewer to apply or not, with its own buttons.
         let deciding = !short
@@ -4526,7 +4583,9 @@ pub fn hit(
                 _ => Hit::KeepMine(*id, *reply),
             })
         }
-        Line::BoxHead(id, ..) | Line::BoxRow(id, ..) => Some(Hit::Open(*id)),
+        Line::BoxHead(id, ..) | Line::BoxRow(id, ..) | Line::Replies(id, ..) => {
+            Some(Hit::Open(*id))
+        }
         Line::Send(_, label) => {
             let pressed = row_of(area, &[label, CANCEL], measure)
                 .into_iter()
@@ -5189,6 +5248,16 @@ pub fn draw(
             }
             Line::Status(text) => {
                 grid.label_at(a.text, text_x, y, text, inner_dim, right, SMALL);
+            }
+            Line::Replies(_, count, warned) => {
+                grid.label_at(a.text, text_x, y, count, inner_dim, right, SMALL);
+                let said = Style {
+                    fg: theme.error,
+                    ..inner
+                };
+                let x = a.text + measure.width(count, small());
+                let at = text_x + count.chars().count() as u16;
+                grid.label_at(x, at, y, warned, said, right, SMALL);
             }
             Line::Failure(text) => {
                 let said = Style {
@@ -7110,6 +7179,99 @@ mod tests {
                 fills.push(own);
             }
             assert_ne!(fills[0], fills[1], "a lit card has a fill of its own");
+        }
+    }
+
+    /// A short card, which leaves its replies out, says how many it has and that the reviewer's
+    /// own may have been posted, or wasn't: with no sign of it, who doesn't press the card never
+    /// learns it (the ui-expert). A press on that opens the card, which has them all.
+    #[test]
+    fn a_short_card_says_when_a_reply_isnt_on_the_doc_for_sure() {
+        const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
+        const POSTED: &str = r#"{"state":{"is":"posted","at":1}}"#;
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let theme = Theme::default();
+        let two = |first: &str, then: &str| {
+            let mut thread = on_a_doc(1, first, true);
+            thread.replies.extend(on_a_doc(1, then, true).replies);
+            thread
+        };
+        let cases = [
+            (on_a_doc(1, POSTED, true), "1 reply", ""),
+            (
+                on_a_doc(1, DOUBTED, true),
+                "1 reply",
+                "yours may have been posted",
+            ),
+            (on_a_doc(1, FAILED, true), "1 reply", "yours wasn't posted"),
+            (two(POSTED, FAILED), "2 replies", "1 of yours wasn't posted"),
+            (
+                two(FAILED, FAILED),
+                "2 replies",
+                "2 of yours weren't posted",
+            ),
+        ];
+        for measure in measures {
+            for ((thread, count, warned), lit) in
+                (cases.iter()).flat_map(|case| [(case, None), (case, Some(1))])
+            {
+                for width in 24..80 {
+                    let view = View {
+                        compact: true,
+                        lit,
+                        ..View::default()
+                    };
+                    let threads = [thread];
+                    let shown: Shown = (&threads, None, "", (0, false), view);
+                    let area = Rect::new(0, 0, width, 60);
+                    let what = format!("{width} columns, {count} {warned}, {lit:?}");
+                    let a = across(area, view, measure);
+                    let all = lines(shown, text_width(area, view, measure), measure);
+                    let mut grid = Grid::new(width, 60, Style::default());
+                    draw(&mut grid, area, shown, 0, None, (measure, &theme));
+                    let mut said = (Vec::new(), Vec::new());
+                    for (y, line) in all.iter().enumerate() {
+                        let Line::Replies(id, plain, red) = line else {
+                            continue;
+                        };
+                        let whole = format!("{plain}{red}");
+                        let end = a.text + measure.width(&whole, small());
+                        assert!(end <= a.end + 0.01, "{what}: {whole}");
+                        // Painted whole; the cells hold a letter each, so there they may
+                        // end sooner in the pixels.
+                        let row = grid.row_text(y as u16);
+                        if measure.in_cells() {
+                            assert!(row.contains(whole.trim_end()), "{what}: {row}");
+                        } else {
+                            for part in [plain, red].into_iter().filter(|p| !p.is_empty()) {
+                                let painted = grid.paint.iter().any(|paint| {
+                                    matches!(paint, Paint::Text { text, .. }
+                                        if text.trim_end() == part.trim_end())
+                                });
+                                assert!(painted, "{what}: {part}");
+                            }
+                        }
+                        if let Some(byte) = row.find(red.as_str()).filter(|_| !red.is_empty()) {
+                            let x = row[..byte].chars().count() as u16;
+                            let ink = grid.cell(x, y as u16).style.fg;
+                            assert_eq!(ink, theme.error, "{what}");
+                        }
+                        let press = (a.text.ceil() + 1.5, y as u16, y as f32 + 0.5);
+                        let hit = hit(area, shown, 0, press, measure);
+                        assert_eq!(hit, Some(Hit::Open(*id)), "{what}");
+                        said.0.push(plain.trim_end_matches(" \u{b7} ").trim());
+                        said.1.push(red.trim());
+                    }
+                    let joined = |parts: &[&str]| parts.join(" ").trim().to_string();
+                    let expected = if lit.is_none() {
+                        (count.to_string(), warned.to_string())
+                    } else {
+                        (String::new(), String::new())
+                    };
+                    assert_eq!((joined(&said.0), joined(&said.1)), expected, "{what}");
+                }
+            }
         }
     }
 

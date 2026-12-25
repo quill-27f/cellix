@@ -23783,5 +23783,12 @@
     "title": "A Send that isn't drawn is never pressed",
     "test": "a_send_that_isnt_drawn_is_never_pressed",
     "passes": true
+  },
+  {
+    "id": "short-card-reply-unsure",
+    "milestone": 17,
+    "title": "A short card says when a reply of the reviewer's may have been posted, or wasn't (#377)",
+    "test": "a_short_card_says_when_a_reply_isnt_on_the_doc_for_sure",
+    "passes": true
   }
 ]

@@ -10115,3 +10115,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - The two over the cards that are lifted have it upwards: the top edge of Send was Check My Review's. It's Send's now, where Send is drawn: past the pane's foot nothing is pressed there (codex-review). Both are pressed to their painted edges sideways too.
 - The test presses each painted button of nine kinds of card, and those over it, at its corners, edges and middle, in panes from 24 columns to over 100 and with three sizes of cell.
 - Left: with the pointer on a button's foot it's the one under it that lights, as pointing goes by whole rows.
+
+## 2026-12-25 · A short card says when a reply isn't on the doc for sure (#377; claude-pages; found by the ui-expert)
+
+- In a narrow pane a card is short until it's pressed, and leaves its replies out. On a remote doc nothing said so: a reply that failed, or that may have been posted, had no sign at all. It says "1 reply" there now, and in the error's colour "yours may have been posted" or "yours wasn't posted"; a press on it opens the card.
+- A local card's note stands in the place of its buttons till it's pointed at; a remote one's buttons stand always, so this has a row of its own under the words.
