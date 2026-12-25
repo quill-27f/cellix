@@ -107,12 +107,16 @@ impl Watch {
         Some(watch)
     }
 
-    /// Begins the stop the person has just said yes to. None where nothing can be stopped.
+    /// Begins the stop the person has just said yes to, one at a time however often the page was
+    /// shut and opened since: this is the window's, and stays.
     #[cfg(unix)]
     #[cfg_attr(not(test), allow(dead_code))]
-    pub fn stop(&self, wanted: super::reader::Wanted) -> Option<super::stopping::Stopping> {
-        let stops = self.stops.clone()?;
-        Some(Reader::begin_stop(stops, wanted))
+    pub fn stop(
+        &self,
+        wanted: super::reader::Wanted,
+    ) -> Result<super::stopping::Stopping, super::stop::Nothing> {
+        let stops = self.stops.clone();
+        Reader::begin_stop(stops.ok_or(super::stop::Nothing::Refused)?, wanted)
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {

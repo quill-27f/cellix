@@ -87,6 +87,25 @@ const COMPILERS: [&str; 22] = [
     "swiftc",
 ];
 
+/// Those that start compilers of their own accord. Whatever else has one under it was told to.
+const BUILDS: [&str; 9] = [
+    "cargo",
+    "cargo-clippy",
+    "cargo-nextest",
+    "cmake",
+    "gmake",
+    "go",
+    "make",
+    "ninja",
+    "xcodebuild",
+];
+
+/// Whether `file`, which is a known tool's, is one that builds.
+pub(super) fn builds(file: &Path) -> bool {
+    let name = file.file_name().and_then(|name| name.to_str());
+    name.is_some_and(|name| BUILDS.contains(&name))
+}
+
 /// Where the system and Homebrew keep what they installed.
 const INSTALLED: [&str; 14] = [
     "/bin",
@@ -206,6 +225,7 @@ impl Moment {
 const WAITS: u8 = 0;
 const SENDS: u8 = 1;
 const EXPIRED: u8 = 2;
+const DONE: u8 = 3;
 
 /// The person's yes to one stop. The thread that sends and the window that waits both have it,
 /// and only one of them can take it out of waiting.
@@ -250,6 +270,18 @@ impl Order {
         self.leaves(SENDS)
     }
 
+    /// Its sender is through with it, whatever came of it: no signal goes by it after this.
+    pub fn finish(&self) {
+        if !self.expire() {
+            self.state.store(DONE, Ordering::SeqCst);
+        }
+    }
+
+    /// Whether a signal may still go by it.
+    pub fn active(&self) -> bool {
+        matches!(self.state.load(Ordering::SeqCst), WAITS | SENDS)
+    }
+
     fn leaves(&self, to: u8) -> bool {
         (self.state)
             .compare_exchange(WAITS, to, Ordering::SeqCst, Ordering::SeqCst)
@@ -259,12 +291,25 @@ impl Order {
 
 /// A job as one look at the whole machine found it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Plan {
+pub struct Plan {
     /// What the person agreed to: the session's host and program, the job's top and each command
     /// the question named.
     pub agreed: Vec<Seen>,
+    /// Those of `agreed` that build and have compilers under them, which come and go: the
+    /// question names each such group, and a compiler of any other build isn't agreed to.
+    pub builds: Vec<Seen>,
     /// All that would be asked to end, the top first.
     pub ends: Vec<Seen>,
+}
+
+impl Plan {
+    /// Whether this one, looked at anew, asks nothing to end that a yes to `agreed` didn't cover.
+    /// A build that has no compiler just now is covered: less ends then.
+    fn within(&self, agreed: &Self) -> bool {
+        let announced = self.builds.iter().all(|one| agreed.builds.contains(one));
+        let unnamed = self.ends.iter().any(|one| !self.agreed.contains(one));
+        self.agreed == agreed.agreed && announced && (!unnamed || !self.builds.is_empty())
+    }
 }
 
 /// Why nothing was sent. Only ever said where no signal went.
@@ -278,6 +323,8 @@ pub enum Nothing {
     Refused,
     /// Its time was over.
     Late,
+    /// Another stop of this window's is under way.
+    Busy,
 }
 
 /// What was sent.
@@ -296,15 +343,36 @@ pub struct After {
     pub unknown: usize,
 }
 
+/// Sends what the person said yes to in a question with the number `offer`, by what `number` gives
+/// of a job: the first look must come to the same one, and the second is held against the first.
+pub(super) fn send_offered<P: Processes>(
+    procs: &P,
+    order: &Order,
+    offer: u64,
+    number: &dyn Fn(&Plan) -> u64,
+    plan: &mut dyn FnMut() -> Result<Plan, Nothing>,
+) -> Result<Sent, Nothing> {
+    let agreed = plan()?;
+    if number(&agreed) != offer {
+        return Err(Nothing::Changed);
+    }
+    let mut first = Some(agreed.clone());
+    send(procs, order, &agreed, &mut || match first.take() {
+        Some(first) => Ok(first),
+        None => plan(),
+    })
+}
+
 /// Sends what the person agreed to. `plan` looks at the whole machine anew each time it's called,
 /// and gives the job only where it may be stopped: it's asked twice, so what appears while the
 /// handles are had is seen too. The top is asked first: where that fails, nothing goes to the rest.
 pub(super) fn send<P: Processes>(
     procs: &P,
     order: &Order,
-    agreed: &[Seen],
+    wanted: &Plan,
     plan: &mut dyn FnMut() -> Result<Plan, Nothing>,
 ) -> Result<Sent, Nothing> {
+    let agreed = &wanted.agreed[..];
     let mut handles: Vec<(ProcId, P::Handle)> = Vec::new();
     let mut ends = Vec::new();
     for _ in 0..2 {
@@ -313,7 +381,7 @@ pub(super) fn send<P: Processes>(
             return Err(Nothing::Late);
         }
         let job = plan()?;
-        if job.agreed != agreed {
+        if !job.within(wanted) {
             return Err(Nothing::Changed);
         }
         if job.ends.first().is_none_or(|top| !agreed.contains(top)) {
@@ -348,8 +416,13 @@ pub(super) fn send<P: Processes>(
         skipped: 0,
     };
     for one in rest {
+        // Neither asked nor looked at any more: a look can hang too.
+        if order.over(procs.now(), REST_IN) {
+            sent.skipped += 1;
+            continue;
+        }
         match same(procs, one) {
-            // A look that hung is no reason to ask it long after.
+            // The look itself may have hung.
             Ok(())
                 if !order.over(procs.now(), REST_IN)
                     && handle(one).is_some_and(|(_, hold)| procs.ask(hold, one.id)) =>
@@ -401,25 +474,40 @@ fn same(procs: &impl Processes, one: &Seen) -> Result<(), Nothing> {
     }
 }
 
-/// How those `asked` are, once all have ended or `wait` is over. Only one proven gone has ended.
+/// How those `asked` are, once all have ended or `wait` is over by the clock, whatever of it the
+/// looks themselves took. Only one proven gone has ended, and one there was no time to look at
+/// isn't known.
 pub(super) fn after(procs: &impl Processes, asked: &[ProcId], wait: Duration) -> After {
     const STEP: Duration = Duration::from_millis(50);
-    let mut left = wait;
+    let begun = procs.now().steady;
+    let left = || wait.saturating_sub(procs.now().steady.saturating_duration_since(begun));
+    let mut gone = vec![false; asked.len()];
     loop {
         let mut after = After::default();
-        for id in asked {
+        for (id, gone) in asked.iter().zip(&mut gone) {
+            if *gone {
+                after.ended += 1;
+                continue;
+            }
+            if left().is_zero() {
+                after.unknown += 1;
+                continue;
+            }
             match procs.look(*id) {
-                Looked::Gone => after.ended += 1,
+                Looked::Gone => {
+                    *gone = true;
+                    after.ended += 1;
+                }
                 // Another program since is the same process, and runs.
                 Looked::Is(_) => after.runs += 1,
                 Looked::Unsure => after.unknown += 1,
             }
         }
-        if after.ended == asked.len() || left.is_zero() {
+        // With no time for another round, this one is the last word.
+        if after.ended == asked.len() || left() <= STEP {
             return after;
         }
-        procs.pause(STEP.min(left));
-        left = left.saturating_sub(STEP);
+        procs.pause(STEP);
     }
 }
 
@@ -451,14 +539,15 @@ impl System {
             fd.map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
                 .is_some()
         }
+        // Any other system can't be asked about its processes at all.
         #[cfg(not(target_os = "linux"))]
-        true
+        cfg!(target_os = "macos")
     }
 
-    /// The number of what's agreed to, by this window's own key.
-    pub fn offer(&self, agreed: &[Seen]) -> u64 {
+    /// The number of what `plan`'s question asks, by this window's own key.
+    pub fn offer(&self, plan: &Plan) -> u64 {
         use std::hash::BuildHasher;
-        self.key.hash_one(agreed)
+        self.key.hash_one((&plan.agreed, &plan.builds))
     }
 
     fn about(&self, id: ProcId) -> Option<Seen> {

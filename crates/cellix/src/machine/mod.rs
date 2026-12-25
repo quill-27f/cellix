@@ -151,6 +151,9 @@ pub struct Place {
     pub unknown: Vec<Unknown>,
     /// Hosts whose program has ended, which wait for somebody to see that.
     pub idle: Vec<ProcId>,
+    /// One of `idle` isn't proven to be the host of its socket. It costs what it costs all the
+    /// same, but what it may run elsewhere isn't known, so nothing is stopped beside it.
+    pub unproven: bool,
     /// Whether all that runs there could be asked for.
     pub whole: bool,
 }
@@ -194,8 +197,8 @@ pub trait Clues {
     fn home(&self) -> Option<PathBuf> {
         None
     }
-    /// The number of what's agreed to with `agreed`, by a key nobody else has.
-    fn offer(&self, _agreed: &[stop::Seen]) -> u64 {
+    /// The number of what the question about `plan` asks, by a key nobody else has.
+    fn offer(&self, _plan: &stop::Plan) -> u64 {
         0
     }
 }
@@ -681,7 +684,7 @@ fn workspaces(
                     load: load(spent, own),
                     stops: false,
                     stop: Some(match plan {
-                        Ok(plan) => Stop::Ends(offer::ends(&plan, clues.offer(&plan.agreed))),
+                        Ok(plan) => Stop::Ends(offer::ends(&plan, clues.offer(&plan))),
                         Err(why) => Stop::Not(why),
                     }),
                 }

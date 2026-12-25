@@ -76,8 +76,9 @@ pub struct Ends {
     pub offer: u64,
     /// The names of the files that run, each once, the job's top first.
     pub names: Vec<String>,
-    /// Whether a build's compilers are ended with them, which come and go by themselves.
-    pub compilers: bool,
+    /// Those of `names` whose compilers are ended with them, which come and go by themselves. The
+    /// question has to say so: a build that isn't here has none that may be ended.
+    pub compilers_of: Vec<String>,
     /// How many processes that is now.
     pub processes: usize,
 }

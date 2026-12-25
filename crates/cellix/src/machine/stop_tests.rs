@@ -110,6 +110,7 @@ fn job() -> (Vec<Seen>, Plan) {
     ];
     let plan = Plan {
         agreed: all[..4].to_vec(),
+        builds: vec![all[3].clone()],
         ends: all[2..].to_vec(),
     };
     (all, plan)
@@ -119,7 +120,7 @@ fn job() -> (Vec<Seen>, Plan) {
 fn sent(stand: &Stand, plan: &Plan, then: impl Fn(&Stand)) -> Result<Sent, Nothing> {
     let order = Order::given(stand.now());
     let mut looks = 0;
-    send(stand, &order, &plan.agreed, &mut || {
+    send(stand, &order, &plan, &mut || {
         looks += 1;
         if looks == 2 {
             then(stand);
@@ -188,13 +189,13 @@ fn what_changed_since_the_question_isnt_asked() {
     let order = Order::given(stand.now());
     let mut next = plan.clone();
     next.agreed[3] = seen(31, "/usr/bin/cargo");
-    let went = send(&stand, &order, &plan.agreed, &mut || Ok(next.clone()));
+    let went = send(&stand, &order, &plan, &mut || Ok(next.clone()));
     assert_eq!(went, Err(Nothing::Changed));
 
     // Only at the second look, and only by its arguments.
     let order = Order::given(stand.now());
     let mut looks = 0;
-    let went = send(&stand, &order, &plan.agreed, &mut || {
+    let went = send(&stand, &order, &plan, &mut || {
         looks += 1;
         let mut plan = plan.clone();
         plan.agreed[3].args = looks;
@@ -221,7 +222,7 @@ fn what_appears_at_the_last_look_stops_all_of_it() {
     let stand = Stand::of(&all);
     let order = Order::given(stand.now());
     let mut looks = 0;
-    let went = send(&stand, &order, &plan.agreed, &mut || {
+    let went = send(&stand, &order, &plan, &mut || {
         looks += 1;
         if looks == 1 {
             Ok(plan.clone())
@@ -240,7 +241,7 @@ fn another_compiler_is_no_change() {
     let stand = Stand::of(&all);
     let order = Order::given(stand.now());
     let mut looks = 0;
-    let went = send(&stand, &order, &plan.agreed, &mut || {
+    let went = send(&stand, &order, &plan, &mut || {
         looks += 1;
         let mut plan = plan.clone();
         if looks == 2 {
@@ -281,24 +282,29 @@ fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
     let (all, plan) = job();
     let stand = Late(Stand::of(&all));
     let order = Order::given(stand.now());
-    let went = send(&stand, &order, &plan.agreed, &mut || Ok(plan.clone())).unwrap();
+    let went = send(&stand, &order, &plan, &mut || Ok(plan.clone())).unwrap();
     assert_eq!((went.asked, went.skipped), (vec![id(20), id(21)], 1));
     assert_eq!(*stand.0.asked.borrow(), [20, 21]);
 }
 
 /// Does something at a process's nth look, as one that hangs lets time go by.
-struct At<'a> {
-    stand: &'a Stand,
+struct At<'a, P = Stand> {
+    stand: &'a P,
     pid: u32,
     nth: usize,
-    does: &'a dyn Fn(&Stand),
+    does: &'a dyn Fn(&P),
     looks: Cell<usize>,
     /// How often that one had been looked at as the first signal went.
     before: Cell<Option<usize>>,
 }
 
-impl<'a> At<'a> {
-    fn the(stand: &'a Stand, (pid, nth): (u32, usize), does: &'a dyn Fn(&Stand)) -> Self {
+impl<'a, P> At<'a, P> {
+    /// Only counts the looks at `pid`.
+    fn over(stand: &'a P, pid: u32) -> Self {
+        Self::the(stand, (pid, 0), &|_| {})
+    }
+
+    fn the(stand: &'a P, (pid, nth): (u32, usize), does: &'a dyn Fn(&P)) -> Self {
         Self {
             stand,
             pid,
@@ -310,7 +316,7 @@ impl<'a> At<'a> {
     }
 }
 
-impl Processes for At<'_> {
+impl<P: Processes<Handle = ()>> Processes for At<'_, P> {
     type Handle = ();
     fn look(&self, id: ProcId) -> Looked {
         if id.pid == self.pid {
@@ -341,6 +347,32 @@ impl Processes for At<'_> {
     }
 }
 
+/// One whose every look takes that long.
+struct Slow<'a>(&'a Stand, Duration);
+
+impl Processes for Slow<'_> {
+    type Handle = ();
+    fn look(&self, id: ProcId) -> Looked {
+        self.0.pass(self.1);
+        self.0.look(id)
+    }
+    fn open(&self, id: ProcId) -> Option<()> {
+        self.0.open(id)
+    }
+    fn ask(&self, handle: &(), id: ProcId) -> bool {
+        self.0.ask(handle, id)
+    }
+    fn me(&self) -> u32 {
+        ME
+    }
+    fn now(&self) -> Moment {
+        self.0.now()
+    }
+    fn pause(&self, wait: Duration) {
+        self.0.pause(wait);
+    }
+}
+
 /// The top's last look hangs: past the time, or while the window goes. The order can still be
 /// taken back then, and no signal goes when the look comes back (codex-review on e8a27ee80, 2).
 #[test]
@@ -352,7 +384,7 @@ fn a_last_look_that_hangs_leaves_the_order_to_the_window() {
         let order = Order::given(stand.now());
         let hangs = |stand: &Stand| does(stand, &order);
         let at = At::the(&stand, (20, LAST), &hangs);
-        let went = send(&at, &order, &plan.agreed, &mut || Ok(plan.clone()));
+        let went = send(&at, &order, &plan, &mut || Ok(plan.clone()));
         assert_eq!(at.looks.get(), LAST, "it was the last look");
         let asked = stand.asked.borrow().len();
         (went, asked, at.before.get())
@@ -382,9 +414,88 @@ fn nothing_is_asked_long_after_the_answer() {
     // Twice as the handles are had, once among what was agreed to, then right before it's asked.
     let hangs = |stand: &Stand| stand.pass(Duration::from_secs(30));
     let at = At::the(&stand, (21, 4), &hangs);
-    let went = send(&at, &order, &plan.agreed, &mut || Ok(plan.clone())).unwrap();
+    let went = send(&at, &order, &plan, &mut || Ok(plan.clone())).unwrap();
     assert_eq!(*stand.asked.borrow(), [20]);
     assert_eq!((went.asked, went.skipped), (vec![id(20)], 2));
+    assert_eq!(at.looks.get(), 4);
+}
+
+/// Once the time is over the rest aren't even looked at: a look can hang.
+#[test]
+fn nothing_is_looked_at_once_the_time_is_over() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let hangs = |stand: &Stand| stand.pass(Duration::from_secs(30));
+    // Cargo's look hangs, and rustc's third, right before it would be asked, never comes.
+    let slow = At::the(&stand, (21, 4), &hangs);
+    let last = At::over(&slow, 22);
+    let went = send(&last, &order, &plan, &mut || Ok(plan.clone())).unwrap();
+    assert_eq!((went.asked, went.skipped), (vec![id(20)], 2));
+    assert_eq!(last.looks.get(), 2, "as its handle was had, at both looks");
+}
+
+/// A compiler nobody was told of is never asked, whichever look finds it first (codex-review on
+/// 26eb79aec, 3).
+#[test]
+fn compilers_end_only_in_a_group_that_was_announced() {
+    let (all, with) = job();
+    let without = Plan {
+        builds: Vec::new(),
+        ends: all[2..4].to_vec(),
+        ..with.clone()
+    };
+    // Any number will do that tells the two apart.
+    let number = |plan: &Plan| plan.builds.len() as u64;
+    let run = |asked: &Plan, looks: [&Plan; 2]| {
+        let stand = Stand::of(&all);
+        let order = Order::given(stand.now());
+        let mut looks = looks.into_iter().cloned();
+        let mut plan = || Ok(looks.next().expect("two looks"));
+        let went = send_offered(&stand, &order, number(asked), &number, &mut plan);
+        let asked = stand.asked.borrow().clone();
+        (went.map(|sent| sent.asked.len()), asked)
+    };
+    let nobody = (Err(Nothing::Changed), vec![]);
+    assert_eq!(run(&without, [&with, &with]), nobody, "at the first look");
+    assert_eq!(run(&without, [&without, &with]), nobody, "at the second");
+    assert_eq!(run(&without, [&without, &without]), (Ok(2), vec![20, 21]));
+    // Announced, they come and go.
+    assert_eq!(run(&with, [&with, &with]), (Ok(3), vec![20, 21, 22]));
+    assert_eq!(run(&with, [&with, &without]), (Ok(2), vec![20, 21]));
+    // Of another build than the one announced.
+    let mut other = with.clone();
+    other.builds = vec![all[2].clone()];
+    assert_eq!(run(&with, [&with, &other]), nobody);
+    // One that's in no group and wasn't named either.
+    let mut stray = with.clone();
+    stray.builds.clear();
+    assert_eq!(run(&stray, [&stray, &stray]), nobody);
+}
+
+/// The five seconds are the clock's, with what the looks take in them, and one there was no time
+/// for isn't known: not that it runs, nor that it ended.
+#[test]
+fn how_they_are_is_told_in_time_however_long_a_look_takes() {
+    let (all, _) = job();
+    let mut stand = Stand::of(&all);
+    stand.end.insert(id(20));
+    stand.ask(&(), id(20));
+    let begun = stand.now().steady;
+    let slow = Slow(&stand, Duration::from_millis(100));
+    let how = after(&slow, &[id(20), id(21)], Duration::from_secs(5));
+    assert_eq!((how.ended, how.runs + how.unknown), (1, 1));
+    let took = stand.now().steady.duration_since(begun);
+    assert!(took <= Duration::from_millis(5100), "{took:?}");
+
+    let slow = Slow(&stand, Duration::from_secs(6));
+    let how = after(&slow, &[id(21), id(22)], Duration::from_secs(5));
+    let (ended, runs, unknown) = (how.ended, how.runs, how.unknown);
+    assert_eq!(
+        (ended, runs, unknown),
+        (0, 1, 1),
+        "the second wasn't looked at"
+    );
 }
 
 /// The window never looks here: the sender keeps the time by itself.
@@ -395,7 +506,7 @@ fn a_look_that_hangs_past_the_time_sends_nothing() {
         let stand = Stand::of(&all);
         let order = Order::given(stand.now());
         let mut looks = 0;
-        let went = send(&stand, &order, &plan.agreed, &mut || {
+        let went = send(&stand, &order, &plan, &mut || {
             looks += 1;
             if looks == hangs {
                 stand.pass(Duration::from_secs(6));
@@ -413,7 +524,7 @@ fn an_order_the_window_let_go_of_is_never_sent() {
     let (all, plan) = job();
     let stand = Stand::of(&all);
     let order = Order::given(stand.now());
-    let went = send(&stand, &order, &plan.agreed, &mut || {
+    let went = send(&stand, &order, &plan, &mut || {
         assert!(order.expire());
         Ok(plan.clone())
     });
@@ -426,7 +537,7 @@ fn an_order_is_sent_once() {
     let (all, plan) = job();
     let stand = Stand::of(&all);
     let order = Order::given(stand.now());
-    let again = || send(&stand, &order, &plan.agreed, &mut || Ok(plan.clone()));
+    let again = || send(&stand, &order, &plan, &mut || Ok(plan.clone()));
     assert!(again().is_ok());
     assert_eq!(again(), Err(Nothing::Late));
     assert_eq!(*stand.asked.borrow(), [20, 21, 22]);
@@ -449,7 +560,7 @@ fn either_the_window_or_the_sender_has_an_order() {
             })
         };
         let mut looks = 0;
-        let went = send(&stand, &order, &plan.agreed, &mut || {
+        let went = send(&stand, &order, &plan, &mut || {
             looks += 1;
             if looks == 2 {
                 gate.wait();
@@ -577,17 +688,18 @@ fn a_real_program_is_asked_and_ends_and_another_with_its_number_isnt() {
     other.id.started += 1;
     let plan = |one: &Seen| Plan {
         agreed: vec![one.clone()],
+        builds: Vec::new(),
         ends: vec![one.clone()],
     };
     let order = Order::given(system.now());
     let is = plan(&other);
-    let went = send(&system, &order, &is.agreed, &mut || Ok(is.clone()));
+    let went = send(&system, &order, &is, &mut || Ok(is.clone()));
     assert_eq!(went, Err(Nothing::Ended));
     assert!(own.0.try_wait().unwrap().is_none(), "it still runs");
 
     let order = Order::given(system.now());
     let is = plan(&seen);
-    let went = send(&system, &order, &is.agreed, &mut || Ok(is.clone())).unwrap();
+    let went = send(&system, &order, &is, &mut || Ok(is.clone())).unwrap();
     assert_eq!(went.asked, [seen.id]);
     use std::os::unix::process::ExitStatusExt;
     assert_eq!(own.0.wait().unwrap().signal(), Some(libc::SIGTERM));

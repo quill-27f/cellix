@@ -2,8 +2,8 @@
 //! reading that hangs doesn't hold it up, and the window waits for neither: it keeps the time
 //! itself, and takes the order back where nothing was sent in it.
 
-use std::sync::Arc;
 use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use super::ProcId;
@@ -45,6 +45,38 @@ pub struct Stopping {
     done: bool,
 }
 
+/// The stops of one window: one at a time. A stop let go of before anything was sent is over at
+/// once; one whose signals may still go isn't, whether or not anybody waits for it.
+#[derive(Default)]
+pub(super) struct One(Mutex<Option<Arc<Order>>>);
+
+impl One {
+    /// As `Stopping::begin`, where no other is under way.
+    pub fn begin(
+        &self,
+        given: Moment,
+        send: impl FnOnce(&Order) -> Result<Sent, Nothing> + Send + 'static,
+        look: impl FnOnce(&[ProcId]) -> After + Send + 'static,
+    ) -> Result<Stopping, Nothing> {
+        let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if last.as_ref().is_some_and(|order| order.active()) {
+            return Err(Nothing::Busy);
+        }
+        let stopping = Stopping::begin(given, send, look);
+        *last = Some(stopping.order.clone());
+        Ok(stopping)
+    }
+}
+
+/// Says that its sender is through with an order, also where that ends as a panic does.
+struct Finish<'a>(&'a Order);
+
+impl Drop for Finish<'_> {
+    fn drop(&mut self) {
+        self.0.finish();
+    }
+}
+
 impl Stopping {
     /// Begins one at `given`, the moment of the answer: `send` sends it, and `look` says how those
     /// that were asked are.
@@ -58,7 +90,10 @@ impl Stopping {
         let (tell, heard) = crate::wake::channel();
         let sends = order.clone();
         let work = move || {
-            let sent = send(&sends);
+            let sent = {
+                let _finish = Finish(&sends);
+                send(&sends)
+            };
             let asked = sent.as_ref().ok().map(|sent| sent.asked.clone());
             if tell.send(Said::Sent(sent)).is_ok()
                 && let Some(asked) = asked
@@ -148,6 +183,7 @@ impl Came {
             Self::Nothing(Nothing::Late) => {
                 return nothing("this machine couldn't be read in time.");
             }
+            Self::Nothing(Nothing::Busy) => return nothing("another stop is under way."),
             Self::Unsure => {
                 format!("{words} may have been asked to stop. What came of it can't be told.")
             }
@@ -224,7 +260,7 @@ mod tests {
     }
 
     /// What comes of it at `now`, given a moment to come.
-    fn wait(stopping: &mut Stopping, now: Moment) -> Came {
+    fn wait_for(stopping: &mut Stopping, now: Moment) -> Came {
         let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             if let Some(came) = stopping.poll(now) {
@@ -265,7 +301,7 @@ mod tests {
             after: ENDED,
             skipped: 1,
         };
-        assert_eq!(wait(&mut stopping, given), came);
+        assert_eq!(wait_for(&mut stopping, given), came);
         assert_eq!(stopping.poll(later(given, 60)), None);
     }
 
@@ -318,7 +354,55 @@ mod tests {
                 std::panic::resume_unwind(Box::new(()));
             };
             let mut stopping = Stopping::begin(given, send, |_| ENDED);
-            assert_eq!(wait(&mut stopping, given), came);
+            assert_eq!(wait_for(&mut stopping, given), came);
+        }
+    }
+
+    /// Two answers, and a page shut and opened between them: never two that may send.
+    #[test]
+    fn one_stop_is_under_way_at_a_time() {
+        let one = One::default();
+        let given = Moment::now();
+        let quick = |order: &Order| {
+            assert!(order.claim(Moment::now()));
+            Ok(sent(0))
+        };
+        let begin = |send: Box<dyn FnOnce(&Order) -> Result<Sent, Nothing> + Send>| {
+            one.begin(given, send, |_| ENDED)
+        };
+        // The first hangs before anything was sent: a second isn't begun beside it.
+        let (go, wait) = channel::<()>();
+        let (tell, could) = channel();
+        let first = begin(Box::new(move |order: &Order| {
+            let _ = wait.recv();
+            let _ = tell.send(order.claim(given));
+            Err(Nothing::Late)
+        }));
+        let first = first.ok().unwrap();
+        assert_eq!(begin(Box::new(quick)).err(), Some(Nothing::Busy));
+        // Let go of, it can send no more, however long its thread hangs, and another may.
+        drop(first);
+        let mut second = begin(Box::new(quick)).ok().unwrap();
+        go.send(()).unwrap();
+        assert!(!could.recv().unwrap(), "the first never sends");
+        assert!(matches!(wait_for(&mut second, given), Came::Asked { .. }));
+
+        // One that has begun to send isn't over because the window let go of it.
+        let (go, wait) = channel::<()>();
+        let (tell, claimed) = channel();
+        let third = begin(Box::new(move |order: &Order| {
+            tell.send(order.claim(given)).unwrap();
+            let _ = wait.recv();
+            Ok(sent(0))
+        }));
+        assert!(claimed.recv().unwrap());
+        drop(third);
+        assert_eq!(begin(Box::new(quick)).err(), Some(Nothing::Busy));
+        go.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(20);
+        while begin(Box::new(quick)).is_err() {
+            assert!(Instant::now() < deadline, "it's never over");
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -359,6 +443,7 @@ mod tests {
             Nothing::Changed,
             Nothing::Refused,
             Nothing::Late,
+            Nothing::Busy,
         ] {
             let said = Came::Nothing(why).says("make", true);
             assert!(said.to_lowercase().contains("nothing was sent"), "{said}");

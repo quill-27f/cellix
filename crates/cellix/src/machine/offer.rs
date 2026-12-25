@@ -5,7 +5,7 @@
 use std::path::{Component, Path};
 
 use super::found::cellixs;
-use super::stop::{Plan, Seen, Tool, tool};
+use super::stop::{Plan, Seen, Tool, builds, tool};
 use super::*;
 
 /// The names of those that run a script, without a version. What one runs can be an agent, and
@@ -53,27 +53,46 @@ pub(super) fn to_stop(
     let home = clues.home();
     let mut plan = Plan {
         agreed: Vec::new(),
+        builds: Vec::new(),
         ends: Vec::new(),
     };
     for id in [host, session.program] {
         plan.agreed.push(clues.seen(id).ok_or(Why::Doubt)?);
     }
+    let mut files = HashMap::new();
     for proc in &own {
         let seen = clues.seen(proc.id).ok_or(Why::Unknown)?;
         let known = tool(&seen.file, home.as_deref()).ok_or_else(|| why_not(&seen.file))?;
-        // A build starts one compiler after another: those are agreed to as a group. One a shell
-        // was told to run, or that is the job, is the command itself.
-        let over = now.parent(proc).filter(|_| proc.id != top.id);
-        let of_a_build = known == Tool::Compiler && over.is_some_and(|over| !is_shell(&over.name));
-        if !of_a_build {
-            plan.agreed.push(seen.clone());
+        files.insert(proc.id, (seen, known));
+    }
+    // The build of this job's a compiler is under, with nothing but compilers between the two.
+    let build_of = |proc: &Proc| {
+        let mut over = Some(proc).filter(|proc| proc.id != top.id);
+        while let Some(at) = over.and_then(|proc| now.parent(proc)) {
+            let (seen, known) = files.get(&at.id)?;
+            if *known != Tool::Compiler {
+                return builds(&seen.file).then_some(seen);
+            }
+            over = Some(at).filter(|at| at.id != top.id);
         }
-        plan.ends.push(seen);
+        None
+    };
+    for proc in &own {
+        let (seen, known) = &files[&proc.id];
+        // A build starts one compiler after another: those are agreed to as its group. Any other
+        // compiler is a command somebody gave, and named as one.
+        let build = Some(proc).filter(|_| *known == Tool::Compiler);
+        match build.and_then(|proc| build_of(proc)) {
+            Some(build) if !plan.builds.contains(build) => plan.builds.push(build.clone()),
+            Some(_) => {}
+            None => plan.agreed.push(seen.clone()),
+        }
+        plan.ends.push(seen.clone());
     }
     // What a silent host runs may be under this one, for all that's known.
     let whole = |place: &Place| {
         let proven = place.sessions.iter().all(|session| session.proven);
-        place.whole && place.unknown.is_empty() && proven
+        place.whole && place.unknown.is_empty() && !place.unproven && proven
     };
     let nobodys = whose.whose.values().any(|w| matches!(w, Whose::Unknown(_)));
     let all = found.whole && now.whole && now.unread.is_empty() && !nobodys;
@@ -104,21 +123,24 @@ fn why_not(file: &Path) -> Why {
 }
 
 /// What the question says of `plan`: the names of the files that run, each once, in the order
-/// they'd be asked.
+/// they'd be asked, and the builds whose compilers end with them.
 pub(super) fn ends(plan: &Plan, offer: u64) -> Ends {
-    let of_a_build = |seen: &&Seen| !plan.agreed.contains(seen);
-    let mut names: Vec<String> = Vec::new();
-    for seen in plan.ends.iter().filter(|seen| !of_a_build(seen)) {
-        let name = seen.file.file_name().unwrap_or_default();
-        let name = name.to_string_lossy().into_owned();
-        if !names.contains(&name) {
-            names.push(name);
+    let names = |of: &mut dyn Iterator<Item = &Seen>| {
+        let mut names: Vec<String> = Vec::new();
+        for seen in of {
+            let name = seen.file.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            if !names.contains(&name) {
+                names.push(name);
+            }
         }
-    }
+        names
+    };
+    let mut named = (plan.ends.iter()).filter(|seen| plan.agreed.contains(seen));
     Ends {
         offer,
-        names,
-        compilers: plan.ends.iter().any(|seen| of_a_build(&seen)),
+        names: names(&mut named),
+        compilers_of: names(&mut plan.builds.iter()),
         processes: plan.ends.len(),
     }
 }

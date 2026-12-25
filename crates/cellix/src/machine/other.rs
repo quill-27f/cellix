@@ -15,6 +15,12 @@ pub fn still(_: ProcId) -> Still {
     Still::Unsure
 }
 
+/// As the other systems' `whole_args`: here nothing can be told of them, so nothing is stopped.
+#[allow(dead_code)]
+pub fn whole_args(_: ProcId) -> Option<Vec<u8>> {
+    None
+}
+
 pub fn totals() -> Totals {
     Totals::default()
 }

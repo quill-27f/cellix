@@ -87,19 +87,19 @@ impl Reader {
         busy
     }
 
-    /// Begins the stop the person has just said yes to, on a thread of its own.
+    /// Begins the stop the person has just said yes to, on a thread of its own, where no other of
+    /// this window's is under way.
     #[cfg(unix)]
     #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn begin_stop(
         stops: std::sync::Arc<Stops>,
         wanted: Wanted,
-    ) -> super::stopping::Stopping {
-        use super::stopping::{LOOKS, Stopping};
-        let looks = stops.clone();
-        Stopping::begin(
+    ) -> Result<super::stopping::Stopping, super::stop::Nothing> {
+        let (one, looks) = (stops.clone(), stops.clone());
+        one.one.begin(
             super::stop::Moment::now(),
             move |order| Self::default().stop(&stops, order, &wanted),
-            move |asked| super::stop::after(&looks.system, asked, LOOKS),
+            move |asked| super::stop::after(&looks.system, asked, super::stopping::LOOKS),
         )
     }
 
@@ -122,16 +122,8 @@ impl Reader {
             let now = now.ok_or(Nothing::Refused)?;
             wanted.plan(&now, &found, ties, stops)
         };
-        let first = plan()?;
-        if super::Clues::offer(stops, &first.agreed) != wanted.offer {
-            return Err(Nothing::Changed);
-        }
-        let agreed = first.agreed.clone();
-        let mut first = Some(first);
-        super::stop::send(&stops.system, order, &agreed, &mut || match first.take() {
-            Some(first) => Ok(first),
-            None => plan(),
-        })
+        let number = |plan: &super::stop::Plan| super::Clues::offer(stops, plan);
+        super::stop::send_offered(&stops.system, order, wanted.offer, &number, &mut plan)
     }
 
     /// Lets go of the reading before: the next would be measured over all the time since.
@@ -560,6 +552,7 @@ impl Wanted {
 pub(super) struct Stops {
     asked: system::Asked,
     system: super::stop::System,
+    one: super::stopping::One,
 }
 
 #[cfg(unix)]
@@ -568,6 +561,7 @@ impl Stops {
         Self {
             asked: system::Asked,
             system: super::stop::System::new(),
+            one: super::stopping::One::default(),
         }
     }
 }
@@ -602,7 +596,7 @@ impl super::Clues for Stops {
         std::env::var_os("HOME").map(PathBuf::from)
     }
 
-    fn offer(&self, agreed: &[super::stop::Seen]) -> u64 {
-        self.system.offer(agreed)
+    fn offer(&self, plan: &super::stop::Plan) -> u64 {
+        self.system.offer(plan)
     }
 }

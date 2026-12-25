@@ -292,10 +292,11 @@ fn entry_in(
                 let parent = now.parent(p);
                 parent.is_some_and(|parent| parent.id == host)
             });
+            let proven = entry.greets && serve.contains(&host) && linked(host).is_none();
             let program = claimed.filter(|p| now.parent(p).is_some_and(|p| p.id == host));
             match (program, entry.notes) {
                 (Some(program), Some(notes)) => place.sessions.push(Session {
-                    proven: entry.greets && serve.contains(&host) && linked(host).is_none(),
+                    proven,
                     socket: entry.socket,
                     name: notes.name,
                     kind: notes.kind,
@@ -306,7 +307,10 @@ fn entry_in(
                 // It runs something, and its notes say another.
                 _ if !look.ended(own.next().is_some()) => place.unknown.push(unknown(Some(host))),
                 // What it ran has ended, and it waits for somebody to see that.
-                _ => place.idle.push(host),
+                _ => {
+                    place.idle.push(host);
+                    place.unproven |= !proven;
+                }
             }
         }
         Peer::Unsaid => place.unknown.push(unknown(None)),

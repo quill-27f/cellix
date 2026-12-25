@@ -57,10 +57,10 @@ impl Clues for Files {
     fn home(&self) -> Option<PathBuf> {
         Some(HOME.into())
     }
-    fn offer(&self, agreed: &[Seen]) -> u64 {
+    fn offer(&self, plan: &Plan) -> u64 {
         use std::hash::{DefaultHasher, Hash, Hasher};
         let mut hasher = DefaultHasher::new();
-        agreed.hash(&mut hasher);
+        (&plan.agreed, &plan.builds).hash(&mut hasher);
         hasher.finish()
     }
 }
@@ -164,12 +164,23 @@ fn a_build_is_stopped_whole_and_its_compilers_are_a_group() {
     assert_eq!(pids(&plan.agreed), [20, 21, 50, 51]);
     let said = ends(&plan, 7);
     assert_eq!(said.names, ["zsh", "cargo"]);
-    assert_eq!((said.compilers, said.processes, said.offer), (true, 3, 7));
+    assert_eq!((said.processes, said.offer), (3, 7));
+    assert_eq!(said.compilers_of, ["cargo"]);
 
     // Another rustc is no change, and anything else new is.
     let agreed = |job: &[One]| Case::of(job).says().unwrap().agreed;
     let rustc = One { pid: 53, ..RUSTC };
-    assert_eq!(agreed(&[ZSH, CARGO, rustc]), plan.agreed);
+    let next = Case::of(&[ZSH, CARGO, rustc]);
+    let next = (next.says().unwrap(), next.files);
+    assert_eq!(
+        (&next.0.agreed, &next.0.builds),
+        (&plan.agreed, &plan.builds)
+    );
+    assert_eq!(next.1.offer(&next.0), next.1.offer(&plan));
+    // The first one is: the question said nothing of compilers.
+    let none = Case::of(&[ZSH, CARGO]).says().unwrap();
+    assert!(none.builds.is_empty() && ends(&none, 0).compilers_of.is_empty());
+    assert_ne!(next.1.offer(&none), next.1.offer(&plan));
     let git = one(53, 51, 8, "/usr/bin/git");
     assert_ne!(agreed(&[ZSH, CARGO, git]), plan.agreed);
     // The shell goes on to a second one just like the first.
@@ -187,8 +198,28 @@ fn a_compiler_that_is_the_command_is_named() {
         let plan = Case::of(&job).says().unwrap();
         let said = ends(&plan, 0);
         assert!(said.names.contains(&"clang".to_string()), "{said:?}");
-        assert!(!said.compilers);
+        assert!(said.compilers_of.is_empty());
     }
+}
+
+/// Only a build's compilers are a group: under anything else one is a command of its own, and so
+/// is what that starts.
+#[test]
+fn a_compiler_under_what_is_no_build_is_named() {
+    let find = one(51, 50, 6, "/usr/bin/find");
+    let clang = one(52, 51, 7, "/usr/bin/clang");
+    let ld = one(53, 52, 8, "/usr/bin/ld");
+    let plan = Case::of(&[ZSH, find.clone(), clang, ld.clone()])
+        .says()
+        .unwrap();
+    assert!(plan.builds.is_empty());
+    assert_eq!(ends(&plan, 0).names, ["zsh", "find", "clang", "ld"]);
+    let before = Case::of(&[ZSH, find]).says().unwrap();
+    assert_ne!(before.agreed, plan.agreed);
+    // A linker the build's own compiler starts is in the build's group.
+    let plan = Case::of(&[ZSH, CARGO, RUSTC, ld]).says().unwrap();
+    assert_eq!(ends(&plan, 0).names, ["zsh", "cargo"]);
+    assert_eq!(pids(&plan.builds), [51]);
 }
 
 #[test]
@@ -369,4 +400,59 @@ fn an_order_finds_the_job_the_row_offered() {
     let mut gone = Case::of(&[ZSH, CARGO]);
     gone.found.places[0].sessions.clear();
     assert_eq!(find(&gone), Err(Nothing::Refused));
+}
+
+/// Another workspace's host takes the connection and doesn't say its token, with nothing under it,
+/// as one that starts: the sums call it idle, and still nothing is stopped beside it (codex-review
+/// on 26eb79aec, 4).
+#[test]
+fn an_idle_host_that_isnt_proven_is_a_doubt_for_all() {
+    use super::found::{Asked, Entry, Look, Peer, Says, joined};
+    for (greets, said) in [(true, None), (false, Some(Why::Doubt))] {
+        let mut case = Case::of(&[ZSH, CARGO]);
+        let host = Proc {
+            id: id(30, 2),
+            parent: 1,
+            name: "cellix".into(),
+            age: Duration::from_secs(1),
+            cost: None,
+        };
+        case.now.procs.insert(30, host);
+        let socket = PathBuf::from("/s/other.sock");
+        let asked = Asked {
+            folder: "/w/other".into(),
+            server: Peer::Silent,
+            entries: vec![Entry {
+                socket: socket.clone(),
+                name: "other".into(),
+                notes: None,
+                peer: Peer::Is(30),
+                greets,
+            }],
+            whole: true,
+        };
+        let look = Look {
+            now: &case.now,
+            says: Says {
+                hosts: HashMap::from([(socket, vec![id(30, 2)])]),
+                whole: true,
+                ..Says::default()
+            },
+            folders: true,
+        };
+        let other = joined(vec![asked], &look);
+        assert!(other.whole, "the sums have no doubt");
+        assert_eq!(other.places[0].idle, [id(30, 2)]);
+        assert_eq!(other.places[0].unproven, !greets);
+        case.found.places.extend(other.places);
+        assert_eq!(case.says().err(), said, "greets: {greets}");
+        let wanted = Wanted {
+            socket: "/s/claude-1.sock".into(),
+            id: id(50, 5),
+            offer: 0,
+        };
+        let ties = &mut Ties::default();
+        let found = wanted.plan(&case.now, &case.found, ties, &case.files);
+        assert_eq!(found.err(), said.map(|_| Nothing::Refused));
+    }
 }
