@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use cellix_render::Icon;
 
-use crate::machine::{Busy, Held, Job, Load, Machine, ProcId, Workspace};
+use crate::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
 
 /// What the small graphs go back.
 pub const HISTORY: Duration = Duration::from_secs(600);
@@ -162,8 +162,8 @@ pub fn figures(
 /// Said over a list that leaves something out.
 pub const INCOMPLETE: &str = "The list may be incomplete: some work couldn’t be read.";
 
-/// Said where the charges add up to more than the machine holds, as they can where memory is
-/// compressed or swapped out: what isn't Cellix's is then not known.
+/// Said where the sizes add up to more than the machine holds, with why they can: what isn't
+/// Cellix's is then not known.
 pub fn over(busy: &Busy, narrow: bool) -> Option<String> {
     let machine = &busy.machine;
     let (total, free) = machine.memory_total.zip(machine.memory_free)?;
@@ -172,13 +172,21 @@ pub fn over(busy: &Busy, narrow: bool) -> Option<String> {
         return None;
     }
     let held: u64 = busy.workspaces.iter().filter_map(|w| w.load.memory).sum();
-    (held >= total.saturating_sub(free)).then(|| {
+    (held > total.saturating_sub(free)).then(|| {
         let total = size(total);
-        match narrow {
-            true => format!("Compressed or in swap: the sizes add up to more than {total}."),
-            false => format!(
+        match (busy.memory_is, narrow) {
+            (MemoryIs::Footprint, false) => format!(
                 "Some of this is compressed or in swap, so the sizes add up to more than {total}."
             ),
+            (MemoryIs::Footprint, true) => {
+                format!("Compressed or in swap: the sizes add up to more than {total}.")
+            }
+            (MemoryIs::Rss, false) => format!(
+                "Memory that programs share is counted for each, so the sizes add up to more than {total}."
+            ),
+            (MemoryIs::Rss, true) => {
+                format!("Shared memory counts for each: more than {total} in all.")
+            }
         }
     })
 }

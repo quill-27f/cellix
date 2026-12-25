@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{Busy, Held, Job, Load, Machine, ProcId, Workspace};
+use super::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -172,6 +172,7 @@ fn busy(name: &str) -> Busy {
             claude.jobs[0].load = load(23.9, 31.0);
             claude.jobs[0].load.resident = Some(gib(2.7));
             busy.elsewhere.memory = None;
+            busy.memory_is = MemoryIs::Footprint;
         }
         "unknown" => {
             busy.machine.swap_used = None;

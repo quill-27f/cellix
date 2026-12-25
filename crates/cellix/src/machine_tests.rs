@@ -10,7 +10,7 @@ use cellix_render::Grid;
 use super::{Starter, Workspace, Workspaces};
 use crate::above::Tab;
 use crate::app::App;
-use crate::machine::{Busy, Held, Job, Load, Machine, ProcId, Workspace as Of};
+use crate::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace as Of};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -1506,10 +1506,14 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     *job = load(23.9, 31.0);
     job.resident = Some(gib(2.7));
     busy.elsewhere.memory = None;
+    // As Linux counts it, the reason is another.
+    let linux = busy.clone();
+    busy.memory_is = MemoryIs::Footprint;
     spaces.machine_read(busy);
     let grid = screen(&spaces);
     let text = grid.text();
-    assert!(text.contains("add up to more than 32 GB"), "{text}");
+    let said = "Some of this is compressed or in swap, so the sizes add up to more than 32 GB.";
+    assert!(text.contains(said), "{text}");
     let rest = grid.row_text(row(&spaces, "Everything else"));
     assert!(rest.contains("not known"), "{rest}");
     let job = grid.row_text(row(&spaces, "cargo test"));
@@ -1517,4 +1521,10 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     assert!(job.contains("23.9 GB"), "{job}");
     let most = "23.9 GB, 2.7 GB of it in memory now";
     assert!(text.contains(most), "{text}");
+    spaces.machine_read(linux);
+    let text = screen(&spaces).text();
+    let said =
+        "Memory that programs share is counted for each, so the sizes add up to more than 32 GB.";
+    assert!(text.contains(said), "{text}");
+    assert!(!text.contains("swap, so"), "{text}");
 }
