@@ -244,7 +244,9 @@ impl App {
             return;
         };
         thread.suggested_by.clear();
-        let code = Dialect::of(Path::new(&thread.file)).is_none();
+        // In a run for another program nothing would read it among the review's comments, so it
+        // waits as a thread, which is kept with the rest (#309).
+        let code = Dialect::of(Path::new(&thread.file)).is_none() && !self.for_another;
         if !code {
             thread.told = None;
         }

@@ -21192,5 +21192,432 @@
     "title": "A card that came while the window was behind isn't allowed by the press that comes back, though the word of it came in two",
     "test": "a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back",
     "passes": true
+  },
+  {
+    "id": "no-press-moves-with-the-cell-size",
+    "milestone": 17,
+    "title": "A press on Deny allows nothing as the terminal's cell size changes with it",
+    "test": "a_press_on_deny_allows_nothing_as_the_cell_size_changes",
+    "passes": true
+  },
+  {
+    "id": "no-change-accepted-as-the-cell-size-moves",
+    "milestone": 17,
+    "title": "A press on Reject accepts no change as the terminal's cell size changes with it",
+    "test": "a_press_on_reject_accepts_nothing_as_the_cell_size_changes",
+    "passes": true
+  },
+  {
+    "id": "a-press-with-the-quit-asks-nothing",
+    "milestone": 17,
+    "title": "A press and a new cell size read with the quit that ends Cellix leave it to end as a quit does",
+    "test": "a_press_read_with_the_quit_that_ends_cellix_asks_nothing",
+    "passes": true
+  },
+  {
+    "id": "a-drag-is-let-go-as-the-cells-change-size",
+    "milestone": 17,
+    "title": "A file dragged as the window's cells change size is given to no agent",
+    "test": "a_file_dragged_as_the_cells_change_size_goes_to_no_agent",
+    "passes": true
+  },
+  {
+    "id": "a-paste-stays-in-front-as-the-cell-size-moves",
+    "milestone": 17,
+    "title": "A press read with a paste and a new cell size gives another workspace nothing",
+    "test": "a_paste_goes_to_no_other_workspace_as_the_cell_size_changes",
+    "passes": true
+  },
+  {
+    "id": "no-press-as-the-window-changes",
+    "milestone": 17,
+    "title": "A press as the window changes size answers nothing till its cells are known and shown",
+    "test": "a_press_as_the_window_changes_allows_nothing",
+    "passes": true
+  },
+  {
+    "id": "the-wheel-goes-on-as-the-window-changes",
+    "milestone": 17,
+    "title": "The wheel scrolls as the window changes size, though a press then is refused",
+    "test": "the_wheel_goes_on_as_the_window_changes",
+    "passes": true
+  },
+  {
+    "id": "a-file-dropped-as-the-window-changes",
+    "milestone": 17,
+    "title": "A file let go of as the window changes size goes to no agent",
+    "test": "a_file_let_go_of_as_the_window_changes_goes_to_no_agent",
+    "passes": true
+  },
+  {
+    "id": "a-resize-lets-go-of-its-own-drags",
+    "milestone": 17,
+    "title": "A terminal window's resize lets go of its own drags, no other window's and no Desktop's",
+    "test": "an_unchanged_resize_lets_go_of_that_terminals_drags_alone",
+    "passes": true
+  },
+  {
+    "id": "a-late-cell-size-settles-once",
+    "milestone": 17,
+    "title": "A window whose cell size is guessed and then said late is asked once and takes presses again",
+    "test": "a_guess_and_a_late_answer_settle_the_window_once",
+    "passes": true
+  },
+  {
+    "id": "acp-notebook",
+    "milestone": 17,
+    "title": "An ACP agent reads and writes an open notebook as its file (#304)",
+    "test": "an_acp_agent_reads_and_writes_an_open_notebook_as_its_file",
+    "passes": true
+  },
+  {
+    "id": "acp-still-loading",
+    "milestone": 17,
+    "title": "An ACP agent is given a file still loading whole (#304)",
+    "test": "an_acp_agent_is_given_a_file_still_loading_whole",
+    "passes": true
+  },
+  {
+    "id": "acp-unsettled",
+    "milestone": 17,
+    "title": "An ACP write waits until unsaved edits and a changed file are settled (#304)",
+    "test": "an_acp_write_waits_until_unsaved_edits_and_a_changed_file_are_settled",
+    "passes": true
+  },
+  {
+    "id": "acp-own-write-unsettled",
+    "milestone": 17,
+    "title": "An ACP agent's own write under unsaved edits is settled first too (#304)",
+    "test": "an_acp_agents_own_write_under_unsaved_edits_is_settled_first_too",
+    "passes": true
+  },
+  {
+    "id": "acp-stale-tab",
+    "milestone": 17,
+    "title": "An ACP agent is given the file where its tab hasn't followed yet (#304)",
+    "test": "an_acp_agent_is_given_the_file_where_its_tab_hasnt_followed_yet",
+    "passes": true
+  },
+  {
+    "id": "acp-part-given",
+    "milestone": 17,
+    "title": "An ACP agent given part of a file writes nothing over the rest (#304)",
+    "test": "an_acp_agent_given_part_of_a_file_writes_nothing_over_the_rest",
+    "passes": true
+  },
+  {
+    "id": "acp-broken-cell",
+    "milestone": 17,
+    "title": "An ACP agent writes no broken cell into an open notebook (#304)",
+    "test": "an_acp_agent_writes_no_broken_cell_into_an_open_notebook",
+    "passes": true
+  },
+  {
+    "id": "notebook-unreadable-cell",
+    "milestone": 17,
+    "title": "A notebook's cell that can't be read is kept and never ends Cellix (#304)",
+    "test": "a_cell_that_cant_be_read_is_kept_and_never_ends_cellix",
+    "passes": true
+  },
+  {
+    "id": "acp-words-gone",
+    "milestone": 17,
+    "title": "An ACP write from unsaved words no longer there is refused (#304)",
+    "test": "an_acp_write_from_unsaved_words_no_longer_there_is_refused",
+    "passes": true
+  },
+  {
+    "id": "acp-every-tab",
+    "milestone": 17,
+    "title": "An ACP agent minds unsaved words in every tab of the file (#304)",
+    "test": "an_acp_agent_minds_unsaved_words_in_every_tab_of_the_file",
+    "passes": true
+  },
+  {
+    "id": "acp-typed-while-loading",
+    "milestone": 17,
+    "title": "An ACP agent never writes a file typed in while it loads (#304)",
+    "test": "an_acp_agent_reads_but_never_writes_a_file_typed_in_while_it_loads",
+    "passes": true
+  },
+  {
+    "id": "acp-started-again",
+    "milestone": 17,
+    "title": "An ACP agent started again was given nothing yet (#304)",
+    "test": "an_acp_agent_started_again_was_given_nothing_yet",
+    "passes": true
+  },
+  {
+    "id": "acp-notebook-strays",
+    "milestone": 17,
+    "title": "An ACP agent never gets or writes a notebook whose page lost its cells (#304)",
+    "test": "an_acp_agent_never_gets_or_writes_a_notebook_whose_page_lost_its_cells",
+    "passes": true
+  },
+  {
+    "id": "notebook-strays-kept",
+    "milestone": 17,
+    "title": "A notebook's words outside its cells are never lost in a save (#304)",
+    "test": "a_notebooks_words_outside_its_cells_are_never_lost_in_a_save",
+    "passes": true
+  },
+  {
+    "id": "acp-told-absent",
+    "milestone": 17,
+    "title": "An ACP agent told there was no file never writes over one made since (#304)",
+    "test": "an_acp_agent_told_there_was_no_file_never_writes_over_one_made_since",
+    "passes": true
+  },
+  {
+    "id": "acp-two-names",
+    "milestone": 17,
+    "title": "An ACP agent that read two names of a file minds the one replaced since (#304)",
+    "test": "an_acp_agent_that_read_two_names_of_a_file_minds_the_one_replaced_since",
+    "passes": true
+  },
+  {
+    "id": "acp-given-small",
+    "milestone": 17,
+    "title": "What an ACP agent was given stays small however often it reads (#304)",
+    "test": "what_an_agent_was_given_stays_small_however_often_it_reads",
+    "passes": true
+  },
+  {
+    "id": "tracked-notebook-twice",
+    "milestone": 17,
+    "title": "A tracked notebook changed twice is saved as its file has it (#311)",
+    "test": "a_tracked_notebook_changed_twice_is_saved_as_its_file_has_it",
+    "passes": true
+  },
+  {
+    "id": "tracked-notebook-unsaved",
+    "milestone": 17,
+    "title": "A tracked notebook with unsaved edits keeps them and says it changed (#311)",
+    "test": "a_tracked_notebook_with_unsaved_edits_keeps_them_and_says_it_changed",
+    "passes": true
+  },
+  {
+    "id": "tracked-notebook-typing",
+    "milestone": 17,
+    "title": "Typing in a tracked notebook makes no marks in its code (#311)",
+    "test": "typing_in_a_tracked_notebook_makes_no_marks_in_its_code",
+    "passes": true
+  },
+  {
+    "id": "notebook-no-suggestion",
+    "milestone": 17,
+    "title": "A rewrite is never put in a notebook as a suggestion (#311)",
+    "test": "a_rewrite_is_never_put_in_a_notebook_as_a_suggestion",
+    "passes": true
+  },
+  {
+    "id": "wait-several-files",
+    "milestone": 17,
+    "title": "Every --wait file gets its own comments (#309)",
+    "test": "every_waited_file_gets_its_own_comments",
+    "passes": true
+  },
+  {
+    "id": "wait-several-unwritten",
+    "milestone": 17,
+    "title": "Several --wait files each get their comments or have them said (#309)",
+    "test": "several_waited_files_each_get_their_comments_or_have_them_said",
+    "passes": true
+  },
+  {
+    "id": "wait-comments-own",
+    "milestone": 17,
+    "title": "A waited file's comments are no agent's and no plan's (#309)",
+    "test": "a_waited_files_comments_are_no_agents_and_no_plans",
+    "passes": true
+  },
+  {
+    "id": "wait-keeps-bytes",
+    "milestone": 17,
+    "title": "A waited file keeps every byte it had (#309)",
+    "test": "a_waited_file_keeps_every_byte_it_had",
+    "passes": true
+  },
+  {
+    "id": "wait-file-replaced",
+    "milestone": 17,
+    "title": "A waited file replaced by something else is left and its comments said (#309)",
+    "test": "a_waited_file_replaced_by_something_else_is_left_and_its_comments_said",
+    "passes": true
+  },
+  {
+    "id": "wait-comment-elsewhere",
+    "milestone": 17,
+    "title": "A comment on a file nothing waits for isn't begun (#309)",
+    "test": "a_comment_on_a_file_nothing_waits_for_isnt_begun",
+    "passes": true
+  },
+  {
+    "id": "wait-queue-alone",
+    "milestone": 17,
+    "title": "A waiting editor leaves the project's waiting comments alone (#309)",
+    "test": "a_waiting_editor_leaves_the_projects_waiting_comments_alone",
+    "passes": true
+  },
+  {
+    "id": "wait-name-not-text",
+    "milestone": 17,
+    "title": "A waited file whose name isn't text is refused (#309)",
+    "test": "a_waited_file_whose_name_isnt_text_is_refused",
+    "passes": true
+  },
+  {
+    "id": "wait-during-plan",
+    "milestone": 17,
+    "title": "A waited file's comment made while a plan waits is no part of the plan (#309)",
+    "test": "a_waited_files_comment_made_while_a_plan_waits_is_no_part_of_the_plan",
+    "passes": true
+  },
+  {
+    "id": "wait-threads-apart",
+    "milestone": 17,
+    "title": "Threads on a waited file never change its comments (#309)",
+    "test": "threads_on_a_waited_file_never_change_its_comments",
+    "passes": true
+  },
+  {
+    "id": "wait-folder-swapped",
+    "milestone": 17,
+    "title": "A waited file's folder swapped for a link sends its comments nowhere (#309)",
+    "test": "a_waited_files_folder_swapped_for_a_link_sends_its_comments_nowhere",
+    "passes": true
+  },
+  {
+    "id": "wait-other-workspace",
+    "milestone": 17,
+    "title": "Guard for the new code: a waited file's words that couldn't be written stay in what Cellix ends with when a workspace that waits for nobody ends too (#309)",
+    "test": "a_waited_files_words_outlive_another_workspaces_end",
+    "passes": true
+  },
+  {
+    "id": "wait-name-shown-alike",
+    "milestone": 17,
+    "title": "A name that isn't text never passes for the waited file's (#309)",
+    "test": "a_name_that_isnt_text_never_passes_for_the_waited_files",
+    "passes": true
+  },
+  {
+    "id": "wait-no-reason",
+    "milestone": 17,
+    "title": "No reason is asked for where none can be given (#309)",
+    "test": "no_reason_is_asked_for_where_none_can_be_given",
+    "passes": true
+  },
+  {
+    "id": "wait-discard-asks",
+    "milestone": 17,
+    "title": "A discard in a run for another program only asks whether to (#309)",
+    "test": "a_discard_in_a_run_for_another_program_only_asks_whether_to",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-cell",
+    "milestone": 17,
+    "title": "A running cell's result never lands in another cell (#304)",
+    "test": "a_running_cells_result_never_lands_in_another_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-new-cell",
+    "milestone": 17,
+    "title": "A running cell's result follows it past a new cell (#304)",
+    "test": "a_running_cells_result_follows_it_past_a_new_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-changed-file",
+    "milestone": 17,
+    "title": "Nothing runs where the file changed as new cells were written (#304)",
+    "test": "nothing_runs_where_the_file_changed_as_new_cells_were_written",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-edited",
+    "milestone": 17,
+    "title": "A result never lands under code edited since it ran (#304)",
+    "test": "a_result_never_lands_under_code_edited_since_it_ran",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-finished",
+    "milestone": 17,
+    "title": "A finished cell's result outlives a reload while another runs (#304)",
+    "test": "a_finished_cells_result_outlives_a_reload_while_another_runs",
+    "passes": true
+  },
+  {
+    "id": "notebook-results-unsaved",
+    "milestone": 17,
+    "title": "Results that aren't saved leave their tab unsaved (#304)",
+    "test": "results_that_arent_saved_leave_their_tab_unsaved",
+    "passes": true
+  },
+  {
+    "id": "notebook-last-output-kept",
+    "milestone": 17,
+    "title": "A running cell's last output stays in its file until the run is done (#304)",
+    "test": "a_running_cells_last_output_stays_in_its_file_until_the_run_is_done",
+    "passes": true
+  },
+  {
+    "id": "notebook-output-old-code",
+    "milestone": 17,
+    "title": "What a cell printed is never saved under code edited before it was done (#304)",
+    "test": "what_a_cell_printed_is_never_saved_under_code_edited_before_it_was_done",
+    "passes": true
+  },
+  {
+    "id": "notebook-one-run",
+    "milestone": 17,
+    "title": "A cell still running isn't run again (#304)",
+    "test": "a_cell_still_running_isnt_run_again",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-outlives-rerun",
+    "milestone": 17,
+    "title": "A finished result not yet saved outlives a run that printed nothing (#304)",
+    "test": "a_finished_result_not_yet_saved_outlives_a_run_that_printed_nothing",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-ended",
+    "milestone": 17,
+    "title": "What a cell printed before its kernel ended is saved as partial (#304)",
+    "test": "what_a_cell_printed_before_its_kernel_ended_is_saved_as_partial",
+    "passes": true
+  },
+  {
+    "id": "notebook-failed-not-rerun",
+    "milestone": 17,
+    "title": "A cell whose result couldn't be saved isn't run again (#304)",
+    "test": "a_cell_whose_result_couldnt_be_saved_isnt_run_again",
+    "passes": true
+  },
+  {
+    "id": "notebook-failed-save-kept",
+    "milestone": 17,
+    "title": "A result a save failed on is kept until a save succeeds (#304)",
+    "test": "a_result_a_save_failed_on_is_kept_until_a_save_succeeds",
+    "passes": true
+  },
+  {
+    "id": "notebook-restart-keeps-log",
+    "milestone": 17,
+    "title": "Restarting the kernel keeps what was printed (#304)",
+    "test": "restarting_the_kernel_keeps_what_was_printed",
+    "passes": true
+  },
+  {
+    "id": "notebook-last-result-asked",
+    "milestone": 17,
+    "title": "A result that comes as its tab closes is asked about (#304)",
+    "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
+    "passes": true
   }
 ]

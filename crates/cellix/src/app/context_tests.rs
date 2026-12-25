@@ -132,3 +132,84 @@ fn a_file_let_go_anywhere_but_on_an_agent_is_not_given_and_a_plain_click_still_o
         app.message.borrow()
     );
 }
+
+/// A file dragged from the Explorer as the window's cells come to be of another size is let go
+/// of: the place it's dropped at is another agent's tab by then, and it went to that one. It
+/// can be dragged again (#316, codex-review on c96f51605, 4).
+#[test]
+fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
+    use std::rc::Rc;
+    let (_dir, mut app) = agent_app();
+    let root = app.workspace.root().to_path_buf();
+    let argv = ["sh".to_string(), "-c".to_string(), "cat".to_string()];
+    app.start_session("Codex", &argv, &[], &root);
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(19, 40)));
+    let place = |app: &App| {
+        let area = app.sidebar_area().expect("the explorer");
+        let at = (app.explorer.entries.iter())
+            .position(|e| e.name == "alpha.txt")
+            .expect("the file");
+        (area.x + 4, area.y + 1 + at as u16)
+    };
+    let tab = |app: &App, index| {
+        let pane = app.dock_area().expect("the pane");
+        let title = app.title_of(pane);
+        let x = (pane.x..pane.right())
+            .find(|x| app.dock.hit(title, *x) == Some(TabHit::Tab(index)))
+            .expect("the agent's tab");
+        (x, pane.y)
+    };
+    let (x, y) = place(&app);
+    mouse(&mut app, MouseKind::Left, x, y);
+    let (x, y) = tab(&app, 0);
+    mouse(&mut app, MouseKind::Drag, x, y);
+    assert!(app.message.borrow().contains("Drop to give alpha.txt"));
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(21, 40)));
+    assert_eq!(*app.message.borrow(), super::LET_GO);
+    let (x, y) = tab(&app, 1);
+    mouse(&mut app, MouseKind::Drag, x, y);
+    mouse(&mut app, MouseKind::Up, x, y);
+    let said = app.message.borrow().clone();
+    assert!(!said.contains("Gave"), "{said}");
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!text(&app).contains("@alpha.txt"), "{}", text(&app));
+
+    // Again, with nothing changing.
+    let (x, y) = place(&app);
+    mouse(&mut app, MouseKind::Left, x, y);
+    let (x, y) = tab(&app, 1);
+    mouse(&mut app, MouseKind::Drag, x, y);
+    mouse(&mut app, MouseKind::Up, x, y);
+    let said = app.message.borrow().clone();
+    assert!(said.contains("Gave alpha.txt to Codex"), "{said}");
+}
+
+/// A selection being dragged past the text's edge as the cells change size stands as it is, and
+/// scrolls on no more; the button let go ends it (#316, codex-review on c96f51605, 3).
+#[test]
+fn a_selection_stands_as_the_cells_change_size() {
+    use std::rc::Rc;
+    let (dir, mut app) = agent_app();
+    let long: String = (0..200).map(|n| format!("line {n}\n")).collect();
+    let path = dir.path().join("long.txt");
+    std::fs::write(&path, long).unwrap();
+    app.open(&path).unwrap();
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(19, 40)));
+    let area = app.focused_area();
+    mouse(&mut app, MouseKind::Left, area.x + 12, area.y + 3);
+    mouse(&mut app, MouseKind::Drag, area.x + 12, area.bottom());
+    assert!(app.view.autoscroll.is_some(), "it scrolls");
+    let selected = |app: &App| app.editors[app.active()].selections.primary();
+    let before = selected(&app);
+    app.set_measure(Rc::new(cellix_render::FontMeasure::new(21, 40)));
+    assert!(app.view.autoscroll.is_none());
+    app.step_autoscroll(Instant::now() + Duration::from_secs(2));
+    assert_eq!(selected(&app), before);
+    mouse(&mut app, MouseKind::Up, 3, 3);
+    assert!(app.view.drag == super::Drag::None);
+    assert_eq!(selected(&app), before);
+}

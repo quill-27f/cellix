@@ -51,16 +51,30 @@ pub use threads::{About, Reply, Thread, YOU};
 
 pub use cellix_wire::review::{Comment, quoted};
 
-/// Appends comments to a document, so an agent that only reads the file back, as with
-/// `$VISUAL`, still receives them.
-pub fn append_comments(document: &str, comments: &[Comment]) -> String {
+/// What to add to the end of `document` for an agent that only reads the file back, as with
+/// `$VISUAL`, to receive `comments`: a section of its own, after a blank line, with the line
+/// ends the document has. The document itself stands as it is, its last spaces and blank lines
+/// too, which may mean something in it (#309).
+pub fn comments_section(document: &str, comments: &[Comment]) -> String {
     if comments.is_empty() {
-        return document.to_string();
+        return String::new();
     }
-    let mut out = document.trim_end().to_string();
-    out.push_str("\n\n## Review comments\n\n");
+    let lines = document.rfind('\n').map(|at| &document[..at]);
+    let end = match lines {
+        Some(before) if before.ends_with('\r') => "\r\n",
+        _ => "\n",
+    };
+    let last = document.strip_suffix(end);
+    let apart = match last {
+        _ if document.is_empty() => 0,
+        None => 2,
+        Some(rest) if rest.is_empty() || rest.ends_with('\n') => 0,
+        Some(_) => 1,
+    };
+    let mut out = end.repeat(apart);
+    out.push_str(&format!("## Review comments{end}{end}"));
     for comment in comments {
-        out.push_str(&format!("- Line {}: {}\n", comment.line, comment.text));
+        out.push_str(&format!("- Line {}: {}{end}", comment.line, comment.text));
     }
     out
 }
@@ -82,10 +96,30 @@ mod tests {
             text: "Use a queue".into(),
             ..Comment::default()
         };
-        assert_eq!(
-            append_comments("# Plan\nstep\n", &[comment]),
-            "# Plan\nstep\n\n## Review comments\n\n- Line 2: Use a queue\n"
-        );
-        assert_eq!(append_comments("same", &[]), "same");
+        let section = "## Review comments\n\n- Line 2: Use a queue\n";
+        let comments = [comment];
+        for (document, apart) in [
+            ("# Plan\nstep\n", "\n"),
+            ("step", "\n\n"),
+            ("step  ", "\n\n"),
+            ("step  \n", "\n"),
+            ("step  \n\n\n", ""),
+            ("step\u{a0}", "\n\n"),
+            ("", ""),
+            ("\n", ""),
+        ] {
+            let added = comments_section(document, &comments);
+            assert_eq!(added, format!("{apart}{section}"), "{document:?}");
+        }
+        let section = section.replace('\n', "\r\n");
+        for (document, apart) in [
+            ("a  \r\n", "\r\n"),
+            ("a\r\n\r\n", ""),
+            ("a\r\nb", "\r\n\r\n"),
+        ] {
+            let added = comments_section(document, &comments);
+            assert_eq!(added, format!("{apart}{section}"), "{document:?}");
+        }
+        assert_eq!(comments_section("same", &[]), "");
     }
 }

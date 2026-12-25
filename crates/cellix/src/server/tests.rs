@@ -4670,3 +4670,82 @@ fn a_dialog_shown_before_its_window_went_behind_takes_no_answer_till_shown_again
         "Don't Save, shown again and stood, answers"
     );
 }
+
+/// A terminal's window says its display again, the same, as it changes with a button down: what
+/// that view drags is let go of, and no other window's on the same server. A Desktop's says its
+/// panes' sizes as a divider of its own is dragged, so its drags go on.
+#[test]
+fn an_unchanged_resize_lets_go_of_that_terminals_drags_alone() {
+    let (_dir, mut core) = core();
+    let size = (120, 30);
+    let terminal = |core: &mut Core| {
+        let (server, mut client) = Pipe::pair();
+        let mut said = hello(cellix_wire::MAJOR, None, size);
+        let ClientMsg::Hello(h) = &mut said else {
+            unreachable!()
+        };
+        h.client = ClientKind::Terminal;
+        client.send(&said).unwrap();
+        core.connect(server).unwrap();
+        client
+    };
+    let mut windows = [
+        terminal(&mut core),
+        terminal(&mut core),
+        attach_desktop(&mut core),
+    ];
+    core.step(Instant::now());
+    let views = windows.each_mut().map(|client| {
+        let mut held = Held::default();
+        held.take(client, true);
+        let view = held.said.iter().find_map(|msg| match msg {
+            ServerMsg::Welcome(welcome) => Some(welcome.view),
+            _ => None,
+        });
+        let text = text_of(held.mirror.grid());
+        let y = text.lines().position(|line| line.contains("notes.txt"));
+        let input = |kind, x, y: usize| {
+            ClientMsg::Input(cellix_wire::Input::Mouse {
+                steps: 1,
+                kind,
+                x,
+                y: y as f32 + 0.5,
+                mods: Default::default(),
+            })
+        };
+        let y = y.unwrap_or_else(|| panic!("no file in the Explorer:\n{text}"));
+        client
+            .send(&input(cellix_wire::MouseKind::Left, 8.0, y))
+            .unwrap();
+        client
+            .send(&input(cellix_wire::MouseKind::Drag, 60.0, 15))
+            .unwrap();
+        view.expect("welcomed")
+    });
+    core.step(Instant::now());
+    let drags = |core: &mut Core| {
+        views.map(|view| {
+            let mut drags = false;
+            core.app_mut().with_view(view, |app| drags = app.drags());
+            drags
+        })
+    };
+    assert_eq!(drags(&mut core), [true; 3]);
+    for (index, after) in [
+        (2, [true, true, true]),
+        (0, [false, true, true]),
+        (1, [false, false, true]),
+    ] {
+        let mut said = hello(cellix_wire::MAJOR, None, size);
+        let ClientMsg::Hello(h) = &mut said else {
+            unreachable!()
+        };
+        if index == 2 {
+            h.display.tier = cellix_wire::Tier::Desktop;
+        }
+        let display = h.display.clone();
+        windows[index].send(&ClientMsg::Resize(display)).unwrap();
+        core.step(Instant::now());
+        assert_eq!(drags(&mut core), after, "after window {index}'s");
+    }
+}

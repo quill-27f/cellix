@@ -1596,23 +1596,89 @@ impl Acp {
     }
 }
 
-/// A file's bytes as a length and a hash, std's, as a buffer keeps its file: enough to tell
+/// A file's bytes as the hash a buffer keeps of its file (`Buffer::disk_hash`): enough to tell
 /// whether the file is still those bytes, without a copy of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Bytes {
-    len: usize,
-    hash: u64,
-}
+pub(crate) struct Bytes(pub(crate) u64);
 
 impl Bytes {
     pub(crate) fn of(bytes: &[u8]) -> Self {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::hash::DefaultHasher::new();
-        bytes.hash(&mut hasher);
+        Self(cellix_core::content_hash(bytes))
+    }
+}
+
+/// How much an agent was given of one version of a file: all of it, or the parts it asked for.
+#[derive(Clone, Debug)]
+pub(crate) struct Given {
+    /// The very text it was, or None where there was no file.
+    pub(crate) version: Option<Bytes>,
+    len: usize,
+    parts: Vec<std::ops::Range<usize>>,
+}
+
+impl Given {
+    pub(crate) fn new(text: &str) -> Self {
         Self {
-            len: bytes.len(),
-            hash: hasher.finish(),
+            version: Some(Bytes::of(text.as_bytes())),
+            len: text.len(),
+            parts: Vec::new(),
         }
+    }
+
+    /// Told that there's no such file: it may only be made, while there's still none.
+    pub(crate) fn nothing() -> Self {
+        Self {
+            version: None,
+            len: 0,
+            parts: Vec::new(),
+        }
+    }
+
+    /// Adds the part `other` was given, where it's of the same version; else `other` is what the
+    /// agent knows now.
+    pub(crate) fn add(&mut self, other: Self) {
+        if (self.version, self.len) == (other.version, other.len) {
+            for part in other.parts {
+                self.join(part);
+            }
+        } else {
+            *self = other;
+        }
+    }
+
+    pub(crate) fn part(mut self, part: std::ops::Range<usize>) -> Self {
+        self.join(part);
+        self
+    }
+
+    /// Adds a part, made one with those it meets or overlaps: the parts stay as few as the gaps
+    /// between them, however often the same is read, by however many names.
+    fn join(&mut self, mut part: std::ops::Range<usize>) {
+        self.parts.retain(|known| {
+            let apart = known.end < part.start || part.end < known.start;
+            if !apart {
+                part = known.start.min(part.start)..known.end.max(part.end);
+            }
+            apart
+        });
+        self.parts.push(part);
+    }
+
+    /// How many parts it's kept as.
+    #[cfg(test)]
+    pub(crate) fn pieces(&self) -> usize {
+        self.parts.len()
+    }
+
+    /// Forgets the parts, not which version they were of: another conversation goes on from here,
+    /// that was given none of them.
+    pub(crate) fn forget_parts(&mut self) {
+        self.parts.clear();
+    }
+
+    /// Whether the parts together are the whole text.
+    pub(crate) fn whole(&self) -> bool {
+        self.len == 0 || self.parts.contains(&(0..self.len))
     }
 }
 
@@ -1626,13 +1692,11 @@ pub struct Tab {
     pub(crate) context: Vec<PathBuf>,
     /// Changes actually written by Cellix, shared between clients.
     pub(crate) edits: Vec<edit::Edit>,
-    /// Each file as it was on disk when the agent last read or wrote it through Cellix, by its
-    /// length and hash (none: not there): a write is taken only over that, so it never erases
-    /// a change the agent didn't read, as the person's own save while its card waited (#138).
-    pub(crate) on_disk: Vec<(PathBuf, Option<Bytes>)>,
-    /// What the agent was last given of each file it read through Cellix, an open buffer's
-    /// text where the file was open: a write isn't taken over words typed in that buffer since.
-    pub(crate) given: Vec<(PathBuf, Bytes)>,
+    /// What the agent was last given of each file it read or wrote through Cellix, a tab's
+    /// unsaved text where it had any: a write is taken only where that very text still stands,
+    /// so it never erases a change the agent didn't read, on disk or in a tab (#138, #304). By
+    /// each name it asked for the file by: a link may lead elsewhere since.
+    pub(crate) given: Vec<(PathBuf, Given)>,
     /// Rows the conversation is scrolled back from its end: 0 follows what comes.
     pub back: usize,
     /// Messages waiting for the turn under way to end.
@@ -1670,7 +1734,6 @@ impl Tab {
             input: crate::field::TextBox::new(""),
             context: Vec::new(),
             edits: Vec::new(),
-            on_disk: Vec::new(),
             given: Vec::new(),
             back: 0,
             queued: Vec::new(),
@@ -1822,15 +1885,20 @@ fn writer(mut stdin: ChildStdin) -> Sender<String> {
 /// Reads a file's text for the agent as `fs/read_text_file` asks, from `line` (1-based) for
 /// `limit` lines.
 pub fn lines_of(text: &str, line: Option<usize>, limit: Option<usize>) -> String {
-    if line.is_none() && limit.is_none() {
-        return text.to_string();
-    }
+    text[lines_in(text, line, limit)].to_string()
+}
+
+/// Where in `text` those lines are, in bytes.
+pub(crate) fn lines_in(
+    text: &str,
+    line: Option<usize>,
+    limit: Option<usize>,
+) -> std::ops::Range<usize> {
     let skip = line.unwrap_or(1).saturating_sub(1);
-    let lines = text.split_inclusive('\n').skip(skip);
-    match limit {
-        Some(limit) => lines.take(limit).collect(),
-        None => lines.collect(),
-    }
+    let mut lines = text.split_inclusive('\n').map(str::len);
+    let start = lines.by_ref().take(skip).sum::<usize>();
+    let taken: usize = lines.take(limit.unwrap_or(usize::MAX)).sum();
+    start..start + taken
 }
 
 #[cfg(test)]

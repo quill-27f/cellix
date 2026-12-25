@@ -201,8 +201,8 @@ shell's PATH". If no agent is found at all, Start says what it looked for and wh
 row to copy it, for a report.
 
 Set `VISUAL="cellix --wait"` so Ctrl+G in Claude Code opens plans in Cellix. Comments are
-written back into the file when you quit. `--wait` takes text files, inside the project or not; open a
-PDF, a picture or a notebook with `cellix <file>`. Any other agent can run `cellix comments --take`
+written back into the file when you quit. `--wait` takes one text file or several, inside the project or not,
+and each gets its own comments; open a PDF, a picture or a notebook with `cellix <file>`. Any other agent can run `cellix comments --take`
 for your comments as JSON, or `cellix open <file>` to show you something. The file comes into
 view even from behind Review or a pane that has the whole window, and the agent is told it opened,
 or why it didn't. If two Cellix have the same folder open, say one left running in tmux, agents
@@ -1003,6 +1003,7 @@ Getting Started, in the command palette or on the empty window, is a short guide
 - **Source Control** stages, commits, pushes and pulls, settles merge conflicts and shows history,
   as in VS Code.
 - **Data and notebooks.** CSV as a table with Excel's keys, and notebooks on a real Jupyter kernel.
+  A result goes only under the code that ran. Track Changes doesn't cover notebooks.
 
 ![An agent's task: its plan versions and turns on the left, one turn's changes and test runs on the right](docs/images/task.png)
 

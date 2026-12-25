@@ -669,6 +669,14 @@ impl Workspaces {
         self.answer_buttons.clear();
     }
 
+    /// The window changed with a button down: what's being dragged is let go of, in whichever
+    /// workspace had the press, though another may be in front by now.
+    pub fn let_go_of_drags(&mut self) {
+        for workspace in &mut self.list {
+            workspace.space.let_go_of_drags();
+        }
+    }
+
     /// Acknowledges what `presented_frame` gave: from now it's what presses and keys answer.
     #[cfg(test)]
     pub fn acknowledge(&mut self, shown: Presented) {
@@ -1231,7 +1239,8 @@ impl Workspaces {
             // Kept for the next run, as when Cellix quits; any error went to the app already.
             let finished = gone.space.finish();
             if gone.space.waits_for_another() {
-                self.unwritten = finished;
+                let before = std::mem::replace(&mut self.unwritten, Ok(()));
+                self.unwritten = crate::terminal::both(before, finished);
             }
             drop(gone);
             let closed = self.closing.as_deref() == Some(root.as_path());
@@ -3625,6 +3634,44 @@ mod tests {
         assert!(on_row(theme.button), "Open, filled");
         let base = theme.text.bg;
         assert!(on_row(theme.secondary(base, false)), "Quit, quiet");
+    }
+
+    /// Comments that couldn't go into the file another program waits on are still in what Cellix
+    /// ends with when another folder was opened beside it, which waits for nobody (#309).
+    #[test]
+    fn a_waited_files_words_outlive_another_workspaces_end() {
+        use cellix_input::{Command, Key, KeyEvent};
+        let (_dir, first, second) = projects();
+        let start: Starter = Box::new(|root, size| {
+            let mut app = App::new(root, size);
+            app.edit_for_another();
+            Workspace {
+                space: app.into(),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((100, 30), "dev-box".to_string(), start);
+        let file = first.join("waited.md");
+        std::fs::write(&file, "# Doc\n").unwrap();
+        spaces.open(first);
+        spaces.space_mut().open(&file).unwrap();
+        spaces.space_mut().keep_keys_in_file();
+        spaces.space_mut().set_wait_file(file.clone());
+        spaces.space_mut().run(Command::AddComment);
+        for c in "lost words".chars() {
+            spaces.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        spaces.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+        spaces.active = spaces.open(second);
+        assert!(!spaces.space().waits_for_another());
+        std::fs::remove_file(&file).unwrap();
+        spaces.active = 0;
+        spaces.space_mut().run(Command::Quit);
+        spaces.settle();
+        assert!(spaces.quit && spaces.list.is_empty());
+        let ended = std::mem::replace(&mut spaces.unwritten, Ok(()));
+        let said = ended.unwrap_err().to_string();
+        assert!(said.contains("- Line 1: lost words"), "{said}");
     }
 
     /// An app can't see the other workspaces, and its palette offers Next Workspace only

@@ -319,6 +319,9 @@ pub struct Editor {
     pub scrollbar_clear: Cell<f32>,
     /// Whether typing here is kept as suggested changes.
     pub tracking: bool,
+    /// A notebook Track Changes was on for, before it left notebooks alone: said once, as the
+    /// file next changes outside.
+    pub tracked_before: bool,
     /// The suggestions in the text, for the revision they were found at: every frame asks
     /// for them, for the chips by one and the row that counts them.
     suggestions: RefCell<Option<(u64, Rc<[Change]>)>>,
@@ -335,6 +338,8 @@ pub struct Editor {
     paper_root: RefCell<Option<PathBuf>>,
     /// The notebook this page was read from, which saving writes back into.
     pub notebook: Option<Notebook>,
+    /// Whether results here couldn't be saved when that was last tried.
+    pub results_failed: bool,
     /// Spelling and grammar, for the revision they were checked at.
     pub issues: (u64, Vec<Issue>),
     /// The revision last sent to be checked.
@@ -604,6 +609,12 @@ pub(crate) fn callout_colour(kind: Callout, theme: &Theme) -> Rgb {
 /// How far below a paper's figure the line naming its image can be.
 const FIGURE_LINES: usize = 6;
 
+#[cfg(test)]
+thread_local! {
+    /// What a test does the moment new cells are written, before they're run by their numbers.
+    pub(crate) static AFTER_NUMBERED: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
+}
+
 impl Editor {
     pub fn new(buffer: Buffer, measure: Rc<dyn Measure>, registry: Rc<Registry>) -> Self {
         // A file of definitions is code: it has no page to show.
@@ -669,12 +680,14 @@ impl Editor {
             view_width: Cell::new(0),
             scrollbar_clear: Cell::new(0.0),
             tracking: false,
+            tracked_before: false,
             suggestions: RefCell::new(None),
             agent_review: None,
             words: Cell::new(None),
             paper_files: RefCell::default(),
             paper_root: RefCell::new(None),
             notebook: None,
+            results_failed: false,
             issues: (0, Vec::new()),
             checked: 0,
             spelled: None,
@@ -4156,7 +4169,10 @@ impl Editor {
             return Err(io::Error::other("The file hasn't finished loading"));
         }
         // Before any edit: a file that's never written isn't left with unsaved ones.
-        self.buffer.writable()?;
+        let writable = self.buffer.writable();
+        self.results_failed |=
+            writable.is_err() && self.notebook.as_ref().is_some_and(Notebook::unsaved);
+        writable?;
         if self.notebook.is_none() {
             let edits = self.rules.edits(&self.buffer.text());
             self.buffer.edit_ranges(&mut self.selections, &edits);
@@ -4177,23 +4193,84 @@ impl Editor {
         self.write(Some(over))
     }
 
+    /// The words here as they'd be in the file: a notebook's page as its JSON, or why that
+    /// can't hold them.
+    pub fn as_file(&self) -> io::Result<String> {
+        let text = self.buffer.text();
+        match &self.notebook {
+            Some(_) if cellix_doc::notebook::has_strays(&text) => Err(io::Error::other(
+                "it has words outside its cells. Undo, or move them into a cell",
+            )),
+            Some(notebook) => Ok(notebook.write(&text)),
+            None => Ok(text),
+        }
+    }
+
+    /// The one place a file is written from. A notebook's results that couldn't be saved are
+    /// noted, however it was to be saved, until a save succeeds (#304).
     fn write(&mut self, over: Option<cellix_core::OnDisk>) -> io::Result<()> {
-        let text = match &self.notebook {
-            Some(notebook) => notebook.write(&self.buffer.text()),
-            None => self.buffer.text(),
-        };
+        let results = self.notebook.as_ref().is_some_and(Notebook::unsaved);
+        let written = self.write_through(over);
+        self.results_failed = results && written.is_err();
+        written
+    }
+
+    /// Whether the results here that aren't in the file couldn't be saved: a save failed, or the
+    /// file has changed, which stops one before it begins.
+    pub fn results_stuck(&self) -> bool {
+        self.results_failed || self.conflict || self.buffer.differs_on_disk()
+    }
+
+    fn write_through(&mut self, over: Option<cellix_core::OnDisk>) -> io::Result<()> {
+        let text = self.as_file()?;
+        let page = self.buffer.text();
         match over {
             Some(over) => self.buffer.save_as_over(&text, over),
             None => self.buffer.save_as(&text),
+        }?;
+        if let Some(book) = &mut self.notebook {
+            book.saved(&page);
         }
+        Ok(())
+    }
+
+    /// Saves the results of cells that ran, where nothing else here waits to be saved: they
+    /// aren't in the page, so nothing else would ever write them. Gives why it couldn't, and the
+    /// tab is unsaved then, with the results in it.
+    pub fn save_results(&mut self) -> Option<String> {
+        let waiting = self.notebook.as_ref().is_some_and(Notebook::unsaved);
+        if !waiting || self.buffer.is_dirty() {
+            return None;
+        }
+        let why = self.save().err()?;
+        self.buffer.unsave();
+        Some(format!(
+            "The results in {} aren't saved: {why}",
+            self.title()
+        ))
+    }
+
+    /// The code in the cell numbered `cell`, as the page has it now, where nothing else in it
+    /// has that number.
+    pub fn code_of(&self, cell: usize) -> Option<String> {
+        let lines = 0..self.buffer.rope().len_lines();
+        let mut own = lines.filter(|n| {
+            let line = self.buffer.rope().line(*n);
+            let begins = line.chars().find(|c| !c.is_whitespace());
+            begins == Some('<') && marker(&self.line_text(*n)).is_some_and(|m| m.cell == Some(cell))
+        });
+        let line = own.next()?;
+        if own.next().is_some() {
+            return None;
+        }
+        self.code_cell_at(line).map(|(_, _, code)| code)
     }
 
     /// Takes the file back from disk, through its notebook if it has one.
     pub fn reload(&mut self) -> io::Result<()> {
-        let notebook = self.notebook.is_some();
         // One read gives the notebook and what the buffer takes the file as.
         let read = (self.buffer.path())
-            .filter(|_| notebook)
+            .filter(|_| self.notebook.is_some())
             .map(cellix_core::OnDisk::read);
         let Some(read) = read else {
             return self.buffer.reload(&mut self.selections);
@@ -4201,11 +4278,33 @@ impl Editor {
         let (disk, bytes) = read?;
         let text =
             String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        let notebook = Notebook::read(&text).map_err(io::Error::other)?;
+        self.take_notebook(&text, disk, None)
+    }
+
+    /// Shows the notebook in `text`, which is the file `disk`, with the cells still running.
+    /// `moved` says where each cell went where Cellix wrote that very text
+    /// (`Notebook::take_runs`).
+    fn take_notebook(
+        &mut self,
+        text: &str,
+        disk: cellix_core::OnDisk,
+        moved: Option<&[(usize, usize)]>,
+    ) -> io::Result<()> {
+        let mut notebook = Notebook::read(text).map_err(io::Error::other)?;
+        if let Some(old) = &self.notebook {
+            notebook.take_runs(old, moved);
+        }
         let page = notebook.page();
+        // Results carried over with no run left to save them after it.
+        let unsaved = notebook.unsaved() && notebook.runs() == 0;
         self.notebook = Some(notebook);
+        self.results_failed = false;
         self.forget_page();
-        self.buffer.reload_as(&mut self.selections, page, disk)
+        self.buffer.reload_as(&mut self.selections, page, disk)?;
+        if unsaved {
+            self.buffer.unsave();
+        }
+        Ok(())
     }
 
     /// The cell a source line is in, as its marker's line, what it says of itself and its
@@ -4232,11 +4331,38 @@ impl Editor {
         cells.map(|(_, mark, code)| (mark, code)).collect()
     }
 
-    /// Writes new cells into the file, so they have numbers of their own to run as.
+    /// Writes new cells into the file, so they have numbers of their own to run as. The numbers
+    /// are those of the text written, so it's read back, and is that very text: gone, changed or
+    /// unreadable, nothing runs, and the tab is unsaved, as its new cells may be nowhere else.
     pub fn number_new_cells(&mut self) -> io::Result<()> {
         let head = self.selections.primary().head;
+        let moved = Notebook::moved_by(&self.buffer.text());
+        let text = self.as_file()?;
+        let before = self.notebook.clone();
         self.save()?;
-        self.reload()?;
+        #[cfg(test)]
+        if let Some(then) = AFTER_NUMBERED.with(|hook| hook.borrow_mut().take()) {
+            then();
+        }
+        let changed = |deleted| io::Error::other(cellix_core::ChangedOnDisk { deleted });
+        let path = self.buffer.path().map(Path::to_path_buf);
+        let read = path.map_or_else(
+            || Err(io::Error::other("it has no file")),
+            |path| cellix_core::OnDisk::read(&path),
+        );
+        let there = match read {
+            Ok((disk, bytes)) if bytes == text.as_bytes() => Ok(disk),
+            Ok(_) => Err(changed(false)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Err(changed(true)),
+            Err(e) => Err(io::Error::other(format!(
+                "written, but it couldn't be read back: {e}"
+            ))),
+        };
+        let disk = there.inspect_err(|_| {
+            self.notebook = before;
+            self.buffer.unsave();
+        })?;
+        self.take_notebook(&text, disk, Some(&moved))?;
         self.selections.set_single(Selection::cursor(head));
         Ok(())
     }

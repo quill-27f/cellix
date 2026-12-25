@@ -62,6 +62,16 @@ impl From<App> for Space {
     }
 }
 
+/// Whether a server of this version lets go of a view's drags at a `Resize`: any from 0.41.3.
+/// Not one for being of this window's own version, which is 0.41.2 till that release is made.
+fn lets_go_of_drags(version: &str) -> bool {
+    let mut parts = version
+        .split(['.', '-'])
+        .map(|part| part.parse::<u32>().ok());
+    let mut part = || parts.next().flatten().unwrap_or(0);
+    (part(), part(), part()) >= (0, 41, 3)
+}
+
 impl Space {
     pub fn local(app: App) -> Self {
         app.into()
@@ -315,6 +325,24 @@ impl Space {
             let mut display = display.clone();
             (display.cols, display.rows) = remote.size();
             remote.set_display(display);
+        }
+    }
+
+    /// Lets go of what's being dragged: where it would be dropped isn't known any more.
+    pub fn let_go_of_drags(&mut self) {
+        match self {
+            Self::Local(app) => app.let_go_of_drags(),
+            Self::Remote(remote) => remote.let_go_of_drags(),
+        }
+    }
+
+    /// Whether `let_go_of_drags` does: a server older than 0.41.3 doesn't know the word.
+    pub fn lets_go_of_drags(&self) -> bool {
+        match self {
+            Self::Local(_) => true,
+            Self::Remote(remote) => {
+                (remote.welcome.as_ref()).is_some_and(|welcome| lets_go_of_drags(&welcome.version))
+            }
         }
     }
 
@@ -1426,6 +1454,8 @@ pub struct Remote {
     /// When the person last pressed a key or button here. Clipboard reads
     /// without a paste's password are for a picture just requested in this view.
     last_press: Option<Instant>,
+    /// A button went down here and hasn't come up here.
+    holds_button: bool,
     terminal_clipboard: bool,
     /// A read of the clipboard the server asked for, and when.
     reading: Option<(u32, Instant)>,
@@ -1573,6 +1603,7 @@ impl Remote {
             change: wire::DisplayChange::default(),
             scroll: None,
             last_press: None,
+            holds_button: false,
             terminal_clipboard: false,
             reading: None,
             changed: true,
@@ -1712,6 +1743,11 @@ impl Remote {
     }
 
     fn mouse(&mut self, mouse: MouseEvent) {
+        match mouse.kind {
+            MouseKind::Left | MouseKind::Middle | MouseKind::Right => self.holds_button = true,
+            MouseKind::Up => self.holds_button = false,
+            _ => {}
+        }
         if self.foot_press(&mouse) {
             return;
         }
@@ -2597,6 +2633,14 @@ impl Remote {
         std::mem::take(&mut self.changed)
     }
 
+    /// The server lets go of this view's drags at any `Resize` from a terminal's window: its
+    /// display again, though it's the same, is the word for it.
+    fn let_go_of_drags(&mut self) {
+        if std::mem::take(&mut self.holds_button) {
+            self.resend_display();
+        }
+    }
+
     pub(crate) fn set_display(&mut self, display: wire::Display) {
         if display == self.display {
             return;
@@ -2605,8 +2649,12 @@ impl Remote {
             .map(|state| state.resize((display.cols, display.rows)))
             .unwrap_or_default();
         self.state_out(out);
-        self.display = display.clone();
-        self.send(ClientMsg::Resize(display));
+        self.display = display;
+        self.resend_display();
+    }
+
+    fn resend_display(&mut self) {
+        self.send(ClientMsg::Resize(self.display.clone()));
         // Its buttons move, or might: their time starts again once shown.
         self.shown.unseen();
         // What it took in at the old size won't be presented now: acknowledged, after the
@@ -5003,6 +5051,68 @@ mod tests {
         ask(&mut server, &mut window, 5);
         assert!(matches!(server.try_recv(), Some(ClientMsg::Chrome(_))));
         refused(&mut server, 5);
+    }
+
+    /// With a button down the server is told its display again, the same, once, though a size
+    /// that didn't change is otherwise left unsaid. A server before 0.41.3 makes nothing of it.
+    #[test]
+    fn a_window_that_lets_go_of_a_drag_says_its_display_again() {
+        for (version, lets_go) in [
+            ("0.36.0", false),
+            ("0.41.1", false),
+            ("0.41.2", false),
+            ("0.41.3", true),
+            ("0.42.0-beta.1", true),
+            ("1.0.0", true),
+            ("odd", false),
+        ] {
+            assert_eq!(lets_go_of_drags(version), lets_go, "{version}");
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let (mut server, client) = wire::Pipe::pair();
+        let display = wire::Display::default();
+        let mut remote = Remote::over(client, dir.path().to_owned(), display.clone(), None);
+        let welcome = ServerMsg::Welcome(wire::Welcome {
+            major: wire::MAJOR,
+            minor: wire::MINOR,
+            version: env!("CARGO_PKG_VERSION").into(),
+            runtime: "a".repeat(32),
+            view: 1,
+            folder: dir.path().display().to_string(),
+        });
+        server.send(&welcome).unwrap();
+        remote.poll();
+        let told = |server: &mut wire::ServerConn| {
+            let mut told = 0;
+            while let Some(msg) = server.try_recv() {
+                if let ClientMsg::Resize(said) = msg {
+                    assert_eq!(said, display);
+                    told += 1;
+                }
+            }
+            told
+        };
+        told(&mut server);
+        remote.let_go_of_drags();
+        assert_eq!(told(&mut server), 0, "nothing is held down");
+        let mouse = |kind| {
+            Event::Mouse(MouseEvent {
+                kind,
+                x: 5,
+                y: 5,
+                fine_x: 5.0,
+                fine_y: 5.0,
+                mods: Default::default(),
+            })
+        };
+        remote.handle(mouse(MouseKind::Left));
+        remote.handle(mouse(MouseKind::Drag));
+        remote.let_go_of_drags();
+        remote.let_go_of_drags();
+        assert_eq!(told(&mut server), 1);
+        remote.handle(mouse(MouseKind::Up));
+        remote.let_go_of_drags();
+        assert_eq!(told(&mut server), 0);
     }
 
     #[test]

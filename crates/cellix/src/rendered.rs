@@ -2724,7 +2724,7 @@ fn lay_out_text(
                 let end = lines[last].0 + lines[last].1.chars().count();
                 let outputs = book.outputs_for(number, !context.measure.in_cells());
                 cell_outputs(&outputs, (close.min(last), end), width, &context, &mut rows);
-                if book.running.contains(&number) {
+                if book.is_running(number) {
                     rows.push(note_row("Running…", close.min(last), end, &context));
                 }
             }

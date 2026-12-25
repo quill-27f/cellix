@@ -392,10 +392,104 @@ fn an_acp_agent_reads_a_read_only_page_and_never_writes_it() {
     }
 }
 
+/// A notebook with one text cell.
+#[cfg(unix)]
+const BOOK: &str = r##"{
+ "cells": [
+  {"cell_type": "markdown", "metadata": {}, "source": ["remember the milk"]}
+ ],
+ "metadata": {},
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
+"##;
+
+/// An agent is given an open notebook as its file, not as the page Cellix makes of it, with the
+/// person's unsaved words; what it writes back is a notebook with both, and one that isn't a
+/// notebook is refused with why. It was given the page, and writing that ended the notebook
+/// (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_reads_and_writes_an_open_notebook_as_its_file() {
+    use cellix_doc::notebook::Notebook;
+    for (typed, words) in [
+        (false, "please edit it"),
+        (true, "please edit it"),
+        (false, "please edit it, swap"),
+        (true, "please edit it, swap"),
+    ] {
+        let (dir, mut app) = project();
+        let path = dir.path().join("book.ipynb");
+        fs::write(&path, BOOK).unwrap();
+        app.open(&path).unwrap();
+        let at = app.active();
+        assert!(app.editors[at].notebook.is_some());
+        if typed {
+            let page = app.editors[at].buffer.text();
+            app.editors[at].set_all_text(&page.replace("the milk", "the milk and bread"));
+        }
+        let said = told_to_edit(&mut app, "book.ipynb", words);
+        assert!(said.contains("first line: {"), "its JSON was read: {said}");
+        let now = fs::read_to_string(&path).unwrap();
+        if words.contains("swap") {
+            let page = Notebook::read(&now).unwrap().page();
+            let want = if typed {
+                "the eggs and bread"
+            } else {
+                "the eggs"
+            };
+            assert!(page.contains(want), "{page}");
+            assert!(!said.contains("write refused"), "{said}");
+            if !typed {
+                // The open tab follows as the loop ticks, as it does any change from outside.
+                let deadline = Instant::now() + Duration::from_secs(30);
+                while !screen(&app).text().contains("remember the eggs") {
+                    assert!(Instant::now() < deadline, "{}", screen(&app).text());
+                    app.poll();
+                    app.handle(Event::Tick);
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                assert!(!app.editors[at].conflict && !app.editors[at].buffer.is_dirty());
+            }
+        } else {
+            assert_eq!(now, BOOK);
+            assert!(
+                said.contains("write refused: book.ipynb is a notebook"),
+                "{said}"
+            );
+        }
+    }
+}
+
+/// A file still loading is given to an agent whole, from the disk, not as the part its tab has
+/// so far, which a write back would have cut it to (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_is_given_a_file_still_loading_whole() {
+    let (dir, mut app) = project();
+    let notes = dir.path().join("notes.txt");
+    app.open(&notes).unwrap();
+    let at = app.active();
+    let mut part = cellix_core::Buffer::open_as(&notes, "remem").unwrap();
+    part.hold_tail_for_test();
+    app.editors[at].buffer = part;
+    edit_by_agent(&mut app, "notes.txt");
+    assert_eq!(
+        fs::read_to_string(&notes).unwrap(),
+        "remember the milk\nedited by the fake agent\n"
+    );
+}
+
 /// Has the stand-in read `file` and, allowed by the person, write it with a line added. What
 /// its conversation says.
 #[cfg(unix)]
 fn edit_by_agent(app: &mut App, file: &str) -> String {
+    told_to_edit(app, file, "please edit it")
+}
+
+/// `edit_by_agent`, told in these words.
+#[cfg(unix)]
+fn told_to_edit(app: &mut App, file: &str, words: &str) -> String {
     let command = format!("{} {file}", fake_command());
     app.settings.agents[0].command.clone_from(&command);
     let path = std::env::var_os("PATH").unwrap_or_default();
@@ -405,13 +499,457 @@ fn edit_by_agent(app: &mut App, file: &str) -> String {
     let index = app.dock.sessions.len() - 1;
     assert!(app.dock.sessions[index].acp.is_some());
     until_shown(app, "Enter to send");
-    send(app, "please edit it");
+    send(app, words);
     until_shown(app, "Fake ACP asks to edit a file");
     let (x, y) = lit_allow(app);
     press(app, x + 1, y);
     until_shown(app, "Done.");
     let tab = app.dock.sessions[index].acp.as_ref().unwrap();
     format!("{:?}", tab.acp.session.entries)
+}
+
+/// What the agent in front has said.
+#[cfg(unix)]
+fn said_so_far(app: &App) -> String {
+    let tab = app.dock.sessions.last().unwrap().acp.as_ref().unwrap();
+    format!("{:?}", tab.acp.session.entries)
+}
+
+/// Opens an agent whose turns read and write `file`.
+#[cfg(unix)]
+fn agent_on(app: &mut App, file: &str) {
+    let command = format!("{} {file}", fake_command());
+    app.settings.agents[0].command.clone_from(&command);
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let added = app.settings.agents.clone();
+    app.agents.look_for_agents(&added, &[], &path);
+    app.open_agent(&command);
+    until_shown(app, "Enter to send");
+}
+
+/// Asks the agent in front for an edit, which it has read the file for and waits to make.
+/// Gives what it had said before.
+#[cfg(unix)]
+fn asked_again(app: &mut App, words: &str) -> String {
+    let before = said_so_far(app);
+    send(app, words);
+    until_shown(app, "Fake ACP asks to edit a file");
+    before
+}
+
+/// Allows that edit, and gives what the agent has said since `before`.
+#[cfg(unix)]
+fn edit_allowed(app: &mut App, before: &str) -> String {
+    let (x, y) = lit_allow(app);
+    press(app, x + 1, y);
+    turn_ended(app, before)
+}
+
+/// Waits for the turn's end, and gives what the agent has said since `before`.
+#[cfg(unix)]
+fn turn_ended(app: &mut App, before: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let turns = |said: &str| said.matches("Done.").count();
+    while turns(&said_so_far(app)) == turns(before) {
+        assert!(Instant::now() < deadline, "{}", said_so_far(app));
+        app.poll();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    said_so_far(app)[before.len() - 1..].to_string()
+}
+
+/// Asks the agent in front for another turn and allows its edit, and gives what it has said.
+#[cfg(unix)]
+fn told_again(app: &mut App, words: &str) -> String {
+    let before = asked_again(app, words);
+    edit_allowed(app, &before)
+}
+
+/// Ticks until `done`, as the loop does.
+#[cfg(unix)]
+fn ticked_until(app: &mut App, done: impl Fn(&App) -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !done(app) {
+        assert!(Instant::now() < deadline, "{}", screen(app).text());
+        app.poll();
+        app.handle(Event::Tick);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// A tab with unsaved edits whose file has changed on disk since they began: an agent is given
+/// the tab's words and may not write, before the change is noticed or after, nor on another
+/// read, until the person has settled it. It was told nothing, and its write erased the change
+/// unseen (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_write_waits_until_unsaved_edits_and_a_changed_file_are_settled() {
+    let refused = "changed on disk too: settle it in Cellix first";
+    for (name, text) in [("notes.txt", "remember the milk\n"), ("book.ipynb", BOOK)] {
+        for noticed in [false, true] {
+            let (dir, mut app) = project();
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            app.open(&path).unwrap();
+            let at = app.active();
+            let page = app.editors[at].buffer.text();
+            app.editors[at].set_all_text(&page.replace("the milk", "the milk and bread"));
+            let theirs = text.replace("the milk", "the milk and ham");
+            fs::write(&path, &theirs).unwrap();
+            if noticed {
+                ticked_until(&mut app, |app| app.editors[at].conflict);
+            }
+            let said = told_to_edit(&mut app, name, "please edit it, swap");
+            assert!(said.contains(refused), "{said}");
+            assert!(!said.contains("read refused"), "{said}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+            let said = told_again(&mut app, "please edit it, swap");
+            assert!(said.contains(refused), "read again: {said}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+            // The person takes the file's words: it's settled.
+            app.editors[at].reload().unwrap();
+            app.editors[at].conflict = false;
+            let said = told_again(&mut app, "please edit it, swap");
+            assert!(!said.contains("write refused"), "{said}");
+            let now = fs::read_to_string(&path).unwrap();
+            assert!(now.contains("the eggs and ham"), "{now}");
+        }
+    }
+}
+
+/// The agent's own write counts as such a change: the tab with unsaved edits hasn't followed
+/// it, and what it's given next is without it.
+#[test]
+#[cfg(unix)]
+fn an_acp_agents_own_write_under_unsaved_edits_is_settled_first_too() {
+    let (dir, mut app) = project();
+    let notes = dir.path().join("notes.txt");
+    app.open(&notes).unwrap();
+    let at = app.active();
+    app.editors[at].set_all_text("remember the milk and bread\n");
+    let said = told_to_edit(&mut app, "notes.txt", "please edit it, swap");
+    assert!(!said.contains("write refused"), "{said}");
+    let first = "remember the eggs and bread\n";
+    assert_eq!(fs::read_to_string(&notes).unwrap(), first);
+    let said = told_again(&mut app, "please edit it");
+    assert!(said.contains("settle it in Cellix first"), "{said}");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), first);
+}
+
+/// A tab with no unsaved edits that hasn't followed its file yet: the agent is given the file.
+/// It was given the tab's older words, with the file marked as seen, and wrote over it (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_is_given_the_file_where_its_tab_hasnt_followed_yet() {
+    let (dir, mut app) = project();
+    let notes = dir.path().join("notes.txt");
+    app.open(&notes).unwrap();
+    let theirs = "remember the milk\nand ham\n".to_string();
+    // As late as can be: the agent's own start may tick.
+    let at = app.active();
+    agent_on(&mut app, "notes.txt");
+    fs::write(&notes, &theirs).unwrap();
+    assert_eq!(app.editors[at].buffer.text(), "remember the milk\n");
+    let said = told_again(&mut app, "please edit it, swap");
+    assert!(!said.contains("write refused"), "{said}");
+    assert_eq!(
+        fs::read_to_string(&notes).unwrap(),
+        "remember the eggs\nand ham\n"
+    );
+}
+
+/// Given a part of a file, an agent may not write over the rest, whether what it was given is
+/// unsaved in a tab, saved while the person decides, or was on disk all along; given every part
+/// of it, it may (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_given_part_of_a_file_writes_nothing_over_the_rest() {
+    let words = "remember the milk\nand bread\nand ham\n";
+    for state in ["unsaved", "saved meanwhile", "on disk"] {
+        for (lines, whole) in [
+            ("lines 1-1", false),
+            ("lines 2-9", false),
+            ("lines 1-1 lines 3-9", false),
+            ("lines 1-1 lines 2-9", true),
+        ] {
+            let (dir, mut app) = project();
+            let notes = dir.path().join("notes.txt");
+            if state == "on disk" {
+                fs::write(&notes, words).unwrap();
+            }
+            app.open(&notes).unwrap();
+            let at = app.active();
+            if state != "on disk" {
+                app.editors[at].set_all_text(words);
+            }
+            agent_on(&mut app, "notes.txt");
+            let before = asked_again(&mut app, &format!("please edit it, swap, {lines}"));
+            if state == "saved meanwhile" {
+                app.editors[at].save().unwrap();
+            }
+            let stood = fs::read_to_string(&notes).unwrap();
+            let said = edit_allowed(&mut app, &before);
+            let now = fs::read_to_string(&notes).unwrap();
+            if whole {
+                assert_eq!(now, words.replace("milk", "eggs"), "{state}: {said}");
+            } else {
+                let asked = said.contains("read the whole file first");
+                assert!(asked, "{state}, {lines}: {said}");
+                assert_eq!(now, stood, "{state}, {lines}");
+            }
+        }
+    }
+}
+
+/// Told there was no file, an agent may make it, and never writes over one put there since:
+/// what it had read before counts for nothing (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_told_there_was_no_file_never_writes_over_one_made_since() {
+    for made in [false, true] {
+        let (dir, mut app) = project();
+        let notes = dir.path().join("notes.txt");
+        agent_on(&mut app, "notes.txt");
+        let before = said_so_far(&app);
+        send(&mut app, "look at it");
+        turn_ended(&mut app, &before);
+        fs::remove_file(&notes).unwrap();
+        let before = asked_again(&mut app, "please edit it");
+        if made {
+            fs::write(&notes, "theirs\n").unwrap();
+        }
+        let said = edit_allowed(&mut app, &before);
+        let now = fs::read_to_string(&notes).unwrap();
+        if made {
+            assert!(said.contains("read it again first"), "{said}");
+            assert_eq!(now, "theirs\n");
+        } else {
+            assert_eq!(now, "edited by the fake agent\n", "{said}");
+        }
+    }
+}
+
+/// A file read by two names, one of them another file by the time the person allows the edit:
+/// what was given counts for the name it was asked by, so the new file isn't written over (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_that_read_two_names_of_a_file_minds_the_one_replaced_since() {
+    for hard in [true, false] {
+        let (dir, mut app) = project();
+        let (notes, link) = (dir.path().join("notes.txt"), dir.path().join("link.txt"));
+        if hard {
+            fs::hard_link(&notes, &link).unwrap();
+        } else {
+            std::os::unix::fs::symlink(&notes, &link).unwrap();
+        }
+        agent_on(&mut app, "notes.txt");
+        let before = said_so_far(&app);
+        send(&mut app, "look at it");
+        turn_ended(&mut app, &before);
+        let before = asked_again(&mut app, "please edit it, file:link.txt");
+        // As an editor saves: a new file, put in the name's place whole.
+        let new = dir.path().join("new.txt");
+        fs::write(&new, "theirs\n").unwrap();
+        if hard {
+            fs::rename(&new, &link).unwrap();
+        } else {
+            let turned = dir.path().join("turned");
+            std::os::unix::fs::symlink(&new, &turned).unwrap();
+            fs::rename(&turned, &link).unwrap();
+        }
+        let said = edit_allowed(&mut app, &before);
+        assert!(said.contains("read it again first"), "hard {hard}: {said}");
+        assert_eq!(fs::read_to_string(&link).unwrap(), "theirs\n");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), "remember the milk\n");
+    }
+}
+
+/// An agent given unsaved words that are gone since, undone, reloaded or closed without saving,
+/// writes nothing made from them: the file has more than it read (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_write_from_unsaved_words_no_longer_there_is_refused() {
+    let whole = "remember the milk\nand bread\n";
+    for gone in ["undo", "reload", "close"] {
+        let (dir, mut app) = project();
+        let notes = dir.path().join("notes.txt");
+        fs::write(&notes, whole).unwrap();
+        app.open(&notes).unwrap();
+        let at = app.active();
+        app.editors[at].set_all_text("remember the milk\n");
+        agent_on(&mut app, "notes.txt");
+        let before = asked_again(&mut app, "please edit it, swap");
+        match gone {
+            "undo" => {
+                let editor = &mut app.editors[at];
+                editor.buffer.undo(&mut editor.selections);
+                assert_eq!(editor.buffer.text(), whole);
+            }
+            "reload" => app.editors[at].reload().unwrap(),
+            _ => drop(app.editors.remove(at)),
+        }
+        assert!(!app.editors.iter().any(|e| e.buffer.is_dirty()));
+        let said = edit_allowed(&mut app, &before);
+        assert!(said.contains("read it again first"), "{gone}: {said}");
+        assert_eq!(fs::read_to_string(&notes).unwrap(), whole, "{gone}");
+        let said = told_again(&mut app, "please edit it, swap");
+        assert!(!said.contains("write refused"), "read again: {said}");
+        let now = fs::read_to_string(&notes).unwrap();
+        assert_eq!(now, "remember the eggs\nand bread\n", "{gone}");
+    }
+}
+
+/// Unsaved words count in whatever tab the file is open, by a link's name or a hard link's, and
+/// two tabs of it that differ are the person's to settle (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_minds_unsaved_words_in_every_tab_of_the_file() {
+    for (hard, typed, asked) in [
+        (false, "link.txt", "link.txt"),
+        (false, "link.txt", "notes.txt"),
+        (true, "notes.txt", "link.txt"),
+        (true, "link.txt", "notes.txt"),
+    ] {
+        for differ in [false, true] {
+            let (dir, mut app) = project();
+            let (notes, link) = (dir.path().join("notes.txt"), dir.path().join("link.txt"));
+            if hard {
+                fs::hard_link(&notes, &link).unwrap();
+            } else {
+                std::os::unix::fs::symlink(&notes, &link).unwrap();
+            }
+            app.open(&notes).unwrap();
+            app.open(&link).unwrap();
+            for name in ["notes.txt", "link.txt"] {
+                let at = (app.editors.iter())
+                    .position(|e| e.buffer.path().is_some_and(|p| p.ends_with(name)))
+                    .unwrap();
+                if name == typed {
+                    app.editors[at].set_all_text("remember the milk and bread\n");
+                } else if differ {
+                    app.editors[at].set_all_text("remember the milk and ham\n");
+                }
+            }
+            agent_on(&mut app, asked);
+            let said = told_again(&mut app, "please edit it, swap");
+            let now = fs::read_to_string(&notes).unwrap();
+            if differ {
+                assert!(said.contains("open twice in Cellix"), "{said}");
+                assert_eq!(now, "remember the milk\n");
+            } else {
+                assert_eq!(now, "remember the eggs and bread\n", "{said}");
+            }
+        }
+    }
+}
+
+/// Words typed in a file still loading: the agent reads the file whole from the disk, and
+/// doesn't write over them (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_reads_but_never_writes_a_file_typed_in_while_it_loads() {
+    let (dir, mut app) = project();
+    let notes = dir.path().join("notes.txt");
+    app.open(&notes).unwrap();
+    let at = app.active();
+    let mut part = cellix_core::Buffer::open_as(&notes, "remem").unwrap();
+    part.hold_tail_for_test();
+    app.editors[at].buffer = part;
+    app.editors[at].set_all_text("mine: remem");
+    agent_on(&mut app, "notes.txt");
+    let said = told_again(&mut app, "please edit it, swap");
+    assert!(said.contains("first line: remember the milk"), "{said}");
+    assert!(said.contains("still loading"), "{said}");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "remember the milk\n");
+}
+
+/// Start Again is another conversation: what the one before was given of unsaved words doesn't
+/// count for it (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_started_again_was_given_nothing_yet() {
+    let (dir, mut app) = project();
+    let notes = dir.path().join("notes.txt");
+    app.open(&notes).unwrap();
+    let at = app.active();
+    app.editors[at].set_all_text("remember the milk\nand bread\n");
+    agent_on(&mut app, "notes.txt");
+    let before = said_so_far(&app);
+    send(&mut app, "look at lines 1-1");
+    turn_ended(&mut app, &before);
+    let index = app.dock.sessions.len() - 1;
+    app.restart_acp(index);
+    until_shown(&mut app, "Enter to send");
+    let said = told_again(&mut app, "please edit it, lines 2-9");
+    assert!(said.contains("read the whole file first"), "{said}");
+    assert_eq!(fs::read_to_string(&notes).unwrap(), "remember the milk\n");
+}
+
+/// A notebook's page typed over, with words no cell holds, is neither given nor written: as its
+/// file it would be a notebook without them, or with no cells at all (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_never_gets_or_writes_a_notebook_whose_page_lost_its_cells() {
+    for above in [false, true] {
+        let (dir, mut app) = project();
+        let path = dir.path().join("book.ipynb");
+        fs::write(&path, BOOK).unwrap();
+        app.open(&path).unwrap();
+        let at = app.active();
+        let page = app.editors[at].buffer.text();
+        let words = if above {
+            format!("mine\n{page}")
+        } else {
+            "mine\n".to_string()
+        };
+        app.editors[at].set_all_text(&words);
+        agent_on(&mut app, "book.ipynb");
+        let sent = r#"{"cells": [], "metadata": {}, "nbformat": 4}"#;
+        let said = told_again(&mut app, &format!("please edit it, write:{sent}"));
+        assert_eq!(said.matches("words outside its cells").count(), 2, "{said}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), BOOK);
+        assert_eq!(app.editors[at].buffer.text(), words);
+    }
+}
+
+/// JSON that has cells but isn't a notebook is refused with which cell and why, and neither the
+/// file nor its page changes (#304).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_writes_no_broken_cell_into_an_open_notebook() {
+    for (sent, why) in [
+        (
+            r#"{"cells": [42], "nbformat": 4}"#,
+            "cells[0] isn't an object",
+        ),
+        (
+            r#"{"cells": [{"cell_type": "markdown", "source": 42}], "nbformat": 4}"#,
+            "cells[0] has no source",
+        ),
+        (
+            r#"{"cells": [{"cell_type": "chart", "source": ""}], "nbformat": 4}"#,
+            "cells[0] has no cell_type",
+        ),
+        (r#"{"cells": []}"#, "no nbformat"),
+    ] {
+        let (dir, mut app) = project();
+        let path = dir.path().join("book.ipynb");
+        fs::write(&path, BOOK).unwrap();
+        app.open(&path).unwrap();
+        let at = app.active();
+        let page = app.editors[at].buffer.text();
+        let said = told_to_edit(
+            &mut app,
+            "book.ipynb",
+            &format!("please edit it, write:{sent}"),
+        );
+        assert!(
+            said.contains("write refused") && said.contains(why),
+            "{said}"
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), BOOK);
+        assert_eq!(app.editors[at].buffer.text(), page);
+    }
 }
 
 /// Words the person typed into the open file after the agent read it are never lost under

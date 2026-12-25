@@ -427,6 +427,12 @@ impl Buffer {
         self.saved_at != Some(self.undo.len())
     }
 
+    /// Counts what stands here as not saved, whatever was: for what a file ought to hold and
+    /// doesn't surely, as the results of a notebook's cells.
+    pub fn unsave(&mut self) {
+        self.saved_at = None;
+    }
+
     pub fn save(&mut self) -> io::Result<()> {
         self.save_as(&self.rope.to_string())
     }

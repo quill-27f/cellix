@@ -423,6 +423,42 @@ tmux swallows the replies, so under tmux Cellix asks tmux for the client termina
 because the window size call was not reliable under Zellij at startup. Window size is
 polled as well as signalled, because a resize during font loading is otherwise lost.
 
+**No press as the window changes.** Where the mouse is reported in pixels, a press is turned into a
+cell by the cells' size, and after a resize that's asked only once the window has held still for
+200 ms. Till then the terminal may already show other cells, and Deny pressed where it then is was
+Always Allow Here by the old size. So from the moment the window's numbers change, or its resize is
+signalled though they're the same, a press is refused, and said once. The window is looked at again
+before a read with a button in it is taken: the press can come before the word. It's first looked
+at before anything of it is measured, and a grid laid out for another size counts too, so a change
+while the workspaces are opened is one. Only a frame painted since the size was settled, and
+acknowledged, ends it, so one is painted though the size came out equal. The size is what the
+terminal says. Where it says nothing in time it's the window's pixels over its cells, and where
+there are no pixels either, or a multiplexer told it as Cellix started and isn't asked, it stays as
+it was. A second change starts it again. Keys, the wheel and the pointer's passing go on.
+
+A size said or guessed can give the window another grid, where Cellix's cells aren't the
+terminal's. The grid is laid out in the step that takes the size, before anything is painted, so
+that's never taken for a window that changed: only what comes from outside is. What's under a press
+may have moved all the same, also where a cell is as large as before and only the number of rows,
+the type's size or the foot changed. So whenever another size is taken, drags are let go of and no
+press is taken till a frame painted since is acknowledged, with no question and no wait besides. A
+change from outside that isn't settled yet stays open through it.
+
+A drag ends as that begins, in whichever workspace had its press: what it carries, a file, a tab,
+an edge, would land by the old size, a file with another agent. Its release still comes, at the
+last place taken, so a program that has the press isn't left with it, unless that place is now on
+the workspaces' bar or another workspace has come to the front (#323). A server is told by its
+`Resize` said again, unchanged: at any from a terminal's window it lets go of that view's drags,
+and only that view's. A Desktop's says its panes' sizes, also as its own divider is dragged, and
+lets go of nothing. A server older than 0.41.3 lets go of nothing either, and a release at the last
+place, or at its own once the size is known, would give the file to the agent there. It gets the
+release where the press began, however long the button is held, where a file goes to no agent and a
+tab stays. Three things still act there with such a server: a picture's edge writes the width it
+has, to the nearest 5%; a program in the side pane sees a click where it was pressed; and where the
+window's columns changed, an agent may have come to stand where the file was picked up, as with the
+side pane at the left and the window widened, and is given its name. Restarting the server ends all
+three.
+
 The answers come on the input the keys come on, and one that comes after its wait (250 ms,
 three times that past tmux) has run out, over a slow link or on a loaded machine, is read by
 the loop. crossterm makes keys of what it doesn't know, so a late background answer was typed
@@ -1268,6 +1304,25 @@ the fallback: a terminal that counts its padding or a tab bar in the height it r
 every row seem a few pixels taller than it is, and a press low in the window then lands lines
 above the pointer. That guess used to replace the terminal's answer at every resize.
 
+A press is aimed at what the person sees, so it's placed by the cell size of the last frame
+acknowledged, never by one that came since: read with a new size, a press on Deny fell on Always
+Allow Here. From a size that changed, answered or guessed, or rows of another height, until a
+frame at it has been acknowledged, a button going down answers nothing, whatever is under it, and
+Cellix says it moved. Once a frame at another size has been painted, that holds though the size
+goes back: nobody can say which frame the press was made on. Its drag and release go with it, that
+button's and no other's; the pointer and the wheel are placed as before. That's in the window's
+loop (`Aim`), ahead of a local workspace and a server's. It's never let through by time alone: a
+pointer that never rests holds it as it holds every acknowledgement, till the first gap.
+
+What was being dragged as the size changed is let go of, by the workspace itself
+(`let_go_of_drags`): a file or a tab would land by where another place is now. A selection stands
+as it is, and the drag that made it goes no further.
+
+The bar of workspaces waits like the rest, though the window draws it itself: placed by the new
+size, a press low in the editor is on a tile, and what's typed after it would go to a workspace
+nobody has seen yet. So a server that stops giving frames as the size changes leaves its window
+taking no press, till that window has a view of its own to show and be pressed on (#318).
+
 ## Guidance
 
 Nothing should leave someone wondering what to do next. An empty window lists its actions as rows
@@ -1354,7 +1409,8 @@ to the last: under the space at an insertion's end it ran on under the next word
 wide as its words are set; its dashes are the cell tier's (in 0.11.0 they were drawn over a shorter
 hairline too, a line that changed colour part way and stopped short in a wide pane). Track Changes
 keeps edits as suggestions in the text itself, as CriticMarkup or the `changes` package, so they
-travel with the file and any tool, agents included, can read them.
+travel with the file and any tool, agents included, can read them. Not in a notebook yet: marks
+would stand in the code of its cells, which runs (#311, #319).
 
 A suggestion is settled where it stands. While the caret is in one, or the pointer is on one,
 Reject and Accept stand over its first row from where it starts, Review's two words for the same
@@ -4449,8 +4505,9 @@ isn't the base kept unsaved edits name (#107): a change seen and let be moves th
 other, and both come from one read with its stat, by the same hash. Writes that go to the
 file and not through a buffer check against what was shown: Review's Discard and a line's undo
 write only over the file the review showed, Undo Discard only over the file as the discard left
-it, and an ACP agent's edit only over the file as it read it and never over unsaved words in its
-open buffer that it wasn't given; a paper's package line reads and writes the file at once.
+it, and an ACP agent's edit only where the very text it was given still stands, in the tab with unsaved
+words, else on disk, and was given to it whole, never over a file made since it was told of none, and never while those words
+and a changed file, or two tabs of the file, wait for the person to settle them; a paper's package line reads and writes the file at once.
 
 One Cellix holds several folders, each a whole app with its own socket, IDE port and sessions.
 A bar on the bottom row, shown even with one folder so opening another is always in reach, is
@@ -5326,9 +5383,12 @@ for another program (`--wait`) leaves the socket where it is. `cellix open` answ
 file is open, and says where: in front, in a workspace that isn't, behind a proposed change,
 or why it couldn't. The file comes out from behind Review, a maximized pane or the sidebar's
 drawer, as it does for Claude Code's IDE `openFile`.
-Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait` they are
-also appended to the file as a "Review comments" section, because `$VISUAL` only returns
-the file. `--wait` hands back
+Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait`, those on a
+file it was given are kept with that file, for the program that waits and no agent, and are
+added to its end as a "Review comments" section, because `$VISUAL` only returns the file; no byte
+before them changes. Where a file can't take them they're in the error Cellix ends with. No comment is begun on
+another file in such a run, as nothing would read it. The
+project's own waiting comments are left as they are (#309). `--wait` hands back
 text files only: a PDF, a notebook, a picture or a file that isn't UTF-8 among them is refused before anything opens. `cellix comments` lists the review's comments on code alone; `cellix comments
 --waiting` lists everything an agent hasn't had, a document's comments and kept suggestions
 too, and takes nothing, so the prompt hook still hands each over once. The Claude Code mod

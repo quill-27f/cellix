@@ -27,7 +27,7 @@ use cellix_render::{
     on_large_button,
 };
 use cellix_review::{
-    About, Comment, Reply, Thread, YOU, append_comments, blame_line, branches, changed_files,
+    About, Comment, Reply, Thread, YOU, blame_line, branches, changed_files, comments_section,
     create_branch, current_branch, head_text, restore, switch_branch, turns,
 };
 
@@ -910,6 +910,8 @@ enum Choice {
     ShowText(String),
     /// Remove a comment and its replies.
     DeleteComment(u32),
+    /// Discard the hunk seen, with nobody to give a reason to.
+    DiscardHunk(HunkSeen),
     /// Post All Drafts, the person having said Post.
     PostAll,
     /// Take a runner out of the `agents` setting, the person having said Remove: by its name,
@@ -983,8 +985,42 @@ fn engines_for(name: Option<&str>, vim_may_use_neovim: bool) -> (Option<Vim>, Op
     (vim, neovim)
 }
 
+/// Cells by the numbers a person counts them by, with the word for one or for many.
+fn cells_said<'a>(cells: &[usize], one: &'a str, many: &'a str) -> (String, &'a str) {
+    let numbers: Vec<String> = cells.iter().map(|cell| (cell + 1).to_string()).collect();
+    match numbers.as_slice() {
+        [number] => (format!("Cell {number}"), one),
+        _ => (format!("Cells {}", numbers.join(", ")), many),
+    }
+}
+
+/// Which cells' results are only a part, or nothing where none is.
+fn partial_words(cells: &[usize]) -> String {
+    if cells.is_empty() {
+        return String::new();
+    }
+    let (cells, its) = cells_said(cells, "its", "their");
+    format!("{cells} hadn't finished: {its} output is partial")
+}
+
+/// Says that the results of `cells` in the notebook `name` have nowhere to go.
+fn dropped_words(name: &str, cells: &[usize]) -> String {
+    let mut cells: Vec<usize> = cells.iter().map(|cell| cell + 1).collect();
+    cells.sort_unstable();
+    cells.dedup();
+    let numbers: Vec<String> = cells.iter().map(ToString::to_string).collect();
+    let (words, were) = match numbers.as_slice() {
+        [_] => ("The result of cell", "was"),
+        _ => ("The results of cells", "were"),
+    };
+    let numbers = numbers.join(", ");
+    format!("{words} {numbers} {were} dropped: {name} changed there since it ran")
+}
+
 /// Asked before a change is turned down: Enter turns it down, Esc keeps it.
 const REJECT_ASK: &str = "Why reject it? Enter rejects, Esc keeps it";
+/// Said where a comment would have no reader (`takes_no_comment`).
+const NO_COMMENT: &str = "Only the file being waited on takes comments here";
 /// Asked before a hunk of the working tree is discarded, in Review's own word for it.
 const DISCARD_ASK: &str = "Why discard it? Enter discards, Esc keeps it";
 
@@ -1370,6 +1406,7 @@ impl Choice {
             | Choice::Undo(_)
             | Choice::UndoTurnOnly(..)
             | Choice::DeleteComment(_)
+            | Choice::DiscardHunk(_)
             | Choice::PostAll
             | Choice::RemoveAgent(_)
             | Choice::DeleteLayout(_)
@@ -1619,6 +1656,10 @@ impl Drop for RowAllows {
 
 /// Said to a press where the screen may have had another button than the frame it goes by.
 pub(crate) const MOVED: &str = "It moved as you pressed: press again";
+
+/// What the person is told when what they were dragging was let go of, the window's cells having
+/// come to be of another size.
+pub(crate) const LET_GO: &str = "The window changed size: drag it again";
 
 /// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
 /// is done, and the list drawn again is the fresh one.
@@ -2108,6 +2149,103 @@ fn row_chars(grid: &Grid, rect: Rect, y: u16) -> (String, Vec<u16>) {
 /// The extensions of files shown as a picture, never as text.
 const PICTURES: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
+/// A file another program waits on (`--wait`): whether its comments may go into it, and those
+/// made here. They're apart from the shared ones, which agents take, a plan's answer clears and
+/// threads change, so the file gets them whatever else happens (#309).
+struct Waited {
+    path: PathBuf,
+    /// Its folder, held open from the start: the path must still lead there at the end.
+    #[cfg(unix)]
+    folder: Option<std::fs::File>,
+    writable: bool,
+    comments: Vec<Comment>,
+}
+
+impl Waited {
+    fn new(path: PathBuf, writable: bool) -> Self {
+        #[cfg(unix)]
+        let folder = {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut options = std::fs::OpenOptions::new();
+            options.read(true).custom_flags(libc::O_DIRECTORY);
+            path.parent().and_then(|parent| options.open(parent).ok())
+        };
+        Self {
+            path,
+            #[cfg(unix)]
+            folder,
+            writable,
+            comments: Vec::new(),
+        }
+    }
+
+    /// The file as it is now, open to add to its end, following and waiting for nothing: since
+    /// it was opened here it, or its folder, may have become a link to another, or the file a
+    /// pipe. A change between the look and the write is still #208's.
+    #[cfg(unix)]
+    fn open(&self) -> io::Result<std::fs::File> {
+        use rustix::fs::{AtFlags, FileType, Mode, OFlags, openat, statat};
+        use std::os::unix::fs::MetadataExt;
+        let moved = || io::Error::other("its folder is another one now");
+        let (Some(folder), Some(parent), Some(name)) =
+            (&self.folder, self.path.parent(), self.path.file_name())
+        else {
+            return Err(moved());
+        };
+        let id = |meta: std::fs::Metadata| (meta.dev(), meta.ino());
+        if id(std::fs::metadata(parent)?) != id(folder.metadata()?) {
+            return Err(moved());
+        }
+        let look = statat(folder, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        if FileType::from_raw_mode(look.st_mode) != FileType::RegularFile {
+            return Err(not_a_file());
+        }
+        let flags =
+            OFlags::RDWR | OFlags::APPEND | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let file = std::fs::File::from(openat(folder, name, flags, Mode::empty())?);
+        if !file.metadata()?.is_file() {
+            return Err(not_a_file());
+        }
+        Ok(file)
+    }
+
+    #[cfg(not(unix))]
+    fn open(&self) -> io::Result<std::fs::File> {
+        if dunce::canonicalize(&self.path)? != self.path {
+            return Err(io::Error::other("its path leads elsewhere now"));
+        }
+        if !std::fs::symlink_metadata(&self.path)?.is_file() {
+            return Err(not_a_file());
+        }
+        (std::fs::OpenOptions::new().read(true).append(true)).open(&self.path)
+    }
+
+    /// Adds its comments to its end, changing nothing before them.
+    fn add_comments(&self) -> io::Result<()> {
+        use std::io::{Read, Write};
+        if !self.writable {
+            return Err(io::Error::other("it isn't text to write into"));
+        }
+        let mut file = self.open()?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        let text = (std::str::from_utf8(&bytes).ok()).filter(|text| !text.starts_with("%PDF-"));
+        let text = text.ok_or_else(|| io::Error::other("it's no longer text"))?;
+        file.write_all(comments_section(text, &self.comments).as_bytes())
+    }
+}
+
+fn not_a_file() -> io::Error {
+    io::Error::other("it's no longer a file of its own")
+}
+
+/// Comments as they're said where Cellix ends, a line each.
+fn said_lines(comments: &[Comment]) -> String {
+    (comments.iter())
+        .map(|c| format!("\n- Line {}: {}", c.line, c.text))
+        .collect()
+}
+
 /// Whether the file at `path` is one edited as its own text: not a PDF, by its name or how it
 /// starts, nor a notebook, a picture or one that isn't UTF-8. One that can't be read is left to
 /// its opening to say why.
@@ -2167,12 +2305,12 @@ pub struct App {
     text_over: Option<agent_task::TextOver>,
     /// Shared with the socket thread, so agents can read comments at any time.
     pub comments: SharedComments,
-    /// With `--wait`: comments on this file are appended to it on exit, so an agent that
-    /// only reads the file back still gets them.
-    pub wait_file: Option<PathBuf>,
-    /// Whether that file's tab held it as text that may be written, as it was opened. `run`
-    /// refuses a PDF, a picture or a binary file before this.
-    wait_writable: bool,
+    /// With `--wait`: comments on each of these files are appended to it on exit, so an agent
+    /// that only reads the file back still gets them.
+    waited: Vec<Waited>,
+    /// Whether this run is only an editor for another program, from its start: it neither takes
+    /// nor writes the comments that wait for this project's agents (#309).
+    for_another: bool,
     pub settings: Settings,
     /// Set in Vim mode. Other key handling stays the same underneath it.
     vim: Option<Vim>,
@@ -2552,6 +2690,8 @@ pub struct App {
     pub(crate) turn_at: Option<u8>,
     /// A kernel for each notebook that has run something, by its file.
     kernels: HashMap<PathBuf, Kernel>,
+    /// The number of the last run sent to a kernel.
+    last_run: usize,
     /// The agents here as each other's, and their calls to each other under way.
     team: team::Team,
     /// What tells the folder's broker this app's words, once its team runs there.
@@ -2731,6 +2871,7 @@ impl App {
             comment_changes: None,
             kept_session: None,
             kernels: HashMap::new(),
+            last_run: 0,
             team: team::Team::default(),
             #[cfg(unix)]
             broker: None,
@@ -2800,8 +2941,8 @@ impl App {
             server_install: None,
             machine: Machine::here(),
             comments: SharedComments::default(),
-            wait_file: None,
-            wait_writable: true,
+            waited: Vec::new(),
+            for_another: false,
             vim,
             neovim,
             neovim_file: None,
@@ -3004,6 +3145,9 @@ impl App {
         }
         self.dock.measure = Some(measure.clone());
         let changed_tier = self.view.measure.in_cells() != measure.in_cells();
+        if self.view.measure.cell_pixels() != measure.cell_pixels() {
+            self.let_go_of_drags();
+        }
         self.view.measure = measure;
         if changed_tier {
             self.update_settings_client();
@@ -3266,7 +3410,10 @@ impl App {
         }
         // Track Changes stays as it was left for this document.
         let relative = self.relative(path);
-        editor.tracking = editor.rendered && self.tracked_files().contains(&relative);
+        let tracked = editor.rendered && self.tracked_files().contains(&relative);
+        // Not a notebook's: its marks would stand in the code of its cells (#311, #319).
+        editor.tracking = tracked && editor.notebook.is_none();
+        editor.tracked_before = tracked && editor.notebook.is_some();
         self.load_committed(&mut editor);
         self.editors.push(editor);
         self.set_active(self.editors.len() - 1);
@@ -4108,27 +4255,75 @@ impl App {
 
     /// Sends cells to the kernel, marking them as running.
     fn send_cells(&mut self, cells: Vec<(Marker, String)>) {
-        let Some(file) = self.kernel_for_notebook() else {
+        // A cell has one run at a time: a second would clear what the first printed and mix with
+        // what's still to come. And a finished result that couldn't be saved is only here (#304).
+        self.save_results();
+        let (mut running, mut unsaved) = (Vec::new(), Vec::new());
+        let mut free: Vec<(usize, String)> = Vec::new();
+        let editor = self.editors.get(self.active());
+        let Some((editor, book)) = editor.and_then(|e| Some((e, e.notebook.as_ref()?))) else {
             return;
         };
         for (mark, code) in cells {
-            let Some(number) = mark.cell else {
-                continue;
-            };
+            match mark.cell {
+                Some(cell) if book.is_running(cell) => running.push(cell),
+                Some(cell) if book.waits_to_be_saved(cell) && editor.results_stuck() => {
+                    unsaved.push(cell);
+                }
+                Some(cell) if free.iter().all(|(other, _)| *other != cell) => {
+                    free.push((cell, code));
+                }
+                _ => {}
+            }
+        }
+        let mut notes = Vec::new();
+        if !running.is_empty() {
+            let (cells, are) = cells_said(&running, "is", "are");
+            notes.push(format!(
+                "{cells} {are} still running and can't be run again yet"
+            ));
+        }
+        if !unsaved.is_empty() {
+            let (cells, has) = cells_said(&unsaved, "has a result", "have results");
+            notes.push(format!(
+                "{cells} {has} that couldn't be saved: save the notebook to run it again"
+            ));
+        }
+        self.start_cells(free);
+        if !notes.is_empty() {
+            self.say(notes.join(". "));
+        }
+    }
+
+    fn start_cells(&mut self, cells: Vec<(usize, String)>) {
+        if cells.is_empty() {
+            return;
+        }
+        let Some(file) = self.kernel_for_notebook() else {
+            return;
+        };
+        for (number, code) in cells {
+            // Each run has a number of its own, never the cell's place: the file may be another
+            // by the time the kernel answers (#304).
+            self.last_run += 1;
+            let run = self.last_run;
             if let Some(book) = self.editor_mut().and_then(|e| e.notebook.as_mut()) {
-                book.clear_outputs(number);
-                book.running.push(number);
+                book.start(run, number, &code);
             }
             let Some(kernel) = self.kernels.get_mut(&file) else {
                 return;
             };
-            if let Err(e) = kernel.run(number, &code) {
-                self.say(format!("The kernel has gone: {e}"));
-                self.kernels.remove(&file);
-                return;
+            // It has ended: what it said before that is still to be read, and then that it's
+            // gone, which ends its runs.
+            if kernel.run(run, &code).is_err() {
+                break;
             }
         }
+        let ready = self.kernels.get(&file).is_some_and(|kernel| kernel.ready);
         if let Some(editor) = self.editor_mut() {
+            if let Some(book) = editor.notebook.as_mut().filter(|_| ready) {
+                book.begin_next();
+            }
             editor.refresh_page();
         }
     }
@@ -4190,6 +4385,43 @@ impl App {
         }
     }
 
+    /// Ends the runs of the notebook `file`, whose kernel has gone, and saves what they had
+    /// printed. Says `note`, and which results are only a part.
+    fn stop_cells(&mut self, file: &Path, note: &str) {
+        let editor = (self.editors.iter_mut()).find(|e| e.buffer.path() == Some(file));
+        let Some(editor) = editor else {
+            return;
+        };
+        let partial = (editor.notebook.as_mut()).map_or_else(Vec::new, Notebook::stop_runs);
+        let unsaved = editor.save_results();
+        editor.refresh_page();
+        let part = match partial_words(&partial) {
+            words if words.is_empty() => words,
+            words => format!(". {words}"),
+        };
+        let unsaved = unsaved.map_or_else(String::new, |why| format!(". {why}"));
+        self.say(format!("{note}{part}{unsaved}"));
+    }
+
+    /// Saves results that wait for the last of several cells, before a tab closes or Cellix
+    /// quits; those that can't be saved leave their tab unsaved, so it's asked about. What the
+    /// kernels have said by now counts, a last result among it.
+    fn save_results(&mut self) {
+        self.poll_kernels();
+        let unsaved: Vec<String> = (self.editors.iter_mut())
+            .filter_map(Editor::save_results)
+            .collect();
+        if let Some(why) = unsaved.into_iter().next() {
+            self.say(why);
+        }
+    }
+
+    /// Whether the tab in front holds what its file doesn't, its cells' results included.
+    fn tab_unsaved(&mut self) -> bool {
+        self.save_results();
+        (self.editors.get(self.active())).is_some_and(|e| e.buffer.is_dirty())
+    }
+
     /// Takes in what kernels have to say.
     fn poll_kernels(&mut self) -> bool {
         let files: Vec<PathBuf> = self.kernels.keys().cloned().collect();
@@ -4199,12 +4431,35 @@ impl App {
             for event in events {
                 changed = true;
                 self.kernel_event(&file, event);
+                // One that couldn't start says so, and then that it's gone.
+                if !self.kernels.contains_key(&file) {
+                    break;
+                }
             }
+        }
+        let mut note = None;
+        for editor in &mut self.editors {
+            let dropped = (editor.notebook.as_mut()).map_or_else(Vec::new, Notebook::take_dropped);
+            if !dropped.is_empty() {
+                note = Some(dropped_words(&editor.title(), &dropped));
+            }
+        }
+        if let Some(note) = note {
+            self.say(note);
+            changed = true;
         }
         changed
     }
 
     fn kernel_event(&mut self, file: &Path, event: KernelEvent) {
+        if event == KernelEvent::Gone {
+            self.kernels.remove(file);
+            self.stop_cells(
+                file,
+                "The kernel has ended, and starts again with the next cell",
+            );
+            return;
+        }
         let editor = self
             .editors
             .iter_mut()
@@ -4212,29 +4467,65 @@ impl App {
         let Some(editor) = editor else {
             return;
         };
+        // The one place a result is put in: its cell must hold the code that ran as it comes,
+        // whatever was edited, saved or replaced on disk since it was sent (#304).
+        let run = match &event {
+            KernelEvent::Output(run, _) | KernelEvent::Clear(run) | KernelEvent::Done(run, _) => {
+                Some(*run)
+            }
+            _ => None,
+        };
+        let at = run.and_then(|run| editor.notebook.as_ref()?.cell_of(run));
+        let code = at.and_then(|cell| editor.code_of(cell));
         let Some(book) = editor.notebook.as_mut() else {
             return;
         };
+        let cell = run.and_then(|run| book.takes(run, code.as_deref()));
         match event {
-            KernelEvent::Ready => {}
-            KernelEvent::Output(cell, output) => book.add_output(cell, output),
-            KernelEvent::Clear(cell) => book.clear_outputs(cell),
-            KernelEvent::Done(cell, count) => {
-                book.set_count(cell, count);
-                book.running.retain(|n| *n != cell);
+            KernelEvent::Ready => {
+                book.begin_next();
+                if let Some(kernel) = self.kernels.get_mut(file) {
+                    kernel.ready = true;
+                }
+            }
+            KernelEvent::Gone => {}
+            KernelEvent::Output(_, output) => {
+                if let Some(cell) = cell {
+                    book.add_output(cell, output);
+                }
+            }
+            KernelEvent::Clear(_) => {
+                if let Some(cell) = cell {
+                    book.clear_outputs(cell);
+                }
+            }
+            KernelEvent::Done(run, count) => {
+                if let Some(cell) = cell {
+                    book.set_count(cell, count);
+                }
+                book.finished(run);
+                book.begin_next();
                 // Outputs aren't in the text, so nothing else would ever write them.
-                if book.running.is_empty() && !editor.buffer.is_dirty() {
-                    let _ = editor.save();
+                if book.runs() == 0
+                    && let Some(why) = editor.save_results()
+                {
+                    editor.refresh_page();
+                    self.say(why);
+                    return;
                 }
             }
             KernelEvent::Missing | KernelEvent::Failed(_) => {
-                book.running.clear();
+                book.stop_runs();
+                let unsaved = editor.save_results();
                 editor.refresh_page();
                 self.kernels.remove(file);
                 if let KernelEvent::Failed(reason) = event {
                     self.say(format!("The kernel wouldn't start: {reason}"));
                 } else {
                     self.offer_jupyter(file);
+                }
+                if let Some(why) = unsaved {
+                    self.say(why);
                 }
                 return;
             }
@@ -5651,8 +5942,14 @@ impl App {
     }
 
     /// Asks why the change in front is rejected, with the words kept for its agent, if any.
+    /// In a run for another program no agent takes a reason, so it's just rejected (#309).
     fn ask_why(&mut self, version: Version) {
         let words = self.kept_words().unwrap_or_default();
+        if self.for_another {
+            self.view.reject_draft = None;
+            self.reject_unsaid(version.number, words);
+            return;
+        }
         let asking = self.review.asking();
         (self.view.reject_draft).take_if(|(kept, _)| Some(*kept) == asking);
         let action = PromptAction::RejectProposal(version);
@@ -5671,6 +5968,18 @@ impl App {
         };
         self.ask_why(version);
         true
+    }
+
+    /// Rejects change `number` where no agent takes a reason. Words typed for one anyway are put
+    /// on the clipboard.
+    fn reject_unsaid(&mut self, number: u64, words: String) {
+        self.reject_change(number);
+        if !words.is_empty() {
+            self.copy_text(
+                words,
+                "Rejected. No reason reaches its agent from here, so yours is on the clipboard",
+            );
+        }
     }
 
     fn kept_words(&self) -> Option<String> {
@@ -5728,6 +6037,8 @@ impl App {
         self.drop_left_changes();
         if self.review.waiting() != Some(asked.number) {
             self.withdrawn_with(prompt.input.trim().to_string());
+        } else if self.change_answerable() == Some(asked) && self.for_another {
+            self.reject_unsaid(asked.number, prompt.input.trim().to_string());
         } else if self.change_answerable() == Some(asked) {
             self.note_rejection(0, prompt.input.trim());
             self.reject_change(asked.number);
@@ -7947,7 +8258,20 @@ impl App {
                 note = Some(match editor.reload() {
                     Ok(()) => {
                         reloaded.extend(editor.buffer.path().map(Path::to_path_buf));
-                        format!("Reloaded {}", editor.title())
+                        let name = editor.title();
+                        // Review has it only where git has an earlier one to compare with.
+                        let where_to = match editor.committed {
+                            Some(_) => ", and Review shows what changed",
+                            None => "",
+                        };
+                        if std::mem::take(&mut editor.tracked_before) {
+                            format!(
+                                "Reloaded {name} without suggestions: Track Changes doesn't cover \
+                                 notebooks yet{where_to}"
+                            )
+                        } else {
+                            format!("Reloaded {name}")
+                        }
                     }
                     Err(e) => format!("Could not reload {}: {e}", editor.title()),
                 });
@@ -9847,6 +10171,9 @@ impl App {
             });
             (name, is_pdf, source, picked)
         };
+        if self.unnamed_unread(source.as_ref().map_or(&path, |(source, _)| source)) {
+            return;
+        }
         let (file, line, quote) = match source {
             Some((source_path, line)) => {
                 let text = std::fs::read_to_string(&source_path).unwrap_or_default();
@@ -9890,6 +10217,9 @@ impl App {
         } else {
             picked.quote.clone()
         };
+        if self.unnamed_unread(&path) {
+            return;
+        }
         let file = self.relative(&path);
         let line = picked.page;
         self.pdf_pick = Some(PickedAt { path, picked });
@@ -10180,6 +10510,9 @@ impl App {
         let Some((path, _)) = self.cursor_line() else {
             return;
         };
+        if self.unnamed_unread(&path) {
+            return;
+        }
         let file = self.relative(&path);
         self.write_comment(Draft {
             basis: None,
@@ -10201,6 +10534,13 @@ impl App {
 
     /// Opens the comments, with one being written.
     fn write_comment(&mut self, draft: Draft) {
+        // A question goes to an agent now, and has its answer there. A comment on a waited file
+        // is that file's and no thread, and one on another file isn't begun.
+        if !draft.ask && self.for_another {
+            self.pdf_pick = None;
+            self.ask_comment(draft.file, draft.line, Some((draft.quote, false)));
+            return;
+        }
         self.drop_pdf_selection();
         self.dock.open = true;
         self.dock.show_comments();
@@ -11054,6 +11394,7 @@ impl App {
     /// asked again; what's busy and not agreed to is asked about; then the unsaved files; then
     /// it quits (Codex on #107's Stop fix, 2).
     fn quit_command(&mut self) {
+        self.save_results();
         // A quit begun in a window that isn't Desktop's is that window's own: no Desktop
         // window's earlier Stop is told of it (claude-desk's review of batch 14's fix 3).
         if !self.view.desktop {
@@ -11359,6 +11700,7 @@ impl App {
                     self.say(format!("{} removed from your agents", removed.name));
                 }
             }
+            Choice::DiscardHunk(seen) => self.discard_seen(&seen, ""),
             Choice::DeleteComment(id) => self.undoable("Comment deleted", &[id], |app| {
                 if let Some(at) = app.threads.iter().position(|t| t.id == id) {
                     let thread = app.threads.remove(at);
@@ -12284,7 +12626,7 @@ impl App {
             }
             Looked::Review => {
                 if let Some(review) = self.review.as_ref() {
-                    let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
+                    let comments = self.queued_comments();
                     review.suggested.replace(self.suggestions());
                     review.draw(grid, stretch(self.main_area()), None, theme, &comments);
                 }
@@ -13562,13 +13904,7 @@ impl App {
                 Ok(())
             }
             PromptAction::RejectHunk(seen) => {
-                match self.review.as_ref().and_then(|r| r.hunk_now(seen)) {
-                    Some(hunk) => {
-                        let note = self.note_rejection(hunk, name);
-                        self.reject(hunk, note);
-                    }
-                    None => self.say(HUNK_CHANGED),
-                }
+                self.discard_seen(seen, name);
                 Ok(())
             }
             PromptAction::RejectProposal(asked) => {
@@ -13853,12 +14189,7 @@ impl App {
             }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),
-            Command::CloseTab
-                if self
-                    .editors
-                    .get(self.active())
-                    .is_some_and(|e| e.buffer.is_dirty()) =>
-            {
+            Command::CloseTab if self.tab_unsaved() => {
                 self.confirm_leaving(Leaving::CloseTab);
             }
             Command::OpenDiff if self.review.waiting().is_some() => self.reject_proposal(),
@@ -13948,12 +14279,11 @@ impl App {
                 }
             }
             Command::RestartKernel => {
+                // What it has said already counts.
+                self.poll_kernels();
                 if let Some(file) = self.active_file() {
                     self.kernels.remove(&file);
-                    self.say("The kernel will start again with the next cell");
-                }
-                if let Some(book) = self.editor_mut().and_then(|e| e.notebook.as_mut()) {
-                    book.running.clear();
+                    self.stop_cells(&file, "The kernel will start again with the next cell");
                 }
             }
             Command::ShowGuide => {
@@ -13992,7 +14322,9 @@ impl App {
                 });
             }
             Command::ToggleTracking => {
-                if let Some(editor) = self.editor_mut() {
+                if (self.editors.get(self.active())).is_some_and(|e| e.notebook.is_some()) {
+                    self.say("Track Changes doesn't cover notebooks yet");
+                } else if let Some(editor) = self.editor_mut() {
                     let saved = !editor.buffer.is_dirty();
                     let on = editor.toggle_tracking();
                     // A paper gains `\\usepackage{changes}`; saved before, saved after, so an
@@ -18936,6 +19268,37 @@ impl App {
         true
     }
 
+    /// The cells came to be of another size with a button down: whatever it was dragging stands
+    /// elsewhere now, and so does what's under the pointer, so letting go there would give a
+    /// file to the agent beside the one meant (#316). What a release would do something with is
+    /// let go of here, and said; an edge stays where it was brought. A selection stands as it
+    /// is, without scrolling on, and its release ends it.
+    pub(crate) fn let_go_of_drags(&mut self) {
+        let tab = self.view.tab_drag.take().is_some_and(|drag| drag.moving);
+        let file = self.view.file_drag.take().is_some_and(|drag| drag.moved);
+        let pages = self.cancel_drag();
+        self.view.autoscroll = None;
+        self.view.dock_guide = None;
+        self.view.sidebar_guide = None;
+        let held = !matches!(
+            self.view.drag,
+            Drag::None | Drag::Text | Drag::Session | Drag::Cards
+        );
+        if held {
+            self.view.drag = Drag::None;
+        }
+        if tab || file || pages || held {
+            self.say(LET_GO);
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drags(&self) -> bool {
+        self.view.file_drag.is_some()
+            || self.view.tab_drag.is_some()
+            || self.view.drag != Drag::None
+    }
+
     /// Lets go of a press in the Preview, putting the pages back where they were. Returns
     /// whether there was one.
     fn cancel_drag(&mut self) -> bool {
@@ -20229,11 +20592,12 @@ impl App {
     /// outside, as a plan held in a private folder is.
     fn comment_file(&self, path: &Path) -> String {
         let relative = self.relative(path);
-        if Path::new(&relative).is_absolute() {
-            path.file_name()
-                .map_or(relative, |n| n.to_string_lossy().into_owned())
-        } else {
-            relative
+        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
+        // A waited file's comments go by that name already, and they aren't the plan's (#309).
+        let name = name.filter(|name| self.waited_at(name).is_none());
+        match name {
+            Some(name) if Path::new(&relative).is_absolute() => name,
+            _ => relative,
         }
     }
 
@@ -20254,7 +20618,7 @@ impl App {
 
     fn add_comment(&mut self, file: String, line: usize, text: String) {
         // A plan's comments are its answer, and `--wait` writes them into the file.
-        let answering = self.plan.is_some() || self.wait_file.is_some();
+        let answering = self.plan.is_some() || self.for_another;
         // What it's about, from Review's line or the editor's selection or line.
         let (quote, removed) = self.comment_quote.take().unwrap_or_else(|| {
             let quote = self.editors.get(self.active()).map(|editor| {
@@ -20267,9 +20631,8 @@ impl App {
         let quote = quote.lines().next().unwrap_or_default().trim().to_string();
         // A plan lives in a private folder, so it goes by its name, not that folder's path. A
         // file `--wait` was given goes by its path, wherever it is, as `finish` looks for it.
-        let waited = self.wait_file.as_deref().map(|p| self.relative(p));
-        let private = self.plan.is_some() && waited.as_ref() != Some(&file);
-        let file = if private && Path::new(&file).is_absolute() {
+        let waited = self.waited_at(&file).is_some();
+        let file = if self.plan.is_some() && !waited && Path::new(&file).is_absolute() {
             self.comment_file(Path::new(&file))
         } else {
             file
@@ -20281,6 +20644,11 @@ impl App {
             quote: quote.clone(),
             removed,
         };
+        // For the program that waits alone: no part of a plan that's up, nor a thread (#309).
+        if waited {
+            self.queue_comment(comment);
+            return;
+        }
         // A plan's comment also stays on the plan as a thread, so the next version shows it
         // and whether it was dealt with. The agent hears of it with the plan, so it's told.
         if let Some(plan) = self.plan.as_ref().map(|p| p.path.clone()) {
@@ -20312,9 +20680,7 @@ impl App {
             .get(self.active())
             .filter(|_| !answering && !removed)
         else {
-            if let Ok(mut comments) = self.comments.lock() {
-                comments.push(comment);
-            }
+            self.queue_comment(comment);
             return;
         };
         // Every comment shows beside its file. A document's is a conversation there, and
@@ -20351,8 +20717,8 @@ impl App {
             self.dock.open = true;
             self.dock.show_comments();
             self.dock.focused = false;
-        } else if let Ok(mut comments) = self.comments.lock() {
-            comments.push(comment);
+        } else {
+            self.queue_comment(comment);
         }
     }
 
@@ -21815,6 +22181,11 @@ impl App {
         let Some(editor) = self.editor_mut() else {
             return;
         };
+        // Its marks would stand in the code of a cell, which runs (#311, #319).
+        if !accept && editor.notebook.is_some() {
+            self.say("A notebook takes no suggestions yet. Accept Rewrite puts it in");
+            return;
+        }
         // The words as they read now, all of them, over every line they take: on its line,
         // else wherever they're nearest it. Only the quote's first line was replaced, with
         // the whole rewrite, which left the rest of a hard-wrapped selection behind.
@@ -21921,15 +22292,10 @@ impl App {
     }
 
     fn comment_lines(&self, file: &str) -> Vec<usize> {
-        let waiting = self.comments.lock().map_or_else(
-            |_| Vec::new(),
-            |c| {
-                c.iter()
-                    .filter(|c| c.file == file)
-                    .map(|c| c.line)
-                    .collect()
-            },
-        );
+        let waiting: Vec<usize> = (self.queued_comments().iter())
+            .filter(|c| c.file == file)
+            .map(|c| c.line)
+            .collect();
         let threads = self
             .threads
             .iter()
@@ -21949,8 +22315,11 @@ impl App {
 
     fn prompt_comment_at_cursor(&mut self, ask: bool) {
         if let Some((path, line)) = self.cursor_line() {
+            if self.unnamed_unread(&path) {
+                return;
+            }
             let file = self.relative(&path);
-            let answering = self.plan.is_some() || self.wait_file.is_some();
+            let answering = self.plan.is_some() || self.for_another;
             let open = self.editors.get(self.active());
             if let Some(editor) = open.filter(|_| !answering) {
                 // Written beside the file, so the text it's about stays in view.
@@ -22023,10 +22392,7 @@ impl App {
                 });
                 return;
             }
-            self.ask(
-                &format!("Comment on line {line}"),
-                PromptAction::Comment(file, line),
-            );
+            self.ask_comment(file, line, None);
         }
     }
 
@@ -23709,15 +24075,104 @@ impl App {
     /// Takes `path`, just opened, as the file another program waits on. Whether its comments may
     /// go into it is settled now, so closing the tab later changes nothing.
     pub fn wait_on(&mut self, path: PathBuf) {
-        self.wait_writable = (self.editors.iter())
+        let writable = (self.editors.iter())
             .any(|e| e.buffer.path() == Some(path.as_path()) && e.buffer.writable().is_ok());
-        self.wait_file = Some(path);
+        self.for_another = true;
+        if !self.waited.iter().any(|w| w.path == path) {
+            self.waited.push(Waited::new(path, writable));
+        }
+    }
+
+    /// Makes this run an editor for another program, before anything is taken back or served.
+    pub fn edit_for_another(&mut self) {
+        self.for_another = true;
     }
 
     /// Whether another program waits on a file here: `finish` then ends with an error that holds
-    /// the comments where they couldn't go into it, to say once the terminal is the person's.
+    /// the comments where they couldn't go into their file, to say once the terminal is the
+    /// person's.
     pub fn waits_for_another(&self) -> bool {
-        self.wait_file.is_some()
+        !self.waited.is_empty()
+    }
+
+    /// Which waited file comments named `file` are on, if it's one.
+    fn waited_at(&self, file: &str) -> Option<usize> {
+        (self.waited.iter()).position(|w| self.relative(&w.path) == file)
+    }
+
+    /// Whether a comment on `file` would have no reader: in a run for another program, one on
+    /// neither a file it waits on nor the plan that waits. It isn't begun, so no words are lost
+    /// as Cellix ends (#309).
+    fn takes_no_comment(&self, file: &str) -> bool {
+        let plan = self.plan.as_ref().map(|p| self.relative(&p.path));
+        self.for_another && self.waited_at(file).is_none() && plan.as_deref() != Some(file)
+    }
+
+    /// Asks for the words of a comment on `line` of `file`, about `quote` where it's given.
+    /// Whether a comment on the file at `path` would have no reader for its name: one that isn't
+    /// text reads as another's once it's shown, which may be the waited file's, whose own name
+    /// is always text (#309). Said, where it's so.
+    fn unnamed_unread(&self, path: &Path) -> bool {
+        let unread = self.for_another && path.to_str().is_none();
+        if unread {
+            self.say(NO_COMMENT);
+        }
+        unread
+    }
+
+    /// Asks for a comment on a line of Review's, which gives a name with no path behind it: one
+    /// with a mark for what isn't text may be either of two files (#309).
+    fn ask_review_comment(&mut self, file: String, line: usize, quote: (String, bool)) {
+        if self.for_another && file.contains(char::REPLACEMENT_CHARACTER) {
+            self.say(NO_COMMENT);
+            return;
+        }
+        self.ask_comment(file, line, Some(quote));
+    }
+
+    fn ask_comment(&mut self, file: String, line: usize, quote: Option<(String, bool)>) {
+        if self.takes_no_comment(&file) {
+            self.say(NO_COMMENT);
+            return;
+        }
+        if quote.is_some() {
+            self.comment_quote = quote;
+        }
+        self.ask(
+            &format!("Comment on line {line}"),
+            PromptAction::Comment(file, line),
+        );
+    }
+
+    /// Keeps a comment to go to its reader: the program that waits on its file, else an agent.
+    fn queue_comment(&mut self, comment: Comment) {
+        if let Some(at) = self.waited_at(&comment.file) {
+            self.waited[at].comments.push(comment);
+        } else if let Ok(mut comments) = self.comments.lock() {
+            comments.push(comment);
+        }
+    }
+
+    /// Takes back a comment that still waits for its reader.
+    fn unqueue_comment(&mut self, comment: &Comment) {
+        let waited = self.waited_at(&comment.file);
+        let mut shared = self.comments.lock().ok();
+        let list = match waited {
+            Some(at) => Some(&mut self.waited[at].comments),
+            None => shared.as_deref_mut(),
+        };
+        if let Some(list) = list
+            && let Some(at) = list.iter().position(|c| c == comment)
+        {
+            list.remove(at);
+        }
+    }
+
+    /// Every comment that waits for its reader, whichever that is.
+    fn queued_comments(&self) -> Vec<Comment> {
+        let shared = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
+        let waited = self.waited.iter().flat_map(|w| w.comments.iter().cloned());
+        waited.chain(shared).collect()
     }
 
     /// Writes comments into the `--wait` file. Called once, as the app exits. Says why the
@@ -23729,31 +24184,30 @@ impl App {
         if self.writes_state() || self.kept_unread.borrow().is_some() {
             self.secure()?;
         }
-        let Some(path) = &self.wait_file else {
+        // Each on its own: one that can't be written doesn't keep the others from theirs.
+        let unwritten: Vec<String> = (self.waited.iter())
+            .filter_map(|waited| self.hand_back(waited).err())
+            .collect();
+        if unwritten.is_empty() {
             return Ok(());
-        };
-        let file = self.relative(path);
-        let comments: Vec<Comment> = self.comments.lock().map_or_else(
-            |_| Vec::new(),
-            |c| c.iter().filter(|c| c.file == file).cloned().collect(),
-        );
+        }
+        Err(io::Error::other(unwritten.join("\n")))
+    }
+
+    /// Writes the comments on a waited file into it, or says why not, with the comments.
+    fn hand_back(&self, waited: &Waited) -> Result<(), String> {
+        let (path, comments) = (&waited.path, &waited.comments);
         if comments.is_empty() {
             return Ok(());
         }
-        let written = if self.wait_writable {
-            std::fs::read_to_string(path)
-                .and_then(|text| std::fs::write(path, append_comments(&text, &comments)))
-        } else {
-            Err(io::Error::other("it isn't text to write into"))
-        };
-        written.map_err(|why| {
-            let lines: String = (comments.iter())
-                .map(|c| format!("\n- Line {}: {}", c.line, c.text))
-                .collect();
-            let name = file_name_of(path);
-            io::Error::other(format!(
-                "{name} couldn't be written ({why}), so its comments are here:{lines}"
-            ))
+        waited.add_comments().map_err(|why| {
+            // Two of several may have the same name.
+            let name = match self.waited.len() {
+                1 => file_name_of(path),
+                _ => self.relative(path),
+            };
+            let lines = said_lines(comments);
+            format!("{name} couldn't be written ({why}), so its comments are here:{lines}")
         })
     }
 
@@ -24405,16 +24859,18 @@ impl App {
     }
 
     /// Comments no agent has taken yet outlive this run, so the next one still hands them
-    /// over. Only those on the project's own files: a plan's answer went with the plan, and
-    /// `--wait` writes its comments into the file.
+    /// over. Only those on the project's own files: a plan's answer went with the plan. An
+    /// editor for another program leaves what's kept as it is.
     fn keep_unsent(&self) {
+        if self.for_another {
+            return;
+        }
         let root = self.workspace.root();
-        let waited = self.wait_file.as_deref().map(|p| self.relative(p));
         let unsent: Vec<Comment> = self.comments.lock().map_or_else(
             |_| Vec::new(),
             |c| {
                 c.iter()
-                    .filter(|c| Some(&c.file) != waited.as_ref() && root.join(&c.file).is_file())
+                    .filter(|c| root.join(&c.file).is_file())
                     .cloned()
                     .collect()
             },
@@ -24435,6 +24891,9 @@ impl App {
     /// Takes back the comments the last run left unsent. Only the Cellix that serves the
     /// project does, so a second window doesn't hand them over twice.
     pub fn restore_unsent(&mut self) {
+        if self.for_another {
+            return;
+        }
         let file = self.unsent_file();
         let Ok(text) = std::fs::read_to_string(&file) else {
             return;
@@ -24541,11 +25000,11 @@ impl App {
         self.drop_left_changes();
         let placed = self.review.placed();
         let answerable = self.change_answerable();
+        let comments = self.queued_comments();
         let Some(review) = self.review.as_mut() else {
             return;
         };
         review.suggested.replace(suggested);
-        let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
         let mut hit = review.hit(area, x, y, &comments);
         // A hunk's button acts as the window showed it: the button that was under the press,
         // on the hunk that row showed, not what the list has there now, once it has stood long
@@ -24707,18 +25166,27 @@ impl App {
             Some(Hit::Test(index)) => self.show_test_output(index),
             Some(Hit::Reject(_)) => {
                 if let Some(seen) = pressed {
-                    self.ask(DISCARD_ASK, PromptAction::RejectHunk(seen));
+                    // No agent takes a reason here, and the waited file is no place for one.
+                    if self.for_another {
+                        self.put_question(Confirm {
+                            title: "Discard this change?".to_string(),
+                            detail: "It's taken out of the file. Undo puts it back.".to_string(),
+                            buttons: vec![
+                                ("Discard", Choice::DiscardHunk(seen)),
+                                ("Cancel", Choice::Cancel),
+                            ],
+                            selected: 1,
+                        });
+                    } else {
+                        self.ask(DISCARD_ASK, PromptAction::RejectHunk(seen));
+                    }
                 }
             }
             Some(Hit::PreviousFile) => review.step_file(-1),
             Some(Hit::NextFile) => review.step_file(1),
             Some(Hit::Close) => self.leave_review(Until::Asked),
             Some(Hit::Line(file, line, quote, removed)) => {
-                self.comment_quote = Some((quote, removed));
-                self.ask(
-                    &format!("Comment on line {line}"),
-                    PromptAction::Comment(file, line),
-                );
+                self.ask_review_comment(file, line, (quote, removed));
             }
             Some(Hit::Text(file, line)) if clicks >= 2 => {
                 self.leave_review(Until::Asked);
@@ -25079,8 +25547,20 @@ impl App {
         }
     }
 
+    /// Discards the hunk that was seen, where it's still that, for `reason`, if any.
+    fn discard_seen(&mut self, seen: &HunkSeen, reason: &str) {
+        match self.review.as_ref().and_then(|r| r.hunk_now(seen)) {
+            Some(hunk) => {
+                let note = self.note_rejection(hunk, reason);
+                self.reject(hunk, note);
+            }
+            None => self.say(HUNK_CHANGED),
+        }
+    }
+
     /// Tells the agent why a change was turned down, as a comment on where it was, so it
-    /// doesn't try the same again. No reason, no comment.
+    /// doesn't try the same again. No reason, no comment, nor in a run for another program,
+    /// whose file isn't for an agent's words (#309).
     /// Leaves the agent a note of why a change was turned down, and gives it back, so an undo
     /// can take it away again.
     fn note_rejection(&mut self, hunk: usize, reason: &str) -> Option<Comment> {
@@ -25090,7 +25570,7 @@ impl App {
         else {
             return None;
         };
-        if reason.trim().is_empty() {
+        if reason.trim().is_empty() || self.for_another {
             return None;
         }
         let verb = if review.is_proposal() {
@@ -25105,9 +25585,7 @@ impl App {
             quote,
             removed,
         };
-        if let Ok(mut comments) = self.comments.lock() {
-            comments.push(comment.clone());
-        }
+        self.queue_comment(comment.clone());
         Some(comment)
     }
 
@@ -25115,7 +25593,7 @@ impl App {
     /// right.
     fn review_line_menu(&mut self, x: u16, y: u16) {
         let area = self.main_area();
-        let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
+        let comments = self.queued_comments();
         let Some(review) = self.review.as_ref() else {
             return;
         };
@@ -25267,11 +25745,8 @@ impl App {
             }
             return;
         }
-        if let Some(note) = &discarded.note
-            && let Ok(mut comments) = self.comments.lock()
-            && let Some(at) = comments.iter().position(|c| c == note)
-        {
-            comments.remove(at);
+        if let Some(note) = &discarded.note {
+            self.unqueue_comment(note);
         }
         if let Some(review) = self.review.as_mut() {
             review.refresh();
@@ -27092,6 +27567,7 @@ impl App {
     }
 
     fn close_tabs_except(&mut self, keep: Option<usize>) {
+        self.save_results();
         let path = keep.and_then(|i| {
             self.editors
                 .get(i)?
@@ -27159,11 +27635,7 @@ impl App {
             MenuAction::Run(Command::AddComment) if self.review_line.is_some() => {
                 // Comment on the line the menu was opened on, as a click on its number does.
                 if let Some((file, line, quote, removed)) = self.review_line.take() {
-                    self.comment_quote = Some((quote, removed));
-                    self.ask(
-                        &format!("Comment on line {line}"),
-                        PromptAction::Comment(file, line),
-                    );
+                    self.ask_review_comment(file, line, (quote, removed));
                 }
             }
             // The description's heading menu: its lines' level, or a code block.
@@ -29166,7 +29638,7 @@ impl App {
             return;
         }
         if let Some(review) = self.review.as_ref().filter(|_| !page_hidden) {
-            let comments = self.comments.lock().map(|c| c.clone()).unwrap_or_default();
+            let comments = self.queued_comments();
             review.title_room.set(self.actions_over_main());
             // The list and the column after it make one sidebar's width.
             review.list_width.set(self.sidebar_width() - 1);
@@ -31551,7 +32023,7 @@ impl App {
             .active_file()
             .is_some_and(|f| self.kernels.contains_key(&f));
         let name = book.kernel();
-        match (started, book.running.len()) {
+        match (started, book.runs()) {
             (_, 0) if started => format!("{name}, idle"),
             (_, 0) => format!("{name}, not started"),
             (_, 1) => format!("{name}, running"),
@@ -38884,8 +39356,8 @@ mod tests {
         let (dir, mut app) = project();
         let plan = dir.path().join("plan.md");
         fs::write(&plan, "# Plan\nstep one\n").unwrap();
-        app.wait_file = Some(plan.clone());
         app.open(&plan).unwrap();
+        app.wait_on(plan.clone());
         app.handle(Event::Mouse(MouseEvent {
             kind: MouseKind::Right,
             x: find(&screen(&app), "step one").0,
@@ -38933,6 +39405,322 @@ mod tests {
                     "%PDF-1.4 all of it text\n"
                 );
             }
+        }
+    }
+
+    /// Comments on each of several waited files go into that one, the same file named twice gets
+    /// them once, and those that can't be written are said for each file by its path (#309).
+    #[test]
+    fn several_waited_files_each_get_their_comments_or_have_them_said() {
+        for gone in [false, true] {
+            let (dir, mut app) = project();
+            let files = ["one.md", "two.md", "three.md"].map(|n| dir.path().join(n));
+            for file in &files {
+                fs::write(file, "# Plan\n").unwrap();
+                app.open(file).unwrap();
+                app.wait_on(file.clone());
+                app.run(Command::AddComment);
+                typed(&mut app, &format!("on {}", file_name_of(file)));
+                enter(&mut app);
+            }
+            app.wait_on(files[0].clone());
+            if gone {
+                fs::remove_file(&files[0]).unwrap();
+                fs::remove_file(&files[1]).unwrap();
+            }
+            let ended = app.finish();
+            let text = |file: &Path| fs::read_to_string(file).unwrap();
+            assert_eq!(text(&files[2]).matches("- Line 1: on three.md").count(), 1);
+            if gone {
+                let said = ended.unwrap_err().to_string();
+                for name in ["one.md", "two.md"] {
+                    assert!(
+                        said.contains(&format!("{name} couldn't be written")),
+                        "{said}"
+                    );
+                    assert!(said.contains(&format!("\n- Line 1: on {name}")), "{said}");
+                }
+                assert!(!said.contains("three.md"), "{said}");
+            } else {
+                ended.unwrap();
+                assert_eq!(text(&files[0]).matches("- Line 1: on one.md").count(), 1);
+                assert_eq!(text(&files[1]).matches("- Line 1: on two.md").count(), 1);
+            }
+            assert!(
+                !app.unsent_file().exists(),
+                "nothing waits for the next run"
+            );
+        }
+    }
+
+    /// Opens each of `files` as one another program waits on, with a comment naming it.
+    fn waited_with_comments(app: &mut App, files: &[PathBuf]) {
+        for file in files {
+            app.open(file).unwrap();
+            app.wait_on(file.clone());
+            app.run(Command::AddComment);
+            typed(app, &format!("on {}", file_name_of(file)));
+            enter(app);
+        }
+    }
+
+    /// A waited file's comments are for the program that waits: an agent taking the shared ones
+    /// gets none of them, and neither does a plan with a file of the same name, whose answer
+    /// cleared them. Each file still gets its own (#309).
+    #[test]
+    fn a_waited_files_comments_are_no_agents_and_no_plans() {
+        let (dir, mut app) = project();
+        let files = ["a.md", "b.md"].map(|n| dir.path().join(n));
+        for file in &files {
+            fs::write(file, "# Doc\n").unwrap();
+        }
+        waited_with_comments(&mut app, &files);
+        assert!(app.comments.lock().unwrap().is_empty(), "none to take");
+        let held = tempfile::tempdir().unwrap();
+        let path = held.path().join("a.md");
+        fs::write(&path, "# Plan\n\nstep one\n").unwrap();
+        let (reply, _decision) = std::sync::mpsc::channel();
+        app.serve(Request::Plan { path, reply });
+        assert_eq!(app.plan_as_approved(), None, "nothing was said of the plan");
+        app.run(Command::AddComment);
+        typed(&mut app, "of the plan");
+        enter(&mut app);
+        let approved = app.plan_as_approved().unwrap();
+        assert!(approved.contains("of the plan"), "{approved}");
+        assert!(!approved.contains("on a.md"), "{approved}");
+        app.finish_plan_as(Decision::SendBack("again".to_string()), None);
+        app.finish().unwrap();
+        for (file, name) in files.iter().zip(["a.md", "b.md"]) {
+            let text = fs::read_to_string(file).unwrap();
+            let wanted = format!("# Doc\n\n## Review comments\n\n- Line 1: on {name}\n");
+            assert_eq!(text, wanted);
+        }
+    }
+
+    /// With a plan up, a comment made on a waited file is that file's alone: no thread on the
+    /// plan or anywhere, and nothing in the plan's answer (#309).
+    #[test]
+    fn a_waited_files_comment_made_while_a_plan_waits_is_no_part_of_the_plan() {
+        let (dir, mut app) = project();
+        let file = dir.path().join("a.md");
+        fs::write(&file, "# Doc\n").unwrap();
+        app.open(&file).unwrap();
+        app.wait_on(file.clone());
+        let held = tempfile::tempdir().unwrap();
+        let path = held.path().join("plan.md");
+        fs::write(&path, "# Plan\n\nstep one\n").unwrap();
+        let (reply, _decision) = std::sync::mpsc::channel();
+        let plan = path.clone();
+        app.serve(Request::Plan { path, reply });
+        waited_with_comments(&mut app, std::slice::from_ref(&file));
+        assert!(app.threads.is_empty(), "{:?}", app.threads);
+        assert_eq!(app.plan_as_approved(), None);
+        assert_eq!(app.plan_feedback(&plan, ""), "");
+        assert!(app.comments.lock().unwrap().is_empty());
+        app.finish().unwrap();
+        assert!(fs::read_to_string(&file).unwrap().contains("on a.md"));
+    }
+
+    /// Threads kept on a waited file and the comments made on it in this run don't touch each
+    /// other, though they say the same: editing, resolving, deleting or undoing one changes no
+    /// waited comment, and a suggestion kept puts nothing in the file (#309).
+    #[test]
+    fn threads_on_a_waited_file_never_change_its_comments() {
+        let (dir, mut app) = project();
+        let file = dir.path().join("a.rs");
+        fs::write(&file, "one\ntwo\n").unwrap();
+        for id in [1, 2] {
+            app.threads.push(Thread {
+                id,
+                file: "a.rs".to_string(),
+                line: 1,
+                quote: "one".to_string(),
+                text: "on a.rs".to_string(),
+                told: Some(0),
+                ..Thread::default()
+            });
+        }
+        app.threads[1].text = "suggested".to_string();
+        app.threads[1].suggested_by = "Claude Code".to_string();
+        waited_with_comments(&mut app, std::slice::from_ref(&file));
+        assert_eq!(app.threads.len(), 2, "no thread of its own");
+        app.set_comment_words(1, "other words".to_string());
+        app.set_comment_words(1, "on a.rs".to_string());
+        app.thread_hit(ThreadHit::Resolve(1));
+        app.undo_comment();
+        app.keep_suggestion(2);
+        app.set_comment_words(1, "other words".to_string());
+        assert!(app.comments.lock().unwrap().is_empty());
+        app.finish().unwrap();
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "one\ntwo\n\n## Review comments\n\n- Line 1: on a.rs\n"
+        );
+    }
+
+    /// A waited file's folder swapped for a link to another's sends its words nowhere: they're
+    /// said, and the other's file gets only its own (#309).
+    #[test]
+    #[cfg(unix)]
+    fn a_waited_files_folder_swapped_for_a_link_sends_its_comments_nowhere() {
+        let (dir, mut app) = project();
+        let folders = ["one", "two"].map(|n| dir.path().join(n));
+        let files = folders.clone().map(|f| f.join("plan.md"));
+        for (folder, file) in folders.iter().zip(&files) {
+            fs::create_dir(folder).unwrap();
+            fs::write(file, "# Doc\n").unwrap();
+        }
+        for (file, words) in files.iter().zip(["for one", "for two"]) {
+            app.open(file).unwrap();
+            app.wait_on(file.clone());
+            app.run(Command::AddComment);
+            typed(&mut app, words);
+            enter(&mut app);
+        }
+        fs::rename(&folders[0], dir.path().join("old")).unwrap();
+        std::os::unix::fs::symlink(&folders[1], &folders[0]).unwrap();
+        let said = app.finish().unwrap_err().to_string();
+        assert!(said.contains("one/plan.md couldn't be written"), "{said}");
+        assert!(said.contains("\n- Line 1: for one"), "{said}");
+        assert!(!said.contains("for two"), "{said}");
+        assert_eq!(
+            fs::read_to_string(&files[1]).unwrap(),
+            "# Doc\n\n## Review comments\n\n- Line 1: for two\n"
+        );
+        let old = fs::read_to_string(dir.path().join("old/plan.md")).unwrap();
+        assert_eq!(old, "# Doc\n");
+    }
+
+    /// Handing back adds to a file and changes no byte of it: spaces at its end, which are a
+    /// line break in Markdown, blank lines and Windows' line ends stay (#309).
+    #[test]
+    fn a_waited_file_keeps_every_byte_it_had() {
+        for text in [
+            "step  \n\n\n",
+            "step  ",
+            "step\u{a0}\n",
+            "# A\r\nstep  \r\n\r\n\r\n",
+            "# A\r\nstep",
+        ] {
+            let (dir, mut app) = project();
+            let path = dir.path().join("plan.md");
+            fs::write(&path, text).unwrap();
+            waited_with_comments(&mut app, std::slice::from_ref(&path));
+            app.finish().unwrap();
+            let now = fs::read_to_string(&path).unwrap();
+            let added = now.strip_prefix(text).expect("it starts as it was");
+            assert!(added.contains("- Line 1: on plan.md"), "{added:?}");
+            assert_eq!(added.contains("\r\n"), text.contains("\r\n"), "{added:?}");
+        }
+    }
+
+    /// A waited file that has become a link, a pipe or a PDF since it was opened isn't written,
+    /// or waited on: its comments are said, and the next file gets only its own (#309).
+    #[test]
+    #[cfg(unix)]
+    fn a_waited_file_replaced_by_something_else_is_left_and_its_comments_said() {
+        use std::os::unix::ffi::OsStrExt;
+        for now in ["link", "pdf", "pipe"] {
+            let (dir, mut app) = project();
+            let files = ["a.md", "b.md"].map(|n| dir.path().join(n));
+            for file in &files {
+                fs::write(file, "# Doc\n").unwrap();
+            }
+            waited_with_comments(&mut app, &files);
+            fs::remove_file(&files[0]).unwrap();
+            match now {
+                "link" => std::os::unix::fs::symlink(&files[1], &files[0]).unwrap(),
+                "pdf" => fs::write(&files[0], "%PDF-1.4 all of it text\n").unwrap(),
+                _ => {
+                    let name = std::ffi::CString::new(files[0].as_os_str().as_bytes()).unwrap();
+                    // SAFETY: mkfifo with a NUL-terminated path this owns.
+                    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+                }
+            }
+            let said = app.finish().unwrap_err().to_string();
+            assert!(said.contains("a.md couldn't be written"), "{now}: {said}");
+            assert!(said.contains("\n- Line 1: on a.md"), "{now}: {said}");
+            assert!(!said.contains("on b.md"), "{now}: {said}");
+            assert_eq!(
+                fs::read_to_string(&files[1]).unwrap(),
+                "# Doc\n\n## Review comments\n\n- Line 1: on b.md\n",
+                "{now}"
+            );
+            if now == "pdf" {
+                let left = fs::read_to_string(&files[0]).unwrap();
+                assert_eq!(left, "%PDF-1.4 all of it text\n");
+            }
+        }
+    }
+
+    /// In a run for another program, a comment on a file it doesn't wait on would have no reader,
+    /// so none is begun there, and that's said; the waited file still takes its own (#309).
+    #[test]
+    fn a_comment_on_a_file_nothing_waits_for_isnt_begun() {
+        let (dir, mut app) = project();
+        let files = ["a.md", "b.md", "c.rs"].map(|n| dir.path().join(n));
+        for file in &files {
+            fs::write(file, "# Doc\n").unwrap();
+        }
+        waited_with_comments(&mut app, &files[..1]);
+        for file in &files[1..] {
+            app.open(file).unwrap();
+            app.run(Command::AddComment);
+            assert!(
+                matches!(app.view.overlay, Overlay::None),
+                "nothing to type in"
+            );
+            assert!(app.dock.draft.is_none());
+            let said = app.message.borrow().clone();
+            assert_eq!(said, "Only the file being waited on takes comments here");
+        }
+        app.finish().unwrap();
+        assert!(fs::read_to_string(&files[0]).unwrap().contains("on a.md"));
+        for file in &files[1..] {
+            assert_eq!(fs::read_to_string(file).unwrap(), "# Doc\n");
+        }
+        assert!(app.comments.lock().unwrap().is_empty());
+        assert!(!app.unsent_file().exists());
+    }
+
+    /// A name that isn't text reads as another file's once it's shown: that file, waited on,
+    /// gets no comment made on this one, from the text, a picture or Review (#309).
+    #[test]
+    #[cfg_attr(not(target_os = "linux"), ignore = "a Mac's disk refuses the name")]
+    fn a_name_that_isnt_text_never_passes_for_the_waited_files() {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let (dir, mut app) = project();
+            let waited = dir.path().join("bad\u{fffd}.md");
+            let other = (dir.path()).join(std::ffi::OsStr::from_bytes(b"bad\xff.md"));
+            fs::write(&waited, "# Doc\n").unwrap();
+            fs::write(&other, "# Other\n\n![A picture](a.png)\n").unwrap();
+            waited_with_comments(&mut app, std::slice::from_ref(&waited));
+            app.open(&other).unwrap();
+            let begin: [fn(&mut App); 3] = [
+                |app| app.run(Command::AddComment),
+                |app| app.comment_on_picture(2),
+                |app| app.ask_review_comment("bad\u{fffd}.md".into(), 1, (String::new(), false)),
+            ];
+            for begin in begin {
+                app.say("");
+                begin(&mut app);
+                assert!(matches!(app.view.overlay, Overlay::None));
+                assert!(app.dock.draft.is_none());
+                assert_eq!(app.message.borrow().as_str(), NO_COMMENT);
+            }
+            app.finish().unwrap();
+            let words = format!("on {}", waited.file_name().unwrap().to_str().unwrap());
+            assert_eq!(
+                fs::read_to_string(&waited).unwrap(),
+                format!("# Doc\n\n## Review comments\n\n- Line 1: {words}\n")
+            );
+            assert!(
+                fs::read_to_string(&other)
+                    .unwrap()
+                    .starts_with("# Other\n\n!")
+            );
         }
     }
 
@@ -44044,8 +44832,8 @@ chmod +x terminal-browser"#,
         let kept = fs::read_to_string(app.state_file()).unwrap();
         // As `cellix --wait beta.rs` makes it: nothing restored.
         let mut waiting = App::new(root.clone(), (100, 30));
-        waiting.wait_file = Some(root.join("beta.rs"));
         waiting.open(&root.join("beta.rs")).unwrap();
+        waiting.wait_on(root.join("beta.rs"));
         typed(&mut waiting, "WAIT ");
         waiting.handle(Event::Tick);
         waiting.finish().unwrap();
@@ -54572,6 +55360,163 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         );
     }
 
+    /// A notebook of code cells, each its source and its id.
+    fn book_of(cells: &[(&str, Option<&str>)]) -> String {
+        let cells: Vec<Value> = (cells.iter())
+            .map(|(source, id)| {
+                let mut cell = serde_json::json!({"cell_type": "code", "execution_count": null,
+                    "metadata": {}, "outputs": [], "source": [source]});
+                if let Some(id) = id {
+                    cell["id"] = serde_json::json!(id);
+                }
+                cell
+            })
+            .collect();
+        serde_json::json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+            .to_string()
+    }
+
+    /// A notebook Track Changes was on for in an earlier Cellix, open here.
+    fn tracked_book(text: &str) -> (tempfile::TempDir, App) {
+        let (dir, mut app) = project();
+        let path = dir.path().join("run.ipynb");
+        fs::write(&path, text).unwrap();
+        app.keep_tracked_files(&["run.ipynb".to_string()]);
+        app.open(&path).unwrap();
+        (dir, app)
+    }
+
+    /// `text` as Cellix writes a notebook.
+    fn as_written(text: &str) -> String {
+        let book = Notebook::read(text).unwrap();
+        book.write(&book.page())
+    }
+
+    /// A notebook changed outside, twice, its cells turned round too, is shown as its file has
+    /// it: with Track Changes on, the second change put its JSON in the page, and Save then
+    /// wrote that over the notebook, and suggestions stood in the code of its cells (#311).
+    #[test]
+    fn a_tracked_notebook_changed_twice_is_saved_as_its_file_has_it() {
+        for auto in [false, true] {
+            let ids = (Some("a"), Some("b"));
+            let (dir, mut app) = tracked_book(&book_of(&[("one()", ids.0), ("two()", ids.1)]));
+            app.clock = crate::clock::Clock::stopped();
+            let path = dir.path().join("run.ipynb");
+            let changes = [
+                book_of(&[("one(2)", ids.0), ("two()", ids.1)]),
+                book_of(&[("two()", ids.1), ("one(3)", ids.0)]),
+            ];
+            for (nth, change) in changes.iter().enumerate() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                fs::write(&path, as_written(change)).unwrap();
+                app.handle(Event::Tick);
+                let page = app.active_text().unwrap();
+                assert_eq!(page, Notebook::read(change).unwrap().page());
+                assert!(!app.editors[0].buffer.is_dirty());
+                let said = app.message.borrow().clone();
+                assert_eq!(said.contains("doesn't cover notebooks"), nth == 0, "{said}");
+            }
+            let (x, y) = find(&screen(&app), "one(3)");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            if auto {
+                app.settings.auto_save = Some("after_delay".to_string());
+                app.settings.auto_save_delay = Some(50);
+                app.handle(Event::Tick);
+                app.clock.advance(std::time::Duration::from_millis(120));
+                app.handle(Event::Tick);
+            } else {
+                app.run(Command::Save);
+            }
+            let wanted = as_written(&book_of(&[("two()", ids.1), ("xone(3)", ids.0)]));
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                wanted,
+                "auto save: {auto}"
+            );
+        }
+    }
+
+    /// With unsaved edits it says it changed on disk and keeps them, tracked before or not (#311).
+    #[test]
+    fn a_tracked_notebook_with_unsaved_edits_keeps_them_and_says_it_changed() {
+        let (dir, mut app) = tracked_book(&book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        let mine = app.active_text().unwrap();
+        assert!(mine.contains("xone()") && !mine.contains("{++"), "{mine}");
+        for change in ["one(2)", "one(3)"] {
+            let theirs = book_of(&[(change, Some("a"))]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(&path, &theirs).unwrap();
+            app.handle(Event::Tick);
+            assert_eq!(app.active_text().unwrap(), mine);
+            assert!(app.editors[0].conflict);
+            assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+        }
+    }
+
+    /// Typing in a cell is a plain edit whether Track Changes was on before or is asked for now,
+    /// which says it isn't for notebooks: marks went into the code, and Save wrote them (#311).
+    #[test]
+    fn typing_in_a_tracked_notebook_makes_no_marks_in_its_code() {
+        for asked in [false, true] {
+            let book = book_of(&[("one()", Some("a"))]);
+            let (dir, mut app) = if asked {
+                data_app("run.ipynb", &book)
+            } else {
+                tracked_book(&book)
+            };
+            if asked {
+                app.run(Command::ToggleTracking);
+                let said = app.message.borrow().clone();
+                assert_eq!(said, "Track Changes doesn't cover notebooks yet");
+                assert!(app.tracked_files().is_empty());
+            }
+            let (x, y) = find(&screen(&app), "one()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            app.handle(Event::Paste("y".to_string()));
+            app.run(Command::Save);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            assert_eq!(saved, as_written(&book_of(&[("xyone()", Some("a"))])));
+        }
+    }
+
+    /// Apply as Suggestion on an agent's rewrite of a notebook's code changes nothing and says
+    /// what does: its marks stood in code that runs. Accept Rewrite puts the code in (#311).
+    #[test]
+    fn a_rewrite_is_never_put_in_a_notebook_as_a_suggestion() {
+        let book = book_of(&[("one()", Some("a"))]);
+        let (dir, mut app) = data_app("run.ipynb", &book);
+        let page = app.active_text().unwrap();
+        let line = page.lines().position(|l| l == "one()").unwrap() + 1;
+        app.threads.push(Thread {
+            id: 1,
+            file: "run.ipynb".to_string(),
+            line,
+            quote: "one()".to_string(),
+            text: "Say how many".to_string(),
+            replies: vec![Reply::new(
+                "Claude Code".to_string(),
+                "Rewrite: one(2)".to_string(),
+            )],
+            ..Thread::default()
+        });
+        app.apply_rewrite(1, false);
+        assert_eq!(app.active_text().unwrap(), page);
+        assert!(!app.editors[0].buffer.is_dirty());
+        let said = app.message.borrow().clone();
+        assert!(said.contains("Accept Rewrite puts it in"), "{said}");
+        assert_eq!(app.threads[0].replies.len(), 1);
+        app.apply_rewrite(1, true);
+        app.run(Command::Save);
+        let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+        assert_eq!(saved, as_written(&book_of(&[("one(2)", Some("a"))])));
+    }
+
     /// A stand-in for the kernel's runner that speaks its side of the conversation.
     fn fake_runner(dir: &Path, first: &str) -> Vec<String> {
         let script = dir.join("runner.py");
@@ -54618,6 +55563,693 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let json: Value = serde_json::from_str(&saved).unwrap();
         assert_eq!(json["cells"][1]["execution_count"], 41);
         assert_eq!(json["cells"][1]["outputs"].as_array().unwrap().len(), 1);
+    }
+
+    /// A notebook's page with words no cell holds isn't saved, by Save or by auto save, and why is
+    /// said with what helps: all of it typed over, it was saved with no cells, and words above
+    /// the first cell were dropped. A page that's empty is a notebook with none (#304).
+    #[test]
+    fn a_notebooks_words_outside_its_cells_are_never_lost_in_a_save() {
+        for auto in [false, true] {
+            for words in ["mine\n", "above", "under the last", "under one", ""] {
+                let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+                app.clock = crate::clock::Clock::stopped();
+                let path = dir.path().join("run.ipynb");
+                let page = app.active_text().unwrap();
+                let words = match words {
+                    "above" => format!("mine\n{page}"),
+                    "under the last" => format!("{}\nmine\n", page.trim_end()),
+                    "under one" => {
+                        format!(
+                            "{}\nmine\n\n<!-- cell new text -->\nMore.\n",
+                            page.trim_end()
+                        )
+                    }
+                    words => words.to_string(),
+                };
+                app.editors[0].set_all_text(&words);
+                if auto {
+                    app.settings.auto_save = Some("after_delay".to_string());
+                    app.settings.auto_save_delay = Some(50);
+                    app.handle(Event::Tick);
+                    app.clock.advance(std::time::Duration::from_millis(120));
+                    app.handle(Event::Tick);
+                } else {
+                    app.run(Command::Save);
+                }
+                let saved = fs::read_to_string(&path).unwrap();
+                if words.is_empty() {
+                    let json: Value = serde_json::from_str(&saved).unwrap();
+                    assert_eq!(json["cells"], serde_json::json!([]));
+                    continue;
+                }
+                assert_eq!(saved, NOTEBOOK);
+                assert_eq!(app.active_text().unwrap(), words);
+                assert!(app.editors[0].buffer.is_dirty());
+                let said = app.message.borrow().clone();
+                assert!(
+                    said.contains("outside its cells") && said.contains("Undo"),
+                    "{said}"
+                );
+            }
+        }
+    }
+
+    /// Every save of the file at `path` fails, on any system, as a folder stands where its new
+    /// text is written first. A read-only file is replaced all the same.
+    fn block_saves(path: &Path) {
+        fs::create_dir(path.with_extension("cellix-tmp")).unwrap();
+    }
+
+    /// As `fake_runner`, answering nothing until the test leaves a file named `go`.
+    fn held_runner(dir: &Path) -> Vec<String> {
+        runner_held_where(dir, "True")
+    }
+
+    /// `fake_runner`, that waits before the cells for which `which` holds.
+    fn runner_held_where(dir: &Path, which: &str) -> Vec<String> {
+        let command = fake_runner(dir, "{'ready': True}");
+        let begins = "    job = json.loads(line)\n";
+        holding(dir, begins, &format!("{begins}    if {which}: held()\n"));
+        command
+    }
+
+    /// Puts `new` for `old` in the stand-in runner, which can call `held` there: it waits for a
+    /// file named `go`, and never outlives the test, its folder or a bound.
+    fn holding(dir: &Path, old: &str, new: &str) {
+        const HELD: &str = "import atexit, json, os, sys, time
+def note(name):
+    with open(name, 'a') as file: file.write('x')
+note('began')
+atexit.register(note, 'ended')
+parent, last = os.getppid(), time.time() + 60
+def held():
+    while not os.path.exists('go'):
+        if os.getppid() != parent or time.time() > last or not os.path.exists('runner.py'):
+            sys.exit(1)
+        time.sleep(0.01)
+";
+        let script = dir.join("runner.py");
+        let body = fs::read_to_string(&script).unwrap();
+        assert!(body.contains(old));
+        fs::write(&script, format!("{HELD}{}", body.replace(old, new))).unwrap();
+    }
+
+    /// Ends the app before its folder goes, and sees that the one runner it had began and has ended.
+    fn end(dir: &TempDir, app: App) {
+        fs::write(dir.path().join("go"), "").unwrap();
+        drop(app);
+        let count = |name| fs::read(dir.path().join(name)).unwrap_or_default().len();
+        let last = std::time::Instant::now() + BACKGROUND;
+        while count("began") == 0 || count("ended") < count("began") {
+            let (began, ended) = (count("began"), count("ended"));
+            assert!(
+                std::time::Instant::now() < last,
+                "{began} began, {ended} ended"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(count("began"), 1, "one runner for the test's one notebook");
+    }
+
+    /// Where the cells of the file at `path` printed something, and what.
+    fn outputs_in(path: &Path) -> Vec<String> {
+        let json: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        (json["cells"].as_array().unwrap().iter())
+            .map(|c| c["outputs"].to_string())
+            .collect()
+    }
+
+    /// A notebook replaced on disk while a cell runs: the result goes to that cell only where
+    /// it's surely the same one, by an id only it has in both, with the same code and no newer
+    /// results; else the file stays as it is, and that's said. It went to whatever cell had the
+    /// place, and ended Cellix where none had (#304).
+    #[test]
+    fn a_running_cells_result_never_lands_in_another_cell() {
+        let (a, b) = (Some("a"), Some("b"));
+        let with = |key: &str, value: Value| {
+            let book = book_of(&[("first()", a), ("second()", b)]);
+            let mut json: Value = serde_json::from_str(&book).unwrap();
+            json["cells"][1][key] = value;
+            json.to_string()
+        };
+        let printed =
+            serde_json::json!([{"output_type": "stream", "name": "stdout", "text": "theirs"}]);
+        let turned = |a, b| book_of(&[("second()", b), ("first()", a)]);
+        for (ids, now, lands) in [
+            ((None, None), book_of(&[("first()", None)]), None),
+            ((None, None), turned(None, None), None),
+            ((a, b), book_of(&[("first()", a)]), None),
+            ((a, b), turned(a, b), Some(0)),
+            ((a, b), book_of(&[("second()", b), ("second()", b)]), None),
+            ((b, b), book_of(&[("first()", a), ("second()", b)]), None),
+            ((a, Some("")), turned(a, Some("")), None),
+            (
+                (a, b),
+                with("source", serde_json::json!(["changed()"])),
+                None,
+            ),
+            ((a, b), with("outputs", printed), None),
+            ((a, b), with("execution_count", serde_json::json!(7)), None),
+            (
+                (a, b),
+                with("metadata", serde_json::json!({"tags": ["x"]})),
+                Some(1),
+            ),
+        ] {
+            let before = book_of(&[("first()", ids.0), ("second()", ids.1)]);
+            let (dir, mut app) = data_app("run.ipynb", &before);
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(held_runner(dir.path()));
+            let (x, y) = find(&screen(&app), "second()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            assert!(screen(&app).text().contains("Running"));
+            fs::write(&path, &now).unwrap();
+            app.editors[0].reload().unwrap();
+            let runs = app.editors[0].notebook.as_ref().unwrap().runs();
+            assert_eq!(runs, usize::from(lands.is_some()), "{now}");
+            fs::write(dir.path().join("go"), "").unwrap();
+            match lands {
+                Some(cell) => {
+                    cell_ran(&mut app, "ran: second()");
+                    cell_ran(&mut app, "idle");
+                    let printed = outputs_in(&path);
+                    for (at, text) in printed.iter().enumerate() {
+                        assert_eq!(text.contains("ran: second()"), at == cell, "{printed:?}");
+                    }
+                }
+                None => {
+                    cell_ran(&mut app, "The result of cell 2 was dropped");
+                    assert!(!screen(&app).text().contains("ran: second()"));
+                    assert_eq!(fs::read_to_string(&path).unwrap(), now);
+                }
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// Another program's file put there the moment new cells are written, or theirs deleted:
+    /// nothing runs by the numbers of cells that aren't there, the person is asked, and the new
+    /// cell, which is nowhere else, keeps its tab unsaved through Cancel and Close (#304).
+    #[test]
+    fn nothing_runs_where_the_file_changed_as_new_cells_were_written() {
+        for command in [Command::RunCell, Command::RunAllCells] {
+            for deleted in [false, true] {
+                let book = book_of(&[("first()", None), ("second()", None)]);
+                let (dir, mut app) = data_app("run.ipynb", &book);
+                let path = dir.path().join("run.ipynb");
+                app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+                let (x, y) = find(&screen(&app), "first()");
+                app.handle(mouse(MouseKind::Left, x, y));
+                app.editors[0].insert_cell(true);
+                typed(&mut app, "fresh()");
+                let theirs = book_of(&[("theirs()", None)]);
+                let (at, text) = (path.clone(), theirs.clone());
+                crate::editor::AFTER_NUMBERED.with(|hook| {
+                    *hook.borrow_mut() = Some(Box::new(move || {
+                        if deleted {
+                            fs::remove_file(&at).unwrap();
+                        } else {
+                            fs::write(&at, &text).unwrap();
+                        }
+                    }));
+                });
+                app.run(command);
+                assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+                assert!(app.kernels.is_empty(), "nothing was sent");
+                let asked = screen(&app).text();
+                let words = if deleted {
+                    "was deleted on disk"
+                } else {
+                    "changed on disk"
+                };
+                assert!(asked.contains(words), "{asked}");
+                key(&mut app, Key::Esc);
+                assert!(app.active_text().unwrap().contains("fresh()"));
+                app.run(Command::CloseTab);
+                let asked = screen(&app).text();
+                assert!(asked.contains("Save changes to run.ipynb"), "{asked}");
+                if deleted {
+                    assert!(!path.exists());
+                } else {
+                    assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+                }
+            }
+        }
+    }
+
+    /// The code of a running cell edited meanwhile, saved plainly or as another new cell is run:
+    /// the old code's result is never put, or saved, under the new code (#304).
+    #[test]
+    fn a_result_never_lands_under_code_edited_since_it_ran() {
+        for with_new_cell in [false, true] {
+            let book = book_of(&[("old()", Some("a")), ("second()", Some("b"))]);
+            let (dir, mut app) = data_app("run.ipynb", &book);
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(held_runner(dir.path()));
+            let (x, y) = find(&screen(&app), "old()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            typed(&mut app, "very_");
+            if with_new_cell {
+                app.editors[0].insert_cell(true);
+                typed(&mut app, "fresh()");
+                app.run(Command::RunCell);
+            } else {
+                app.run(Command::Save);
+            }
+            fs::write(dir.path().join("go"), "").unwrap();
+            cell_ran(
+                &mut app,
+                if with_new_cell {
+                    "ran: fresh()"
+                } else {
+                    "was dropped"
+                },
+            );
+            cell_ran(&mut app, "idle");
+            assert!(!screen(&app).text().contains("ran: old()"));
+            let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(
+                json["cells"][0]["source"],
+                serde_json::json!(["very_old()"])
+            );
+            let printed = outputs_in(&path);
+            assert_eq!(printed[0], "[]", "{printed:?}");
+            if with_new_cell {
+                assert!(printed[1].contains("ran: fresh()"), "{printed:?}");
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// Two cells run, the first done and the second still held.
+    fn first_done(dir: &TempDir, app: &mut App) {
+        app.kernel_command = Some(runner_held_where(dir.path(), "'second' in job['code']"));
+        app.run(Command::RunAllCells);
+        cell_ran(app, "ran: first()");
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while app.editors[0].notebook.as_ref().unwrap().runs() != 1 {
+            assert!(std::time::Instant::now() < deadline);
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Saving one cell's result while another runs keeps what that other's file had: `start`
+    /// cleared it on the page, and closing any tab wrote that over the only copy. Where the
+    /// kernel then stops, it's on the page again too (#304).
+    #[test]
+    fn a_running_cells_last_output_stays_in_its_file_until_the_run_is_done() {
+        let old = r#"[{"name":"stdout","output_type":"stream","text":["kept\n"]}]"#;
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("first()", Some("a")), ("second()", Some("b"))]))
+                .unwrap();
+        book["cells"][1]["outputs"] = serde_json::from_str(old).unwrap();
+        book["cells"][1]["execution_count"] = serde_json::json!(7);
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        let path = dir.path().join("run.ipynb");
+        let kept = |app: &App| {
+            let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(outputs_in(&path)[0].contains("ran: first()"), "{json}");
+            assert_eq!(json["cells"][1]["outputs"], book["cells"][1]["outputs"]);
+            assert_eq!(json["cells"][1]["execution_count"], 7);
+            assert!(!app.editors[0].buffer.is_dirty());
+        };
+        first_done(&dir, &mut app);
+        let other = dir.path().join("other.txt");
+        fs::write(&other, "words\n").unwrap();
+        app.open(&other).unwrap();
+        app.run(Command::CloseTab);
+        assert_eq!(app.editors.len(), 1);
+        kept(&app);
+        app.run(Command::RestartKernel);
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        kept(&app);
+        app.editors[0].refresh_page();
+        assert!(screen(&app).text().contains("kept"));
+        end(&dir, app);
+    }
+
+    /// `fake_runner`, that prints and then does `then` in place of saying it's done.
+    fn runner_that_prints_then(dir: &Path, then: &str) -> Vec<String> {
+        let command = fake_runner(dir, "{'ready': True}");
+        let done = "    print(json.dumps({'id': job['id'], 'done'";
+        holding(dir, done, &format!("    {then}\n{done}"));
+        command
+    }
+
+    /// A cell still running isn't run again, and Run All runs the others and says so: a second
+    /// run cleared what the first had printed, and both went into one output. A cell keeps its
+    /// last output until its turn comes (#304).
+    #[test]
+    fn a_cell_still_running_isnt_run_again() {
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("one()", Some("a")), ("two()", Some("b"))])).unwrap();
+        book["cells"][1]["outputs"] = serde_json::json!([
+            {"name": "stdout", "output_type": "stream", "text": ["kept\n"]}]);
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "ran: one()");
+        for (again, runs) in [(Command::RunCell, 1), (Command::RunAllCells, 2)] {
+            app.say("");
+            app.run(again);
+            let said = app.message.borrow().clone();
+            assert!(said.contains("Cell 1 is still running"), "{said}");
+            let text = screen(&app).text();
+            assert!(
+                text.contains("ran: one()") && text.contains("kept"),
+                "{text}"
+            );
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), runs);
+        }
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "ran: two()");
+        cell_ran(&mut app, "idle");
+        let printed = outputs_in(&dir.path().join("run.ipynb"));
+        assert_eq!(printed[0].matches("ran: one()").count(), 1, "{printed:?}");
+        assert!(!printed[1].contains("kept"), "{printed:?}");
+        end(&dir, app);
+    }
+
+    /// A result that couldn't be saved is only in its tab, so its cell isn't run again until the
+    /// notebook is saved (#304).
+    #[test]
+    fn a_cell_whose_result_couldnt_be_saved_isnt_run_again() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        fs::write(&path, book_of(&[("theirs()", Some("c"))])).unwrap();
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "aren't saved");
+        app.run(Command::RunAllCells);
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Cell 1 has a result that couldn't be saved"),
+            "{said}"
+        );
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        assert!(screen(&app).text().contains("ran: one()"));
+        end(&dir, app);
+    }
+
+    /// Restarting the kernel saves what its cell had printed by then, and says it's partial. A
+    /// copy of the cell's number, even as text, keeps it out of the file (#304).
+    #[test]
+    fn restarting_the_kernel_keeps_what_was_printed() {
+        for copied in [false, true] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            if copied {
+                let page = app.active_text().unwrap() + "\n<!-- cell 0 text -->\nother words\n";
+                app.run(Command::SelectAll);
+                app.paste(&page);
+                app.run(Command::Save);
+            }
+            app.run(Command::RestartKernel);
+            assert!(app.kernels.is_empty());
+            let said = app.message.borrow().clone();
+            assert!(said.contains("its output is partial"), "{said}");
+            for cell in &outputs_in(&dir.path().join("run.ipynb")) {
+                assert_eq!(cell.contains("ran: one()"), !copied, "{cell}");
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// A last result that has come but wasn't looked at yet counts before Close or Quit decides
+    /// that nothing is unsaved: where it can't be saved, it's asked about, and Cancel keeps it
+    /// (#304).
+    #[test]
+    fn a_result_that_comes_as_its_tab_closes_is_asked_about() {
+        // None is Close Others, which keeps a tab that's unsaved.
+        for leave in [Some(Command::CloseTab), Some(Command::Quit), None] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            block_saves(&path);
+            let (sender, events) = crate::wake::channel();
+            sender
+                .send(KernelEvent::Done(app.last_run, Some(3)))
+                .unwrap();
+            app.kernels.values_mut().next().unwrap().events = events;
+            if let Some(leave) = leave {
+                app.run(leave);
+                let text = screen(&app).text();
+                assert!(text.contains("Save changes to run.ipynb"), "{text}");
+                app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+                assert!(!app.quit && app.editors.len() == 1);
+            } else {
+                let other = dir.path().join("other.txt");
+                fs::write(&other, "words\n").unwrap();
+                app.open(&other).unwrap();
+                app.close_tabs_except(Some(1));
+                assert_eq!(app.editors.len(), 2, "the notebook's tab is kept");
+                app.set_active(0);
+            }
+            assert!(screen(&app).text().contains("ran: one()"));
+            fs::remove_dir(path.with_extension("cellix-tmp")).unwrap();
+            app.run(Command::Save);
+            assert!(outputs_in(&path)[0].contains("ran: one()"));
+            end(&dir, app);
+        }
+    }
+
+    /// A finished result that isn't in the file yet, as its tab has unsaved words, isn't lost to
+    /// another run of the cell that ends with nothing printed (#304).
+    #[test]
+    fn a_finished_result_not_yet_saved_outlives_a_run_that_printed_nothing() {
+        let cells = [("one()", Some("a")), ("two()", Some("b"))];
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(held_runner(dir.path()));
+        let (x, y) = find(&screen(&app), "two()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        fs::write(dir.path().join("go"), "").unwrap();
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        assert_eq!(outputs_in(&path)[0], "[]", "the tab has unsaved words");
+        fs::remove_file(dir.path().join("go")).unwrap();
+        app.run(Command::RunCell);
+        assert!(!screen(&app).text().contains("ran: one()"));
+        app.run(Command::RestartKernel);
+        assert!(screen(&app).text().contains("ran: one()"));
+        app.run(Command::Save);
+        assert!(outputs_in(&path)[0].contains("ran: one()"));
+        end(&dir, app);
+    }
+
+    /// A kernel that ends without saying a cell is done ends its run: what it printed is kept
+    /// and saved, without the count of the run before, and is said to be partial (#304).
+    #[test]
+    fn what_a_cell_printed_before_its_kernel_ended_is_saved_as_partial() {
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("one()", Some("a")), ("two()", Some("b"))])).unwrap();
+        for cell in book["cells"].as_array_mut().unwrap() {
+            cell["execution_count"] = serde_json::json!(7);
+        }
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "sys.exit(0)"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while !app.kernels.is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Cell 1 hadn't finished: its output is partial"),
+            "{said}"
+        );
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        assert!(!app.editors[0].buffer.is_dirty());
+        let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(outputs_in(&path)[0].contains("ran: one()"), "{json}");
+        assert_eq!(json["cells"][0]["execution_count"], Value::Null);
+        assert_eq!(json["cells"][1]["execution_count"], 7, "it never ran");
+        end(&dir, app);
+    }
+
+    /// A finished result in the tab alone is the only copy where the notebook couldn't be saved,
+    /// however that was tried: its cell isn't run again until a save succeeds (#304).
+    #[test]
+    fn a_result_a_save_failed_on_is_kept_until_a_save_succeeds() {
+        for replaced in [true, false] {
+            let cells = [("one()", Some("a")), ("two()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+            // As it was, but noting its start and its end.
+            holding(dir.path(), "import", "import");
+            let (x, y) = find(&screen(&app), "two()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            let (x, y) = find(&screen(&app), "one()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            cell_ran(&mut app, "ran: one()");
+            cell_ran(&mut app, "idle");
+            if replaced {
+                fs::write(&path, book_of(&[("theirs()", Some("c"))])).unwrap();
+            } else {
+                block_saves(&path);
+            }
+            app.run(Command::Save);
+            assert_eq!(replaced, app.asking.is_some());
+            if replaced {
+                app.choose(Choice::Cancel);
+                app.asking = None;
+            }
+            app.run(Command::RunCell);
+            let said = app.message.borrow().clone();
+            assert!(
+                said.contains("Cell 1 has a result that couldn't be saved"),
+                "{said}"
+            );
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+            assert!(screen(&app).text().contains("ran: one()"));
+            if replaced {
+                app.choose(Choice::Overwrite);
+            } else {
+                fs::remove_dir(path.with_extension("cellix-tmp")).unwrap();
+                app.run(Command::Save);
+            }
+            assert!(outputs_in(&path)[0].contains("ran: one()"));
+            app.run(Command::RunCell);
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 1);
+            end(&dir, app);
+        }
+    }
+
+    /// What a cell printed before its code was edited is never saved under the new code, by a
+    /// save or by a new cell's number, nor there after the notebook is opened again (#304).
+    #[test]
+    fn what_a_cell_printed_is_never_saved_under_code_edited_before_it_was_done() {
+        for with_new_cell in [false, true] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("old()", Some("a"))]));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            let (x, y) = find(&screen(&app), "old()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            cell_ran(&mut app, "ran: old()");
+            typed(&mut app, "very_");
+            if with_new_cell {
+                app.editors[0].insert_cell(true);
+                typed(&mut app, "fresh()");
+                app.run(Command::RunCell);
+            } else {
+                app.run(Command::Save);
+            }
+            assert_eq!(outputs_in(&path)[0], "[]");
+            fs::write(dir.path().join("go"), "").unwrap();
+            if with_new_cell {
+                cell_ran(&mut app, "ran: fresh()");
+            } else {
+                cell_ran(&mut app, "was dropped");
+            }
+            cell_ran(&mut app, "idle");
+            assert_eq!(outputs_in(&path)[0], "[]");
+            app.editors[0].reload().unwrap();
+            assert!(!screen(&app).text().contains("ran: old()"));
+            end(&dir, app);
+        }
+    }
+
+    /// The result of a cell that's done, while another still runs, is kept as the running one's
+    /// is when the file changes on disk: in its own cell, and saved with the last, or said to
+    /// be dropped where that cell is another now. It vanished without a word (#304).
+    #[test]
+    fn a_finished_cells_result_outlives_a_reload_while_another_runs() {
+        for edited in [false, true] {
+            let cells = [("first()", Some("a")), ("second()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            first_done(&dir, &mut app);
+            let first = if edited { "other()" } else { "first()" };
+            let theirs = book_of(&[cells[1], (first, Some("a"))]);
+            fs::write(&path, &theirs).unwrap();
+            app.editors[0].reload().unwrap();
+            if edited {
+                cell_ran(&mut app, "The result of cell 1 was dropped");
+            }
+            assert_eq!(screen(&app).text().contains("ran: first()"), !edited);
+            fs::write(dir.path().join("go"), "").unwrap();
+            cell_ran(&mut app, "ran: second()");
+            cell_ran(&mut app, "idle");
+            let printed = outputs_in(&path);
+            assert!(printed[0].contains("ran: second()"), "{printed:?}");
+            assert_eq!(printed[1].contains("ran: first()"), !edited, "{printed:?}");
+            end(&dir, app);
+        }
+    }
+
+    /// Results that can't be saved stay in their tab, which is unsaved then, so closing it asks:
+    /// it looked saved, and they went with it (#304). Nor does a close lose a result that waits
+    /// for another cell to end.
+    #[test]
+    fn results_that_arent_saved_leave_their_tab_unsaved() {
+        for last in [false, true] {
+            let cells = [("first()", Some("a")), ("second()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            first_done(&dir, &mut app);
+            let theirs = book_of(&[("theirs()", Some("c"))]);
+            fs::write(&path, &theirs).unwrap();
+            if last {
+                fs::write(dir.path().join("go"), "").unwrap();
+                cell_ran(&mut app, "aren't saved");
+                assert!(app.editors[0].buffer.is_dirty());
+                assert!(screen(&app).text().contains("ran: second()"));
+            }
+            app.run(Command::CloseTab);
+            let text = screen(&app).text();
+            assert!(text.contains("Save changes to run.ipynb"), "{text}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+            end(&dir, app);
+        }
+    }
+
+    /// A cell added and run above one still running moves it: its result follows it.
+    #[test]
+    fn a_running_cells_result_follows_it_past_a_new_cell() {
+        let book = book_of(&[("first()", None), ("second()", None)]);
+        let (dir, mut app) = data_app("run.ipynb", &book);
+        app.kernel_command = Some(held_runner(dir.path()));
+        let (x, y) = find(&screen(&app), "second()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        let (x, y) = find(&screen(&app), "first()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.editors[0].insert_cell(true);
+        typed(&mut app, "fresh()");
+        app.run(Command::RunCell);
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "ran: fresh()");
+        cell_ran(&mut app, "idle");
+        let printed = outputs_in(&dir.path().join("run.ipynb"));
+        assert_eq!(printed.len(), 3);
+        assert_eq!(printed[0], "[]");
+        assert!(printed[1].contains("ran: fresh()"), "{printed:?}");
+        assert!(printed[2].contains("ran: second()"), "{printed:?}");
+        end(&dir, app);
     }
 
     #[test]
@@ -65554,6 +67186,74 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(comments[0].line, 3);
         assert_eq!(comments[0].quote, "two");
         assert!(comments[0].text.contains("keep the numbering"));
+    }
+
+    /// In a run for another program no agent takes a reason, so Reject rejects at once and
+    /// Discard only asks. Words typed anyway are on the clipboard, and none are in a waited
+    /// file or among the comments (#309).
+    #[test]
+    fn no_reason_is_asked_for_where_none_can_be_given() {
+        for waited in ["beta.txt", "bad\u{fffd}.md"] {
+            for typed in [false, true] {
+                let (dir, mut app) = project();
+                let old: String = (0..10).map(|i| format!("line {i}\n")).collect();
+                let file = dir.path().join(waited);
+                fs::write(&file, &old).unwrap();
+                app.open(&file).unwrap();
+                app.wait_on(file.clone());
+                let new = old.replace("line 2\n", "two\n");
+                let mut args = diff_args(&dir, "t", &new);
+                args["old_file_path"] = json!(file);
+                args["new_file_path"] = json!(file);
+                let answer = propose(&mut app, args);
+                let _ = screen(&app);
+                if typed {
+                    // As if typed before the file was waited on.
+                    let asking = app.review.asking().unwrap();
+                    app.view.reject_draft = Some((asking, "keep the numbering".to_string()));
+                }
+                let (x, y) = find(&screen(&app), "Reject");
+                app.handle(mouse(MouseKind::Left, x + 1, y));
+                assert!(matches!(app.view.overlay, Overlay::None), "no field");
+                assert_eq!(answer.try_recv().unwrap(), vec!["DIFF_REJECTED", "t"]);
+                let said = app.message.borrow().clone();
+                assert_eq!(said.contains("on the clipboard"), typed, "{said}");
+                let words = if typed { "keep the numbering" } else { "" };
+                assert_eq!(app.clipboard, words);
+                let outgoing = app.view.outgoing_clipboard.as_deref();
+                assert_eq!(outgoing.unwrap_or_default(), words);
+                assert!(app.view.reject_draft.is_none());
+                assert!(app.comments.lock().unwrap().is_empty());
+                app.finish().unwrap();
+                assert_eq!(fs::read_to_string(&file).unwrap(), old, "{waited}");
+            }
+        }
+    }
+
+    /// As above for a hunk of the working tree, in the waited file itself: Discard asks only
+    /// whether to, and nothing of it is handed back (#309).
+    #[test]
+    fn a_discard_in_a_run_for_another_program_only_asks_whether_to() {
+        let (dir, mut app) = reviewed();
+        let file = dir.path().join("alpha.txt");
+        app.open(&file).unwrap();
+        app.wait_on(file.clone());
+        app.run(Command::OpenDiff);
+        let (x, y) = find(&screen(&app), "[Discard]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        let text = screen(&app).text();
+        assert!(text.contains("Discard this change?"), "{text}");
+        assert!(!text.contains("Why discard it?"), "{text}");
+        assert!(fs::read_to_string(&file).unwrap().contains("CHANGED"));
+        // Cancel is chosen; Discard answers once it has been seen for a moment.
+        app.handle(Event::Key(KeyEvent::plain(Key::Left)));
+        let _ = screen(&app);
+        app.dialog_stood();
+        enter(&mut app);
+        assert!(app.comments.lock().unwrap().is_empty());
+        app.finish().unwrap();
+        let left = fs::read_to_string(&file).unwrap();
+        assert_eq!(left, "first line\nsecond line\n");
     }
 
     #[test]

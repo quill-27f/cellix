@@ -2,6 +2,45 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.3] - 2026-12-25
+
+Before you update:
+- **Restart running workspace servers after the update.** With a server from 0.41.2 or earlier still running, changing the window's size during a drag can set a picture's width, complete a click in a program in the side pane, or type a file's name into an agent's prompt.
+
+### Fixed
+- **A press lands on the button you pressed after a font zoom.** Where Cellix is drawn as pictures in a terminal, a press made just after the size of the characters changed could land on a neighbouring button, Allow instead of Deny for example. Cellix now takes no press from the moment the window changes until it's drawn at its new size, and says so. A drag under way is let go of, so nothing is dropped in the wrong place. The wheel and the keys go on working.
+- **A chat agent can't write over what it hasn't read.** Once it has read part of a file, it may replace that file only if it was given all of what stands there now, saved or not. Otherwise it's told to read the whole file first.
+- **Notebooks and chat agents.** An agent that reads an open notebook gets the notebook itself, your unsaved edits included, and what it writes back is checked before it's taken.
+- **A cell's result goes only under the code that ran.** If that cell's code changed meanwhile, or Cellix can't tell for certain which cell it was after the notebook changed on disk, the result is dropped and Cellix says so. A cell that's running or waiting can't be run again. A finished result that couldn't be saved stays in its tab, and its cell can't be run again until a save succeeds.
+- **Words outside a notebook's cells aren't lost without a word.** Save refuses such a page, keeps your text and tells you to undo or to move the words into a cell.
+- **`cellix --wait` takes several files**, and each gets its own comments. A file that can't be written no longer costs the others theirs, and what couldn't be handed back is printed.
+- **`cellix --wait` leaves the project's waiting comments alone.** It could take them away, or write them into the file it opened.
+
+### Changed
+- **Track Changes doesn't cover notebooks.** Its marks could end up inside a cell's code. Outside changes to a notebook are shown directly, and Apply as Suggestion is refused there; Accept Rewrite works.
+- **Under `cellix --wait`, only the files waited for take comments**, and rejecting an agent's change asks for no reason, as nobody would read it.
+
+### Known
+- **Let a notebook's cells finish before you close its tab, quit or restart the kernel.** After closing the tab, the running cell and the ones waiting still run, and what they print is lost. Quit and Restart Kernel don't stop a cell properly either: it can run on for a while or be cut off.
+- **Look before you undo something in Comments.** Undo puts the whole comment back as it was before, so an answer that has come in since is lost, in the saved file too. If you delete the newest comment and write another, Undo can replace the new one with the old.
+- Comments on a waiting plan can go to another agent that you write to before you answer the plan. Answer the plan first.
+- If you edit or delete a comment on a plan kept outside the project, the agent can still get it as it was. Say what changed in a new comment.
+- If you edit a reply while it's being posted to a remote document, Cellix can show your new words as posted though the document got the old ones. Wait until it's posted.
+- In a narrow notebook, the kernel's status is drawn over the toolbar's icons. The buttons still work.
+- An agent's suggestion that is only a picture's file name is shown empty. Look at the file after Accept Rewrite.
+- If a notebook's kernel itself dies, its cell goes on showing as running. Use Restart Kernel.
+- A change made to a file in the very moment a chat agent writes it can still be lost.
+- Undo From Here takes back work begun while its question is open. Redo brings it back.
+- If you type a reason to reject the same change in two windows at once and the change goes away, only the last one reaches your clipboard.
+- Going back to a point can write a filtered file's filtered text, where a `.gitattributes` that git ignores, or one above a workspace in a subfolder, was removed since. The point to redo has the file as it was.
+- In a workspace that is a folder inside a larger repository, Commit also takes what's staged outside that folder, without showing it. Look at `git status` first.
+- An approved plan can differ from what the agent goes on with, if the plan file changes while you read it. A plan you edit and save before you approve doesn't reach the agent: don't save it first.
+- **Approve on…** answers whichever plan waits when the other machine replies. Leave the plan open until it has.
+- What you type in the first moment after coming back to Cellix's window can be lost, for up to a quarter of a second, or a second in tmux; longest where the terminal is slow to answer or doesn't. If you switch away again in that same moment, Cellix can miss it, and a request that came while you were away may take your first press on return. Look before you press.
+- Over a slow connection, a key, a click or a paste that arrives in pieces can hold the window still until the rest is there. Where another program has left the terminal's input in non-blocking mode, such a click could answer a change that came in between.
+- `cellix server stop --all` can also stop the server of another Cellix data folder that has opened the same project. Name the folder instead.
+- Dismissing an agent's question with × in the terminal can hide its next one. Look at the agent's tab.
+
 ## [0.41.2] - 2026-12-25
 
 Before you update:

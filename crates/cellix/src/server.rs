@@ -1473,6 +1473,12 @@ impl Core {
                     .conn
                     .set_deflate(display.link == cellix_wire::Link::Remote);
                 self.app.set_display(view, &display);
+                // A terminal's window says it again, the same, as it changes with a button down:
+                // what this view drags is let go of. Not a Desktop's, which sizes its panes as
+                // it lays them out, its own dividers' drags among the reasons.
+                if self.clients[index].kind == ClientKind::Terminal {
+                    self.app.with_view(view, App::let_go_of_drags);
+                }
                 // A new size, font or interface size moves what was drawn, even in the same
                 // cells: what the window took before shows nothing to answer, and its
                 // acknowledgements after this only give their credit back (Codex's final
