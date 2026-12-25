@@ -5055,8 +5055,11 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   the status bar says so before its icons, whatever is on the screen; a press opens the page.
   The bar is the workspace's server's to draw, from the totals of the machine it runs on, which
   over SSH it names; the window reads the whole machine only while the page is up. Desktop's
-  sidebar says so at its foot, from what its workspaces' servers say, with no press while it has
-  no Machine page. The state window has no sign yet (#134).
+  sidebar says so at its foot, from what its workspaces' servers say. Its Machine page, in the
+  sidebar, is of the machine Desktop runs on: the CLI's `machine-read` reads it while the page is
+  up, a line of JSON each two seconds, and ends as its input closes. A press on the sign opens
+  that page. For a workspace on another machine the sign names both and the press goes to the
+  workspace: that machine has no page yet. The state window has no sign yet (#134).
   Keep Running has the
   keyboard, and Stop takes no key or press before the window has shown that question, with Stop
   where it is, as long as other dangerous questions stand; another tab takes it down; where the

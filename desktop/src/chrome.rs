@@ -6,6 +6,7 @@ type SidebarGroups = std::collections::BTreeMap<(u8, String), Vec<(Bookmark, Opt
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
     Compass,
+    Gauge,
     Split,
     Sidebar,
     Search,
@@ -56,6 +57,18 @@ pub(super) fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
         );
     };
     match icon {
+        Icon::Gauge => {
+            line(&[
+                (-7., 4.),
+                (-6.5, -0.5),
+                (-3.5, -4.),
+                (0., -5.),
+                (3.5, -4.),
+                (6.5, -0.5),
+                (7., 4.),
+            ]);
+            line(&[(0., 3.), (3.5, -1.5)]);
+        }
         Icon::Compass => {
             p.circle_stroke(center, 7., stroke);
             line(&[(-3., 3.), (-1., -1.), (3., -3.), (1., 1.), (-3., 3.)]);
@@ -154,7 +167,7 @@ pub(super) fn draw(ui: &Ui, center: Pos2, icon: Icon, ink: Color32) {
     }
 }
 
-fn accent(ui: &Ui) -> Color32 {
+pub(crate) fn accent(ui: &Ui) -> Color32 {
     if ui.visuals().dark_mode {
         Color32::from_rgb(185, 162, 241)
     } else {
@@ -674,6 +687,19 @@ impl Desktop {
                                 self.toggle_page(Page::Compass);
                             }
 
+                            if !empty
+                                && action(
+                                    ui,
+                                    Icon::Gauge,
+                                    "",
+                                    "Machine",
+                                    self.page == Page::Machine,
+                                )
+                                .clicked()
+                            {
+                                self.toggle_page(Page::Machine);
+                            }
+
                             if action(
                                 ui,
                                 Icon::Search,
@@ -892,23 +918,42 @@ impl Desktop {
     }
 
     /// Says at the sidebar's foot that memory is short where a workspace runs, the one in
-    /// front before the others. Its server reads its own machine, which the tip names by the
-    /// workspace: Desktop has no Machine page yet, so it takes no press.
-    fn memory_sign(&self, ui: &mut Ui) {
-        let front = self.tabs.get(self.current).into_iter();
-        let short = front.chain(&self.tabs).find_map(|tab| {
-            let short = tab.client.memory_short()?;
-            Some((&tab.entry.name, short.free))
-        });
-        let Some((name, free)) = short else {
+    /// front before the others. Its server reads its own machine. For one on the machine
+    /// Desktop runs on, a press opens the Machine page; another has no page here yet, so the
+    /// press goes to its workspace.
+    fn memory_sign(&mut self, ui: &mut Ui) {
+        let front = self.tabs.get(self.current).map(|_| self.current);
+        let short = (front.into_iter())
+            .chain(0..self.tabs.len())
+            .find_map(|at| Some((at, self.tabs[at].client.memory_short()?.free)));
+        let Some((at, free)) = short else {
             return;
         };
-        let free = free.map(|bytes| format!(": {:.1} GB free", bytes as f64 / f64::from(1 << 30)));
-        let words = egui::RichText::new("Memory short").color(crate::alerts::approval_colour(ui));
-        ui.label(words).on_hover_text(format!(
-            "Memory is short where {name} runs{}",
-            free.unwrap_or_default()
-        ));
+        let entry = &self.tabs[at].entry;
+        let here = entry.kind == Kind::Local;
+        let free = free.map(|bytes| format!("{:.1} GB free", bytes as f64 / f64::from(1 << 30)));
+        let (words, tip) = if here {
+            let free = free.map_or_else(String::new, |free| format!(" · {free}"));
+            (
+                format!("Memory short{free}"),
+                "See what holds it".to_string(),
+            )
+        } else {
+            let tip = free.map_or_else(String::new, |free| format!("{free}. "));
+            (
+                format!("Memory short · {} · {}", entry.destination(), entry.name),
+                format!("{tip}Go to {}", entry.name),
+            )
+        };
+        let words = egui::RichText::new(words).color(crate::alerts::approval_colour(ui));
+        let sign = ui.add(egui::Button::new(words).frame(false).truncate());
+        if sign.on_hover_text(tip).clicked() {
+            if here {
+                self.page = Page::Machine;
+            } else {
+                self.select(at);
+            }
+        }
     }
 
     fn sidebar(&mut self, ui: &mut Ui) {
@@ -960,6 +1005,17 @@ impl Desktop {
         .clicked()
         {
             self.toggle_page(Page::Compass);
+        }
+        if action(
+            ui,
+            Icon::Gauge,
+            "Machine",
+            "Machine",
+            self.page == Page::Machine,
+        )
+        .clicked()
+        {
+            self.toggle_page(Page::Machine);
         }
         ui.separator();
         let groups = self.sidebar_groups();

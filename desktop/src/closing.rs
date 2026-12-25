@@ -1505,7 +1505,7 @@ fn desktop_says_at_the_sidebars_foot_that_memory_is_short() {
         crate::tests::painted(app, ctx, vec![]);
         crate::tests::painted(app, ctx, vec![])
             .iter()
-            .any(|(words, _)| words == "Memory short")
+            .any(|(words, _)| words.starts_with("Memory short"))
     };
     assert!(!says(&mut app, &ctx));
     let short = Some(MemoryShort {
@@ -1513,4 +1513,22 @@ fn desktop_says_at_the_sidebars_foot_that_memory_is_short() {
     });
     app.tabs[0].client.pretend_workspace(&summary(short));
     assert!(says(&mut app, &ctx));
+    // Pressed, it opens the page that shows what holds it.
+    let words = crate::tests::painted(&mut app, &ctx, vec![]);
+    let (_, at) = (words.iter())
+        .find(|(words, _)| words.starts_with("Memory short"))
+        .unwrap();
+    let pos = *at + egui::vec2(4., 4.);
+    for pressed in [true, false] {
+        let button = egui::PointerButton::Primary;
+        let modifiers = Default::default();
+        let press = egui::Event::PointerButton {
+            pos,
+            button,
+            pressed,
+            modifiers,
+        };
+        crate::tests::painted(&mut app, &ctx, vec![egui::Event::PointerMoved(pos), press]);
+    }
+    assert!(app.page == Page::Machine);
 }

@@ -23043,5 +23043,19 @@
     "title": "Desktop's sidebar foot says memory is short",
     "test": "desktop_says_at_the_sidebars_foot_that_memory_is_short",
     "passes": false
+  },
+  {
+    "id": "machine-tab-desktop-unread",
+    "milestone": 17,
+    "title": "Desktop's Machine page says why it can't be read",
+    "test": "desktop_says_why_the_machine_cant_be_read",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-desktop-reader-ends",
+    "milestone": 17,
+    "title": "Desktop's Machine page leaves no reader behind",
+    "test": "desktop_leaves_no_machine_reader_behind",
+    "passes": false
   }
 ]

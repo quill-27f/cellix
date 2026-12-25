@@ -625,6 +625,8 @@ pub struct Terminal {
     /// A Go to Tab from Desktop's Notifications, by the key of what it opens, held for the
     /// workspace to be back, with when it was pressed (`go_to_tab`).
     going: Option<(String, std::time::Instant)>,
+    /// The session Go to Tab on the Machine page asked for, till the workspace is live.
+    looking: Option<(String, std::time::Instant)>,
     /// Said once per connection why this machine's console can't carry pages (#179).
     told_pages: bool,
     /// What Restart Workspace Server came to, on the workspace's banner.
@@ -782,6 +784,7 @@ impl Terminal {
             light: false,
             warning: None,
             going: None,
+            looking: None,
             told_pages: false,
             restart: None,
             offered: None,
@@ -1171,6 +1174,29 @@ impl Terminal {
         self.go_when_live(true);
     }
 
+    /// Brings forward the tab of the agent or terminal `session` names, as Go to Tab on the
+    /// Machine page asks: at once where the workspace is live, else as soon as it is.
+    pub(super) fn look_at(&mut self, session: String) {
+        self.looking = Some((session, std::time::Instant::now()));
+        self.look_when_live();
+    }
+
+    fn look_when_live(&mut self) {
+        let Some((_, asked)) = &self.looking else {
+            return;
+        };
+        // A press long ago moves nothing under the person now.
+        if asked.elapsed() > std::time::Duration::from_secs(10) {
+            self.looking = None;
+        } else if self.live()
+            && let Some((session, _)) = self.looking.take()
+            && let Some(view) = self.view.as_mut()
+        {
+            let command = cellix_wire::WireCommand::LookAtAgent(session);
+            view.send(&cellix_wire::ClientMsg::Command(command));
+        }
+    }
+
     /// Dismiss on Desktop's Notifications: its server lets go of what waits under `key`, only
     /// while it's the `occurrence` shown. A server before 1.34 can't tell which was meant, and
     /// isn't asked.
@@ -1198,6 +1224,7 @@ impl Terminal {
     /// tab or pressed another row, so nothing opens under them later.
     pub(super) fn drop_going(&mut self) {
         self.going = None;
+        self.looking = None;
     }
 
     /// Sends the Go to Tab held for the workspace to be back (`go_to_tab`).
@@ -2015,6 +2042,7 @@ impl Terminal {
     }
 
     pub fn tick(&mut self, ctx: &Context) {
+        self.look_when_live();
         self.light = !ctx.global_style().visuals.dark_mode;
         if self.session.is_none() {
             self.recovery.sharing = self.link.active();

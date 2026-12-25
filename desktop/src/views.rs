@@ -10,6 +10,7 @@ impl Desktop {
             Page::Settings => self.settings(ui),
             Page::Notifications => self.notifications(ui),
             Page::Compass => self.compass(ui),
+            Page::Machine => self.machine_page(ui),
             Page::Close | Page::Diagnostics => {} // Drawn over the active session.
             Page::Session => {}
         }

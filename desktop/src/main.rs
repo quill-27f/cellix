@@ -14,6 +14,7 @@ mod graphics;
 mod grid_paint;
 mod launcher;
 mod machines;
+mod monitor;
 mod native;
 mod preferences;
 mod quit;
@@ -375,6 +376,7 @@ impl Tab {
 enum Page {
     Compass,
     Notifications,
+    Machine,
     Home,
     Session,
     Edit,
@@ -386,6 +388,8 @@ enum Page {
 
 struct Desktop {
     mark: egui::TextureHandle,
+    /// The Machine page's reading, while it's up.
+    monitor: monitor::Monitor,
     split: Option<[usize; 2]>,
     /// The pair last split, kept by what each side opens so a closed tab can't shift it.
     last_split: Option<[Bookmark; 2]>,
@@ -487,6 +491,7 @@ impl Desktop {
             tabs: vec![],
             current: 0,
             page: Page::Home,
+            monitor: Default::default(),
             closing: Default::default(),
             login: Default::default(),
             machine: None,
@@ -1153,11 +1158,13 @@ impl Desktop {
         }
         let content = egui::Frame::NONE
             .fill(ui.visuals().panel_fill)
-            .inner_margin(if matches!(self.page, Page::Session | Page::Compass) {
-                0
-            } else {
-                18
-            });
+            .inner_margin(
+                if matches!(self.page, Page::Session | Page::Compass | Page::Machine) {
+                    0
+                } else {
+                    18
+                },
+            );
         egui::CentralPanel::default().frame(content).show(ui, |ui| {
             if self.page == Page::Session {
                 // Do not forward the search field’s Enter, paste, or a switch shortcut
@@ -1188,6 +1195,8 @@ impl Desktop {
                 self.workspace(ui, size);
             } else if self.page == Page::Compass {
                 self.compass(ui);
+            } else if self.page == Page::Machine {
+                self.machine_page(ui);
             } else {
                 egui::ScrollArea::vertical()
                     .id_salt(self.page as u8)
@@ -1385,6 +1394,7 @@ impl eframe::App for Desktop {
         self.accept_guest_folders();
         self.dismiss_finished_shells();
         self.notify(ctx);
+        self.read_machine(ctx);
         self.updates.poll();
         if self.updates.busy() {
             ctx.request_repaint_after(std::time::Duration::from_millis(300));
