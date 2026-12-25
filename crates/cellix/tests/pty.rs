@@ -16382,7 +16382,8 @@ fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
         });
         ours.cloned().unwrap_or_default()
     };
-    answered_pid(&server);
+    let window = screen.child.process_id().unwrap();
+    assert_ne!(answered_pid(&server), u64::from(window));
     click_on(&mut screen, "Memory short");
     screen.wait_for("Memory is running short");
 }
