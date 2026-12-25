@@ -1429,6 +1429,38 @@ mod tests {
         }
     }
 
+    /// A message whose text the agent had no room for is entered by nothing, and its sender hears
+    /// that it didn't go; so does one whose Enter alone was refused.
+    #[test]
+    fn a_message_that_wasnt_taken_is_answered_and_not_entered() {
+        let (_dir, mut app, fake) = project();
+        let _lead = lead(&mut app, &fake);
+        let index = app.member_index("claude-1").unwrap();
+        let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
+        let mut told = |room: usize| {
+            budget.room(room);
+            let sending = call(&mut app, &Caller::default(), send("claude-1", "carry on"));
+            let said = answered(&mut app, &sending);
+            let (got, refused) = budget.took();
+            (said, got, refused)
+        };
+        let (said, whole, _) = told(1 << 20);
+        assert_eq!(said.code, code::OK, "{said:?}");
+        assert!(
+            whole.contains("carry on") && whole.ends_with('\r'),
+            "{whole:?}"
+        );
+        // Room for an Enter.
+        let (said, got, refused) = told(1);
+        assert_eq!(said.code, code::FAILED, "{said:?}");
+        assert!(said.error.contains("so this wasn't sent"), "{said:?}");
+        assert_eq!((got.as_str(), refused), ("", 1));
+        let (said, got, refused) = told(whole.len() - 1);
+        assert_eq!(said.code, code::FAILED, "{said:?}");
+        assert!(said.error.contains("press Enter there"), "{said:?}");
+        assert_eq!((got.as_str(), refused), (whole.trim_end_matches('\r'), 1));
+    }
+
     /// A start's card says more than a row can (the task, where it runs, its program by
     /// name): its row takes Deny and Go to Tab, never Allow (codex-106 on 6aaa16f3, 3).
     #[test]

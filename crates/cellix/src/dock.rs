@@ -827,13 +827,15 @@ fn pty_size((columns, rows): (u16, u16), (width, height): CellPixels) -> PtySize
     }
 }
 
-/// Why a program has none of what was pasted.
+/// Why a program has none of what was pasted or sent, or hasn't had it entered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Unpasted {
     /// A file's path that would be keys in part.
     Control,
     /// It has left megabytes unread, and takes no more.
     Unread,
+    /// The same of a message's Enter alone: the text before it went.
+    Unentered,
 }
 
 impl Unpasted {
@@ -844,6 +846,7 @@ impl Unpasted {
             Self::Unread => {
                 format!("{name} hasn't read what was sent to it, so this wasn't sent")
             }
+            Self::Unentered => format!("{name} has the text but not its Enter: press Enter there"),
         }
     }
 }
@@ -2366,35 +2369,46 @@ impl Session {
         went
     }
 
-    /// Sends a whole message, as if typed and entered.
-    pub fn send_line(&mut self, text: &str) {
+    /// Sends a whole message, as if typed and entered. Where its text was refused there's no
+    /// Enter either: that would send what the person had begun there.
+    pub fn send_line(&mut self, text: &str) -> Result<(), Unpasted> {
         if let Some(tab) = &mut self.acp {
             tab.paste(text);
             tab.submit();
-            return;
+            return Ok(());
         }
-        self.put(text);
-        self.note_entered();
-        self.write(b"\r");
+        self.deliver(text)?;
+        self.enter()
     }
 
     /// Types a message from an agent in, as a paste, for `submit` to enter a moment later, so
-    /// the program sees the two apart.
-    pub fn deliver(&mut self, text: &str) {
-        self.put(text);
+    /// the program sees the two apart. Where it's refused, there's nothing to enter.
+    pub fn deliver(&mut self, text: &str) -> Result<(), Unpasted> {
+        match self.put(text) {
+            true => Ok(()),
+            false => Err(Unpasted::Unread),
+        }
     }
 
     /// Enters what `deliver` typed, and whatever the person had begun with it.
-    pub fn submit(&mut self) {
+    pub fn submit(&mut self) -> Result<(), Unpasted> {
         if let Some(tab) = &mut self.acp {
             tab.submit();
-            self.prompted = Some(std::time::Instant::now());
-            return;
+        } else {
+            self.enter()?;
+            self.typed.draft = 0;
+        }
+        self.prompted = Some(std::time::Instant::now());
+        Ok(())
+    }
+
+    /// Enter, behind text of Cellix's own that went.
+    fn enter(&mut self) -> Result<(), Unpasted> {
+        if !self.sends(b"\r") {
+            return Err(Unpasted::Unentered);
         }
         self.note_entered();
-        self.write(b"\r");
-        self.typed.draft = 0;
-        self.prompted = Some(std::time::Instant::now());
+        Ok(())
     }
 
     /// What its row says while it's kept only because the agent that started it can't be
@@ -5983,6 +5997,8 @@ struct Spent {
     room: usize,
     got: Vec<u8>,
     refused: usize,
+    /// The writer it stands in for: a terminal's says the input has ended as it's dropped.
+    _before: Option<Box<dyn Write + Send>>,
 }
 
 #[cfg(test)]
@@ -5990,7 +6006,8 @@ impl Budget {
     /// What's sent to `session` goes here from now on.
     pub(crate) fn of(session: &mut Session) -> Self {
         let budget = Self::default();
-        session.writer = Box::new(budget.clone());
+        let before = std::mem::replace(&mut session.writer, Box::new(budget.clone()));
+        budget.0.lock().unwrap()._before = Some(before);
         budget
     }
 
@@ -6716,6 +6733,34 @@ mod tests {
         assert_eq!(session.typed.draft, "@alpha.txt ".len());
         session.key(KeyEvent::plain(Key::Enter));
         assert_eq!(session.queued(), ["ok", "@alpha.txt"]);
+    }
+
+    /// Enter goes only behind a message's own text: where that was refused, it would send what
+    /// the person had begun there. And whoever sent it hears which of the two it was.
+    #[test]
+    fn a_message_is_entered_only_where_its_text_went() {
+        let (_program, mut session) = fed();
+        let budget = Budget::of(&mut session);
+        // Room for an Enter, and for all but one letter.
+        for room in [0, 1, 4] {
+            budget.room(room);
+            assert_eq!(session.send_line("words"), Err(Unpasted::Unread));
+            assert_eq!(budget.took(), (String::new(), 1), "room for {room}");
+            assert_eq!(session.deliver("words"), Err(Unpasted::Unread));
+            assert_eq!(budget.took(), (String::new(), 1), "room for {room}");
+        }
+        budget.room(5);
+        assert_eq!(session.send_line("words"), Err(Unpasted::Unentered));
+        assert_eq!(budget.took(), ("words".to_string(), 1));
+        budget.room(5);
+        assert_eq!(session.deliver("words"), Ok(()));
+        assert_eq!(session.submit(), Err(Unpasted::Unentered));
+        assert_eq!(budget.took(), ("words".to_string(), 1));
+        budget.room(12);
+        assert_eq!(session.send_line("words"), Ok(()));
+        assert_eq!(session.deliver("words"), Ok(()));
+        assert_eq!(session.submit(), Ok(()));
+        assert_eq!(budget.took(), ("words\rwords\r".to_string(), 0));
     }
 
     #[test]

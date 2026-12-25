@@ -1530,7 +1530,11 @@ impl Team {
             }
             let session = &mut sessions[index];
             let typed = if session.typed.hold(quiet, draft).is_zero() {
-                session.deliver(&text);
+                if let Err(why) = session.deliver(&text) {
+                    let error = format!("{}; try again later", why.said(&name));
+                    answer(&pending.reply, Answer::fail(code::FAILED, error));
+                    return None;
+                }
                 Some(Instant::now())
             } else if Instant::now() >= pending.until {
                 let error = format!(
@@ -1560,7 +1564,10 @@ impl Team {
             };
             return Some(step);
         }
-        sessions[index].submit();
+        if let Err(why) = sessions[index].submit() {
+            answer(&pending.reply, Answer::fail(code::FAILED, why.said(&name)));
+            return None;
+        }
         *self.messages.entry(name.clone()).or_default() += 1;
         match then {
             Then::Reply(out) => {

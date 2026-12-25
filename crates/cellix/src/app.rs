@@ -4490,8 +4490,11 @@ impl App {
             let file = self.pending_review.take().unwrap_or_default();
             let (text, ids, _) = self.review_asked(&file);
             if let Some(session) = self.dock.agent_mut() {
-                session.send_line(&text.replace('\n', " "));
-                self.mark_told(&ids);
+                let sent = session.send_line(&text.replace('\n', " "));
+                match sent.map_err(|why| why.said(&session.name)) {
+                    Ok(()) => self.mark_told(&ids),
+                    Err(why) => self.say(why),
+                }
             }
             return true;
         }
@@ -21674,7 +21677,11 @@ impl App {
         };
         let name = session.name.clone();
         // Sent as one line, because a newline in a prompt box would submit it early.
-        session.send_line(&text.replace('\n', " "));
+        // Not taken, they all wait as they did.
+        if let Err(why) = session.send_line(&text.replace('\n', " ")) {
+            self.say(why.said(&name));
+            return;
+        }
         if let Ok(mut pending) = self.comments.lock() {
             pending.clear();
         }
@@ -24002,10 +24009,15 @@ impl App {
                         self.say("Sending it to Claude Code. Its answer lands here");
                     }
                     (Some(message), Some(session)) => {
-                        session.send_line(&message);
-                        self.go_alone(&message);
-                        self.mark_told(&[id]);
-                        self.say("Sent to the agent. Its answer lands here");
+                        let sent = session.send_line(&message);
+                        match sent.map_err(|why| why.said(&session.name)) {
+                            Ok(()) => {
+                                self.go_alone(&message);
+                                self.mark_told(&[id]);
+                                self.say("Sent to the agent. Its answer lands here");
+                            }
+                            Err(why) => self.say(why),
+                        }
                     }
                     // Something's already at work on this project, outside the pane. Its
                     // hook hands it this comment, so there's nothing to start.
@@ -24462,9 +24474,14 @@ impl App {
             self.mark_told(&ids);
             self.say(format!("Asked the agent to check your review{left}"));
         } else if let Some(session) = self.dock.agent_mut() {
-            session.send_line(&text.replace('\n', " "));
-            self.mark_told(&ids);
-            self.say(format!("Asked the agent to check your review{left}"));
+            let sent = session.send_line(&text.replace('\n', " "));
+            match sent.map_err(|why| why.said(&session.name)) {
+                Ok(()) => {
+                    self.mark_told(&ids);
+                    self.say(format!("Asked the agent to check your review{left}"));
+                }
+                Err(why) => self.say(why),
+            }
         } else {
             self.pending_review = Some(file);
             self.refresh_agents();
@@ -54916,6 +54933,32 @@ chmod +x terminal-browser"#,
         assert!(app.comments.lock().unwrap().is_empty());
     }
 
+    /// Comments sent to an agent that has no room for them aren't sent: no Enter goes, the bar
+    /// says why, and they wait to be sent again.
+    #[test]
+    fn comments_an_agent_has_no_room_for_still_wait() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.run(Command::AddComment);
+        typed(&mut app, "Why this");
+        enter(&mut app);
+        session(&mut app, "echo ready; sleep 9");
+        let budget = crate::dock::Budget::of(app.dock.agent_mut().unwrap());
+        // Room for an Enter.
+        budget.room(1);
+        app.run(Command::SendToAgent);
+        assert_eq!(budget.took(), (String::new(), 1));
+        let said = app.message.borrow().clone();
+        assert!(said.ends_with("so this wasn't sent"), "{said}");
+        assert_eq!(app.comments.lock().unwrap().len(), 1);
+        budget.room(1 << 20);
+        app.run(Command::SendToAgent);
+        let (got, refused) = budget.took();
+        assert!(got.contains("Why this") && got.ends_with('\r'), "{got:?}");
+        assert_eq!(refused, 0);
+        assert!(app.comments.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn with_no_pane_comments_wait_for_the_next_prompt() {
         let (dir, mut app) = project();
@@ -55625,7 +55668,7 @@ chmod +x terminal-browser"#,
         shows(&mut app, "step one");
         assert!(app.agents.running.is_empty(), "nothing said yet");
 
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         let working = |app: &App| app.agents.running.iter().any(|a| a.state == Working);
         until(&mut app, "working", working);
         let said = &app.agents.running[0];
@@ -55644,7 +55687,7 @@ chmod +x terminal-browser"#,
 
         // Blocked is needing the person, with what it says, in the inbox, and going to it
         // brings the tab it came from forward, though that's a shell's.
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         until(&mut app, "needing you", |app| app.agents.needing_you() == 1);
         assert_eq!(app.agents.running[0].state, NeedsYou);
         assert_eq!(app.tile_state(), TileState::NeedsYou);
@@ -55660,7 +55703,7 @@ chmod +x terminal-browser"#,
         assert_eq!((app.dock.front, app.dock.active), (Front::Session, Some(0)));
 
         // Done is a finished turn, with its message, and no longer asking.
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         shows(&mut app, "step two");
         until(&mut app, "done", |app| app.agents.needing_you() == 0);
         let done = app.inbox.items.iter().find(|w| w.kind == Waits::Finished);
@@ -55669,7 +55712,7 @@ chmod +x terminal-browser"#,
         assert!(matches!(app.tile_state(), TileState::Done(_)));
 
         // Clear takes it all back.
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         shows(&mut app, "step three");
         until(&mut app, "cleared", |app| app.agents.running.is_empty());
     }
@@ -55685,7 +55728,7 @@ chmod +x terminal-browser"#,
         let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
         app.start_session(crate::agents::SHELL.0, &argv, &[], &root);
         until(&mut app, "asking", |app| app.agents.needing_you() == 1);
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         until(&mut app, "ended", |app| app.agents.running.is_empty());
         assert!(app.inbox.items.is_empty(), "{:?}", app.inbox.items);
 
@@ -55706,7 +55749,7 @@ chmod +x terminal-browser"#,
             .collect();
         assert_eq!(sessions, ["s1"], "only the hooks' word");
         app.serve(Request::Agent(agent(Ended, "Ended")));
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         until(&mut app, "heard", |app| app.agents.needing_you() == 1);
         assert_eq!(
             app.agents.running[0].agent, "Claude Code",

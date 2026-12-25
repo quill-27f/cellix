@@ -1125,7 +1125,7 @@ fn a_message_sent_while_an_acp_turn_runs_waits_for_it() {
     send(&mut app, "a slow one");
     until_shown(&mut app, "Think for a long while");
     // Sent as Cellix or another agent sends to a tab.
-    app.dock.sessions[index].send_line("and then this");
+    app.dock.sessions[index].send_line("and then this").unwrap();
     until_shown(&mut app, "1 message waits");
     key(&mut app, Key::Esc);
     let grid = until_shown(&mut app, "▎ and then this");

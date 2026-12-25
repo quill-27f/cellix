@@ -10381,5 +10381,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - In a session that a host runs, that a paste went means it was handed to the host. The host's own queue to the program can be full too, and what it refuses there isn't said. So the bar says that a dragged file was sent, no longer that it was given; Pasted stays.
 - A file dragged onto an agent gets the same answer, where it was always said to be given (#407). A window on the state route gets it as the reason its action was refused, where nothing was said.
 - The bar's words are "so this wasn't sent" now, since they're of a file too.
-- Left, by reading: a message sent whole (`send_line`) that was refused still has its Enter sent, which could send what stood there if room came between the two.
+- Not compiled and not run yet.
+
+## A message is entered only behind its own text (found with #324; claude-leads)
+
+- A message to an agent is its text and then an Enter. Where the agent had stopped reading and the text was refused, the Enter was sent all the same: with room come between the two, it sent whatever the person had begun there. No Enter goes now without the text (`send_line`, `deliver`, `submit`).
+- Whoever sends hears it. Comments that didn't go keep waiting and the bar says why, where they were marked as sent; a comment on a web page is queued for the next prompt; a to-do isn't marked as given to a tab; `cellix agent send` fails with the reason.
+- Where the text went and only its Enter was refused, the words say to press Enter there. The comments in it still count as waiting, so they can go a second time.
+- A to-do given to an agent with a name goes by `cellix agent send`'s way, whose answer nobody hears there: it's marked as given whatever comes of it, as before.
 - Not compiled and not run yet.

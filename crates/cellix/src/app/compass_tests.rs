@@ -2959,7 +2959,7 @@ fn a_catch_up_whose_agent_never_says_its_ready_is_given_the_work_at_its_prompt()
 
     // The person answers it in its tab; it waits at its prompt, and is given the work.
     let index = app.member_index("catch-up").unwrap();
-    app.dock.sessions[index].send_line("1");
+    app.dock.sessions[index].send_line("1").unwrap();
     agent_shows(&mut app, "given the work");
     agent_shows(&mut app, "got: Your notes wait for the person's yes");
     until(&mut app, "said it's reading", |t| {

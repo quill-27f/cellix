@@ -279,7 +279,7 @@ fn an_agent_typed_at_a_shells_prompt_is_named_by_its_conversation() {
         lines.iter().any(|line| line.contains(words))
     };
     until(&mut app, "a prompt", |app| printed(app, "ready$"));
-    app.dock.sessions[0].send_line("claude 60");
+    app.dock.sessions[0].send_line("claude 60").unwrap();
     let said = |app: &App| app.dock.sessions[0].lines().join(" / ");
     let deadline = Instant::now() + Duration::from_secs(60);
     while app.dock.sessions[0].running_program().is_none() {
@@ -395,7 +395,7 @@ fn each_of_several_agents_typed_at_shells_prompts_is_its_own_tabs() {
         })
     });
     for session in app.dock.sessions.iter_mut().take(count) {
-        session.send_line("claude 60");
+        session.send_line("claude 60").unwrap();
     }
     until(&mut app, "something in front of each", |app| {
         (0..count).all(|i| app.dock.sessions[i].running_program().is_some())

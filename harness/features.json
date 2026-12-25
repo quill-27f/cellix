@@ -25046,5 +25046,12 @@
     "title": "What the bar says of a paste or a dragged file is what became of that one, in a tab, in peek and in a state window",
     "test": "the_bar_says_of_each_paste_what_became_of_that_one",
     "passes": false
+  },
+  {
+    "id": "a-message-is-entered-behind-its-text",
+    "milestone": 17,
+    "title": "A message is entered only where its own text was taken, and whoever sent it hears when it wasn't",
+    "test": "a_message_is_entered_only_where_its_text_went",
+    "passes": false
   }
 ]
