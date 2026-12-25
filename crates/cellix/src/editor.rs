@@ -1972,12 +1972,19 @@ impl Editor {
         (self.line_text(line), rope.line_to_char(line))
     }
 
-    /// Enter on a page continues lists and quotes, and ends them on an empty item.
-    fn enter_on_page(&mut self) {
+    /// Enter on a page continues lists and quotes, and ends them on an empty item. A line of code
+    /// that begins as one does is neither.
+    fn enter_on_page(&mut self, area: Rect) {
         let (line, start) = self.line_of_head();
+        let marks = start..start + rendered::hidden_prefix(&line);
+        let intent = if hides(&self.page(area), marks) {
+            rendered::enter_intent(&line)
+        } else {
+            Intent::Plain
+        };
         let head = self.selections.primary().head;
         let at_end = head == start + line.chars().count();
-        match rendered::enter_intent(&line) {
+        match intent {
             Intent::Continue(marker) if at_end => {
                 let text = self.with_its_ends(&format!("\n{marker}"));
                 self.buffer.replace(&mut self.selections, &text);
@@ -3435,7 +3442,7 @@ impl Editor {
                     true
                 }
                 Command::Newline => {
-                    self.enter_on_page();
+                    self.enter_on_page(text_area);
                     true
                 }
                 Command::Indent => {

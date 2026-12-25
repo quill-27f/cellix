@@ -10331,3 +10331,8 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - Tab made the mistake that Backspace did: a line of code that begins with `# `, `- ` or `> ` was taken for a heading, a list item or a quote, and got two spaces at its start, wherever the caret was. It asks the page now, as Backspace does (`hides`), and code gets its four spaces at the caret.
 - Not compiled and not run yet.
+
+## Enter in a page's code block only starts a line (found with #370; claude-leads)
+
+- Behind a line of code that begins as a list item or a quote does, such as YAML's `- item`, Enter wrote the next `- `, and it took a bare `- ` away. It asks the page first, as Backspace and Tab do.
+- Not compiled and not run yet.

@@ -24983,5 +24983,12 @@
     "title": "Tab in a code block of a page puts its spaces at the caret, in a line that begins with # too",
     "test": "tab_in_a_code_block_goes_in_at_the_caret",
     "passes": false
+  },
+  {
+    "id": "enter-in-a-code-block",
+    "milestone": 17,
+    "title": "Enter in a code block of a page only starts a line, behind - , 1. or > too",
+    "test": "enter_in_a_code_block_only_starts_a_line",
+    "passes": false
   }
 ]

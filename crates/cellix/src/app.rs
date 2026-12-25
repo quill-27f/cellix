@@ -59577,6 +59577,32 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
     }
 
+    /// Enter in a page's code block starts a line and no more, also behind what begins as a list
+    /// item or a quote does: it wrote the next `- `, and took a bare one away (#370).
+    #[test]
+    fn enter_in_a_code_block_only_starts_a_line() {
+        use cellix_core::{Selection, Selections};
+        for fence in ["~~~", "```"] {
+            for line in ["- item", "- ", "- [ ] ", "1. one", "1. ", "> more", "> "] {
+                let open = format!("{fence}yaml\n{line}");
+                let text = format!("{open}\n{fence}\n");
+                let (_dir, mut app) = page_app(&text);
+                let at = open.chars().count();
+                let active = app.active();
+                app.editors[active].selections = Selections::single(Selection {
+                    anchor: at,
+                    head: at,
+                    goal: None,
+                });
+                key(&mut app, Key::Enter);
+                let after = format!("{open}\n\n{fence}\n");
+                assert_eq!(app.active_text().unwrap(), after, "{line:?}");
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text, "{line:?}");
+            }
+        }
+    }
+
     /// Of what several carets take, a character that two of them hold counts once.
     #[test]
     fn what_two_carets_take_counts_once() {
