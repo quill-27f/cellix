@@ -564,6 +564,8 @@ pub struct Session {
     own_front: Option<(i32, String, std::time::Instant)>,
     /// The id its agent's hooks give the session in it, once they've said anything.
     pub agent_session: Option<String>,
+    /// Which agent its hooks last spoke for in it, and from which process, until it ends.
+    pub spoke: Option<crate::app::Spoke>,
     /// What its program was last told of the keyboard, once it asked to be told (focus
     /// reporting, DECSET 1004): whether the person's keys come to it. None while it hasn't.
     told_keys: Option<bool>,
@@ -1065,6 +1067,7 @@ impl Session {
             shown_running: None,
             own_front: None,
             agent_session: None,
+            spoke: None,
             told_keys: None,
             rejoined: false,
             watching: false,
@@ -1250,6 +1253,12 @@ impl Session {
         front.filter(|front| *front != shell)
     }
 
+    /// The conversation its agent holds, by its id. None where its hooks gave none: an empty id
+    /// is every such agent's, and tells no two apart.
+    pub fn conversation(&self) -> Option<&str> {
+        self.agent_session.as_deref().filter(|id| !id.is_empty())
+    }
+
     /// Notes the conversation its agent holds now, by its id, as its hooks or Claude Code
     /// itself say it. A new one, as /clear, /resume or a new session in the same tab make, is
     /// named afresh: what named the last one doesn't name it.
@@ -1302,6 +1311,7 @@ impl Session {
             return;
         }
         self.agent_session = None;
+        self.spoke = None;
         self.asked = None;
         self.topic = None;
         self.first_asked = None;

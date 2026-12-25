@@ -5688,8 +5688,10 @@ kept with the pane in the folder's `state.json`, by the session's host's socket,
 it again when the next run joins the session, and named nothing it takes its own name again.
 What a tab's mark says comes from the agent's hooks, through the tab whose agent has that
 session's id, or whose agent is the hooks' process (the `pid` their news carries), or else the
-one running tab of that agent, and from a program's own OSC 7501 reports for its tab; hooks win
-there as everywhere.
+one running tab of that agent unless the news is proven to come from elsewhere (#367): it names
+a closed tab, runs in another terminal, or the tab's own agent runs and has spoken. What can't be
+told goes to the tab, as a lost question is worse than one at the wrong tab. It comes too from a
+program's own OSC 7501 reports for its tab; hooks win there as everywhere.
 
 Naming doesn't depend on which `cellix` the hooks run. On a machine with an older `cellix`
 first on the PATH, the hooks sent state, so spinners turned, but no prompt and maybe no

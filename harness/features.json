@@ -23114,5 +23114,131 @@
     "title": "A row of an agent that has stopped since goes to its own card, never to one of its name that runs; with the card closed the agents are listed (#365)",
     "test": "a_row_of_one_stopped_since_goes_to_its_own_card",
     "passes": true
+  },
+  {
+    "id": "news-outside-agent",
+    "milestone": 17,
+    "title": "An agent in another terminal never takes over, marks or rings for the tab of its namesake here (#367)",
+    "test": "an_agent_in_another_terminal_never_takes_its_namesakes_tab",
+    "passes": true
+  },
+  {
+    "id": "news-closed-tab",
+    "milestone": 17,
+    "title": "Late news of a closed tab never goes to its only namesake (#367)",
+    "test": "a_closed_tabs_late_news_never_goes_to_its_namesake",
+    "passes": true
+  },
+  {
+    "id": "news-wrapped-agent",
+    "milestone": 17,
+    "title": "An agent a wrapper runs is found by the process over it where its news has no name (#367)",
+    "test": "an_agent_a_wrapper_runs_is_found_without_a_name",
+    "passes": true
+  },
+  {
+    "id": "news-inner-agent",
+    "milestone": 17,
+    "title": "An agent that a tab's agent runs never takes the tab over, though it inherits its name (#367)",
+    "test": "an_agent_run_by_a_tabs_agent_never_takes_the_tab",
+    "passes": true
+  },
+  {
+    "id": "news-outside-ended",
+    "milestone": 17,
+    "title": "What an agent in another terminal says as it ends takes no tab here (#367)",
+    "test": "an_agent_outside_that_has_ended_takes_no_tab",
+    "passes": true
+  },
+  {
+    "id": "news-two-wrappers",
+    "milestone": 17,
+    "title": "The first question of an agent that two wrappers start reaches the person on its own tab, named or not (#367)",
+    "test": "a_question_through_two_wrappers_is_its_tabs",
+    "passes": true
+  },
+  {
+    "id": "news-program-over",
+    "milestone": 17,
+    "title": "A tab whose first news named the process over it still takes the question of its own program (#367)",
+    "test": "what_runs_a_tabs_program_is_no_agent_over_it",
+    "passes": true
+  },
+  {
+    "id": "news-speaker-over",
+    "milestone": 17,
+    "title": "A speaker over the tab is no evidence of an inner agent, however deep the agent runs (#367)",
+    "test": "a_speaker_over_the_tab_proves_no_inner_agent",
+    "passes": true
+  },
+  {
+    "id": "news-without-id",
+    "milestone": 17,
+    "title": "Agents whose hooks give no session id are told apart by name and process, and a press goes to the one that asks (#367)",
+    "test": "agents_without_a_session_id_are_told_apart",
+    "passes": true
+  },
+  {
+    "id": "news-unplaced-asks",
+    "milestone": 17,
+    "title": "An agent under no tab and in no terminal, which can't be told from a tab's own, asks at the one tab of its name, until the tab's own agent has spoken (#367)",
+    "test": "an_agent_that_cant_be_placed_asks_at_the_tab_until_the_tabs_own_has_spoken",
+    "passes": true
+  },
+  {
+    "id": "news-parent-ended",
+    "milestone": 17,
+    "title": "An agent whose parent process has ended still asks at the tab whose terminal it's in (#367)",
+    "test": "an_agent_whose_parent_ended_still_asks_at_its_tab",
+    "passes": true
+  },
+  {
+    "id": "news-outside-proof",
+    "milestone": 17,
+    "title": "An agent is outside only where its terminal is known to be another: not through tmux, a container, or a process that can't be read (#367)",
+    "test": "only_a_terminal_known_to_be_another_proves_an_agent_outside",
+    "passes": true
+  },
+  {
+    "id": "news-beside-question",
+    "milestone": 17,
+    "title": "Another agent's news from the process of one that asks leaves the question standing, and a press on it goes to its tab (#367)",
+    "test": "another_agents_news_from_the_process_leaves_the_question",
+    "passes": true
+  },
+  {
+    "id": "news-new-session-ends",
+    "milestone": 17,
+    "title": "A new session of the agent that asked, in its process, ends the question nobody can answer any more (#367)",
+    "test": "a_new_session_of_the_agent_that_asked_ends_its_question",
+    "passes": true
+  },
+  {
+    "id": "news-tabs-terminal",
+    "milestone": 17,
+    "title": "An agent in a tab's own terminal asks at that tab, though its parent has ended and another process there has spoken (#367)",
+    "test": "an_agent_in_the_tabs_terminal_asks_there_after_another_has_spoken",
+    "passes": true
+  },
+  {
+    "id": "news-untold-no-proof",
+    "milestone": 17,
+    "title": "News that couldn't be told between two tabs isn't held against its agent once one tab is left (#367)",
+    "test": "news_that_couldnt_be_told_apart_is_no_proof_for_later",
+    "passes": true
+  },
+  {
+    "id": "news-number-again",
+    "milestone": 17,
+    "title": "A process that has the number and session of one proven to be outside is judged by itself (#367)",
+    "test": "a_number_used_again_inherits_no_proof",
+    "passes": true
+  },
+  {
+    "id": "news-beside-same-session",
+    "milestone": 17,
+    "title": "Another agent's news with the session id of one that asks changes nothing, and the one that asked still ends its question (#367)",
+    "test": "another_agents_news_with_the_same_session_leaves_the_question",
+    "passes": true
   }
 ]

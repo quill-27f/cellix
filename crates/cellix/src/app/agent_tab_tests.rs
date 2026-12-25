@@ -253,7 +253,9 @@ fn the_tile_says_what_the_most_urgent_tab_says() {
     use super::TileState;
     let (dir, mut app) = project();
     start(dir.path(), &mut app, "✳ pricing page");
-    let pid = Some(std::process::id());
+    // From the tab's own program, where a real agent's hooks say they run (#367).
+    let pid = app.dock.sessions[0].program_pid();
+    assert!(pid.is_some(), "its program's process");
     let news = |session: &str, agent: &str, state, detail: &str| {
         Request::Agent(AgentEvent {
             session: session.into(),

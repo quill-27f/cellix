@@ -4608,25 +4608,6 @@ fn written(screen: &Screen) -> String {
     String::from_utf8_lossy(&screen.all.lock().unwrap()).into_owned()
 }
 
-/// Has the Cellix in `dir` hear from an agent through its hook, as Claude Code's would.
-#[cfg_attr(not(unix), allow(dead_code))]
-fn hook(dir: &Path, cache: &Path, kind: &str, input: &str) {
-    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
-        .args(["hook", kind])
-        .current_dir(dir)
-        .env("XDG_CACHE_HOME", cache)
-        .stdin(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    child
-        .stdin
-        .take()
-        .unwrap()
-        .write_all(input.as_bytes())
-        .unwrap();
-    assert!(child.wait().unwrap().success());
-}
-
 #[test]
 #[cfg(unix)]
 fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
@@ -4640,11 +4621,37 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
     // in, isn't listed, counted or rung for. A stand-in for Claude Code that waits.
     let bin = tempfile::tempdir().unwrap();
     let claude = bin.path().join("claude");
-    crate::test_program::write_program(
-        &claude,
-        "#!/bin/sh\necho 'stand-in claude'\nexec sleep 60\n",
-    )
-    .unwrap();
+    // It runs its own hooks, as a real one does: from its tab, with what Cellix gave it there.
+    // Each says how it ended, and none is waited for longer than the test would.
+    let script = format!(
+        "#!/bin/sh\necho 'stand-in claude'\ncd '{}' || exit 1\nfor kind in notify stop; do\n  \
+         left={}\n  \
+         until [ -f $kind ]; do\n    \
+         left=$((left - 1)); [ $left -gt 0 ] || exit 1; sleep 0.1\n  \
+         done\n  \
+         cellix hook $kind < $kind > $kind.said 2>&1; echo $? >> $kind.said\n  \
+         mv $kind.said $kind.ended\ndone\nexec sleep 60\n",
+        bin.path().display(),
+        WAIT.as_secs() * 10
+    );
+    crate::test_program::write_program(&claude, script).unwrap();
+    // What it hears of, whole at once.
+    let hook = |kind: &str, input: &str| {
+        let written = bin.path().join(format!("{kind}.part"));
+        std::fs::write(&written, input).unwrap();
+        std::fs::rename(&written, bin.path().join(kind)).unwrap();
+    };
+    // The hook succeeded, to its very end, which can come after its word was heard.
+    let succeeded = |kind: &str| {
+        let ended = bin.path().join(format!("{kind}.ended"));
+        let deadline = Instant::now() + WAIT;
+        while !ended.exists() {
+            assert!(Instant::now() < deadline, "the {kind} hook never ended");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let said = std::fs::read_to_string(&ended).unwrap();
+        assert_eq!(said.lines().last(), Some("0"), "the {kind} hook: {said}");
+    };
     let cellix = Path::new(env!("CARGO_BIN_EXE_cellix")).parent().unwrap();
     let path = std::env::join_paths([bin.path(), cellix, Path::new("/usr/bin"), Path::new("/bin")])
         .unwrap();
@@ -4673,8 +4680,9 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
     );
     let expected = "\x1b]777;notify;Cellix";
     // In front, the person sees it in Cellix, and the terminal isn't asked to say it.
-    hook(dir.path(), cache.path(), "notify", &asking);
+    hook("notify", &asking);
     screen.wait_for("needs you");
+    succeeded("notify");
     std::thread::sleep(Duration::from_millis(500));
     assert!(!written(&screen).contains(expected), "told while in front");
 
@@ -4685,7 +4693,7 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
         r#"{{"cwd":{:?},"session_id":"s1"}}"#,
         root.to_str().unwrap()
     );
-    hook(dir.path(), cache.path(), "stop", &finished);
+    hook("stop", &finished);
     let name = root.file_name().unwrap().to_string_lossy().into_owned();
     let wanted = format!("\x1b]777;notify;Cellix · {name};Claude Code finished its turn\x1b\\");
     let deadline = Instant::now() + WAIT;
@@ -4702,6 +4710,7 @@ fn an_agent_asking_while_cellix_is_behind_becomes_a_terminal_notification() {
         1,
         "one per event"
     );
+    succeeded("stop");
     // Quit from the file, stopping the agent's stand-in.
     let press = |screen: &mut Screen, words: &str| {
         let contents = screen.contents();

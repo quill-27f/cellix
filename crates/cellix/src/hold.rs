@@ -104,6 +104,63 @@ pub fn parent_of(_pid: u32) -> Option<u32> {
     None
 }
 
+/// The process that started `pid` and its program's name, of another user's too: macOS says no
+/// more than that of one, as of `login` over a terminal's shell, or `sudo`. For telling where a
+/// process runs, never for what it may do (`parent_of`).
+#[cfg(target_os = "macos")]
+pub fn over_and_name(pid: u32) -> (Option<u32>, Option<String>) {
+    let Ok(number) = libc::c_int::try_from(pid) else {
+        return (None, None);
+    };
+    // SAFETY: an all-zero proc_bsdshortinfo is a valid value of it, and proc_pidinfo writes at
+    // most the size it's given into it, saying how much it did.
+    let mut info: libc::proc_bsdshortinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdshortinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(number, libc::PROC_PIDT_SHORTBSDINFO, 0, into, size) };
+    if read != size {
+        return (None, None);
+    }
+    let name: Vec<u8> = (info.pbsi_comm.iter())
+        .map(|c| *c as u8)
+        .take_while(|b| *b != 0)
+        .collect();
+    let name = String::from_utf8_lossy(&name).into_owned();
+    (Some(info.pbsi_ppid), Some(name).filter(|n| !n.is_empty()))
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn over_and_name(pid: u32) -> (Option<u32>, Option<String>) {
+    (parent_of(pid), program_name(pid))
+}
+
+/// The terminal `pid` runs in, by its device's number, where the system says that it has one.
+#[cfg(target_os = "linux")]
+pub fn terminal_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (name) state ppid pgrp session tty_nr ...`, and the name can hold brackets.
+    let (_, rest) = stat.rsplit_once(')')?;
+    let terminal: i64 = rest.split_whitespace().nth(4)?.parse().ok()?;
+    u32::try_from(terminal).ok().filter(|device| *device != 0)
+}
+
+#[cfg(target_os = "macos")]
+pub fn terminal_of(pid: u32) -> Option<u32> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    // SAFETY: as `front_group`'s.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    let into = (&raw mut info).cast();
+    let read = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, into, size) };
+    // Without one it's no device, all ones.
+    (read == size && info.e_tdev != 0 && info.e_tdev != u32::MAX).then_some(info.e_tdev)
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub fn terminal_of(_pid: u32) -> Option<u32> {
+    None
+}
+
 /// The folder process `pid` is in now, where the system says: where an agent that moved into
 /// a worktree, or a shell after `cd`, names its files from.
 #[cfg(target_os = "linux")]

@@ -100,6 +100,7 @@ mod kept_ask;
 mod layer;
 pub(crate) mod layouts;
 mod links;
+mod news_place;
 mod peek;
 mod port_list;
 mod remote;
@@ -124,6 +125,7 @@ mod vscode_ui;
 mod worktree;
 mod zooming;
 
+pub use self::news_place::Spoke;
 use self::todos_form::TodoForm;
 use self::view::LetGo;
 pub use self::view::View;
@@ -2758,6 +2760,8 @@ pub struct App {
     /// written again with the rest until the file opens, when they come back into it, so none
     /// is lost or put over another buffer (Codex on #107, 6 to 8).
     kept_aside: Vec<serde_json::Value>,
+    /// Agents proven not to be of the tab their news would have gone to, until they end (#367).
+    outsiders: Vec<news_place::Outsider>,
     /// Copies of the kept tabs and edits that couldn't be proven this folder's, set aside till
     /// the person chooses: those not yet answered first, oldest first (#107).
     kept_waiting: Vec<PathBuf>,
@@ -3108,6 +3112,7 @@ impl App {
             kept_unread: RefCell::new(None),
             unkept: std::cell::RefCell::new(None),
             kept_aside: Vec::new(),
+            outsiders: Vec::new(),
             kept_waiting: Vec::new(),
             kept_line_at: std::cell::Cell::new(None),
             restoring: false,
@@ -15921,6 +15926,12 @@ impl App {
     /// have sent them. An agent typed at a shell's prompt is known by what Claude Code says and
     /// by its hooks' news, which found its tab by its process.
     fn agent_word(&self, index: usize) -> Option<(String, String, String)> {
+        self.agent_said(index)
+            .or_else(|| self.agent_reported(index))
+    }
+
+    /// `agent_word` from what's known to be of tab `index`: what `tab_of` may go by.
+    fn agent_said(&self, index: usize) -> Option<(String, String, String)> {
         let session = self.dock.sessions.get(index)?;
         let in_front = session.agent_in_front();
         if session.browser || (session.shell && in_front.is_none()) {
@@ -15932,7 +15943,7 @@ impl App {
             return Some(("Claude Code".into(), found.session.clone(), transcript));
         }
         if session.shell {
-            let id = session.agent_session.as_deref()?;
+            let id = session.conversation()?;
             let mut running = self.agents.running.iter().rev().filter(|e| e.session == id);
             let mut said = running.clone().filter(|e| !e.transcript.is_empty());
             let event = said.next().or_else(|| running.next())?;
@@ -15952,24 +15963,33 @@ impl App {
         }
         // Its hooks' news, once they've linked it to the session: with two tabs of one agent,
         // each knows its own transcript.
-        let linked = session.agent_session.as_deref().and_then(|id| {
+        let linked = session.conversation().and_then(|id| {
             let mut running = self.agents.running.iter().rev();
             running.find(|e| e.session == id && !e.transcript.is_empty())
         });
-        if let Some(event) = linked.filter(|_| !session.exited) {
-            return Some((
-                event.agent.clone(),
-                event.session.clone(),
-                event.transcript.clone(),
-            ));
-        }
+        let event = linked.filter(|_| !session.exited)?;
+        Some((
+            event.agent.clone(),
+            event.session.clone(),
+            event.transcript.clone(),
+        ))
+    }
+
+    /// `agent_word` from the news of the one running tab of its agent, where that names no
+    /// transcript. Only news taken for the tab as it came, which linked them (`mark_tab`): the
+    /// last of any agent of that name was another terminal's too (codex-review on #367).
+    fn agent_reported(&self, index: usize) -> Option<(String, String, String)> {
+        let session = self.dock.sessions.get(index)?;
         let alike = self.dock.sessions.iter().filter(|s| s.name == session.name);
-        if session.exited || alike.filter(|s| !s.exited).count() != 1 {
+        let one = alike.filter(|s| !s.exited).count() == 1;
+        if session.browser || session.shell || session.exited || !one {
             return None;
         }
-        let event = self.agents.running.iter().rev().find(|e| {
-            e.agent == session.name && !e.session.is_empty() && !crate::program::reported(e)
-        })?;
+        let id = session.conversation()?;
+        let event =
+            self.agents.running.iter().rev().find(|e| {
+                e.agent == session.name && e.session == id && !crate::program::reported(e)
+            })?;
         Some((
             event.agent.clone(),
             event.session.clone(),
@@ -24351,6 +24371,10 @@ impl App {
             Request::Agent(mut event) => {
                 // Hooks name an agent as its tab is named.
                 event.agent = crate::agents::tab_name(&event.agent).to_string();
+                // Before anything is changed by it.
+                if self.would_end_anothers_question(&event) {
+                    return;
+                }
                 if !self.agents.settle(&mut event) {
                     return;
                 }
@@ -24367,16 +24391,18 @@ impl App {
                 // An agent outside Cellix, with no tab here, is kept for who hears about
                 // comments, and nothing else: the list doesn't show it, so the bell, its
                 // notifications and the tile don't either.
-                let here = self
-                    .tab_of(&event)
-                    .is_some_and(|i| !self.dock.sessions[i].exited);
+                // Its tab is settled once for all that's done with it: its process can end
+                // meanwhile, and what it proved with it.
+                let tab = self.tab_of(&event);
+                self.note_outsider(&event, tab);
+                let here = tab.is_some_and(|i| !self.dock.sessions[i].exited);
                 if here {
-                    self.note_agent(&event);
+                    self.note_agent(&event, tab);
                 } else {
                     self.inbox.drop_key(&format!("ask:{}", event.session));
                     self.inbox.drop_key(&format!("done:{}", event.session));
                 }
-                self.mark_tab(&event);
+                self.mark_tab(&event, tab);
                 let finished = self.agents.finished;
                 self.agents.update(event);
                 if !here {
@@ -24477,7 +24503,9 @@ impl App {
     }
 
     /// The tab of the side pane an agent's news is about: the one whose agent has that
-    /// session's id, or else the one running tab of that agent.
+    /// session's id, or that the news names, or whose process sent it. News that says none of them
+    /// is taken for the one running tab of that agent, unless it's proven to come from elsewhere:
+    /// an agent in another terminal took over its namesake's tab here (#367).
     fn tab_of(&self, event: &cellix_agent::AgentEvent) -> Option<usize> {
         let sessions = &self.dock.sessions;
         // What a program said of itself names its tab; a part of it (`/id`) is a row of the
@@ -24490,50 +24518,80 @@ impl App {
         // A tab its earlier news has already linked to the session.
         let linked = sessions
             .iter()
-            .position(|s| !s.exited && s.agent_session.as_deref() == Some(event.session.as_str()));
+            .position(|s| !s.exited && s.conversation() == Some(event.session.as_str()));
         if linked.is_some() {
             return linked;
         }
-        // The hooks say which session they run in, by the name Cellix gave it.
+        // The hooks say which session they run in, by the name Cellix gave it. An agent that
+        // one runs inherits the name, and its news is its own.
         if let Some(index) = (!event.name.is_empty())
             .then(|| self.member_index(&event.name))
             .flatten()
         {
-            return Some(index);
+            return (!self.is_anothers(index, event)).then_some(index);
         }
         // The tab its agent runs in, by its process: an agent's tab's own program, or the
-        // command in front of a shell, as `claude` typed at a Terminal's prompt is.
-        if let Some(index) = event
-            .pid
-            .and_then(|pid| sessions.iter().position(|s| s.agent_pid() == Some(pid)))
-        {
-            return Some(index);
+        // command in front of a shell, as `claude` typed at a Terminal's prompt is; or one of
+        // those over it, however many wrappers start the agent.
+        if let Some(pid) = event.pid {
+            let tabs: Vec<(usize, u32)> = (sessions.iter().enumerate())
+                .filter_map(|(index, s)| Some((index, s.agent_pid()?)))
+                .collect();
+            let runs = |over: u32| tabs.iter().find(|(_, own)| *own == over);
+            let found =
+                (std::iter::once(pid).chain(news_place::processes_over(pid))).find_map(runs);
+            if let Some(&(index, _)) = found {
+                return (!self.is_anothers(index, event)).then_some(index);
+            }
         }
         let by_id = (0..sessions.len()).find(|&index| {
-            self.agent_word(index)
+            self.agent_said(index)
                 .is_some_and(|(_, id, _)| !id.is_empty() && id == event.session)
         });
-        by_id.or_else(|| {
-            // One whose conversation Claude Code names is known not to be this one.
-            let alike = |s: &&Session| s.name == event.agent && !s.exited && s.registered.is_none();
-            let mut found = sessions.iter().enumerate().filter(|(_, s)| alike(s));
-            let first = found.next()?.0;
-            found.next().is_none().then_some(first)
-        })
+        by_id.or_else(|| self.tab_guessed(event))
+    }
+
+    /// Whether an agent that tab `index` is known to hold runs the one `event` is from, as
+    /// `claude -p` from its shell: the process it spoke from is over that one's, and is the
+    /// tab's program or under it. Without such word it's the tab's own agent, however deep: a
+    /// wrapper round a launcher is no agent, and its question was dropped as one's. Nor is what
+    /// runs the tab's program: a shell script that runs the hook itself has it name the process
+    /// over the script (codex-review on #367).
+    fn under_its_agent(&self, index: usize, event: &cellix_agent::AgentEvent) -> bool {
+        let session = &self.dock.sessions[index];
+        let held = session.conversation();
+        let spoke = (self.agents.running.iter()).find(|e| Some(e.session.as_str()) == held);
+        let (Some(pid), Some(own), Some(program)) =
+            (event.pid, spoke.and_then(|e| e.pid), session.program_pid())
+        else {
+            return false;
+        };
+        if pid == program {
+            return false;
+        }
+        let mut nested = false;
+        for over in news_place::processes_over(pid) {
+            nested |= over == own;
+            if over == program {
+                return nested;
+            }
+        }
+        false
     }
 
     /// What an agent's news means for its tab's mark: turning while it works, a dot while it
     /// asks, and a green dot when it finishes with its tab behind another, until it's looked
     /// at.
-    fn mark_tab(&mut self, event: &cellix_agent::AgentEvent) {
+    fn mark_tab(&mut self, event: &cellix_agent::AgentEvent, tab: Option<usize>) {
         use cellix_agent::AgentState;
-        let Some(index) = self.tab_of(event) else {
+        let Some(index) = tab else {
             return;
         };
         let front =
             self.dock.open && self.dock.front == Front::Session && self.dock.active == Some(index);
         let session = &mut self.dock.sessions[index];
         session.hold_conversation(&event.session);
+        session.spoke = news_place::Spoke::of(event);
         // The first thing asked in the conversation names its tab while it has no title of its
         // own; a new conversation's first prompt names it afresh.
         let asked_here = (session.asked.as_ref()).is_some_and(|(id, _)| *id == event.session);
@@ -25148,14 +25206,14 @@ impl App {
     }
 
     /// What an agent's news means for what waits here: asking puts it in, and anything else
-    /// it says means it's no longer asking.
-    fn note_agent(&mut self, event: &cellix_agent::AgentEvent) {
+    /// it says means it's no longer asking. `tab` is the one it came from (`tab_of`).
+    fn note_agent(&mut self, event: &cellix_agent::AgentEvent, tab: Option<usize>) {
         use cellix_agent::AgentState;
         let asking = format!("ask:{}", event.session);
         let done = format!("done:{}", event.session);
         // Which tab says it, kept with the row: once that has closed, another agent of the same
         // name isn't it (#365).
-        let from = (self.tab_of(event)).map(|i| self.dock.sessions[i].tab_key());
+        let from = tab.map(|i| self.dock.sessions[i].tab_key());
         let item = |kind, key: String, title: String, detail: String| Waiting {
             occurrence: 0,
             kind,
@@ -25173,7 +25231,6 @@ impl App {
             }
             AgentState::NeedsYou => {
                 self.inbox.drop_key(&done);
-                let tab = self.tab_of(event);
                 // A question let go of is over the moment its asker asks it no more, whatever
                 // the others ask: retired before anything is judged, or asked anew it stayed
                 // hidden.
@@ -25184,8 +25241,8 @@ impl App {
                     self.inbox.drop_key(&asking);
                     return;
                 };
-                let tab = tab.map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
-                self.inbox.note_question(asked, tab.as_deref(), by);
+                let generic = from.as_ref().map(|key| format!("ask:tab:{key}"));
+                self.inbox.note_question(asked, generic.as_deref(), by);
                 self.inbox.remember_tab(&asking, from);
             }
             AgentState::Idle if event.detail == "Finished" => {
@@ -25268,11 +25325,12 @@ impl App {
                 if report.id.is_empty() {
                     self.heard_report(index, &event, report.word == crate::program::Word::Clear);
                 }
-                self.mark_tab(&event);
+                let tab = self.tab_of(&event);
+                self.mark_tab(&event, tab);
                 // Said again as a host showed what it kept, a finished turn was seen before.
                 let seen = replayed && report.word == crate::program::Word::Done;
                 if !seen {
-                    self.note_agent(&event);
+                    self.note_agent(&event, tab);
                 }
                 if report.word == crate::program::Word::Done && !report.message.is_empty() {
                     let done = format!("done:{part}");
@@ -25321,7 +25379,8 @@ impl App {
             })
             .collect();
         for event in ended {
-            self.note_agent(&event);
+            let tab = self.tab_of(&event);
+            self.note_agent(&event, tab);
             self.agents.update(event);
         }
     }
@@ -25632,6 +25691,8 @@ impl App {
                 // not the first of that name (to-do 63).
                 match about.strip_prefix("tab:") {
                     Some(tab) => keyed(tab),
+                    // News without an id proves no tab: its row has the one it was noted from.
+                    None if about.is_empty() => None,
                     None => self.agent_tab(about),
                 }
             }
@@ -37887,6 +37948,8 @@ mod motion_tests;
 mod narrow_page_tests;
 #[cfg(test)]
 mod needs_count_tests;
+#[cfg(test)]
+mod news_place_tests;
 #[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
