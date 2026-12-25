@@ -966,7 +966,7 @@ impl Desktop {
                 egui::text::LayoutJob::simple_singleline(words, FontId::proportional(13.), amber);
             job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 36.);
             let galley = ui.painter().layout_job(job);
-            let at = pos2(rect.left() + 28., rect.center().y - galley.size().y / 2.);
+            let at = egui::pos2(rect.left() + 28., rect.center().y - galley.size().y / 2.);
             ui.painter().galley(at, galley, amber);
             response
         });
