@@ -763,9 +763,16 @@ fn send_to_background_takes_its_tab_away_and_its_row_brings_it_back() {
         "its screen came back with no tab"
     );
     app.run(Command::ListAgents);
+    assert!(!shows(&app, "gate-ready"), "not shown before the press");
     let row = row_at(&app, ROW);
     press(&mut app, MouseKind::Left, row);
     settle(&mut app);
+    assert_eq!(
+        app.peek.as_deref(),
+        Some("claude-gate"),
+        "its row opens it still: {}",
+        screen(&app).text()
+    );
     assert!(
         shows(&app, "gate-ready"),
         "its row opens it still: {}",
@@ -1029,6 +1036,10 @@ fn a_row_that_needs_you_opens_on_its_question() {
     app.serve(said("gate".into(), AgentState::NeedsYou));
     app.dock.show_list();
     settle(&mut app);
+    assert!(
+        !shows(&app, "Allow Bash: rm -rf target?"),
+        "not shown before the press"
+    );
     let row = row_at(&app, "claude-gate");
     press(&mut app, MouseKind::Left, row);
     settle(&mut app);
@@ -1476,7 +1487,18 @@ fn an_ended_leads_helpers_stand_under_a_line_that_offers_put_under() {
     app.run(Command::ListAgents);
     let line = row_at(&app, "Started by claude-2");
     press(&mut app, MouseKind::Left, line);
-    let lead = row_at(&app, "claude-1");
+    // The menu's own row for claude-1, which the list and the Explorer name too.
+    let lead = {
+        let super::Overlay::Menu(menu) = &app.view.overlay else {
+            panic!("the line drops its menu:\n{}", screen(&app).text());
+        };
+        let labels = menu.labels();
+        let item = labels.iter().position(|label| label == "claude-1");
+        let item = item.unwrap_or_else(|| panic!("claude-1 isn't offered: {labels:?}"));
+        let (area, x) = (menu.area(), menu.area().x + 2);
+        let y = (area.y..area.bottom()).find(|y| menu.row_at(x, f32::from(*y) + 0.5) == Some(item));
+        (x, y.expect("its row in the menu"))
+    };
     press(&mut app, MouseKind::Left, lead);
     settle(&mut app);
     assert_eq!(
