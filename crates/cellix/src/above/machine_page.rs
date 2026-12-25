@@ -723,7 +723,7 @@ fn list(
     r
 }
 
-/// Why the job on row `r` has no Stop, where its row has no room for it: a box under it as wide
+/// Why the job on row `r` has no Stop, where its row has no room for it: a box by it as wide
 /// as the list, so no button of a row it covers is left beside its words. A press on it is a
 /// press on that job's row, never on what it covers.
 fn reason_box(ink: &mut Ink, (x, r, right): (u16, u16, u16), why: &str, key: Key) {
@@ -732,7 +732,11 @@ fn reason_box(ink: &mut Ink, (x, r, right): (u16, u16, u16), why: &str, key: Key
     let inner = end.saturating_sub(left + 2).max(4);
     let lines = crate::threads::wrap_in(why, f32::from(inner), font(100, false), ink.measure);
     let high = lines.len() as u16;
-    let top = r + 1;
+    // Above the row where there's no room under it.
+    let top = match ink.y(r + high) {
+        Some(_) => r + 1,
+        None => r.saturating_sub(high),
+    };
     ink.spot((left, top), (end - left, high), Hit::Machine(key));
     let back = ink.ground;
     ink.ground = theme.popup;
