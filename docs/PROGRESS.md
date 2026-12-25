@@ -10115,3 +10115,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The two over the cards that are lifted have it upwards: the top edge of Send was Check My Review's. It's Send's now, where Send is drawn: past the pane's foot nothing is pressed there (codex-review). Both are pressed to their painted edges sideways too.
 - The test presses each painted button of nine kinds of card, and those over it, at its corners, edges and middle, in panes from 24 columns to over 100 and with three sizes of cell.
 - Left: with the pointer on a button's foot it's the one under it that lights, as pointing goes by whole rows.
+
+## 2026-12-25 · A server starts as soon as the one before lets go (claude-stop)
+
+- A folder's lock was let go of only by closing it, the third of its kind after the hosts' locks and the lead's mark. A server lets go before its last launch is over, and a process just being started has the lock open still: the next server, which tries once, took the folder for served and ended without a word. It's unlocked outright now, and so is the look at whether a folder is served.
+- The other locks that are only closed were read. They wait for the lock, or look again at the next open, so nobody is told anything wrong by them.
+- **Not compiled, and no test has run.** Its row is false.

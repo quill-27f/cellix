@@ -1061,14 +1061,27 @@ pub fn held_at(socket: &Path) -> bool {
     let Ok(file) = std::fs::OpenOptions::new().read(true).open(&path) else {
         return false;
     };
-    // SAFETY: flock on a descriptor this owns; a shared lock taken here goes with the file.
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 }
+    // SAFETY: flock on a descriptor this owns.
+    let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 };
+    // Unlocked outright, as `Lock` is: a server that starts now tries once.
+    // SAFETY: as above.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    held
 }
 
-/// Held while this process is a folder's broker, so two started at once can't both be.
+/// Held while this process is a folder's broker, so two started at once can't both be. Unlocked as
+/// it's let go of: closed alone, it stays locked while a process being started here has it open
+/// still, as a server's last launch may, and the next server took the folder for served and ended.
 #[cfg(unix)]
 struct Lock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 #[cfg(unix)]
@@ -1083,7 +1096,7 @@ impl Lock {
             .open(path)?;
         // SAFETY: flock on a descriptor this owns; released when the file closes.
         let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-        Ok(taken.then_some(Self { _file: file }))
+        Ok(taken.then_some(Self { file }))
     }
 
     /// `take`, waiting up to `most` for the process that holds it to let go: the system hands
@@ -1127,7 +1140,7 @@ impl Lock {
         };
         let _ = std::fs::remove_file(&marker);
         if taken {
-            return Ok(Some(Self { _file: file }));
+            return Ok(Some(Self { file }));
         }
         // Still waited on: closed now, its number could be another file's by the time the
         // wait ends. It's let go with the process, which ends as this returns.
@@ -1892,6 +1905,23 @@ mod tests {
             io::Read::read_to_string(&mut reader, &mut rest).unwrap();
             assert_eq!(rest, more.trim_start(), "after {more:?}");
         }
+    }
+
+    /// A folder's lock is free as soon as its server lets it go, though a process being started
+    /// then still has it open: the next server, which tries once, took the folder for served.
+    #[test]
+    fn a_folders_lock_is_free_once_let_go_though_a_child_has_it_open() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("s.broker");
+        let lock = Lock::take(&path).unwrap().unwrap();
+        // The same open file, as a child has it between its fork and its exec.
+        let _childs = lock.file.try_clone().unwrap();
+        assert!(
+            Lock::take(&path).unwrap().is_none(),
+            "SET-UP: it isn't held"
+        );
+        drop(lock);
+        assert!(Lock::take(&path).unwrap().is_some(), "it's still held");
     }
 
     /// An answer is read whole where the server closed as soon as it had said it, however long it

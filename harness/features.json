@@ -23783,5 +23783,12 @@
     "title": "A Send that isn't drawn is never pressed",
     "test": "a_send_that_isnt_drawn_is_never_pressed",
     "passes": true
+  },
+  {
+    "id": "folder-lock-let-go",
+    "milestone": 17,
+    "title": "A server can start as soon as the one before has let its folder go",
+    "test": "a_folders_lock_is_free_once_let_go_though_a_child_has_it_open",
+    "passes": false
   }
 ]
