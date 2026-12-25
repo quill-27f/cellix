@@ -53,6 +53,8 @@ impl App {
             untracked: untracked.as_slice(),
             now: std::time::Instant::now(),
             said: None,
+            // Desktop has no Machine tab yet.
+            machine_name: "",
         };
         let (w, h) = self.size();
         crate::above::draw(

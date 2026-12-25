@@ -814,6 +814,8 @@ impl Workspaces {
         }
         self.fit();
         self.share_row();
+        // A font or row height may shrink the grid with no resize of the window.
+        self.keep_unless_stop_shows();
     }
 
     /// Gives every app the size it has now. Says whether any changed.
@@ -3292,19 +3294,22 @@ impl Workspaces {
             .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.asked().is_some())
     }
 
-    /// Puts the keyboard back on Keep Running where the question has no Stop to show.
-    fn keep_unless_stop_shows(&mut self) {
-        if self.stop_on(&self.lay_out_layer(None)).is_none()
-            && let Some(layer) = &mut self.layer
-        {
+    /// Puts the keyboard back on Keep Running where the question has no Stop to show, and says
+    /// whether it has one.
+    fn keep_unless_stop_shows(&mut self) -> bool {
+        if !self.asked_on_machine() {
+            return false;
+        }
+        let shows = self.stop_on(&self.lay_out_layer(None)).is_some();
+        if !shows && let Some(layer) = &mut self.layer {
             layer.machine_page.keep_answer();
         }
+        shows
     }
 
     /// Keys while a job's stop is asked about: Keep Running has the keyboard at first.
     fn question_key(&mut self, key: KeyEvent) {
-        self.keep_unless_stop_shows();
-        let shows = self.stop_on(&self.lay_out_layer(None)).is_some();
+        let shows = self.keep_unless_stop_shows();
         let Some(layer) = &mut self.layer else {
             return;
         };
@@ -7411,6 +7416,7 @@ mod tests {
             },
         }];
         let shown = Shown {
+            machine_name: "dev-box",
             desktop: false,
             cards: &[],
             rows: &rows,
@@ -7503,6 +7509,7 @@ mod tests {
             ),
         ];
         let shown = Shown {
+            machine_name: "dev-box",
             desktop: false,
             cards: &[],
             rows: &rows,
@@ -7604,6 +7611,7 @@ mod tests {
             ),
         ];
         let shown = Shown {
+            machine_name: "dev-box",
             desktop: false,
             cards: &[],
             rows: &rows,
@@ -7674,6 +7682,7 @@ mod tests {
         let area = Rect::new(0, 0, 40, 30);
         let drawn = |said| {
             let shown = Shown {
+                machine_name: "dev-box",
                 desktop: false,
                 cards: &[],
                 rows: &rows,
