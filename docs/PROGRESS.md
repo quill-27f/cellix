@@ -10360,3 +10360,14 @@ argument". An attach that was taken by a server that then went was said to have 
 - A clean filter of the person's own can put words elsewhere, as Git LFS does in `.git/lfs`: that isn't Cellix's to hold back.
 - Asked again also where nothing new was read: a file from an earlier checkpoint can be ignored while git only takes another away, and it's in the index all the same (codex-review).
 - Costs three or four more gits where nothing was read, and up to ten where something was: not measured yet.
+
+## 2026-12-25 · A large project is read for its next prompt (#398; claude-pages)
+
+- A checkpoint is ended when its prompt can wait no longer, and all it had read went with it, so a project that needs longer had no undo for good. It's read in small parts now once the prompt has gone, and a later prompt has its checkpoint. The first turn has none.
+- Not one long `git add` left to run on: one file deleted meanwhile has git take nothing of it all, and it holds the index the whole time.
+- Files changed since the last checkpoint are read too, else a project with one good checkpoint and many changes after it had none again for good (codex-review).
+- Each part goes by the project as it is then: the first version kept its lists for up to ten minutes, and a file taken out of git and ignored meanwhile went in with its private words (codex-review).
+- Not after a hook that was killed before it had its answer, a prompt that never went, or a checkpoint that failed otherwise.
+- A file changed while its part was read is left to the next one, seen by when it was last touched too: a change as long as before, with its date put back, is one git itself can't see (codex-review).
+- What a pass read has nothing that refers to it till there's a checkpoint, so git may clear it away. The next pass looks whether it's there, and reads it again (codex-review).
+- It outlives the hook, by ten minutes at most. Nothing lists it yet, and Windows has none, as nothing there says how much room is free.

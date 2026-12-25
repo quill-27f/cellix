@@ -3993,6 +3993,23 @@ objects of its own (`history.rs`'s `Store`). Once it's read, what's tracked, ign
 asked again, and only the words of files that still belong are put among the project's own objects,
 by the index's entries (#406). The index is kept for the next checkpoint only after that.
 
+A checkpoint that runs out of time, a hook's or a tab's, ends its git, and what that had read is
+lost, so a project that takes longer to read would never have one. Once the prompt has gone the
+project is read for the next (`history/fill.rs`): into the index checkpoints keep and nothing else,
+at low priority, up to 1,000 files or 32 MB at a time, each part kept once it's done and dated from
+before it began. What may have changed since the last checkpoint is read again too, and first taken
+out of the index, so that can be dated afresh: by an old date git reads every newer file once more.
+Each part asks git what's tracked and what's ignored once it has the index, and again once it's
+read, and leaves out a file that changed meanwhile, by its size, its dates and when it was last
+touched. What was read before is looked for among git's objects first, as nothing refers to it till
+there's a checkpoint. From then on git goes by size and date: with `core.trustctime` off, a change
+of the same length whose old date was put back is one neither git nor a checkpoint sees. A tracked
+file over 32 MB is a part of its own.
+A prompt gets the index between two parts. A part that takes 2 minutes, with its wait and its
+listings, is ended and the pass with it, and the pass at 10. One runs in a repository at a time,
+all its worktrees counted, never where the system doesn't say how much room there is, nor with
+under 5 GB free to begin or 2 GB to go on.
+
 A checkpoint that another prompt sent from the same Cellix went past begins no turn, however well
 git ended (`tasks::Began`): it can be from before that one's changes. The two turns can't be undone
 one by one then. Nor can one whose order is in doubt: a log's lines are in the order they were

@@ -1290,8 +1290,8 @@ impl Hold {
         }
     }
 
-    fn give_up(&mut self) {
-        self.git.stop();
+    pub(crate) fn give_up(&mut self) {
+        self.git.out_of_time();
         self.given_up.get_or_insert_with(Instant::now);
     }
 

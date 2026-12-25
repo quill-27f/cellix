@@ -207,12 +207,15 @@ impl App {
                         attempt: None,
                     };
                     let (log, folder) = (self.prompt_log.clone(), root.clone());
+                    // Dropped with the hold where the prompt never goes.
+                    let (went, sent) = std::sync::mpsc::channel::<()>();
                     let (tell, git, hold) = acp::Hold::new(
                         began,
                         Box::new(move |turn| {
                             let sent =
                                 cellix_review::tasks::say_sent(&folder, event, turn.as_ref());
                             log.then(move || sent.write());
+                            let _ = went.send(());
                         }),
                     );
                     tab.acp.hold = Some(hold);
@@ -220,7 +223,14 @@ impl App {
                     // Refused a thread, `tell` is dropped, and the prompt goes without one.
                     let _ = std::thread::Builder::new()
                         .name("acp-checkpoint".into())
-                        .spawn(move || git.over(|| checkpoint_turn(&root, &text, &tell)));
+                        .spawn(move || {
+                            let saved = git.over(|| checkpoint_turn(&root, &text, &tell));
+                            // Nothing more comes of it, and the tab needn't wait to know.
+                            drop(tell);
+                            if !saved && git.ran_out() && sent.recv().is_ok() && fills(&root) {
+                                cellix_review::fill_cache(&root);
+                            }
+                        });
                 }
                 acp::News::TurnEnded(reason) => tab.ended = Some(reason),
                 acp::News::Asking(_) | acp::News::Failed(_) => {}
@@ -2565,7 +2575,8 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 /// Takes the checkpoint a turn begins at, telling the tab how it goes. The tab decides when the
 /// prompt goes, so nothing here holds it: a thread stuck on a disk is just not heard of again.
-fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told>) {
+/// Says whether there's one.
+fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told>) -> bool {
     let line = text.lines().next().unwrap_or("Prompt").trim();
     let mut label: String = line.chars().take(60).collect();
     if line.chars().count() > 60 {
@@ -2574,7 +2585,15 @@ fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told
     let saved = cellix_review::checkpoint_told(root, &label, |turn| {
         let _ = tell.send(acp::Told::Naming(turn.clone()));
     });
+    let is = matches!(saved, cellix_review::Saved::Yes(_));
     let _ = tell.send(acp::Told::Done(saved));
+    is
+}
+
+/// Whether what a checkpoint had no time for is read once the prompt has gone. A test asks for
+/// it, as the others' stand-ins for a slow git would go on past their end.
+fn fills(root: &Path) -> bool {
+    !cfg!(test) || root.join(".git/fills").exists()
 }
 
 /// Does what waits for the disk one after another, on a thread of its own, so nothing that

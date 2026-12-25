@@ -159,27 +159,52 @@ pub fn serve(root: impl FnOnce() -> Option<PathBuf>) {
         return;
     };
     let gone = hook_gone();
-    let stop = Stop::when(move || millis(clock()) >= asked.until || gone());
+    // Which of the two it was: for a hook that's gone nothing more is done.
+    let late = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let ran_out = late.clone();
+    let stop = Stop::when(move || {
+        // Asked first: a hook that's gone by its last moment waits for no next prompt either.
+        if gone() {
+            return true;
+        }
+        let over = millis(clock()) >= asked.until;
+        if over {
+            late.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        over
+    });
+    let root = root();
     let saved = stop.over(|| {
-        root().map_or(Saved::No, |root| {
-            cellix_review::checkpoint_told(&root, &asked.label, |turn| {
+        root.as_ref().map_or(Saved::No, |root| {
+            cellix_review::checkpoint_told(root, &asked.label, |turn| {
                 say(&Told::Naming(turn.clone()));
             })
         })
     });
-    say(&match saved {
+    // One that's gone by now, as while git was being ended, waits for no next prompt either.
+    let none = saved == Saved::No && !hook_gone()();
+    let heard = say(&match saved {
         Saved::Yes(turn) => Told::Saved(turn),
         Saved::Unsure(turn) => Told::Unsure(turn),
         Saved::No => Told::None,
     });
+    // The agent works by now. What's read here is for its next prompt.
+    if none
+        && heard
+        && ran_out.load(std::sync::atomic::Ordering::SeqCst)
+        && let Some(root) = root
+    {
+        cellix_review::fill_cache(&root);
+    }
 }
 
-/// Says it to the hook. One that's gone hears nothing, which is no matter by then.
-fn say(told: &Told) {
-    if let Ok(line) = serde_json::to_string(told) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{line}").and_then(|()| out.flush());
-    }
+/// Says it to the hook, and whether it could be said: one that's gone hears nothing.
+fn say(told: &Told) -> bool {
+    let Ok(line) = serde_json::to_string(told) else {
+        return false;
+    };
+    let mut out = std::io::stdout().lock();
+    writeln!(out, "{line}").and_then(|()| out.flush()).is_ok()
 }
 
 /// Looks whether the hook still holds the pipe. It says nothing more there after it has asked, so

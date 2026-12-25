@@ -25375,5 +25375,124 @@
     "title": "A folder ignored around a file being read is left out whole (#406)",
     "test": "a_folder_ignored_around_a_file_being_read_is_left_out_whole",
     "passes": false
+  },
+  {
+    "id": "fill-no-checkpoint",
+    "milestone": 17,
+    "title": "Filling the cache makes no checkpoint (#398)",
+    "test": "filling_the_cache_makes_no_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "fill-files-as-they-are",
+    "milestone": 17,
+    "title": "A checkpoint after filling the cache has the files as they are (#398)",
+    "test": "a_checkpoint_after_filling_the_cache_has_the_files_as_they_are",
+    "passes": false
+  },
+  {
+    "id": "fill-holds-up-none",
+    "milestone": 17,
+    "title": "Filling the cache holds up no checkpoint (#398)",
+    "test": "filling_the_cache_holds_up_no_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "fill-once-with-room",
+    "milestone": 17,
+    "title": "The cache isn't filled twice at once or without room (#398)",
+    "test": "the_cache_isnt_filled_twice_at_once_or_without_room",
+    "passes": false
+  },
+  {
+    "id": "fill-part-fails-alone",
+    "milestone": 17,
+    "title": "A part that fails loses only itself (#398)",
+    "test": "a_part_that_fails_loses_only_itself",
+    "passes": false
+  },
+  {
+    "id": "fill-next-hook",
+    "milestone": 17,
+    "title": "A slow project's next prompt has a checkpoint (#398)",
+    "test": "a_slow_projects_next_prompt_has_a_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "fill-next-in-tab",
+    "milestone": 17,
+    "title": "A slow project's next prompt in a tab has a checkpoint (#398)",
+    "test": "a_slow_projects_next_prompt_in_a_tab_has_a_checkpoint",
+    "passes": false
+  },
+  {
+    "id": "fill-ignored-since",
+    "milestone": 17,
+    "title": "A file ignored while the cache is filled stays out (#398)",
+    "test": "a_file_ignored_while_the_cache_is_filled_stays_out",
+    "passes": false
+  },
+  {
+    "id": "fill-folder-in-place",
+    "milestone": 17,
+    "title": "A folder in a file's place isn't read into the cache (#398)",
+    "test": "a_folder_in_a_files_place_isnt_read_into_the_cache",
+    "passes": false
+  },
+  {
+    "id": "fill-stale",
+    "milestone": 17,
+    "title": "A file changed since the last checkpoint is read for the next (#398)",
+    "test": "a_file_changed_since_the_last_checkpoint_is_read_for_the_next",
+    "passes": false
+  },
+  {
+    "id": "fill-bytes",
+    "milestone": 17,
+    "title": "A part of the cache keeps to its bytes (#398)",
+    "test": "a_part_of_the_cache_keeps_to_its_bytes",
+    "passes": false
+  },
+  {
+    "id": "fill-worktrees",
+    "milestone": 17,
+    "title": "Worktrees of one repository are filled one at a time (#398)",
+    "test": "worktrees_of_one_repository_are_filled_one_at_a_time",
+    "passes": false
+  },
+  {
+    "id": "fill-stale-hook",
+    "milestone": 17,
+    "title": "A slow project's changed files are in the checkpoint after next (#398)",
+    "test": "a_slow_projects_changed_files_are_in_the_checkpoint_after_next",
+    "passes": false
+  },
+  {
+    "id": "fill-ignored-in-part",
+    "milestone": 17,
+    "title": "A file ignored while its part is read stays out (#398)",
+    "test": "a_file_ignored_while_its_part_is_read_stays_out",
+    "passes": false
+  },
+  {
+    "id": "fill-words-missing",
+    "milestone": 17,
+    "title": "A part whose words went missing isn't kept (#398)",
+    "test": "a_part_whose_words_went_missing_isnt_kept",
+    "passes": false
+  },
+  {
+    "id": "fill-words-cleared",
+    "milestone": 17,
+    "title": "Words cleared away after a pass are read again (#398)",
+    "test": "words_cleared_away_after_a_pass_are_read_again",
+    "passes": false
+  },
+  {
+    "id": "fill-hook-killed-late",
+    "milestone": 17,
+    "title": "A hook killed as its git is ended has nothing read (#398)",
+    "test": "a_hook_killed_as_its_git_is_ended_has_nothing_read",
+    "passes": false
   }
 ]

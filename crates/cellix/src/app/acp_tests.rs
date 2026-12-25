@@ -4999,3 +4999,48 @@ fn a_lit_allow_that_stood_takes_no_press_once_cellix_went_behind() {
         notes_of(dir.path()) != MILK
     });
 }
+
+/// A tab's checkpoint that ran out of time leaves the project to be read while the agent works,
+/// so the next prompt has one. Taken back instead, before its time is up or after, nothing more is
+/// read (#398).
+#[test]
+#[cfg(unix)]
+fn a_slow_projects_next_prompt_in_a_tab_has_a_checkpoint() {
+    let slot = |root: &Path| root.join(".git/cellix-index2.fill.held");
+    for (taken_back, late) in [(false, true), (true, false), (true, true)] {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(160, 50));
+        let index = start(&mut app);
+        hang_checkpoints(dir.path());
+        fs::write(dir.path().join(".git/fills"), "").unwrap();
+        ask(&mut app, index, "the first");
+        let hung = dir.path().join(".git/hung");
+        until(&mut app, "git at the filter", |_| hung.exists());
+        if taken_back {
+            let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+            let mut hold = tab.acp.hold.take().unwrap();
+            if late {
+                hold.give_up();
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            drop(hold);
+            std::thread::sleep(Duration::from_secs(2));
+            assert!(!slot(dir.path()).exists(), "it's read for nobody");
+            fs::write(dir.path().join(".git/go"), "").unwrap();
+            continue;
+        }
+        waited_out(&mut app, index);
+        until_ended(&mut app, index);
+        until(&mut app, "it to be read", |_| slot(dir.path()).exists());
+        std::thread::sleep(Duration::from_millis(200));
+        fs::write(dir.path().join(".git/go"), "").unwrap();
+        until(&mut app, "the project read", |_| {
+            fs::File::open(slot(dir.path())).is_ok_and(|slot| slot.try_lock().is_ok())
+        });
+        assert_eq!(checkpoints(dir.path()), "", "the first had none");
+        assert!(dir.path().join(".git/cellix-index2").exists());
+        ask(&mut app, index, "the second");
+        until_ended(&mut app, index);
+        assert_eq!(checkpoints(dir.path()).lines().count(), 1);
+    }
+}

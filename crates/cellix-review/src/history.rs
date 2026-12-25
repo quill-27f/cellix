@@ -19,6 +19,9 @@ use crate::git::{
 use crate::look::{Held, New, OnDisk, from_top, held, on_disk, replace, standing, take_away};
 pub use cellix_wire::review::Turn;
 
+mod fill;
+pub use fill::fill_cache;
+
 const PLACES: &str = "refs/cellix/places/";
 /// Where versions before 0.41.2 keep theirs, for all worktrees and folders together. Never
 /// written or undone from: only whether there are any is asked.
@@ -452,7 +455,15 @@ fn shared_index(root: &Path, dir: &Path) -> Option<PathBuf> {
 /// Held by the pass that may replace a shared index. The system lets go of it when whoever has it
 /// closes the file or ends, so it's never left behind, and never another's to take away.
 struct IndexLock {
-    _file: fs::File,
+    file: fs::File,
+}
+
+/// Said, not left to the file's closing: a program started at that moment can have it open too,
+/// till it begins, and would hold the lock on.
+impl Drop for IndexLock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 impl IndexLock {
@@ -464,17 +475,18 @@ impl IndexLock {
             .open(with(shared, ".held"))
             .map_err(fs::TryLockError::Error)?;
         file.try_lock()?;
-        Ok(IndexLock { _file: file })
+        Ok(IndexLock { file })
     }
 
     /// Takes it once whoever has it is done, as when two agents prompt at once, waiting a little.
     /// None also where the system can't say.
     fn wait(shared: &Path) -> Option<IndexLock> {
-        let deadline = SystemTime::now() + LOCK_WAIT;
+        // Not by the day's time, which can be set back meanwhile.
+        let began = std::time::Instant::now();
         loop {
             match IndexLock::take(shared) {
                 Ok(lock) => return Some(lock),
-                Err(fs::TryLockError::WouldBlock) if SystemTime::now() < deadline && !stopped() => {
+                Err(fs::TryLockError::WouldBlock) if began.elapsed() < LOCK_WAIT && !stopped() => {
                     std::thread::sleep(Duration::from_millis(20));
                 }
                 Err(_) => return None,
@@ -634,6 +646,8 @@ fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<(String, Left
         let size = path_of(name).and_then(|path| fs::symlink_metadata(root.join(path)).ok());
         match size.map(|m| m.len()) {
             Some(size) if size <= LARGEST_UNTRACKED => take(&mut small, name),
+            // Tracked, it's only not in this index yet, and is put in below.
+            Some(_) if tracked.contains(name) => {}
             Some(_) => large.push(name),
             None => unseen.push(name),
         }
@@ -2601,8 +2615,7 @@ mod tests {
     }
 
     /// Whether these words were ever read into `.git`.
-    #[cfg(unix)]
-    fn is_kept(root: &Path, words: &str) -> bool {
+    pub(super) fn is_kept(root: &Path, words: &str) -> bool {
         fs::write(root.join(".git/words"), words).unwrap();
         let args = ["hash-object", "--no-filters", ".git/words"];
         let blob = git(root, &args).unwrap();
@@ -2610,7 +2623,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    fn stores(root: &Path) -> usize {
+    pub(super) fn stores(root: &Path) -> usize {
         let found = fs::read_dir(root.join(".git/objects")).unwrap().flatten();
         let own = found.filter(|e| e.file_name().to_string_lossy().starts_with(STORE));
         own.count()

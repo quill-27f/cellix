@@ -37,8 +37,8 @@ pub use git::{
 };
 pub use history::{
     Left, Saved, Turn, TurnUndone, changed_between, changed_from, changed_since, checkpoint,
-    checkpoint_told, differing, keep, numstat_between, pin, restore, text_at, turns, undo_turn,
-    why_no_turns,
+    checkpoint_told, differing, fill_cache, keep, numstat_between, pin, restore, text_at, turns,
+    undo_turn, why_no_turns,
 };
 pub use log::{
     Commit, GraphRow, age, commit_files, commit_sides, file_history, file_history_within, graph,

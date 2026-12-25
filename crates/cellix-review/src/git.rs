@@ -42,6 +42,11 @@ pub fn end_helpers() {
     }
 }
 
+/// Whether `end_helpers` was, so no git is started any more.
+pub(crate) fn helpers_ended() -> bool {
+    ENDED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
 fn end_group(group: u32) {
     #[cfg(unix)]
     signal_group(group, libc::SIGKILL);
@@ -73,6 +78,8 @@ const LOOK: std::time::Duration = std::time::Duration::from_millis(10);
 #[derive(Clone, Default)]
 pub struct Stop {
     told: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Whether that was for having no more time, not for nobody wanting it.
+    late: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What else says it's over, asked each time it's looked at.
     over: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
 }
@@ -105,6 +112,16 @@ impl Stop {
     /// (codex-review). The thread that does the work ends its git (`supervise`).
     pub fn stop(&self) {
         self.told.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The same, as the work has had all the time there is for it.
+    pub fn out_of_time(&self) {
+        self.late.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.stop();
+    }
+
+    pub fn ran_out(&self) -> bool {
+        self.late.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn stopped(&self) -> bool {
@@ -221,6 +238,22 @@ pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
 /// hold any byte but NUL, and one read as text, or trimmed, is another file's (#275).
 pub(crate) fn git_bytes(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
     git_on(root, args, &[])
+}
+
+/// `command`, giving way to whatever else the machine does.
+#[cfg(unix)]
+pub(crate) fn low(root: &Path) -> Command {
+    let mut command = Command::new("nice");
+    command.args(["-n", "10", "git", "-C"]).arg(root);
+    for setting in READS_NAMES_BY {
+        command.env_remove(setting);
+    }
+    command
+}
+
+#[cfg(not(unix))]
+pub(crate) fn low(root: &Path) -> Command {
+    command(root)
 }
 
 /// `git_bytes` with `names` after `args`, each made by `literal`, `at` or, for a command that
