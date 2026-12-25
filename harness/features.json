@@ -25067,5 +25067,26 @@
     "title": "A message to an agent that's empty, or blank without its control characters, is refused whoever sends it, and no Enter goes",
     "test": "a_message_of_control_characters_alone_is_refused",
     "passes": false
+  },
+  {
+    "id": "messages-wait-their-turn",
+    "milestone": 17,
+    "title": "Two messages sent to one agent at once are entered one by one",
+    "test": "two_messages_at_once_are_entered_one_by_one",
+    "passes": false
+  },
+  {
+    "id": "a-waiting-message-stops-at-an-unentered-one",
+    "milestone": 17,
+    "title": "A message that waited behind one whose Enter was refused isn't typed behind its text",
+    "test": "a_message_behind_one_that_wasnt_entered_isnt_typed",
+    "passes": false
+  },
+  {
+    "id": "a-waiting-message-keeps-its-deadline",
+    "milestone": 17,
+    "title": "A message waiting behind another ends at its own deadline and doesn't go in late",
+    "test": "a_message_behind_another_doesnt_go_in_late",
+    "passes": false
   }
 ]

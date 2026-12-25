@@ -10396,6 +10396,12 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - After codex-review on d3dc8c6e5. `cellix agent send` enters a message a moment after typing it, and looked the agent up by name again for that. With the session ended meanwhile, one of the same name got a bare Enter, or the ended one did. The Enter is kept for the session its text went to now, and is dropped, with the sender told, if that one has ended. A message is no longer typed into an ended session either.
 - A message of control characters alone, such as an escape, came to nothing as it was typed, and its Enter went. So did an empty one, which the command refuses but the socket takes. Both are refused before anything is typed, from an agent too, whose message is wrapped in words that say whose it is.
-- Of two messages sent to one agent at once each has its own Enter as far as the window's queue goes: that held already, and has a test now.
-- Left, by reading: with both of those taken, the second text goes in before the first one's Enter, so the two are sent as one message, and the second Enter comes alone.
+- Not compiled and not run yet.
+
+## Two messages sent at once go one by one (found with #324; claude-leads)
+
+- After codex-review on 918883fb0. A message's Enter comes 200 ms after its text. A second one sent to the same agent meanwhile was typed behind the first, so the two went as one, and the second Enter came alone. The second's text waits for the first's Enter now. One that's refused has no Enter, whichever of the two it was.
+- The second is for the session it began to wait for: with that one ended it fails, also where another has the name by then. Its deadline holds as it waits, and is looked at again as its turn comes; the first, once typed, has its Enter whatever its own deadline. And where the first's Enter alone was refused, its text stands there and the second fails, saying so.
+- Left: a message sent after that, not waiting as it happened, still goes behind the text that stands there and is entered with it, as before.
+- Left, by reading: what Cellix sends whole, as comments with Send, doesn't wait: in those 200 ms it still goes behind the message's text and takes both along.
 - Not compiled and not run yet.

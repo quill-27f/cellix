@@ -5997,6 +5997,8 @@ struct Spent {
     room: usize,
     got: Vec<u8>,
     refused: usize,
+    /// The next Enter that comes alone is refused, whatever room there is.
+    no_enter: bool,
     /// The writer it stands in for: a terminal's says the input has ended as it's dropped.
     _before: Option<Box<dyn Write + Send>>,
 }
@@ -6016,6 +6018,11 @@ impl Budget {
         self.0.lock().unwrap().room = bytes;
     }
 
+    /// Refuses the next Enter that comes alone, and no more than that one.
+    pub(crate) fn refuse_enter(&self) {
+        self.0.lock().unwrap().no_enter = true;
+    }
+
     /// What it has got and how many writes it has refused, since this was last asked.
     pub(crate) fn took(&self) -> (String, usize) {
         let mut spent = self.0.lock().unwrap();
@@ -6029,7 +6036,8 @@ impl Budget {
 impl Write for Budget {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
         let mut spent = self.0.lock().unwrap();
-        if bytes.len() > spent.room {
+        let refuses = bytes == b"\r" && std::mem::take(&mut spent.no_enter);
+        if refuses || bytes.len() > spent.room {
             spent.refused += 1;
             return Err(io::ErrorKind::WouldBlock.into());
         }

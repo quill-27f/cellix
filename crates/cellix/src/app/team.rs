@@ -1461,40 +1461,131 @@ mod tests {
         assert_eq!((got.as_str(), refused), (whole.trim_end_matches('\r'), 1));
     }
 
-    /// Of two messages sent at once, each has its own Enter: one refused has none, whichever it
-    /// was, and with both refused there's none to send what the person had begun.
+    /// `send`, with so many seconds to go in by.
+    fn send_by(name: &str, text: &str, timeout: u64) -> Call {
+        Call::Send {
+            name: name.into(),
+            text: text.into(),
+            wait: false,
+            force: false,
+            timeout,
+        }
+    }
+
+    /// Polls long enough for any Enter that's due.
+    fn settle(app: &mut App) {
+        let until = Instant::now() + Duration::from_millis(400);
+        while Instant::now() < until {
+            app.poll();
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// Of two messages sent at once each has its own Enter: the second's text waits for the
+    /// first's, or they'd go as one and a bare Enter behind them. One refused has none, whichever
+    /// it was, and with both refused there's none to send what the person had begun.
     #[test]
-    fn of_two_messages_at_once_only_one_taken_is_entered() {
+    fn two_messages_at_once_are_entered_one_by_one() {
+        const ROOM: usize = 1 << 20;
         let (_dir, mut app, fake) = project();
         let _lead = lead(&mut app, &fake);
         let index = app.member_index("claude-1").unwrap();
         let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
-        for taken in [[false, false], [true, false], [false, true]] {
-            // Neither is entered yet: that takes a poll, and the time between the two.
-            let sending = taken.map(|taken| {
-                budget.room(if taken { 1 << 20 } else { 0 });
-                call(&mut app, &Caller::default(), send("claude-1", "carry on"))
-            });
-            let (typed, refused) = budget.took();
-            assert_eq!(typed.matches("carry on").count() + refused, 2);
-            assert!(!typed.contains('\r'), "{typed:?}");
-            budget.room(1 << 20);
-            for (sending, taken) in sending.iter().zip(taken) {
-                let said = answered(&mut app, sending);
-                assert_eq!(said.code == code::OK, taken, "{said:?}");
+        // The room there is as each is sent, and after: what had gone in before any Enter, which
+        // of them were taken, and what went in then.
+        let mut sends = |rooms: [usize; 2], after: usize| {
+            let sending =
+                [("the first", rooms[0]), ("the second", rooms[1])].map(|(text, room)| {
+                    budget.room(room);
+                    call(&mut app, &Caller::default(), send("claude-1", text))
+                });
+            let before = budget.took();
+            budget.room(after);
+            let taken = sending.map(|sending| answered(&mut app, &sending).code == code::OK);
+            settle(&mut app);
+            (before, taken, budget.took())
+        };
+        let nothing = (String::new(), 0);
+        let refused = (String::new(), 2);
+        assert_eq!(sends([0, 0], ROOM), (refused, [false, false], nothing));
+        let ((second, refused), taken, then) = sends([0, ROOM], ROOM);
+        assert!(
+            second.contains("the second") && !second.contains('\r'),
+            "{second:?}"
+        );
+        assert_eq!((refused, taken), (1, [false, true]));
+        assert_eq!(then, ("\r".to_string(), 0));
+        let first = second.replace("the second", "the first");
+        // Room for the first's Enter, and none for the second's text behind it.
+        let (before, taken, then) = sends([ROOM, 0], 1);
+        assert_eq!((before, taken), ((first.clone(), 0), [true, false]));
+        assert_eq!(then, ("\r".to_string(), 1));
+        let (before, taken, then) = sends([ROOM, ROOM], ROOM);
+        assert_eq!((before, taken), ((first, 0), [true, true]));
+        assert_eq!(then, (format!("\r{second}\r"), 0));
+    }
+
+    /// Where a message's Enter alone is refused its text stands there, and a message that waited
+    /// for that turn isn't typed behind it, though there's room again: its Enter would send both.
+    #[test]
+    fn a_message_behind_one_that_wasnt_entered_isnt_typed() {
+        let (_dir, mut app, fake) = project();
+        let _lead = lead(&mut app, &fake);
+        let index = app.member_index("claude-1").unwrap();
+        let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
+        budget.room(1 << 20);
+        budget.refuse_enter();
+        let sending = ["the first", "the second"]
+            .map(|text| call(&mut app, &Caller::default(), send("claude-1", text)));
+        let [first, second] = sending.map(|sending| answered(&mut app, &sending));
+        assert_eq!((first.code, second.code), (code::FAILED, code::FAILED));
+        assert!(first.error.contains("press Enter there"), "{first:?}");
+        assert!(second.error.contains("nothing was typed"), "{second:?}");
+        settle(&mut app);
+        let (got, refused) = budget.took();
+        assert!(
+            got.contains("the first") && !got.contains("the second") && !got.contains('\r'),
+            "{got:?}"
+        );
+        assert_eq!(refused, 1);
+    }
+
+    /// A message waiting behind another ends at its own deadline: at once with none, and with
+    /// the turn come free only as its time was up. The one before it, typed in time, is entered.
+    #[test]
+    fn a_message_behind_another_doesnt_go_in_late() {
+        let (_dir, mut app, fake) = project();
+        let _lead = lead(&mut app, &fake);
+        let index = app.member_index("claude-1").unwrap();
+        let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
+        budget.room(1 << 20);
+        for timeout in [0, 1] {
+            let first = send_by("claude-1", "the first", 0);
+            let first = call(&mut app, &Caller::default(), first);
+            let second = send_by("claude-1", "the second", timeout);
+            let second = call(&mut app, &Caller::default(), second);
+            assert_eq!(second.try_recv().is_ok(), timeout == 0);
+            // Nothing polls meanwhile: the turn comes free in the poll that finds it late.
+            std::thread::sleep(Duration::from_millis(1100 * timeout));
+            assert_eq!(answered(&mut app, &first).code, code::OK);
+            if timeout > 0 {
+                let late = answered(&mut app, &second);
+                assert_eq!(late.code, code::FAILED, "{late:?}");
+                assert!(late.error.contains("nothing was typed"), "{late:?}");
             }
-            let until = Instant::now() + Duration::from_millis(400);
-            while Instant::now() < until {
-                app.poll();
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            let enters = "\r".repeat(taken.iter().filter(|taken| **taken).count());
-            assert_eq!(budget.took(), (enters, 0), "{taken:?}");
+            settle(&mut app);
+            let (got, refused) = budget.took();
+            assert!(
+                got.contains("the first") && !got.contains("the second"),
+                "{got:?}"
+            );
+            assert_eq!((got.matches('\r').count(), refused), (1, 0), "{got:?}");
         }
     }
 
     /// The Enter of a message goes to the session its text went to: ended meanwhile, with
-    /// another of its name started or not, neither gets a bare one.
+    /// another of its name started or not, neither gets a bare one. A message that waited behind
+    /// it was for that session as well, and isn't typed into the other.
     #[test]
     fn a_message_isnt_entered_in_another_session_of_its_name() {
         for followed in [true, false] {
@@ -1509,19 +1600,23 @@ mod tests {
                 budget.room(1 << 20);
                 budget
             });
-            let sending = call(&mut app, &Caller::default(), send("claude-1", "carry on"));
-            assert!(budgets[0].took().0.contains("carry on"));
+            let sending = ["the first", "the second"]
+                .map(|text| call(&mut app, &Caller::default(), send("claude-1", text)));
+            let (typed, _) = budgets[0].took();
+            assert!(typed.contains("the first") && !typed.contains("the second"));
             app.dock.sessions[first].exited = true;
             if followed {
                 let member = app.dock.sessions[second].member.as_mut().unwrap();
                 member.name = "claude-1".into();
             }
-            let said = answered(&mut app, &sending);
-            assert_eq!(said.code, code::FAILED, "{said:?}");
-            assert!(
-                said.error.contains("closed before the message was entered"),
-                "{said:?}"
-            );
+            let whys = ["was entered", "went in"];
+            for (sending, why) in sending.iter().zip(whys) {
+                let said = answered(&mut app, sending);
+                assert_eq!(said.code, code::FAILED, "{said:?}");
+                let why = format!("closed before the message {why}");
+                assert!(said.error.contains(&why), "{said:?}");
+            }
+            settle(&mut app);
             for budget in &budgets {
                 assert_eq!(budget.took(), (String::new(), 0));
             }
