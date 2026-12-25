@@ -4203,6 +4203,68 @@ fn replaced(dir: &TempDir, app: &App) -> Vec<cellix_review::threads::Thread> {
     theirs
 }
 
+/// Edits that can't be kept, as another Cellix has the folder's lock, are told though the
+/// comments fail beside them: first, with the comments behind. Once the comments are saved, the
+/// lock taken still, the edits' warning stands, where "Comments saved" was the last word and the
+/// edits went without a copy in silence (codex-review on #405). It's said once for each.
+#[cfg(unix)]
+#[test]
+fn edits_without_a_copy_are_told_beside_the_comments_and_after_them() {
+    const EDITS: &str = "Unsaved edits couldn't be kept on disk (another Cellix";
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    let clock = app.stop_clock();
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(app.state_file().with_extension("lock"))
+        .unwrap();
+    lock.try_lock().unwrap();
+    let notes = dir.path().join("notes.txt");
+    fs::write(&notes, "a line\n").unwrap();
+    app.open(&notes).unwrap();
+    app.dock.focused = false;
+    typed(&mut app, "EDIT ");
+    assert!(app.editors.iter().any(|e| e.holds_unsaved()), "not typed");
+    replaced(&dir, &app);
+    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+    assert!(app.threads_unsaved.borrow().is_some());
+    assert!(
+        app.threads_kept(),
+        "the comments are safe in their own file"
+    );
+    app.asking = None;
+    app.tick();
+    assert!(
+        !app.message.borrow().contains(EDITS),
+        "said before its time"
+    );
+    clock.advance(super::LOCK_TAKEN);
+    app.tick();
+    let said = app.message.borrow().clone();
+    let edits = said.find(EDITS).expect(&said);
+    let comments = said.find("They're kept in").expect(&said);
+    assert!(edits < comments, "{said}");
+
+    // The comments go in their file after all, with the lock still taken.
+    fs::remove_file(dir.path().join(".cellix/threads.json")).unwrap();
+    app.tick();
+    assert!(app.threads_unsaved.borrow().is_none(), "not saved");
+    let said = app.message.borrow().clone();
+    assert!(said.starts_with(EDITS), "{said}");
+    assert!(!said.contains("They're kept in"), "{said}");
+    app.say("something else");
+    app.tick();
+    assert_eq!(*app.message.borrow(), "something else", "said twice");
+
+    lock.unlock().unwrap();
+    app.tick();
+    assert!(!app.holds_unkept());
+    let kept = fs::read_to_string(app.state_file()).unwrap();
+    assert!(kept.contains("EDIT a line"), "{kept}");
+}
+
 fn in_file(dir: &TempDir) -> Vec<String> {
     let threads = cellix_review::threads::load(dir.path()).unwrap();
     threads.into_iter().map(|t| t.text).collect()

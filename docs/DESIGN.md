@@ -3280,7 +3280,13 @@ path; a release (a window letting go, `Shutdown`, Restart, the end of a run) alw
 counts as kept only when what it read back holds every unsaved tab's whole text. A tab still
 loading, or one with no file, can't be, so the window keeps its question and the server stays,
 saying why, and a failed write is tried again each tick: a failure clears the mark, so a tick
-with nothing new writes again rather than take the last failure for kept. Only a process that read the folder's
+with nothing new writes again rather than take the last failure for kept. A tick never waits for
+the lock, as the thread it runs on reads the keys and draws: where another Cellix has it, the next
+tick tries again, a server stays till one has written, and after five seconds of that unsaved edits
+are said not to be on disk. A release waits for it, since it says they are. A tick that went
+without the lock is no save under way: where the loop is then stuck before it claims the end, as in
+a write to a terminal that isn't read, the stop's watch ends Cellix after two seconds with the last
+copy that was written. Only a process that read the folder's
 kept edits writes them: a `--wait` editor never does, and a `state.json` that can't be read is
 never taken for none. One that's damaged, or was kept for another folder, is moved aside under
 its own name first, and if that fails nothing is written over it, the read and the move under

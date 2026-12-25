@@ -235,6 +235,9 @@ pub struct Buffer {
     redo: Vec<Txn>,
     /// History length at the last save, or None once that state is unreachable.
     saved_at: Option<usize>,
+    /// How often a save has gone through, or a reload: unsaved edits begun after one are
+    /// others than those before it, though the file has the very bytes it had.
+    settled: u64,
     /// The file on disk as this buffer last read or wrote: what every save checks it would
     /// write over (#138). Only a read, a write, or the person's own answer moves it; a change
     /// seen and let be doesn't (`see_disk`), so no writer can go round the check. None before
@@ -274,6 +277,7 @@ impl Buffer {
         Self {
             rope: Rope::from_str(text),
             saved_at: Some(0),
+            settled: 0,
             ..Self::default()
         }
     }
@@ -360,6 +364,11 @@ impl Buffer {
     /// What the file held when last read or saved, if known (`content_hash`).
     pub fn disk_hash(&self) -> Option<u64> {
         self.disk_hash
+    }
+
+    /// How often a save or a reload has gone through: which edits the unsaved ones are.
+    pub fn settled(&self) -> u64 {
+        self.settled
     }
 
     /// Takes `hash` as the base, as unsaved edits put back over a file name the base they
@@ -527,6 +536,7 @@ impl Buffer {
         self.disk_hash = Some(hash);
         self.seen = None;
         self.saved_at = Some(self.undo.len());
+        self.settled += 1;
         Ok(())
     }
 
@@ -641,6 +651,7 @@ impl Buffer {
         selections.clamp(self.rope.len_chars());
         txn.after = selections.clone();
         self.saved_at = Some(self.undo.len());
+        self.settled += 1;
         self.disk_hash = disk.hash();
         self.disk = Some(disk);
         self.seen = None;
@@ -1574,6 +1585,27 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), "mine one\n");
         assert!(!buffer.changed_on_disk(), "its own write");
         assert_eq!(buffer.seen_disk(), buffer.disk());
+    }
+
+    /// A save that went through is counted, though it wrote the bytes that were there, and so is
+    /// a reload. One that was refused isn't.
+    #[test]
+    fn saves_that_went_through_and_reloads_are_counted() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.txt");
+        fs::write(&path, "one\n").unwrap();
+        let mut buffer = Buffer::open(&path).unwrap();
+        let mut s = Selections::default();
+        assert_eq!(buffer.settled(), 0);
+        let was = buffer.disk_hash();
+        buffer.save().unwrap();
+        assert_eq!((buffer.settled(), buffer.disk_hash()), (1, was));
+        fs::write(&path, "theirs\n").unwrap();
+        typed(&mut buffer, &mut s, &["mine"]);
+        assert!(buffer.save().is_err(), "written over another's change");
+        assert_eq!(buffer.settled(), 1);
+        buffer.reload(&mut s).unwrap();
+        assert_eq!(buffer.settled(), 2);
     }
 
     #[test]

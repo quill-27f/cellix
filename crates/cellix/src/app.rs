@@ -735,6 +735,18 @@ const PLAN_MOVED_ON: &str = "This was begun for another request than the one for
 /// Said where the comments became another set while one waited to be sent.
 const ASK_AGAIN: &str = "The comments changed. Ask again.";
 
+/// What was said of unsaved edits that aren't on disk.
+struct EditsSaid {
+    why: String,
+    /// What was said of the comments behind it.
+    comments: Option<String>,
+    of: Vec<UnsavedEdits>,
+}
+
+/// Which unsaved edits: their editor, and how often it had been saved or reloaded as they began.
+/// Those begun after a save are others, though it wrote the bytes that were there.
+type UnsavedEdits = (u64, u64);
+
 /// Why the comments aren't in their file.
 #[derive(Clone, Debug)]
 struct Unsaved {
@@ -2779,6 +2791,16 @@ pub struct App {
     /// fails, so each tick writes until one is: a tick with nothing new never takes a failure
     /// for kept (Codex's third look at #107, 3).
     kept_state: std::cell::Cell<Option<u64>>,
+    /// Since when a tick has found the folder's lock taken each time it tried, by another Cellix
+    /// that writes there or stands still as it does. What changed is on disk only once one gets
+    /// it, so a server stays till then.
+    kept_waits: std::cell::Cell<Option<std::time::Instant>>,
+    /// Why the last write of the tabs and unsaved edits failed, apart from what became of the
+    /// comments, which fail beside them for reasons of their own.
+    edits_failed: RefCell<Option<String>>,
+    /// The warning last on the line for unsaved edits that aren't on disk: only what was really
+    /// said, of these very edits, isn't said again.
+    edits_said: RefCell<Option<EditsSaid>>,
     /// The copy of `state.json` this process last read or wrote, which a write goes only over:
     /// told apart by an id each copy is given, not by a count (#107; Codex's third look, 4).
     /// None in a process that never writes it.
@@ -3171,6 +3193,9 @@ impl App {
             #[cfg(test)]
             linger_answer: None,
             kept_state: std::cell::Cell::new(None),
+            kept_waits: std::cell::Cell::new(None),
+            edits_failed: RefCell::new(None),
+            edits_said: RefCell::new(None),
             kept_base: RefCell::new(None),
             kept_root: RefCell::new(None),
             kept_beside: RefCell::new(None),
@@ -22902,27 +22927,32 @@ impl App {
     /// Says what was done to a comment, unless it isn't in the file: that's said then, as it's
     /// what the person has to know.
     fn say_done(&self, done: impl Into<String>) {
-        if let Some(Unsaved {
+        match self.comments_unsaved() {
+            Some(said) => self.say(said),
+            None => self.say(done),
+        }
+    }
+
+    /// What's said while the comments aren't in their file.
+    fn comments_unsaved(&self) -> Option<String> {
+        let unsaved = self.threads_unsaved.borrow();
+        let Unsaved {
             why,
             refused,
             aside,
-        }) = &*self.threads_unsaved.borrow()
-        {
-            // What to do first, as a narrow window cuts the rest, in the words the pane has.
-            let stands = unsaved_shown(*refused);
-            let (first, rest) = stands.said();
-            let rest = match refused {
-                Some(_) => rest.to_string(),
-                None => format!("{rest}: {why}."),
-            };
-            let kept = match aside {
-                Ok(name) => format!("They're kept in {name}"),
-                Err(e) => format!("They couldn't be kept in another file either: {e}"),
-            };
-            self.say(format!("{first} {rest} {kept}"));
-        } else {
-            self.say(done);
-        }
+        } = unsaved.as_ref()?;
+        // What to do first, as a narrow window cuts the rest, in the words the pane has.
+        let stands = unsaved_shown(*refused);
+        let (first, rest) = stands.said();
+        let rest = match refused {
+            Some(_) => rest.to_string(),
+            None => format!("{rest}: {why}."),
+        };
+        let kept = match aside {
+            Ok(name) => format!("They're kept in {name}"),
+            Err(e) => format!("They couldn't be kept in another file either: {e}"),
+        };
+        Some(format!("{first} {rest} {kept}"))
     }
 
     /// Whether the Comments pane lists every file's comments, each file's under a heading
@@ -26697,10 +26727,14 @@ impl App {
         let thrown = self.keep_files_while(Keep::Release, &looks);
         if over.get() {
             self.discard_goes.set(false);
+            // It was given up, and didn't fail.
+            self.edits_failed.borrow_mut().take();
             return Ok(false);
         }
-        if thrown.is_err() {
+        if let Err(why) = &thrown {
             let _ = self.keep_discarded();
+            // What refused the quit, whatever became of putting them back.
+            *self.edits_failed.borrow_mut() = Some(why.to_string());
         }
         thrown.map(|()| true)
     }
@@ -26767,7 +26801,9 @@ impl App {
     }
 
     /// Writes the open tabs and unsaved edits when they've changed since the last write that
-    /// reached the disk: the tick's keeping, which a failure leaves to the next tick.
+    /// reached the disk: the tick's keeping, which a failure leaves to the next tick. It never
+    /// waits for the folder's lock, as what waits here neither reads a key nor draws (#405):
+    /// where another has it this is a `WouldBlock`, and the next tick tries again.
     pub fn keep_state(&self) -> io::Result<()> {
         self.keep(Keep::Tick)
     }
@@ -26803,7 +26839,11 @@ impl App {
         let kept = self.keep_files(how);
         // The comments too, where their file couldn't be written: a file of their own will do.
         let comments = self.secure_threads_on(how);
-        kept.and(comments)
+        match kept {
+            // Only the next tick's: what became of the comments isn't hidden by it.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => comments.and(Err(e)),
+            kept => kept.and(comments),
+        }
     }
 
     fn keep_files(&self, how: Keep) -> io::Result<()> {
@@ -26812,6 +26852,16 @@ impl App {
 
     /// `keep_files`, its copy taking the last one's place only where `still` says so by then.
     fn keep_files_while(&self, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
+        let kept = self.write_files_while(how, still);
+        match &kept {
+            // A tick that found the lock taken can't tell: what stood before it does yet.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            kept => *self.edits_failed.borrow_mut() = kept.as_ref().err().map(io::Error::to_string),
+        }
+        kept
+    }
+
+    fn write_files_while(&self, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
         let Some(base) = self.kept_base.borrow().clone() else {
             // Kept tabs and edits that couldn't be read, or kept aside, are never written
             // over; while that stands, unsaved edits here aren't kept.
@@ -26836,7 +26886,7 @@ impl App {
                 Err(incomplete())
             };
         }
-        let written = self.write_state(&base, still);
+        let written = self.write_state(&base, how, still);
         self.kept_state.set(written.is_ok().then_some(mark));
         written?;
         if unkeepable.is_empty() {
@@ -26847,12 +26897,21 @@ impl App {
     }
 
     /// One write of the tabs and edits, under the folder's lock: only over the copy `base`
-    /// names, or none, and as a copy of a new id, read back before it counts.
-    fn write_state(&self, base: &KeptBase, still: &dyn Fn() -> bool) -> io::Result<()> {
+    /// names, or none, and as a copy of a new id, read back before it counts. A release waits
+    /// for the lock, as it says the edits are on disk; a tick doesn't.
+    fn write_state(&self, base: &KeptBase, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
+        let file = self.state_file();
+        let beside = file.with_extension("lock");
+        let lock = match how {
+            Keep::Tick => crate::durable::try_lock(&beside)?,
+            Keep::Release => Some(crate::durable::lock(&beside)?),
+        };
+        let Some(_lock) = lock else {
+            return Err(self.waits_to_keep());
+        };
+        self.kept_waits.set(None);
         #[cfg(test)]
         self.state_copies.set(self.state_copies.get() + 1);
-        let file = self.state_file();
-        let _lock = crate::durable::lock(&file.with_extension("lock"))?;
         // Nothing there, from the start or since, is this one's to write; something there
         // that can't be read, or another's copy, is never written over.
         if let Some(bytes) = crate::durable::read(&file)? {
@@ -26886,6 +26945,40 @@ impl App {
             });
         }
         written
+    }
+
+    /// Whether the last tick found the folder's lock taken, with something to write.
+    pub(super) fn tick_waits(&self) -> bool {
+        self.kept_waits.get().is_some()
+    }
+
+    /// The unsaved edits as a write would have them: what Don't Save threw away is among them till
+    /// the quit is sure.
+    fn unsaved_edits(&self) -> Vec<UnsavedEdits> {
+        (self.editors.iter())
+            .filter(|e| e.holds_unsaved() && !self.thrown_on_disk(e))
+            .map(|e| (e.object, e.buffer.settled()))
+            .collect()
+    }
+
+    /// What a tick that found the folder's lock taken says: nothing yet, a `WouldBlock`, as a
+    /// save takes a moment. Where it has been taken for `LOCK_TAKEN` and there are unsaved edits,
+    /// that they aren't on disk, which is a failure as any.
+    fn waits_to_keep(&self) -> io::Error {
+        let now = self.clock.now();
+        let since = self.kept_waits.get().unwrap_or(now);
+        self.kept_waits.set(Some(since));
+        let dirty = !self.unsaved_edits().is_empty();
+        if !dirty {
+            // What was said is over with them: the next ones have a word of their own.
+            self.edits_failed.borrow_mut().take();
+            self.edits_said.borrow_mut().take();
+        }
+        if dirty && now.saturating_duration_since(since) >= LOCK_TAKEN {
+            io::Error::other("another Cellix has this folder's lock and doesn't let go of it")
+        } else {
+            io::ErrorKind::WouldBlock.into()
+        }
     }
 
     /// Writes the tabs and edits beside `state.json`, which another Cellix wrote since, under a
@@ -38243,8 +38336,12 @@ fn incarnation() -> u64 {
     hash.finish()
 }
 
+/// How long the folder's lock is another's, at each tick, before unsaved edits are said not to be
+/// on disk: far longer than a save takes.
+const LOCK_TAKEN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How a write of the kept tabs and edits goes: a tick's, which skips one that changed
-/// nothing, or a release's, which never does.
+/// nothing and one whose lock is taken, or a release's, which does neither.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keep {
     Tick,
@@ -47611,6 +47708,264 @@ chmod +x terminal-browser"#,
         app.handle(Event::Key(KeyEvent::plain(Key::Right)));
         app.handle(Event::Tick);
         assert_eq!(app.state_copies.get(), gathered + 2);
+    }
+
+    /// The folder's lock, as another Cellix that writes there has it. Let go of by `unlock`: a
+    /// program another test starts just then has a copy of it for a moment.
+    #[cfg(unix)]
+    fn anothers_lock(app: &App) -> fs::File {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(app.state_file().with_extension("lock"))
+            .unwrap();
+        file.try_lock().unwrap();
+        file
+    }
+
+    /// Has another thread hold the folder's lock for as long as `during` takes, and 20 s at
+    /// most, so one that waits for it fails rather than hangs. Says whether it waited that out.
+    #[cfg(unix)]
+    fn while_anothers(app: &mut App, during: impl FnOnce(&mut App)) -> bool {
+        let lock = anothers_lock(app);
+        let (done, over) = std::sync::mpsc::channel::<()>();
+        let holds = std::thread::spawn(move || {
+            let waited = over
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .is_err();
+            lock.unlock().unwrap();
+            waited
+        });
+        during(app);
+        let _ = done.send(());
+        holds.join().unwrap()
+    }
+
+    /// A tick doesn't wait for another Cellix that has the folder's lock: the window stood still
+    /// meanwhile, neither reading a key nor drawing (#405). It tries again at the next, with
+    /// nothing new typed, and a server stays till then.
+    #[test]
+    #[cfg(unix)]
+    fn a_tick_never_waits_for_the_folders_lock() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.handle(Event::Tick);
+        typed(&mut app, "EDIT ");
+        let waited = while_anothers(&mut app, |app| {
+            app.handle(Event::Tick);
+            app.handle(Event::Tick);
+            assert!(app.holds_unkept(), "a server would end without the edit");
+            assert!(!app.message.borrow().contains("kept"), "a moment was said");
+        });
+        assert!(!waited, "a tick waited for the lock");
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(!kept.contains("EDIT "), "written with another's lock");
+        app.handle(Event::Tick);
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(kept.contains("EDIT first line"), "{kept}");
+        assert!(!app.holds_unkept(), "it's on disk, and still waited for");
+    }
+
+    /// A lock another doesn't let go of is told, once unsaved edits have gone without a copy for
+    /// longer than a save takes, and once only. Where the caret alone has moved there's nothing
+    /// to lose, and nothing is said.
+    #[test]
+    #[cfg(unix)]
+    fn a_lock_that_stays_taken_is_said_where_edits_arent_kept() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.handle(Event::Tick);
+        let clock = app.stop_clock();
+        let told = |app: &App| app.message.borrow().contains("couldn't be kept on disk");
+        let lock = anothers_lock(&app);
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        for _ in 0..2 {
+            app.keep_state_said().unwrap_err();
+            clock.advance(LOCK_TAKEN);
+        }
+        assert!(!told(&app), "nothing unsaved, and it was said");
+        lock.unlock().unwrap();
+        app.keep_state_said().unwrap();
+
+        typed(&mut app, "EDIT ");
+        let lock = anothers_lock(&app);
+        app.keep_state_said().unwrap_err();
+        clock.advance(LOCK_TAKEN - std::time::Duration::from_millis(1));
+        app.keep_state_said().unwrap_err();
+        assert!(!told(&app), "said before its time");
+        clock.advance(std::time::Duration::from_millis(1));
+        app.keep_state_said().unwrap_err();
+        assert!(told(&app), "{}", app.message.borrow());
+        app.say("something else");
+        app.keep_state_said().unwrap_err();
+        assert!(!told(&app), "said twice");
+        lock.unlock().unwrap();
+        app.keep_state_said().unwrap();
+        assert!(!app.holds_unkept());
+    }
+
+    /// Edits begun once others were saved have a warning of their own, under one lock that never
+    /// is let go of: whether a tick came between, with nothing unsaved, or none did, whether
+    /// they're in another file or the same, and where the save wrote the bytes that were there.
+    /// Each is told once (codex-review on #405).
+    #[test]
+    #[cfg(unix)]
+    fn edits_begun_after_a_save_are_told_anew_under_the_same_lock() {
+        for (ticked, same, bytes) in [
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (false, true, false),
+            (false, true, true),
+        ] {
+            let (dir, mut app) = project();
+            let at = format!("ticked {ticked}, same file {same}, same bytes {bytes}");
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Tick);
+            let clock = app.stop_clock();
+            let told = |app: &App| app.message.borrow().contains("couldn't be kept on disk");
+            let lock = anothers_lock(&app);
+            let was = app.editors[0].buffer.disk_hash();
+            typed(&mut app, "x");
+            app.keep_state_said().unwrap_err();
+            clock.advance(LOCK_TAKEN);
+            app.keep_state_said().unwrap_err();
+            assert!(told(&app), "{at}: the first ones");
+            if bytes {
+                app.handle(Event::Key(KeyEvent::plain(Key::Backspace)));
+            }
+            app.run(Command::Save);
+            assert_eq!(app.editors[0].buffer.settled(), 1, "{at}: not saved");
+            assert_eq!(app.editors[0].buffer.disk_hash() == was, bytes, "{at}");
+            assert!(!app.editors.iter().any(|e| e.holds_unsaved()), "{at}");
+            app.say("something else");
+            if ticked {
+                app.keep_state_said().unwrap_err();
+                assert!(!told(&app), "{at}: with nothing unsaved");
+                assert!(
+                    app.holds_unkept(),
+                    "{at}: a server stays till a tick has it"
+                );
+            }
+            if !same {
+                app.open(&dir.path().join("beta.rs")).unwrap();
+            }
+            typed(&mut app, "MORE ");
+            app.say("something else");
+            app.keep_state_said().unwrap_err();
+            assert!(told(&app), "{at}: the second ones");
+            app.say("something else");
+            typed(&mut app, "AND ");
+            app.keep_state_said().unwrap_err();
+            assert!(!told(&app), "{at}: said twice");
+            lock.unlock().unwrap();
+            app.keep_state_said().unwrap();
+        }
+    }
+
+    /// Edits taken back are over once a tick has found nothing unsaved: those begun after, with
+    /// no save between them, are told anew under the same lock.
+    #[test]
+    #[cfg(unix)]
+    fn edits_begun_after_others_were_undone_are_told_anew() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.handle(Event::Tick);
+        let clock = app.stop_clock();
+        let told = |app: &App| app.message.borrow().contains("couldn't be kept on disk");
+        let lock = anothers_lock(&app);
+        typed(&mut app, "x");
+        app.keep_state_said().unwrap_err();
+        clock.advance(LOCK_TAKEN);
+        app.keep_state_said().unwrap_err();
+        assert!(told(&app), "the first ones");
+        app.run(Command::Undo);
+        assert!(!app.editors[0].holds_unsaved(), "not undone");
+        app.say("something else");
+        app.keep_state_said().unwrap_err();
+        assert!(!told(&app), "said with nothing unsaved");
+        typed(&mut app, "y");
+        app.keep_state_said().unwrap_err();
+        assert!(told(&app), "the second ones");
+        lock.unlock().unwrap();
+    }
+
+    /// What Don't Save threw away is in the copy on disk till the quit is sure, so a lock that
+    /// stays taken is told of it too; once the quit is sure there's nothing of it to keep.
+    #[test]
+    #[cfg(unix)]
+    fn a_lock_that_stays_taken_is_said_of_what_a_quit_in_doubt_threw_away() {
+        for sure in [false, true] {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Tick);
+            typed(&mut app, "EDIT ");
+            app.discarded = app.shown_unsaved(&app.results_left());
+            app.discard_goes.set(sure);
+            let clock = app.stop_clock();
+            let lock = anothers_lock(&app);
+            app.keep_state_said().unwrap_err();
+            clock.advance(LOCK_TAKEN);
+            app.keep_state_said().unwrap_err();
+            let said = app.message.borrow().contains("couldn't be kept on disk");
+            assert_eq!(said, !sure);
+            lock.unlock().unwrap();
+        }
+    }
+
+    /// A tick that finds the lock taken says nothing of a save that failed before it: that
+    /// stands, with its reason, till a save goes through.
+    #[test]
+    #[cfg(unix)]
+    fn a_tick_without_the_lock_leaves_a_failure_said() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "EDIT ");
+        crate::durable::FAIL_WRITES.with(|fail| fail.set(1));
+        app.keep_state_said().unwrap_err();
+        let why = app.unkept.borrow().clone();
+        assert!(why.is_some(), "the failure wasn't kept");
+        let lock = anothers_lock(&app);
+        app.keep_state_said().unwrap_err();
+        assert_eq!(*app.unkept.borrow(), why);
+        lock.unlock().unwrap();
+        app.keep_state_said().unwrap();
+        assert_eq!(*app.unkept.borrow(), None);
+    }
+
+    /// A window letting go, and a server or a window that ends, wait for the lock: they say the
+    /// edits are on disk only once they are.
+    #[test]
+    #[cfg(unix)]
+    fn a_release_waits_for_the_folders_lock() {
+        for ends in [false, true] {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Tick);
+            typed(&mut app, "EDIT ");
+            let lock = anothers_lock(&app);
+            app.keep_state_said().unwrap_err();
+            let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let going = gone.clone();
+            let holds = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                going.store(true, std::sync::atomic::Ordering::SeqCst);
+                lock.unlock().unwrap();
+            });
+            let kept = if ends {
+                app.finish_said()
+            } else {
+                app.secure_said()
+            };
+            let after = gone.load(std::sync::atomic::Ordering::SeqCst);
+            holds.join().unwrap();
+            kept.unwrap();
+            assert!(after, "ends {ends}: said with the lock still another's");
+            let kept = fs::read_to_string(app.state_file()).unwrap();
+            assert!(kept.contains("EDIT first line"), "ends {ends}: {kept}");
+            assert!(!app.holds_unkept());
+        }
     }
 
     /// A tab closed with Don't Save and the same file opened and edited again, to the same

@@ -24941,5 +24941,47 @@
     "title": "Answers one inside another that start-up read a part of are both dropped, and their late end is no press of Esc",
     "test": "an_end_behind_two_answers_a_wait_began_is_no_press",
     "passes": true
+  },
+  {
+    "id": "tick-never-waits-for-the-lock",
+    "milestone": 17,
+    "title": "A tick never waits for another Cellix's lock on the folder: it tries again at the next, and the server stays meanwhile",
+    "test": "a_tick_never_waits_for_the_folders_lock",
+    "passes": true
+  },
+  {
+    "id": "window-goes-on-under-anothers-lock",
+    "milestone": 17,
+    "title": "A window takes keys and draws while another process holds its folder's lock",
+    "test": "a_window_goes_on_while_another_has_its_folders_lock",
+    "passes": true
+  },
+  {
+    "id": "release-waits-for-the-lock",
+    "milestone": 17,
+    "title": "A window letting go, or a stop, waits for the folder's lock, so the edits are on disk before it says so",
+    "test": "a_release_waits_for_the_folders_lock",
+    "passes": true
+  },
+  {
+    "id": "lock-that-stays-taken-is-said",
+    "milestone": 17,
+    "title": "Unsaved edits a taken lock keeps off the disk for five seconds are told of, once",
+    "test": "a_lock_that_stays_taken_is_said_where_edits_arent_kept",
+    "passes": true
+  },
+  {
+    "id": "edits-told-beside-comments",
+    "milestone": 17,
+    "title": "Edits without a copy on disk are told of beside comments that couldn't be saved, and after them",
+    "test": "edits_without_a_copy_are_told_beside_the_comments_and_after_them",
+    "passes": true
+  },
+  {
+    "id": "later-edits-told-anew",
+    "milestone": 17,
+    "title": "Edits begun after others were saved are told of anew while the lock is still taken",
+    "test": "edits_begun_after_a_save_are_told_anew_under_the_same_lock",
+    "passes": true
   }
 ]

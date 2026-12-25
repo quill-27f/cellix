@@ -10298,3 +10298,16 @@ argument". An attach that was taken by a server that then went was said to have 
 - The test types one letter now, which can't be read in parts, and waits for it to be read, by the input trace. It fails if the edit was kept with the lock held, which would prove nothing. Five letters were read in two parts once in 5 forced runs on the Mac.
 - Green 10 of 10 on the Mac and on Linux; with that moment forced, 20 of 20 on the Mac and 10 of 10 on Linux. The old test is red with it forced. Where a stop doesn't wait for a save under way, the new one is red 3 of 3.
 - Known: the window stands still for as long as another process holds the folder's `state.lock`, in 0.41.5 too. That's to-do #405, for the next release.
+
+## 2026-12-25 · A tick never waits for another Cellix's lock (#405, claude-stop)
+
+- A window, or the server it shows, stood still for as long as another process had the folder's `state.lock`. A tick only tries for it now, and the next one tries again, with nothing new typed. A release (a window letting go, a stop, the end) waits as before: it says the edits are on disk.
+- A server stays while a tick waits so. Where the lock stays taken for five seconds and there are unsaved edits, it's said once that they aren't on disk. A failure said before stands till a save goes through.
+- The edits' warning and the comments' have room for both on the line, the edits first. The comments' alone was said before where both failed, and the edits' reason was then taken for told: once the comments were saved, edits went without a copy in silence (codex-review on e91dda97a). It's said anew as the comments' part comes or goes. And it's said anew for edits it wasn't said of: with the lock still taken, those begun after a save had no word (codex-review on aca08d1fa).
+- A tick without the lock is no save under way. A loop stuck before it claims the end, as in a write to a terminal that isn't read, can be ended by the stop's watch at two seconds with the last saved copy.
+- The lock is let go of by name: a program being started just then has a copy of its descriptor, which kept it taken for a moment, and a tick that only tries would have found it so.
+- `a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_terminal_went` held a save by that lock, which holds a tick no more. It holds the save itself now, written and not yet in place (`CELLIX_SAVE_HELD_FOR_TEST`, which a release build doesn't have).
+- Left as it is: the save's syncs stay on the drawing thread. They took 8 ms in the median here, 14 at most in 200, and only where something changed. Moving them isn't small: what a write came to decides whose copy is on disk, what's said, and whether a window may let go, so each release would have to wait for the one under way and take over what it found.
+- Known: opening a folder, and letting a kept copy go after its question, still wait for the lock without a limit.
+- Run on the Mac: fmt and Clippy, cellix's lib suite (3304 passed, 0 failed), the server's stop, detach and unsaved-edit PTY tests (18), and the three PTY tests of this five times over. Each of 13 breaks is red on its own test. The whole Linux check is green, and it compiles for Windows (gnu; nothing ran there).
+- **Not run:** `harness/x verify`, and Desktop's tests on the Mac. No person has looked at the two warnings side by side on the line.

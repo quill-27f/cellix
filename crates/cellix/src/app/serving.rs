@@ -78,7 +78,12 @@ impl App {
     /// written, and keeping the reason in `unkept`: while it stands the server stays for them
     /// and a quit asks about them, and each tick tries again.
     pub(crate) fn keep_state_said(&self) -> std::io::Result<()> {
-        self.said_of(self.keep_state())
+        let kept = self.keep_state();
+        // Neither kept nor failed: what was last said of them stands till a tick can tell.
+        if (kept.as_ref()).is_err_and(|error| error.kind() == std::io::ErrorKind::WouldBlock) {
+            return kept;
+        }
+        self.said_of(kept)
     }
 
     /// `secure`, said as `keep_state_said` says: what a window letting go, or a server asked
@@ -104,27 +109,48 @@ impl App {
 
     /// Whether unsaved edits here aren't on disk, or can't be yet: the server stays for them.
     pub(crate) fn holds_unkept(&self) -> bool {
-        self.unkept.borrow().is_some() || !self.unkeepable().is_empty()
+        self.unkept.borrow().is_some() || self.tick_waits() || !self.unkeepable().is_empty()
     }
 
+    /// Says what couldn't be kept, once for each reason: the edits first, as they have no other
+    /// copy, and the comments behind them. Said anew where the comments' part is over or new, or
+    /// the last word of the two, "Comments saved", would be of the comments alone; and where
+    /// there are edits it wasn't said of, though what was before them has been saved (#405).
     pub(super) fn said_of(&self, kept: std::io::Result<()>) -> std::io::Result<()> {
-        match &kept {
-            Ok(()) => {
-                self.unkept.borrow_mut().take();
-            }
-            Err(error) => {
-                let why = error.to_string();
-                if self.threads_unsaved.borrow().is_some() {
-                    self.say_done("");
-                } else if self.unkept.borrow().as_deref() != Some(why.as_str()) {
-                    self.say(format!(
-                        "Unsaved edits couldn't be kept on disk ({why}): the workspace stays \
-                         open and tries again. Save them to be sure"
-                    ));
+        let Err(error) = &kept else {
+            self.unkept.borrow_mut().take();
+            self.edits_said.borrow_mut().take();
+            return kept;
+        };
+        let comments = self.comments_unsaved();
+        // With the comments in their file, whatever failed is told as the edits are.
+        let edits = (self.edits_failed.borrow().clone())
+            .or_else(|| comments.is_none().then(|| error.to_string()));
+        match edits {
+            Some(why) => {
+                let behind = (comments.as_ref()).map_or_else(String::new, |c| format!(". {c}"));
+                let said = format!(
+                    "Unsaved edits couldn't be kept on disk ({why}): the workspace stays open \
+                     and tries again. Save them to be sure{behind}"
+                );
+                let of = self.unsaved_edits();
+                let told = self.edits_said.borrow().as_ref().is_some_and(|told| {
+                    told.why == why
+                        && told.comments == comments
+                        && of.iter().all(|edits| told.of.contains(edits))
+                });
+                if !told {
+                    self.say(said);
                 }
-                *self.unkept.borrow_mut() = Some(why);
+                let now = super::EditsSaid { why, comments, of };
+                *self.edits_said.borrow_mut() = Some(now);
+            }
+            None => {
+                self.edits_said.borrow_mut().take();
+                self.say_done("");
             }
         }
+        *self.unkept.borrow_mut() = Some(error.to_string());
         kept
     }
 

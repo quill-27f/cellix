@@ -3641,87 +3641,127 @@ fn a_stop_waits_for_a_loop_on_its_way_to_keeping_its_workspaces() {
     );
 }
 
+/// Where Cellix keeps its tabs and edits, once it has: it writes them twice a second.
+#[cfg(unix)]
+fn kept_in(cache: &Path) -> std::path::PathBuf {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(found) = walk(cache)
+            .into_iter()
+            .find(|p| p.file_name().is_some_and(|n| n == "state.json"))
+        {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "Cellix kept no state");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// Waits till a file `beside` picks, among those in `kept`'s folder, holds `text`.
+#[cfg(unix)]
+fn wait_kept(screen: &mut Screen, kept: &Path, beside: impl Fn(&str) -> bool, text: &str) {
+    let deadline = Instant::now() + WAIT;
+    while !walk(kept.parent().unwrap()).iter().any(|path| {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        beside(&name) && std::fs::read_to_string(path).is_ok_and(|all| all.contains(text))
+    }) {
+        if Instant::now() >= deadline {
+            let story = screen.story();
+            panic!(
+                "{text:?} was never written:\n{}\n{story}",
+                screen.contents()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// A Cellix that holds its own workspace, whose terminal goes while it's keeping an edit,
 /// keeps it: the stop's watch doesn't end Cellix during that save, and the edits are kept
 /// before the terminal is written to. Before, the watch ended Cellix two seconds after the
 /// hang-up, whatever the loop was keeping (claude-1, from codex-106 on 98f324ef).
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release has no stand-in for a slow disk"
+)]
 fn a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_terminal_went() {
     let dir = project();
     let cache = tempfile::tempdir().unwrap();
     // The window holds the workspace itself, as with --wait or no server.
     let local = Path::new("local");
-    let trace = cache.path().join("trace.txt");
+    let slow = cache.path().join("slow");
     let env = [
         ("XDG_CACHE_HOME", cache.path()),
         ("CELLIX_SERVER", local),
-        ("CELLIX_INPUT_TRACE", trace.as_path()),
+        ("CELLIX_SAVE_HELD_FOR_TEST", slow.as_path()),
     ];
     let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
     screen.wait_for("hello from a file");
-    // Where it keeps its tabs and edits, written twice a second.
-    let deadline = Instant::now() + WAIT;
-    let kept = loop {
-        if let Some(found) = walk(cache.path())
-            .into_iter()
-            .find(|p| p.file_name().is_some_and(|n| n == "state.json"))
-        {
-            break found;
-        }
-        assert!(Instant::now() < deadline, "Cellix kept no state");
-        std::thread::sleep(Duration::from_millis(20));
-    };
-    // Its saves wait on the lock they're made under, which the test holds from here: the
-    // edit's save is under way, and slow, as the terminal goes.
-    let lock = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(kept.with_extension("lock"))
-        .unwrap();
-    // SAFETY: an exclusive lock on the test's own descriptor, released as it closes.
-    assert_eq!(
-        unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
-        0
-    );
-    // One letter, which can't be read in parts: the save that waits has the whole edit, and
-    // nothing read after it is left behind the lock.
+    let kept = kept_in(cache.path());
+    // The edit's save stands once it's written, before it takes the last one's place, as on a
+    // slow disk. It's no lock another holds: a tick doesn't wait for that (#405).
+    std::fs::write(&slow, "Khello").unwrap();
+    // One letter, which can't be read in parts: the save that stands has the whole edit.
     screen.send(b"K");
-    // Read, and not drawn: where the tick is due as it's read, the save comes before the frame,
-    // and waits for the lock this test holds. Waited for on the screen, it never came.
-    let deadline = Instant::now() + WAIT;
-    loop {
-        let said = std::fs::read_to_string(&trace).unwrap_or_default();
-        // A capital is `shift+char` there.
-        if (said.lines())
-            .any(|line| line.contains("window read key") && line.ends_with("char Press"))
-        {
-            break;
-        }
-        if Instant::now() >= deadline {
-            let story = screen.story();
-            panic!("Cellix never read the key:\n{said}\n{story}");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    std::thread::sleep(Duration::from_millis(1500));
+    // The edit's save is under way as the terminal goes.
+    wait_kept(&mut screen, &kept, |name| name.ends_with(".new"), "Khello");
     screen.close();
     // Past the watch's two seconds, then the save goes through.
     std::thread::sleep(Duration::from_millis(3000));
     let before = std::fs::read_to_string(&kept).unwrap_or_default();
     assert!(
         !before.contains("Khello"),
-        "the edit was kept with the lock held: this proves nothing"
+        "the save didn't stand: this proves nothing"
     );
-    drop(lock);
+    std::fs::remove_file(&slow).unwrap();
     screen.wait_exit();
     drop(screen);
     let state = std::fs::read_to_string(&kept).unwrap_or_default();
     assert!(state.contains("Khello"), "the edit wasn't kept: {state}");
     let on_disk = std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
     assert_eq!(on_disk, "hello from a file\n", "the file itself was saved");
+}
+
+/// A window goes on while another process has its folder's lock: it reads keys and draws, over
+/// more than one tick, where it stood still till the lock was let go (#405). What was typed is
+/// kept at the tick after that, with nothing more typed.
+#[test]
+#[cfg(unix)]
+fn a_window_goes_on_while_another_has_its_folders_lock() {
+    let dir = project();
+    let cache = tempfile::tempdir().unwrap();
+    let local = Path::new("local");
+    let env = [("XDG_CACHE_HOME", cache.path()), ("CELLIX_SERVER", local)];
+    let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
+    screen.wait_for("hello from a file");
+    let kept = kept_in(cache.path());
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(kept.with_extension("lock"))
+        .unwrap();
+    lock.lock().unwrap();
+    screen.send(b"ONE ");
+    screen.wait_for("ONE hello");
+    // Two ticks at least have found it taken.
+    std::thread::sleep(Duration::from_millis(1200));
+    screen.send(b"TWO ");
+    screen.wait_for("ONE TWO hello");
+    let before = std::fs::read_to_string(&kept).unwrap_or_default();
+    assert!(
+        !before.contains("ONE"),
+        "kept with another's lock: {before}"
+    );
+    lock.unlock().unwrap();
+    wait_kept(
+        &mut screen,
+        &kept,
+        |name| name == "state.json",
+        "ONE TWO hello",
+    );
 }
 
 #[cfg(unix)]

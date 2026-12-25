@@ -54,9 +54,44 @@ pub(crate) fn saving() -> bool {
     UNDER_WAY.load(std::sync::atomic::Ordering::SeqCst) > 0
 }
 
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        // Let go of by name: a program being started just then has a copy of the descriptor till
+        // it runs, and closing this one alone would leave the lock taken as long.
+        let _ = flocked(&self._file, libc::LOCK_UN);
+    }
+}
+
 /// Takes `path`'s lock, waiting for another writer to finish. Made private to this account.
 pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
     let busy = Busy::new();
+    let file = lock_file(path)?;
+    #[cfg(unix)]
+    flocked(&file, libc::LOCK_EX)?;
+    Ok(Lock {
+        _file: file,
+        _busy: busy,
+    })
+}
+
+/// The same, never waiting: None where another writer has it. No save is under way then.
+pub(crate) fn try_lock(path: &Path) -> io::Result<Option<Lock>> {
+    let busy = Busy::new();
+    let file = lock_file(path)?;
+    #[cfg(unix)]
+    match flocked(&file, libc::LOCK_EX | libc::LOCK_NB) {
+        Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(None),
+        locked => locked?,
+    }
+    Ok(Some(Lock {
+        _file: file,
+        _busy: busy,
+    }))
+}
+
+/// The file at `path` that's locked, made if it isn't there.
+fn lock_file(path: &Path) -> io::Result<File> {
     if let Some(folder) = path.parent() {
         crate::private::folder(folder)?;
     }
@@ -68,25 +103,23 @@ pub(crate) fn lock(path: &Path) -> io::Result<Lock> {
         // Never through a link someone left there.
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
-    let file = cellix_components::private::open_or_make(&mut options, path)?;
-    #[cfg(unix)]
-    {
-        use std::os::fd::AsRawFd;
-        loop {
-            // SAFETY: flock on a descriptor this owns; released when the file closes.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                break;
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
+    cellix_components::private::open_or_make(&mut options, path)
+}
+
+/// `flock` on `file`, begun again where a signal cut it short.
+#[cfg(unix)]
+fn flocked(file: &File, how: i32) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: flock on a descriptor this owns; released when the file closes at the latest.
+        if unsafe { libc::flock(file.as_raw_fd(), how) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
         }
     }
-    Ok(Lock {
-        _file: file,
-        _busy: busy,
-    })
 }
 
 /// The folder `path` is in, made closed to everyone else if `make` and it isn't there, and only
@@ -178,6 +211,8 @@ pub(crate) fn write_while(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
+        #[cfg(debug_assertions)]
+        held_for_test(bytes);
         #[cfg(test)]
         happens(&BEFORE_RENAME);
         if !still() {
@@ -208,6 +243,21 @@ pub(crate) fn write_while(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -
         )));
     }
     Ok(())
+}
+
+/// A test's stand-in for a disk that's slow to take a save: written, and not yet in the last
+/// one's place, one that has the words in the file `CELLIX_SAVE_HELD_FOR_TEST` names stands for
+/// as long as that file is there. In no release: it would stand there with the lock.
+#[cfg(debug_assertions)]
+fn held_for_test(bytes: &[u8]) {
+    let Some(at) = std::env::var_os("CELLIX_SAVE_HELD_FOR_TEST") else {
+        return;
+    };
+    while std::fs::read(&at).is_ok_and(|words| {
+        !words.is_empty() && bytes.windows(words.len()).any(|part| part == words)
+    }) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
 }
 
 /// What a test has happen at a point of the next write, once.
@@ -368,6 +418,21 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lock let go of is free at once, though a program being started has a copy of its
+    /// descriptor yet: a tick that only tries would find it taken by no one.
+    #[test]
+    #[cfg(unix)]
+    fn a_lock_let_go_of_is_free_whoever_has_a_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kept").join("state.lock");
+        let first = lock(&path).unwrap();
+        let copy = first._file.try_clone().unwrap();
+        assert!(try_lock(&path).unwrap().is_none(), "taken twice");
+        drop(first);
+        assert!(try_lock(&path).unwrap().is_some(), "still taken by a copy");
+        drop(copy);
+    }
 
     /// What's kept apart goes in no other file's place: the same bytes are kept once, and beside
     /// anything else by that name, a folder or a link to nothing too, under the next (#322).
