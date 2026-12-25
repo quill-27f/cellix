@@ -10323,4 +10323,6 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - Right behind the marks that a heading, a list item, a task or a quote starts with, which the page hides, Backspace crossed out only their space: the line was a heading no more and showed its hashes. It crosses out the marks whole now, as it takes them whole with nothing tracked. Accepted, the line is a paragraph; rejected, it's what it was.
 - Marks that were only suggested go, as other suggested words do, and marks before something crossed out join that.
+- After codex-review on 5f8f8e496. Whether marks are hidden was told from the line alone, so in a code block Backspace took a comment's `# ` whole, though it's shown there: with nothing tracked it did so before this as well. It's told from the page now, by whether it shows any of them (`marks_before`).
+- What several carets take of a suggestion was added up, so a character that two of them held counted twice, and the suggestion could go whole with a letter nobody took. It counts once now (`covered`). With the marks told from the page, no carets are known that still take the same twice, so that has a small test of its own.
 - Not compiled and not run yet.

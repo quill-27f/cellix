@@ -59496,6 +59496,62 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
     }
 
+    /// What a line of code begins with is code, which the page shows: a comment's `# `, a `- ` or
+    /// a `> ` in a fence goes a character at a time, tracked or not. And of a suggestion shown
+    /// there, what no caret took stays, with its marks (codex-review on 5f8f8e496, 1 and 2).
+    #[test]
+    fn backspace_in_a_code_block_takes_only_the_character_before() {
+        use cellix_core::{Selection, Selections};
+        let caret = |at: usize| Selection {
+            anchor: at,
+            head: at,
+            goal: None,
+        };
+        for fence in ["~~~", "```"] {
+            for (marks, word) in [("# ", "comment"), ("- ", "item"), ("> ", "more")] {
+                let start = format!("{fence}python\n{marks}");
+                let text = format!("{start}{word}\n{fence}\n");
+                let kept = &start[..start.len() - 1];
+                for tracked in [true, false] {
+                    let (_dir, mut app) = if tracked {
+                        tracking_page(&text)
+                    } else {
+                        page_app(&text)
+                    };
+                    let active = app.active();
+                    app.editors[active].selections = Selections::single(caret(start.len()));
+                    key(&mut app, Key::Backspace);
+                    let space = if tracked { "{-- --}" } else { "" };
+                    let after = format!("{kept}{space}{word}\n{fence}\n");
+                    assert_eq!(app.active_text().unwrap(), after, "tracked {tracked}");
+                    app.run(Command::Undo);
+                    assert_eq!(app.active_text().unwrap(), text, "tracked {tracked}");
+                }
+            }
+        }
+        let text = "~~~\n{++x\n# a++}\n~~~\n";
+        let (_dir, mut app) = tracking_page(text);
+        let mut carets = Selections::single(caret(8));
+        for at in [9, 10, 11] {
+            carets.add(caret(at));
+        }
+        let active = app.active();
+        app.editors[active].selections = carets;
+        key(&mut app, Key::Backspace);
+        assert_eq!(app.active_text().unwrap(), "~~~\n{++a++}\n~~~\n");
+        app.run(Command::Undo);
+        assert_eq!(app.active_text().unwrap(), text);
+    }
+
+    /// Of what several carets take, a character that two of them hold counts once.
+    #[test]
+    fn what_two_carets_take_counts_once() {
+        let covered = |ranges: &[(usize, usize)]| crate::editor::covered(ranges.iter().copied());
+        assert_eq!(covered(&[(7, 8), (8, 9), (9, 11), (9, 10)]), 4);
+        assert_eq!(covered(&[(2, 9), (3, 4), (8, 10), (12, 13)]), 9);
+        assert_eq!(covered(&[]), 0);
+    }
+
     #[test]
     fn a_selection_replaced_with_tracking_on_shows_both() {
         let (_dir, mut app) = tracking_page("one two three\n");

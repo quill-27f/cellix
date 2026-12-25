@@ -651,6 +651,18 @@ impl Taken {
     }
 }
 
+/// How many characters these ranges cover, in the order they start: one that two of them hold
+/// counts once.
+pub(crate) fn covered(ranges: impl Iterator<Item = (usize, usize)>) -> usize {
+    let (mut count, mut till) = (0, 0);
+    for (from, to) in ranges {
+        let from = from.max(till);
+        count += to.saturating_sub(from);
+        till = till.max(to);
+    }
+    count
+}
+
 /// `text` with `end` for each `\n`, and where the place `at` in it is then.
 fn ending_so(text: &str, at: usize, end: &str) -> (String, usize) {
     let ends = text.chars().take(at).filter(|c| *c == '\n').count();
@@ -2013,9 +2025,9 @@ impl Editor {
         places
     }
 
-    /// Where the marks start that a line begins with, which the page hides, if `head` is right
-    /// behind them.
-    fn marks_before(&self, head: usize) -> Option<usize> {
+    /// Where the marks start that a line begins with, if `head` is right behind them and the page
+    /// of these `rows` hides them. In a code block they're the code's own, and shown.
+    fn marks_before(&self, rows: &[Row], head: usize) -> Option<usize> {
         let rope = self.buffer.rope();
         // The page's lines end at a line feed alone.
         let back = rope.chars_at(head).reversed();
@@ -2023,13 +2035,18 @@ impl Editor {
         let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
         let line: String = rest.collect();
         let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
-        (hidden > 0 && head == start + hidden).then_some(start)
+        if hidden == 0 || head != start + hidden {
+            return None;
+        }
+        let mut shown = rows.iter().flat_map(|row| &row.glyphs);
+        let marks = start..head;
+        (!shown.any(|g| g.at.is_some_and(|at| marks.contains(&at)))).then_some(start)
     }
 
     /// Deletes what's selected `from` each place, or what's next to its caret. Backspace right
     /// after the marks a line starts with, which the page hides, takes those whole: a heading or
     /// a list item becomes a paragraph.
-    fn delete_on_page(&mut self, from: &Selections, forward: bool) {
+    fn delete_on_page(&mut self, rows: &[Row], from: &Selections, forward: bool) {
         let rope = self.buffer.rope();
         let mut ranges: Vec<(usize, usize)> = (from.iter())
             .map(|s| {
@@ -2039,7 +2056,7 @@ impl Editor {
                 if forward {
                     return (s.head, cellix_core::line_end::after(rope, s.head));
                 }
-                let marks = self.marks_before(s.head);
+                let marks = self.marks_before(rows, s.head);
                 let from = marks.unwrap_or_else(|| cellix_core::line_end::before(rope, s.head));
                 (from, s.head)
             })
@@ -3394,10 +3411,11 @@ impl Editor {
                 Command::DeleteBackward | Command::DeleteForward => {
                     let forward = command == Command::DeleteForward;
                     let from = self.places_on_page(text_area);
+                    let rows = self.page(text_area);
                     if self.tracking {
-                        self.tracked_delete(&from, forward, true);
+                        self.tracked_delete(&from, forward, Some(&rows));
                     } else {
-                        self.delete_on_page(&from, forward);
+                        self.delete_on_page(&rows, &from, forward);
                     }
                     true
                 }
@@ -4004,7 +4022,7 @@ impl Editor {
                 head: end,
                 goal: None,
             });
-            self.tracked_delete(&taken, false, false);
+            self.tracked_delete(&taken, false, None);
             return;
         }
         self.buffer
@@ -4755,7 +4773,7 @@ impl Editor {
         self.stand_whole();
         if self.tracking && self.rendered {
             // Where nothing is selected, nothing was copied either.
-            self.tracked_delete(&self.selections.clone(), false, false);
+            self.tracked_delete(&self.selections.clone(), false, None);
         } else {
             self.buffer.replace(&mut self.selections, "");
         }
@@ -4877,10 +4895,11 @@ impl Editor {
         self.track(apart);
     }
 
-    /// Crosses out what's selected `from` each place, and what's next to each caret if they're to
-    /// take that too. The editor's own selections are only what an undo gives back.
-    /// Words a suggestion added simply go, since nobody has seen them yet.
-    fn tracked_delete(&mut self, from: &Selections, forward: bool, at_carets: bool) {
+    /// Crosses out what's selected `from` each place, and what's next to each caret on the page
+    /// of these rows, if there are any: without, a caret takes nothing. The editor's own
+    /// selections are only what an undo gives back. Words a suggestion added simply go, since
+    /// nobody has seen them yet.
+    fn tracked_delete(&mut self, from: &Selections, forward: bool, page: Option<&[Row]>) {
         let changes = self.changes();
         let mut takes: Vec<Take> = (from.iter())
             .map(|s| {
@@ -4893,9 +4912,8 @@ impl Editor {
                         Taken::Selected
                     },
                 };
-                let next = s.is_empty() && at_carets;
-                next.then(|| self.taken_at(s.head, forward, &changes))
-                    .flatten()
+                page.filter(|_| s.is_empty())
+                    .and_then(|rows| self.taken_at(rows, s.head, forward, &changes))
                     .unwrap_or(selected)
             })
             .collect();
@@ -4908,7 +4926,7 @@ impl Editor {
             let to = change.end - added_close.chars().count();
             let of_it =
                 |take: &&Take| take.how == Taken::Gone && from <= take.from && take.to <= to;
-            let gone: usize = takes.iter().filter(of_it).map(|t| t.to - t.from).sum();
+            let gone = covered(takes.iter().filter(of_it).map(|t| (t.from, t.to)));
             if gone > 0 && gone >= to - from {
                 takes.retain(|take| !of_it(&take));
                 takes.push(Take {
@@ -4991,7 +5009,13 @@ impl Editor {
 
     /// What a caret at `head` takes of what's before it, or after it: a character, a line's end,
     /// the hidden marks a line starts with, or all of an empty suggestion. None at the text's edge.
-    fn taken_at(&self, head: usize, forward: bool, changes: &[Change]) -> Option<Take> {
+    fn taken_at(
+        &self,
+        rows: &[Row],
+        head: usize,
+        forward: bool,
+        changes: &[Change],
+    ) -> Option<Take> {
         // Step over what's already crossed out, as the page shows it as gone.
         let settled = changes.iter().find(|c| {
             c.kind == Kind::Delete
@@ -5013,7 +5037,7 @@ impl Editor {
         });
         // The marks go whole, as they do with nothing tracked: the page shows none of them, and
         // with the space alone crossed out it's a heading no more, and shows its hashes.
-        if !forward && let Some(from) = self.marks_before(head) {
+        if !forward && let Some(from) = self.marks_before(rows, head) {
             let how = match added {
                 Some(change) if inner(change).contains(&from) => Taken::Gone,
                 _ => Taken::Next,

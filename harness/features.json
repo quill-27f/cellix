@@ -24969,5 +24969,12 @@
     "title": "With Track Changes on, Backspace behind a heading's or a list item's hidden marks crosses them out whole",
     "test": "backspace_with_tracking_on_crosses_out_hidden_marks_whole",
     "passes": false
+  },
+  {
+    "id": "backspace-in-a-code-block",
+    "milestone": 17,
+    "title": "Backspace behind a comment's # in a code block of a page takes one character, tracked or not",
+    "test": "backspace_in_a_code_block_takes_only_the_character_before",
+    "passes": false
   }
 ]
