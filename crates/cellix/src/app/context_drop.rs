@@ -12,12 +12,6 @@ pub(super) struct FileDrag {
     pub moved: bool,
 }
 
-/// That a file's path wasn't given to `program`, which would have had part of it as keys
-/// (`Session::paste_names`).
-pub(super) fn untyped(program: &str) -> String {
-    format!("Not given to {program}: its path has a control character")
-}
-
 impl App {
     /// The session a pointer at (`x`, `y`) would give a dragged file to: an agent's tab, or the
     /// screen of the agent in front.
@@ -96,12 +90,12 @@ impl App {
             Some(index) => {
                 let words = self.context_words(&drag.path);
                 let agent = self.dock.sessions[index].name.clone();
-                if !self.dock.sessions[index].paste_names(&words) {
-                    self.say(untyped(&agent));
+                if let Err(why) = self.dock.sessions[index].paste_names(&words) {
+                    self.say(why.said(&agent));
                     return true;
                 }
                 self.dock.active = Some(index);
-                self.say(format!("Gave {name} to {agent} as context"));
+                self.say(format!("Sent {name} to {agent} as context"));
             }
             None => self.say(format!(
                 "{name} wasn't given to an agent: drop it on an agent's tab"

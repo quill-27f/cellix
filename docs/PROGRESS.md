@@ -10373,3 +10373,13 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - After codex-review on c982c4dfb. A paste into a program that takes marked ones was three writes: the opening mark, the text and the closing one. Where the program had stopped reading and its queue had room for the first two, the last was refused: the program had the text, and took every key after it for more of the paste. It's one write now, taken or refused whole. Older than #324.
 - Not compiled and not run yet.
+
+## What the bar says of a paste is of that paste (found with #324, and #407; claude-leads)
+
+- After codex-review on 1858eec7c and c982c4dfb. Whether a program refused something was kept for whoever asked next, and only the tab with the keyboard asked. So with peek open a paste that a helper had no room for was said to be pasted, and a key refused earlier could be laid on a paste that went, which invites a second one. Each paste answers for itself now (`Unpasted`), and what was kept is gone.
+- What was refused, a paste or a key, counts no more as standing in the box: it left a draft that agents' messages waited for, and showed in the chip of the next message sent.
+- In a session that a host runs, that a paste went means it was handed to the host. The host's own queue to the program can be full too, and what it refuses there isn't said. So the bar says that a dragged file was sent, no longer that it was given; Pasted stays.
+- A file dragged onto an agent gets the same answer, where it was always said to be given (#407). A window on the state route gets it as the reason its action was refused, where nothing was said.
+- The bar's words are "so this wasn't sent" now, since they're of a file too.
+- Left, by reading: a message sent whole (`send_line`) that was refused still has its Enter sent, which could send what stood there if room came between the two.
+- Not compiled and not run yet.

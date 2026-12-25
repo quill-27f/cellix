@@ -17778,10 +17778,10 @@ fn a_file_let_go_of_as_the_window_changes_goes_to_no_agent() {
         // It's said before the release is taken, so that has to have come too.
         window.wait("the release never came", |w| ups(w) > before);
         window.wait("the drag wasn't let go of", |w| {
-            said(w) || w.says("Gave other.txt")
+            said(w) || w.says("Sent other.txt")
         });
         std::thread::sleep(READ * 2);
-        assert!(!window.says("Gave other.txt"), "{case}");
+        assert!(!window.says("Sent other.txt"), "{case}");
         assert!(!window.says("@other.txt"), "{case}");
         if columns {
             // The agent does stand where the file was picked up: another drag there is offered.

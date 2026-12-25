@@ -8439,20 +8439,12 @@ impl App {
         {
             // A chat agent's box is one written in; what's put there by other ways, as a file's
             // name dropped on its tab is, stays as it is.
-            if names {
-                if !session.paste_names(text) {
-                    return Err(context_drop::untyped(&session.name));
-                }
+            let given = if names {
+                session.paste_names(text)
             } else {
-                session.paste(if session.acp.is_some() { lines } else { text });
-            }
-            if session.take_refused() {
-                let name = &session.name;
-                return Err(format!(
-                    "{name} hasn't read what was sent to it, so the paste wasn't sent"
-                ));
-            }
-            return Ok(());
+                session.paste(if session.acp.is_some() { lines } else { text })
+            };
+            return given.map_err(|why| why.said(&session.name));
         }
         // A box on the Project setup page with the keyboard takes its first line.
         if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_paste(first) {
@@ -63791,6 +63783,120 @@ def held():
 
             app.handle(Event::Paste("end.".into()));
             assert_eq!(heard(&mut app, &root.join("heard.txt"), "end."), "end.");
+        }
+    }
+
+    /// What the bar says of a paste, or of a file dragged there, is of that one alone, in a tab
+    /// and in a helper looked at in peek: a key refused before it, by a program that had stopped
+    /// reading, isn't laid on a paste that went, nor is one that didn't go said to be pasted.
+    #[cfg_attr(not(unix), ignore = "uses a Unix PTY")]
+    #[test]
+    fn the_bar_says_of_each_paste_what_became_of_that_one() {
+        #[cfg(unix)]
+        {
+            use crate::dock::Budget;
+            let (dir, _) = project();
+            let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+            session(&mut app, "echo ready; exec sleep 60");
+            let lead = app.dock.active.unwrap();
+            session(&mut app, "echo ready; exec sleep 60");
+            let helper = app.dock.active.unwrap();
+            app.dock.sessions[helper].member = Some(crate::hold::Member {
+                name: "reviewer".into(),
+                kind: "codex".into(),
+                parent: None,
+                outlive: false,
+                away: None,
+                role: None,
+                parent_key: None,
+                formerly: Vec::new(),
+                under: None,
+                lead: Default::default(),
+            });
+            app.dock.sessions[helper].tabbed = false;
+            app.dock.active = Some(lead);
+            app.dock.focused = true;
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            let said = |app: &App| std::mem::take(&mut *app.message.borrow_mut());
+            for (index, peeked) in [(helper, true), (lead, false)] {
+                if peeked {
+                    app.open_peek("reviewer");
+                } else {
+                    app.close_peek();
+                }
+                assert_eq!(app.peeked().is_some(), peeked);
+                let budget = Budget::of(&mut app.dock.sessions[index]);
+                let name = app.dock.sessions[index].name.clone();
+                let why = format!("{name} hasn't read what was sent to it, so this wasn't sent");
+                // A key refused, then a paste that goes, and nothing asked in between.
+                app.handle(Event::Key(KeyEvent::plain(Key::Char('k'))));
+                assert_eq!(budget.took(), (String::new(), 1));
+                budget.room(1 << 20);
+                said(&app);
+                app.handle(Event::Paste("words".into()));
+                assert_eq!(budget.took(), ("words".to_string(), 0));
+                assert!(!said(&app).contains("hasn't read"), "{name} has them");
+                app.paste_picture(&png, "image/png");
+                assert!(budget.took().0.contains(PASTED));
+                let words = said(&app);
+                assert!(words.starts_with("Pasted a picture, kept as "), "{words}");
+
+                budget.room(0);
+                app.paste_picture(&png, "image/png");
+                assert_eq!(budget.took(), (String::new(), 1));
+                let words = said(&app);
+                let kept = format!("{why}. Kept as {PASTED}/");
+                assert!(words.starts_with(&kept), "{words}");
+                app.handle(Event::Paste("words".into()));
+                assert_eq!(budget.took(), (String::new(), 1));
+                assert_eq!(said(&app), why);
+            }
+            // A file dragged onto the tab's agent (#407).
+            let budget = Budget::of(&mut app.dock.sessions[lead]);
+            let name = app.dock.sessions[lead].name.clone();
+            let (x, y) = (0..app.view.size.1)
+                .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
+                .find(|(x, y)| app.context_target(*x, *y) == Some(lead))
+                .expect("somewhere the agent takes a file");
+            for (room, got, words) in [
+                (
+                    0,
+                    "",
+                    format!("{name} hasn't read what was sent to it, so this wasn't sent"),
+                ),
+                (
+                    1 << 20,
+                    "@alpha.txt ",
+                    format!("Sent alpha.txt to {name} as context"),
+                ),
+            ] {
+                budget.room(room);
+                app.view.file_drag = Some(context_drop::FileDrag {
+                    path: app.workspace.root().join("alpha.txt"),
+                    moved: true,
+                });
+                app.handle(mouse(MouseKind::Up, x, y));
+                assert_eq!(budget.took().0, got);
+                assert_eq!(said(&app), words);
+            }
+            // And one that a window on the state route sends.
+            let id = app.dock.sessions[lead].object;
+            let paste = cellix_wire::state::Action::Paste("words".into());
+            budget.room(0);
+            let refused = app.state_program_act(id, &paste, &Default::default());
+            let why = format!("{name} hasn't read what was sent to it, so this wasn't sent");
+            assert_eq!(refused, Err(why));
+            assert_eq!(budget.took(), (String::new(), 1));
+            budget.room(1 << 20);
+            let taken = app.state_program_act(id, &paste, &Default::default());
+            assert_eq!(taken, Ok(()));
+            assert_eq!(budget.took(), ("words".to_string(), 0));
+            for index in [lead, helper] {
+                app.dock.sessions[index].stop();
+            }
         }
     }
 

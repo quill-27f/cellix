@@ -573,12 +573,11 @@ impl App {
     pub(super) fn peek_paste(&mut self, text: &str, names: bool) -> Option<Result<(), String>> {
         let index = self.peeked()?;
         let helper = &mut self.dock.sessions[index];
-        if !names {
-            helper.paste(text);
-        } else if !helper.paste_names(text) {
-            return Some(Err(super::context_drop::untyped(&helper.name)));
-        }
-        Some(Ok(()))
+        let given = match names {
+            true => helper.paste_names(text),
+            false => helper.paste(text),
+        };
+        Some(given.map_err(|why| why.said(&helper.name)))
     }
 
     /// The helper gets a tab of its own, in front, and peek closes.

@@ -442,9 +442,6 @@ pub struct Session {
     pub exited: bool,
     /// When it last wrote anything, which says when it's settled.
     wrote: Option<std::time::Instant>,
-    /// Something sent to it was refused: it has left megabytes unread, and more would only
-    /// pile up. Taken by whoever sent it, to say so.
-    refused: bool,
     size: (u16, u16),
     cell: CellPixels,
     /// Whether the program asked for the mouse in pixels (SGR-Pixels, mode 1016), and the
@@ -830,6 +827,27 @@ fn pty_size((columns, rows): (u16, u16), (width, height): CellPixels) -> PtySize
     }
 }
 
+/// Why a program has none of what was pasted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unpasted {
+    /// A file's path that would be keys in part.
+    Control,
+    /// It has left megabytes unread, and takes no more.
+    Unread,
+}
+
+impl Unpasted {
+    /// As the status bar says it of the program called `name`.
+    pub fn said(self, name: &str) -> String {
+        match self {
+            Self::Control => format!("Not given to {name}: its path has a control character"),
+            Self::Unread => {
+                format!("{name} hasn't read what was sent to it, so this wasn't sent")
+            }
+        }
+    }
+}
+
 impl Session {
     /// Starts `argv` in `folder`. `env` is `KEY=value` pairs on top of Cellix's own.
     pub fn start(
@@ -1027,7 +1045,6 @@ impl Session {
             found: Vec::new(),
             found_at: None,
             wrote: None,
-            refused: false,
             size,
             cell,
             pixel_mouse: PixelMouse::default(),
@@ -2000,13 +2017,15 @@ impl Session {
     /// Sends the program `bytes`, in order with all else sent it, without waiting on it:
     /// what it hasn't read yet waits on a thread of its own (`outbox.rs`).
     pub fn write(&mut self, bytes: &[u8]) {
-        self.refused |= self.writer.write_all(bytes).is_err();
-        let _ = self.writer.flush();
+        self.sends(bytes);
     }
 
-    /// Whether something sent since this was last asked was refused, unread.
-    pub fn take_refused(&mut self) -> bool {
-        std::mem::take(&mut self.refused)
+    /// Writes `bytes` as `write` does, and says whether they were taken: they're refused, all of
+    /// them, by a program that has left megabytes unread, where more would only pile up.
+    fn sends(&mut self, bytes: &[u8]) -> bool {
+        let taken = self.writer.write_all(bytes).is_ok();
+        let _ = self.writer.flush();
+        taken
     }
 
     /// Tells a program that asked to hear of it (focus reporting, DECSET 1004) whether the
@@ -2211,8 +2230,6 @@ impl Session {
             tab.key(key);
             return;
         }
-        self.typed.key(key);
-        self.track_line(key);
         let application = self.term.mode().contains(TermMode::APP_CURSOR);
         // A shell's line editor understands Meta-b/f even when it has no binding
         // for modified cursor keys. Leave those keys intact in agents and TUIs.
@@ -2241,13 +2258,18 @@ impl Session {
         let bytes = key_bytes(sent, application);
         self.term.scroll_display(Scroll::Bottom);
         self.selection = None;
+        // One that's refused isn't part of what stands there.
+        if !self.sends(&bytes) {
+            return;
+        }
+        self.typed.key(key);
+        self.track_line(key);
         match key.key {
             Key::Enter => self.note_entered(),
             // The line is thrown away, and the next prompt starts a new one.
             Key::Char('c' | 'C') if key.mods.ctrl => self.typing = None,
             _ => self.note_typing(),
         }
-        self.write(&bytes);
     }
 
     /// Follows the line being typed at an agent's prompt, and what's sent while it works.
@@ -2295,44 +2317,53 @@ impl Session {
         }
     }
 
-    /// What the person pasted.
-    pub fn paste(&mut self, text: &str) {
+    /// What the person pasted, or why the program has none of it: of this paste, whatever became
+    /// of a key or a paste before it. Of a program that a host runs, that it went says it was
+    /// handed to the host, whose own queue to the program can still be full.
+    pub fn paste(&mut self, text: &str) -> Result<(), Unpasted> {
         self.pressed = Some(std::time::Instant::now());
+        // Refused, it's no part of what stands there: not of the person's draft, nor of the
+        // line the next Enter sends.
+        if !self.put(text) {
+            return Err(Unpasted::Unread);
+        }
         self.typed.pasted(text);
         if self.agent() {
             let line = text.lines().next().unwrap_or_default();
             self.draft_line.extend(line.chars().take(PASTE_COUNTED));
         }
-        self.put(text);
+        Ok(())
     }
 
     /// The same of files' names, unless one can't be typed: a line's end in a name is Enter to a
     /// program, and sends what was written there, a tab completes, and without them it's another
-    /// file's name. A chat agent's box is written in, and takes any. Whether it was pasted.
-    pub fn paste_names(&mut self, names: &str) -> bool {
-        let can = self.acp.is_some() || !names.chars().any(char::is_control);
-        if can {
-            self.paste(names);
+    /// file's name. A chat agent's box is written in, and takes any.
+    pub fn paste_names(&mut self, names: &str) -> Result<(), Unpasted> {
+        if self.acp.is_none() && names.chars().any(char::is_control) {
+            return Err(Unpasted::Control);
         }
-        can
+        self.paste(names)
     }
 
     /// Text as a paste: bracketed where the program asked for that. It goes in one write, whole
     /// or not at all: of three, the marks at its end could be refused alone, and the program
-    /// would take every key after it for more of the paste.
-    fn put(&mut self, text: &str) {
+    /// would take every key after it for more of the paste. Says whether it went.
+    fn put(&mut self, text: &str) -> bool {
         if let Some(tab) = &mut self.acp {
             tab.paste(text);
-            return;
+            return true;
         }
-        self.note_typing();
         self.term.scroll_display(Scroll::Bottom);
         let text = &pasteable(text);
-        if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
-            self.write(format!("\x1b[200~{text}\x1b[201~").as_bytes());
+        let went = if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
+            self.sends(format!("\x1b[200~{text}\x1b[201~").as_bytes())
         } else {
-            self.write(text.replace('\n', "\r").as_bytes());
+            self.sends(text.replace('\n', "\r").as_bytes())
+        };
+        if went {
+            self.note_typing();
         }
+        went
     }
 
     /// Sends a whole message, as if typed and entered.
@@ -6629,13 +6660,13 @@ mod tests {
         let mut session =
             Session::start("Test", &argv, &[], dir.path(), (80, 24), (10, 20)).unwrap();
         let started = std::time::Instant::now();
-        session.paste(&"pasted text\n".repeat(90_000));
+        let pasted = session.paste(&"pasted text\n".repeat(90_000));
         session.key(KeyEvent::plain(Key::Char('x')));
         let took = started.elapsed();
         // The program sleeps for 30 s, so waiting for it would take that long. Two seconds
         // leaves a loaded machine room and still can't be a wait for the program.
         assert!(took < std::time::Duration::from_secs(2), "{took:?}");
-        assert!(!session.take_refused(), "a megabyte is queued");
+        assert_eq!(pasted, Ok(()), "a megabyte is queued");
         session.stop();
     }
 
@@ -6651,14 +6682,40 @@ mod tests {
         let whole = "\x1b[200~x\x1b[201~";
         for room in 0..whole.len() {
             budget.room(room);
-            session.paste("x");
+            assert_eq!(session.paste("x"), Err(Unpasted::Unread));
             assert_eq!(budget.took(), (String::new(), 1), "room for {room}");
-            assert!(session.take_refused());
         }
         budget.room(whole.len());
-        session.paste("x");
+        assert_eq!(session.paste("x"), Ok(()));
         assert_eq!(budget.took(), (whole.to_string(), 0));
-        assert!(!session.take_refused());
+    }
+
+    /// What a program refused is no part of what stands in its box: a path dragged there and a
+    /// key, both refused, then "ok" and Enter, and the message waiting for its turn is "ok".
+    #[test]
+    fn what_a_program_refused_is_in_no_draft_and_no_queued_message() {
+        let (_program, mut session) = fed();
+        assert!(session.agent());
+        session.set_doing(Doing::Working);
+        let budget = Budget::of(&mut session);
+        assert_eq!(session.typed.draft, 0);
+        assert_eq!(session.paste_names("@alpha.txt "), Err(Unpasted::Unread));
+        session.key(KeyEvent::plain(Key::Char('z')));
+        assert_eq!(budget.took(), (String::new(), 2));
+        assert_eq!(session.typed.draft, 0, "nothing stands there");
+        budget.room(1 << 10);
+        for key in [Key::Char('o'), Key::Char('k')] {
+            session.key(KeyEvent::plain(key));
+        }
+        assert_eq!(session.typed.draft, 2);
+        session.key(KeyEvent::plain(Key::Enter));
+        assert_eq!(budget.took(), ("ok\r".to_string(), 0));
+        assert_eq!(session.queued(), ["ok"]);
+        assert_eq!(session.typed.draft, 0);
+        assert_eq!(session.paste_names("@alpha.txt "), Ok(()));
+        assert_eq!(session.typed.draft, "@alpha.txt ".len());
+        session.key(KeyEvent::plain(Key::Enter));
+        assert_eq!(session.queued(), ["ok", "@alpha.txt"]);
     }
 
     #[test]

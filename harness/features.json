@@ -25039,5 +25039,12 @@
     "title": "A marked paste reaches a program whole or not at all",
     "test": "a_marked_paste_goes_whole_or_not_at_all",
     "passes": false
+  },
+  {
+    "id": "a-paste-answers-for-itself",
+    "milestone": 17,
+    "title": "What the bar says of a paste or a dragged file is what became of that one, in a tab, in peek and in a state window",
+    "test": "the_bar_says_of_each_paste_what_became_of_that_one",
+    "passes": false
   }
 ]
