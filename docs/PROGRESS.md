@@ -9960,3 +9960,16 @@ argument". An attach that was taken by a server that then went was said to have 
 - `an_entry_is_put_aside_only_once_its_hosts_lock_is_free` was red once by such a copy, another test's child's: beside #360's tests a lock just closed wasn't free at once in 4 runs of 4, alone in none of 33,178. It still looks once, now at a lock unlocked outright, as an ended host's is.
 - `a_stop_is_said_again_only_to_the_launch_its_record_names` stayed green with the record's own name left unchecked: it took the mark away in each of its cases, which alone kept the word from being sent. It does so now only where the record is settled meanwhile.
 - Unverified: the full verify, Linux and Windows. Its row is false until then.
+
+## 2026-12-25 · A lead whose opening was cut short can be opened again (claude-stop)
+
+- Anything that failed, or a server that ended, between a lead's receipt saying it's opening and its host being recorded left that revision unopenable until the machine restarted (codex-review, reading #347's gate; it's in 0.41.3 and 0.41.4 too).
+- Whoever opens a lead now holds a lock file meanwhile, which the system frees with the process, and writes in it just before a host is started. The next press reads it, and holds it until what it decides is written. Nothing started: it's opened again.
+- A failure shown to have run nothing lets the revision be tried again at once, with its own words.
+- Where it can't be told, as with what an earlier Cellix left, it's refused as before. The page says the lead may be running, why, and what helps, and no longer that it failed to start.
+- The mark is written only where it's Cellix's own: one linked to another file, or holding anything else, is left as it is (codex-review).
+- Nor does a start that was superseded write over a later one's mark. A lead that was launched and couldn't be recorded, or whose record couldn't be read after, is said to maybe run, with the reason (codex-review).
+- Holding the folder wasn't enough to go by: a server lets go of it before its last launch is over.
+- For 0.41.6, with the gate (claude-1): taking a host that answers as the lead, once its token is tied to the opening before the spawn, and "Open another anyway", tied to the attempt it warns of, with what's known of that attempt kept. A first form, held by codex-review, is on `refs/wip/claude-stop-opening-anyway`.
+- The tour has scenes 366 to 368: Manage harness and the approval page where the lead may be running.
+- Unverified: the full verify, Linux and Windows. Its rows are false until then.

@@ -147,6 +147,9 @@ enum Asked {
     ),
 }
 
+#[cfg(all(test, unix))]
+pub(crate) use desk::open_lead_for_test;
+
 #[cfg(unix)]
 mod desk {
     use std::path::PathBuf;
@@ -180,6 +183,16 @@ mod desk {
         /// The cards waiting on the person, by key, as the windows were told of them.
         /// In the queue's order: a window that comes is told them in it (0.39.2).
         cards: Vec<(String, Note)>,
+    }
+
+    /// `Desk::open_lead`, of a desk with no window.
+    #[cfg(test)]
+    pub(crate) fn open_lead_for_test(
+        root: &std::path::Path,
+        prepared: crate::harness_revisions::lead_start::Prepared,
+    ) -> std::io::Result<String> {
+        let folder = crate::hold::folder_of(root);
+        Desk::new(root.to_path_buf(), folder, Windows::unrouted()).open_lead(prepared)
     }
 
     impl Desk {
@@ -420,7 +433,7 @@ mod desk {
             &mut self,
             prepared: crate::harness_revisions::lead_start::Prepared,
         ) -> std::io::Result<String> {
-            use crate::harness_revisions::lead_start::{State, name, transition};
+            use crate::harness_revisions::lead_start::{Opening, State, name, transition};
             let revision = prepared.revision.as_str();
             let token = prepared.token.as_str();
             let cli = prepared.cli;
@@ -454,23 +467,46 @@ mod desk {
                 role: None,
                 note: None,
             };
-            if let Err(e) = transition(&self.root, revision, token, State::Checking, State::Opening)
-            {
-                let _ = crate::harness_revisions::lead_start::blocked(
-                    &self.root,
-                    revision,
-                    token,
-                    &e.to_string(),
-                );
-                return Err(e);
-            }
-            let socket = self
-                .launch_program(&start, Some(prepared.program))
-                .map_err(|e| {
-                    std::io::Error::other(format!(
+            // Held until its host is recorded: ended before that, what's left at opening can be
+            // told apart by the next press (#347).
+            let entered = Opening::begin(&self.root, revision, token).and_then(|opening| {
+                transition(&self.root, revision, token, State::Checking, State::Opening)?;
+                Ok(opening)
+            });
+            let mut opening = match entered {
+                Ok(opening) => opening,
+                Err(e) => {
+                    let _ = crate::harness_revisions::lead_start::blocked(
+                        &self.root,
+                        revision,
+                        token,
+                        &e.to_string(),
+                    );
+                    return Err(e);
+                }
+            };
+            let started = self.launch_program(&start, Some((prepared.program, &mut opening)));
+            let socket = match started {
+                Ok(socket) => socket,
+                // Shown that nothing ran, nor can, it can be tried again at once.
+                Err(e)
+                    if opening.nothing_ran()
+                        && crate::harness_revisions::lead_start::unopened(
+                            &self.root,
+                            revision,
+                            token,
+                            &e.to_string(),
+                        )
+                        .is_ok() =>
+                {
+                    return Err(e);
+                }
+                Err(e) => {
+                    return Err(std::io::Error::other(format!(
                         "Opening the native lead is unconfirmed: {e}. Check the Agents panel."
-                    ))
-                })?;
+                    )));
+                }
+            };
             crate::harness_revisions::lead_start::opened(&self.root, revision, token, &socket)?;
             Ok(format!(
                 "Opened {name} in the workspace. Native login mode was confirmed. It was given its role and looks at its inbox first; with nothing there, it pins the next work for you to give out here."
@@ -486,8 +522,12 @@ mod desk {
         fn launch_program(
             &mut self,
             start: &Start,
-            native: Option<crate::harness_discovery::NativeProgram>,
+            native: Option<(
+                crate::harness_discovery::NativeProgram,
+                &mut crate::harness_revisions::lead_start::Opening,
+            )>,
         ) -> std::io::Result<PathBuf> {
+            let (native, mut opening) = native.unzip();
             let path = native
                 .as_ref()
                 .map(|n| n.search_path.clone())
@@ -572,7 +612,15 @@ mod desk {
             };
             // Its own program as it is now: this broker may have run since before an upgrade
             // took away the file it was started from.
-            let held = crate::hold::start(&crate::hold::own_program()?, &self.folder, &job)?;
+            let program = crate::hold::own_program()?;
+            if let Some(opening) = &mut opening {
+                opening.spawns()?;
+            }
+            let held = crate::hold::start(&program, &self.folder, &job).inspect_err(|e| {
+                if let Some(opening) = opening.filter(|_| !crate::hold::launched(e)) {
+                    opening.never_ran();
+                }
+            })?;
             let socket = held.socket.clone();
             let mut session = Session::watch(&display, held)?;
             session.tabbed = member.parent.is_none();

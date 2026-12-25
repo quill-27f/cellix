@@ -515,6 +515,11 @@ pub struct Page {
 }
 
 impl Page {
+    /// Whether the lead's last start left it open whether it runs.
+    pub(crate) fn lead_unsure(&self) -> bool {
+        self.lead_failed && self.lead_why.as_ref().is_some_and(|issue| issue.unsure)
+    }
+
     /// A page for `root`, on the questions, or for an existing project on its first screen.
     pub fn new(root: &Path, adopt: bool) -> Self {
         let (seen, kinds, deliverable) = Seen::read(root);
@@ -2834,6 +2839,8 @@ fn run_state(pen: &Pen, page: &Page, m: &Manage) -> RunState {
         ("Paused", "Paused by you".to_string(), held)
     } else if !lead_open && page.lead_start.is_some() {
         ("Starting", "Starting the lead…".to_string(), quiet)
+    } else if !lead_open && page.lead_unsure() {
+        ("Lead unclear", "The lead may be running".to_string(), held)
     } else if !lead_open && page.lead_failed {
         (
             "Lead failed",
@@ -2865,6 +2872,7 @@ fn run_state(pen: &Pen, page: &Page, m: &Manage) -> RunState {
         "Paused" => ("paused", held),
         "Starting" => ("starting…", quiet),
         "Lead failed" => ("failed to start", pen.theme.error),
+        "Lead unclear" => ("may be running", held),
         "Not started" => ("not started", quiet),
         // Work out through another tab says nothing of the lead's own: not started.
         _ if !lead_open => ("not started", quiet),
@@ -3331,6 +3339,7 @@ fn team_rows(
         } else if role.lead {
             match state.tag {
                 "Lead failed" => (Some(("failed", pen.theme.error)), None),
+                "Lead unclear" => (Some(("may be running", state.lead_fg)), None),
                 "Starting" => (Some(("starting…", quiet)), None),
                 _ => (Some(("not started", quiet)), None),
             }

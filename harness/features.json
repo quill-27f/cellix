@@ -23008,5 +23008,54 @@
     "title": "A host that never answers the word to stop is let go with the workspace (#360)",
     "test": "a_host_that_never_answers_is_let_go_with_the_workspace",
     "passes": false
+  },
+  {
+    "id": "lead-cut-short",
+    "milestone": 17,
+    "title": "A lead cut short before its start can be opened again (#347)",
+    "test": "a_lead_cut_short_before_its_start_can_be_opened_again",
+    "passes": false
+  },
+  {
+    "id": "lead-may-run",
+    "milestone": 17,
+    "title": "A lead that may run isn't opened again (#347)",
+    "test": "a_lead_that_may_run_is_not_opened_again",
+    "passes": false
+  },
+  {
+    "id": "lead-mark-its-own",
+    "milestone": 17,
+    "title": "A lead never writes over a file that isn't its mark (#347)",
+    "test": "a_lead_never_writes_over_a_file_that_isnt_its_mark",
+    "passes": false
+  },
+  {
+    "id": "lead-failed-before",
+    "milestone": 17,
+    "title": "A lead that failed before its start isn't left opening (#347)",
+    "test": "a_lead_that_failed_before_its_start_is_not_left_opening",
+    "passes": false
+  },
+  {
+    "id": "lead-may-run-words",
+    "milestone": 17,
+    "title": "A lead that may run is never said to have failed (#347)",
+    "test": "a_lead_that_may_run_is_never_said_to_have_failed",
+    "passes": false
+  },
+  {
+    "id": "lead-superseded-mark",
+    "milestone": 17,
+    "title": "A superseded lead never writes over a later one's mark (#347)",
+    "test": "a_superseded_lead_never_writes_over_a_later_ones_mark",
+    "passes": false
+  },
+  {
+    "id": "lead-launched-unrecorded",
+    "milestone": 17,
+    "title": "A launched lead whose record fails isn't said to have failed (#347)",
+    "test": "a_launched_lead_whose_record_fails_is_not_said_to_have_failed",
+    "passes": false
   }
 ]

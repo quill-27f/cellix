@@ -7918,6 +7918,10 @@ broker lists it and a restart knows it. Before the harness is approved there are
 `--role` and `cellix agent role` refuse, saying to link it once it's approved and how; nothing
 links by itself on approval.
 
+A lead's start holds a lock file beside the approval record until its host is recorded, and says in it
+when a host is about to be started. If Cellix ends before that, the next press opens the lead again. If
+it ends after, the lead may run: none is opened, and the page says so, why, and what helps. A host that
+answers by the lead's name proves nothing, as it may be another attempt's.
 The broker checks the native account before passing a lead start to the desk.
 Only a lead start allows for the bounded account check as well as the ordinary
 reply time. Opening Manage from Review keeps that start in progress. For a

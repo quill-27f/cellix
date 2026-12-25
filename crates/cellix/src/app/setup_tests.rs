@@ -2074,6 +2074,45 @@ fn manage_keeps_the_pending_start_and_offers_the_matching_recovery_action() {
     }
 }
 
+/// A start that can't be told either way is never said to have failed, in Manage harness or beside
+/// the approval: it says the lead may be running, why, and what helps (claude-1).
+#[cfg(unix)]
+#[test]
+fn a_lead_that_may_run_is_never_said_to_have_failed() {
+    use crate::{ask::Cli, harness_revisions::lead_start};
+    let _home = Home::new();
+    for managed in [true, false] {
+        let (_dir, root) = project();
+        approved_with_roles(&root);
+        let mut app = App::new(root, (150, 60));
+        app.agents.pretend_installed(&["claude", "codex"]);
+        app.run(if managed {
+            Command::ManageProjectHarness
+        } else {
+            Command::SetupProjectHarness
+        });
+        let (send, heard) = std::sync::mpsc::channel();
+        app.setup_page.as_mut().unwrap().lead_start = Some(heard);
+        let why = "Launch of harness-lead-0123456789ab is unconfirmed";
+        send.send(Err(lead_start::issue(why, Cli::Claude))).unwrap();
+        lead_answered(&mut app);
+        // Without the marks at a row's edge, so words that wrap read whole.
+        let text: String = (screen(&app).text().chars())
+            .filter(|c| !matches!(u32::from(*c), 0xE000..=0xF8FF | 0xF0000..=0x10FFFF))
+            .collect();
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        for words in ["ay be running", "restart the computer", "Open Agents"] {
+            assert!(
+                text.contains(words),
+                "{managed}: {words:?} missing:\n{text}"
+            );
+        }
+        for words in ["didn't start", "failed", "Running"] {
+            assert!(!text.contains(words), "{managed}: {words:?}:\n{text}");
+        }
+    }
+}
+
 /// A recorded approval that can't be used, as one from before a restart that changed its
 /// folder's disk number, says so on the setup page with the way out, where a harness never
 /// approved says nothing of the kind; and Give still offers the harness, saying why it can't

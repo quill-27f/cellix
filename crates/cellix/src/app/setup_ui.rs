@@ -15,6 +15,16 @@ const MANAGE_TAB: &str = "Manage harness";
 /// The built-in role that reads a project and proposes a harness for it.
 const ARCHITECT: &str = "Harness Architect";
 
+/// That the lead didn't start, or that it may have, ended by `rest`.
+fn not_started(issue: &setup::LeadIssue, rest: &str) -> String {
+    let said = if issue.unsure {
+        "The lead may be running"
+    } else {
+        "The lead didn't start"
+    };
+    format!("{said}{rest}")
+}
+
 impl App {
     /// Opens the page: the Review of the workspace's saved harness where it has one (only to
     /// read where it's approved as saved), and otherwise the questions, which an existing
@@ -1763,7 +1773,11 @@ impl App {
                 self.ask_manage(Ask::Lead(to));
                 if let Some(page) = &mut self.setup_page {
                     let from = from.as_deref().map_or("The lead", setup::agent_name);
-                    page.reason = crate::field::TextBox::new(format!("{from} didn't start"));
+                    page.reason = crate::field::TextBox::new(if page.lead_unsure() {
+                        format!("{from} may not have started")
+                    } else {
+                        format!("{from} didn't start")
+                    });
                     page.start_after_move = true;
                 }
             }
@@ -2228,7 +2242,7 @@ impl App {
                 }
                 (Err(issue), false) => {
                     page.lead_failed = true;
-                    page.note = Some((format!("The lead didn't start. {}", issue.why), true));
+                    page.note = Some((format!("{} {}", not_started(&issue, "."), issue.why), true));
                     page.lead_why = Some(issue);
                 }
                 // Team's press: the roles held for the lead open now it has started.
@@ -2239,8 +2253,6 @@ impl App {
                 }
                 (Err(issue), true) => {
                     page.lead_failed = true;
-                    let why = issue.why.clone();
-                    page.lead_why = Some(issue);
                     let held = if after.is_empty() {
                         String::new()
                     } else {
@@ -2248,7 +2260,9 @@ impl App {
                         format!(", so {} wasn't opened.", names.join(", "))
                     };
                     let held = if held.is_empty() { ".".into() } else { held };
-                    page.team_note = Some((format!("The lead didn't start{held} {why}"), true));
+                    let said = format!("{} {}", not_started(&issue, &held), issue.why);
+                    page.team_note = Some((said, true));
+                    page.lead_why = Some(issue);
                 }
             }
             changed = true;
