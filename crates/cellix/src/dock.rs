@@ -2317,7 +2317,9 @@ impl Session {
         can
     }
 
-    /// Text as a paste: bracketed where the program asked for that.
+    /// Text as a paste: bracketed where the program asked for that. It goes in one write, whole
+    /// or not at all: of three, the marks at its end could be refused alone, and the program
+    /// would take every key after it for more of the paste.
     fn put(&mut self, text: &str) {
         if let Some(tab) = &mut self.acp {
             tab.paste(text);
@@ -2327,9 +2329,7 @@ impl Session {
         self.term.scroll_display(Scroll::Bottom);
         let text = &pasteable(text);
         if self.term.mode().contains(TermMode::BRACKETED_PASTE) {
-            self.write(b"\x1b[200~");
-            self.write(text.as_bytes());
-            self.write(b"\x1b[201~");
+            self.write(format!("\x1b[200~{text}\x1b[201~").as_bytes());
         } else {
             self.write(text.replace('\n', "\r").as_bytes());
         }
@@ -5940,6 +5940,61 @@ pub fn pasteable(text: &str) -> String {
         .collect()
 }
 
+/// A program's end that takes so many bytes and then no more, as one that has stopped reading:
+/// each write whole or not at all, as `outbox.rs` does.
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct Budget(Arc<Mutex<Spent>>);
+
+#[cfg(test)]
+#[derive(Default)]
+struct Spent {
+    room: usize,
+    got: Vec<u8>,
+    refused: usize,
+}
+
+#[cfg(test)]
+impl Budget {
+    /// What's sent to `session` goes here from now on.
+    pub(crate) fn of(session: &mut Session) -> Self {
+        let budget = Self::default();
+        session.writer = Box::new(budget.clone());
+        budget
+    }
+
+    /// There's room for so many bytes from now on.
+    pub(crate) fn room(&self, bytes: usize) {
+        self.0.lock().unwrap().room = bytes;
+    }
+
+    /// What it has got and how many writes it has refused, since this was last asked.
+    pub(crate) fn took(&self) -> (String, usize) {
+        let mut spent = self.0.lock().unwrap();
+        let got = std::mem::take(&mut spent.got);
+        let refused = std::mem::take(&mut spent.refused);
+        (String::from_utf8(got).unwrap(), refused)
+    }
+}
+
+#[cfg(test)]
+impl Write for Budget {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut spent = self.0.lock().unwrap();
+        if bytes.len() > spent.room {
+            spent.refused += 1;
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        spent.room -= bytes.len();
+        spent.got.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     /// The Ports view has an icon of its own, not the browser's globe the pane's toolbar has
@@ -6582,6 +6637,28 @@ mod tests {
         assert!(took < std::time::Duration::from_secs(2), "{took:?}");
         assert!(!session.take_refused(), "a megabyte is queued");
         session.stop();
+    }
+
+    /// A paste goes to a program whole or not at all. With room for the mark that opens it and
+    /// a letter, those went and the closing one was refused: the program had the text, and took
+    /// what was typed next for more of it.
+    #[test]
+    fn a_marked_paste_goes_whole_or_not_at_all() {
+        let (program, mut session) = fed();
+        assert!(program.send(b"\x1b[?2004h".to_vec()));
+        session.poll(&Theme::default());
+        let budget = Budget::of(&mut session);
+        let whole = "\x1b[200~x\x1b[201~";
+        for room in 0..whole.len() {
+            budget.room(room);
+            session.paste("x");
+            assert_eq!(budget.took(), (String::new(), 1), "room for {room}");
+            assert!(session.take_refused());
+        }
+        budget.room(whole.len());
+        session.paste("x");
+        assert_eq!(budget.took(), (whole.to_string(), 0));
+        assert!(!session.take_refused());
     }
 
     #[test]

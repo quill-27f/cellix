@@ -25032,5 +25032,12 @@
     "title": "Files copied here and pasted into a workspace that Desktop draws as a terminal: a name with a line break or another control character is refused with its whole lot",
     "test": "a_line_break_in_a_copied_files_name_reaches_no_cellix_as_text",
     "passes": false
+  },
+  {
+    "id": "a-marked-paste-is-one-write",
+    "milestone": 17,
+    "title": "A marked paste reaches a program whole or not at all",
+    "test": "a_marked_paste_goes_whole_or_not_at_all",
+    "passes": false
   }
 ]

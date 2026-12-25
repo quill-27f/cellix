@@ -10368,3 +10368,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - After codex-review on ac63b6099. A path that a program wasn't given was said to be pasted all the same: after a pasted picture, after a fetch in kitty, and where the bar advises scp. Whoever pastes gets the refusal back now and says it, with where the picture or the fetched file is kept. The same goes for one that it had no room for, not having read what came before.
 - With Draw Cellix directly off, Desktop gives a workspace on this computer copied files as text, so Cellix couldn't tell a line break in a name from Enter. Desktop refuses the whole lot there, before it's text, and its banner says why. Such a name can't be pasted into a document or a chat agent's box that way either; with direct drawing on, it can.
 - Not compiled and not run yet.
+
+## A marked paste goes whole or not at all (found with #324; claude-leads)
+
+- After codex-review on c982c4dfb. A paste into a program that takes marked ones was three writes: the opening mark, the text and the closing one. Where the program had stopped reading and its queue had room for the first two, the last was refused: the program had the text, and took every key after it for more of the paste. It's one write now, taken or refused whole. Older than #324.
+- Not compiled and not run yet.
