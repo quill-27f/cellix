@@ -1029,6 +1029,41 @@ fn a_held_row_stays_where_it_is_as_a_reason_above_it_comes_and_goes() {
     }
 }
 
+/// The room a reason takes is settled by neither its job's age nor its button: the row after
+/// stays where it is as they change under the pointer.
+#[test]
+fn a_held_rows_room_for_its_reason_is_not_settled_by_age_or_button() {
+    let busy = |since: u64, stopped: bool| {
+        let mut busy = short();
+        let job = &mut busy.workspaces[1].sessions[0].jobs[0];
+        job.words = "make".to_string();
+        job.since = Duration::from_secs(since);
+        if stopped {
+            job.stop = Some(Stop::Not(Why::Unconfirmed));
+            job.stops = false;
+        }
+        busy
+    };
+    let (_dir, mut spaces) = window(94);
+    spaces.machine_read(busy(59, true));
+    let y = row(&spaces, "language server");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    spaces.machine_read(busy(60, true));
+    assert_eq!(row(&spaces, "language server"), y);
+
+    // The reason goes and a Stop comes: onto its row, and off it again.
+    let (_dir, mut spaces) = window(94);
+    spaces.machine_read(busy(59, true));
+    let y = row(&spaces, "language server");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    spaces.machine_read(busy(59, false));
+    assert_eq!(row(&spaces, "language server"), y);
+    for at in [row(&spaces, "59 s"), y] {
+        mouse(&mut spaces, MouseKind::Move, (10, at));
+        assert_eq!(row(&spaces, "language server"), y);
+    }
+}
+
 #[test]
 fn stop_takes_no_key_or_press_before_its_question_has_been_seen() {
     let (_dir, mut spaces) = window(170);

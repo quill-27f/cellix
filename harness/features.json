@@ -25137,5 +25137,12 @@
     "title": "A held row stays where it is as a reason above it comes and goes",
     "test": "a_held_row_stays_where_it_is_as_a_reason_above_it_comes_and_goes",
     "passes": false
+  },
+  {
+    "id": "machine-page-reason-room",
+    "milestone": 17,
+    "title": "The room a held row's reason takes is not settled by its age or button",
+    "test": "a_held_rows_room_for_its_reason_is_not_settled_by_age_or_button",
+    "passes": false
   }
 ]

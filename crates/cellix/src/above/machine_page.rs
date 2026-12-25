@@ -38,6 +38,8 @@ const MEMORY_COL: u16 = 16;
 const CPU_COL: u16 = 12;
 /// The columns a row's button stands in.
 const ACT_COL: u16 = 14;
+/// What a row may hold beside a reason on it: a name and its age, the figures and a button.
+const BESIDE_ROOM: u16 = 22 + MEMORY_COL + CPU_COL + ACT_COL;
 /// The fewest columns of a name a narrow row keeps beside its button.
 const LEAST_NAME: u16 = 10;
 
@@ -797,28 +799,28 @@ fn list(
             ink.words_at((after, cell, r), note, (quiet, false, NOTE), name_right);
             after += ink.measure.width(note, font(NOTE, false)) + 1.0;
         }
-        // Why it has no Stop: on its own row where it fits there, pointed at or picked. Where it
-        // doesn't, it's a line of its own under the row, there all the time: it covers no other
-        // row, and none moves as the pointer comes and goes. The room is the one made when the
-        // row was listed: while rows are held, a new reason that needs more of it waits.
+        // Why it has no Stop: on its own row, pointed at or picked, where the page is wide
+        // enough for any name, age, figures and button beside it. Where it isn't, it's a line
+        // of its own under the row, there all the time: it covers no other row, and none moves
+        // as the pointer comes and goes. That is settled by the page's width and the reason the
+        // row was listed with, never by what's live, so held rows stay put; in that room stands
+        // what's so now, or nothing.
         let measure = ink.measure;
-        let fits = |why: &str| {
-            let said = format!("· {why}");
-            measure.width(&said, font(NOTE, false)) <= f32::from(name_right) - after
-        };
         let wide = f32::from(right.saturating_sub(at + 3).max(4));
         let wrapped = |why: &str| crate::threads::wrap_in(why, wide, font(NOTE, false), measure);
-        let under = (line.room.as_deref().filter(|why| !fits(why))).map(|room| {
-            let rows = wrapped(room).len();
-            let now = line.why.as_deref().map(wrapped);
-            let words = now.filter(|words| words.len() <= rows);
-            (rows as u16, words.unwrap_or_default())
-        });
-        let beside = (line.why.as_deref())
-            .filter(|why| under.is_none() && (on || chosen) && fits(why))
-            .map(|why| format!("· {why}"));
-        if let Some(said) = beside {
+        let spare = right.saturating_sub(at + 3 + BESIDE_ROOM);
+        let under = (line.room.as_deref())
+            .filter(|why| measure.width(&format!("· {why}"), font(NOTE, false)) > f32::from(spare))
+            .map(|room| {
+                let rows = wrapped(room).len();
+                let now = line.why.as_deref().map(wrapped);
+                let words = now.filter(|words| words.len() <= rows);
+                (rows as u16, words.unwrap_or_default())
+            });
+        let beside = (line.why.as_deref()).filter(|_| under.is_none() && (on || chosen));
+        if let Some(why) = beside {
             let cell = after.ceil() as u16;
+            let said = format!("· {why}");
             ink.words_at((after, cell, r), &said, (quiet, false, NOTE), name_right);
         }
         let (memory, cpu) = cells(line, cores, first);
