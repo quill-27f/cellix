@@ -21978,6 +21978,10 @@ impl App {
         for key in news.map(|w| w.key.clone()).collect::<Vec<_>>() {
             self.inbox.drop_key(&key);
         }
+        // What an answer waiting to be read said, or a reply being written answers, was in the
+        // set before.
+        self.reply_news.clear();
+        self.answering = None;
         self.comments_stuck = false;
         self.close_menus();
         self.free_draft(&ours);

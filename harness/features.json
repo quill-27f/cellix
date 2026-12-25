@@ -22273,5 +22273,12 @@
     "title": "An answer to a comment is read once the window has shown a frame with its last words, not as one is drawn (#287)",
     "test": "an_answer_is_read_once_the_window_has_shown_it_not_as_its_drawn",
     "passes": true
+  },
+  {
+    "id": "comments-reloaded-leave-no-news",
+    "milestone": 17,
+    "title": "Comments taken in from a changed file leave no news of the set before: an answer that waited goes, and neither a frame of the old set shown only now nor a reply begun on it reads or settles an answer in the new one (#287)",
+    "test": "another_set_of_comments_leaves_no_news_of_the_one_before",
+    "passes": true
   }
 ]

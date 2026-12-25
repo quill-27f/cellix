@@ -9755,6 +9755,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - What's in view is read off the rows that were drawn (`threads::Drawn`), not off the list laid out a second time, which could have lost a notice at its top in between.
 - A reply's pictures are looked for and drawn by one reading of it (`threads::pictures_named`): `Addressed:plot.png` was looked for by the whole word.
 - Not Done answers the news it was pressed on, as Reply does.
+- Comments taken in from a changed file leave no news of the set before.
 - The author's row alone reads nothing: an answer's words, its picture, its verdict or the Addressed pill do. One that shows nothing stays until it's answered or let go.
 - The news is bound to the reply that made it, by #326's `ReplyId`: no other answer on the comment reads it, equal words or not. Deleting that reply takes its news with it.
 - In Claude Code's side pane no answer is read by being drawn, as Cellix can't know there whether the pane is in view.

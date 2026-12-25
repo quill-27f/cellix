@@ -797,6 +797,33 @@ fn an_answer_is_read_once_the_window_has_shown_it_not_as_its_drawn() {
     assert!(!waits(&mut app), "shown");
 }
 
+/// Another set of comments taken in has no news of the one before: not of an answer that waited,
+/// nor by a frame of the old set shown only now, nor by a reply begun on it, though the
+/// comment's number is the same (#287).
+#[test]
+fn another_set_of_comments_leaves_no_news_of_the_one_before() {
+    let (_dir, mut app) = with_comments((150, 40));
+    app.client_windows = true;
+    let view = app.views.current;
+    answer(&mut app, MID, "It saves a read.");
+    app.lit_thread = Some(MID);
+    app.show_lit_comment(MID);
+    assert!(row_with(&app, &screen(&app), "It saves a read.").is_some());
+    let old = app.view.draws.borrow().number();
+    app.thread_hit(crate::threads::Hit::Reply(MID));
+    assert!(app.answering.is_some());
+    // As they're read from the file: the same comments, and none of the same replies.
+    let text = serde_json::to_string(&app.threads).unwrap();
+    let file = app.threads_file.borrow().clone();
+    app.take_threads(serde_json::from_str(&text).unwrap(), file);
+    assert!(!app.inbox.has(NEWS), "of the set before");
+    assert!(app.reply_news.is_empty() && app.answering.is_none());
+    answer(&mut app, MID, "And it halves the wait.");
+    app.draw_shown(view, old);
+    app.poll();
+    assert!(app.inbox.has(NEWS), "read by a frame of the old set");
+}
+
 /// The comment the answers are to: enough others stand before it and after it that its card
 /// comes to the pane's foot and goes out over its top.
 const MID: u32 = 12;
