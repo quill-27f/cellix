@@ -4607,9 +4607,16 @@ impl Editor {
         }
     }
 
-    /// Pastes as a suggestion.
-    pub fn tracked_paste(&mut self, text: &str) {
-        self.tracked_type(text);
+    /// Puts what's pasted, whose lines end in `\n`, at the caret or over what's selected, each
+    /// line ending as the file's own do; as a suggestion if changes are being tracked.
+    pub fn paste(&mut self, text: &str) {
+        let end = cellix_core::line_end::of(self.buffer.rope());
+        let text = cellix_core::line_end::ending(text, end);
+        if self.tracking && self.rendered {
+            self.tracked_type(&text);
+        } else {
+            self.buffer.replace(&mut self.selections, &text);
+        }
     }
 
     /// Adds text as a suggestion, joining the one the caret is at the end of.

@@ -9682,3 +9682,19 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Run on 2026-12-25, green by name on the Mac and in the Linux container, where the fork reads by its other source: these eleven rows' tests, the fork's 105, `cellix-term`'s 86, 30 older window tests that this can reach and the 8 of transfers. Each of the eleven was seen red with a fault put in for it.
 - An Esc alone in an idle window is kept from waiting in two places, the look before the wait (`wait_for_input`) and the loop's own deadline. Its test is red with both off and green with either one on, so each is enough for it and neither is proven alone. Both stay.
 - Not run: a real terminal window, Windows, the whole gate.
+
+## 2026-12-25 · A pasted line's end is saved as the file's own (to-do #345; claude-leads)
+
+- A paste went into the file as the terminal sent it. xterm.js, which VS Code's terminal is, sends each pasted line's end as a carriage return whether the paste is bracketed or not (`src/browser/Clipboard.ts`, `prepareTextForTerminal`), and so does VTE, which GNOME Terminal is (`src/pastify.cc`): there, pasted lines were saved with `\r` between them. kitty, Alacritty and Ghostty change a line's end only outside a bracketed paste. Read in their sources; none was tried.
+- Who gets a paste (`App::paste`), and what:
+  - The file: each line with the file's own end, its first line's, and `\n` where it has none. Before, `\n` pasted into a CRLF file stayed `\n`.
+  - A comment, the commit's message, a to-do's description, a chat agent's box: each line ended by `\n`.
+  - The palette and Quick Open: the first line with words. A new worktree's branch, an agent's form, a to-do's title, Ask's field, Project setup's boxes and Settings' filter: the first line. A carriage return let these take them all.
+  - Find and the project's Search, with what they put in its place: the text as it came, since they take it letter for letter. A picture's path, too: a name with a carriage return in it is that file's, and so it is dragged onto a chat agent's tab, or copied in a file manager and pasted anywhere (but for a line feed in a name, which a CRLF file still gets as its own line end).
+  - Programs in a terminal get the same bytes as before. So do a name asked for, the emoji list and Ask Compass, which makes it one line.
+- The state window doesn't go through `App::paste`: it reads the ends at the file's edit itself, so text that comes straight in, as Desktop's does, is read the same. It goes by the first line it holds, so in a file with mixed line ends whose top isn't loaded it may take another than the frame window would.
+- Left: Track Changes' paste over a selection splits a CRLF, takes two undos, and with several carets reaches one (#350), all older than this. Enter types `\n` in a CRLF file too (#348, with the same helper, `cellix_core::line_end`). And the state window's one-line fields, shown only with `CELLIX_STATE=on`: a line's end pasted into its palette or Go to Line acts as Enter, and its Settings filter joins the lines.
+- Left: a copied file whose name holds a carriage return and a line feed, pasted as a path into a CRLF file, gets CR CR LF there. It goes with the names work (#324).
+- Run on 2026-12-25, green by name on the Mac and in the Linux container: every test of this, `cellix-core`'s 24, `cellix-components`' 270 and what else it reaches in `cellix`. The first run was red in the state window's test, by its stand-in server's faults: it counted no lone carriage return as a line's end, and sent an empty chunk for an empty file.
+- Eleven faults, each put in alone, turned red the test meant for it. Not seen red: `a_program_gets_a_pasted_line_end_as_enter_once`, which guards what already held, and a picture's path pasted into a comment, since the fault took the page's look and the comment's together and the test stopped at the page's.
+- Not run: a real terminal window, Windows, the whole gate.

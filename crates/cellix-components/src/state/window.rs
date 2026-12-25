@@ -1747,8 +1747,14 @@ impl Window {
         None
     }
 
+    /// Puts `text` in the file, pasted or typed, each line ending as the file's own do, whichever
+    /// way it came.
     fn type_text(&mut self, replica: &Replica, text: &str) -> Vec<Out> {
-        self.edit(replica, |_, from, to| Some((from, to, text.to_string())))
+        let text = cellix_core::line_end::plain(text);
+        self.edit(replica, |doc, from, to| {
+            let text = cellix_core::line_end::ending(&text, doc.line_end());
+            Some((from, to, text))
+        })
     }
 
     fn delete(&mut self, replica: &Replica, forward: bool) -> Vec<Out> {

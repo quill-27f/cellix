@@ -2098,13 +2098,13 @@ fn a_sequence_cut_after_its_esc_is_whole() {
     input.gives(
         &[(one, 0, 1), (paste, 15, 0)],
         &["paste of 7 chars"],
-        "one\rtwo",
+        "one\ntwo",
     );
     input.gives(&[(two, 0, 1), (b"[O", 15, 0)], &[esc, "focus lost"], "");
     input.gives(
         &[(two, 0, 1), (paste, 15, 0)],
         &[esc, "paste of 7 chars"],
-        "one\rtwo",
+        "one\ntwo",
     );
     // Keys, in their order: a letter, a `[`, which the page closes as one typed, and nothing.
     input.gives(&[(one, 0, 1), (b"j", 15, 0)], &[esc, char], "j");
@@ -2135,7 +2135,7 @@ fn a_sequence_cut_twice_is_no_typing() {
             (&paste[1..cut], 15, cut),
             (&paste[cut..], after, 0),
         ];
-        input.gives(&parts, &["paste of 7 chars"], "one\rtwo");
+        input.gives(&parts, &["paste of 7 chars"], "one\ntwo");
     }
     // Anything but the rest of it is its own, and what there was were keys.
     let (key, char) = ("key Esc Press", "key char Press");

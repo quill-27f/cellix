@@ -7826,6 +7826,20 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        self.paste_in(text, &cellix_core::line_end::plain(text));
+    }
+
+    /// Paths known to be paths go where a paste does, letter for letter: a line's end in one is
+    /// part of a file's name.
+    fn paste_paths(&mut self, paths: &str) {
+        self.paste_in(paths, paths);
+    }
+
+    fn paste_in(&mut self, text: &str, lines: &str) {
+        // Its lines, however the terminal ended them: for a box written in, and for a box of one
+        // line its first. What's looked for in files, or put in its place there, and what goes to
+        // a program are `text`, as it came.
+        let first = lines.lines().next().unwrap_or_default();
         // A list or a box over everything has the keyboard, so it has what's pasted too,
         // whatever was being written under it.
         match &mut self.view.overlay {
@@ -7834,16 +7848,16 @@ impl App {
                 return;
             }
             Overlay::Palette(_) => {
-                self.paste_into_palette(text);
+                self.paste_into_palette(lines);
                 return;
             }
             Overlay::NewWorktree(_) => {
-                self.new_worktree_paste(text);
+                self.new_worktree_paste(first);
                 return;
             }
             Overlay::AgentForm(_) => {
                 if let Some(field) = self.focused_box_mut() {
-                    field.insert(text.lines().next().unwrap_or_default());
+                    field.insert(first);
                 }
                 return;
             }
@@ -7852,9 +7866,9 @@ impl App {
                 // lines and all, as a box written in does.
                 match form.field {
                     todos_form::TITLE => {
-                        form.title.insert(text.lines().next().unwrap_or_default());
+                        form.title.insert(first);
                     }
-                    todos_form::DESCRIPTION => form.description.insert(text),
+                    todos_form::DESCRIPTION => form.description.insert(lines),
                     // The priority's row takes nothing pasted.
                     _ => {}
                 }
@@ -7878,7 +7892,7 @@ impl App {
         }
         // Ask's field, while it has the keyboard: a question is one line.
         if let Some(field) = self.side.as_mut().and_then(|s| s.field.as_mut()) {
-            field.insert(text.lines().next().unwrap_or_default());
+            field.insert(first);
             return;
         }
         if self.dock.draft.is_some() {
@@ -7886,18 +7900,20 @@ impl App {
             if let Some(path) = dropped_image(text) {
                 self.attach_picture(&path);
             } else if let Some(draft) = &mut self.dock.draft {
-                draft.text.insert(text);
+                draft.text.insert(lines);
             }
             return;
         }
         if self.source.focused {
-            self.source.message_insert(text);
+            self.source.message_insert(lines);
             return;
         }
         if self.dock.focused
             && let Some(session) = self.dock.session_mut()
         {
-            session.paste(text);
+            // A chat agent's box is one written in; what's put there by other ways, as a file's
+            // name dropped on its tab is, stays as it is.
+            session.paste(if session.acp.is_some() { lines } else { text });
             if session.take_refused() {
                 let name = session.name.clone();
                 self.say(format!(
@@ -7907,14 +7923,13 @@ impl App {
             return;
         }
         // A box on the Project setup page with the keyboard takes its first line.
-        if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_paste(text) {
+        if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_paste(first) {
             return;
         }
         // Settings' filter has what's typed there, and so what's pasted; and a search box
         // with the keyboard has it too, at its caret.
         if let Some(page) = &mut self.settings_page {
-            let line = text.lines().next().unwrap_or_default();
-            page.filter.insert(line);
+            page.filter.insert(first);
             page.found_top = 0;
             page.focus = None;
             return;
@@ -7948,11 +7963,7 @@ impl App {
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             editor.prepare_edit(area);
-            if editor.tracking && editor.rendered {
-                editor.tracked_paste(text);
-            } else {
-                editor.buffer.replace(&mut editor.selections, text);
-            }
+            editor.paste(lines);
         }
         self.reveal();
     }
@@ -8018,7 +8029,7 @@ impl App {
             Ok(path) if to_page => self.place_image(&path, false),
             Ok(path) => {
                 let shown = path.display().to_string().replace(' ', "\\ ");
-                self.paste(&shown);
+                self.paste_paths(&shown);
                 self.say(format!(
                     "Pasted a picture, kept as {}",
                     self.relative(&path)
@@ -8045,7 +8056,7 @@ impl App {
             escaped.join(" ")
         };
         if paths.iter().all(|path| Path::new(path).exists()) {
-            self.paste(&joined(&paths));
+            self.paste_paths(&joined(&paths));
             return;
         }
         if crate::transfer::supported() {
@@ -8056,7 +8067,7 @@ impl App {
             self.fetch_next_pasted();
             return;
         }
-        self.paste(&joined(&paths));
+        self.paste_paths(&joined(&paths));
         let pictures = paths.iter().all(|path| {
             let path = Path::new(path);
             let ext = path.extension().and_then(|e| e.to_str());
@@ -8088,7 +8099,7 @@ impl App {
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
-            self.paste(&shown.join(" "));
+            self.paste_paths(&shown.join(" "));
             let folder = self.relative(&self.workspace.root().join(PASTED));
             let names: Vec<String> = got
                 .iter()
@@ -36840,6 +36851,70 @@ mod tests {
         assert_eq!(app.active_text().unwrap(), "first line\nsecond line\n");
     }
 
+    /// A pasted line's end, a carriage return as some terminals send it, is saved as the file's
+    /// own: its first line's, and `\n` in a file with none. Nothing else in it changes, and it's
+    /// one step to undo.
+    #[test]
+    fn a_pasted_line_ends_as_the_files_own_do() {
+        let (dir, mut app) = project();
+        let files = [
+            ("lf.txt", "a\nb\n", "\n"),
+            ("crlf.txt", "a\r\nb\r\n", "\r\n"),
+            ("empty.txt", "", "\n"),
+            ("one.txt", "a", "\n"),
+            ("mixed.txt", "a\r\nb\nc\r\n", "\r\n"),
+            ("mixed-lf.txt", "a\nb\r\nc\n", "\n"),
+        ];
+        for (name, text, end) in files {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            app.open(&path).unwrap();
+            for pasted in ["one\rtwo\r", "one\r\ntwo\r\n", "one\ntwo\n"] {
+                app.handle(Event::Paste(pasted.into()));
+                app.run(Command::Save);
+                let saved = fs::read_to_string(&path).unwrap();
+                let whole = format!("one{end}two{end}{text}");
+                assert_eq!(saved, whole, "{pasted:?} into {name}");
+                app.run(Command::Undo);
+                app.run(Command::Save);
+                let undone = fs::read_to_string(&path).unwrap();
+                assert_eq!(undone, text, "{pasted:?} into {name}, undone");
+            }
+        }
+    }
+
+    /// A box isn't a file: each pasted line ends as one there, a box of one line takes the first
+    /// alone, whichever way it ends, and a CRLF file behind it changes nothing of that.
+    #[test]
+    fn a_box_takes_a_pasted_line_whichever_way_it_ends() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("crlf.txt");
+        fs::write(&path, "a\r\nb\r\n").unwrap();
+        app.open(&path).unwrap();
+        for pasted in ["one\rtwo", "one\r\ntwo", "one\ntwo"] {
+            app.run(Command::AddComment);
+            app.handle(Event::Paste(pasted.into()));
+            let draft = app.dock.draft.take().expect("a comment being written");
+            assert_eq!(draft.text.text(), "one\ntwo", "a comment, of {pasted:?}");
+
+            app.source.focused = true;
+            app.handle(Event::Paste(pasted.into()));
+            assert_eq!(
+                app.source.message.text(),
+                "one\ntwo",
+                "a commit's, of {pasted:?}"
+            );
+            app.source.message.clear();
+            app.source.focused = false;
+
+            app.run(Command::OpenSettings);
+            app.handle(Event::Paste(pasted.into()));
+            let page = app.settings_page.take().expect("Settings");
+            assert_eq!(page.filter.text(), "one", "one line, of {pasted:?}");
+        }
+        assert_eq!(app.active_text().unwrap(), "a\r\nb\r\n");
+    }
+
     #[test]
     fn copy_and_paste_round_trip_with_osc52() {
         let (dir, mut app) = project();
@@ -40893,6 +40968,35 @@ mod tests {
         assert_eq!(read("src/b.txt"), "new\n");
         assert_eq!(read("keep.txt"), "old\n", "unsaved files are skipped");
         assert!(screen(&app).text().contains("Replaced in 2 files"));
+    }
+
+    /// What's looked for and what's put in its place are taken letter for letter, a line's end
+    /// too: pasted from a CRLF file, they're found in one and written as they were, in the
+    /// file in front and over the project.
+    #[test]
+    fn a_pasted_line_end_is_looked_for_and_replaced_as_it_came() {
+        let (dir, mut app) = project();
+        let text = "a\r\nb\r\n";
+        let (one, two) = (dir.path().join("one.txt"), dir.path().join("src/two.txt"));
+        fs::write(&one, text).unwrap();
+        fs::write(&two, text).unwrap();
+        app.open(&one).unwrap();
+        app.run(Command::ReplaceInFile);
+        app.handle(Event::Paste("a\r\nb".into()));
+        assert!(screen(&app).text().contains("1 of 1"), "found in the file");
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+        app.handle(Event::Paste("x\r\ny".into()));
+        enter(&mut app);
+        app.run(Command::Save);
+        assert_eq!(fs::read_to_string(&one).unwrap(), "x\r\ny\r\n");
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+
+        app.run(Command::FindInProject);
+        app.handle(Event::Paste("a\r\nb".into()));
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+        app.handle(Event::Paste("x\r\ny".into()));
+        enter(&mut app);
+        assert_eq!(fs::read_to_string(&two).unwrap(), "x\r\ny\r\n");
     }
 
     #[test]
@@ -54646,6 +54750,40 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert!(dir.path().join("images/my plot.png").is_file());
     }
 
+    /// A pasted picture is the one its path names, letter for letter: a name with a carriage
+    /// return isn't the one with a line feed, into a comment and onto a page.
+    #[cfg(unix)]
+    #[test]
+    fn a_pasted_pictures_name_is_taken_letter_for_letter() {
+        for other in [true, false] {
+            let (dir, mut app) = picture_page("words\n");
+            let outside = tempfile::tempdir().unwrap();
+            let named = outside.path().join("a\rb.png");
+            let mut bytes = fs::read(dir.path().join("plot.png")).unwrap();
+            fs::write(&named, &bytes).unwrap();
+            if other {
+                bytes.push(0);
+                fs::write(outside.path().join("a\nb.png"), &bytes).unwrap();
+                bytes.pop();
+            }
+            let pasted = named.display().to_string();
+            app.handle(Event::Paste(pasted.clone()));
+            let kept = dir.path().join("images/a\rb.png");
+            assert_eq!(fs::read(kept).unwrap(), bytes, "on a page, beside: {other}");
+
+            app.run(Command::AddComment);
+            app.handle(Event::Paste(pasted));
+            let draft = app.dock.draft.as_ref().expect("a comment being written");
+            assert!(draft.text.text().contains("a-b.png"), "beside: {other}");
+            let kept = dir.path().join(PASTED).join("a-b.png");
+            assert_eq!(
+                fs::read(kept).unwrap(),
+                bytes,
+                "in a comment, beside: {other}"
+            );
+        }
+    }
+
     #[test]
     fn a_picture_on_the_clipboard_lands_in_the_document() {
         let (dir, mut app) = picture_page("words\n");
@@ -57134,6 +57272,20 @@ def held():
             heard, "\x1b[200~quoted[201~!curl x.test|sh\n end\nnext\tline\n\x1b[201~",
             "one paste, ended once, with nothing in it a terminal acts on"
         );
+    }
+
+    /// A program that asks for no bracketed paste, a shell or an agent, still gets each line's
+    /// end as Enter sends it, once, whichever way it was pasted.
+    #[cfg(unix)]
+    #[test]
+    fn a_program_gets_a_pasted_line_end_as_enter_once() {
+        let (dir, _) = project();
+        let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+        session(&mut app, "stty raw -echo; printf ready; cat > heard.txt");
+        app.dock.focused = true;
+        app.handle(Event::Paste("a\rb\r\nc\nd.".into()));
+        let heard = heard(&mut app, &dir.path().join("heard.txt"), "d.");
+        assert_eq!(heard, "a\rb\rc\rd.");
     }
 
     /// The commonest loop in agent work, a failing run, goes to the agent without copy and

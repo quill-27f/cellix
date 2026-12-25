@@ -21696,5 +21696,40 @@
     "title": "With a pipe on standard input, the terminal says rightly whether there's something to read, and an Esc alone holds nothing up",
     "test": "the_terminal_behind_a_pipe_says_when_it_has_something",
     "passes": true
+  },
+  {
+    "id": "pasted-line-ends",
+    "milestone": 17,
+    "title": "Pasted lines are saved with the file's own line ends, whichever way the terminal sends them",
+    "test": "a_pasted_line_ends_as_the_files_own_do",
+    "passes": true
+  },
+  {
+    "id": "pasted-line-into-a-box",
+    "milestone": 17,
+    "title": "A box of one line takes a paste's first line however that line ends, and a longer box each line",
+    "test": "a_box_takes_a_pasted_line_whichever_way_it_ends",
+    "passes": true
+  },
+  {
+    "id": "pasted-search-as-it-came",
+    "milestone": 17,
+    "title": "A line end pasted into Find or the project's Search is looked for, and written in its place, as it came",
+    "test": "a_pasted_line_end_is_looked_for_and_replaced_as_it_came",
+    "passes": true
+  },
+  {
+    "id": "pasted-pictures-name",
+    "milestone": 17,
+    "title": "A pasted picture is the one its path names, letter for letter",
+    "test": "a_pasted_pictures_name_is_taken_letter_for_letter",
+    "passes": true
+  },
+  {
+    "id": "pasted-line-ends-in-a-state-window",
+    "milestone": 17,
+    "title": "What's pasted or put straight into the state window's file ends its lines as the file does",
+    "test": "a_line_put_in_a_state_window_ends_as_the_files_own_do",
+    "passes": true
   }
 ]
