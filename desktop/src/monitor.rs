@@ -1113,6 +1113,7 @@ mod tests {
         let mut monitor = Monitor::default();
         let mut busy = leads("Ada");
         busy.machine.short = true;
+        busy.workspaces[0].sessions[0].jobs[0].words = "cargo test --workspace --release".into();
         monitor.readings.take(busy.clone(), false, Instant::now());
         let headline = model::headline(&busy, false);
         let (most, short) = (headline.most.unwrap(), headline.most_short.unwrap());
