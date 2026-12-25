@@ -313,6 +313,13 @@ impl Page {
             });
     }
 
+    /// With no Stop on the screen, the keyboard is Keep Running's again.
+    pub(crate) fn keep_answer(&mut self) {
+        if let Some(asked) = &mut self.asking {
+            asked.on_stop = false;
+        }
+    }
+
     /// Moves the keyboard between the question's buttons.
     pub(crate) fn other_answer(&mut self) {
         if let Some(asked) = &mut self.asking {
@@ -1068,6 +1075,10 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
     let quiet = theme.secondary_words();
     let area = ink.area;
     let wide = 62.min(area.w.saturating_sub(2));
+    // Too little room for a box: nothing is drawn, and Esc still takes it down.
+    if wide < 6 {
+        return;
+    }
     let inner = wide.saturating_sub(4).max(4);
     let measure = ink.measure;
     let wrapped = |words: &str, bold: bool| {

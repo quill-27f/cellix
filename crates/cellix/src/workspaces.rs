@@ -956,6 +956,7 @@ impl Workspaces {
                 self.size = (width, height);
                 self.fit();
                 self.share_row();
+                self.keep_unless_stop_shows();
             }
             Event::Tick => {
                 for workspace in &mut self.list {
@@ -3291,8 +3292,19 @@ impl Workspaces {
             .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.asked().is_some())
     }
 
+    /// Puts the keyboard back on Keep Running where the question has no Stop to show.
+    fn keep_unless_stop_shows(&mut self) {
+        if self.stop_on(&self.lay_out_layer(None)).is_none()
+            && let Some(layer) = &mut self.layer
+        {
+            layer.machine_page.keep_answer();
+        }
+    }
+
     /// Keys while a job's stop is asked about: Keep Running has the keyboard at first.
     fn question_key(&mut self, key: KeyEvent) {
+        self.keep_unless_stop_shows();
+        let shows = self.stop_on(&self.lay_out_layer(None)).is_some();
         let Some(layer) = &mut self.layer else {
             return;
         };
@@ -3300,7 +3312,9 @@ impl Workspaces {
             Key::Esc => {
                 layer.machine_page.answer(false);
             }
-            Key::Left | Key::Right | Key::Tab | Key::BackTab => layer.machine_page.other_answer(),
+            Key::Left | Key::Right | Key::Tab | Key::BackTab if shows => {
+                layer.machine_page.other_answer()
+            }
             Key::Enter => {
                 let stop = layer.machine_page.asked().is_some_and(|a| a.on_stop);
                 self.use_layer_hit(if stop {

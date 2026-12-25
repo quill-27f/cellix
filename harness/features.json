@@ -22938,5 +22938,19 @@
     "title": "The stop question shows a long command whole, and offers no Stop it can't show",
     "test": "the_question_shows_a_long_command_whole_and_offers_no_stop_it_cannot_show",
     "passes": false
+  },
+  {
+    "id": "machine-tab-stop-asked-by-mouse",
+    "milestone": 17,
+    "title": "A press on Stop… in a job's row asks about that job",
+    "test": "a_press_on_stop_in_a_jobs_row_asks_about_that_job",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-keep-when-stop-is-gone",
+    "milestone": 17,
+    "title": "With no Stop to show, the keyboard is back on Keep Running",
+    "test": "keep_running_has_the_keyboard_again_once_stop_is_gone",
+    "passes": false
   }
 ]

@@ -25267,6 +25267,12 @@ impl App {
         self.source.busy = None;
     }
 
+    /// Has tab `tab` kept under `stem`, as a host's socket would name it.
+    #[cfg(test)]
+    pub(crate) fn keep_tab_as_for_test(&mut self, tab: usize, stem: &str) {
+        self.dock.sessions[tab].kept_for_test = Some(stem.to_string());
+    }
+
     /// The tab in front in the side pane, when one is, for tests outside this module.
     #[cfg(test)]
     pub fn front_tab_for_test(&self) -> Option<usize> {

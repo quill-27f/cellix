@@ -725,18 +725,21 @@ fn press_on_tab(spaces: &mut Workspaces, name: &str) {
 }
 
 /// Another workspace with two terminals, the first kept as the made-up Claude 1's socket
-/// names it: the window, the machine whose harbor is that workspace, and that tab's place.
+/// names it and the second in front: the window, the machine whose harbor is that workspace,
+/// and the first tab's place.
 fn two_tabs() -> (tempfile::TempDir, Workspaces, Busy, usize) {
     let (dir, mut spaces) = window(170);
     let other = dir.path().join("other");
     std::fs::create_dir(&other).unwrap();
     let at = spaces.open(other.clone());
     let target = spaces.list[at].space.tab_for("Claude Code", "s1");
-    spaces.list[at].space.tab_for("Codex", "s2");
-    spaces.list[at].space.dock.sessions[target].kept_for_test = Some("Claude-1".to_string());
+    let second = spaces.list[at].space.tab_for("Codex", "s2");
+    spaces.list[at]
+        .space
+        .keep_tab_as_for_test(target, "Claude 1");
+    assert_eq!(spaces.list[at].space.front_tab_for_test(), Some(second));
     spaces.switch(0);
-    spaces.app_mut().run(Command::ShowMachine);
-    spaces.poll();
+    assert!(spaces.layer.is_some(), "the Machine tab is still up");
     let mut busy = short();
     busy.workspaces[1].folder = other;
     (dir, spaces, busy, target)
@@ -762,6 +765,56 @@ fn go_to_tab_leaves_the_layer_for_the_workspace_of_the_session() {
         press(&mut spaces, (line[..x].chars().count() as u16 + 1, y));
         assert!(spaces.layer.is_none(), "{button}");
         assert_eq!(spaces.active, 1, "{button}");
-        assert_eq!(spaces.list[1].space.dock.active, Some(target), "{button}");
+        assert_eq!(
+            spaces.list[1].space.front_tab_for_test(),
+            Some(target),
+            "{button}"
+        );
     }
+}
+
+#[test]
+fn a_press_on_stop_in_a_jobs_row_asks_about_that_job() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let y = row(&spaces, "cargo test");
+    let line = screen(&spaces).row_text(y);
+    let x = line.find("Stop…").unwrap_or_else(|| panic!("{line}"));
+    press(&mut spaces, (line[..x].chars().count() as u16 + 1, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Stop cargo test in harbor?"), "{text}");
+}
+
+#[test]
+fn keep_running_has_the_keyboard_again_once_stop_is_gone() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    ask_about_the_test(&mut spaces);
+    // Stop chosen, then a window too short for it: Enter keeps the job.
+    key(&mut spaces, Key::Right);
+    spaces.handle(Event::Resize(170, 11));
+    seen(&mut spaces);
+    key(&mut spaces, Key::Right);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+
+    // Chosen, gone and back: it isn't chosen any more.
+    spaces.handle(Event::Resize(170, 44));
+    key(&mut spaces, Key::Enter);
+    key(&mut spaces, Key::Right);
+    spaces.handle(Event::Resize(170, 11));
+    spaces.handle(Event::Resize(170, 44));
+    seen(&mut spaces);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+
+    // No room for any box: drawn without one, and Esc still takes the question down.
+    key(&mut spaces, Key::Enter);
+    spaces.handle(Event::Resize(2, 44));
+    screen(&spaces);
+    key(&mut spaces, Key::Esc);
+    spaces.handle(Event::Resize(170, 44));
+    assert!(!screen(&spaces).text().contains("Keep Running"));
 }
