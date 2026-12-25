@@ -10320,3 +10320,12 @@ argument". An attach that was taken by a server that then went was said to have 
   must not compile, unpacked while another run held the lock, passed without the line and failed
   with it. `harness/linux/test-check.sh` keeps it so: an old file has to be new by the Linux check's
   first build, and the other two scripts, which it can't run, have to have the line before theirs.
+
+## 2026-12-26 · A job can be stopped from the terminal's Machine page (#381; claude-count and claude-icons)
+
+- `Job.stops` is on, and is the plan itself: a Stop only where `to_stop` says what would end, else a reason. DESIGN has
+  the rules and what stays open: an exec between the last look and the signal, and on macOS a number taken again.
+- Desktop offers none, as its reader takes no orders; it says where to stop the job instead.
+- Known: a later try that sent nothing leaves the notification of the one before as it was.
+- All of the terminal's pictures were looked at, on 7b7c10073 with made-up readings, where Stop shows.
+- Unverified: no real agent's job was stopped by hand; the tests stop programs they start themselves.

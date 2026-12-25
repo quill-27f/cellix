@@ -54,7 +54,7 @@ pub struct Job {
     #[serde(with = "seconds")]
     pub since: Duration,
     pub load: Load,
-    /// Whether it may be offered to be stopped: not from here yet, none is.
+    /// Whether it may be offered to be stopped: only where `stop` says what would end.
     pub stops: bool,
     /// What a stop of it would ask to end, or why there's none. None from a reader that doesn't say.
     #[serde(default, skip_serializing_if = "Option::is_none")]

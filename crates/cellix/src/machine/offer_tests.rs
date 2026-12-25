@@ -375,6 +375,36 @@ fn where_nothing_can_be_stopped_every_job_says_so() {
     }
 }
 
+/// What the page goes by is the plan itself: a Stop where there is one, else a reason.
+#[test]
+fn a_row_offers_a_stop_only_where_there_is_a_plan() {
+    let test = one(53, 51, 8, "/Users/you/shop/target/debug/deps/app-1f0c");
+    let cases = [
+        (vec![ZSH, CARGO, RUSTC], Ok(()), None),
+        (vec![ZSH, CARGO, test], Ok(()), Some(Why::Tests)),
+        (vec![ZSH, CARGO], Err(Why::Elsewhere), Some(Why::Elsewhere)),
+    ];
+    for (procs, may, why) in cases {
+        let mut case = Case::of(&procs);
+        case.files.may = may;
+        let read = busy(
+            Machine::default(),
+            MemoryIs::Rss,
+            (None, &case.now),
+            &case.found,
+            &mut Ties::default(),
+            &case.files,
+        );
+        let job = &read.workspaces[0].sessions[0].jobs[0];
+        assert_eq!(job.stops, why.is_none(), "{job:?}");
+        match (&job.stop, why) {
+            (Some(Stop::Ends(_)), None) => {}
+            (Some(Stop::Not(said)), Some(why)) => assert_eq!(*said, why),
+            other => panic!("{other:?}"),
+        }
+    }
+}
+
 /// What the order finds is what the row was offered by, and what came since says so.
 #[test]
 fn an_order_finds_the_job_the_row_offered() {

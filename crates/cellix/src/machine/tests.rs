@@ -955,7 +955,10 @@ fn a_job_is_all_that_one_command_started() {
     let jobs = &found.workspaces[0].sessions[0].jobs;
     assert_eq!((jobs[0].id, jobs[0].since.as_secs()), (id(50, 5), 995));
     assert_eq!(jobs[0].load.memory, Some(3 * MIB));
-    assert!(jobs.iter().all(|job| !job.stops), "none is offered yet");
+    assert!(
+        jobs.iter().all(|job| !job.stops),
+        "a reader that can stop nothing offers none"
+    );
 }
 
 /// Claude Code run by a shell, or by npm's launcher, is the session itself and no job of it.

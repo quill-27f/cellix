@@ -8485,8 +8485,28 @@ No name is proof. Open on its row brings its tab forward; a press on the row pic
 A load also has what's in memory at this moment
 (`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
 All hosts and servers are asked side by side, a host given half a second and a server at most two
-halves, one for what it says and one for who it is. Nothing is stopped from here
-yet, and Cellix ends nothing by itself.
+halves, one for what it says and one for who it is. Cellix ends nothing
+by itself.
+
+**A job can be stopped from the terminal's page**, once the person has said yes to what would end
+(`machine/offer.rs`, `machine/stop.rs`). In doubt nothing is offered, and nothing is sent.
+
+- Stop… stands only where the reading is whole, the job's host has proven itself by its token, the line
+  of parents up to the session's program is there now, and each process of the job is this user's and
+  a known tool, by the file it runs and where that's installed. One host anywhere that can't be proven
+  turns every Stop off. An interpreter, a program cargo built, its tests too, or anything of Cellix's
+  turns it off for the whole job, and the job says why in its place. A Linux without pidfd offers none,
+  and neither does Desktop, whose reader takes no orders.
+- A job is stopped whole or not at all. The question names what's asked to end by the files that really
+  run, and is tied to them by a digest: where the job runs something else by the time of the answer,
+  nothing is sent, and the person is told to press Stop again.
+- The first signal goes within 5 seconds of the answer or not at all. It's SIGTERM, to one process at a
+  time, the top first, each looked at again right before; never to a group, never SIGKILL, and with no
+  second try. What was seen to end, still runs, was skipped or can't be told is counted apart. What
+  isn't known to have ended stays in Notifications.
+- **What stays open:** between that last look and the signal a process can become another program by an
+  exec. On Linux a pidfd holds the process, not what it runs. macOS has no such handle, so in that moment
+  the number could be another process's. What a job starts after the last look isn't asked to end.
 
 The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
 only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as

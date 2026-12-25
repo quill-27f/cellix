@@ -934,7 +934,7 @@ fn workspaces(
                     words: words::of(&says.name, &args),
                     since: top.age,
                     load: load(spent, own),
-                    stops: false,
+                    stops: plan.is_ok(),
                     stop: Some(match plan {
                         Ok(plan) => Stop::Ends(offer::ends(&plan, clues.offer(&plan))),
                         Err(why) => Stop::Not(why),

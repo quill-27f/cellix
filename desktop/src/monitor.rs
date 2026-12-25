@@ -442,7 +442,7 @@ impl Desktop {
             Some(Act::Pick(row)) => self.monitor.readings.press(row),
             Some(Act::GoTo(folder, socket)) => self.go_to_session(&folder, &socket),
             Some(Act::Open(key)) => self.go_to_away(&key),
-            // There is no Stop yet: no job says it can be.
+            // Desktop's reader takes no orders, so no job it lists says it can be stopped.
             Some(Act::AskStop(_)) | None => {}
         }
     }
