@@ -21738,5 +21738,19 @@
     "title": "The first press on Desktop's first frame counts, though its window was sized as Cellix started",
     "test": "the_first_press_on_desktops_first_frame_counts",
     "passes": true
+  },
+  {
+    "id": "delete-at-several-carets",
+    "milestone": 17,
+    "title": "Delete at several carets takes what each stood by, also at the end of the file",
+    "test": "deleting_at_several_carets_takes_what_each_stood_by",
+    "passes": true
+  },
+  {
+    "id": "enter-at-several-carets",
+    "milestone": 17,
+    "title": "Enter leaves each caret on its own new line, over a selection and between several pairs of brackets",
+    "test": "enter_leaves_each_caret_where_its_own_line_begins",
+    "passes": true
   }
 ]

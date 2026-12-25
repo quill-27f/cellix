@@ -66870,6 +66870,52 @@ def held():
         assert_eq!(app.active_text().unwrap(), "fn a() {\n    x\n}");
     }
 
+    /// Enter stands by each caret's own brackets, and by what's left once a selection has gone:
+    /// the caret was reckoned from where the selection had ended, past the file's end, and the
+    /// next key ended Cellix; and of several carets one was left.
+    #[test]
+    fn enter_leaves_each_caret_where_its_own_line_begins() {
+        use cellix_core::{Selection, Selections};
+        let of = |(anchor, head)| Selection {
+            anchor,
+            head,
+            goal: None,
+        };
+        type Case<'a> = (&'a str, &'a [(usize, usize)], &'a str);
+        let cases: [Case; 6] = [
+            ("abc{}", &[(0, 4)], "\nx}"),
+            ("abc{}", &[(4, 0)], "\nx}"),
+            ("a{bcd}", &[(2, 5)], "a{\n    x\n}"),
+            ("{}\n{}", &[(1, 1), (4, 4)], "{\n    x\n}\n{\n    x\n}"),
+            (
+                "  {}\n()",
+                &[(3, 3), (6, 6)],
+                "  {\n      x\n  }\n(\n    x\n)",
+            ),
+            ("ab\n  cd", &[(1, 1), (6, 6)], "a\nxb\n  c\n  xd"),
+        ];
+        for (text, places, wanted) in cases {
+            let (_dir, mut app) = code(text);
+            let mut all = Selections::single(of(places[0]));
+            for place in &places[1..] {
+                all.add(of(*place));
+            }
+            let active = app.active();
+            app.editors[active].selections = all;
+            enter(&mut app);
+            let entered = app.active_text().unwrap().to_string();
+            typed(&mut app, "x");
+            assert_eq!(app.active_text().unwrap(), wanted, "{text:?} at {places:?}");
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), entered);
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text);
+            app.run(Command::Redo);
+            typed(&mut app, "x");
+            assert_eq!(app.active_text().unwrap(), wanted, "{text:?}, done again");
+        }
+    }
+
     #[test]
     fn comments_toggle_on_selected_lines() {
         let (_dir, mut app) = code("    let a = 1;\n");

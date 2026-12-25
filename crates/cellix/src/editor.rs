@@ -3534,38 +3534,41 @@ impl Editor {
     }
 
     /// Keeps the line's indent, adds a level after an opening bracket, and puts a closing
-    /// bracket on a line of its own.
+    /// bracket on a line of its own: at each caret by what stands around it, once what's selected
+    /// there has gone.
     fn newline(&mut self) {
-        let head = self.selections.primary().head;
         let rope = self.buffer.rope();
-        let line = rope.line(rope.char_to_line(head));
-        let indent: String = line
-            .chars()
-            .take_while(|c| matches!(c, ' ' | '\t'))
+        let texts: Vec<(String, usize)> = (self.selections.iter())
+            .map(|s| {
+                let line = rope.line(rope.char_to_line(s.start()));
+                let indent: String = line
+                    .chars()
+                    .take_while(|c| matches!(c, ' ' | '\t'))
+                    .collect();
+                let before = s.start().checked_sub(1).and_then(|at| self.char_at(at));
+                let after = self.char_at(s.end());
+                let opens = matches!(before, Some('{' | '(' | '['));
+                let closes = matches!(
+                    (before, after),
+                    (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
+                );
+                let unit = if opens {
+                    self.indentation.unit()
+                } else {
+                    String::new()
+                };
+                let inner = format!("\n{indent}{unit}");
+                let caret = inner.chars().count();
+                let closing = if closes {
+                    format!("\n{indent}")
+                } else {
+                    String::new()
+                };
+                (inner + &closing, caret)
+            })
             .collect();
-        let before = head.checked_sub(1).and_then(|at| self.char_at(at));
-        let after = self.char_at(head);
-        let opens = matches!(before, Some('{' | '(' | '['));
-        let closes = matches!(
-            (before, after),
-            (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
-        );
-        let unit = if opens {
-            self.indentation.unit()
-        } else {
-            String::new()
-        };
-        let inner = format!("{indent}{unit}");
-        let text = if closes {
-            format!("\n{inner}\n{indent}")
-        } else {
-            format!("\n{inner}")
-        };
-        self.buffer.type_text(&mut self.selections, &text);
-        if closes {
-            let at = head + 1 + inner.chars().count();
-            self.selections.set_single(Selection::cursor(at));
-        }
+        self.buffer
+            .replace_each_placing(&mut self.selections, &texts);
     }
 
     /// Types a character, closing brackets and quotes, wrapping a selection in them, and
