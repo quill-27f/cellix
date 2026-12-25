@@ -25102,5 +25102,19 @@
     "title": "Desktop heads only other machines' workspaces as on other machines",
     "test": "desktop_heads_only_other_machines_workspaces_as_on_other_machines",
     "passes": false
+  },
+  {
+    "id": "machine-page-not-told",
+    "milestone": 17,
+    "title": "What a partial workspace doesn't tell is said to be a part",
+    "test": "what_is_not_told_of_a_partial_workspace_is_said_to_be_a_part",
+    "passes": false
+  },
+  {
+    "id": "machine-page-desktop-held-away",
+    "milestone": 17,
+    "title": "Desktop keeps a held row elsewhere where it was as the one above it changes",
+    "test": "desktop_keeps_a_held_away_row_where_it_was_as_the_one_above_changes",
+    "passes": false
   }
 ]

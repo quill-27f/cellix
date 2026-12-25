@@ -1000,14 +1000,17 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
             }
         }
         // Why it has no number stands under it, in view: there is nothing else to read of it.
-        if let Some(why) = line.why.as_ref().filter(|_| away) {
+        // The room stays when the reason goes, so no row below moves under the pointer.
+        if away {
             let size = vec2(ui.available_width(), ROW - 6.);
             let (under, _) = ui.allocate_exact_size(size, Sense::hover());
             let at = pos2(
                 under.left() + f32::from(line.depth) * 24. + 20.,
                 under.center().y,
             );
-            words(ui, under, at, Align2::LEFT_CENTER, why, 12., weak);
+            if let Some(why) = &line.why {
+                words(ui, under, at, Align2::LEFT_CENTER, why, 12., weak);
+            }
         }
     }
     act
@@ -1298,6 +1301,58 @@ mod tests {
             let heading = texts.iter().any(|t| t == "On other machines");
             assert_eq!(heading, headed, "{texts:?}");
         }
+    }
+
+    #[test]
+    fn desktop_keeps_a_held_away_row_where_it_was_as_the_one_above_changes() {
+        use cellix_components::machine::{Away, Untold};
+        let ctx = Context::default();
+        let away = |name: &str| Away {
+            key: name.into(),
+            name: name.into(),
+            machine: Some("lab".into()),
+            within: None,
+            why: Untold::NotRead,
+        };
+        let mut monitor = Monitor::default();
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        let open = vec![away("atlas"), away("kite")];
+        monitor.readings.open_elsewhere(open, false);
+        let y = |monitor: &mut Monitor| -> f32 {
+            let mut at = None;
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 2000.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, monitor)));
+                at = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "kite" => Some(t.pos.y),
+                    _ => None,
+                });
+            }
+            at.expect("kite is drawn")
+        };
+        let before = y(&mut monitor);
+        monitor.readings.open_elsewhere(vec![away("kite")], true);
+        monitor.readings.take(leads("Ada"), true, Instant::now());
+        assert_eq!(y(&mut monitor), before);
+        // And as one open here that the reading lacked, above it, becomes listed.
+        let mut monitor = Monitor::default();
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        let here = Away {
+            machine: None,
+            why: Untold::NotListed,
+            ..away("quill")
+        };
+        monitor
+            .readings
+            .open_elsewhere(vec![here, away("kite")], false);
+        let before = y(&mut monitor);
+        monitor.readings.open_elsewhere(vec![away("kite")], true);
+        monitor.readings.take(leads("Ada"), true, Instant::now());
+        assert_eq!(y(&mut monitor), before);
     }
 
     #[test]

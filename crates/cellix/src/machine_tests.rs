@@ -604,6 +604,8 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
     let (_dir, mut spaces) = window(72);
     let mut busy = short();
     busy.elsewhere = load(0.5, 0.0);
+    // One large workspace, so that only the boxes are too narrow.
+    busy.workspaces.retain(|w| w.folder.ends_with("harbor"));
     busy.boxes = [BoxKind::Vitrine, BoxKind::OrbStack, BoxKind::Vitrine]
         .into_iter()
         .zip(20..)
@@ -616,12 +618,17 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
         .collect();
     spaces.machine_read(busy);
     let text = screen(&spaces).text();
-    for words in [" more", "OrbStack", "Everything else"] {
-        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    // The picture's one piece for the three, and each one's row in the list.
+    for (words, times) in [("3 more", 1), ("Vitrine", 2), ("OrbStack", 1)] {
+        assert_eq!(text.matches(words).count(), times, "{words:?}:\n{text}");
     }
     key(&mut spaces, Key::Char('c'));
     let text = screen(&spaces).text();
     assert!(text.contains("Idle"), "{text}");
+    // Boxes that use none have their rows and no area.
+    for (words, times) in [(" more", 0), ("Vitrine", 2), ("OrbStack", 1)] {
+        assert_eq!(text.matches(words).count(), times, "{words:?}:\n{text}");
+    }
 }
 
 #[test]

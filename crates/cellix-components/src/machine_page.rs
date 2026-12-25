@@ -1266,8 +1266,14 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
     let counted: f64 = parts.iter().map(|p| p.value).sum();
     // Under a hundredth of the area is rounding, not work nobody could tell.
     if whole - counted > whole / 100.0 {
+        // Of a workspace that's a part of itself, what's left over is a part too.
+        let some = is_part(w, by_cpu);
+        let note = match some {
+            true => format!("at least {}", amount(whole - counted)),
+            false => amount(whole - counted),
+        };
         let rest = "Not told".to_string();
-        plain(&mut parts, rest, whole - counted, Load::default());
+        push(&mut parts, rest, note, whole - counted, false, some);
     }
     parts.sort_by(|a, b| b.value.total_cmp(&a.value));
     parts
@@ -1825,6 +1831,33 @@ mod tests {
             let key = Key::Away("quill".to_string());
             let line = page.lines().iter().find(|line| line.key == key);
             assert_eq!(line.expect("held").note, "has changed");
+        }
+    }
+
+    #[test]
+    fn what_is_not_told_of_a_partial_workspace_is_said_to_be_a_part() {
+        for (unknown, cpu_unknown) in [(1, 0), (0, 1)] {
+            let w = Workspace {
+                load: read(10, 2.0, unknown, cpu_unknown),
+                sessions: vec![Held {
+                    socket: PathBuf::new(),
+                    name: "Claude 1".to_string(),
+                    kind: "claude".to_string(),
+                    load: read(1, 0.5, 0, 0),
+                    jobs: Vec::new(),
+                }],
+                ..Workspace::default()
+            };
+            let id = ProcId { pid: 1, started: 1 };
+            for by_cpu in [false, true] {
+                let whole = if by_cpu { 2.0 } else { (10u64 << 30) as f64 };
+                let some = if by_cpu { cpu_unknown } else { unknown } > 0;
+                let parts = parts(&w, id, whole, by_cpu, &Machine::default());
+                let rest = parts.iter().find(|p| p.name == "Not told").expect("left");
+                assert_eq!(rest.note.starts_with("at least"), some, "{}", rest.note);
+                let more = more_parts(&parts, by_cpu, 8);
+                assert_eq!(more.note.starts_with("at least"), some, "{}", more.note);
+            }
         }
     }
 
