@@ -160,18 +160,32 @@ pub(crate) fn git_within(
     names: &[OsString],
     most: Option<std::time::Duration>,
 ) -> Option<Vec<u8>> {
+    let mut command = command(root);
+    command.args(args).args(names);
+    said_by(command, most, None)
+}
+
+/// What the git `command` starts prints, ended after `most`, if given. It's given `input` to
+/// read, if any: names by NUL, as many as there are, where an argument list has its limit.
+/// That's written from a thread of its own, as git answers while it reads.
+fn said_by(
+    mut command: Command,
+    most: Option<std::time::Duration>,
+    input: Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
     use std::io::Read;
     if ENDED.load(std::sync::atomic::Ordering::SeqCst) {
         return None;
     }
-    let mut command = command(root);
     command
-        .args(args)
-        .args(names)
         // This runs all the time, beside whatever else is using the repository. Left to
         // itself, `git status` takes the index lock, and a commit at that moment is refused.
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .stdin(Stdio::null())
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     // Its own group, so ending it ends what it started too.
@@ -188,6 +202,12 @@ pub(crate) fn git_within(
         child
     };
     let group = child.id();
+    if let Some((input, mut stdin)) = input.zip(child.stdin.take()) {
+        // A git that ended before it read it all says so by its status.
+        std::thread::spawn(move || {
+            let _ = stdin.write_all(&input);
+        });
+    }
     let stdout = child.stdout.take();
     let read = move || {
         let mut out = Vec::new();
@@ -752,6 +772,45 @@ fn worktrees_said(output: &[u8], end: u8) -> Vec<Worktree> {
         after_a_cut = whole.is_none();
     }
     found
+}
+
+/// What names a repository to git, its folder, its worktree, its index or its settings, in place
+/// of the one it's started in: `git rev-parse --local-env-vars`.
+const NAMES_A_REPOSITORY: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_COMMON_DIR",
+    "GIT_CONFIG",
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_DIR",
+    "GIT_GRAFT_FILE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_PREFIX",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+    "GIT_WORK_TREE",
+];
+
+/// Those of `paths`, files under `root`, that git ignores: none that's tracked, and none at all
+/// when git can't say. One git answers for all of them, by the names' own bytes: made into
+/// text, a name that isn't UTF-8 is another file's, which may be ignored where this one is
+/// tracked. It's `root`'s own index that says what's tracked, whichever Cellix was started with.
+pub fn ignored(root: &Path, paths: &[PathBuf]) -> Vec<PathBuf> {
+    let mut names = Vec::new();
+    for path in paths {
+        names.extend_from_slice(path.as_os_str().as_encoded_bytes());
+        names.push(0);
+    }
+    let mut command = command(root);
+    for name in NAMES_A_REPOSITORY {
+        command.env_remove(name);
+    }
+    command.args(["check-ignore", "-z", "--stdin"]);
+    let said = said_by(command, None, Some(names)).unwrap_or_default();
+    fields(&said).into_iter().filter_map(path_of).collect()
 }
 
 /// Every worktree, each with how many files differ from its HEAD.

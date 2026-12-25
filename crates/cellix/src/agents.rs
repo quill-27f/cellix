@@ -1314,11 +1314,17 @@ impl Agents {
                         } else {
                             dim
                         };
+                        let font = Font {
+                            size: DETAIL_SIZE,
+                            ..Font::default()
+                        };
+                        let room = f32::from(area.right()) - at;
+                        let met = crate::clash::fit(&shown.detail, room, font, measure);
                         grid.label_at(
                             at,
                             x,
                             y + 1,
-                            &shown.detail,
+                            met.as_deref().unwrap_or(&shown.detail),
                             style,
                             area.right(),
                             DETAIL_SIZE,

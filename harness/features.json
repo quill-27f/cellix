@@ -22259,5 +22259,12 @@
     "title": "An agent that meets others in several places says the first on its row and how many more (#287)",
     "test": "an_agent_in_several_clashes_says_how_many_more",
     "passes": true
+  },
+  {
+    "id": "agent-clash-tools-own",
+    "milestone": 17,
+    "title": "A tool's own state where tools keep it is no clash, nor is a log or a lock outside the project or ignored in it; any other file of the project is (#287)",
+    "test": "a_tools_own_state_logs_and_locks_are_no_clash",
+    "passes": true
   }
 ]

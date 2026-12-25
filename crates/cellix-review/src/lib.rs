@@ -30,9 +30,9 @@ pub use git::registered_checkouts;
 pub use git::{
     Branch, Change, Entry, UNNAMEABLE, Worktree, add_worktree, ahead_behind, blame_line, branches,
     changed_files, commit, contents, create_branch, current_branch, has_remote, head, head_text,
-    index_text, main_checkout, numstat, publish, pull, push, remove_worktree, stage, stage_patch,
-    staged_contents, staged_count, staged_tree, staged_tree_or_why, status_entries, switch_branch,
-    unstage, valid_branch, worktrees,
+    ignored, index_text, main_checkout, numstat, publish, pull, push, remove_worktree, stage,
+    stage_patch, staged_contents, staged_count, staged_tree, staged_tree_or_why, status_entries,
+    switch_branch, unstage, valid_branch, worktrees,
 };
 pub use history::{
     Left, Turn, TurnUndone, changed_between, changed_since, checkpoint, differing, keep,

@@ -123,7 +123,8 @@ fn a_port_one_agent_holds_and_another_wants_is_said_with_both_names() {
 #[test]
 fn a_database_two_agents_write_is_said_with_its_name() {
     let dir = tempfile::tempdir().unwrap();
-    let shared = tempfile::tempdir().unwrap();
+    // Not in a test's own temporary folder, which is its cache too, where tools keep their own.
+    let shared = tempfile::tempdir_in("/tmp").unwrap();
     let db = dunce::canonicalize(shared.path())
         .unwrap()
         .join("shop.sqlite");
@@ -182,6 +183,106 @@ fn an_agent_in_several_clashes_says_how_many_more() {
             true
         )
     );
+}
+
+/// How many more there are stays on the row however narrow the pane is, and the file's name is
+/// what's cut for it, then who shares it: cut from the end, two files read as one (claude-1 on
+/// #287). So in cells and in pixels, on the agent's own row and on a lead's folded over it.
+#[test]
+fn how_many_more_an_agent_meets_is_never_cut() {
+    use crate::clash::{Clash, fit};
+    use cellix_render::{CellMeasure, Font, FontMeasure, Measure};
+    let who = |name: &str| (name.to_string(), "python3".to_string());
+    let file = Clash::File {
+        path: "/srv/orders-of-the-year.sqlite".into(),
+        first: who("Claude Code"),
+        second: who("Codex"),
+    };
+    let port = Clash::Wants {
+        port: 3000,
+        holder: who("Claude Code"),
+        wants: who("Codex"),
+    };
+    let font = Font::default();
+    let cells = |clash: &Clash, room: f32| {
+        let line = format!("{} and 1 more", clash.line_for("Codex"));
+        fit(&line, room, font, &CellMeasure).unwrap()
+    };
+    let whole = "Writes orders-of-the-year.sqlite, as Claude Code does and 1 more";
+    assert_eq!(cells(&file, 64.0), whole);
+    assert_eq!(
+        cells(&file, 50.0),
+        "Writes orders-of-…, as Claude Code does and 1 more"
+    );
+    assert_eq!(cells(&file, 30.0), "Writes orders-of-t… and 1 more");
+    assert_eq!(cells(&port, 40.0), "Wants port 3000 and 1 more");
+    let pixels = FontMeasure::new(19, 40);
+    for measure in [&CellMeasure as &dyn Measure, &pixels] {
+        for clash in [&file, &port] {
+            for room in 16..70 {
+                let line = format!("{} and 1 more", clash.line_for("Codex"));
+                let said = fit(&line, room as f32, font, measure).unwrap();
+                assert!(said.ends_with(" and 1 more"), "{room}: {said}");
+                assert!(measure.width(&said, font) <= room as f32, "{room}: {said}");
+            }
+        }
+    }
+    // Under a lead folded over it, and alone; anything else an agent says is left as it was.
+    assert_eq!(
+        fit(
+            "codex-1: Writes orders.sqlite, as Codex does and 2 more",
+            37.0,
+            font,
+            &CellMeasure
+        )
+        .as_deref(),
+        Some("codex-1: Writes orders.sq… and 2 more")
+    );
+    assert_eq!(
+        fit(
+            "Writes orders.sqlite, as Codex does",
+            30.0,
+            font,
+            &CellMeasure
+        )
+        .as_deref(),
+        Some("Writes orders.…, as Codex does")
+    );
+    assert_eq!(
+        fit("Which port, 3000 or 3001?", 10.0, font, &CellMeasure),
+        None
+    );
+
+    // On the page itself, as narrow as the pane goes and wider.
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 44));
+    let sleep = "import time; time.sleep(120)";
+    agent(&mut app, "Claude Code", "s-claude", sleep);
+    agent(&mut app, "Codex", "s-codex", sleep);
+    let other = Clash::File {
+        path: "/srv/b.db".into(),
+        first: who("Claude Code"),
+        second: who("Codex"),
+    };
+    app.clashes.now = vec![file, other];
+    let rows = app.agent_rows();
+    let theme = crate::theme::Theme::default();
+    for wide in [30, 40, 52, 90] {
+        let mut grid = cellix_render::Grid::new(wide, 44, app.background());
+        let area = cellix_render::Rect::new(0, 0, wide, 44);
+        let look = (&CellMeasure as &dyn Measure, &theme);
+        app.agents
+            .draw(&mut grid, area, (0, &rows, 0.0), None, look);
+        let said: Vec<String> = (0..44)
+            .map(|y| grid.row_text(y))
+            .filter(|l| l.contains("Writes"))
+            .collect();
+        assert_eq!(said.len(), 2, "{wide}: {said:?}");
+        assert!(
+            said.iter().all(|l| l.contains("and 1 more")),
+            "{wide}: {said:?}"
+        );
+    }
 }
 
 /// A port's clash is that port, how the two meet and who they are. Another agent in the place

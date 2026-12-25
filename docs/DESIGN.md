@@ -4625,9 +4625,23 @@ number, `PORT=3000`, `localhost:3000`, `http.server 8000`). Three things are sai
 - one's command names a port the other's process holds ("Codex and Claude Code both want
   port 3000", both named first, where a full bar cuts the rest), before its server fails or
   talks to the other's;
-- two tabs' processes have one file open to write, outside the agents' own settings and logs
-  (`~/.claude`, `~/.codex`, …) and not the agent program itself, whose logs two of one agent
-  share by design ("Claude Code and Codex both write dev.sqlite").
+- two tabs' processes have one file open to write, and not the agent program itself, whose logs
+  two of one agent share by design ("Claude Code and Codex both write dev.sqlite").
+
+Some files are written together by design (`clash::Around::said`, #287). Whether a file is
+the project's comes first: its repository's checkout or a worktree, whole, though the workspace
+is a folder in it. There a file is said, unless git ignores it and its name ends as what a
+running program leaves does: a log, turned over too, a `.pid`, a database's journal, cargo's
+`.package-cache` and `.cargo-lock`, or a `.lock` that isn't a package manager's list of versions,
+as `Cargo.lock` is; or unless git ignores it and it's a database (`*.db`, `*.sqlite`,
+`*.sqlite3`) every writer of which is one tool, as there's nothing for the person to do about it.
+Outside the project those names are let pass, though not a database's, and so is a tool's own
+state, where every writer is that one tool and the file is where tools keep it: the agents' own folders, `~/.cargo`, `~/.npm`,
+`~/.cache`, macOS's Caches, Application Support and Logs, XDG's, or `~/.<the tool's name>`;
+never `~/.config` or `~/.ssh`. One tool is one program file, by its path; an agent's own is itself
+in any version and any of the layouts its installers use, each named in full (`clash::AGENTS`), as
+an update leaves two running at once. One unlike pair among the writers keeps it. Where git can't say
+which folders are the project's, the file is said.
 
 A file is said only on both agents' rows, in the quiet colour, as there's nothing for the person
 to do about it (24 December 2026, #287: three of them had read "An agent needs you (3)"). A port

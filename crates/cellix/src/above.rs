@@ -1735,9 +1735,11 @@ fn draw_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16), card: &Card, 
         } else {
             quiet
         };
+        let room = f32::from(inner).max(words_at) - words_at;
+        let met = crate::clash::fit(&agent.words, room, font(NOTE, false), ink.measure);
         ink.words_at(
             (words_at, words_at.ceil() as u16, at),
-            &agent.words,
+            met.as_deref().unwrap_or(&agent.words),
             (said_color, false, NOTE),
             inner,
         );

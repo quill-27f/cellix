@@ -60,8 +60,9 @@ impl App {
             let tabs = self.clash_tabs();
             if tabs.len() >= 2 {
                 let (sender, receiver) = crate::wake::channel();
+                let root = self.workspace.root().to_path_buf();
                 std::thread::spawn(move || {
-                    let _ = sender.send(clash::look(&tabs));
+                    let _ = sender.send(clash::look(&tabs, &root));
                 });
                 self.clashes.looking = Some(receiver);
             } else if !self.clashes.now.is_empty() {
