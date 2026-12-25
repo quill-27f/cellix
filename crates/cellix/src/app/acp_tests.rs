@@ -1239,6 +1239,164 @@ fn a_log_that_hangs_holds_no_prompt() {
     assert!(lines[1].contains("the last") && !lines[1].contains("\"commit\":\""));
 }
 
+/// Sends `text` to the agent in tab `index`, whichever tab is in front.
+#[cfg(unix)]
+fn ask(app: &mut App, index: usize, text: &str) {
+    let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+    tab.paste(text);
+    tab.submit();
+}
+
+/// Waits for the turn under way in tab `index` to end.
+#[cfg(unix)]
+fn until_ended(app: &mut App, index: usize) {
+    until(app, "the turn's end", |app| {
+        let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+        tab.ended.is_some() && tab.acp.hold.is_none()
+    });
+}
+
+/// Lets the prompt held in tab `index` go without its checkpoint, as after its 20 s.
+#[cfg(unix)]
+fn waited_out(app: &mut App, index: usize) {
+    let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+    let long_ago = Instant::now().checked_sub(Duration::from_secs(21));
+    tab.acp.hold.as_mut().unwrap().since = long_ago.unwrap();
+}
+
+/// Two agents: one's prompt waits for its checkpoint while the other's is sent and done. Sent
+/// after it, the first's turn is the later one, though it was asked first, so the other's
+/// ended there: undone as the latest, it took the first's changes with it (codex-review on #397).
+#[test]
+#[cfg(unix)]
+fn the_later_of_two_turns_is_the_one_sent_later() {
+    use cellix_review::tasks;
+    let (dir, mut app) = project();
+    let first = start(&mut app);
+    let other = start(&mut app);
+    hang_checkpoints(dir.path());
+    ask(&mut app, first, "asked first");
+    let hung = dir.path().join(".git/hung");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    // Only the first's hangs.
+    fs::write(dir.path().join(".git/info/attributes"), "").unwrap();
+    ask(&mut app, other, "sent first");
+    until_ended(&mut app, other);
+    fs::write(dir.path().join("others.txt"), "the other's\n").unwrap();
+    waited_out(&mut app, first);
+    until_ended(&mut app, first);
+    let root = app.workspace.root().to_path_buf();
+    let found = tasks::tasks(&tasks::load(&root), |_| None);
+    let mut turns: Vec<_> = found.iter().flat_map(|task| task.turns()).collect();
+    turns.sort_by_key(|turn| turn.at);
+    let words: Vec<&str> = turns.iter().map(|turn| turn.text.as_str()).collect();
+    assert_eq!(words, ["sent first", "asked first"]);
+    assert!(turns[0].commit.is_some() && turns[0].end_unsaved());
+    assert!(!turns[0].can_undo() && !turns[1].can_undo());
+}
+
+/// A prompt that's sent ends the turn before it at once, though the log can't be written: until
+/// it was, the turn before could be undone with the new one's changes in it (codex-review on
+/// #397). Asked before it was sent, the yes after does nothing, for one turn and for the tree.
+#[test]
+#[cfg(unix)]
+fn a_prompt_not_in_the_log_yet_ends_the_turn_before_it() {
+    use super::Command;
+    let (dir, mut app) = project();
+    app.handle(Event::Resize(160, 50));
+    let index = start(&mut app);
+    ask(&mut app, index, "the first");
+    until_ended(&mut app, index);
+    until(&mut app, "it in the log", |_| {
+        task_log(dir.path()).ends_with('\n')
+    });
+    fs::write(dir.path().join("one.txt"), "the first's\n").unwrap();
+    let (back, gone) = std::sync::mpsc::channel::<()>();
+    app.prompt_log.then(move || {
+        let _ = gone.recv_timeout(Duration::from_secs(120));
+    });
+    // Asked while the first is the latest, and answered once the second has gone.
+    app.run(Command::UndoTurn);
+    let whole = app.asking.take().expect("the tree's question");
+    app.run(Command::ShowAgentTask);
+    app.use_task_hit(crate::agent_task::Hit::UndoTurn);
+    let one = app.asking.take().expect("the turn's question");
+    hang_checkpoints(dir.path());
+    ask(&mut app, index, "the second");
+    let hung = dir.path().join(".git/hung");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    waited_out(&mut app, index);
+    until_ended(&mut app, index);
+    fs::write(dir.path().join("two.txt"), "the second's\n").unwrap();
+    fs::write(dir.path().join(".git/go"), "").unwrap();
+    assert!(!task_log(dir.path()).contains("the second"), "it's written");
+    for question in [whole, one] {
+        app.asking = Some(question);
+        app.dialog_stood();
+        let choice = app.asking.as_ref().unwrap().buttons[0].1.clone();
+        app.asking = None;
+        app.choose(choice);
+        let said = app.message.borrow().to_string();
+        assert_eq!(said, "Could not undo: work went on since, so ask again");
+        assert!(dir.path().join("two.txt").exists() && dir.path().join("one.txt").exists());
+    }
+    // Asked now, the first isn't offered, and the tree's question says what goes with it.
+    let page = app.task_page.as_mut().unwrap();
+    page.catch_up();
+    page.choose(0);
+    app.use_task_hit(crate::agent_task::Hit::UndoTurn);
+    let said = app.message.borrow().to_string();
+    assert_eq!(
+        said,
+        "This turn can't be undone: where it ended wasn't saved"
+    );
+    assert!(app.asking.is_none());
+    app.run(Command::UndoTurn);
+    let detail = app.asking.take().unwrap().detail;
+    assert!(detail.contains("no checkpoint of its own"), "{detail}");
+    back.send(()).unwrap();
+    until(&mut app, "the second in the log", |_| {
+        task_log(dir.path()).contains("the second")
+    });
+    let root = app.workspace.root().to_path_buf();
+    let prompts = cellix_review::tasks::load(&root).len();
+    assert_eq!(
+        prompts,
+        task_log(dir.path()).lines().count(),
+        "counted twice"
+    );
+}
+
+/// An agent that ends while a prompt waits for its checkpoint was never given it: nothing is
+/// logged as sent, and its words, and those behind it, are in the box (codex-review on #397).
+#[test]
+#[cfg(unix)]
+fn a_prompt_whose_agent_ended_as_it_waited_is_in_the_box_again() {
+    let (dir, mut app) = project();
+    let index = start(&mut app);
+    hang_checkpoints(dir.path());
+    ask(&mut app, index, "the first");
+    ask(&mut app, index, "the second");
+    let hung = dir.path().join(".git/hung");
+    until(&mut app, "git at the filter", |_| hung.exists());
+    let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+    tab.acp.kill_for_test();
+    until(&mut app, "the agent's end", |app| {
+        let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+        matches!(tab.acp.session.phase, crate::acp::Phase::Failed(_))
+    });
+    fs::write(dir.path().join(".git/go"), "").unwrap();
+    settle(&mut app);
+    let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+    assert_eq!(tab.input.text(), "the first\n\nthe second");
+    assert!(tab.acp.hold.is_none() && tab.queued.is_empty());
+    let text = screen(&app).text();
+    assert!(!text.contains("▎ the first"), "{text}");
+    assert_eq!(task_log(dir.path()), "");
+    let root = app.workspace.root().to_path_buf();
+    assert!(cellix_review::tasks::load(&root).is_empty());
+}
+
 /// Taken back before the editor has even looked at it, it's taken back all the same.
 #[test]
 #[cfg(unix)]

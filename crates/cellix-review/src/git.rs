@@ -113,10 +113,42 @@ pub(crate) fn stopped() -> bool {
     UNDER.with_borrow(|under| under.as_ref().is_some_and(Stop::stopped))
 }
 
-/// Whether this process's own `child` has ended, leaving it to be reaped. One that can't be
-/// asked about counts as ended: reaping it says what's known.
+/// What a look at this process's own child says of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Look {
+    Runs,
+    /// It has ended, and is there to be reaped.
+    Ended,
+    /// It's no child of this process any more, so its number is no longer ours to signal.
+    Lost,
+    /// The look failed, which says nothing of it.
+    Unknown,
+}
+
+fn failed_look(error: &std::io::Error) -> Look {
+    #[cfg(unix)]
+    if error.raw_os_error() == Some(libc::ECHILD) {
+        return Look::Lost;
+    }
+    let _ = error;
+    Look::Unknown
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Has the look at a git this thread waits for fail.
+    static BLIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The thread the system refuses this one, by its name.
+    static REFUSED: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
+}
+
+/// Whether `child` has ended, leaving it to be reaped.
 #[cfg(unix)]
-fn gone_unreaped(child: &mut std::process::Child) -> bool {
+fn look(child: &mut std::process::Child) -> Look {
+    #[cfg(test)]
+    if BLIND.get() {
+        return Look::Unknown;
+    }
     // SAFETY: a zeroed siginfo_t is valid for waitid to fill.
     let mut info: libc::siginfo_t = unsafe { std::mem::zeroed() };
     // SAFETY: looks at this process's own child, leaving it to be reaped.
@@ -128,17 +160,32 @@ fn gone_unreaped(child: &mut std::process::Child) -> bool {
             libc::WEXITED | libc::WNOWAIT | libc::WNOHANG,
         )
     };
-    if looked == 0 {
+    match looked {
         // Nothing is filled in while it runs.
-        return info.si_signo == libc::SIGCHLD;
+        0 if info.si_signo == libc::SIGCHLD => Look::Ended,
+        0 => Look::Runs,
+        _ => failed_look(&std::io::Error::last_os_error()),
     }
-    std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
 }
 
 /// There a child's number is its handle's, which `child` keeps, so asking takes nothing away.
 #[cfg(not(unix))]
-fn gone_unreaped(child: &mut std::process::Child) -> bool {
-    !matches!(child.try_wait(), Ok(None))
+fn look(child: &mut std::process::Child) -> Look {
+    match child.try_wait() {
+        Ok(Some(_)) => Look::Ended,
+        Ok(None) => Look::Runs,
+        Err(error) => failed_look(&error),
+    }
+}
+
+/// Does `work` on a thread of its own, or says that the system gives none.
+fn on_a_thread(name: &'static str, work: impl FnOnce() + Send + 'static) -> bool {
+    #[cfg(test)]
+    if REFUSED.get() == name {
+        return false;
+    }
+    let started = std::thread::Builder::new().name(name.into()).spawn(work);
+    started.is_ok()
 }
 
 pub(crate) fn git(root: &Path, args: &[&str]) -> Option<String> {
@@ -294,9 +341,10 @@ pub(crate) fn said_by(
     let fed = feeding.is_none().then_some(true);
     // What it didn't take in counts, whatever its status: a checkpoint short of some of the
     // names it was given would have Undo take those files for the turn's own (codex-review).
+    let mut started = true;
     if let Some((input, mut stdin)) = feeding {
         let piped = piped.clone();
-        std::thread::spawn(move || {
+        started = on_a_thread("git-write", move || {
             let whole = stdin.write_all(&input).is_ok();
             // Closed before it's said, as a git that reads to the end waits for that.
             drop(stdin);
@@ -304,12 +352,21 @@ pub(crate) fn said_by(
         });
     }
     let stdout = child.stdout.take();
-    std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let whole = stdout.is_none_or(|mut stdout| stdout.read_to_end(&mut out).is_ok());
-        let _ = piped.send(Piped::Read(whole.then_some(out)));
-    });
-    supervise(&mut child, &pipes, fed, most, under.as_ref())
+    started = started
+        && on_a_thread("git-read", move || {
+            let mut out = Vec::new();
+            let whole = stdout.is_none_or(|mut stdout| stdout.read_to_end(&mut out).is_ok());
+            let _ = piped.send(Piped::Read(whole.then_some(out)));
+        });
+    // With nobody at its pipes it's ended at once and gives nothing: it's running, and has to
+    // be reaped all the same (codex-review).
+    let most = if started {
+        most
+    } else {
+        Some(std::time::Duration::ZERO)
+    };
+    let said = supervise(&mut child, &pipes, fed, most, under.as_ref());
+    said.filter(|_| started)
 }
 
 /// What the thread at one of a git's pipes says as it's done.
@@ -351,12 +408,17 @@ fn supervise(
     let mut late = false;
     let mut rest = Duration::from_millis(1);
     loop {
-        let gone = gone_unreaped(child);
+        let seen = look(child);
+        let gone = seen == Look::Ended;
         let whole = read.is_some() && fed.is_some();
         let stopping =
             ENDED.load(std::sync::atomic::Ordering::SeqCst) || under.is_some_and(Stop::stopped);
         {
             let mut running = running();
+            if seen == Look::Lost {
+                running.retain(|running| *running != group);
+                return None;
+            }
             if swept.is_none() {
                 let over = deadline.is_some_and(|deadline| Instant::now() >= deadline);
                 let sweep = if over && !(gone && whole) {
@@ -379,13 +441,22 @@ fn supervise(
                     swept = Some(Instant::now());
                 }
             }
-            if gone && (whole || swept.is_some_and(|at| at.elapsed() >= PIPES_GRACE)) {
-                let ended = child.try_wait();
-                after_reap();
-                running.retain(|running| *running != group);
-                let well = matches!(ended, Ok(Some(status)) if status.success());
-                let whole = well && !late && fed == Some(true);
-                return read.flatten().filter(|_| whole);
+            // Where the look failed, reaping it is the look: one that still runs is waited for.
+            let piped = whole || swept.is_some_and(|at| at.elapsed() >= PIPES_GRACE);
+            if piped && seen != Look::Runs {
+                match child.try_wait() {
+                    Ok(Some(status)) => {
+                        after_reap();
+                        running.retain(|running| *running != group);
+                        let whole = status.success() && !late && fed == Some(true);
+                        return read.flatten().filter(|_| whole);
+                    }
+                    Err(error) if failed_look(&error) == Look::Lost => {
+                        running.retain(|running| *running != group);
+                        return None;
+                    }
+                    Ok(None) | Err(_) => {}
+                }
             }
         }
         if whole {
@@ -1366,6 +1437,41 @@ pub(crate) mod tests {
             let _ = done.send(under.over(|| said_by(command, None, None)));
         });
         (stop, answer)
+    }
+
+    /// A git that closes its output and works on is waited for though the look at it fails: taken
+    /// for ended, it ran on with nobody to end it (codex-review on #397).
+    #[cfg(unix)]
+    #[test]
+    fn a_git_is_waited_for_though_the_look_at_it_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = dir.path().join("done");
+        let mut command = Command::new("/bin/sh");
+        let script = format!("exec >&-; sleep 1; echo > {}", at.display());
+        command.args(["-c", &script]);
+        BLIND.set(true);
+        let said = said_by(command, None, None);
+        BLIND.set(false);
+        assert!(at.exists(), "it wasn't waited for");
+        assert_eq!(said, Some(Vec::new()));
+    }
+
+    /// With the system out of threads for either of its pipes, a git is ended and reaped, and
+    /// gives nothing: the panic left it running, and a prompt went as if it were done
+    /// (codex-review on #397).
+    #[cfg(unix)]
+    #[test]
+    fn a_git_with_nobody_at_a_pipe_is_ended() {
+        for refused in ["git-write", "git-read"] {
+            let mut command = Command::new("/bin/sh");
+            command.args(["-c", "cat > /dev/null; echo done; exec sleep 60"]);
+            let began = std::time::Instant::now();
+            REFUSED.set(refused);
+            let said = said_by(command, None, Some(b"a name".to_vec()));
+            REFUSED.set("");
+            assert_eq!(said, None, "{refused}");
+            assert!(began.elapsed().as_secs() < 20, "{refused}: waited for it");
+        }
     }
 
     /// Stopping is said at once, though the lock gits are started and signalled under is held,

@@ -82,14 +82,87 @@ pub fn record(root: &Path, event: &Event) -> io::Result<()> {
         .write_all(line.as_bytes())
 }
 
-/// Every event logged for the project, in the order written. A line that can't be read, as
-/// one cut short by a full disk in the middle of a character, is skipped, and only that line.
+/// Every event logged for the project, in the order written, then the prompts sent from here
+/// that aren't in the log yet. A line that can't be read, as one cut short by a full disk in the
+/// middle of a character, is skipped, and only that line.
 pub fn load(root: &Path) -> Vec<Event> {
-    fs::read(file(root))
+    // Looked at before the log: one written meanwhile is then in both, and counts once.
+    let waiting: Vec<Event> = (sent().iter())
+        .filter(|sent| sent.root == root)
+        .map(|sent| sent.event.clone())
+        .collect();
+    let mut events: Vec<Event> = fs::read(file(root))
         .unwrap_or_default()
         .split(|byte| *byte == b'\n')
         .filter_map(|line| serde_json::from_slice(line).ok())
-        .collect()
+        .collect();
+    for event in waiting {
+        if !events.contains(&event) {
+            events.push(event);
+        }
+    }
+    events
+}
+
+/// A prompt that was sent and isn't in its project's log yet.
+struct Sent {
+    number: u64,
+    root: PathBuf,
+    event: Event,
+}
+
+/// Those of this process. The log is written after a prompt goes, on a disk that may be slow or
+/// full, and until then the turn before it would pass for the latest: undoing that one took the
+/// new one's changes too (codex-review on #397). So all that reads the log reads these with it.
+static SENT: std::sync::Mutex<Vec<Sent>> = std::sync::Mutex::new(Vec::new());
+
+fn sent() -> std::sync::MutexGuard<'static, Vec<Sent>> {
+    SENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A prompt that's in the history, and still has to be written to its log.
+#[must_use]
+pub struct ToLog(u64);
+
+/// Puts a prompt in its project's history as it's sent, with the checkpoint its turn began at.
+/// Its time is this moment's, not when it was asked: another agent's turn may have begun while
+/// it waited, and the later of the two is the one that was sent later.
+pub fn say_sent(root: &Path, mut prompt: Event, turn: Option<&Turn>) -> ToLog {
+    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let number = NUMBER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    if let Event::Prompt { at, commit, .. } = &mut prompt {
+        *at = now();
+        *commit = turn.map(|turn| turn.commit.clone());
+    }
+    sent().push(Sent {
+        number,
+        root: root.to_path_buf(),
+        event: prompt,
+    });
+    ToLog(number)
+}
+
+impl ToLog {
+    /// Writes it to the log. One that can't be written stays in this process's history.
+    pub fn write(self) {
+        let found = (sent().iter().find(|sent| sent.number == self.0))
+            .map(|sent| (sent.root.clone(), sent.event.clone()));
+        // Not held while the disk is waited for: every reader takes it.
+        if let Some((root, event)) = found
+            && record(&root, &event).is_ok()
+        {
+            sent().retain(|sent| sent.number != self.0);
+        }
+    }
+}
+
+/// When the last prompt in a project's history was sent, and whether it has a checkpoint.
+pub fn latest(events: &[Event]) -> Option<(u64, bool)> {
+    let prompts = events.iter().filter_map(|event| match event {
+        Event::Prompt { at, commit, .. } => Some((*at, commit.is_some())),
+        _ => None,
+    });
+    prompts.max_by_key(|(at, _)| *at)
 }
 
 /// Who changed a file or made a commit: an agent, by its program and the name Cellix knows it
@@ -170,9 +243,17 @@ pub fn trail(root: &Path) -> Trail {
     trail
 }
 
-/// When the log last changed, to know when to read it again.
-pub fn changed(root: &Path) -> Option<SystemTime> {
-    fs::metadata(file(root)).and_then(|m| m.modified()).ok()
+/// What tells whether the history changed, to know when to read it again: when its log did, and
+/// which prompts wait to be in it.
+pub type Changed = (Option<SystemTime>, Vec<u64>);
+
+pub fn changed(root: &Path) -> Changed {
+    let waiting = (sent().iter())
+        .filter(|sent| sent.root == root)
+        .map(|sent| sent.number)
+        .collect();
+    let written = fs::metadata(file(root)).and_then(|m| m.modified()).ok();
+    (written, waiting)
 }
 
 /// The start of a prompt, as much as the log keeps.
@@ -204,7 +285,7 @@ pub fn checkpoint_prompt(root: &Path, label: &str, prompt: Option<(&Path, Event)
 }
 
 /// Logs a prompt with the checkpoint its turn began at, or with none.
-pub fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
+fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
     if let Event::Prompt {
         at,
         session,

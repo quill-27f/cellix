@@ -3970,6 +3970,10 @@ One whose git was ended as it named it is looked for; not found out about either
 unconfirmed, and logged, as its tree is from before the prompt and Undo goes by none it can't
 find. The tab alone decides that a prompt goes, as it sends it, and the log is written after, in
 order, on a thread of its own (`InOrder`): no disk stands between the decision and the sending.
+A prompt is in the history from the moment the agent's input has it (`tasks::say_sent`), stamped
+then, and `tasks::load` gives it with the log's until the log has it: the turn before it has ended
+for every undo, at the question and at the yes, though the log is slow or can't be written.
+Quitting waits a second for the log, so on a disk that hangs its last lines can be lost.
 Esc or Stop while the prompt is held takes it back unsent: its words are in the box again, then
 those of the messages that waited behind it, in order, then what was being written.
 

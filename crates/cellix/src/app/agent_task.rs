@@ -322,10 +322,14 @@ impl App {
         page.reload();
     }
 
-    fn use_task_hit(&mut self, hit: Hit) {
+    pub(super) fn use_task_hit(&mut self, hit: Hit) {
         let Some(page) = &mut self.task_page else {
             return;
         };
+        // What's undone goes by the turns there are now, not as the page last read them.
+        if matches!(hit, Hit::UndoTurn | Hit::UndoFromHere) {
+            page.catch_up();
+        }
         match hit {
             Hit::Step(index) => page.choose(index),
             Hit::Previous => page.step_by(-1),
@@ -421,6 +425,7 @@ impl App {
                 });
             }
             Hit::UndoFromHere => {
+                let latest = tasks::latest(&tasks::load(page.root()));
                 let after = page.turns_after();
                 let others = page.others_after();
                 let Some(turn) = page.chosen_turn().cloned() else {
@@ -463,7 +468,10 @@ impl App {
                 self.put_question(Confirm {
                     title,
                     detail,
-                    buttons: vec![("Undo", Choice::Undo(commit)), ("Cancel", Choice::Cancel)],
+                    buttons: vec![
+                        ("Undo", Choice::Undo(commit, latest.map(|(at, _)| at))),
+                        ("Cancel", Choice::Cancel),
+                    ],
                     selected: 0,
                 });
             }

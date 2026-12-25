@@ -10306,6 +10306,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The checkpoint's git is asked to end first, so it takes its lock with it, and is killed a second later if it hasn't. One that can't be killed, stuck in a dead disk, isn't waited for more than 2 s.
 - One saved in the very moment it was given up counts: it was taken before the agent had begun. One git was ended over while naming it is looked for, and where that can't be found out it's said to be unconfirmed (codex-review).
 - The tab alone decides that a prompt goes, as it sends it. The checkpoint's thread had, and then logged it: with a log that hung, Esc was queued behind the prompt and both went later (codex-review). The log is written after the prompt has gone, in order.
+- A prompt is in the history as it's sent, before the log has it, and by that time, not the time it was asked: the turn before passed for the latest, and undoing it would have taken the new turn's changes (codex-review). A whole-tree undo asked about before another prompt went is refused at the yes too.
+- A prompt whose agent ended while it waited is in the box again, and isn't logged (codex-review).
+- Quitting waits a second for the log: on a disk that hangs, its last lines can be lost.
 - Giving up waits for no lock: it took the one gits are started under, which one stuck starting holds (codex-review).
 - A git is reaped only once its pipes are read, so a child it left holding them can still be ended; and one that leaves part of what it was given unread has failed, whatever it says: files would have been left out of the checkpoint, and Undo could have removed them (codex-review).
 - A checkpoint's git runs in a group of its own now, as the editor's other gits do, so a server that stops ends it too.

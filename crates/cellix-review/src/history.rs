@@ -452,9 +452,11 @@ fn named(root: &Path, refs: &str, turn: &Turn) -> Option<bool> {
     if git(root, &["update-ref", &name, &turn.commit, ""]).is_some() {
         return Some(true);
     }
-    let args = ["for-each-ref", "--format=%(objectname)", &name];
+    // Asked for a name, git gives those under it too, so each is looked at whole.
+    let args = ["for-each-ref", "--format=%(refname) %(objectname)", &name];
     let said = Stop::aside(|| git_within(root, &args, &[], Some(NAMED_MOST)))?;
-    Some(text_of(said).trim() == turn.commit)
+    let wanted = format!("{name} {}", turn.commit);
+    Some(text_of(said).lines().any(|line| line == wanted))
 }
 
 /// Files that differ between a checkpoint and the tree now.

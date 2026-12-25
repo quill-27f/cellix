@@ -25018,5 +25018,40 @@
     "title": "A log that hangs holds no prompt (#397)",
     "test": "a_log_that_hangs_holds_no_prompt",
     "passes": false
+  },
+  {
+    "id": "git-waited-for-blind",
+    "milestone": 17,
+    "title": "A git is waited for though the look at it fails (#397)",
+    "test": "a_git_is_waited_for_though_the_look_at_it_fails",
+    "passes": false
+  },
+  {
+    "id": "git-without-pipe-threads-ended",
+    "milestone": 17,
+    "title": "A git with nobody at a pipe is ended (#397)",
+    "test": "a_git_with_nobody_at_a_pipe_is_ended",
+    "passes": false
+  },
+  {
+    "id": "later-turn-is-sent-later",
+    "milestone": 17,
+    "title": "The later of two turns is the one sent later (#397)",
+    "test": "the_later_of_two_turns_is_the_one_sent_later",
+    "passes": false
+  },
+  {
+    "id": "unlogged-prompt-ends-turn",
+    "milestone": 17,
+    "title": "A prompt not in the log yet ends the turn before it (#397)",
+    "test": "a_prompt_not_in_the_log_yet_ends_the_turn_before_it",
+    "passes": false
+  },
+  {
+    "id": "held-prompt-agent-ended",
+    "milestone": 17,
+    "title": "A prompt whose agent ended as it waited is in the box again (#397)",
+    "test": "a_prompt_whose_agent_ended_as_it_waited_is_in_the_box_again",
+    "passes": false
   }
 ]

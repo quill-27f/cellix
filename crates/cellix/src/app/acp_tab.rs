@@ -163,6 +163,7 @@ impl App {
                 continue;
             };
             changed |= tab.acp.poll();
+            changed |= tab.take_unsent();
             changed |= tab.send_queued();
             let wants = std::mem::take(&mut tab.acp.session.wants);
             for want in wants {
@@ -182,6 +183,7 @@ impl App {
     /// puts what it changes down to this agent.
     fn acp_news(&mut self, index: usize) {
         let root = self.workspace.root().to_path_buf();
+        let newest = cellix_review::threads::next_id(&self.threads) - 1;
         let session = &mut self.dock.sessions[index];
         let id = session_id(session);
         let agent = session.name.clone();
@@ -193,23 +195,26 @@ impl App {
                 acp::News::TurnStarted(text) => {
                     tab.asked = Some(text.clone());
                     tab.ended = None;
+                    // Its time and its checkpoint are the moment's it's sent.
                     let event = cellix_review::tasks::Event::Prompt {
-                        at: cellix_review::tasks::now(),
+                        at: 0,
                         session: id.clone(),
                         agent: agent.clone(),
                         text: cellix_review::tasks::clip_prompt(&text),
                         commit: None,
-                        threads: 0,
+                        threads: newest,
                     };
                     let (log, folder) = (self.prompt_log.clone(), root.clone());
-                    let (tell, git, hold) = acp::Hold::new(Box::new(move |threads, turn| {
-                        log.then(move || log_prompt(&folder, event, threads, turn));
+                    let (tell, git, hold) = acp::Hold::new(Box::new(move |turn| {
+                        let sent = cellix_review::tasks::say_sent(&folder, event, turn.as_ref());
+                        log.then(move || sent.write());
                     }));
                     tab.acp.hold = Some(hold);
                     let root = root.clone();
-                    std::thread::spawn(move || {
-                        git.over(|| checkpoint_turn(&root, &text, &tell));
-                    });
+                    // Refused a thread, `tell` is dropped, and the prompt goes without one.
+                    let _ = std::thread::Builder::new()
+                        .name("acp-checkpoint".into())
+                        .spawn(move || git.over(|| checkpoint_turn(&root, &text, &tell)));
                 }
                 acp::News::TurnEnded(reason) => tab.ended = Some(reason),
                 acp::News::Asking(_) | acp::News::Failed(_) => {}
@@ -2560,31 +2565,10 @@ fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told
     if line.chars().count() > 60 {
         label.push('…');
     }
-    let _ = tell.send(acp::Told::Threads(newest_thread(root)));
     let saved = cellix_review::checkpoint_told(root, &label, |turn| {
         let _ = tell.send(acp::Told::Naming(turn.clone()));
     });
     let _ = tell.send(acp::Told::Done(saved));
-}
-
-/// The newest comment's number, 0 for none.
-fn newest_thread(root: &Path) -> u32 {
-    use cellix_review::threads;
-    threads::load(root).map_or(0, |all| threads::next_id(&all) - 1)
-}
-
-/// Logs a prompt that went, with its checkpoint, as an agent's prompt hook does, so Review puts
-/// what the turn changes down to this agent.
-fn log_prompt(
-    root: &Path,
-    mut event: cellix_review::tasks::Event,
-    newest: Option<u32>,
-    turn: Option<cellix_review::Turn>,
-) {
-    if let cellix_review::tasks::Event::Prompt { threads, .. } = &mut event {
-        *threads = newest.unwrap_or_else(|| newest_thread(root));
-    }
-    cellix_review::tasks::log_prompt(root, event, turn.as_ref());
 }
 
 /// Does what waits for the disk one after another, on a thread of its own, so nothing that
@@ -2604,12 +2588,14 @@ impl InOrder {
     pub(super) fn new() -> Self {
         let (jobs, asked) = std::sync::mpsc::channel::<Job>();
         let (ending, done) = std::sync::mpsc::channel::<()>();
-        std::thread::spawn(move || {
-            let _ending = ending;
-            for job in asked {
-                job();
-            }
-        });
+        let _ = std::thread::Builder::new()
+            .name("in-order".into())
+            .spawn(move || {
+                let _ending = ending;
+                for job in asked {
+                    job();
+                }
+            });
         Self(std::sync::Arc::new(Queue {
             jobs: std::sync::Mutex::new(Some(jobs)),
             done: std::sync::Mutex::new(done),
@@ -2625,8 +2611,8 @@ impl InOrder {
     }
 }
 
-/// What was asked is done before the last that could ask goes, as an editor that quits, but for
-/// a disk that doesn't answer: that's waited for a second.
+/// What was asked is done before the last that could ask goes, as an editor that quits. A disk
+/// that doesn't answer is waited for a second, no more: what's not written by then is lost.
 impl Drop for Queue {
     fn drop(&mut self) {
         drop((self.jobs.get_mut().unwrap_or_else(|e| e.into_inner())).take());

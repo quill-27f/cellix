@@ -1010,7 +1010,8 @@ enum Choice {
         unsure: bool,
         moving: Option<String>,
     },
-    Undo(String),
+    /// With when the last prompt had been sent as it was asked: it takes back all since.
+    Undo(String, Option<u64>),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
     UndoTurnOnly(agent_task::TurnSpan),
@@ -1581,7 +1582,7 @@ impl Choice {
             | Choice::PasteFiles(_, crate::files::Conflict::Replace)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
             | Choice::CloseSession(_)
-            | Choice::Undo(_)
+            | Choice::Undo(..)
             | Choice::UndoTurnOnly(..)
             | Choice::DeleteComment(_)
             | Choice::DiscardHunk(_)
@@ -12490,8 +12491,14 @@ impl App {
                 }
                 self.refresh_task_page();
             }
-            Choice::Undo(commit) => {
+            Choice::Undo(commit, asked) => {
+                use cellix_review::tasks;
                 let root = self.workspace.root().to_path_buf();
+                // A turn begun since the question would go too, unsaid.
+                if tasks::latest(&tasks::load(&root)).map(|(at, _)| at) != asked {
+                    self.say("Could not undo: work went on since, so ask again");
+                    return;
+                }
                 match restore(&root, &commit) {
                     Ok(count) => {
                         self.say(format!("Restored {count} files, and saved a point to redo"));
@@ -21684,12 +21691,8 @@ impl App {
             None => turns(root).last().cloned(),
         };
         // The last prompt went without a checkpoint: what's undone to is from before it.
-        let unsaved = (cellix_review::tasks::load(root).iter().rev())
-            .find_map(|event| match event {
-                cellix_review::tasks::Event::Prompt { commit, .. } => Some(commit.is_none()),
-                _ => None,
-            })
-            .unwrap_or(false);
+        let latest = cellix_review::tasks::latest(&cellix_review::tasks::load(root));
+        let unsaved = latest.is_some_and(|(_, saved)| !saved);
         match target {
             Some(turn) => {
                 let mut detail =
@@ -21704,7 +21707,10 @@ impl App {
                     title: format!("Undo back to \u{201c}{}\u{201d}?", turn.label),
                     detail,
                     buttons: vec![
-                        ("Undo Turn", Choice::Undo(turn.commit)),
+                        (
+                            "Undo Turn",
+                            Choice::Undo(turn.commit, latest.map(|(at, _)| at)),
+                        ),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 0,

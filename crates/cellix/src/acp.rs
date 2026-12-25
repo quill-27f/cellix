@@ -1217,16 +1217,13 @@ struct Run {
 /// What the thread that takes a held prompt's checkpoint tells the tab, which alone decides
 /// whether the prompt goes and with what.
 pub enum Told {
-    /// The newest comment as the turn began.
-    Threads(u32),
     /// Git is about to name this checkpoint.
     Naming(cellix_review::Turn),
     Done(cellix_review::Saved),
 }
 
-/// What's done as a held prompt goes, with the newest comment, where it's known, and the
-/// checkpoint. It hands on what waits for the disk: it runs where the window does.
-type AsItGoes = Box<dyn FnOnce(Option<u32>, Option<cellix_review::Turn>) + Send>;
+/// What's done as the agent has been given a held prompt, with its turn's checkpoint. It hands on what waits for the disk: it runs where the window does.
+type AsItGoes = Box<dyn FnOnce(Option<cellix_review::Turn>) + Send>;
 
 /// What the tab says of a prompt that's held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1252,7 +1249,6 @@ pub struct Hold {
     pub since: Instant,
     /// When its checkpoint was given up.
     given_up: Option<Instant>,
-    threads: Option<u32>,
     naming: Option<cellix_review::Turn>,
     as_it_goes: Option<AsItGoes>,
     /// What was last said of it.
@@ -1270,7 +1266,6 @@ impl Hold {
             git: git.clone(),
             since: Instant::now(),
             given_up: None,
-            threads: None,
             naming: None,
             as_it_goes: Some(as_it_goes),
             said: Held::Briefly,
@@ -1298,11 +1293,14 @@ impl Hold {
     fn over(&mut self) -> Option<cellix_review::Saved> {
         loop {
             match self.told.try_recv() {
-                Ok(Told::Threads(newest)) => self.threads = Some(newest),
                 Ok(Told::Naming(turn)) => self.naming = Some(turn),
                 Ok(Told::Done(saved)) => return Some(saved),
                 Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => return Some(self.unheard()),
+                // Its thread is gone, or never began: that's no checkpoint either.
+                Err(TryRecvError::Disconnected) => {
+                    self.give_up();
+                    return Some(self.unheard());
+                }
             }
         }
         // Its git was told to end and hasn't, as one stuck in a disk that's gone. It starts no
@@ -1314,7 +1312,7 @@ impl Hold {
     /// The prompt goes.
     fn go(mut self, turn: Option<cellix_review::Turn>) {
         if let Some(as_it_goes) = self.as_it_goes.take() {
-            as_it_goes(self.threads, turn);
+            as_it_goes(turn);
         }
     }
 
@@ -1343,6 +1341,8 @@ pub struct Acp {
     next_run: u64,
     /// What's queued waits while this is open: a turn's checkpoint being taken.
     pub hold: Option<Hold>,
+    /// A prompt the agent was never given, as it had ended by then: for the box again.
+    unsent: Option<String>,
 }
 
 impl Acp {
@@ -1362,6 +1362,7 @@ impl Acp {
             runs: HashMap::new(),
             next_run: 0,
             hold: None,
+            unsent: None,
         };
         let Some((program, args)) = command.split_first() else {
             acp.session
@@ -1485,6 +1486,8 @@ impl Acp {
             child.wait().ok()
         });
         self.input = None;
+        // One that waited for its checkpoint never went.
+        self.give_back();
         let last: Vec<String> = {
             let kept = self.stderr.lock().unwrap_or_else(|e| e.into_inner());
             kept.iter()
@@ -1536,6 +1539,21 @@ impl Acp {
         Some(text)
     }
 
+    /// Lets go of a prompt that can't be given to the agent any more, keeping its words.
+    fn give_back(&mut self) {
+        self.unsent = self.take_back().or(self.unsent.take());
+    }
+
+    /// The words of a prompt the agent was never given, once.
+    fn unsent(&mut self) -> Option<String> {
+        self.unsent.take()
+    }
+
+    #[cfg(test)]
+    pub fn kill_for_test(&mut self) {
+        self.child.as_mut().unwrap().kill().unwrap();
+    }
+
     /// Ends a hold that has lasted long enough, and says whether what's said of it changed.
     fn watch_hold(&mut self) -> bool {
         let Some(hold) = &mut self.hold else {
@@ -1548,34 +1566,41 @@ impl Acp {
         std::mem::replace(&mut hold.said, stands) != stands
     }
 
-    /// Sends what the session queued, a held prompt once its checkpoint is over with.
+    /// Sends what the session queued, a held prompt once its checkpoint is over with. It's said
+    /// to have gone, and logged, only once the agent's input has it.
     pub fn flush(&mut self) {
-        if let Some(mut hold) = self.hold.take() {
+        let mut going = None;
+        if let Some(hold) = &mut self.hold {
             let Some(saved) = hold.over() else {
-                self.hold = Some(hold);
                 return;
             };
-            let (turn, note) = match saved {
+            going = Some(match saved {
                 cellix_review::Saved::Yes(turn) => (Some(turn), None),
                 // Named in the log, it's undone to only if it's found there then.
                 cellix_review::Saved::Unsure(turn) => (Some(turn), Some(NOT_CONFIRMED)),
                 cellix_review::Saved::No if hold.given_up.is_some() => (None, Some(NO_CHECKPOINT)),
                 cellix_review::Saved::No => (None, None),
-            };
+            });
+        }
+        while let Some(message) = self.session.outbox.first() {
+            let line = format!("{message}\n");
+            let given = (self.input.as_ref()).is_some_and(|input| input.send(line).is_ok());
+            if !given {
+                self.give_back();
+                self.session.outbox.clear();
+                return;
+            }
+            self.session.outbox.remove(0);
+        }
+        // All of it was taken, a held prompt too.
+        if let Some((turn, note)) = going
+            && let Some(hold) = self.hold.take()
+        {
             if let Some(note) = note {
                 let note = Entry::Note(format!("{note}."), Tone::Quiet);
                 self.session.entries.push(note);
             }
             hold.go(turn);
-        }
-        let outbox = std::mem::take(&mut self.session.outbox);
-        let Some(input) = &self.input else {
-            return;
-        };
-        for message in outbox {
-            if input.send(format!("{message}\n")).is_err() {
-                break;
-            }
         }
     }
 
@@ -2007,6 +2032,21 @@ impl Tab {
         let Some(text) = self.acp.take_back() else {
             return self.acp.session.cancel();
         };
+        self.put_back(text);
+        true
+    }
+
+    /// Puts a prompt the agent was never given in the box again. Says whether there was one.
+    pub fn take_unsent(&mut self) -> bool {
+        let unsent = self.acp.unsent();
+        let found = unsent.is_some();
+        if let Some(text) = unsent {
+            self.put_back(text);
+        }
+        found
+    }
+
+    fn put_back(&mut self, text: String) {
         self.asked = None;
         let mut words = vec![text];
         words.append(&mut self.queued);
@@ -2014,7 +2054,6 @@ impl Tab {
             words.push(self.input.text().to_string());
         }
         self.input.set(words.join("\n\n"));
-        true
     }
 
     /// Sends the next message waiting, once the agent is ready for it. Says whether one went.

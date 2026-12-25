@@ -9,7 +9,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
-use std::time::SystemTime;
 
 use cellix_review::tasks;
 use cellix_review::{changed_between, changed_since, numstat, numstat_between};
@@ -21,7 +20,7 @@ pub struct TaskPage {
     view: View,
     root: PathBuf,
     /// When the log was read.
-    seen: Option<SystemTime>,
+    seen: Option<tasks::Changed>,
     /// What each turn changed, read off the main thread.
     reading: Option<Receiver<HashMap<String, Vec<Changed>>>>,
     /// A session's prompts with how full its context was, read off the main thread.
@@ -61,7 +60,7 @@ impl TaskPage {
     /// Reads the log again, keeping the task and step in view where they still are.
     pub fn reload(&mut self) {
         let keep = self.task().map(|t| (t.id.clone(), self.step));
-        self.seen = tasks::changed(&self.root);
+        self.seen = Some(tasks::changed(&self.root));
         self.in_git = (self.root.ancestors()).any(|folder| folder.join(".git").exists());
         self.tasks = tasks::tasks(&tasks::load(&self.root), tasks::plan_title);
         if let Some((id, step)) = keep {
@@ -114,9 +113,13 @@ impl TaskPage {
             self.contexts.insert(session, prompts);
             changed = true;
         }
-        if tasks::changed(&self.root) != self.seen {
+        changed | self.catch_up()
+    }
+    /// Reads the log again if it changed since, and says whether it had.
+    pub fn catch_up(&mut self) -> bool {
+        let changed = self.seen.as_ref() != Some(&tasks::changed(&self.root));
+        if changed {
             self.reload();
-            changed = true;
         }
         changed
     }
