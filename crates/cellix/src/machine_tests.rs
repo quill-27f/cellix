@@ -1650,6 +1650,15 @@ fn machine_opens(spaces: &mut Workspaces) {
     }
 }
 
+/// Machine shut by its keys: the first Escape lets go of the row that's picked.
+fn machine_shuts(spaces: &mut Workspaces) {
+    key(spaces, Key::Esc);
+    if spaces.layer.is_some() {
+        key(spaces, Key::Esc);
+    }
+    assert!(spaces.layer.is_none());
+}
+
 /// Asks about harbor's `cargo test` and says Stop, as a person does who has seen the question.
 fn stops_the_test(spaces: &mut Workspaces) {
     ask_about_the_test(spaces);
@@ -1735,8 +1744,7 @@ fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
 
     for shut in [false, true] {
         if shut {
-            key(&mut spaces, Key::Esc);
-            assert!(spaces.layer.is_none());
+            machine_shuts(&mut spaces);
         } else {
             // As opened anew, so its rows are walked from the top.
             spaces.layer = None;
@@ -1759,7 +1767,7 @@ fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
     assert_eq!((wanted.socket, wanted.id), (socket, id));
     assert_eq!((wanted.offer, offer), (7, 7), "the question's, not 8");
     // Told whatever is up by then.
-    key(&mut spaces, Key::Esc);
+    machine_shuts(&mut spaces);
     let began = std::time::Instant::now();
     while !spaces.stoppings.is_empty() {
         assert!(began.elapsed() < LONG);
@@ -1796,7 +1804,7 @@ fn a_window_that_goes_takes_its_stop_back_before_it_keeps_anything() {
     machine_opens(&mut spaces);
     stops_the_test(&mut spaces);
     assert_eq!(spaces.stoppings.len(), 1);
-    key(&mut spaces, Key::Esc);
+    machine_shuts(&mut spaces);
     spaces.poll();
     assert_eq!(spaces.stoppings.len(), 1, "a page that's shut takes none");
 
