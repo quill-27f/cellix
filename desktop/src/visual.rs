@@ -285,8 +285,10 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         "search" => app.page = Page::Search,
         // The Machine page (#381). Its CLI reads the made-up machine CELLIX_SCENE_MACHINE
         // names (harness/linux/scenes-inner.sh), and the picture waits for its reading.
-        "monitor" | "monitor-light" | "monitor-over" => {
+        "monitor" | "monitor-light" | "monitor-over" | "monitor-end" => {
             app.page = Page::Machine;
+            app.monitor.made_up_past();
+            app.monitor.to_end = scene == "monitor-end";
             app.library.theme = if scene == "monitor-light" {
                 Theme::Light
             } else {
@@ -504,6 +506,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "native-palette"
         | "local-agents"
         | "agents"
+        | "monitor-sidebar"
         | "pair"
         | "cellix"
         | "upload-dark"
@@ -1302,6 +1305,11 @@ if __name__ == "__main__":
         }
         let areas = scratch.memory(|m| m.areas().clone());
         ctx.memory_mut(|m| *m.areas_mut() = areas);
+    }
+    // The Machine page beside a workspace whose server says memory is short.
+    if scene == "monitor-sidebar" {
+        app.page = Page::Machine;
+        app.monitor.made_up_past();
     }
     Ok(app)
 }
