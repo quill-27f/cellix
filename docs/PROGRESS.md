@@ -9904,3 +9904,10 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known too: a light or dark notice left on by another program can swallow input until a letter ends it (#361); Enter in a file with Windows line ends (#348); a paste over a selection with Track Changes (#350); a press on the tab row as a tab closes (#346).
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
+
+## 2026-12-25 · A kept copy's marker is let go of by saying so (0.41.4's red Linux check; claude-pages)
+
+- GitHub's Linux check of 0.41.4 was red in two tests of the comments' copy. A process being started has every open file of its parent's till it runs its program, and a lock goes with the file as it was opened: closed alone, a marker stayed locked for that moment and its program was taken for living.
+- Not the tests' alone: restoring a folder's tabs lets go of its markers and looks again at once, in one process that also starts git, so the notice could be missed till the next open. The marker is unlocked as it's let go of. No test waits or was loosened.
+- Proven on Linux: beside eight threads starting processes, 335 of 400 looks missed it, for 3.7 ms at most; none with the fix.
+- Left: a Cellix that's killed can't unlock. The marker is then free once a process it was just starting runs its program, milliseconds later.

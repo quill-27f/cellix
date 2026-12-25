@@ -22812,5 +22812,12 @@
     "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
     "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
+  },
+  {
+    "id": "kept-marker-let-go",
+    "milestone": 17,
+    "title": "A copy of comments let go of is told of though a process being started has its marker open",
+    "test": "a_marker_let_go_of_is_free_though_a_child_has_it_still",
+    "passes": true
   }
 ]
