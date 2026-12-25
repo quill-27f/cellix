@@ -1262,6 +1262,35 @@ fn the_line_over_an_answer_has_16_px_either_side() {
     );
 }
 
+/// A rewrite stands in its box word for word, though its words name a picture of the project
+/// or an emoji: the name was taken out as a picture's, and the box was empty.
+#[test]
+fn a_rewrite_that_names_a_picture_shows_the_name() {
+    let (dir, mut app) = page("The model improves on the baseline.\n");
+    let image = image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 30, 30, 255]));
+    image.save(dir.path().join("plot.png")).unwrap();
+    comment(&mut app, "improves", "By how much?");
+    let id = app.threads[0].id;
+    let pictures = |grid: &Grid| {
+        let is = |p: &&Paint| matches!(p, Paint::Image { .. });
+        grid.paint.iter().filter(is).count()
+    };
+    // As an answer, the picture stands in the place of its name.
+    answer(&mut app, id, "plot.png");
+    show_comments(&mut app);
+    airy(&mut app);
+    app.handle(Event::Tick);
+    assert_eq!(pictures(&painted(&mut app)), 1);
+    app.threads[0].replies.clear();
+    answer(&mut app, id, "Rewrite: plot.png");
+    let grid = painted(&mut app);
+    assert_eq!(pictures(&grid), 0);
+    run(&grid, "plot.png");
+    app.threads[0].replies.clear();
+    answer(&mut app, id, "Rewrite: :smile:");
+    run(&painted(&mut app), ":smile:");
+}
+
 /// An agent's rewrite stands in a box 16 px round its words, the box on the card's columns and
 /// 16 px over its buttons, which are one row: Accept Rewrite filled, the card's one primary, and
 /// two quiet ones. The box's words were 10 px from its edge, it stood 10 px over its buttons,

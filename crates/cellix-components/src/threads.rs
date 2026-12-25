@@ -1726,6 +1726,15 @@ fn shown<'t>(text: &'t str, view: View) -> (Cow<'t, str>, Vec<String>) {
     (Cow::Owned(left.trim().to_string()), names)
 }
 
+/// `body`, what `reply` says, as `shown` has it; a rewrite word for word, as it would be put
+/// in: `plot.png` proposed was taken out as a picture's name, and the box stood empty.
+fn answer_shown<'t>(reply: &Reply, body: &'t str, view: View) -> (Cow<'t, str>, Vec<String>) {
+    if rewrite(&reply.text).is_some() {
+        return (Cow::Borrowed(body), Vec::new());
+    }
+    shown(body, view)
+}
+
 /// An answer as its card shows it: its verdict's word if it gives one, who wrote it, and
 /// its words.
 pub fn reply_parts(reply: &Reply) -> (Option<String>, String, String) {
@@ -1758,7 +1767,7 @@ fn shown_parts(thread: &Thread, view: View) -> Vec<(String, Vec<String>)> {
     let mut parts = vec![own(shown(&thread.text, view))];
     for reply in &thread.replies {
         let (_, _, body) = reply_parts(reply);
-        parts.push(own(shown(&body, view)));
+        parts.push(own(answer_shown(reply, &body, view)));
     }
     parts
 }
@@ -2403,11 +2412,12 @@ fn parts_of(all: &[Line]) -> Vec<Option<(u32, usize)>> {
 /// The words a part of a card was laid out from, whole: a comment's own, or an answer's.
 fn part_words(threads: &[&Thread], (id, part): (u32, usize), view: View) -> Option<String> {
     let thread = threads.iter().find(|t| t.id == id)?;
-    let words = match part {
-        0 => thread.text.clone(),
-        n => reply_parts(thread.replies.get(n - 1)?).2,
-    };
-    Some(shown(&words, view).0.into_owned())
+    if part == 0 {
+        return Some(shown(&thread.text, view).0.into_owned());
+    }
+    let reply = thread.replies.get(part - 1)?;
+    let body = reply_parts(reply).2;
+    Some(answer_shown(reply, &body, view).0.into_owned())
 }
 
 /// Where each of a part's rows starts in the words it was laid out from, in bytes: a row is a
@@ -3563,7 +3573,7 @@ fn lay_out(
                 _ => author,
             };
             out.push(Line::Answer(id, word, author, n, reply.author == YOU));
-            let (words, pictures) = shown(&body, view);
+            let (words, pictures) = answer_shown(reply, &body, view);
             // Being changed: what's written stands in its place, in the same box a reply is
             // written in; Save and Cancel take the card's buttons' place, as a comment's do.
             let changing =
