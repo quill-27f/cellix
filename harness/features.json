@@ -25129,41 +25129,41 @@
     "milestone": 17,
     "title": "Down and Up keep the picked row on the screen past reasons under rows",
     "test": "down_and_up_keep_the_picked_row_on_the_screen_past_reasons_under_rows",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-held-reason",
     "milestone": 17,
     "title": "A held row stays where it is as a reason above it comes and goes",
     "test": "a_held_row_stays_where_it_is_as_a_reason_above_it_comes_and_goes",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-reason-room",
     "milestone": 17,
     "title": "The room a held row's reason takes is not settled by its age or button",
     "test": "a_held_rows_room_for_its_reason_is_not_settled_by_age_or_button",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-stale-reason",
     "milestone": 17,
     "title": "A stale press on a reason picks no other job",
     "test": "a_stale_press_on_a_reason_picks_no_other_job",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-reason-whole",
     "milestone": 17,
     "title": "A reason stands beside its job whole or not at all",
     "test": "a_reason_is_never_cut_beside_a_long_name_or_as_it_comes_while_held",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-scene-lost",
     "milestone": 17,
     "title": "Desktop keeps what a scene waits for when the reading fails",
     "test": "desktop_keeps_what_a_scene_waits_for_when_the_reading_fails",
-    "passes": false
+    "passes": true
   }
 ]

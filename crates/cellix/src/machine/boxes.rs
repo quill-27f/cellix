@@ -69,12 +69,16 @@ mod tests {
         let started = format!("{dock}/ab12-00AA-BB/Linux.app/Contents/MacOS/vitrine");
         let orb = "/Applications/OrbStack.app/Contents/Frameworks/OrbStack Helper.app/Contents/MacOS/OrbStack Helper";
         let of = |started: &str, program: &str, first: &str| {
-            boxed(&Marks {
+            let found = boxed(&Marks {
                 started: Path::new(started),
                 program: Path::new(program),
                 first,
                 home: Path::new("/h"),
-            })
+            });
+            // No box is passed over by the look at its name that comes first.
+            let name = Path::new(program).file_name().unwrap().to_str().unwrap();
+            assert!(found.is_none() || may_be(name), "{name}");
+            found
         };
         let found = of(&started, vitrine, "__krun-worker").unwrap();
         assert_eq!(found.kind, BoxKind::Vitrine);
