@@ -625,8 +625,7 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             (width(ui, word, 13.) + 18.).ceil()
         })
         .collect();
-    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
-    let wides = model::widths(&wides, &least);
+    let wides = model::area_widths(&areas, &shares, across, &least);
     let mut at = rect.left();
     let mut pressed = None;
     for (area, wide) in areas.iter().zip(wides) {
@@ -774,8 +773,7 @@ fn folded(
     let (held, rest): (Vec<_>, Vec<_>) = areas.into_iter().partition(held);
     let fits = |area: &model::Area| {
         let room = across * (area.value * each) as f32 - 18.;
-        area.look == model::Look::Box
-            || width(ui, &area.name, 13.) <= room && width(ui, &area.said, 12.) <= room
+        width(ui, &area.name, 13.) <= room && width(ui, &area.said, 12.) <= room
     };
     let mut areas = model::fold(
         held,
@@ -890,10 +888,13 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
     }
     let mut act = None;
     let mut outside = false;
+    // Those of another machine that are in no box here come after Everything else.
+    let mut past = false;
     for (n, line) in page.lines().iter().enumerate() {
         let away = matches!(line.key, Row::Away(_));
         // Those that are on other machines and in no box here, under a heading of their own.
-        if away && line.depth == 0 && !outside {
+        past |= matches!(line.key, Row::Elsewhere);
+        if past && away && line.depth == 0 && !outside {
             outside = true;
             let size = vec2(ui.available_width(), ROW + 8.);
             let (head, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -1258,6 +1259,49 @@ mod tests {
         long.workspaces[0].sessions[0].jobs[0].words = "cargo test ".repeat(20);
         monitor.readings.take(long, false, Instant::now());
         assert_eq!(at(&ctx, &mut monitor), before);
+    }
+
+    #[test]
+    fn desktop_folds_small_boxes_in_a_narrow_picture_of_an_idle_machine() {
+        use cellix_components::machine::{BoxKind, LinuxBox, Load, ProcId};
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        busy.machine.cpu = Some(0.1);
+        busy.elsewhere.cpu = Some(0.0);
+        busy.boxes = (20..23)
+            .map(|pid| LinuxBox {
+                id: ProcId { pid, started: 1 },
+                kind: BoxKind::Vitrine,
+                tie: None,
+                load: Load {
+                    cpu: Some(0.0),
+                    memory: Some(1 << 28),
+                    ..Load::default()
+                },
+            })
+            .collect();
+        monitor.readings.take(busy, false, Instant::now());
+        for by_cpu in [false, true] {
+            monitor.readings.order_by(by_cpu);
+            let mut texts = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 720.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                texts = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            let folded = texts.iter().any(|t| t == "3 more");
+            assert_eq!(folded, !by_cpu, "{by_cpu}: {texts:?}");
+        }
     }
 
     #[test]

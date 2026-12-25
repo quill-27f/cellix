@@ -597,6 +597,33 @@ fn past_six_workspaces_the_small_ones_are_one_area() {
     assert!(text.contains("made-up-13"), "{text}");
 }
 
+/// Boxes too narrow to say their names stand as one in the picture, and each keeps its row.
+#[test]
+fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
+    use cellix_components::machine::{BoxKind, LinuxBox, ProcId};
+    let (_dir, mut spaces) = window(72);
+    let mut busy = short();
+    busy.elsewhere = load(0.5, 0.0);
+    busy.boxes = [BoxKind::Vitrine, BoxKind::OrbStack, BoxKind::Vitrine]
+        .into_iter()
+        .zip(20..)
+        .map(|(kind, pid)| LinuxBox {
+            id: ProcId { pid, started: 1 },
+            kind,
+            tie: None,
+            load: load(0.3, 0.0),
+        })
+        .collect();
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    for words in [" more", "OrbStack", "Everything else"] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    key(&mut spaces, Key::Char('c'));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Idle"), "{text}");
+}
+
 #[test]
 fn at_72_columns_the_page_keeps_its_headline_and_list() {
     let (_dir, mut spaces) = window(72);

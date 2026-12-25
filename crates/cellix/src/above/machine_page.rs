@@ -188,8 +188,7 @@ fn picture(
             (measure.width(word, font(100, true)) + inset * 2.0).ceil()
         })
         .collect();
-    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
-    let wides = model::widths(&wides, &least);
+    let wides = model::area_widths(&areas, &shares, across, &least);
     let mut at = f32::from(x);
     let quiet = theme.secondary_words();
     let ground = theme.text.bg;
@@ -341,9 +340,8 @@ fn folded(
     let measure = ink.measure;
     let fits = |area: &Area| {
         let room = across * (area.value * each) as f32 - inset * 2.0;
-        area.look == Look::Box
-            || measure.width(&area.name, font(100, true)) <= room
-                && measure.width(&area.said, font(NOTE, false)) <= room
+        measure.width(&area.name, font(100, true)) <= room
+            && measure.width(&area.said, font(NOTE, false)) <= room
     };
     let mut areas = model::fold(
         held,

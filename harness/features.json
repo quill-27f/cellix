@@ -25018,5 +25018,54 @@
     "title": "An agent's piece is itself only with one job in its session",
     "test": "an_agent_is_itself_only_with_one_job_in_its_session",
     "passes": false
+  },
+  {
+    "id": "machine-page-part",
+    "milestone": 17,
+    "title": "What may be a part is said so in the Machine list and in its picture",
+    "test": "a_part_is_said_to_be_one_in_the_list_and_in_the_picture",
+    "passes": false
+  },
+  {
+    "id": "machine-page-widths",
+    "milestone": 17,
+    "title": "The Machine picture gives out no more width than it has, and what's free keeps its share",
+    "test": "widths_give_out_no_more_than_there_is_and_keep_what_is_free",
+    "passes": false
+  },
+  {
+    "id": "machine-page-idle",
+    "milestone": 17,
+    "title": "An idle CPU draws no area for what uses none",
+    "test": "an_idle_cpu_draws_no_area_for_what_uses_none",
+    "passes": false
+  },
+  {
+    "id": "machine-page-held-groups",
+    "milestone": 17,
+    "title": "Held rows keep their groups as a box comes and goes",
+    "test": "held_rows_keep_their_groups_as_a_box_comes_and_goes",
+    "passes": false
+  },
+  {
+    "id": "machine-page-narrow-boxes",
+    "milestone": 17,
+    "title": "At 72 columns small boxes fold into one and each keeps its row",
+    "test": "at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room",
+    "passes": false
+  },
+  {
+    "id": "machine-page-desktop-boxes",
+    "milestone": 17,
+    "title": "Desktop folds small boxes in a narrow picture",
+    "test": "desktop_folds_small_boxes_in_a_narrow_picture_of_an_idle_machine",
+    "passes": false
+  },
+  {
+    "id": "machine-page-unlisted",
+    "milestone": 17,
+    "title": "A local workspace the reading lacks stands with the workspaces, and what nothing says is Cellix's isn't named so",
+    "test": "a_workspace_the_reading_lacks_stands_with_the_workspaces_and_untold_names_nobody",
+    "passes": false
   }
 ]

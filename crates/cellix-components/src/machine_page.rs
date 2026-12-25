@@ -237,7 +237,8 @@ pub fn notes(line: &Line) -> Vec<String> {
         false => line.note.clone(),
     };
     // A row that may be a part says no exact amount beside its "at least".
-    let memory = (!line.ended && !line.unsure && !line.part)
+    let whole = !line.part && line.load.unknown == 0;
+    let memory = (!line.ended && !line.unsure && whole)
         .then(|| in_memory_words(line.load))
         .flatten();
     if let (Key::Box(_), Some(memory)) = (&line.key, &memory) {
@@ -472,7 +473,11 @@ impl Page {
         let fresh = self.listed();
         for line in &mut self.lines {
             if let Some(now) = fresh.iter().find(|now| now.key == line.key) {
-                *line = now.clone();
+                // One that's in another group by now stays as it was, where it was, till the
+                // rows are let go: moved in place it would stand under the wrong heading.
+                if now.under == line.under && now.depth == line.depth {
+                    *line = now.clone();
+                }
                 continue;
             }
             line.act = None;
@@ -594,6 +599,7 @@ impl Page {
                 ended: false,
                 act: None,
                 why: None,
+                under: None,
             });
             if !open {
                 continue;
@@ -615,6 +621,7 @@ impl Page {
                     ended: false,
                     act: Some(Act::GoTo(folder.clone(), held.socket.clone())),
                     why: None,
+                    under: None,
                 });
                 rows.extend(held.jobs.iter().map(|job| Line {
                     key: Key::Job(job.id),
@@ -629,6 +636,7 @@ impl Page {
                     ended: false,
                     act: ends_of(job).map(|_| Act::AskStop(job.id)),
                     why: why_of(job),
+                    under: None,
                 }));
             }
             // What runs in these couldn't be told: they're named, with no figure of their own.
@@ -660,6 +668,7 @@ impl Page {
                     ended: false,
                     act: None,
                     why: None,
+                    under: None,
                 }
             }));
             let others = [
@@ -689,10 +698,14 @@ impl Page {
                         ended: false,
                         act: None,
                         why: None,
+                        under: None,
                     });
                 }
             }
         }
+        // Open here on this machine, and the reading has nothing of them: with the workspaces.
+        let unlisted = (self.away.iter()).filter(|away| away.machine.is_none());
+        rows.extend(unlisted.map(|a| away_line(a, 0, String::new())));
         for one in &busy.boxes {
             let inside: Vec<&Away> = (self.away.iter())
                 .filter(|away| away.within == Some(one.id))
@@ -706,25 +719,25 @@ impl Page {
             rows.push(Line {
                 note: "Linux box".to_string(),
                 load: one.load,
-                part: one.load.unknown > 0,
                 ..line(Key::Box(one.id), 0, box_name(one), icon)
             });
             if open {
                 let note = format!("in {}", box_name(one));
-                rows.extend(inside.into_iter().map(|a| away_line(a, 1, note.clone())));
+                rows.extend(inside.into_iter().map(|a| Line {
+                    under: Some(one.id),
+                    ..away_line(a, 1, note.clone())
+                }));
             }
         }
         if let Some(rest) = &busy.unplaced {
             rows.push(Line {
                 load: rest.load,
-                part: rest.load.unknown > 0,
                 ..line(Key::Unplaced, 0, unplaced_name(rest), (Icon::More, "…"))
             });
         }
         rows.push(Line {
             note: "not Cellix’s".to_string(),
             load: busy.elsewhere,
-            part: busy.elsewhere.unknown > 0,
             ..line(
                 Key::Elsewhere,
                 0,
@@ -735,16 +748,9 @@ impl Page {
         // Last, under a heading of their own: nothing of theirs is in any number above. One
         // whose box has gone from the reading is here too, and never missing.
         let here = |id: ProcId| busy.boxes.iter().any(|one| one.id == id);
-        let outside = (self.away.iter()).filter(|away| !away.within.is_some_and(here));
-        rows.extend(outside.map(|a| {
-            away_line(
-                a,
-                0,
-                match &a.machine {
-                    Some(machine) => format!("on {machine}"),
-                    None => String::new(),
-                },
-            )
+        rows.extend(self.away.iter().filter_map(|away| {
+            let machine = away.machine.as_ref()?;
+            (!away.within.is_some_and(here)).then(|| away_line(away, 0, format!("on {machine}")))
         }));
         rows
     }
@@ -894,6 +900,8 @@ pub struct Line {
     pub act: Option<Act>,
     /// Why a job that runs has no Stop, said where it's pointed at or picked.
     pub why: Option<String>,
+    /// The box it stands under.
+    pub under: Option<ProcId>,
 }
 
 /// A row with nothing said of it but its name.
@@ -911,6 +919,7 @@ fn line(key: Key, depth: u16, name: String, icon: (Icon, &'static str)) -> Line 
         ended: false,
         act: None,
         why: None,
+        under: None,
     }
 }
 
@@ -941,7 +950,11 @@ fn unplaced_name(rest: &Unplaced) -> String {
         (0, servers) => ("servers", servers),
         (sessions, _) => ("sessions", sessions),
     };
-    format!("Cellix {what} not placed · {many}")
+    match rest.untold {
+        0 => format!("Cellix {what} not placed · {many}"),
+        // Not all of them are known to be Cellix's: the row says it of none.
+        _ => format!("Processes not placed · {}", rest.processes),
+    }
 }
 
 pub fn name_of(folder: &Path) -> String {
@@ -1006,6 +1019,8 @@ pub struct Area {
     pub parts: Vec<Part>,
     /// How many workspaces and boxes it stands for.
     pub count: usize,
+    /// Its number, of what the picture is by, may be a part of what there is.
+    pub part: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1021,6 +1036,8 @@ pub enum Look {
 
 #[derive(Clone)]
 pub struct Part {
+    /// Its number may be a part of what there is.
+    pub part: bool,
     pub name: String,
     pub note: String,
     pub value: f64,
@@ -1029,11 +1046,15 @@ pub struct Part {
 
 /// Whether what's said of a workspace's memory, or its CPU, leaves something out.
 fn is_part(w: &Workspace, by_cpu: bool) -> bool {
-    let left = match by_cpu {
-        true => w.load.cpu_unknown,
-        false => w.load.unknown,
-    };
-    w.partial || left > 0
+    w.partial || lacks(w.load, by_cpu)
+}
+
+/// Whether some of a load's memory, or of its CPU, wasn't read.
+fn lacks(load: Load, by_cpu: bool) -> bool {
+    match by_cpu {
+        true => load.cpu_unknown > 0,
+        false => load.unknown > 0,
+    }
 }
 
 /// The picture's areas, by memory or by cores, and what they are of; none where the machine
@@ -1073,6 +1094,7 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
             look: Look::Workspace,
             parts,
             count: 1,
+            part: is_part(w, by_cpu),
         }
     };
     let drawn: Vec<(&Workspace, f64)> = (page.places())
@@ -1085,13 +1107,12 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
     let mut areas: Vec<Area> = drawn[..apart].iter().map(|(w, v)| area(w, *v)).collect();
     if apart < drawn.len() {
         let rest: f64 = drawn[apart..].iter().map(|(_, v)| v).sum();
+        let some = drawn[apart..].iter().any(|(w, _)| is_part(w, by_cpu));
         areas.push(Area {
+            part: some,
             name: format!("{} more", drawn.len() - apart),
             value: rest,
-            said: part(
-                said(rest),
-                drawn[apart..].iter().any(|(w, _)| is_part(w, by_cpu)),
-            ),
+            said: part(said(rest), some),
             key: None,
             look: Look::Workspace,
             parts: Vec::new(),
@@ -1107,7 +1128,8 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
         areas.push(Area {
             name: box_name(one),
             value: v,
-            said: part(said(v), one.load.unknown > 0),
+            part: lacks(one.load, by_cpu),
+            said: part(said(v), lacks(one.load, by_cpu)),
             key: Some(Key::Box(one.id)),
             look: Look::Box,
             parts: Vec::new(),
@@ -1121,7 +1143,8 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
         areas.push(Area {
             name: "Not placed".to_string(),
             value: v,
-            said: part(said(v), rest.load.unknown > 0),
+            part: lacks(rest.load, by_cpu),
+            said: part(said(v), lacks(rest.load, by_cpu)),
             key: Some(Key::Unplaced),
             look: Look::Workspace,
             parts: Vec::new(),
@@ -1132,12 +1155,20 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
         true => machine.cpu.map(|cpu| (whole - cpu).max(0.0)),
         false => machine.memory_free.map(|m| m as f64),
     };
+    // With nothing of it there is no area: none is drawn for a zero.
     let other = value(busy.elsewhere);
-    if let Some(other) = other {
+    if let Some(other) = other.filter(|other| *other > 0.0) {
+        // Its CPU isn't added up: it's what's left of the machine's, and said so.
+        let some = lacks(busy.elsewhere, by_cpu);
+        let said = match by_cpu {
+            true => format!("about {}", said(other)),
+            false => part(said(other), some),
+        };
         areas.push(Area {
+            part: some,
             name: "Everything else".to_string(),
             value: other,
-            said: said(other),
+            said,
             key: Some(Key::Elsewhere),
             look: Look::Else,
             parts: Vec::new(),
@@ -1149,6 +1180,7 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
     if left > whole / 100.0 {
         areas.push(Area {
             name: "Not known".to_string(),
+            part: false,
             value: left,
             said: said(left),
             key: None,
@@ -1160,6 +1192,7 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
     if let Some(free) = free {
         areas.push(Area {
             name: if by_cpu { "Idle" } else { "Free" }.to_string(),
+            part: false,
             value: free,
             said: said(free),
             key: None,
@@ -1184,9 +1217,10 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
         false => size(value as u64),
     };
     let mut parts = Vec::new();
-    let push = |parts: &mut Vec<Part>, name: String, note: String, value: f64, hot| {
+    let push = |parts: &mut Vec<Part>, name: String, note: String, value: f64, hot, part| {
         if value > 0.0 {
             parts.push(Part {
+                part,
                 name,
                 note,
                 value,
@@ -1194,8 +1228,13 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
             });
         }
     };
-    let plain = |parts: &mut Vec<Part>, name: String, value: f64| {
-        push(parts, name, amount(value), value, false);
+    let plain = |parts: &mut Vec<Part>, name: String, value: f64, load: Load| {
+        let some = lacks(load, by_cpu);
+        let note = match some {
+            true => format!("at least {}", amount(value)),
+            false => amount(value),
+        };
+        push(parts, name, note, value, false, some);
     };
     for held in &w.sessions {
         match held.jobs.iter().find(|j| j.id == biggest) {
@@ -1207,28 +1246,27 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
                 };
                 let note = format!("{} · {said}", held.name);
                 let hot = machine.short && !by_cpu;
-                push(&mut parts, job.words.clone(), note, v, hot);
+                let some = lacks(job.load, by_cpu);
+                push(&mut parts, job.words.clone(), note, v, hot, some);
                 // What's left of the session holds its other jobs too.
                 let itself = match held.jobs.len() {
                     1 => format!("{} itself", held.name),
                     _ => format!("{} and its other jobs", held.name),
                 };
-                plain(&mut parts, itself, value(held.load) - v);
+                plain(&mut parts, itself, value(held.load) - v, held.load);
             }
-            None => plain(&mut parts, held.name.clone(), value(held.load)),
+            None => plain(&mut parts, held.name.clone(), value(held.load), held.load),
         }
     }
-    plain(
-        &mut parts,
-        "Cellix and its helpers".to_string(),
-        value(w.own),
-    );
+    let own = "Cellix and its helpers".to_string();
+    plain(&mut parts, own, value(w.own), w.own);
     let folder = "Other in this folder".to_string();
-    plain(&mut parts, folder, value(w.folder_other));
+    plain(&mut parts, folder, value(w.folder_other), w.folder_other);
     let counted: f64 = parts.iter().map(|p| p.value).sum();
     // Under a hundredth of the area is rounding, not work nobody could tell.
     if whole - counted > whole / 100.0 {
-        plain(&mut parts, "Not told".to_string(), whole - counted);
+        let rest = "Not told".to_string();
+        plain(&mut parts, rest, whole - counted, Load::default());
     }
     parts.sort_by(|a, b| b.value.total_cmp(&a.value));
     parts
@@ -1254,11 +1292,17 @@ pub fn fold<T>(
 /// The parts that stand for several.
 pub fn more_parts(small: &[Part], by_cpu: bool, cores: u32) -> Part {
     let value: f64 = small.iter().map(|p| p.value).sum();
+    let part = small.iter().any(|p| p.part);
+    let amount = match by_cpu {
+        true => percent(value, cores),
+        false => size(value as u64),
+    };
     Part {
+        part,
         name: format!("{} more", small.len()),
-        note: match by_cpu {
-            true => percent(value, cores),
-            false => size(value as u64),
+        note: match part {
+            true => format!("at least {amount}"),
+            false => amount,
         },
         value,
         hot: small.iter().any(|p| p.hot),
@@ -1269,13 +1313,19 @@ pub fn more_parts(small: &[Part], by_cpu: bool, cores: u32) -> Part {
 pub fn more_areas(small: &[Area], by_cpu: bool, cores: u32) -> Area {
     let value: f64 = small.iter().map(|a| a.value).sum();
     let count = small.iter().map(|a| a.count).sum();
+    let part = small.iter().any(|a| a.part);
+    let amount = match by_cpu {
+        true => percent(value, cores),
+        false => size(value as u64),
+    };
     Area {
         count,
+        part,
         name: format!("{count} more"),
         value,
-        said: match by_cpu {
-            true => percent(value, cores),
-            false => size(value as u64),
+        said: match part {
+            true => format!("at least {amount}"),
+            false => amount,
         },
         key: None,
         look: Look::Workspace,
@@ -1283,9 +1333,46 @@ pub fn more_areas(small: &[Area], by_cpu: bool, cores: u32) -> Area {
     }
 }
 
-/// `widths`, none under its `least`: the others give the room, each in proportion.
+/// The areas' widths across `across`: what's free or idle has its true share, whatever the
+/// others need, and they share the rest, each no narrower than its `least` where that fits.
+pub fn area_widths(areas: &[Area], shares: &[f64], across: f32, least: &[f32]) -> Vec<f32> {
+    let mut wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
+    let others: Vec<usize> = (0..areas.len())
+        .filter(|at| areas[*at].look != Look::Free)
+        .collect();
+    let given: Vec<f32> = others.iter().map(|at| wides[*at]).collect();
+    let needed: Vec<f32> = others.iter().map(|at| least[*at]).collect();
+    for (at, wide) in others.into_iter().zip(widths(&given, &needed)) {
+        wides[at] = wide;
+    }
+    wides
+}
+
+/// `widths`, none under its `least`: the others give the room, each in proportion, and they
+/// come to no more than they did. A zero stays zero. Where the minimums don't all fit, the
+/// smallest go without, one by one.
 pub fn widths(widths: &[f32], least: &[f32]) -> Vec<f32> {
     let across: f32 = widths.iter().sum();
+    let mut least: Vec<f32> = (widths.iter().zip(least))
+        .map(|(wide, least)| if *wide > 0.0 { *least } else { 0.0 })
+        .collect();
+    loop {
+        let taken: f32 = least.iter().sum();
+        // Each that shows and asks for no minimum keeps a column.
+        let free = (widths.iter().zip(&least))
+            .filter(|(wide, least)| **wide > 0.0 && **least == 0.0)
+            .count();
+        if taken + free as f32 <= across {
+            break;
+        }
+        let smallest = (0..widths.len())
+            .filter(|at| least[*at] > 0.0)
+            .min_by(|a, b| widths[*a].total_cmp(&widths[*b]));
+        match smallest {
+            Some(at) => least[at] = 0.0,
+            None => break,
+        }
+    }
     let mut held = vec![false; widths.len()];
     loop {
         let taken: f32 = (held.iter().zip(least))
@@ -1307,7 +1394,7 @@ pub fn widths(widths: &[f32], least: &[f32]) -> Vec<f32> {
             }
         }
         if !again {
-            return (widths.iter().zip(least).zip(&held))
+            return (widths.iter().zip(&least).zip(&held))
                 .map(|((wide, least), held)| if *held { *least } else { wide * scale })
                 .collect();
         }
@@ -1407,6 +1494,7 @@ mod tests {
             look,
             parts: Vec::new(),
             count: 1,
+            part: false,
         };
         let areas = [
             area(30.0, Look::Workspace),
@@ -1547,6 +1635,168 @@ mod tests {
             let names: Vec<&str> = parts.iter().map(|part| part.name.as_str()).collect();
             assert_eq!(names, [name, "test"]);
         }
+    }
+
+    fn read(memory: u64, cpu: f64, unknown: usize, cpu_unknown: usize) -> Load {
+        Load {
+            cpu: Some(cpu),
+            memory: Some(memory << 30),
+            resident: None,
+            unknown,
+            cpu_unknown,
+        }
+    }
+
+    #[test]
+    fn a_part_is_said_to_be_one_in_the_list_and_in_the_picture() {
+        for (unknown, cpu_unknown) in [(1, 0), (0, 1)] {
+            let id = ProcId { pid: 9, started: 1 };
+            let mut busy = Busy {
+                boxes: vec![LinuxBox {
+                    id,
+                    kind: BoxKind::Vitrine,
+                    tie: None,
+                    load: read(2, 1.0, unknown, cpu_unknown),
+                }],
+                elsewhere: read(4, 1.0, unknown, cpu_unknown),
+                ..Busy::default()
+            };
+            busy.machine.cores = 8;
+            busy.machine.cpu = Some(4.0);
+            busy.machine.memory_total = Some(32 << 30);
+            busy.machine.memory_free = Some(8 << 30);
+            for by_cpu in [false, true] {
+                let some = if by_cpu { cpu_unknown } else { unknown } > 0;
+                let mut page = Page::default();
+                page.by_cpu = by_cpu;
+                page.take(busy.clone(), false, Instant::now());
+                let (_, areas) = areas(&page, &busy).expect("drawn");
+                let boxed = areas.iter().find(|a| a.look == Look::Box).expect("box");
+                assert_eq!(boxed.said.starts_with("at least"), some, "{by_cpu}");
+                let row = page.lines().iter().find(|l| l.key == Key::Box(id));
+                let (memory, cpu) = cells(row.expect("row"), 8, false);
+                let listed = if by_cpu { cpu } else { memory };
+                assert_eq!(listed.starts_with("at least"), some, "{listed}");
+                let rest = areas.iter().find(|a| a.look == Look::Else).expect("else");
+                let starts = match by_cpu {
+                    true => "about",
+                    false if some => "at least",
+                    false => "4",
+                };
+                assert!(rest.said.starts_with(starts), "{}", rest.said);
+                let folded: Vec<Area> = areas.into_iter().filter(|a| a.look == Look::Box).collect();
+                let more = more_areas(&folded, by_cpu, 8);
+                assert_eq!(more.said.starts_with("at least"), some, "{}", more.said);
+            }
+        }
+    }
+
+    #[test]
+    fn widths_give_out_no_more_than_there_is_and_keep_what_is_free() {
+        let out = widths(&[5.0, 5.0, 5.0], &[7.0, 8.0, 10.0]);
+        assert!(out.iter().sum::<f32>() <= 15.0, "{out:?}");
+        assert_eq!(widths(&[10.0, 0.0], &[0.0, 8.0]), [10.0, 0.0]);
+        let area = |look| Area {
+            count: 1,
+            part: false,
+            name: String::new(),
+            value: 1.0,
+            said: String::new(),
+            key: None,
+            look,
+            parts: Vec::new(),
+        };
+        let areas = [area(Look::Free), area(Look::Else)];
+        let wides = area_widths(&areas, &[0.9, 0.1], 100.0, &[0.0, 20.0]);
+        assert_eq!(wides, [90.0, 10.0]);
+    }
+
+    #[test]
+    fn an_idle_cpu_draws_no_area_for_what_uses_none() {
+        let mut busy = Busy {
+            elsewhere: read(4, 0.0, 0, 0),
+            ..Busy::default()
+        };
+        busy.machine.cores = 8;
+        busy.machine.cpu = Some(0.0);
+        let mut page = Page::default();
+        page.by_cpu = true;
+        page.take(busy.clone(), false, Instant::now());
+        let (_, areas) = areas(&page, &busy).expect("drawn");
+        assert!(areas.iter().all(|a| a.look != Look::Else));
+    }
+
+    #[test]
+    fn held_rows_keep_their_groups_as_a_box_comes_and_goes() {
+        let id = ProcId { pid: 9, started: 1 };
+        let boxed = Busy {
+            boxes: vec![LinuxBox {
+                id,
+                kind: BoxKind::Vitrine,
+                tie: None,
+                load: Load::default(),
+            }],
+            ..Busy::default()
+        };
+        let maven = |within| Away {
+            key: "maven".to_string(),
+            name: "maven".to_string(),
+            machine: "lab".to_string(),
+            within,
+            why: crate::machine::Untold::NotRead,
+        };
+        let shown = |page: &Page| -> Vec<(String, u16)> {
+            (page.lines().iter())
+                .map(|line| (line.name.clone(), line.depth))
+                .collect()
+        };
+        // Its box's ID comes late.
+        let mut page = Page::default();
+        page.take(boxed.clone(), false, Instant::now());
+        page.open_elsewhere(vec![maven(None)], false);
+        let outside = shown(&page);
+        page.picked = Some(Key::Away("maven".to_string()));
+        page.open_elsewhere(vec![maven(Some(id))], true);
+        page.take(boxed.clone(), true, Instant::now());
+        assert_eq!(shown(&page), outside);
+        // And the box goes from under the pointer: what stood in it stays under its row.
+        let mut page = Page::default();
+        page.take(boxed, false, Instant::now());
+        page.open_elsewhere(vec![maven(Some(id))], false);
+        let inside = shown(&page);
+        page.picked = Some(Key::Away("maven".to_string()));
+        page.take(Busy::default(), true, Instant::now());
+        assert_eq!(shown(&page), inside);
+    }
+
+    #[test]
+    fn a_workspace_the_reading_lacks_stands_with_the_workspaces_and_untold_names_nobody() {
+        let busy = Busy {
+            unplaced: Some(Unplaced {
+                sessions: 2,
+                processes: 9,
+                untold: 1,
+                ..Unplaced::default()
+            }),
+            ..Busy::default()
+        };
+        let quill = Away {
+            key: "quill".to_string(),
+            name: "quill".to_string(),
+            machine: None,
+            within: None,
+            why: crate::machine::Untold::NotListed,
+        };
+        let mut page = Page::default();
+        page.take(busy, false, Instant::now());
+        page.open_elsewhere(vec![quill], false);
+        let names: Vec<&str> = (page.lines().iter())
+            .map(|line| line.name.as_str())
+            .collect();
+        assert_eq!(
+            names,
+            ["quill", "Processes not placed · 9", "Everything else"]
+        );
     }
 
     #[test]
