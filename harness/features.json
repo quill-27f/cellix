@@ -22819,5 +22819,12 @@
     "title": "Delete with a caret at each line's end ends neither a window of its own nor a server",
     "test": "delete_at_the_files_end_with_several_carets_ends_nothing",
     "passes": false
+  },
+  {
+    "id": "a-report-holds-no-input",
+    "milestone": 17,
+    "title": "A report from the terminal that Cellix never asked for, such as of the system going dark, holds no key, click or wheel back",
+    "test": "a_report_nobody_asked_for_holds_no_input",
+    "passes": false
   }
 ]

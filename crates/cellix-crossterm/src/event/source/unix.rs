@@ -21,6 +21,36 @@ pub(crate) const ESC_FOR: std::time::Duration = std::time::Duration::from_millis
 #[cfg(test)]
 pub(crate) const ESC_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
+// cellix-crossterm: how long after `ESC [ ?` was read the rest of a report may come, all of it. No
+// key a person has begins so, and what a terminal says it says at once.
+#[cfg(not(test))]
+pub(crate) const REPORT_FOR: std::time::Duration = std::time::Duration::from_millis(250);
+#[cfg(test)]
+pub(crate) const REPORT_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
+// cellix-crossterm: marks a key as the `?` of what was held for a report.
+pub(crate) fn no_report(event: &mut crate::event::InternalEvent) {
+    use crate::event::{Event, InternalEvent, KeyEventState};
+    if let InternalEvent::Event(Event::Key(key)) = event {
+        key.state |= KeyEventState::NO_REPORT;
+    }
+}
+
+// cellix-crossterm: how much of what was read ends the report that has `begun`, if it does.
+pub(crate) fn report_ends(begun: &[u8], read: &[u8]) -> Option<usize> {
+    let mut all = begun.to_vec();
+    for (at, byte) in read.iter().enumerate() {
+        if !crate::event::sys::unix::parse::report_goes_on(&all, *byte) {
+            return None;
+        }
+        if byte.is_ascii_alphabetic() {
+            return Some(at + 1);
+        }
+        all.push(*byte);
+    }
+    None
+}
+
 // cellix-crossterm
 pub(crate) fn esc() -> crate::event::InternalEvent {
     use crate::event::{Event, InternalEvent, KeyCode};
@@ -70,8 +100,8 @@ mod tests {
     use super::UnixInternalEventSource;
     use crate::event::source::EventSource;
     use crate::event::{
-        Event, InternalEvent, KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent,
-        MouseEventKind,
+        Event, InternalEvent, KeyCode, KeyEvent, KeyEventState, KeyModifiers,
+        KeyboardEnhancementFlags, MouseButton, MouseEvent, MouseEventKind,
     };
     use crate::terminal::sys::file_descriptor::FileDesc;
 
@@ -233,7 +263,12 @@ mod tests {
             } else {
                 KeyModifiers::NONE
             };
-            InternalEvent::Event(Event::Key(KeyEvent::new(KeyCode::Char(c), shift)))
+            let mut key = KeyEvent::new(KeyCode::Char(c), shift);
+            // Typed here only behind an `ESC [` it was held with.
+            if c == '?' {
+                key.state = KeyEventState::NO_REPORT;
+            }
+            InternalEvent::Event(Event::Key(key))
         };
         text.chars().map(event).collect()
     }
@@ -265,6 +300,7 @@ mod tests {
                 mouse(MouseEventKind::Up(MouseButton::Left)),
             ),
             ("\x1b[<35;12;5M", mouse(MouseEventKind::Moved)),
+            ("\x1b[?62;22c", InternalEvent::PrimaryDeviceAttributes),
             (
                 "\x1b[200~one\rtwo\x1b[201~",
                 InternalEvent::Event(Event::Paste("one\rtwo".into())),
@@ -299,7 +335,7 @@ mod tests {
         // would say so. A press has its second still, and a release always comes.
         let down = &sequences[3];
         let up = &sequences[4];
-        let paste = &sequences[6];
+        let paste = &sequences[7];
         for (whole, event) in [down, up, paste] {
             let bytes = whole.as_bytes();
             for cut in 3..=6 {
@@ -411,6 +447,149 @@ mod tests {
             ];
             assert_eq!(given(&two), [vec![esc()], typed("[20A")].concat());
         }
+    }
+
+    /// The terminal's reports that begin `ESC [ ?`, cut anywhere or not: what each is, and what
+    /// comes behind it is its own. A mode's and the system's being dark or light are dropped.
+    #[test]
+    fn a_report_ends_where_it_ends() {
+        let flags = InternalEvent::KeyboardEnhancementFlags(
+            KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
+        );
+        for (whole, event) in [
+            ("\x1b[?62;22c", Some(InternalEvent::PrimaryDeviceAttributes)),
+            ("\x1b[?1u", Some(flags)),
+            ("\x1b[?1016;2$y", None),
+            ("\x1b[?997;1n", None),
+            ("\x1b[?997;2n", None),
+        ] {
+            let all = [event.into_iter().collect(), typed("x")].concat();
+            let sent = format!("{whole}x");
+            let bytes = sent.as_bytes();
+            assert_eq!(given(&[Read(bytes, 0)]), all, "{whole:?}");
+            for cut in 1..whole.len() {
+                let two = [Read(&bytes[..cut], cut), Read(&bytes[cut..], 0)];
+                assert_eq!(given(&two), all, "{whole:?} cut after {cut}");
+            }
+        }
+    }
+
+    /// What isn't one is keys, in order, as soon as that's told, and what told it is what it is by
+    /// itself. All behind `ESC [ ?` was swallowed before, up to a `c` or a `u`: keys, presses, and
+    /// the word that the window had gone behind (to-do #314).
+    #[test]
+    fn a_reports_start_takes_nothing_else_with_it() {
+        let lost = InternalEvent::Event(Event::FocusLost);
+        let down = mouse(MouseEventKind::Down(MouseButton::Left));
+        let paste = InternalEvent::Event(Event::Paste("cu".into()));
+        let behind = [
+            ("\x1b[O", lost),
+            ("\x1b[<0;12;5M", down),
+            ("\x1b[200~cu\x1b[201~", paste),
+            ("\x1b[?62;22c", InternalEvent::PrimaryDeviceAttributes),
+            ("\r", key(KeyCode::Enter)),
+        ];
+        for begun in ["?", "?62;"] {
+            let start = format!("\x1b[{begun}");
+            let keys = [vec![esc()], typed(&format!("[{begun}"))].concat();
+            for (next, event) in &behind {
+                let all = [keys.clone(), vec![event.clone()], typed("c")].concat();
+                let sent = format!("{start}{next}c");
+                let (one, two) = (sent.as_bytes(), start.len());
+                assert_eq!(given(&[Read(one, 0)]), all, "{sent:?}");
+                let cuts = [
+                    Read(b"\x1b", 1),
+                    Read(&one[1..two], two),
+                    Read(&one[two..], 0),
+                ];
+                assert_eq!(given(&cuts[..]), all, "{sent:?}, cut");
+                let late = [Read(&one[..two], two), Over, Read(&one[two..], 0)];
+                assert_eq!(given(&late), all, "{sent:?}, late");
+            }
+            // Nothing comes, and then an answer's rest, which is typed, and a letter that ends one.
+            for next in ["22c", "c"] {
+                let all = [keys.clone(), typed(next)].concat();
+                let late = [
+                    Read(start.as_bytes(), start.len()),
+                    Over,
+                    Read(next.as_bytes(), 0),
+                ];
+                assert_eq!(given(&late), all, "{start:?}, then {next}");
+            }
+        }
+        // Whole or cut anywhere, what no terminal says is typed.
+        let other = [
+            "[?x", "[?;1c", "[?c", "[?6 c", "[?62;22x", "[?1016$c", "[?997;3n", "[?6n",
+        ];
+        for keys in other {
+            let sent = format!("\x1b{keys}");
+            let all = [vec![esc()], typed(keys)].concat();
+            assert_eq!(given(&[Read(sent.as_bytes(), 0)]), all, "{sent:?}");
+            for cut in 1..sent.len() {
+                let (one, two) = sent.as_bytes().split_at(cut);
+                // Told by its first byte that isn't a report's, it's held no longer.
+                let (_main, mut source) = terminal();
+                let mut events = source.slice(one, false);
+                events.extend(source.slice(two, false));
+                assert_eq!(events, all, "{sent:?} cut after {cut}");
+                assert!(source.lone_esc().is_none(), "{sent:?} cut after {cut}");
+            }
+            let two = format!("\x1b{sent}");
+            assert_eq!(given(&[Read(two.as_bytes(), 0)]), all, "{two:?}");
+        }
+        // Longer than any there is.
+        let long = format!("[?{}c", "1".repeat(60));
+        let all = [vec![esc()], typed(&long)].concat();
+        assert_eq!(given(&[Read(format!("\x1b{long}").as_bytes(), 0)]), all);
+    }
+
+    /// In a paste it's text.
+    #[test]
+    fn a_report_in_a_paste_is_text() {
+        let text = "a\x1b[?997;1n\x1b[?62;22cb\x1b[?";
+        let whole = format!("\x1b[200~{text}\x1b[201~");
+        let paste = InternalEvent::Event(Event::Paste(text.into()));
+        for cut in 1..whole.len() {
+            let (one, two) = whole.as_bytes().split_at(cut);
+            let (_main, mut source) = terminal();
+            assert_eq!(source.slice(one, false), []);
+            let given = source.slice(two, false);
+            assert_eq!(given, [paste.clone()], "cut after {cut}");
+        }
+    }
+
+    /// Its time is one, from the `?`, however it's cut. Where the program was busy as it ran out
+    /// and the rest is there when it reads again, that's not typed, and is no answer either.
+    #[test]
+    fn a_reports_time_is_one() {
+        let (_main, mut source) = terminal();
+        assert_eq!(source.slice(b"\x1b[?", false), []);
+        let until = source.lone_esc();
+        assert!(until.is_some());
+        for more in [&b"6"[..], b"2", b";"] {
+            assert_eq!(source.slice(more, false), []);
+            assert_eq!(source.lone_esc(), until);
+        }
+        source.end_hold();
+        assert_eq!(source.slice(b"22cx", false), typed("x"));
+        assert_eq!(source.slice(b"\x1b[?62;22c", false).len(), 1);
+        // Another's time is its own.
+        assert_eq!(source.slice(b"\x1b[?62;", false), []);
+        assert!(source.lone_esc() > until);
+        source.end_hold();
+        let lost = InternalEvent::Event(Event::FocusLost);
+        let keys = [vec![esc()], typed("[?62;"), vec![lost]].concat();
+        assert_eq!(source.slice(b"\x1b[O", false), keys);
+        assert!(source.lone_esc().is_none());
+    }
+
+    /// Behind an Esc whose time was up a `[?` was held for no report, and its `?` doesn't say so.
+    #[test]
+    fn a_question_mark_typed_later_was_not_held() {
+        let read = given(&[Read(b"\x1b", 1), Over, Read(b"[?6", 0)]);
+        let plain = InternalEvent::Event(Event::Key(KeyCode::Char('?').into()));
+        assert_eq!(read[2], plain);
+        assert_eq!(read.len(), 4);
     }
 
     /// An Esc whose time is up joins nothing: a `[` after it is typed.

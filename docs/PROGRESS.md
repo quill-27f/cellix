@@ -9909,3 +9909,12 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 
 - Tests only: the real binary, in a window of its own and with a server, gets unsaved words, a caret at each line's end and Delete. On the code before the fix it says what ended and whether the words were back in the next start. Two more cases for the buffer: a selection beside a caret, and selections that touch.
 - Not run yet.
+
+## 2026-12-25 · A report nobody asked for holds no input (to-do #361; claude-leads)
+
+- Behind `ESC [ ?` the crossterm fork, like crossterm itself, took everything for the rest of a report till a `c` or a `u` came: keys, presses, the wheel, focus changes. A mouse's bytes hold neither letter. So a report of another kind left Cellix deaf, and what was typed till one of the two letters was gone. The system going dark or light is one, `CSI ? 997 ; 1 n`, sent where a program run before had those notices turned on (mode 2031) and hadn't turned them off. Cellix never asks for them.
+- Now a report ends where it ends. Device attributes and the keyboard's flags go where they went; a mode's report and the system's being dark or light are dropped; anything else is given as typed as soon as a byte can't belong to a report, and that byte begins anew. The same bytes that `cellix_term::Replies` keeps as typing, `ESC [ ? 62 ; 22 x` and `ESC [ ? 1016 $ c`, come through the fork too, whole or cut.
+- A report has 250 ms from its `?`, however it's cut. Esc, `[` and `?` typed within 50 ms of each other so wait 250 ms where they waited 50, and typed over a link that hands them over in one piece they come through, where they were stuck before.
+- An answer whose Esc was given as a key first, after its 50 ms, is still put together by `Replies` while one is owed, as before: however the rest is cut, if no gap in it is longer than the 100 ms that `Replies` waits. What the fork held for a report, and gave back, is no answer's any more: its `?` says so, and it's typed with its rest, also where that is there already. Told by whether anything came at once behind the Esc, it went wrong where the rest came just as the Esc's time ended: 1 of 5 runs.
+- Known: an answer cut behind its `?` for more than 250 ms, with Cellix idle, is typed, its Esc too. Where Cellix was busy meanwhile and the rest is there as it reads again, it's dropped.
+- Not run yet.

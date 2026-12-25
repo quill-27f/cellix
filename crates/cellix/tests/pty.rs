@@ -4093,6 +4093,134 @@ fn pty_an_answer_that_comes_late_is_never_typed() {
     assert_eq!(saved, "hello from a filex\n");
 }
 
+/// A report of the terminal's that Cellix never asked for takes nothing with it. One that a
+/// program before it had turned on and left on, as of the system going dark, `CSI ? 997 ; 1 n`,
+/// held all that came after it till a `c` or a `u` was typed (to-do #361).
+#[test]
+#[cfg(unix)]
+fn a_report_nobody_asked_for_holds_no_input() {
+    let dir = project();
+    let lines: Vec<_> = (1..=80).map(|n| format!("line {n:02}\n")).collect();
+    std::fs::write(dir.path().join("hello.txt"), lines.concat()).unwrap();
+    let mut screen = Screen::start(dir.path(), &["hello.txt"]);
+    screen.wait_for("line 05");
+    screen.wait_for("Ln 1, Col 1");
+    let place = |contents: &str, words: &str| {
+        let row = contents
+            .lines()
+            .position(|row| row.contains(words))
+            .unwrap();
+        let line = contents.lines().nth(row).unwrap();
+        (line[..line.find(words).unwrap()].chars().count(), row)
+    };
+    let first = screen.contents();
+    assert!(!first.contains("line 32"), "{first}");
+    let (x, y) = place(&first, "line 05");
+    // Each behind a report of its own, and none with a `c` or a `u` in it.
+    let sent = [
+        (
+            "a click",
+            format!("\x1b[<0;{0};{1}M\x1b[<0;{0};{1}m", x + 1, y + 1),
+            "Ln 5, Col 1",
+        ),
+        ("letters", "ohm".into(), "ohmline 05"),
+        (
+            "the wheel",
+            format!("\x1b[<65;{};{}M", x + 1, y + 1).repeat(9),
+            "line 32",
+        ),
+    ];
+    let mut lost = Vec::new();
+    for (what, keys, seen) in &sent {
+        screen.send(format!("\x1b[?997;1n{keys}").as_bytes());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        while !screen.contents().contains(seen) {
+            if Instant::now() > deadline {
+                lost.push(*what);
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let contents = screen.contents();
+    assert!(lost.is_empty(), "never arrived: {lost:?}\n{contents}");
+    assert!(!contents.contains("997"), "{contents}");
+    screen.send(b"\x13"); // Ctrl+S
+    screen.wait_for("Saved hello.txt");
+    screen.send(b"\x11");
+    screen.wait_exit();
+    let saved = std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
+    assert_eq!(saved, lines.concat().replace("line 05", "ohmline 05"));
+}
+
+/// An answer whose Esc was given as a key before the rest came, and whose rest is cut again, is
+/// put together while one is owed: nothing of it is typed. So is the system's going dark
+/// (codex-review on c120c0ea4, 2).
+#[test]
+#[cfg(unix)]
+fn a_report_cut_twice_while_an_answer_is_owed_is_not_typed() {
+    // When the trace says each of these keys was read, in order.
+    let read_at = |trace: &str, keys: &str| -> Vec<f64> {
+        let reads = trace.lines().filter(|line| line.contains(keys));
+        reads
+            .map(|line| line.split(' ').next().unwrap().parse().unwrap())
+            .collect()
+    };
+    let attempt = |start: &str, end: &str| -> Option<String> {
+        let begun = Instant::now();
+        let dir = project();
+        let aside = tempfile::tempdir().unwrap();
+        let trace = aside.path().join("trace.txt");
+        // Asked its colour, the terminal gets as far as this before the wait runs out.
+        let started = (b"]11;?".to_vec(), b"\x1b]11;rgb:10".to_vec());
+        let answers = Arc::new(Mutex::new(vec![started]));
+        let env = [("CELLIX_INPUT_TRACE", trace.as_path())];
+        let said = (Colour::default(), answers);
+        let mut screen = Screen::start_full(dir.path(), &["hello.txt"], &env, said);
+        screen.wait_for("hello from a file");
+        screen.wait_for("Ln 1, Col 1");
+        screen.send(b"10/1111/1414\x1b\\\x1b[6;37;17t\x1b[?1016;2$y\x1b[?62;22c");
+        std::thread::sleep(Duration::from_millis(300));
+        let traced = || std::fs::read_to_string(&trace).unwrap_or_default();
+        let before = traced().len();
+        screen.send(b"\x1b");
+        let deadline = Instant::now() + WAIT;
+        while !traced()[before..].contains("window read key Esc") {
+            assert!(Instant::now() < deadline, "no Esc: {}", screen.story());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        screen.send(start.as_bytes());
+        // No sleep: at a low priority the system makes a short one several times longer.
+        let sent = Instant::now();
+        while sent.elapsed() < Duration::from_millis(20) {
+            std::thread::yield_now();
+        }
+        screen.send(format!("{end}x").as_bytes());
+        let sent = sent.elapsed();
+        screen.wait_for("xhello from a file");
+        let traced = traced();
+        let esc = read_at(&traced[before..], "window read key Esc")[0];
+        let keys = read_at(&traced[before..], "window read key char");
+        // The rest within the 100 ms each wait has, and an answer still owed, for 10 s after the
+        // first wait. Later, and they're keys, as they should be: that's another case.
+        let gaps = [keys[0] - esc, keys[start.len()] - keys[start.len() - 1]];
+        let late = gaps.iter().any(|gap| *gap > 0.08) || begun.elapsed() > Duration::from_secs(8);
+        eprintln!("{start} came late {late}: read {gaps:?}, sent {sent:?} apart");
+        if late {
+            return None;
+        }
+        screen.send(b"\x13"); // Ctrl+S
+        screen.wait_for("Saved hello.txt");
+        screen.send(b"\x11");
+        screen.wait_exit();
+        Some(std::fs::read_to_string(dir.path().join("hello.txt")).unwrap())
+    };
+    for (start, end) in [("[?62;", "22c"), ("[?997;", "1n")] {
+        let saved = (0..6).find_map(|_| attempt(start, end));
+        assert_eq!(saved.as_deref(), Some("xhello from a file\n"), "{start}");
+    }
+}
+
 /// How bright the editor's background is drawn, red, green and blue added up, once it's drawn.
 #[cfg(unix)]
 fn editor_brightness(screen: &Screen) -> u32 {

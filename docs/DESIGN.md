@@ -459,6 +459,12 @@ window's columns changed, an agent may have come to stand where the file was pic
 side pane at the left and the window widened, and is given its name. Restarting the server ends all
 three.
 
+What begins `ESC [ ?` is held only while it can be one of the terminal's reports, and for 250 ms
+at most from the `?`: at the first byte that can't belong to one, or once that time is up, it's
+keys, and what follows is read afresh. crossterm held everything behind it till a `c` or a `u` came,
+so a report nobody had asked for, as of the system going dark where a program before Cellix had
+left those notices on, left the window deaf to keys and mouse. That report and a mode's are dropped.
+
 The answers come on the input the keys come on, and one that comes after its wait (250 ms,
 three times that past tmux) has run out, over a slow link or on a loaded machine, is read by
 the loop. crossterm makes keys of what it doesn't know, so a late background answer was typed
