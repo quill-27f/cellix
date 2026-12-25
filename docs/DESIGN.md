@@ -5182,7 +5182,9 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   keyboard, and Stop takes no key or press before the window has shown that question, with Stop
   where it is, as long as other dangerous questions stand; another tab takes it down; where the
   window has no room for all of its words there is no Stop; and a job that has ended, changed its
-  workspace or session, or can no longer be stopped, is left alone and the status bar says which. Up and Down pick a row, Enter opens or shuts a workspace,
+  workspace or session, or can no longer be stopped, is left alone and the status bar says which. A job with no
+  Stop says why on its row while picked or pointed at; where that doesn't fit, as on a narrow page,
+  it's a line of its own under the row, there all the time, so it covers no row and moves none. Up and Down pick a row, Enter opens or shuts a workspace,
   goes to a session's tab or asks about a job, m and c draw by memory or cores, and Escape lets
   the row go before it goes back. Terminal only so far.
 - **Notifications**: what needs the person (permission, a question, a plan, and what Compass

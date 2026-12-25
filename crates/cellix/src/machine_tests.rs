@@ -950,12 +950,21 @@ fn a_job_with_no_stop_says_why_where_it_is_picked() {
     // On its own row, with no button beside it to be taken for its own.
     assert!(line.contains(why) && !line.contains("Stop…"), "{line}");
 
-    // With no room on the row, the whole of it under the row, and no button left beside it.
+    // With no room on the row, the whole of it is a line of its own under the row, there with
+    // nothing pointed at, and it covers no other row.
     let (_dir, mut spaces) = window(72);
     spaces.machine_read(no_stop());
     let y = row(&spaces, "cargo test");
+    let still = screen(&spaces).text();
     mouse(&mut spaces, MouseKind::Move, (10, y));
     let grid = screen(&spaces);
+    assert_eq!(row(&spaces, "cargo test"), y, "nothing moves");
+    for words in ["language server", "Codex 1"] {
+        assert!(
+            still.contains(words) && grid.text().contains(words),
+            "{words}"
+        );
+    }
     let under: Vec<String> = (y + 1..y + 3).map(|at| grid.row_text(at)).collect();
     let said = under.join(" ");
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
