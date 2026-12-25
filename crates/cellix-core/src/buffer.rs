@@ -983,6 +983,22 @@ impl Buffer {
         self.undo.last_mut().expect("just pushed").after = selections.clone();
     }
 
+    /// The same, with the selections `placed` once they're made, and again when they're done
+    /// again after an undo.
+    pub fn edit_ranges_placing(
+        &mut self,
+        selections: &mut Selections,
+        edits: &[(usize, usize, String)],
+        placed: Vec<Selection>,
+    ) {
+        if self.read_only || edits.is_empty() || placed.is_empty() {
+            return;
+        }
+        self.edit_ranges(selections, edits);
+        selections.replace_all(placed);
+        self.undo.last_mut().expect("just pushed").after = selections.clone();
+    }
+
     /// The char index of a line and column, clamped to the text.
     pub fn position(&self, line: usize, column: usize) -> usize {
         let line = line.min(self.rope.len_lines().saturating_sub(1));

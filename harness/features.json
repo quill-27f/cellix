@@ -22854,5 +22854,12 @@
     "title": "A changed table keeps its own line ends, and the caret its cell",
     "test": "a_changed_table_keeps_its_line_ends",
     "passes": false
+  },
+  {
+    "id": "tracked-edit-is-one-step",
+    "milestone": 17,
+    "title": "With Track Changes on, an edit is one step to undo at every caret, and a line's end is never split",
+    "test": "a_tracked_edit_is_one_step_at_every_caret_and_splits_no_line_end",
+    "passes": false
   }
 ]

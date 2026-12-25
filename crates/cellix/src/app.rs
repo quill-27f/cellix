@@ -57838,6 +57838,176 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.active_text().unwrap(), "one {--two--}{++2++} three\n");
     }
 
+    /// What's pasted or typed over a selection is one step to undo, at every caret, and the
+    /// lines crossed out keep their ends outside the marks, a CRLF whole (#350).
+    #[test]
+    fn a_tracked_edit_is_one_step_at_every_caret_and_splits_no_line_end() {
+        use cellix_core::{Selection, Selections};
+        let select = |app: &mut App, places: &[(usize, usize)]| {
+            let of = |&(anchor, head): &(usize, usize)| Selection {
+                anchor,
+                head,
+                goal: None,
+            };
+            let mut all = Selections::single(of(&places[0]));
+            for place in &places[1..] {
+                all.add(of(place));
+            }
+            let active = app.active();
+            app.editors[active].selections = all;
+        };
+        for end in ["\n", "\r\n"] {
+            let text = format!("one{end}two{end}");
+            let two = 3 + end.len();
+            let (_dir, mut app) = tracking_page(&text);
+            select(&mut app, &[(0, two + 3)]);
+            app.handle(Event::Paste("x\ny".into()));
+            let over = format!("{{--one--}}{{++x{end}y++}}{end}{{--two--}}{end}");
+            assert_eq!(app.active_text().unwrap(), over);
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "one step");
+            app.run(Command::Redo);
+            assert_eq!(app.active_text().unwrap(), over);
+
+            // A line's end goes whole, from either side, and out of a suggestion too.
+            for (at, command) in [(two, Command::DeleteBackward), (3, Command::DeleteForward)] {
+                let (_dir, mut app) = tracking_page(&text);
+                select(&mut app, &[(at, at)]);
+                app.run(command);
+                assert_eq!(app.active_text().unwrap(), format!("onetwo{end}"));
+            }
+            let (_dir, mut app) = tracking_page(&text);
+            select(&mut app, &[(3, 3)]);
+            app.handle(Event::Paste("a\nb".into()));
+            for left in [format!("{{++a{end}++}}"), "{++a++}".into(), String::new()] {
+                app.run(Command::DeleteBackward);
+                let whole = format!("one{left}{end}two{end}");
+                assert_eq!(app.active_text().unwrap(), whole);
+            }
+        }
+        let (_dir, mut app) = tracking_page("one two\n");
+        select(&mut app, &[(0, 3), (4, 7)]);
+        app.handle(Event::Paste("x".into()));
+        let both = "{--one--}{++x++} {--two--}{++x++}\n";
+        assert_eq!(app.active_text().unwrap(), both);
+        typed(&mut app, "y");
+        let more = "{--one--}{++xy++} {--two--}{++xy++}\n";
+        assert_eq!(app.active_text().unwrap(), more);
+        app.run(Command::Undo);
+        assert_eq!(app.active_text().unwrap(), both);
+        app.run(Command::Undo);
+        assert_eq!(app.active_text().unwrap(), "one two\n");
+        assert_eq!(app.editors[app.active()].selections.len(), 2);
+        app.run(Command::Cut);
+        assert_eq!(app.active_text().unwrap(), "{--one--} {--two--}\n");
+
+        // Each is worked out on the text as it was, its hidden marks too, and what two of them
+        // take goes once. Undo gives back the text and every caret.
+        let (back, on) = (Command::DeleteBackward, Command::DeleteForward);
+        type Case<'a> = (&'a str, &'a [(usize, usize)], Command, &'a str);
+        let cases: [Case; 14] = [
+            ("{++a++}", &[(4, 4), (4, 3)], back, ""),
+            ("ab", &[(1, 1), (1, 0)], back, "{--a--}b"),
+            ("a\r\nb\r\nc", &[(3, 3), (6, 6)], back, "abc"),
+            ("a\r\nb\r\nc", &[(1, 1), (4, 4)], on, "abc"),
+            ("{++ab++}", &[(4, 4), (5, 5)], back, ""),
+            ("{++abc++}", &[(4, 4), (6, 6)], back, "{++b++}"),
+            ("abc", &[(1, 1), (2, 2)], back, "{--ab--}c"),
+            ("abc", &[(0, 0), (2, 2)], on, "{--a--}b{--c--}"),
+            ("ab{--c--}", &[(1, 1), (2, 2)], back, "{--abc--}"),
+            ("ab{--c--}", &[(0, 0), (2, 2)], back, "a{--bc--}"),
+            ("abc{--d--}", &[(0, 3), (3, 3)], back, "{--abc--}{--d--}"),
+            // The caret's line end is the selection's too, and stays with it.
+            ("a\r\nb", &[(0, 3), (3, 3)], back, "{--a--}\r\nb"),
+            (
+                "one\r\ntwo",
+                &[(5, 5), (6, 8)],
+                Command::Cut,
+                "one\r\nt{--wo--}",
+            ),
+            (
+                "one\r\ntwo",
+                &[(6, 8), (5, 5)],
+                Command::Cut,
+                "one\r\nt{--wo--}",
+            ),
+        ];
+        for (text, places, command, wanted) in cases {
+            let what = format!("{text:?} at {places:?}, {command:?}");
+            let (_dir, mut app) = tracking_page(text);
+            select(&mut app, places);
+            let carets = app.editors[app.active()].selections.clone();
+            app.run(command);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}");
+            let after = app.editors[app.active()].selections.clone();
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "{what}, undone");
+            assert_eq!(app.editors[app.active()].selections, carets, "{what}");
+            app.run(Command::Redo);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}, again");
+            assert_eq!(app.editors[app.active()].selections, after, "{what}");
+        }
+        // Untracked, the marks a line starts with go whole at each caret behind them.
+        let cases: [Case; 5] = [
+            ("# a\n# b", &[(2, 2), (6, 6)], back, "a\nb"),
+            ("# a\n# b", &[(6, 6), (2, 2)], back, "a\nb"),
+            ("ab\n# c", &[(5, 5), (1, 1)], back, "b\nc"),
+            ("ab\n# c", &[(1, 1), (5, 5)], back, "b\nc"),
+            ("a\r\nb\r\nc", &[(1, 1), (4, 4)], on, "abc"),
+        ];
+        for (text, places, command, wanted) in cases {
+            let what = format!("{text:?} at {places:?}, untracked");
+            let (_dir, mut app) = page_app(text);
+            select(&mut app, places);
+            let carets = app.editors[app.active()].selections.clone();
+            app.run(command);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}");
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "{what}, undone");
+            assert_eq!(app.editors[app.active()].selections, carets, "{what}");
+            app.run(Command::Redo);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}, again");
+        }
+        // A carriage return with no line feed behind it is a character: it's marked, and Reject
+        // gives the file back as it was.
+        let cases = [
+            ("a\rb", (1, 1), "", "a{--\r--}b"),
+            ("a\rb", (1, 2), "x", "a{--\r--}{++x++}b"),
+            ("a\r\nb\rc", (0, 6), "x", "{--a--}{++x++}\r\n{--b\rc--}"),
+            ("a\r\r\nb", (0, 4), "x", "{--a\r--}{++x++}\r\n"),
+        ];
+        for (text, place, words, wanted) in cases {
+            let (_dir, mut app) = tracking_page(text);
+            select(&mut app, &[place]);
+            if words.is_empty() {
+                app.run(on);
+            } else {
+                typed(&mut app, words);
+            }
+            let left = if text.ends_with("\nb") { "b" } else { "" };
+            assert_eq!(app.active_text().unwrap(), format!("{wanted}{left}"));
+            app.run(Command::RejectAllChanges);
+            assert_eq!(app.active_text().unwrap(), text, "rejected");
+        }
+        // Typed at two carets inside one crossing out, it stands after that once.
+        let (_dir, mut app) = tracking_page("a{--bcd--}e");
+        select(&mut app, &[(5, 5), (6, 6)]);
+        typed(&mut app, "x");
+        assert_eq!(app.active_text().unwrap(), "a{--bcd--}{++x++}e");
+        // To the line's end from there takes nothing.
+        let (_dir, mut app) = tracking_page("ab\n");
+        select(&mut app, &[(2, 2)]);
+        app.run(Command::DeleteToLineEnd);
+        assert_eq!(app.active_text().unwrap(), "ab\n");
+        // From before that it takes the rest, and Undo gives back the caret.
+        select(&mut app, &[(1, 1)]);
+        let caret = app.editors[app.active()].selections.clone();
+        app.run(Command::DeleteToLineEnd);
+        assert_eq!(app.active_text().unwrap(), "a{--b--}\n");
+        app.run(Command::Undo);
+        assert_eq!(app.editors[app.active()].selections, caret);
+    }
+
     #[test]
     fn changes_are_accepted_and_rejected_from_their_menu() {
         let (_dir, mut app) = page_app("Keep {++added++} and {--gone--} end\n");

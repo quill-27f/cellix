@@ -146,6 +146,19 @@ impl Selections {
         self.normalize();
     }
 
+    /// Puts each empty one where `place` says.
+    pub fn move_carets(&mut self, place: impl Fn(usize) -> usize) {
+        for s in &mut self.items {
+            if s.is_empty() {
+                let at = place(s.head);
+                if at != s.head {
+                    *s = Selection::cursor(at);
+                }
+            }
+        }
+        self.normalize();
+    }
+
     pub fn clamp(&mut self, len: usize) {
         for s in &mut self.items {
             s.anchor = s.anchor.min(len);

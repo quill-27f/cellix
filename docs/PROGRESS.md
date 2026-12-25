@@ -9929,3 +9929,11 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - As designed: a `\r` alone is one step, and a file whose first line ends in one gets `\n` from Enter.
 - Left: Track Changes takes a line's end out a character at a time (#350). What a menu puts in over several lines, as a block, an environment, a formula or a package's line, goes in with `\n`, and so does a notebook's new cell, as a notebook's text is written.
 - Not run yet.
+
+## 2026-12-25 · A tracked edit is one step, at every caret (to-do #350; claude-leads)
+
+- With Track Changes on, a paste over a selection crossed out the words and then put in the new ones, as two steps to undo, and only at one of several carets; so did typing over one, and Cut and Backspace reached one caret. Each is done at every caret now, and is one step.
+- Crossing out several lines of a CRLF file took the `\r` in with the words, `{--one\r--}\n`, which split the line's end. It stays outside the marks whole. Backspace and Delete take it whole, also inside a suggestion.
+- What each caret takes is worked out on the text as it was, marks included, and what two of them take goes once. Cut takes only what's selected: with a caret put down last it also struck the character before that, or took out a line's end, which nobody had copied (in the releases too). Backspace and Delete on a page act at every caret, also without Track Changes, where Backspace behind a heading's or an item's hidden marks takes them whole at each. Undo gives back every caret where it was. A carriage return with no line feed behind it is crossed out like any character. Delete to the line's end from there struck the character before it.
+- As before: what's put over several lines stands behind the first of them, and Enter itself isn't tracked.
+- Not run yet.
