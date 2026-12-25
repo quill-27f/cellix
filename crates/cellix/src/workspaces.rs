@@ -203,9 +203,13 @@ pub struct Workspaces {
     /// The stops that are under way, till it's said what came of each: only one can still send,
     /// and the one before it may be looking at how those it asked are.
     stoppings: Vec<(crate::machine::Stopping, Stopped)>,
-    /// What came of those of which not all is known to have ended, for Notifications: each till the
-    /// person dismisses it, or another stop of the same job says more.
-    stop_notes: Vec<Listed>,
+    /// How many were asked for, in the order of the answers.
+    stops_begun: u64,
+    /// What came of each, kept after its note is gone: one that's told of late mustn't bring back
+    /// what a later one settled.
+    stops_told: Vec<StopTold>,
+    /// Those that any of them proved to have ended.
+    stops_ended: std::collections::HashSet<crate::machine::ProcId>,
     /// Run right before a workspace that goes keeps what it must, which can take long.
     #[cfg(test)]
     at_finish: Option<Box<dyn FnMut()>>,
@@ -329,8 +333,10 @@ pub struct Presented {
 struct Stopped {
     words: String,
     folder: PathBuf,
-    /// Names the job among the notes, whatever came of it.
-    key: String,
+    /// The job: its top, and the session that has it.
+    job: (crate::machine::ProcId, PathBuf),
+    /// Which stop it is, of all the window was asked for: a later one has a higher number.
+    nth: u64,
     /// Whether docker or podman is in it, whose containers aren't processes of the job.
     containers: bool,
 }
@@ -338,17 +344,85 @@ struct Stopped {
 impl Stopped {
     fn of(asked: &crate::above::machine_page::Asked) -> Self {
         let runs = |name: &String| ["docker", "podman"].contains(&name.as_str());
-        let (begins, id) = (cellix_wire::InboxItem::STOP, asked.id);
         Self {
             words: asked.words.clone(),
             folder: asked.folder.clone(),
-            key: format!(
-                "{begins}{}:{}:{}",
-                id.pid,
-                id.started,
-                asked.socket.display()
-            ),
+            job: (asked.id, asked.socket.clone()),
+            nth: 0,
             containers: asked.ends.names.iter().any(runs),
+        }
+    }
+}
+
+/// What came of one stop, by all that's known since.
+struct StopTold {
+    of: Stopped,
+    came: crate::machine::Came,
+    since: Instant,
+    occurrence: u64,
+    dismissed: bool,
+}
+
+impl StopTold {
+    /// Whether anything was sent, or may have been.
+    fn sent(&self) -> bool {
+        !matches!(self.came, crate::machine::Came::Nothing(_))
+    }
+
+    fn plain(&self) -> bool {
+        self.came.plain(self.of.containers)
+    }
+
+    /// Whether `other` was asked for later, of the same job.
+    fn before(&self, other: &Self) -> bool {
+        other.of.job == self.of.job && other.of.nth > self.of.nth
+    }
+
+    /// Whether `later`, of the same job, says all that this one has to say. Where both sent, it
+    /// has to know of each process this one left open, and of containers.
+    fn settled_by(&self, later: &Self) -> bool {
+        match (self.sent(), later.sent()) {
+            (true, true) => {
+                let containers = later.of.containers || !self.of.containers;
+                containers && later.came.covers(&self.came)
+            }
+            (true, false) => false,
+            (false, _) => true,
+        }
+    }
+
+    fn key(&self) -> String {
+        let (id, socket) = &self.of.job;
+        let (begins, nth) = (cellix_wire::InboxItem::STOP, self.of.nth);
+        format!(
+            "{begins}{}:{}:{nth}:{}",
+            id.pid,
+            id.started,
+            socket.display()
+        )
+    }
+
+    fn title(&self) -> String {
+        let place = cellix_components::machine_page::name_of(&self.of.folder);
+        self.came.title(&self.of.words, &place)
+    }
+
+    fn listed(&self, front: Option<&Path>) -> Listed {
+        Listed {
+            root: self.of.folder.clone(),
+            place: cellix_components::machine_page::name_of(&self.of.folder),
+            here: front == Some(self.of.folder.as_path()),
+            answerable: false,
+            asked: Default::default(),
+            item: crate::inbox::Waiting {
+                kind: crate::inbox::Kind::Finished,
+                key: self.key(),
+                title: self.title(),
+                detail: self.came.detail(self.of.containers),
+                since: self.since,
+                target: crate::inbox::Target::Session(String::new()),
+                occurrence: self.occurrence,
+            },
         }
     }
 }
@@ -380,7 +454,9 @@ impl Workspaces {
             machine,
             job_stop: None,
             stoppings: Vec::new(),
-            stop_notes: Vec::new(),
+            stops_begun: 0,
+            stops_told: Vec::new(),
+            stops_ended: Default::default(),
             #[cfg(test)]
             at_finish: None,
             watch: None,
@@ -3003,16 +3079,18 @@ impl Workspaces {
 
     /// Begins the stop just answered so, at once: its time is counted from the answer. In a window
     /// that reads no machine it's left, as nothing there could be stopped.
-    fn begin_stop(&mut self, of: Stopped) {
+    fn begin_stop(&mut self, mut of: Stopped) {
         let Some(watch) = &self.watch else {
             return;
         };
         let Some((_, socket, id, offer)) = self.job_stop.take() else {
             return;
         };
+        self.stops_begun += 1;
+        of.nth = self.stops_begun;
         match watch.stop(crate::machine::Wanted { socket, id, offer }) {
             Ok(stopping) => self.stoppings.push((stopping, of)),
-            Err(why) => self.tell_came(&[(of, why.into())]),
+            Err(why) => self.tell_came(vec![(of, why.into())]),
         }
     }
 
@@ -3025,51 +3103,59 @@ impl Workspaces {
                 None => self.stoppings.push((stopping, of)),
             }
         }
-        self.tell_came(&over);
-        !over.is_empty()
+        let any = !over.is_empty();
+        self.tell_came(over);
+        any
     }
 
     /// Tells what came of stops. Where not all of a job is known to have ended, that stays in
-    /// Notifications; the status row says one in passing, and rather one of those.
-    fn tell_came(&mut self, over: &[(Stopped, crate::machine::Came)]) {
-        let mut said = None;
+    /// Notifications till another stop settles it; the status row says one in passing.
+    fn tell_came(&mut self, over: Vec<(Stopped, crate::machine::Came)>) {
+        use crate::machine::{Came, Nothing};
+        let new = self.stops_told.len();
         for (of, came) in over {
-            let place = cellix_components::machine_page::name_of(&of.folder);
-            let title = came.title(&of.words, &place);
-            let detail = came.detail(of.containers);
-            let plain = came.plain(of.containers);
-            if !plain || said.as_ref().is_none_or(|(_, plain)| *plain) {
-                said = Some((format!("{title}. {detail}"), plain));
+            self.stops_ended.extend(came.ended());
+            if came == Came::Nothing(Nothing::Ended) {
+                self.stops_ended.insert(of.job.0);
             }
-            let noted = |note: &Listed| note.item.key == of.key;
-            // One that left the job as it was takes nothing back of what's said of it.
-            if came.left_it() && self.stop_notes.iter().any(noted) {
-                continue;
-            }
-            self.stop_notes.retain(|note| !noted(note));
-            if plain {
-                continue;
-            }
-            self.stop_notes.push(Listed {
-                root: of.folder.clone(),
-                place,
-                here: false,
-                answerable: false,
-                asked: Default::default(),
-                item: crate::inbox::Waiting {
-                    kind: crate::inbox::Kind::Finished,
-                    key: of.key.clone(),
-                    title,
-                    detail,
-                    since: Instant::now(),
-                    target: crate::inbox::Target::Session(String::new()),
-                    occurrence: crate::inbox::occurrence(),
-                },
+            self.stops_told.push(StopTold {
+                of,
+                came,
+                since: Instant::now(),
+                occurrence: crate::inbox::occurrence(),
+                dismissed: false,
             });
         }
-        if let Some((words, _)) = said {
-            self.space().say(words);
+        for told in &mut self.stops_told {
+            told.came.know(&self.stops_ended);
         }
+        // One that's told of after a later one of its job is no news, but for what it left open.
+        let late = |told: &StopTold| {
+            (self.stops_told.iter()).any(|other| told.before(other) && other.sent())
+        };
+        let said = (self.stops_told[new..].iter())
+            .map(|told| (self.stands(told), told))
+            .filter(|(stands, told)| *stands || !late(told))
+            .max_by_key(|(stands, told)| (*stands, told.sent(), told.of.nth));
+        if let Some((_, told)) = said {
+            let detail = told.came.detail(told.of.containers);
+            self.space().say(format!("{}. {detail}", told.title()));
+        }
+    }
+
+    /// Whether what came of a stop is still to be known, and so in Notifications.
+    fn stands(&self, told: &StopTold) -> bool {
+        if told.dismissed || told.plain() {
+            return false;
+        }
+        !self.stops_told.iter().any(|other| {
+            // One that sent nothing takes no notice from one that did: neither that all ended,
+            // nor what's still said of it.
+            let same = other.of.job == told.of.job;
+            let silenced = same && !told.sent() && other.sent();
+            (told.before(other) && told.settled_by(other))
+                || silenced && (other.plain() || self.stands(other))
+        })
     }
 
     /// Takes back every stop nothing was sent of yet, and begins no more: the window is going for
@@ -3207,10 +3293,8 @@ impl Workspaces {
             rows.extend(front.space.compass().listed(front.space.root()));
         }
         let front = self.list.get(self.active).map(|w| w.space.root());
-        rows.extend(self.stop_notes.iter().map(|note| Listed {
-            here: front == Some(note.root.as_path()),
-            ..note.clone()
-        }));
+        let notes = self.stops_told.iter().filter(|told| self.stands(told));
+        rows.extend(notes.map(|told| told.listed(front)));
         crate::inbox::sorted(rows)
     }
 
@@ -3743,7 +3827,9 @@ impl Workspaces {
                     return;
                 };
                 if row.item.key.starts_with(cellix_wire::InboxItem::STOP) {
-                    self.stop_notes.retain(|note| note.item.key != row.item.key);
+                    for told in &mut self.stops_told {
+                        told.dismissed |= told.key() == row.item.key;
+                    }
                     return;
                 }
                 if let Some(at) = self.find(&row.root)

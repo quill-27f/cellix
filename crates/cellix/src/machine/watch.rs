@@ -143,13 +143,13 @@ impl Watch {
         at_once: bool,
         waits: impl Fn() + Send + Sync + 'static,
         tells: impl Fn(Wanted, &'static str) + Send + Sync + 'static,
-        how: fn(super::ProcId) -> super::stop::After,
+        how: impl Fn(super::ProcId) -> super::stop::After + Send + Sync + 'static,
     ) -> Self {
         use super::stop::{Moment, Order, Sent};
         let one = super::stopping::One::default();
-        let does = std::sync::Arc::new((waits, tells));
+        let does = std::sync::Arc::new((waits, tells, how));
         self.stops = Some(Box::new(move |wanted| {
-            let (does, id) = (does.clone(), wanted.id);
+            let (does, looks, id) = (does.clone(), does.clone(), wanted.id);
             let send = move |order: &Order| {
                 let taken = at_once && order.claim(Moment::now());
                 (does.0)();
@@ -166,11 +166,11 @@ impl Watch {
                 );
                 let sent = Sent {
                     asked: vec![id],
-                    skipped: 0,
+                    skipped: Vec::new(),
                 };
                 sends.then_some(sent).ok_or(Nothing::Late)
             };
-            one.begin(Moment::now(), send, move |_| how(id))
+            one.begin(Moment::now(), send, move |_| (looks.2)(id))
         }));
         self
     }
@@ -197,7 +197,12 @@ impl Watch {
         let tells = move |_, came: &'static str| {
             let _ = std::fs::write(told.join("came"), came);
         };
-        Some(watch.that_stops(false, waits, tells, |_| super::stop::After::default()))
+        Some(
+            watch.that_stops(false, waits, tells, |id| super::stop::After {
+                unknown: vec![id],
+                ..Default::default()
+            }),
+        )
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {

@@ -2,6 +2,7 @@
 //! reading that hangs doesn't hold it up, and the window waits for neither: it keeps the time
 //! itself, and takes the order back where nothing was sent in it.
 
+use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -25,14 +26,10 @@ enum Said {
 pub enum Came {
     /// No signal went, and why.
     Nothing(Nothing),
-    /// So many were asked, and that's how they are; so many of the job weren't, as they had
-    /// changed or couldn't be.
-    Asked {
-        asked: usize,
-        after: After,
-        skipped: usize,
-    },
-    /// A signal went, or may have, and there's no word of what came of it.
+    /// How those that were asked are, and which of the job weren't, as they had changed or couldn't
+    /// be.
+    Asked { after: After, skipped: Vec<ProcId> },
+    /// A signal went, or may have, and there's no word of to which.
     Unsure,
 }
 
@@ -43,6 +40,8 @@ pub struct Stopping {
     sent: Option<Sent>,
     given: Moment,
     done: bool,
+    #[cfg(test)]
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 /// The stops of one window: one at a time. A stop let go of before anything was sent is over at
@@ -107,23 +106,37 @@ impl Stopping {
             }
         };
         // Where no thread can be had, nobody holds the other end, and that's heard at once.
-        let _ = std::thread::Builder::new()
+        let thread = std::thread::Builder::new()
             .name("machine stop".into())
             .spawn(work);
+        #[cfg(not(test))]
+        drop(thread);
         Self {
             order,
             heard,
             sent: None,
             given,
             done: false,
+            #[cfg(test)]
+            thread: thread.ok(),
         }
     }
 
-    /// Whether its thread has said all it will. That holds the order till then, beside this and
-    /// the window's `One`.
+    /// Whether its thread has said all it will.
     #[cfg(test)]
     pub(crate) fn over(&self) -> bool {
-        Arc::strong_count(&self.order) <= 2
+        (self.thread.as_ref()).is_none_or(std::thread::JoinHandle::is_finished)
+    }
+
+    /// What's said without a word of how those asked are.
+    fn silent(&mut self) -> Came {
+        self.sent.take().map_or(Came::Unsure, |sent| Came::Asked {
+            after: After {
+                unknown: sent.asked,
+                ..After::default()
+            },
+            skipped: sent.skipped,
+        })
     }
 
     /// What came of it, once, by `now`. It never waits.
@@ -144,7 +157,6 @@ impl Stopping {
                 Ok(Said::After(after)) => {
                     let sent = self.sent.take()?;
                     return Some(Came::Asked {
-                        asked: sent.asked.len(),
                         after,
                         skipped: sent.skipped,
                     });
@@ -157,7 +169,7 @@ impl Stopping {
                     return Some(if back {
                         Came::Nothing(Nothing::Refused)
                     } else {
-                        Came::Unsure
+                        self.silent()
                     });
                 }
             }
@@ -167,13 +179,14 @@ impl Stopping {
             return Some(Came::Nothing(Nothing::Late));
         }
         let waited = now.steady.saturating_duration_since(self.given.steady);
-        (waited >= SILENT).then(|| {
-            if self.order.failed() {
-                // The look for why hangs, and nothing went all the same.
-                Came::Nothing(Nothing::Refused)
-            } else {
-                Came::Unsure
-            }
+        if waited < SILENT {
+            return None;
+        }
+        Some(if self.order.failed() {
+            // The look for why hangs, and nothing went all the same.
+            Came::Nothing(Nothing::Refused)
+        } else {
+            self.silent()
         })
     }
 }
@@ -199,9 +212,9 @@ impl Came {
         match self {
             Self::Nothing(_) => "Not sent",
             Self::Unsure => "Not known",
-            Self::Asked { after, .. } if after.runs > 0 => "Still runs",
-            Self::Asked { after, .. } if after.unknown > 0 => "Not known",
-            Self::Asked { skipped: 1.., .. } => "Not all asked",
+            Self::Asked { after, .. } if !after.runs.is_empty() => "Still runs",
+            Self::Asked { after, .. } if !after.unknown.is_empty() => "Not known",
+            Self::Asked { skipped, .. } if !skipped.is_empty() => "Not all asked",
             Self::Asked { .. } => ENDED,
         }
     }
@@ -211,9 +224,45 @@ impl Came {
         self.verdict() == ENDED && !containers
     }
 
-    /// Whether the job is as it was before: nothing went to it.
-    pub fn left_it(&self) -> bool {
-        matches!(self, Self::Nothing(why) if *why != Nothing::Ended)
+    /// Those it proved to have ended.
+    pub fn ended(&self) -> &[ProcId] {
+        match self {
+            Self::Asked { after, .. } => &after.ended,
+            _ => &[],
+        }
+    }
+
+    /// Goes by what's known since: a process that has ended stays so, whoever proved it.
+    pub fn know(&mut self, ended: &HashSet<ProcId>) {
+        if let Self::Asked { after, skipped } = self {
+            for left in [&mut after.runs, &mut after.unknown] {
+                let (gone, open): (Vec<_>, Vec<_>) = left.iter().partition(|id| ended.contains(id));
+                after.ended.extend(gone);
+                *left = open;
+            }
+            skipped.retain(|id| !ended.contains(id));
+        }
+    }
+
+    /// Whether this says how every process is that `earlier` left open. Nothing does where it isn't
+    /// known which those are.
+    pub fn covers(&self, earlier: &Self) -> bool {
+        match (self, earlier) {
+            (Self::Asked { .. }, Self::Asked { .. }) => {
+                let left = self.left();
+                earlier.left().iter().all(|id| left.contains(id))
+            }
+            (Self::Unsure, Self::Unsure) => true,
+            _ => false,
+        }
+    }
+
+    /// Those of the job that aren't known to have ended.
+    fn left(&self) -> Vec<ProcId> {
+        match self {
+            Self::Asked { after, skipped } => [&after.runs[..], &after.unknown, skipped].concat(),
+            _ => Vec::new(),
+        }
     }
 
     /// What it came to, of the job called `words` in the workspace `at`.
@@ -239,31 +288,30 @@ impl Came {
             Self::Unsure => {
                 "It may have been asked to stop. What came of it can't be told.".to_string()
             }
-            Self::Asked {
-                asked,
-                after,
-                skipped,
-            } => {
-                let mut said = if after.ended == *asked {
+            Self::Asked { after, skipped } => {
+                let [ended, runs, unknown] =
+                    [&after.ended, &after.runs, &after.unknown].map(Vec::len);
+                let asked = ended + runs + unknown;
+                let mut said = if ended == asked {
                     match asked {
                         1 => "The process asked has ended.".to_string(),
                         many => format!("The {many} processes asked have ended."),
                     }
                 } else {
                     let mut parts = Vec::new();
-                    if after.ended > 0 {
-                        parts.push(format!("{} ended", after.ended));
+                    if ended > 0 {
+                        parts.push(format!("{ended} ended"));
                     }
-                    if after.runs > 0 {
-                        let run = if after.runs == 1 { "runs" } else { "run" };
-                        parts.push(format!("{} still {run}", after.runs));
+                    if runs > 0 {
+                        let run = if runs == 1 { "runs" } else { "run" };
+                        parts.push(format!("{runs} still {run}"));
                     }
-                    if after.unknown > 0 {
-                        parts.push(format!("{} can't be told", after.unknown));
+                    if unknown > 0 {
+                        parts.push(format!("{unknown} can't be told"));
                     }
                     format!("{asked} asked to end: {}.", parts.join(", "))
                 };
-                match skipped {
+                match skipped.len() {
                     0 => {}
                     1 => said += " 1 wasn't asked, as it had changed or couldn't be.",
                     many => {
@@ -289,19 +337,33 @@ mod tests {
 
     use super::*;
 
+    fn ids(pids: &[u32]) -> Vec<ProcId> {
+        let id = |pid: &u32| ProcId {
+            pid: *pid,
+            started: 1,
+        };
+        pids.iter().map(id).collect()
+    }
+
+    /// 7 and 8 were asked, and so many from 9 on weren't.
     fn sent(skipped: usize) -> Sent {
-        let id = |pid| ProcId { pid, started: 1 };
         Sent {
-            asked: vec![id(7), id(8)],
-            skipped,
+            asked: ids(&[7, 8]),
+            skipped: ids(&[9, 10][..skipped]),
         }
     }
 
-    const ALL_ENDED: After = After {
-        ended: 2,
-        runs: 0,
-        unknown: 0,
-    };
+    fn how(ended: &[u32], runs: &[u32], unknown: &[u32]) -> After {
+        After {
+            ended: ids(ended),
+            runs: ids(runs),
+            unknown: ids(unknown),
+        }
+    }
+
+    fn all_ended() -> After {
+        how(&[7, 8], &[], &[])
+    }
 
     fn later(at: Moment, by: u64) -> Moment {
         let by = Duration::from_secs(by);
@@ -334,7 +396,7 @@ mod tests {
             let _ = tell.send(may);
             if may { Ok(sent(0)) } else { Err(Nothing::Late) }
         };
-        (Stopping::begin(given, send, |_| ALL_ENDED), go, could)
+        (Stopping::begin(given, send, |_| all_ended()), go, could)
     }
 
     #[test]
@@ -346,12 +408,11 @@ mod tests {
         };
         let mut stopping = Stopping::begin(given, send, |asked| {
             assert_eq!(asked.len(), 2);
-            ALL_ENDED
+            all_ended()
         });
         let came = Came::Asked {
-            asked: 2,
-            after: ALL_ENDED,
-            skipped: 1,
+            after: all_ended(),
+            skipped: ids(&[9]),
         };
         assert_eq!(wait_for(&mut stopping, given), came);
         assert_eq!(stopping.poll(later(given, 60)), None);
@@ -390,7 +451,7 @@ mod tests {
             let _ = hold.recv();
             Ok(sent(0))
         };
-        let mut stopping = Stopping::begin(given, send, |_| ALL_ENDED);
+        let mut stopping = Stopping::begin(given, send, |_| all_ended());
         claimed.recv().unwrap();
         assert_eq!(stopping.poll(later(given, 6)), None);
         assert_eq!(stopping.poll(later(given, 20)), Some(Came::Unsure));
@@ -405,7 +466,7 @@ mod tests {
                 assert!(!claims || order.claim(given));
                 std::panic::resume_unwind(Box::new(()));
             };
-            let mut stopping = Stopping::begin(given, send, |_| ALL_ENDED);
+            let mut stopping = Stopping::begin(given, send, |_| all_ended());
             assert_eq!(wait_for(&mut stopping, given), came);
         }
     }
@@ -419,9 +480,8 @@ mod tests {
             assert!(order.claim(Moment::now()));
             Ok(sent(0))
         };
-        let begin = |send: Box<dyn FnOnce(&Order) -> Result<Sent, Nothing> + Send>| {
-            one.begin(given, send, |_| ALL_ENDED)
-        };
+        type Sends = Box<dyn FnOnce(&Order) -> Result<Sent, Nothing> + Send>;
+        let begin = |send: Sends| one.begin(given, send, |_| all_ended());
         // The first hangs before anything was sent: a second isn't begun beside it.
         let (go, wait) = channel::<()>();
         let (tell, could) = channel();
@@ -460,35 +520,29 @@ mod tests {
 
     #[test]
     fn it_says_what_was_seen_and_no_more() {
-        let asked = |after, skipped| Came::Asked {
-            asked: 2,
+        let asked = |after, skipped: &[u32]| Came::Asked {
             after,
-            skipped,
-        };
-        let some = |ended, runs, unknown| After {
-            ended,
-            runs,
-            unknown,
+            skipped: ids(skipped),
         };
         for (came, verdict, detail) in [
             (
-                asked(ALL_ENDED, 0),
+                asked(all_ended(), &[]),
                 "Ended",
                 "The 2 processes asked have ended.",
             ),
             (
-                asked(ALL_ENDED, 1),
+                asked(all_ended(), &[9]),
                 "Not all asked",
                 "The 2 processes asked have ended. 1 wasn't asked, as it had changed or couldn't \
                  be.",
             ),
             (
-                asked(some(0, 1, 1), 0),
+                asked(how(&[], &[7], &[8]), &[]),
                 "Still runs",
                 "2 asked to end: 1 still runs, 1 can't be told.",
             ),
             (
-                asked(some(1, 0, 1), 0),
+                asked(how(&[7], &[], &[8]), &[]),
                 "Not known",
                 "2 asked to end: 1 ended, 1 can't be told.",
             ),
@@ -504,7 +558,7 @@ mod tests {
             let containers = format!("{detail} A container it started can still run.");
             assert_eq!(came.detail(true), containers);
             assert_eq!(came.plain(false), verdict == "Ended");
-            assert!(!came.plain(true) && !came.left_it());
+            assert!(!came.plain(true));
         }
         for why in [
             Nothing::Ended,
@@ -517,7 +571,56 @@ mod tests {
             assert_eq!(came.title("make", "harbor"), "Not sent: make, harbor");
             assert!(!came.detail(true).contains("container"));
             assert!(!came.plain(false));
-            assert_eq!(came.left_it(), why != Nothing::Ended);
         }
+    }
+
+    /// A signal went to those it says, and how they are never came: it still says which.
+    #[test]
+    fn a_look_that_hangs_leaves_those_asked_open() {
+        let given = Moment::now();
+        let (go, hold) = channel::<()>();
+        let (tell, looks) = channel();
+        let send = move |order: &Order| {
+            assert!(order.claim(given));
+            Ok(sent(1))
+        };
+        let mut stopping = Stopping::begin(given, send, move |_| {
+            tell.send(()).unwrap();
+            let _ = hold.recv();
+            all_ended()
+        });
+        looks.recv().unwrap();
+        assert_eq!(stopping.poll(later(given, 19)), None);
+        let came = Came::Asked {
+            after: how(&[], &[], &[7, 8]),
+            skipped: ids(&[9]),
+        };
+        assert_eq!(stopping.poll(later(given, 20)), Some(came));
+        drop(go);
+    }
+
+    #[test]
+    fn what_ended_since_is_known_and_nothing_else() {
+        let mut came = Came::Asked {
+            after: how(&[1], &[2, 3], &[4]),
+            skipped: ids(&[5]),
+        };
+        let earlier = came.clone();
+        came.know(&ids(&[2, 4, 5]).into_iter().collect());
+        let is = Came::Asked {
+            after: how(&[1, 2, 4], &[3], &[]),
+            skipped: Vec::new(),
+        };
+        assert_eq!(came, is);
+        // A number that's another process's now says nothing of the one before it.
+        let again = ProcId { pid: 3, started: 2 };
+        came.know(&[again].into_iter().collect());
+        assert_eq!(came, is);
+
+        assert!(earlier.covers(&came) && !came.covers(&earlier));
+        assert!(Came::Unsure.covers(&Came::Unsure));
+        assert!(!came.covers(&Came::Unsure) && !Came::Unsure.covers(&came));
+        let not_sent = Came::Nothing(Nothing::Refused);
+        assert!(!not_sent.covers(&came) && !not_sent.covers(&Came::Unsure));
     }
 }

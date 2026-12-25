@@ -1667,7 +1667,32 @@ fn stops_stand_in(
     read: fn() -> Busy,
     at_once: bool,
 ) -> (Told, std::sync::mpsc::Sender<()>) {
-    use crate::machine::After;
+    stops_that(spaces, read, at_once, |id| match id.pid {
+        10 => how_they_are(&[], &[10]),
+        pid => how_they_are(&[pid], &[]),
+    })
+}
+
+/// These have ended, and those run.
+fn how_they_are(ended: &[u32], runs: &[u32]) -> crate::machine::After {
+    let id = |pid: &u32| ProcId {
+        pid: *pid,
+        started: 1,
+    };
+    crate::machine::After {
+        ended: ended.iter().map(id).collect(),
+        runs: runs.iter().map(id).collect(),
+        unknown: Vec::new(),
+    }
+}
+
+/// `stops_stand_in`, where `how` says how what was asked is.
+fn stops_that(
+    spaces: &mut Workspaces,
+    read: fn() -> Busy,
+    at_once: bool,
+    how: impl Fn(ProcId) -> crate::machine::After + Send + Sync + 'static,
+) -> (Told, std::sync::mpsc::Sender<()>) {
     use std::sync::{Mutex, mpsc::channel};
     let ((tell, told), (go, wait)) = (channel(), channel::<()>());
     let (tell, wait) = (Mutex::new(tell), Mutex::new(wait));
@@ -1680,11 +1705,7 @@ fn stops_stand_in(
         move |wanted, came| {
             let _ = tell.lock().unwrap().send((wanted, came));
         },
-        |id| After {
-            ended: usize::from(id.pid != 10),
-            runs: usize::from(id.pid == 10),
-            unknown: 0,
-        },
+        how,
     ));
     (told, go)
 }
@@ -1750,8 +1771,11 @@ fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
         said,
         "Still runs: cargo test, harbor. 1 asked to end: 1 still runs."
     );
-    let notes: Vec<_> = spaces.stop_notes.iter().map(|n| &n.item.title).collect();
-    assert_eq!(notes, ["Still runs: cargo test, harbor"], "one of the job");
+    assert_eq!(
+        notes(&spaces),
+        ["Still runs: cargo test, harbor"],
+        "one of the job"
+    );
     assert!(told.try_recv().is_err(), "the other two were never begun");
 
     // And the next one is begun.
@@ -1867,62 +1891,185 @@ fn a_job_that_runs_on_stays_in_notifications_beside_one_that_ended() {
     assert!(spaces.waiting().is_empty());
 }
 
-/// A second stop of the same job says more than the first did: once it ended, nothing is left to
-/// tell. One that was never sent takes nothing back.
-#[test]
-fn a_later_stop_of_the_job_replaces_what_was_said_of_it() {
-    use crate::machine::{After, Came};
-    let (_dir, mut spaces) = window(170);
-    let of = || super::Stopped {
+/// What Notifications says of stops, newest first.
+fn notes(spaces: &Workspaces) -> Vec<String> {
+    (spaces.waiting().into_iter())
+        .map(|row| row.item.title)
+        .collect()
+}
+
+/// The `nth` stop the window was asked for, of harbor's `cargo test`.
+fn stopped(nth: u64, containers: bool) -> super::Stopped {
+    let (folder, socket, id, _) = the_test().unwrap();
+    super::Stopped {
         words: "cargo test".to_string(),
-        folder: "/made-up/harbor".into(),
-        key: "stop:10:1:/made-up/Claude 1.sock".to_string(),
-        containers: false,
+        folder,
+        job: (id, socket),
+        nth,
+        containers,
+    }
+}
+
+fn came(ended: &[u32], runs: &[u32]) -> crate::machine::Came {
+    crate::machine::Came::Asked {
+        after: how_they_are(ended, runs),
+        skipped: Vec::new(),
+    }
+}
+
+/// The first stop has sent and still looks when a second one ends the same job. What the first
+/// says after that, that it runs, is old: it brings no note back and isn't on the status row,
+/// told in a later turn or in the same (codex-review on bc2b2cf35, 1).
+#[test]
+fn a_stop_that_is_told_of_late_brings_nothing_back() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Mutex, mpsc::channel};
+    for one_turn in [false, true] {
+        let (_dir, mut spaces) = window(170);
+        key(&mut spaces, Key::Esc);
+        let ((tell, looks), (let_go, held)) = (channel(), channel::<()>());
+        let (tell, held) = (Mutex::new(tell), Mutex::new(held));
+        let first = AtomicBool::new(true);
+        let (told, go) = stops_that(&mut spaces, short, true, move |_| {
+            if !first.swap(false, Ordering::SeqCst) {
+                return how_they_are(&[10], &[]);
+            }
+            tell.lock().unwrap().send(()).unwrap();
+            let _ = held.lock().unwrap().recv();
+            how_they_are(&[], &[10])
+        });
+        let over = |spaces: &Workspaces, at: usize| {
+            let began = std::time::Instant::now();
+            while !spaces.stoppings[at].0.over() {
+                assert!(began.elapsed() < LONG);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        machine_opens(&mut spaces);
+        for nth in [0, 1] {
+            let id = the_test().unwrap().2;
+            spaces.use_layer_hit(super::LayerHit::AskStop(id));
+            seen(&mut spaces);
+            answer_stop(&mut spaces);
+            go.send(()).unwrap();
+            assert_eq!(told.recv_timeout(LONG).unwrap().1, "sent");
+            if nth == 0 {
+                // It has sent, so the next may begin.
+                looks.recv_timeout(LONG).unwrap();
+            }
+        }
+        assert_eq!(spaces.stoppings.len(), 2, "the second was begun");
+        over(&spaces, 1);
+        let ended = "Ended: cargo test, harbor. The process asked has ended.";
+        if !one_turn {
+            assert!(spaces.poll_stops(crate::machine::Moment::now()));
+            assert_eq!(spaces.stoppings.len(), 1);
+            assert_eq!(spaces.app().message_for_test(), ended);
+            assert!(notes(&spaces).is_empty());
+            spaces.space().say("something since");
+        }
+        let_go.send(()).unwrap();
+        over(&spaces, 0);
+        assert!(spaces.poll_stops(crate::machine::Moment::now()));
+        assert!(spaces.stoppings.is_empty());
+        assert!(notes(&spaces).is_empty(), "one turn: {one_turn}");
+        let said = if one_turn { ended } else { "something since" };
+        assert_eq!(spaces.app().message_for_test(), said);
+    }
+}
+
+/// What a stop left open stays said till a later one says how that very process is. One that ended
+/// the job's top alone knows nothing of a child, nor of a container.
+#[test]
+fn a_later_stop_settles_only_what_it_knows_of() {
+    use crate::machine::{Came, Nothing};
+    let (_dir, mut spaces) = window(170);
+    let runs = "Still runs: cargo test, harbor";
+    // The top and its child run on, and the next stop finds the top alone.
+    spaces.tell_came(vec![(stopped(1, false), came(&[], &[10, 11]))]);
+    spaces.tell_came(vec![(stopped(2, false), came(&[10], &[]))]);
+    let rows = spaces.waiting();
+    let [row] = &rows[..] else {
+        panic!("{rows:?}");
     };
-    let asked = |ended, runs| Came::Asked {
-        asked: 1,
-        after: After {
-            ended,
-            runs,
-            unknown: 0,
-        },
-        skipped: 0,
-    };
-    let titles = |spaces: &Workspaces| -> Vec<String> {
-        (spaces.stop_notes.iter())
-            .map(|note| note.item.title.clone())
-            .collect()
-    };
-    spaces.tell_came(&[(of(), asked(0, 1))]);
-    spaces.tell_came(&[(of(), Came::Nothing(crate::machine::Nothing::Late))]);
-    assert_eq!(titles(&spaces), ["Still runs: cargo test, harbor"]);
-    spaces.tell_came(&[(of(), asked(1, 0))]);
-    assert!(titles(&spaces).is_empty());
-    spaces.tell_came(&[(of(), Came::Unsure)]);
-    assert_eq!(titles(&spaces), ["Not known: cargo test, harbor"]);
+    assert_eq!(row.item.title, runs);
+    // Its words go by what's known since.
+    assert_eq!(row.item.detail, "2 asked to end: 1 ended, 1 still runs.");
+    // The child is a job of its own by now, and ends.
+    let mut child = stopped(3, false);
+    child.job.0.pid = 11;
+    spaces.tell_came(vec![(child, came(&[11], &[]))]);
+    assert!(notes(&spaces).is_empty());
+
+    // A container it started isn't a process of the job: only the person can settle that.
+    let (_dir, mut spaces) = window(170);
+    spaces.tell_came(vec![(stopped(1, true), came(&[10, 12], &[]))]);
+    spaces.tell_came(vec![(stopped(2, false), came(&[10], &[]))]);
+    assert_eq!(notes(&spaces), ["Ended: cargo test, harbor"]);
+    let detail = &spaces.waiting()[0].item.detail;
+    assert!(detail.ends_with("A container it started can still run."));
+
+    // Nor is it known what one may have asked that never said so.
+    let (_dir, mut spaces) = window(170);
+    spaces.tell_came(vec![(stopped(1, false), Came::Unsure)]);
+    spaces.tell_came(vec![(stopped(2, false), came(&[10], &[]))]);
+    assert_eq!(notes(&spaces), ["Not known: cargo test, harbor"]);
+
+    // The same said again is said once, and gone with the person's ×.
+    let (_dir, mut spaces) = window(170);
+    spaces.tell_came(vec![(stopped(1, false), came(&[], &[10]))]);
+    spaces.tell_came(vec![(stopped(3, false), came(&[], &[10]))]);
+    assert_eq!(notes(&spaces), [runs]);
+    let named = crate::above::Row::of(&spaces.waiting()[0]);
+    spaces.use_layer_hit(super::LayerHit::Dismiss(named));
+    assert!(notes(&spaces).is_empty(), "the one before it stays settled");
+    spaces.tell_came(vec![(stopped(2, false), came(&[], &[10]))]);
+    assert!(notes(&spaces).is_empty(), "and one told of late");
+    spaces.tell_came(vec![(stopped(4, false), Came::Nothing(Nothing::Late))]);
+    assert_eq!(notes(&spaces), ["Not sent: cargo test, harbor"]);
+}
+
+/// A stop that sent nothing says so, and silences none that did.
+#[test]
+fn a_stop_that_sent_nothing_silences_none_that_did() {
+    use crate::machine::{Came, Nothing};
+    let ended = "Ended: cargo test, harbor. The process asked has ended.";
+    for why in [Nothing::Busy, Nothing::Refused, Nothing::Late] {
+        let (_dir, mut spaces) = window(170);
+        spaces.tell_came(vec![
+            (stopped(1, false), came(&[10], &[])),
+            (stopped(2, false), Came::Nothing(why)),
+        ]);
+        assert_eq!(spaces.app().message_for_test(), ended, "{why:?}");
+        assert!(notes(&spaces).is_empty(), "{why:?}");
+
+        // The second was refused while the first still looked, which is told of after it.
+        let (_dir, mut spaces) = window(170);
+        spaces.tell_came(vec![(stopped(2, false), Came::Nothing(why))]);
+        assert_eq!(notes(&spaces), ["Not sent: cargo test, harbor"]);
+        spaces.tell_came(vec![(stopped(1, false), came(&[10], &[]))]);
+        assert_eq!(spaces.app().message_for_test(), ended, "{why:?}");
+        assert!(notes(&spaces).is_empty(), "{why:?}");
+
+        let (_dir, mut spaces) = window(170);
+        spaces.tell_came(vec![(stopped(1, false), came(&[], &[10]))]);
+        spaces.tell_came(vec![(stopped(2, false), Came::Nothing(why))]);
+        assert_eq!(notes(&spaces), ["Still runs: cargo test, harbor"]);
+    }
+    // One that found the job ended does settle that it ran.
+    let (_dir, mut spaces) = window(170);
+    spaces.tell_came(vec![(stopped(1, false), came(&[], &[10]))]);
+    spaces.tell_came(vec![(stopped(2, false), Came::Nothing(Nothing::Ended))]);
+    assert!(notes(&spaces).is_empty());
 }
 
 /// A narrow window cuts the end of what came of a stop, never the verdict.
 #[test]
 fn a_narrow_row_begins_with_the_verdict() {
-    use crate::machine::{After, Came};
     let (_dir, mut spaces) = window(60);
-    let of = super::Stopped {
-        words: "cargo test --workspace --no-fail-fast -- a_long_name_of_a_test".to_string(),
-        folder: "/made-up/harbor".into(),
-        key: "stop:10:1:/made-up/Claude 1.sock".to_string(),
-        containers: true,
-    };
-    let runs = Came::Asked {
-        asked: 3,
-        after: After {
-            ended: 1,
-            runs: 2,
-            unknown: 0,
-        },
-        skipped: 1,
-    };
-    spaces.tell_came(&[(of, runs)]);
+    let mut of = stopped(1, true);
+    of.words = "cargo test --workspace --no-fail-fast -- a_long_name_of_a_test".to_string();
+    spaces.tell_came(vec![(of, came(&[12], &[10, 11]))]);
     let text = screen(&spaces).text();
     assert!(text.contains("Still runs: cargo test"), "{text}");
 }

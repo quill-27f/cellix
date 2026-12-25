@@ -81,7 +81,7 @@ pub(super) fn to_stop(
         let (seen, known) = &files[&proc.id];
         // A build starts one compiler after another: those are agreed to as its group. Any other
         // compiler is a command somebody gave, and named as one.
-        let build = Some(proc).filter(|_| *known == Tool::Compiler);
+        let build = (*known == Tool::Compiler).then_some(proc);
         match build.and_then(|proc| build_of(proc)) {
             Some(build) if !plan.builds.contains(build) => plan.builds.push(build.clone()),
             Some(_) => {}

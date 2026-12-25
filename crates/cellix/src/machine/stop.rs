@@ -380,15 +380,15 @@ pub enum Nothing {
 pub(super) struct Sent {
     pub asked: Vec<ProcId>,
     /// Those of the job that weren't asked after the top was, as they had changed or couldn't be.
-    pub skipped: usize,
+    pub skipped: Vec<ProcId>,
 }
 
-/// How those that were asked are, some time after.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How those that were asked are, some time after: each is in one of these.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct After {
-    pub ended: usize,
-    pub runs: usize,
-    pub unknown: usize,
+    pub ended: Vec<ProcId>,
+    pub runs: Vec<ProcId>,
+    pub unknown: Vec<ProcId>,
 }
 
 /// Sends what the person said yes to in a question with the number `offer`, by what `number` gives
@@ -464,12 +464,12 @@ pub(super) fn send<P: Processes>(
     order.between();
     let mut sent = Sent {
         asked: vec![top.id],
-        skipped: 0,
+        skipped: Vec::new(),
     };
     for one in rest {
         // Neither asked nor looked at any more.
         if !order.goes_on(procs.now()) {
-            sent.skipped += 1;
+            sent.skipped.push(one.id);
             continue;
         }
         match (same(procs, one), handle(one)) {
@@ -480,12 +480,12 @@ pub(super) fn send<P: Processes>(
                 if went {
                     sent.asked.push(one.id);
                 } else {
-                    sent.skipped += 1;
+                    sent.skipped.push(one.id);
                 }
             }
             // It ended by itself, or with its parent: there was nobody to ask.
             (Err(Nothing::Ended), _) => {}
-            _ => sent.skipped += 1,
+            _ => sent.skipped.push(one.id),
         }
     }
     Ok(sent)
@@ -540,25 +540,25 @@ pub(super) fn after(procs: &impl Processes, asked: &[ProcId], wait: Duration) ->
         let mut after = After::default();
         for (id, gone) in asked.iter().zip(&mut gone) {
             if *gone {
-                after.ended += 1;
+                after.ended.push(*id);
                 continue;
             }
             if left().is_zero() {
-                after.unknown += 1;
+                after.unknown.push(*id);
                 continue;
             }
             match procs.look(*id) {
                 Looked::Gone => {
                     *gone = true;
-                    after.ended += 1;
+                    after.ended.push(*id);
                 }
                 // Another program since is the same process, and runs.
-                Looked::Is(_) => after.runs += 1,
-                Looked::Unsure => after.unknown += 1,
+                Looked::Is(_) => after.runs.push(*id),
+                Looked::Unsure => after.unknown.push(*id),
             }
         }
         // With no time for another round, this one is the last word.
-        if after.ended == asked.len() || left() <= STEP {
+        if after.ended.len() == asked.len() || left() <= STEP {
             return after;
         }
         procs.pause(STEP);

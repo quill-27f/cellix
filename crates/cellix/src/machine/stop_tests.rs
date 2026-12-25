@@ -120,7 +120,7 @@ fn job() -> (Vec<Seen>, Plan) {
 fn sent(stand: &Stand, plan: &Plan, then: impl Fn(&Stand)) -> Result<Sent, Nothing> {
     let order = Order::given(stand.now());
     let mut looks = 0;
-    send(stand, &order, &plan, &mut || {
+    send(stand, &order, plan, &mut || {
         looks += 1;
         if looks == 2 {
             then(stand);
@@ -135,7 +135,7 @@ fn a_job_is_asked_from_the_top_down() {
     let stand = Stand::of(&all);
     let sent = sent(&stand, &plan, |_| {}).unwrap();
     assert_eq!(*stand.asked.borrow(), [20, 21, 22]);
-    assert_eq!((sent.asked.len(), sent.skipped), (3, 0));
+    assert_eq!((sent.asked.len(), sent.skipped.len()), (3, 0));
 }
 
 #[test]
@@ -250,7 +250,7 @@ fn another_compiler_is_no_change() {
         }
         Ok(plan)
     });
-    assert_eq!(went.unwrap().skipped, 0);
+    assert_eq!(went.unwrap().skipped, []);
     assert_eq!(*stand.asked.borrow(), [20, 21, 23]);
 }
 
@@ -283,7 +283,7 @@ fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
     let stand = Late(Stand::of(&all));
     let order = Order::given(stand.now());
     let went = send(&stand, &order, &plan, &mut || Ok(plan.clone())).unwrap();
-    assert_eq!((went.asked, went.skipped), (vec![id(20), id(21)], 1));
+    assert_eq!((went.asked, went.skipped.len()), (vec![id(20), id(21)], 1));
     assert_eq!(*stand.0.asked.borrow(), [20, 21]);
 }
 
@@ -416,7 +416,7 @@ fn nothing_is_asked_long_after_the_answer() {
     let at = At::the(&stand, (21, 4), &hangs);
     let went = send(&at, &order, &plan, &mut || Ok(plan.clone())).unwrap();
     assert_eq!(*stand.asked.borrow(), [20]);
-    assert_eq!((went.asked, went.skipped), (vec![id(20)], 2));
+    assert_eq!((went.asked, went.skipped.len()), (vec![id(20)], 2));
     assert_eq!(at.looks.get(), 4);
 }
 
@@ -431,7 +431,7 @@ fn nothing_is_looked_at_once_the_time_is_over() {
     let slow = At::the(&stand, (21, 4), &hangs);
     let last = At::over(&slow, 22);
     let went = send(&last, &order, &plan, &mut || Ok(plan.clone())).unwrap();
-    assert_eq!((went.asked, went.skipped), (vec![id(20)], 2));
+    assert_eq!((went.asked, went.skipped.len()), (vec![id(20)], 2));
     assert_eq!(last.looks.get(), 2, "as its handle was had, at both looks");
 }
 
@@ -595,9 +595,9 @@ fn only_one_that_is_proven_gone_has_ended() {
     stand.set(22, Looked::Unsure);
     let after = after(&stand, &sent.asked, Duration::from_secs(5));
     let is = After {
-        ended: 1,
-        runs: 1,
-        unknown: 1,
+        ended: vec![id(20)],
+        runs: vec![id(21)],
+        unknown: vec![id(22)],
     };
     assert_eq!(after, is);
 }
@@ -757,7 +757,7 @@ fn a_look_that_hangs_between_signals_holds_up_no_other_stop() {
                 assert!(order.claim(at));
                 Ok(Sent {
                     asked: Vec::new(),
-                    skipped: 0,
+                    skipped: Vec::new(),
                 })
             };
             one.begin(at, send, |_| After::default())
@@ -777,7 +777,7 @@ fn a_look_that_hangs_between_signals_holds_up_no_other_stop() {
         go.send(()).unwrap();
         let (asked, sent) = went.recv().unwrap();
         assert_eq!(asked, [20], "no child, shut: {shut}");
-        assert_eq!(sent.unwrap().skipped, 2);
+        assert_eq!(sent.unwrap().skipped.len(), 2);
         drop(kept);
     }
 }
