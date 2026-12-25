@@ -1450,10 +1450,8 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         let text = screen(&app).text();
-        assert!(
-            text.contains("TIMELINE") && text.contains("queue.rs"),
-            "{text}"
-        );
+        // Its heading names the file, which its tab and the Explorer do too.
+        find_in_sidebar(&app, "TIMELINE · queue.rs");
         assert!(
             text.contains("Mine") && text.contains("Start the queue"),
             "{text}"

@@ -56,7 +56,7 @@ green **DONE**. Whatever needs you is amber and red means a failure only. Each a
 Agents list, named as other agents reach it, with its helpers under it in its own colour, in the terminal and in Desktop.
 The arrow after a lead's name folds its helpers away, and **Put Under** shows an agent under another.
 A press opens it wherever you are, and **Send to Background** lets it run on without a tab. The
-Agents list shows each agent's context and tokens, Cellix warns before a context compacts, and Blame
+Agents list shows each agent's context and tokens, **Machine** shows which workspace, agent and job your computer's memory and CPU go to, and the bottom bar says when memory runs short, Cellix warns before a context compacts, and Blame
 and the Timeline name the agent that made a change.
 
 The first screen has a **Get started** walkthrough beside Start: work with an agent (each one
@@ -105,6 +105,8 @@ The state route, where a window draws from the workspace's data, is opt-in in 0.
 Use **Ctrl+Shift+P** to find commands. In supported graphical terminals,
 **Settings → Appearance → Interface size** scales text, icons and controls from 80% to 200%.
 
+![Machine: memory by workspace, agent and job, with a test run holding the most](docs/images/machine.png)
+
 ![Agents layout with four scripted agent sessions](docs/images/layout-agents.png)
 
 ## Cellix Desktop
@@ -133,6 +135,7 @@ workspace says when it's connecting or reconnecting, or why it couldn't.
 For a Vitrine machine, choose **Open console** to sign in directly or **Open workspace** to run Cellix.
 On console-only Linux guests, sign in and choose **Start Cellix** at an empty prompt. Desktop installs the matching CLI and opens your workspace.
 A Vitrine machine signs in once: every workspace and terminal you open on it shares that console.
+**Machine** in the sidebar shows what your computer is busy with, by workspace, agent and job, and its foot says when memory runs short.
 **Notifications** brings agent requests and results from open workspaces into one inbox, and the system notification says what a workspace on this Mac asks. **Clear finished** removes finished turns and updates, as the terminal's Notifications does; what needs you stays until it's answered. A request's row opens its own card, where you answer it.
 
 Quitting Desktop, by its close button, **Cmd+Q** or the Dock, asks **Stop and Quit** or **Keep Running**.

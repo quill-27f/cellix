@@ -1038,6 +1038,10 @@ enum Line {
     ReplyPost(u32, usize, Option<PostState>, usize),
     /// A row of why a post failed, small and in the error's colour.
     Failure(String),
+    /// On a short card of a remote doc's comment, whose replies aren't on it: how many it has,
+    /// and in the error's colour what became of the reviewer's own that isn't on the doc for
+    /// sure. A press opens the card.
+    Replies(u32, String, String),
     /// At the top of the pane: Validate All, Polish All and Post All Drafts, those that have
     /// something to do.
     Bulk(Vec<&'static str>),
@@ -1159,6 +1163,65 @@ fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Opti
         said.push(format!("Waiting for {agent}\u{2026}"));
     }
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
+}
+
+/// Ends what a short card says of its replies, as "Changed in version 2 \u{203a}" ends: a press
+/// opens them. Without it Reply is the nearest thing to press, and a reply that may be on the
+/// doc already would be written again.
+const OPENS: &str = " \u{203a}";
+
+/// What a short card on a remote doc says of its replies: how many, and which of the reviewer's
+/// own may have been posted or weren't, on one row where that fits the card's `width`, `OPENS`
+/// at the last one's end. Its buttons stand under it always, so it can't take their place as a
+/// local card's note does.
+fn short_replies(thread: &Thread, width: f32, measure: &dyn Measure) -> Vec<Line> {
+    use cellix_wire::review::threads::Sent;
+    if thread.replies.is_empty() {
+        return Vec::new();
+    }
+    let own = thread.replies.iter().filter(|r| r.author == YOU);
+    let sent: Vec<_> = own.filter_map(|r| r.remote.as_ref()).collect();
+    let doubted = (sent.iter())
+        .filter(|r| r.doubted && r.state == Sent::Posting)
+        .count();
+    let failed = (sent.iter())
+        .filter(|r| matches!(r.state, Sent::Failed { .. }))
+        .count();
+    let whose = |count: usize| match sent.len() {
+        1 => "yours".to_string(),
+        _ => format!("{count} of yours"),
+    };
+    let mut warned = Vec::new();
+    if doubted > 0 {
+        warned.push(format!("{} may have been posted", whose(doubted)));
+    }
+    if failed > 0 {
+        let were = if failed == 1 { "wasn't" } else { "weren't" };
+        warned.push(format!("{} {were} posted", whose(failed)));
+    }
+    let count = replies_note(thread.replies.len());
+    let warned = warned.join(" \u{b7} ");
+    if warned.is_empty() {
+        return vec![Line::Replies(thread.id, count + OPENS, warned)];
+    }
+    let before = format!("{count} \u{b7} ");
+    let warned_whole = format!("{warned}{OPENS}");
+    // Measured as they're drawn, small and one after the other, against the card's own width:
+    // against the width small words wrap by, which is wider, the mark was past what's drawn
+    // (codex-review).
+    if measure.width(&before, small()) + measure.width(&warned_whole, small()) <= width {
+        return vec![Line::Replies(thread.id, before, warned_whole)];
+    }
+    // Room is kept for the mark, so it never stands on a row of its own.
+    let room = width - measure.width(OPENS, small());
+    let mut rows = wrap_in(&warned, room, small(), measure);
+    if let Some(last) = rows.last_mut() {
+        last.push_str(OPENS);
+    }
+    std::iter::once((count, String::new()))
+        .chain(rows.into_iter().map(|row| (String::new(), row)))
+        .map(|(count, warned)| Line::Replies(thread.id, count, warned))
+        .collect()
 }
 
 /// How many rows of its words a short card shows.
@@ -2862,6 +2925,7 @@ pub fn card_at(area: Rect, shown: Shown, top: usize, y: u16, measure: &dyn Measu
         | Line::BoxRow(id, ..)
         | Line::BoxChoice(id, ..)
         | Line::ReplyPost(id, ..)
+        | Line::Replies(id, ..)
         | Line::Send(id, _) => *id,
         Line::Picture { thread, .. } => *thread,
         _ => return None,
@@ -3748,6 +3812,9 @@ fn lay_out(
             let room = small_width(width, measure);
             out.extend(wrap(&said, room, measure).into_iter().map(Line::Failure));
         }
+        if short && posting.is_some() {
+            out.extend(short_replies(thread, width, measure));
+        }
         let answers = thread.replies.len();
         // The last word a rewrite: it's for the reviewer to apply or not, with its own buttons.
         let deciding = !short
@@ -4526,7 +4593,9 @@ pub fn hit(
                 _ => Hit::KeepMine(*id, *reply),
             })
         }
-        Line::BoxHead(id, ..) | Line::BoxRow(id, ..) => Some(Hit::Open(*id)),
+        Line::BoxHead(id, ..) | Line::BoxRow(id, ..) | Line::Replies(id, ..) => {
+            Some(Hit::Open(*id))
+        }
         Line::Send(_, label) => {
             let pressed = row_of(area, &[label, CANCEL], measure)
                 .into_iter()
@@ -5189,6 +5258,16 @@ pub fn draw(
             }
             Line::Status(text) => {
                 grid.label_at(a.text, text_x, y, text, inner_dim, right, SMALL);
+            }
+            Line::Replies(_, count, warned) => {
+                grid.label_at(a.text, text_x, y, count, inner_dim, right, SMALL);
+                let said = Style {
+                    fg: theme.error,
+                    ..inner
+                };
+                let x = a.text + measure.width(count, small());
+                let at = text_x + count.chars().count() as u16;
+                grid.label_at(x, at, y, warned, said, right, SMALL);
             }
             Line::Failure(text) => {
                 let said = Style {
@@ -7110,6 +7189,240 @@ mod tests {
                 fills.push(own);
             }
             assert_ne!(fills[0], fills[1], "a lit card has a fill of its own");
+        }
+    }
+
+    /// Where words `said` on row `y` are painted, from where to where, and in what colour: as
+    /// much of them as is shown, which is all, or it fails. None where they're not painted.
+    fn drawn_whole(
+        grid: &Grid,
+        y: usize,
+        said: &str,
+        measure: &dyn Measure,
+    ) -> Option<(f32, f32, cellix_render::Rgb)> {
+        let unit = cellix_render::UNIT;
+        grid.paint.iter().find_map(|paint| match paint {
+            Paint::Text {
+                x,
+                y: at,
+                max_width,
+                text,
+                color,
+                ..
+            } if text == said && *at == y as i32 * unit => {
+                let from = *x as f32 / unit as f32;
+                let wide = measure.width(text.trim_end(), small());
+                let shown = *max_width as f32 / unit as f32;
+                assert!(wide <= shown + 0.01, "{said:?}: {wide} wide, {shown} shown");
+                Some((from, from + wide, *color))
+            }
+            _ => None,
+        })
+    }
+
+    /// A short card, which leaves its replies out, says how many it has and that the reviewer's
+    /// own may have been posted, or wasn't: with no sign of it, who doesn't press the card never
+    /// learns it (the ui-expert). A press on that opens the card, which has them all.
+    #[test]
+    fn a_short_card_says_when_a_reply_isnt_on_the_doc_for_sure() {
+        const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
+        const POSTED: &str = r#"{"state":{"is":"posted","at":1}}"#;
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        // Cells this narrow hold few of the small words' letters.
+        let narrow = cellix_render::FontMeasure::new(8, 30);
+        let measures: [&dyn Measure; 3] = [&pixels, &narrow, &CellMeasure];
+        let theme = Theme::default();
+        let two = |first: &str, then: &str| {
+            let mut thread = on_a_doc(1, first, true);
+            thread.replies.extend(on_a_doc(1, then, true).replies);
+            thread
+        };
+        // An agent's answer among them is a reply, and none of the reviewer's.
+        let mut answered = on_a_doc(1, DOUBTED, true);
+        let mut agents = answered.replies[0].clone();
+        (agents.author, agents.remote) = ("Claude Code".to_string(), None);
+        answered.replies.insert(0, agents);
+        let cases = [
+            (answered, "2 replies", "yours may have been posted"),
+            (on_a_doc(1, POSTED, true), "1 reply", ""),
+            (
+                on_a_doc(1, DOUBTED, true),
+                "1 reply",
+                "yours may have been posted",
+            ),
+            (on_a_doc(1, FAILED, true), "1 reply", "yours wasn't posted"),
+            (two(POSTED, FAILED), "2 replies", "1 of yours wasn't posted"),
+            (
+                two(FAILED, FAILED),
+                "2 replies",
+                "2 of yours weren't posted",
+            ),
+        ];
+        for measure in measures {
+            for ((thread, count, warned), lit) in
+                (cases.iter()).flat_map(|case| [(case, None), (case, Some(1))])
+            {
+                for width in 24..80 {
+                    let view = View {
+                        compact: true,
+                        lit,
+                        ..View::default()
+                    };
+                    let threads = [thread];
+                    let shown: Shown = (&threads, None, "", (0, false), view);
+                    let area = Rect::new(0, 0, width, 60);
+                    let what = format!("{width} columns, {count} {warned}, {lit:?}");
+                    let a = across(area, view, measure);
+                    let all = lines(shown, text_width(area, view, measure), measure);
+                    let mut grid = Grid::new(width, 60, Style::default());
+                    draw(&mut grid, area, shown, 0, None, (measure, &theme));
+                    let mut said = (Vec::new(), Vec::new());
+                    for (y, line) in all.iter().enumerate() {
+                        let Line::Replies(id, plain, red) = line else {
+                            continue;
+                        };
+                        // Whole, inside the card and one after the other, as they're painted.
+                        let row = grid.row_text(y as u16);
+                        let mut end = a.text;
+                        for (part, ink) in [(plain, theme.gutter.fg), (red, theme.error)] {
+                            if part.is_empty() {
+                                continue;
+                            }
+                            let place = drawn_whole(&grid, y, part, measure);
+                            let (from, to, color) =
+                                place.unwrap_or_else(|| panic!("{what}: {part} isn't drawn"));
+                            assert!(from >= end - 0.01, "{what}: {part} over what's before it");
+                            assert!(to <= a.end + 0.01, "{what}: {part} to {to} of {}", a.end);
+                            assert_eq!(color, ink, "{what}: {part}");
+                            if measure.in_cells() {
+                                assert!(row.contains(part.trim_end()), "{what}: {row}");
+                            }
+                            end = to;
+                        }
+                        let press = (a.text.ceil() + 1.5, y as u16, y as f32 + 0.5);
+                        let hit = hit(area, shown, 0, press, measure);
+                        assert_eq!(hit, Some(Hit::Open(*id)), "{what}");
+                        said.0.push(plain.trim_end_matches(" \u{b7} ").trim());
+                        said.1.push(red.trim());
+                    }
+                    let joined = |parts: &[&str]| parts.join(" ").trim().to_string();
+                    let expected = if lit.is_some() {
+                        (String::new(), String::new())
+                    } else if warned.is_empty() {
+                        (format!("{count} \u{203a}"), String::new())
+                    } else {
+                        (count.to_string(), format!("{warned} \u{203a}"))
+                    };
+                    assert_eq!((joined(&said.0), joined(&said.1)), expected, "{what}");
+                    // On more rows than one only where one doesn't hold it.
+                    if said.0.len() > 1 {
+                        let whole = format!("{count} \u{b7} {warned} \u{203a}");
+                        let wide = measure.width(&whole, small());
+                        assert!(wide > a.end - a.text - 0.01, "{what}: {wide} fits one row");
+                    }
+                }
+            }
+        }
+    }
+
+    /// What a short card says of its replies ends as a thing to press does, once, after its last
+    /// words, and a press on that mark opens the card: Reply stood nearest, and a reply that may
+    /// be on the doc already would have been written again (the ui-expert).
+    #[test]
+    fn what_a_short_card_says_of_its_replies_shows_that_it_opens() {
+        const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
+        const POSTED: &str = r#"{"state":{"is":"posted","at":1}}"#;
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        // Cells this narrow hold few of the small words' letters.
+        let narrow = cellix_render::FontMeasure::new(8, 30);
+        let measures: [&dyn Measure; 3] = [&pixels, &narrow, &CellMeasure];
+        let mut both = on_a_doc(1, DOUBTED, true);
+        both.replies.extend(on_a_doc(1, FAILED, true).replies);
+        let cases = [
+            on_a_doc(1, POSTED, true),
+            on_a_doc(1, DOUBTED, true),
+            on_a_doc(1, FAILED, true),
+            both,
+        ];
+        let view = View {
+            compact: true,
+            ..View::default()
+        };
+        for measure in measures {
+            for (case, thread) in cases.iter().enumerate() {
+                for width in 24..80 {
+                    let what = format!("case {case}, {width} columns");
+                    let threads = [thread];
+                    let shown: Shown = (&threads, None, "", (0, false), view);
+                    let area = Rect::new(0, 0, width, 60);
+                    let a = across(area, view, measure);
+                    let all = lines(shown, text_width(area, view, measure), measure);
+                    let mut grid = Grid::new(width, 60, Style::default());
+                    draw(
+                        &mut grid,
+                        area,
+                        shown,
+                        0,
+                        None,
+                        (measure, &Theme::default()),
+                    );
+                    let rows: Vec<(usize, String)> = (all.iter().enumerate())
+                        .filter_map(|(y, line)| match line {
+                            Line::Replies(_, plain, red) => Some((y, format!("{plain}{red}"))),
+                            _ => None,
+                        })
+                        .collect();
+                    let marks: usize = rows
+                        .iter()
+                        .map(|(_, r)| r.matches('\u{203a}').count())
+                        .sum();
+                    assert_eq!(marks, 1, "{what}: {rows:?}");
+                    let (y, last) = rows.last().unwrap();
+                    let words = last.strip_suffix(" \u{203a}");
+                    assert!(
+                        words.is_some_and(|w| w.ends_with(char::is_alphabetic)),
+                        "{what}: after words, on their row: {rows:?}"
+                    );
+                    // The mark where it's painted, and shown.
+                    let Line::Replies(_, plain, red) = &all[*y] else {
+                        unreachable!()
+                    };
+                    let part = if red.is_empty() { plain } else { red };
+                    let (_, end, _) = drawn_whole(&grid, *y, part, measure)
+                        .unwrap_or_else(|| panic!("{what}: {part} isn't drawn"));
+                    assert!(end <= a.end + 0.01, "{what}: {part} to {end} of {}", a.end);
+                    let at = |x: f32, y: f32| hit(area, shown, 0, (x, y as u16, y), measure);
+                    let under = *y as f32 + 1.0;
+                    let on_mark = at(end - 0.25, *y as f32 + 0.5);
+                    assert_eq!(on_mark, Some(Hit::Open(1)), "{what}: a press on the mark");
+                    // Each button under it, on both sides of its top edge: the row's foot is
+                    // the row's, and the button's top the button's.
+                    let unit = cellix_render::UNIT as f32;
+                    let mut buttons = 0;
+                    for region in grid.regions() {
+                        let its = region.bounds;
+                        let (top, x) = (its.y as f32 / unit, (its.x + its.w / 2) as f32 / unit);
+                        let button = matches!(region.kind, cellix_render::RegionKind::Button(_));
+                        if !button || top < under - 0.5 || top >= under + 1.0 {
+                            continue;
+                        }
+                        buttons += 1;
+                        assert!(
+                            top >= under,
+                            "{what}: {region:?} reaches into the row over it"
+                        );
+                        let over = at(x, under - 0.02);
+                        assert_eq!(over, Some(Hit::Open(1)), "{what}: over {region:?}");
+                        let on = at(x, top + 0.02);
+                        assert!(on.is_some() && on != over, "{what}: {on:?} on {region:?}");
+                        assert_eq!(on, at(x, under + 0.5), "{what}: {region:?}");
+                    }
+                    assert!(
+                        buttons > 0 || measure.in_cells(),
+                        "{what}: no button under it"
+                    );
+                }
+            }
         }
     }
 

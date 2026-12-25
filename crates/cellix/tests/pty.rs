@@ -224,6 +224,19 @@ impl Screen {
         dir: &Path,
         args: &[&str],
         env: &[(&str, &Path)],
+        said: (Colour, Answers),
+        size: (u16, u16),
+    ) -> Self {
+        let command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
+        Self::start_command(command, dir, args, env, said, size)
+    }
+
+    /// Starts Cellix by `command`, itself or a shell that runs it.
+    fn start_command(
+        mut command: CommandBuilder,
+        dir: &Path,
+        args: &[&str],
+        env: &[(&str, &Path)],
         (colour, answers): (Colour, Answers),
         (cols, rows): (u16, u16),
     ) -> Self {
@@ -233,7 +246,6 @@ impl Screen {
             pixel_width: 0,
             pixel_height: 0,
         });
-        let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
         command.cwd(dir);
         command.args(args);
         for (name, value) in env {
@@ -1981,6 +1993,11 @@ impl CutInput {
         Self { dir, home, screen }
     }
 
+    /// How often the window took Esc for a press from `from` on.
+    fn escs_taken(&self, from: usize) -> usize {
+        self.since(from).matches("window takes key Esc").count()
+    }
+
     /// The trace from `from` on.
     fn since(&self, from: usize) -> String {
         let all = std::fs::read_to_string(self.home.path().join("trace.txt"));
@@ -2035,9 +2052,23 @@ impl CutInput {
     /// where a read ended at each cut, with so many bytes begun, by the trace, and where those that
     /// should come within an Esc's time did; another is made where it doesn't.
     fn gives(&mut self, parts: &[(&[u8], u64, usize)], read: &[&str], text: &str) {
-        let what = format!("{parts:?}");
+        self.gives_asked(parts, read, text, false);
+    }
+
+    /// The same, sent as the terminal has just been asked its colour, if it's to be `asked`.
+    fn gives_asked(
+        &mut self,
+        parts: &[(&[u8], u64, usize)],
+        read: &[&str],
+        text: &str,
+        asked: bool,
+    ) {
+        let what = format!("{parts:?}, asked {asked}");
         for _ in 0..20 {
             self.clear();
+            if asked {
+                come_back_asked(&mut self.screen, b"\x1b[I");
+            }
             let from = self.since(0).len();
             let mut in_time = true;
             for (part, after, _) in parts {
@@ -2052,8 +2083,12 @@ impl CutInput {
                 self.screen.send(part);
                 in_time &= after >= ESC_SOON || waited.elapsed() < ESC_SOON;
             }
+            let escs = read.iter().filter(|key| key.starts_with("key Esc")).count();
             let deadline = Instant::now() + Duration::from_secs(10);
-            while self.read(from).len() < read.len() && Instant::now() < deadline {
+            // One that may start an answer is taken once the question has had its time.
+            while (self.read(from).len() < read.len() || self.escs_taken(from) < escs)
+                && Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(10));
             }
             // Anything more would come by now, an Esc that was held too.
@@ -2070,6 +2105,8 @@ impl CutInput {
                 continue;
             }
             assert_eq!(self.read(from), read, "{what}:\n{trace}");
+            // What was read is what was pressed: an Esc that came as two is one.
+            assert_eq!(self.escs_taken(from), escs, "{what}:\n{trace}");
             self.has(text, &what);
             return;
         }
@@ -2115,6 +2152,23 @@ fn a_sequence_cut_after_its_esc_is_whole() {
     input.gives(&[(one, 0, 1), (b"[", 15, 2)], &[esc, char], "[]");
     input.gives(&[(one, 0, 1)], &[esc], "");
     input.gives(&[(two, 0, 1)], &[esc], "");
+    input.end();
+}
+
+/// The same of an Esc and what comes behind it while the terminal is asked its colour, and has
+/// what may start its answer held for that: an Esc that came as two bytes is taken once.
+#[test]
+#[cfg(unix)]
+fn an_esc_that_comes_as_two_is_one_press_while_the_colour_is_asked() {
+    let mut input = CutInput::start();
+    let (esc, char) = ("key Esc Press", "key char Press");
+    let (one, two): (&[u8], &[u8]) = (b"\x1b", b"\x1b\x1b");
+    for press in [one, two] {
+        input.gives_asked(&[(press, 0, 1), (b"j", 15, 0)], &[esc, char], "j", true);
+        input.gives_asked(&[(press, 0, 1)], &[esc], "", true);
+    }
+    let lost = [esc, "focus lost"];
+    input.gives_asked(&[(two, 0, 1), (b"[O", 15, 0)], &lost, "", true);
     input.end();
 }
 
@@ -3598,7 +3652,12 @@ fn a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_termi
     let cache = tempfile::tempdir().unwrap();
     // The window holds the workspace itself, as with --wait or no server.
     let local = Path::new("local");
-    let env = [("XDG_CACHE_HOME", cache.path()), ("CELLIX_SERVER", local)];
+    let trace = cache.path().join("trace.txt");
+    let env = [
+        ("XDG_CACHE_HOME", cache.path()),
+        ("CELLIX_SERVER", local),
+        ("CELLIX_INPUT_TRACE", trace.as_path()),
+    ];
     let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
     screen.wait_for("hello from a file");
     // Where it keeps its tabs and edits, written twice a second.
@@ -3627,20 +3686,40 @@ fn a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_termi
         unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
         0
     );
-    screen.send(b"KEPT ");
-    screen.wait_for("KEPT hello");
+    // One letter, which can't be read in parts: the save that waits has the whole edit, and
+    // nothing read after it is left behind the lock.
+    screen.send(b"K");
+    // Read, and not drawn: where the tick is due as it's read, the save comes before the frame,
+    // and waits for the lock this test holds. Waited for on the screen, it never came.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let said = std::fs::read_to_string(&trace).unwrap_or_default();
+        // A capital is `shift+char` there.
+        if (said.lines())
+            .any(|line| line.contains("window read key") && line.ends_with("char Press"))
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let story = screen.story();
+            panic!("Cellix never read the key:\n{said}\n{story}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     std::thread::sleep(Duration::from_millis(1500));
     screen.close();
     // Past the watch's two seconds, then the save goes through.
     std::thread::sleep(Duration::from_millis(3000));
+    let before = std::fs::read_to_string(&kept).unwrap_or_default();
+    assert!(
+        !before.contains("Khello"),
+        "the edit was kept with the lock held: this proves nothing"
+    );
     drop(lock);
     screen.wait_exit();
     drop(screen);
     let state = std::fs::read_to_string(&kept).unwrap_or_default();
-    assert!(
-        state.contains("KEPT hello"),
-        "the edit wasn't kept: {state}"
-    );
+    assert!(state.contains("Khello"), "the edit wasn't kept: {state}");
     let on_disk = std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
     assert_eq!(on_disk, "hello from a file\n", "the file itself was saved");
 }
@@ -4219,6 +4298,233 @@ fn a_report_cut_twice_while_an_answer_is_owed_is_not_typed() {
         let saved = (0..6).find_map(|_| attempt(start, end));
         assert_eq!(saved.as_deref(), Some("xhello from a file\n"), "{start}");
     }
+}
+
+/// The terminal's device attributes come to the loop once each, in order with a cell's size said
+/// before them, and are no input: nothing is typed, and they end nothing that was under way. Here
+/// that's a colour whose rest, behind them, would be typed into the file.
+#[test]
+#[cfg(unix)]
+fn device_attributes_come_once_in_order_and_are_no_input() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut window = PixelWindow::start(&root, home.path(), "local", cache.path());
+    window.wait("no page", |w| w.says("hello from a file"));
+    let before = window.traced().len();
+    let size = window.says_wide(window.cell.0);
+    let whole = format!("{size}\x1b[?62;22c{size}\x1b[?6c");
+    window.screen.send(whole.as_bytes());
+    window.screen.send(b"\x1b]11;rgb:1010/");
+    window.screen.send(b"\x1b[?62;22c");
+    window.screen.send(b"1111/1414\x1b\\");
+    window.screen.send(b"\x1b[Fx");
+    window.wait("no key", |w| w.says("hello from a filex"));
+    let trace = window.traced();
+    let answers: Vec<_> = (trace[before..].lines())
+        .filter_map(|line| line.split_once("window read ").map(|(_, what)| what))
+        .filter(|what| ["CellSize", "DeviceAttributes"].contains(what))
+        .collect();
+    let [size, end] = ["CellSize", "DeviceAttributes"];
+    assert_eq!(answers, [size, end, size, end, end], "{trace}");
+    window.screen.send(b"\x13"); // Ctrl+S
+    window.wait("not saved", |w| w.says("Saved hello.txt"));
+    let saved = std::fs::read_to_string(root.join("hello.txt")).unwrap();
+    assert_eq!(saved, "hello from a filex\n");
+    window.screen.send(b"\x11");
+    window.screen.wait_exit();
+}
+
+/// Cellix with an empty file open, in a terminal dark at first that then answers its colour with
+/// `colour`, or not.
+#[cfg(unix)]
+struct Typed {
+    _dirs: [tempfile::TempDir; 2],
+    path: std::path::PathBuf,
+    trace: std::path::PathBuf,
+    colour: Colour,
+    screen: Screen,
+}
+
+#[cfg(unix)]
+impl Typed {
+    fn start() -> Self {
+        let (dir, beside) = (project(), tempfile::tempdir().unwrap());
+        let path = dir.path().join("typed.txt");
+        std::fs::write(&path, "").unwrap();
+        let trace = beside.path().join("trace.txt");
+        let env = [("CELLIX_INPUT_TRACE", trace.as_path())];
+        let colour = Colour::default();
+        let mut screen = Screen::start_answering(dir.path(), &["typed.txt"], &env, colour.clone());
+        screen.wait_for("Ln 1");
+        assert!(editor_brightness(&screen) < 300, "dark at first");
+        Self {
+            _dirs: [dir, beside],
+            path,
+            trace,
+            colour,
+            screen,
+        }
+    }
+
+    fn answers_light(&self) {
+        *self.colour.lock().unwrap() = Some("ffff/ffff/ffff".to_string());
+    }
+
+    fn wait_light(&self, what: &str) {
+        let deadline = Instant::now() + WAIT;
+        while editor_brightness(&self.screen) < 600 {
+            assert!(Instant::now() < deadline, "{what}: still dark");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    /// Saves it, and says what's in it once that's `text`, or a while after.
+    fn saved(&mut self, text: &str) -> String {
+        self.screen.send(b"\x13"); // Ctrl+S
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let saved = std::fs::read_to_string(&self.path).unwrap();
+            if saved.trim() == text || Instant::now() > deadline {
+                return saved.trim().to_string();
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// How often the window has read an Esc by itself, by its trace: the fork gives one that nothing
+/// went on with in time. The second of two is one such, whether or not it turns out a key.
+#[cfg(unix)]
+fn escs_read(trace: &Path) -> usize {
+    let trace = std::fs::read_to_string(trace).unwrap_or_default();
+    let second = trace.matches("window has the second ESC").count();
+    trace.matches("window read key Esc").count() + second
+}
+
+/// Whether it has read so many within the time an answer cut there has.
+#[cfg(unix)]
+fn escs_came(trace: &Path, count: usize) -> bool {
+    let from = Instant::now();
+    while escs_read(trace) < count {
+        if from.elapsed() > Duration::from_millis(200) {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    true
+}
+
+/// How often the terminal was asked its colour.
+#[cfg(unix)]
+fn colours_asked(screen: &Screen) -> usize {
+    let all = screen.all.lock().unwrap();
+    all.windows(5).filter(|w| *w == b"]11;?").count()
+}
+
+/// Sends what says the window came back, and waits until Cellix has asked the terminal its
+/// colour, which this one leaves unanswered.
+#[cfg(unix)]
+fn come_back_asked(screen: &mut Screen, bytes: &[u8]) {
+    let (before, deadline) = (colours_asked(screen), Instant::now() + WAIT);
+    screen.send(bytes);
+    while colours_asked(screen) == before {
+        assert!(Instant::now() < deadline, "never asked: {}", screen.story());
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// What comes while the terminal is asked its colour, as the window comes back, is the person's:
+/// that question's wait read it, and lost it. Nor is it asked in a paste, begun in the same write:
+/// the answer, which comes at once, would be the paste's text (to-do #314).
+#[test]
+#[cfg(unix)]
+fn what_comes_as_the_colour_is_asked_is_kept() {
+    let mut typed = Typed::start();
+    come_back_asked(&mut typed.screen, b"\x1b[I");
+    typed.screen.send(b"kept ");
+    std::thread::sleep(READ);
+    typed.answers_light();
+    let before = colours_asked(&typed.screen);
+    typed.screen.send(b"\x1b[I\x1b[200~one ");
+    std::thread::sleep(READ);
+    assert_eq!(colours_asked(&typed.screen), before, "asked in a paste");
+    typed.screen.send(b"two\x1b[201~");
+    typed.wait_light("asked after it");
+    assert_eq!(typed.saved("kept one two"), "kept one two");
+    typed.screen.close();
+    let _ = typed.screen.wait_end();
+}
+
+/// The shell Cellix was started from, which reads what's on the terminal for a second once Cellix
+/// has left, and the file that then holds it.
+#[cfg(unix)]
+fn shell_that_reads(dir: &Path) -> (CommandBuilder, std::path::PathBuf) {
+    let (script, left) = (dir.join("shell"), dir.join("left"));
+    let (part, whole) = (left.with_extension("part"), left.display());
+    let part = part.display();
+    let lines = format!(
+        "\"$@\"\nstty -icanon -echo min 0 time 10\ncat > '{part}'\nmv '{part}' '{whole}'\n"
+    );
+    std::fs::write(&script, lines).unwrap();
+    let mut under = CommandBuilder::new("/bin/sh");
+    under.arg(&script);
+    under.arg(env!("CARGO_BIN_EXE_cellix"));
+    (under, left)
+}
+
+#[cfg(unix)]
+fn left_to_the_shell(screen: &mut Screen, left: &Path) -> String {
+    let deadline = Instant::now() + WAIT;
+    while !left.exists() {
+        assert!(Instant::now() < deadline, "no end: {}", screen.story());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    String::from_utf8_lossy(&std::fs::read(left).unwrap()).into_owned()
+}
+
+/// The colour that Cellix asked just before it leaves isn't typed into the shell: what the shell
+/// would read is read here once Cellix has ended (to-do #314). With nothing asked, the same bytes
+/// are there: the reader does read them. Kept past the question's time, it's taken as well.
+#[test]
+#[cfg(unix)]
+fn a_colour_asked_as_cellix_leaves_isnt_left_to_the_shell() {
+    let answer = b"\x1b]11;rgb:ffff/ffff/ffff\x07";
+    let left = |asks: bool, delay: &str, pieces: &[(u64, &[u8])]| -> String {
+        let dir = project();
+        let (under, left) = shell_that_reads(dir.path());
+        let env = [("CELLIX_LEAVE_DELAY_FOR_TEST", Path::new(delay))];
+        let said = (Colour::default(), Answers::default());
+        let mut screen =
+            Screen::start_command(under, dir.path(), &["hello.txt"], &env, said, (100, 30));
+        screen.wait_for("hello from a file");
+        std::thread::sleep(READ);
+        if asks {
+            come_back_asked(&mut screen, b"\x1b[I");
+        }
+        screen.send(b"\x11"); // Ctrl+Q
+        for (wait, piece) in pieces {
+            std::thread::sleep(Duration::from_millis(*wait));
+            screen.send(piece);
+        }
+        left_to_the_shell(&mut screen, &left)
+    };
+    let whole: &[(u64, &[u8])] = &[(50, answer)];
+    assert!(
+        left(false, "400", whole).contains("rgb:ffff"),
+        "the reader reads"
+    );
+    assert_eq!(left(true, "0", whole), "");
+    assert_eq!(left(true, "400", whole), "");
+    // A cell's size that comes late answers another question, and ends no wait for this one.
+    let late: &[(u64, &[u8])] = &[(20, b"\x1b[6;40;19t"), (80, answer)];
+    assert_eq!(left(true, "0", late), "");
+    // And one that never ends, a letter at a time, keeps Cellix no longer than the question does.
+    let mut paced: Vec<(u64, &[u8])> = vec![(20, b"\x1b]11;")];
+    paced.extend([(40, b"f".as_slice()); 50]);
+    let rest = left(true, "0", &paced).matches('f').count();
+    assert!(rest >= 25, "only {rest} of 50 left to the shell");
 }
 
 /// How bright the editor's background is drawn, red, green and blue added up, once it's drawn.
@@ -12434,6 +12740,32 @@ fn pty_an_acp_agent_is_started_asked_and_allowed_in_its_tab() {
 #[test]
 #[cfg(unix)]
 fn a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back() {
+    card_that_comes_behind(|screen, trace| {
+        // It goes behind, half said, and the rest late.
+        screen.send(b"\x1b[<35;40;15M\x1b[");
+        let deadline = Instant::now() + WAIT;
+        while !std::fs::read_to_string(trace).is_ok_and(|t| t.contains("gives up on")) {
+            assert!(Instant::now() < deadline, "never gave up on it");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        screen.send(b"O");
+    });
+}
+
+/// Nor where the window goes behind again while Cellix asks the terminal its colour, as it does
+/// on coming back: that question's wait read the word of it, and lost it (to-do #314).
+#[test]
+#[cfg(unix)]
+fn a_window_that_goes_behind_as_the_colour_is_asked_is_behind() {
+    card_that_comes_behind(|screen, _| {
+        come_back_asked(screen, b"\x1b[I");
+        screen.send(b"\x1b[O");
+    });
+}
+
+/// A card that comes once `leave` has the window go behind, and the press that brings it back.
+#[cfg(unix)]
+fn card_that_comes_behind(leave: impl FnOnce(&mut Screen, &Path)) {
     let dir = project();
     let file = dir.path().join("notes.txt");
     std::fs::write(&file, "remember the milk\n").unwrap();
@@ -12471,14 +12803,8 @@ fn a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back() {
     screen.wait_for("Enter to send");
     screen.send(b"please edit the notes\r");
     std::thread::sleep(READ);
-    // It goes behind, half said, and the rest late. Then the agent asks.
-    screen.send(b"\x1b[<35;40;15M\x1b[");
-    let deadline = Instant::now() + WAIT;
-    while !std::fs::read_to_string(&trace).is_ok_and(|t| t.contains("gives up on")) {
-        assert!(Instant::now() < deadline, "never gave up on it");
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    screen.send(b"O");
+    // Then the agent asks.
+    leave(&mut screen, &trace);
     assert!(
         !screen.contents().contains("asks to edit a file"),
         "too early"
@@ -13435,6 +13761,7 @@ fn delete_at_the_files_end_with_several_carets_ends_nothing() {
         let env = [
             ("CELLIX_APART", Path::new("session")),
             ("CELLIX_SERVER", Path::new(mode)),
+            ("CELLIX_NO_BROKER", Path::new("")),
         ];
         let start = || Screen::start_with(dir.path(), &["hello.txt"], &env);
         let mut screen = start();
@@ -14627,6 +14954,659 @@ fn pty_roles_the_lead_starts_and_links_show_on_the_open_page_and_after_a_restart
     let _ = screen.wait_end();
 }
 
+/// A pixel window on a long file, and its folders.
+#[cfg(unix)]
+fn long_file_in_pixels(answer: Option<&str>) -> (PixelWindow, [tempfile::TempDir; 3]) {
+    long_file_set(answer, r#"{"interface_size":100}"#)
+}
+
+/// The same with cells of Cellix's own, so that a cell of another width has the window hold
+/// another number of columns: then all is drawn anew, which takes a build for tests a second.
+#[cfg(unix)]
+fn long_file_in_own_cells() -> (PixelWindow, [tempfile::TempDir; 3]) {
+    // With its base, or it's taken for an older scale and converted.
+    long_file_set(None, r#"{"interface_size":100,"interface_base":110}"#)
+}
+
+#[cfg(unix)]
+fn long_file_set(answer: Option<&str>, settings: &str) -> (PixelWindow, [tempfile::TempDir; 3]) {
+    let (dir, home) = (project(), tempfile::tempdir().unwrap());
+    let cache = tempfile::tempdir().unwrap();
+    let long: String = (1..200).map(|n| format!("line {n}.\n")).collect();
+    std::fs::write(dir.path().join("hello.txt"), long).unwrap();
+    let window = match answer {
+        Some(answer) => {
+            let folders = (dir.path(), home.path(), cache.path());
+            PixelWindow::start_answering(folders, "local", settings, answer)
+        }
+        None => PixelWindow::start_set(dir.path(), home.path(), "local", cache.path(), settings),
+    };
+    // One that says no size has its window say it in pixels, or the mouse is reported in cells.
+    if answer.is_some_and(|answer| !answer.contains("\x1b[6;")) {
+        window.window_has_cells_of((19, 40));
+    }
+    window.wait("no page", |w| w.says("line 1."));
+    std::thread::sleep(READ);
+    (window, [dir, home, cache])
+}
+
+/// What was read before an Esc doesn't wait for it, though the Esc may start the colour's answer:
+/// the wheel turns, and a frame is drawn. That one isn't what the Esc was pressed on, so it isn't
+/// acknowledged till the Esc has been taken.
+#[test]
+#[cfg(unix)]
+fn a_frame_drawn_while_an_esc_is_held_waits_for_it() {
+    let (mut window, _folders) = long_file_in_pixels(None);
+    let mut held = |down: bool| {
+        std::thread::sleep(READ);
+        let before = window.traced().len();
+        come_back_asked(&mut window.screen, b"\x1b[I");
+        // The Esc is a key at once, with the mouse's move right behind it: only what may be an
+        // answer's start holds it.
+        let wheel = if down { 65 } else { 64 };
+        let sent = format!("\x1b[<{wheel};1500;800M\x1b\x1b[<35;1400;800M");
+        window.screen.send(sent.as_bytes());
+        let trace = || window.traced().split_off(before);
+        window.wait("never took the Esc", |_| {
+            trace().contains("window takes key Esc")
+        });
+        let trace = trace();
+        let read = trace
+            .find("window read key Esc")
+            .expect("read before it's taken");
+        let taken = trace.find("window takes key Esc").expect("just seen");
+        let turned = trace.find("window takes mouse Scroll")?;
+        let frames = trace[read..taken].lines();
+        let frames: Vec<&str> = frames
+            .filter(|line| line.contains("presented frame"))
+            .collect();
+        // Drawn already as the wheel was taken, or not yet as the Esc was: that shows nothing.
+        if turned > taken || frames.is_empty() {
+            return None;
+        }
+        for frame in &frames {
+            assert!(frame.ends_with("acked after the keys waiting"), "{trace}");
+        }
+        Some(frames.len())
+    };
+    let frames = (0..10).find_map(|n| held(n % 2 == 0));
+    assert!(
+        frames.is_some(),
+        "SET-UP: no frame was drawn in an Esc's time"
+    );
+    window.screen.close();
+    let _ = window.screen.wait_end();
+}
+
+/// The wheel, a drag and a mouse that moves ask the terminal nothing, however long they go on: its
+/// colour is asked as the window comes back, and its cells' size once it has changed.
+#[test]
+#[cfg(unix)]
+fn the_wheel_and_a_drag_ask_the_terminal_nothing() {
+    let (mut window, _folders) = long_file_in_pixels(None);
+    let asked = |w: &PixelWindow| (w.cells_asked(), colours_asked(&w.screen));
+    let (before, trace) = (asked(&window), window.traced().len());
+    window.screen.send(b"\x1b[<0;1500;700M");
+    for n in 0..60 {
+        let (down, up) = ("\x1b[<65;1500;800M", "\x1b[<64;1500;800M");
+        let wheel = if n % 6 < 3 { down } else { up };
+        let y = 700 + n;
+        window
+            .screen
+            .send(format!("\x1b[<32;1500;{y}M{wheel}\x1b[<35;1400;{y}M").as_bytes());
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    window.screen.send(b"\x1b[<0;1500;760m");
+    window.wait("never let go", |w| {
+        w.traced()[trace..].contains("window takes mouse Up(Left)")
+    });
+    // Longer than a window has to settle before it's asked about.
+    std::thread::sleep(READ);
+    assert_eq!(asked(&window), before);
+    window.screen.close();
+    let _ = window.screen.wait_end();
+}
+
+/// The window comes back again and again and nobody says its colour: its cells' size is asked all
+/// the same once it has changed, and a press counts while those reports go on. Each question for
+/// the colour kept that for the cells from being asked (codex-review on b358b8058). The cells are
+/// known 200 ms after the change and what the answer takes: by the window's own clock, since the
+/// whole redraw that a press waits for as well takes a debug build half a second.
+#[test]
+#[cfg(unix)]
+fn a_press_counts_though_the_colour_is_never_said() {
+    let (mut window, _folders) = long_file_in_pixels(None);
+    // A machine that's busy for a moment gets another try.
+    let mut waited = (0..5).map(|time| {
+        let before = window.traced().len();
+        come_back_asked(&mut window.screen, b"\x1b[I");
+        window.answers_cells_of(Some(20 + time));
+        let from = Instant::now();
+        window.window_has_cells_of((20 + time, 40));
+        let waited = loop {
+            let sent = from.elapsed();
+            let taken = window.presses_after(before, "\x1b[I");
+            if taken == Taken::Settled {
+                break sent;
+            }
+            // One can come before the word of the change.
+            let early = [Taken::Dropped, Taken::Before].contains(&taken);
+            assert!(early, "{taken:?}: {}", &window.traced()[before..]);
+            assert!(from.elapsed() < WAIT, "{}", &window.traced()[before..]);
+            std::thread::sleep(Duration::from_millis(60));
+        };
+        let trace = window.traced().split_off(before);
+        assert!(trace.contains("window asks its cell"), "{trace}");
+        assert!(!trace.contains("window hears its colour"), "{trace}");
+        let changed = window.said_at(before, "window changed: no press is taken");
+        let known = window.said_at(before, "window knows its cells again") - changed;
+        eprintln!("known after {known:.3} s, taken after {waited:?}");
+        known
+    });
+    assert!(waited.any(|known| known < 0.35));
+    window.screen.close();
+    let _ = window.screen.wait_end();
+}
+
+/// A terminal that said both at the start and then answers nothing: the wheel and the keys go on
+/// as ever, and a press is refused till a second and a quarter
+/// after the question, the size being asked once more in between, and taken then.
+#[test]
+#[cfg(unix)]
+fn a_window_without_its_answer_scrolls_and_types_and_takes_a_press_soon() {
+    let mut waited = (0..5).map(|_| {
+        let (mut window, _folders) = long_file_in_pixels(None);
+        let (before, asked) = (window.traced().len(), window.cells_asked());
+        window.answers_cells_of(None);
+        let from = Instant::now();
+        window.window_has_cells_of((20, 40));
+        window.wait_asked(asked + 1);
+        let press = window.presses_after(before, "");
+        // Asked 200 ms after the change at the soonest, given a second, and asked once more.
+        assert!(press == Taken::Dropped || from.elapsed() >= Duration::from_millis(1450));
+        window
+            .screen
+            .send("\x1b[<65;1500;800M".repeat(8).as_bytes());
+        window.wait("never scrolled", |w| !w.says("line 1."));
+        window.screen.send(b"typed");
+        window.wait("never typed", |w| w.says("typed"));
+        let waited = window.taken_since(before, from);
+        assert!(from.elapsed() >= Duration::from_millis(1450), "too soon");
+        assert_eq!(window.cells_asked(), asked + 2, "once more, and no oftener");
+        window.screen.close();
+        let _ = window.screen.wait_end();
+        eprintln!("taken after {waited:?}");
+        waited
+    });
+    assert!(waited.any(|waited| waited < Duration::from_millis(2450)));
+}
+
+/// How many columns a window of 20 pixels a cell has by those alone.
+#[cfg(unix)]
+const GUESSED: u16 = 145;
+
+/// How many columns a window of 20 pixels a cell has whose terminal says `wide` and closes it.
+#[cfg(unix)]
+fn columns_by(wide: u16) -> u16 {
+    let (mut window, _folders) = long_file_in_own_cells();
+    let before = window.traced().len();
+    window.answers_cells_of(Some(wide));
+    window.window_has_cells_of((20, 40));
+    std::thread::sleep(Duration::from_millis(50));
+    window.wait("never said", |w| {
+        w.traced()[before..].contains("window knows its cells again")
+    });
+    window.taken_since(before, Instant::now());
+    let columns = window.columns(before).unwrap();
+    window.screen.close();
+    let _ = window.screen.wait_end();
+    columns
+}
+
+/// An answer that was given up comes in the time of a later question: a press in the same read is
+/// no surer than before. One counts once that question has had its whole wait, on the frame laid
+/// out by the size said last (codex-review's sequence on #314).
+#[test]
+#[cfg(unix)]
+fn an_answer_given_up_settles_no_later_change() {
+    let (old, new) = (columns_by(25), columns_by(14));
+    assert!(old != new && new != GUESSED, "{old} {new}");
+    let (mut window, _folders) = long_file_in_own_cells();
+    let before = window.traced().len();
+    window.answers_cells_of(None);
+    window.window_has_cells_of((20, 40));
+    std::thread::sleep(Duration::from_millis(1450));
+    window.taken_since(before, Instant::now());
+
+    let done = (0..5).any(|time| {
+        let (before, asked) = (window.traced().len(), window.cells_asked());
+        let closings = window.closings_asked();
+        let from = Instant::now();
+        window.window_has_cells_of((20, 41 + time));
+        window.wait_asked(asked + 1);
+        assert_eq!(window.closings_asked(), closings, "asked for no attributes");
+        let late = format!("{}\x1b[?62c", window.says_wide(25));
+        let press = window.presses_after(before, &late);
+        // Asked 200 ms after the change at the soonest, and then given 250: taken in that time
+        // it's wrong, and later it proves nothing.
+        let in_time = from.elapsed() < Duration::from_millis(450);
+        assert!(!in_time || press == Taken::Dropped, "by what was given up");
+        window.screen.send(window.says_wide(14).as_bytes());
+        window.wait("never laid out", |w| w.columns(before) == Some(new));
+        window.taken_since(before, from);
+        assert!(from.elapsed() >= Duration::from_millis(450), "too soon");
+        assert_eq!(window.columns(before), Some(new));
+        assert!(window.waited_whole(before), "settled by what was given up");
+        in_time
+    });
+    assert!(done, "SET-UP: this machine was never in time for it");
+    window.screen.close();
+    let _ = window.screen.wait_end();
+}
+
+/// An answer lost, the attributes behind the first size or that size with them, and the next
+/// answer whole: the window is laid out by what that said, not by its pixels over its cells, which
+/// say otherwise here, and a press counts on that (codex-review on ca13ba8eb, 1).
+#[test]
+#[cfg(unix)]
+fn a_size_that_was_said_outlives_a_lost_answer() {
+    let (by_said, by_first) = (columns_by(14), columns_by(25));
+    assert!(
+        by_said != by_first && by_said != GUESSED,
+        "{by_said} {by_first}"
+    );
+    for first in [Some(25), None] {
+        let (mut window, _folders) = long_file_in_own_cells();
+        let (before, asked) = (window.traced().len(), window.cells_asked());
+        window.answers_cells_of(None);
+        window.window_has_cells_of((20, 40));
+        window.wait_asked(asked + 1);
+        if let Some(first) = first {
+            window.screen.send(window.says_wide(first).as_bytes());
+        }
+        let changed = window.traced().len();
+        window.window_has_cells_of((20, 41));
+        window.wait_asked(asked + 2);
+        let whole = format!("{}\x1b[?62c", window.says_wide(14));
+        window.screen.send(whole.as_bytes());
+        window.wait("never laid out", |w| w.columns(changed) == Some(by_said));
+        window.taken_since(changed, Instant::now());
+        assert_eq!(window.columns(before), Some(by_said), "{first:?} first");
+        assert_eq!(window.presses_after(changed, ""), Taken::Settled);
+        window.screen.close();
+        let _ = window.screen.wait_end();
+    }
+}
+
+/// A size said again behind the answer it belongs to, all in one read, takes nothing back: the
+/// press in that read is refused, and one made once the frame has shown is taken, with no other
+/// change of the window. So where the attributes close the answer and where the size alone does.
+#[test]
+#[cfg(unix)]
+fn a_size_said_twice_in_one_read_settles_the_window() {
+    let turned = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c\x1b[6;40;19t";
+    for (start, between) in [(None, "\x1b[?62c"), (Some(turned), "")] {
+        let done = (0..5).any(|_| {
+            let (mut window, _folders) = long_file_in_pixels(start);
+            let (before, asked) = (window.traced().len(), window.cells_asked());
+            window.answers_cells_of(None);
+            let from = Instant::now();
+            window.window_has_cells_of((20, 40));
+            window.wait_asked(asked + 1);
+            let size = window.says_wide(20);
+            let press = window.presses_after(before, &format!("{size}{between}{size}"));
+            // Later than that on a busy machine, the question's time was up before they came.
+            let in_time = from.elapsed() < Duration::from_millis(450);
+            assert!(!in_time || press == Taken::Dropped, "in the same read");
+            window.taken_since(before, Instant::now());
+            assert!(!in_time || window.cells_asked() == asked + 1, "asked once");
+            window.screen.close();
+            let _ = window.screen.wait_end();
+            in_time
+        });
+        assert!(done, "SET-UP: this machine was never in time for it");
+    }
+}
+
+/// The cell's size, or the attributes behind it, cut after its Esc, with paste events off and the
+/// window never gone: the fork gives that Esc as a key after 50 ms and the rest as letters. Both
+/// are still the answer: nothing is typed, the window is laid out by the size, a press counts, and
+/// the next change is asked about as before (codex-review on 171d08d25).
+#[test]
+#[cfg(unix)]
+fn a_cells_answer_cut_after_its_esc_is_heard_and_not_typed() {
+    // As wide as they were, so nothing is drawn anew between the two, and not as guessed.
+    let columns = columns_by(19);
+    assert_ne!(columns, GUESSED);
+    let cut = |first: &str, rest: &str| {
+        (0..5).any(|_| {
+            let (mut window, folders) = long_file_in_own_cells();
+            let file = folders[0].path().join("hello.txt");
+            let text = std::fs::read_to_string(&file).unwrap();
+            let (before, asked) = (window.traced().len(), window.cells_asked());
+            let trace = window.text.with_file_name("trace.txt");
+            window.answers_cells_of(None);
+            window.window_has_cells_of((20, 40));
+            window.wait_asked(asked + 1);
+            let (from, escs) = (Instant::now(), escs_read(&trace));
+            window.screen.send(first.as_bytes());
+            // Else it was never cut, and this shows nothing.
+            let came = escs_came(&trace, escs + 1);
+            window.screen.send(rest.as_bytes());
+            // On a busy machine that's past the time an answer has.
+            let in_time = came && from.elapsed() < Duration::from_millis(200);
+            window.taken_since(before, Instant::now());
+            let (shown, closings) = (window.columns(before), window.closings_asked());
+            window.screen.send(b"kept");
+            window.wait("never typed", |w| w.says("kept"));
+            window.screen.send(b"\x13"); // Ctrl+S
+            let saved = || std::fs::read_to_string(&file).unwrap();
+            window.wait("never saved", |_| saved().contains("kept"));
+            let saved = saved().replacen("kept", "", 1);
+            window.window_has_cells_of((21, 40));
+            window.wait_asked(asked + 2);
+            std::thread::sleep(Duration::from_millis(50));
+            let closes = window.closings_asked() > closings;
+            window.screen.close();
+            let _ = window.screen.wait_end();
+            if in_time {
+                assert_eq!(saved, text, "nothing else is typed");
+                assert_eq!(shown, Some(columns), "laid out by it");
+                assert!(closes, "still gone by");
+            }
+            in_time
+        })
+    };
+    assert!(
+        cut("\x1b", "[6;40;19t\x1b[?62c"),
+        "SET-UP: this machine was never in time for it"
+    );
+    assert!(
+        cut("\x1b[6;40;19t\x1b", "[?62c"),
+        "SET-UP: this machine was never in time for it"
+    );
+}
+
+/// What's asked of the cells' size just before Cellix leaves isn't typed into the shell: the
+/// attributes come in a read of their own. And in a terminal that turned the two round once, which
+/// is asked the size alone from then on, there are none to come.
+#[test]
+#[cfg(unix)]
+fn a_size_asked_as_cellix_leaves_isnt_left_to_the_shell() {
+    // What the shell has, and whether all was said while Cellix waited for it.
+    let left_by = |asks: bool, turned: bool| -> (String, bool) {
+        let (dir, home) = (project(), tempfile::tempdir().unwrap());
+        let cache = tempfile::tempdir().unwrap();
+        let (under, left) = shell_that_reads(dir.path());
+        let answer = "\x1b[6;40;19t\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c";
+        let folders = (dir.path(), home.path(), cache.path());
+        let settings = r#"{"interface_size":100}"#;
+        let mut window = PixelWindow::start_under(Some(under), folders, "local", settings, answer);
+        window.wait("no page", |w| w.says("hello from a file"));
+        std::thread::sleep(READ);
+        window.answers_cells_of(None);
+        if turned {
+            let (before, asked) = (window.traced().len(), window.cells_asked());
+            window.window_has_cells_of((20, 40));
+            window.wait_asked(asked + 1);
+            window.screen.send(b"\x1b[?62c\x1b[6;40;20t");
+            window.taken_since(before, Instant::now());
+        }
+        let (asked, closings) = (window.cells_asked(), window.closings_asked());
+        if asks {
+            window.window_has_cells_of((21, 40));
+            window.wait_asked(asked + 1);
+        }
+        let before = window.traced().len();
+        window.screen.send(b"\x11"); // Ctrl+Q
+        // It answers once Cellix is leaving and waits for that, by its trace.
+        let ends = asks.then(|| window.leaves_by(before)).flatten();
+        window.screen.send(window.says_wide(21).as_bytes());
+        std::thread::sleep(Duration::from_millis(10));
+        // A terminal says no more than it's asked, but where this shows that the shell reads.
+        if !asks || window.closings_asked() > closings {
+            window.screen.send(b"\x1b[?62c");
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let in_time = !asks || ends.is_some_and(|ends| now.unwrap().as_secs_f64() < ends - 0.02);
+        assert!(!asks || turned != (window.closings_asked() > closings));
+        (left_to_the_shell(&mut window.screen, &left), in_time)
+    };
+    // Said later than it waits, it's the shell's, as is known, and shows nothing here.
+    let left = |asks, turned| {
+        let mut tries = (0..5).map(|_| left_by(asks, turned));
+        let said = tries.find(|(_, in_time)| *in_time);
+        let why = "SET-UP: no answer was sent while Cellix waited for one as it left";
+        said.unwrap_or_else(|| panic!("{why}")).0
+    };
+    assert!(left(false, false).contains("[?62c"), "the reader reads");
+    assert_eq!(left(true, false), "");
+    assert_eq!(left(true, true), "");
+}
+
+/// A terminal that says its device attributes before the cell's size. As Cellix starts, the size
+/// comes to the loop and is laid out by. At a change later, the attributes alone settle nothing: a
+/// press between the two is refused, and one counts once the question has had its time.
+#[test]
+#[cfg(unix)]
+fn a_size_said_behind_the_attributes_settles_the_window() {
+    let turned = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c\x1b[6;40;19t";
+    let (mut window, _folders) = long_file_in_pixels(Some(turned));
+    let before = window.traced().len();
+    window.taken_since(before, Instant::now());
+    window.screen.close();
+    let _ = window.screen.wait_end();
+
+    let done = (0..5).any(|_| {
+        let (mut window, _folders) = long_file_in_pixels(None);
+        let (before, asked) = (window.traced().len(), window.cells_asked());
+        window.answers_cells_of(None);
+        let from = Instant::now();
+        window.window_has_cells_of((20, 40));
+        window.wait_asked(asked + 1);
+        let press = window.presses_after(before, "\x1b[?62c");
+        let in_time = from.elapsed() < Duration::from_millis(450);
+        window.screen.send(window.says_wide(20).as_bytes());
+        window.taken_since(before, Instant::now());
+        assert!(from.elapsed() >= Duration::from_millis(450), "too soon");
+        assert!(
+            window.waited_whole(before),
+            "settled by the attributes alone"
+        );
+        window.screen.close();
+        let _ = window.screen.wait_end();
+        assert!(!in_time || press == Taken::Dropped, "between the two");
+        in_time
+    });
+    assert!(done, "SET-UP: this machine was never in time for it");
+}
+
+/// A terminal that never said its cell's size isn't waited for: changed three times over, its
+/// window takes a press within a second.
+#[test]
+#[cfg(unix)]
+fn a_window_that_never_said_its_size_takes_a_press_soon() {
+    let silent = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c";
+    let waited = (0..5).map(|_| {
+        let (mut window, _folders) = long_file_in_pixels(Some(silent));
+        let (before, asked) = (window.traced().len(), window.cells_asked());
+        for wide in [20, 21, 22] {
+            window.window_has_cells_of((wide, 40));
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        // The window's pixels can come too late for Cellix to have the mouse in them.
+        let pixels = {
+            let all = window.screen.all.lock().unwrap();
+            all.windows(8).any(|said| said == b"\x1b[?1016h")
+        };
+        let waited = pixels.then(|| window.taken_since(before, Instant::now()));
+        if waited.is_some_and(|waited| waited > Duration::from_secs(1)) {
+            eprintln!("{waited:?}:\n{}", &window.traced()[before..]);
+        }
+        assert_eq!(window.cells_asked(), asked, "asked for nothing");
+        window.screen.close();
+        let _ = window.screen.wait_end();
+        waited
+    });
+    let mut waited = waited.inspect(|waited| eprintln!("taken after {waited:?}"));
+    assert!(waited.any(|waited| waited.is_some_and(|waited| waited < Duration::from_secs(1))));
+}
+
+/// The colour's answer comes in two, and between them a cell's size, or the word that the window
+/// came back once more: it's still the colour, nothing of it is typed, and what's typed behind it
+/// is. The colour isn't asked again inside it.
+#[test]
+#[cfg(unix)]
+fn a_colour_cut_by_another_answer_is_whole() {
+    let size: &[u8] = b"\x1b[6;37;17t\x1b[?62;22c";
+    for between in [size, b"\x1b[I"] {
+        let mut typed = Typed::start();
+        come_back_asked(&mut typed.screen, b"\x1b[I");
+        let asked = colours_asked(&typed.screen);
+        typed.screen.send(b"\x1b]11;rgb:ff");
+        std::thread::sleep(Duration::from_millis(100));
+        typed.screen.send(between);
+        // Past the question's own time.
+        std::thread::sleep(READ);
+        assert_eq!(colours_asked(&typed.screen), asked, "asked inside it");
+        typed.screen.send(b"ff/ffff/ffff\x07kept");
+        typed.wait_light("heard whole");
+        assert_eq!(typed.saved("kept"), "kept", "{between:?}");
+        typed.screen.close();
+        let _ = typed.screen.wait_end();
+    }
+    // And so where that is cut as well, after its Esc: the fork gives that as a key after 50 ms,
+    // and the rest as letters. In the colour's body, in its opening and in its end.
+    // Also with the end's Esc and the other answer's in one read (codex-review on 703f3df36, 1).
+    // A try counts only where that Esc was read as a key, by the trace, before the rest was sent.
+    for (start, end) in [
+        ("\x1b]11;rgb:ff", "ff/ffff/ffff\x07"),
+        ("\x1b]1", "1;rgb:ffff/ffff/ffff\x07"),
+        ("\x1b]11;rgb:ffff/ffff/ffff\x1b", "\\"),
+    ] {
+        for (first, rest, at_once) in [
+            ("\x1b", "[6;37;17t\x1b[?62;22c", false),
+            ("\x1b", "[6;37;17t\x1b[?62;22c", true),
+            ("\x1b", "[?62;22c", true),
+            ("\x1b[6;37;17t\x1b", "[?62;22c", false),
+        ] {
+            let what = format!("{start:?}, {first:?}, at once {at_once}");
+            // In the opening it's held for no longer than the question's time.
+            let heard = (0..5).any(|_| {
+                let mut typed = Typed::start();
+                come_back_asked(&mut typed.screen, b"\x1b[I");
+                let (from, before) = (Instant::now(), escs_read(&typed.trace));
+                if at_once {
+                    typed.screen.send(format!("{start}{first}").as_bytes());
+                } else {
+                    typed.screen.send(start.as_bytes());
+                    std::thread::sleep(Duration::from_millis(20));
+                    typed.screen.send(first.as_bytes());
+                }
+                let escs = 1 + usize::from(start.ends_with('\x1b'));
+                let cut = escs_came(&typed.trace, before + escs);
+                typed.screen.send(rest.as_bytes());
+                typed.screen.send(end.as_bytes());
+                let counts = cut && from.elapsed() < Duration::from_millis(180);
+                if counts {
+                    typed.wait_light("heard whole");
+                    typed.screen.send(b"kept");
+                    assert_eq!(typed.saved("kept"), "kept", "{what}");
+                }
+                typed.screen.close();
+                let _ = typed.screen.wait_end();
+                counts
+            });
+            assert!(heard, "SET-UP: never cut and in time: {what}");
+        }
+    }
+    // The size first, and the colour's rest behind it all in one.
+    let mut typed = Typed::start();
+    come_back_asked(&mut typed.screen, b"\x1b[I");
+    let whole = [b"\x1b]11;rgb:ff", size, b"ff/ffff/ffff\x07kept"].concat();
+    typed.screen.send(&whole);
+    typed.wait_light("heard whole");
+    assert_eq!(typed.saved("kept"), "kept");
+    typed.screen.close();
+    let _ = typed.screen.wait_end();
+}
+
+/// In the midst of the colour's answer the mouse moves, or clicks into a field, or an `ESC [ ?`
+/// that's no report is typed: nothing of the answer's rest is typed into that field, the window is
+/// light, and what was typed is there whole (codex-review on 703f3df36, 2 and 3; to-do #371).
+#[test]
+#[cfg(unix)]
+fn a_click_or_keys_in_the_midst_of_the_colour_leave_it_whole() {
+    let click = "\x1b[<0;45;10M\x1b[<0;45;10m";
+    for (between, typed_there) in [
+        ("\x1b[<35;45;10M", ""),
+        (click, ""),
+        // The editor closes the bracket.
+        ("\x1b[?x", "[?x"),
+        ("\x1b[?62;22x", "[?62;22x"),
+    ] {
+        for (start, end) in [
+            ("\x1b]11;rgb:ff", "ff/ffff/ffff\x07"),
+            ("\x1b]11;rgb:ffff/ffff/ffff\x1b", "\\"),
+        ] {
+            let mut typed = Typed::start();
+            come_back_asked(&mut typed.screen, b"\x1b[I");
+            for piece in [start, between, end] {
+                typed.screen.send(piece.as_bytes());
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            typed.wait_light("heard whole");
+            typed.screen.send(b"kept");
+            let closed = if typed_there.is_empty() { "" } else { "]" };
+            let all = format!("{typed_there}kept{closed}");
+            assert_eq!(typed.saved(&all), all, "{start:?}, {between:?}");
+            typed.screen.close();
+            let _ = typed.screen.wait_end();
+        }
+    }
+}
+
+/// A colour's answer whose end is lost has what's typed for 2 s and no longer: with a mouse that
+/// goes on moving all the while, and after a time with nothing at all. In Desktop's folder picker,
+/// too, where an Esc pressed in that time leaves with no key behind it.
+#[test]
+#[cfg(unix)]
+fn a_colour_whose_end_is_lost_takes_no_more_keys() {
+    for moves in [true, false] {
+        let mut typed = Typed::start();
+        come_back_asked(&mut typed.screen, b"\x1b[I");
+        typed.screen.send(b"\x1b]11;rgb:ff");
+        let from = Instant::now();
+        let moved = |typed: &mut Typed, till: u64| {
+            while from.elapsed() < Duration::from_millis(till) {
+                if moves {
+                    typed.screen.send(b"\x1b[<35;45;10M");
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        };
+        moved(&mut typed, 2300);
+        for key in [b"k", b"e", b"p", b"t"] {
+            typed.screen.send(key);
+            let now = u64::try_from(from.elapsed().as_millis()).unwrap();
+            moved(&mut typed, now + 30);
+        }
+        assert_eq!(typed.saved("kept"), "kept", "moves {moves}");
+        typed.screen.close();
+        let _ = typed.screen.wait_end();
+    }
+    let home = project();
+    let base = home.path().canonicalize().unwrap();
+    let args = ["--desktop-pick", "auto", "."];
+    let mut screen = Screen::start_with(&base, &args, &[("HOME", &base)]);
+    wait_written(&mut screen, b"\x1b]777;cellix;1;picker\x1b\\");
+    screen.send(b"\x1b]11;rgb:ff");
+    std::thread::sleep(Duration::from_millis(100));
+    screen.send(b"\x1b");
+    wait_written(&mut screen, b"\x1b]777;cellix;1;cancelled\x1b\\");
+    screen.wait_exit();
+}
+
 /// A window that draws in pixels and reports the mouse in them, read by the text and the places
 /// Cellix writes beside it (`CELLIX_SCREEN_TEXT`).
 #[cfg(unix)]
@@ -14638,6 +15618,9 @@ struct PixelWindow {
     answers: Answers,
     /// How long its trace was as the press with a size behind it was sent.
     fence: usize,
+    /// How far what it wrote has been looked through for its questions, and how many there were.
+    asked: std::cell::Cell<(usize, usize)>,
+    closings: std::cell::Cell<(usize, usize)>,
 }
 
 #[cfg(unix)]
@@ -14650,6 +15633,28 @@ impl PixelWindow {
 
     /// The same, with these settings.
     fn start_set(dir: &Path, home: &Path, mode: &str, cache: &Path, settings: &str) -> Self {
+        let answer = "\x1b[6;40;19t\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c";
+        Self::start_answering((dir, home, cache), mode, settings, answer)
+    }
+
+    /// The same, in a terminal that answers all it's asked at the start with `answer`.
+    fn start_answering(
+        (dir, home, cache): (&Path, &Path, &Path),
+        mode: &str,
+        settings: &str,
+        answer: &str,
+    ) -> Self {
+        Self::start_under(None, (dir, home, cache), mode, settings, answer)
+    }
+
+    /// The same, started by the shell `under`, where there's one.
+    fn start_under(
+        under: Option<CommandBuilder>,
+        (dir, home, cache): (&Path, &Path, &Path),
+        mode: &str,
+        settings: &str,
+        answer: &str,
+    ) -> Self {
         let config = home.join(".config/cellix");
         std::fs::create_dir_all(&config).unwrap();
         // The terminal's own cells, whatever Interface size comes to be the default.
@@ -14665,17 +15670,24 @@ impl PixelWindow {
             ("CELLIX_SCREEN_TEXT", text.as_path()),
             ("CELLIX_INPUT_TRACE", trace.as_path()),
             ("CELLIX_SERVER", Path::new(mode)),
+            ("CELLIX_NO_BROKER", Path::new("")),
         ];
-        let answer = b"\x1b[6;40;19t\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c".to_vec();
+        let answer = answer.as_bytes().to_vec();
         let answers = Arc::new(Mutex::new(vec![(b"\x1b[c".to_vec(), answer)]));
         let said = (Colour::default(), answers.clone());
-        let screen = Screen::start_at(dir, &["hello.txt"], &env, said, Self::CELLS);
+        let args = ["hello.txt"];
+        let screen = match under {
+            Some(under) => Screen::start_command(under, dir, &args, &env, said, Self::CELLS),
+            None => Screen::start_at(dir, &args, &env, said, Self::CELLS),
+        };
         Self {
             screen,
             text,
             cell: (19, 40),
             answers,
             fence: 0,
+            asked: std::cell::Cell::default(),
+            closings: std::cell::Cell::default(),
         }
     }
 
@@ -14710,6 +15722,8 @@ impl PixelWindow {
             cell: (16, 36),
             answers,
             fence: 0,
+            asked: std::cell::Cell::default(),
+            closings: std::cell::Cell::default(),
         };
         let deadline = Instant::now() + WAIT;
         let asked = || {
@@ -15071,6 +16085,122 @@ impl PixelWindow {
             let size = self.says_wide(wide).into_bytes();
             answers.push((b"\x1b[16t".to_vec(), size));
             answers.push((b"\x1b[c".to_vec(), b"\x1b[?62c".to_vec()));
+        }
+    }
+
+    /// How often it has asked its terminal how big a cell is.
+    fn cells_asked(&self) -> usize {
+        self.counted(&self.asked, b"\x1b[16t")
+    }
+
+    /// Until when it waits for an answer as it leaves, by its trace's clock, if it does.
+    fn leaves_by(&self, before: usize) -> Option<f64> {
+        let from = Instant::now();
+        while from.elapsed() < Duration::from_secs(5) {
+            let trace = self.traced().split_off(before);
+            let leaves = |line: &&str| line.contains("window leaves, and waits ");
+            if let Some(line) = trace.lines().find(leaves) {
+                let mut words = line.split(' ');
+                let at: f64 = words.next()?.parse().ok()?;
+                let left: f64 = words
+                    .skip_while(|word| *word != "waits")
+                    .nth(1)?
+                    .parse()
+                    .ok()?;
+                return Some(at + left / 1000.);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        None
+    }
+
+    /// How often it has written `what`, looked for in what's new since the last look: this holds
+    /// up whoever reads the terminal, and with that Cellix, for as long as it takes.
+    fn counted(&self, before: &std::cell::Cell<(usize, usize)>, what: &[u8]) -> usize {
+        let all = self.screen.all.lock().unwrap();
+        let (from, had) = before.get();
+        let new = all[from..].windows(what.len());
+        let count = had + new.filter(|said| *said == what).count();
+        let next = (all.len() + 1).saturating_sub(what.len());
+        before.set((next.max(from), count));
+        count
+    }
+
+    /// How often it asked for its device attributes behind that.
+    fn closings_asked(&self) -> usize {
+        self.counted(&self.closings, b"\x1b[16t\x1b[c")
+    }
+
+    /// How many columns the last frame shown since `before` has.
+    fn columns(&self, before: usize) -> Option<u16> {
+        let trace = self.traced().split_off(before);
+        trace
+            .lines()
+            .rev()
+            .find_map(presented)
+            .map(|(wide, _)| wide)
+    }
+
+    fn wait_asked(&self, times: usize) {
+        self.wait("never asked its cells", |w| w.cells_asked() >= times);
+    }
+
+    /// When the window first said this since `before`, in seconds, by its own clock.
+    fn said_at(&self, before: usize, what: &str) -> f64 {
+        let trace = self.traced().split_off(before);
+        let line = trace.lines().find(|line| line.contains(what));
+        let line = line.unwrap_or_else(|| panic!("never said {what:?}:\n{trace}"));
+        line.split(' ').next().unwrap().parse().unwrap()
+    }
+
+    /// Whether the question since `before` had its whole wait, 250 ms, before the window went by
+    /// its cells again. A press alone doesn't say: one is refused till the redraw as well, half a
+    /// second in a debug build.
+    fn waited_whole(&self, before: usize) -> bool {
+        let asked = self.said_at(before, "window asks its cell");
+        self.said_at(before, "window knows its cells again") - asked >= 0.249
+    }
+
+    /// Sends `read` and a press behind it in one write, and says what became of the press.
+    fn presses_after(&mut self, before: usize, read: &str) -> Taken {
+        let ups = |w: &Self| {
+            let trace = w.traced();
+            trace[before..]
+                .matches("window takes mouse Up(Left)")
+                .count()
+        };
+        let had = ups(self);
+        let press = Self::press_at(1500, 700);
+        self.screen
+            .send(&[read.as_bytes().to_vec(), press].concat());
+        self.wait("a press never came", |w| ups(w) > had);
+        let trace = self.traced().split_off(before);
+        let taken = *Taken::each(&trace).last().unwrap();
+        // One behind a frame acknowledged after waiting keys, as these presses are, is no sooner
+        // than it may be: `each` can't tell from that line alone.
+        let settled = trace.rfind("window knows its cells again");
+        let shown = settled.is_some_and(|at| trace[at..].contains("window presented frame"));
+        if taken == Taken::Guarded && shown {
+            return Taken::Settled;
+        }
+        taken
+    }
+
+    /// Presses till one is taken, and says how long after `from` that was.
+    fn taken_since(&mut self, before: usize, from: Instant) -> Duration {
+        loop {
+            let sent = from.elapsed();
+            match self.presses_after(before, "") {
+                Taken::Dropped => {}
+                Taken::Guarded => panic!("taken too early:\n{}", &self.traced()[before..]),
+                Taken::Before | Taken::Settled => return sent,
+            }
+            assert!(
+                from.elapsed() < WAIT,
+                "takes no press:\n{}",
+                &self.traced()[before..]
+            );
+            std::thread::sleep(Duration::from_millis(20));
         }
     }
 
@@ -15993,6 +17123,90 @@ fn a_press_as_the_window_changes_allows_nothing() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// How many questions for the cells' size a trace has that no change of the window caused: one at
+/// the most, a second after the last, and with that one not answered by then. An answer is a
+/// size and the attributes behind it, as the loop took them.
+#[cfg(unix)]
+fn asked_once_more(trace: &str) -> Result<usize, String> {
+    let (mut since, mut open, mut size, mut more) = (None, 0_usize, false, 0);
+    for line in trace.lines() {
+        if line.contains("window changed: no press is taken") {
+            since = None;
+        } else if line.contains("window hears its cell: ") {
+            size = true;
+        } else if line.contains("window hears device attributes") {
+            if std::mem::take(&mut size) {
+                open = open.saturating_sub(1);
+            }
+        } else if line.contains("window asks its cell") {
+            let at = line.split(' ').next().and_then(|at| at.parse::<f64>().ok());
+            let at = at.ok_or_else(|| format!("no time in {line:?}"))?;
+            if let Some(since) = since.replace(at) {
+                if open == 0 {
+                    return Err("asked again though it was answered".into());
+                }
+                // The second itself is held to by a clock, in `asked.rs`: a line is written later.
+                if at - since < 0.99 {
+                    return Err(format!("asked again after {:.3} s", at - since));
+                }
+                more += 1;
+            }
+            open += 1;
+        }
+    }
+    if more > 1 {
+        return Err(format!("asked {more} times more"));
+    }
+    Ok(more)
+}
+
+/// Codex-review's trace on ae30b8f64: a size asked again 1.1 s after a question that was answered
+/// is refused, and one asked again where nothing had come isn't.
+#[test]
+#[cfg(unix)]
+fn a_second_question_is_right_only_where_the_first_had_no_answer() {
+    let trace = |said: &[(&str, &str)]| -> String {
+        let lines = said.iter().map(|(at, what)| match *what {
+            "changed" => format!("{at} 7 window changed: no press is taken\n"),
+            "asks" => format!("{at} 7 window asks its cell\n"),
+            "size" => format!("{at} 7 window hears its cell: 19x40\n"),
+            _ => format!("{at} 7 window hears device attributes\n"),
+        });
+        lines.collect()
+    };
+    let (changed, asks) = (("10.0", "changed"), ("10.2", "asks"));
+    let heard = [("10.3", "size"), ("10.3", "attributes")];
+    let late = [("11.4", "size"), ("11.4", "attributes")];
+    let again = ("11.3", "asks");
+    for (said, right) in [
+        (vec![changed, asks, heard[0], heard[1]], Some(0)),
+        (
+            vec![changed, asks, heard[0], heard[1], again, late[0], late[1]],
+            None,
+        ),
+        (vec![changed, asks, again, late[0], late[1]], Some(1)),
+        // Half an answer closes nothing, and neither does one before the change.
+        (vec![changed, asks, heard[1], again], Some(1)),
+        (vec![heard[0], heard[1], changed, asks, again], Some(1)),
+        (vec![changed, asks, ("11.1", "asks")], None),
+        (vec![changed, asks, again, ("12.5", "asks")], None),
+        // Asked for another change.
+        (
+            vec![
+                changed,
+                asks,
+                heard[0],
+                heard[1],
+                ("10.4", "changed"),
+                ("10.6", "asks"),
+            ],
+            Some(0),
+        ),
+    ] {
+        assert_eq!(asked_once_more(&trace(&said)).ok(), right, "{said:?}");
+    }
+}
+
 /// A window that changed once is asked once how big its cells are, and settles, though each answer
 /// comes after its time and the guess before it lays out another grid: 160 cells of 19 pixels are
 /// 144 columns at Interface size 100%, and 145 by the 3200 pixels the window says. Each of those grids was taken
@@ -16018,10 +17232,7 @@ fn a_guess_and_a_late_answer_settle_the_window_once() {
             PixelWindow::start_set(dir.path(), home.path(), mode, cache.path(), settings);
         window.wait("no page", |w| w.says("hello from a file"));
         std::thread::sleep(READ * 3);
-        let questions = |w: &PixelWindow| {
-            let all = w.screen.all.lock().unwrap();
-            all.windows(5).filter(|said| said == b"\x1b[16t").count()
-        };
+        let questions = PixelWindow::cells_asked;
         let (first, before) = (questions(&window), window.traced().len());
         let count = |w: &PixelWindow, words: &str| w.traced()[before..].matches(words).count();
         let shown_wide = |trace: &str, wide: u16| {
@@ -16029,8 +17240,7 @@ fn a_guess_and_a_late_answer_settle_the_window_once() {
             shown.filter(|(columns, _)| *columns == wide).count()
         };
         let guesses = |w: &PixelWindow| shown_wide(&w.traced()[before..], 145);
-        // A press and what became of it. Never while a question's wait reads the terminal itself,
-        // which loses it (#314).
+        // A press and what became of it.
         let press_after = |w: &mut PixelWindow, read: &str| {
             let ups = count(w, "window takes mouse Up(Left)");
             let press = PixelWindow::press_at(1500, 700);
@@ -16070,7 +17280,7 @@ fn a_guess_and_a_late_answer_settle_the_window_once() {
                 window.window_is((170, PixelWindow::CELLS.1), (20, 40));
                 assert_eq!(press(&mut window), Taken::Dropped, "{case}: changed again");
                 // In one read with that answer: it doesn't settle the window as it is now.
-                let answer = window.says_wide(19);
+                let answer = format!("{}\x1b[?62c", window.says_wide(19));
                 let late = press_after(&mut window, &answer);
                 assert_eq!(
                     late,
@@ -16081,7 +17291,8 @@ fn a_guess_and_a_late_answer_settle_the_window_once() {
                 continue;
             }
             std::thread::sleep(Duration::from_millis(80));
-            window.screen.send(window.says_wide(19).as_bytes());
+            let answer = format!("{}\x1b[?62c", window.says_wide(19));
+            window.screen.send(answer.as_bytes());
             // Before it can be asked again, 200 ms from a change.
             std::thread::sleep(Duration::from_millis(50));
             refused += usize::from(press(&mut window) == Taken::Dropped);
@@ -16109,6 +17320,11 @@ fn a_guess_and_a_late_answer_settle_the_window_once() {
             shown_wide(&trace, 145) > 0,
             "the guess never showed: {counts}"
         );
+        // An answer more than a second after its question, as where the guess took that long to
+        // draw, was given up: the size is asked once more then, once in a window.
+        let once_more =
+            asked_once_more(&trace).unwrap_or_else(|why| panic!("{why}: {counts}\n{trace}"));
+        let times = times + once_more;
         assert_eq!(asked, times, "{counts}\n{trace}");
         assert_eq!(
             shown.map(|(columns, _)| columns),
@@ -16382,7 +17598,8 @@ fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
         });
         ours.cloned().unwrap_or_default()
     };
-    answered_pid(&server);
+    let window = screen.child.process_id().unwrap();
+    assert_ne!(answered_pid(&server), u64::from(window));
     click_on(&mut screen, "Memory short");
     screen.wait_for("Memory is running short");
 }

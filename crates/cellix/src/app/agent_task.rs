@@ -1041,7 +1041,17 @@ mod tests {
         assert!(text.contains("2 turns  ·  2 test runs"), "{text}");
         // The latest step is chosen, with what it changed so far.
         assert!(text.contains("Turn 2"), "{text}");
-        assert!(text.contains("unpaid.rs"), "{text}");
+        // Its file on the page's own row under CHANGED, not the Explorer's.
+        let lines: Vec<&str> = text.lines().collect();
+        let heading = lines.iter().position(|l| l.contains("CHANGED  1 file"));
+        let heading = heading.unwrap_or_else(|| panic!("what it changed:\n{text}"));
+        let before = lines[heading].split("CHANGED").next().unwrap();
+        let from = before.chars().count();
+        let file: String = lines[heading + 1].chars().skip(from).collect();
+        assert!(
+            file.contains("unpaid.rs") && file.contains("-0"),
+            "{file:?}:\n{text}"
+        );
 
         // A plan version shows what was said about it and its own text.
         click_on(&mut app, MouseKind::Left, "Plan v1  sent back");

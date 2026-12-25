@@ -11,12 +11,14 @@ pub mod replies;
 
 pub use cellix_render::{band_key, row_key};
 pub use cells::{CURSOR_DEFAULT, CellBackend, cursor_styled};
-pub use detect::{background, background_in, cell_size, detect};
+pub use detect::{
+    ASK_CELL, ASK_CELL_CLOSED, ASK_COLOUR, REFRESH_TMUX_COLOUR, background_in, detect,
+};
 pub use files::TileFiles;
 pub use notify::{Notice, sequence as notification, terminal_names};
 pub use pixels::{Bleed, DEFAULT_QUOTA, OwnRows, PixelBackend, Placement, Smooth};
 pub use probe::{Env, Multiplexer, Tier, select_tier};
-pub use replies::{Replies, owed};
+pub use replies::{ABANDONED, Answer, Marks, Owed, PATIENCE, Replies, owed};
 
 use std::io::{self, Write};
 use std::time::{Duration, Instant};

@@ -114,6 +114,11 @@ impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
         let inp = self.inp.lock().unwrap_or_else(|e| e.into_inner());
         inp.writer_gone && inp.at == inp.bytes.len()
     }
+
+    fn gone(&self) -> bool {
+        let inp = self.inp.lock().unwrap_or_else(|e| e.into_inner());
+        inp.writer_gone
+    }
 }
 
 impl<Out, In> Drop for PipeEnd<Out, In> {
@@ -178,6 +183,8 @@ pub struct Stream<Out, In> {
     writer: Box<dyn Write + Send>,
     messages: Receiver<Option<In>>,
     ended: bool,
+    /// Set by the reading thread as the stream ends, ahead of what waits in `messages`.
+    gone: Arc<std::sync::atomic::AtomicBool>,
     options: StreamOptions,
     encoder: Encoder,
     kinds: PhantomData<fn(Out)>,
@@ -202,6 +209,8 @@ impl<Out: Message, In: Message> Stream<Out, In> {
     ) -> Self {
         let (sender, messages) = mpsc::channel();
         let armored = options.armor;
+        let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let goes = gone.clone();
         std::thread::spawn(move || {
             let mut reader: Box<dyn Read> = if armored {
                 Box::new(armor::Reader::new(BufReader::new(reader)))
@@ -215,6 +224,7 @@ impl<Out: Message, In: Message> Stream<Out, In> {
                 }
                 wake();
             }
+            goes.store(true, std::sync::atomic::Ordering::SeqCst);
             let _ = sender.send(None);
             wake();
         });
@@ -227,6 +237,7 @@ impl<Out: Message, In: Message> Stream<Out, In> {
             writer,
             messages,
             ended: false,
+            gone,
             options,
             encoder: Encoder::default(),
             kinds: PhantomData,
@@ -294,6 +305,10 @@ impl<Out: Message, In: Message> Conn<Out, In> for Stream<Out, In> {
 
     fn closed(&self) -> bool {
         self.ended
+    }
+
+    fn gone(&self) -> bool {
+        self.ended || self.gone.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 

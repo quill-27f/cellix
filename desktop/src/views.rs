@@ -334,15 +334,26 @@ impl Desktop {
         }
         // What Stop ends, by workspace: every program by name, whole and one to a line, what
         // the Stop sent stands for. Where it's shown, it lists the workspaces too.
-        let ending: Vec<(&Tab, &[String])> = (tabs.iter())
+        // What it may not reach is named apart: its end is promised to nobody (#347).
+        let ending: Vec<(&Tab, Vec<&str>, &[cellix_wire::MayRunOn])> = (tabs.iter())
             .map(|t| {
-                let ends = (t.client.stop_shown())
-                    .filter(|_| t.client.live())
-                    .map_or(&[][..], |(_, ends)| ends.as_slice());
-                (*t, ends)
+                let live = t.client.live();
+                let mut ends: Vec<&str> = (t.client.stop_shown().into_iter())
+                    .filter(|_| live)
+                    .flat_map(|(_, ends)| ends.iter().map(String::as_str))
+                    .collect();
+                let unsure = if live { t.client.may_run_on() } else { &[] };
+                for left in unsure {
+                    if let Some(at) = ends.iter().rposition(|end| *end == left.name) {
+                        ends.remove(at);
+                    }
+                }
+                (*t, ends, unsure)
             })
             .collect();
-        let listed = ending.iter().any(|(_, ends)| !ends.is_empty());
+        let ended = ending.iter().any(|(_, ends, _)| !ends.is_empty());
+        let unsure = ending.iter().any(|(_, _, unsure)| !unsure.is_empty());
+        let listed = ended || unsure;
         if tabs.len() > 1 && !listed {
             ScrollArea::vertical()
                 .max_height((size.y * 0.18).min(118.))
@@ -372,15 +383,22 @@ impl Desktop {
             Scope::Workspace => "this workspace closes",
             Scope::Machine => "these workspaces close",
         };
+        // Only those that answer are promised to end (#347).
+        let does = |all: &str| match (ended, unsure) {
+            (_, false) => format!("{named} ends {all}."),
+            (true, true) => format!("{named} ends those that answer."),
+            (false, true) => format!("{named} may not reach what runs."),
+        };
         if keep {
             ui.label(if self.closing.scope == Scope::Window {
-                format!("Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. {named} ends them.")
+                format!("Keep Running leaves sessions and their jobs running. Desktop reopens them, attached, next launch. {}", does("them"))
             } else {
-                format!("Keep Running leaves Cellix sessions available to reconnect. {named} ends running jobs.")
+                format!("Keep Running leaves Cellix sessions available to reconnect. {}", does("running jobs"))
             });
         } else if jobs {
             ui.label(format!(
-                "Some jobs cannot continue after {closes}. {named} ends running jobs."
+                "Some jobs cannot continue after {closes}. {}",
+                does("running jobs")
             ));
         }
         if listed {
@@ -392,8 +410,14 @@ impl Desktop {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 4.;
-                    ui.label(RichText::new(format!("{stop} ends")).strong());
-                    for (t, ends) in &ending {
+                    if ended {
+                        ui.label(RichText::new(format!("{stop} ends")).strong());
+                    }
+                    for (t, ends, unsure) in ending.iter().filter(|_| ended) {
+                        // Named below alone, where that's all it has.
+                        if ends.is_empty() && !unsure.is_empty() {
+                            continue;
+                        }
                         if tabs.len() > 1 {
                             ui.add_space(4.);
                             let row = format!("{}   ·   {}", t.entry.name, t.entry.destination());
@@ -405,8 +429,32 @@ impl Desktop {
                             ui.add(Label::new(RichText::new(row).weak()).wrap());
                         }
                         ui.indent(("ends", &t.entry.name), |ui| {
-                            for end in *ends {
-                                ui.add(Label::new(end.as_str()).wrap());
+                            for end in ends {
+                                ui.add(Label::new(*end).wrap());
+                            }
+                        });
+                    }
+                    if unsure {
+                        if ended {
+                            ui.add_space(6.);
+                        }
+                        ui.label(RichText::new("May run on after that").strong());
+                    }
+                    for (t, _, unsure) in ending.iter().filter(|(_, _, u)| !u.is_empty()) {
+                        if tabs.len() > 1 {
+                            ui.add_space(4.);
+                            let row = format!("{}   ·   {}", t.entry.name, t.entry.destination());
+                            ui.add(Label::new(RichText::new(row).weak()).wrap());
+                        }
+                        ui.indent(("may-run-on", &t.entry.name), |ui| {
+                            for left in *unsure {
+                                let how = if left.starting {
+                                    "still starting"
+                                } else {
+                                    "not answering"
+                                };
+                                let row = format!("{}   ·   {how}", left.name);
+                                ui.add(Label::new(row).wrap());
                             }
                         });
                     }

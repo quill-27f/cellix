@@ -201,26 +201,18 @@ impl App {
     /// Shows a session the folder's broker started, as a tab of its own or, for a helper,
     /// under its agent in the Agents list, without taking the keyboard or the pane.
     fn join_member(&mut self, socket: &Path) {
-        let known = |s: &Session| s.socket().is_some_and(|known| known == socket);
-        if self.dock.sessions.iter().any(known) {
-            return;
-        }
-        // Only in this workspace's own hold folder: the socket's own folder could be another's
+        // Its connection is the broker's to make, or a thread's, never this loop's. Only in this
+        // workspace's own hold folder: the socket's own folder could be another's
         // (972979ce review, 5).
-        let folder = crate::hold::folder_of(self.workspace.root());
-        let Ok(held) = crate::hold::Held::connect_in(socket, &folder) else {
-            return;
-        };
-        let Some(job) = crate::hold::job_beside(socket) else {
-            return;
-        };
-        let size = self.session_size().unwrap_or((80, 24));
-        if let Ok(mut session) = Session::join(&job.name, held, size, self.cell_size()) {
-            session.member = crate::hold::member_of(socket, &job);
-            session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
-            self.dock.sessions.push(session);
-            self.tab_orphans();
+        #[cfg(unix)]
+        if socket.parent() == Some(&crate::hold::folder_of(self.workspace.root())) {
+            let name = crate::hold::job_beside(socket).map(|job| job.name);
+            let found = [(name.unwrap_or_default(), socket.to_path_buf())];
+            self.ledger.enter(&found, false);
+            self.join_answered();
         }
+        #[cfg(not(unix))]
+        let _ = socket;
     }
 
     /// Tells the folder's broker how the person is typing in each agent's session, as it

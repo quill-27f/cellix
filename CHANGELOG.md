@@ -2,6 +2,38 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.6] - 2026-12-25
+
+Before you update:
+- **Restart running workspace servers after the update**, or the old version goes on running in them. Let your notebooks' cells finish and save the notebooks first.
+
+### Added
+- **Machine: what your computer is busy with, by workspace, agent and job.** A new tab beside Workspaces, All projects and Notifications, and a page of its own in Desktop's sidebar. The headline says whether memory is running short and which job holds the most. Below it, the machine's memory or CPU is drawn as an area for each workspace, everything else and what's free, then the totals with their last ten minutes, and a list of every workspace with its agents and their jobs. **Go to Tab** opens the agent. Open it with **View: Show Machine**. It reads the machine only while it's open, and it only shows: it ends or pauses nothing. What the system doesn't say is shown as not known, never as 0.
+- **Memory short.** When the machine runs low on memory, the bottom bar says so, and in Desktop the foot of the sidebar with how much is free. A press opens Machine.
+- **A short comment card says when your reply isn't on the document for sure.** In a narrow pane, a card you haven't pressed now shows its replies' count, and in red "yours may have been posted" or "yours wasn't posted". A press opens the card.
+
+### Fixed
+- **What you type as you come back to Cellix's window is no longer lost.** Cellix asks the terminal for its colours and the size of its letters then, and what you typed or pressed until the answer came, up to a quarter of a second or a second in tmux, went missing. It no longer waits for the answer. Moving or clicking the mouse in that moment no longer leaves pieces of the answer in your text, either.
+- **A stop reaches an agent that was only just started.** One that has no tab yet is in the question, in `cellix server ls` and in Desktop. While a stop is being decided nothing new starts, and one that can't be reached is named apart as what may run on, never promised to end.
+- **A stop that's refused stops nothing.** If what `cellix server stop` would end changes before the stop goes through, nothing is stopped, and your notebook's cells keep running.
+- **An agent that ended by itself just as you quit** is no longer named as one that may still be running. On a busy computer it could be.
+- **A workspace starts as soon as its server from before has let go of the folder.** A new server could end without a word in that moment.
+
+### Known
+- Machine works on macOS and Linux. For a workspace on another machine there's only the sign that memory is short, not the page. The tab's list doesn't keep its Memory and CPU headings in view as it scrolls.
+- The memory a program is charged with can include compressed or swapped memory, so the sizes can add up to more than what's in use. Where they do, Machine says so.
+- **A message to an agent that shows its answers as cards can wait for ever if git hangs** while Cellix saves a checkpoint before it, as with git-lfs and no network, or a network disk that's gone. The line says Working, and Esc doesn't end it. Close the tab and open it again.
+- **Undo Turn can leave an agent's first new files in place** where the checkpoint before the turn took longer than three seconds, as the first one in a very large project can. Look through the changed files after an undo there.
+- **Checkpoints are kept in the project's own git, under refs of their own.** Pushing a branch or an ordinary clone doesn't take them along. `git push --mirror`, a push of all refs, `git clone --mirror` and `git bundle --all` do, with small files that aren't in git, such as a `.env` that isn't ignored. Don't mirror a project you work on in Cellix.
+- **A file you ignore only after a checkpoint has seen it stays in later checkpoints**, with its new contents. And after an undo, look over files that were ignored at one time and not at another: Undo can take one away that you made, or bring back one you deleted. The next version mends both.
+- While another Cellix has the same folder open and is saving, the window waits for it. That's a moment, unless the other one hangs. What you type meanwhile isn't lost.
+- If saving the workspace fails after a `cellix server stop` was decided, the server stays, but the notebook's cells it ended have ended.
+- After an answer from the terminal was lost, presses in that window can be refused for up to 1.25 seconds as its size changes. Keys and the wheel go on.
+- An Esc pressed in the same instant as the terminal's answer arrives can be read as Alt with the answer's next letter, and be lost. Press it again.
+- Alt+Esc, or Esc twice at once, in the instant a terminal's answer arrives cut in two, can count as two presses of Esc.
+- A terminal that takes longer than a quarter of a second to answer can write its answer into the shell right after you leave Cellix, as before.
+- The other points under Known in 0.41.5 stand, except those about an agent started a moment before a stop, typing as you come back to the window, and a short card's replies, which are fixed here.
+
 ## [0.41.5] - 2026-12-25
 
 Before you update:

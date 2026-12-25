@@ -266,6 +266,14 @@ pub enum QuitResult {
     Unknown,
 }
 
+/// An agent that was started and has no tab: a Stop goes through without it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MayRunOn {
+    pub name: String,
+    /// It's still starting; else it doesn't answer.
+    pub starting: bool,
+}
+
 /// What Desktop's quit reads: today's `ClientState`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuitState {
@@ -281,6 +289,10 @@ pub struct QuitState {
     /// (`WireCommand::StopShown`), so nothing else is ended. None from before 1.34 (#107).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<String>,
+    /// Those of `ends` a Stop may not reach, so nobody is promised their end: not part of what
+    /// `stop` names, as it changes with an agent that's the same (1.47, #347).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_run_on: Vec<MayRunOn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<String>,
     /// Why the last Stop this window chose was let go, nothing stopped: its dialog comes back
