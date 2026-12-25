@@ -171,6 +171,18 @@ fn collect(mut child: Child, grace: Duration) {
     let _ = child.wait();
 }
 
+/// What a scene's picture of the page waits for.
+#[cfg(all(feature = "visual", unix))]
+#[derive(Default, PartialEq)]
+pub(super) enum Awaits {
+    #[default]
+    Nothing,
+    /// The sidebar's sign, which comes from the workspace's server, in its own time.
+    Sign,
+    /// A workspace standing in its box, by an ID that's asked for on a thread of its own.
+    InItsBox,
+}
+
 /// What a window keeps of its Machine page.
 #[derive(Default)]
 pub(super) struct Monitor {
@@ -187,6 +199,9 @@ pub(super) struct Monitor {
     /// A scene's: the frames drawn since the reader's first line.
     #[cfg(all(feature = "visual", unix))]
     frames: u32,
+    /// A scene's: what its picture waits for beside the reader's first line.
+    #[cfg(all(feature = "visual", unix))]
+    pub(super) awaits: Awaits,
     /// A scene's: the page is scrolled to its end.
     #[cfg(all(feature = "visual", unix))]
     pub(super) to_end: bool,
@@ -384,10 +399,15 @@ impl Desktop {
                 .is_some_and(|reader| reader.said);
             if read || self.monitor.failed.is_some() {
                 self.monitor.frames += 1;
-                // The sidebar's sign comes from the workspace's server, in its own time.
-                let signed = self.tabs.is_empty()
-                    || (self.tabs.iter()).any(|tab| tab.client.memory_short().is_some());
-                if self.monitor.frames > 20 && signed {
+                let come = match self.monitor.awaits {
+                    Awaits::Nothing => true,
+                    Awaits::Sign => {
+                        (self.tabs.iter()).any(|tab| tab.client.memory_short().is_some())
+                    }
+                    Awaits::InItsBox => (self.monitor.readings.lines().iter())
+                        .any(|line| matches!(line.key, Row::Away(_)) && line.under.is_some()),
+                };
+                if self.monitor.frames > 20 && come {
                     crate::visual::capture(ui.ctx(), "Machine");
                 }
                 ui.ctx().request_repaint();

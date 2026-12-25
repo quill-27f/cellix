@@ -1064,6 +1064,43 @@ fn a_held_rows_room_for_its_reason_is_not_settled_by_age_or_button() {
     }
 }
 
+/// A press on a reason before the page is drawn again picks no job come to its place.
+#[test]
+fn a_stale_press_on_a_reason_picks_no_other_job() {
+    let (_dir, mut spaces) = window(72);
+    let mut busy = short();
+    let jobs = &mut busy.workspaces[1].sessions[0].jobs;
+    *jobs = (0..6)
+        .map(|n| Job {
+            stop: Some(Stop::Not(Why::Tests)),
+            ..job(20 + n, &format!("job-{n}"), 60, 1.0, 1.0)
+        })
+        .collect();
+    spaces.machine_read(busy);
+    let reason = |spaces: &Workspaces| {
+        let text = screen(spaces).text();
+        text.lines()
+            .position(|line| line.contains("Can’t"))
+            .unwrap() as u16
+    };
+    let y = reason(&spaces);
+    seen(&mut spaces);
+    mouse(&mut spaces, MouseKind::ScrollDown, (10, y));
+    press(&mut spaces, (10, y));
+    assert_eq!(picked(&spaces), None, "{}", screen(&spaces).text());
+    let y = reason(&spaces);
+    seen(&mut spaces);
+    press(&mut spaces, (10, y));
+    assert!(
+        matches!(
+            picked(&spaces),
+            Some(crate::above::machine_page::Key::Job(_))
+        ),
+        "{}",
+        screen(&spaces).text()
+    );
+}
+
 #[test]
 fn stop_takes_no_key_or_press_before_its_question_has_been_seen() {
     let (_dir, mut spaces) = window(170);

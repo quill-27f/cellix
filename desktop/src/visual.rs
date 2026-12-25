@@ -326,6 +326,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             }
             app.page = Page::Machine;
             app.monitor.made_up_past();
+            app.monitor.awaits = monitor::Awaits::InItsBox;
             app.library.theme = if scene == "monitor-whole-light" {
                 Theme::Light
             } else {
@@ -1347,6 +1348,7 @@ if __name__ == "__main__":
     if scene == "monitor-sidebar" {
         app.page = Page::Machine;
         app.monitor.made_up_past();
+        app.monitor.awaits = monitor::Awaits::Sign;
     }
     Ok(app)
 }

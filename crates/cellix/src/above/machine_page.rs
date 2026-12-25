@@ -850,7 +850,7 @@ fn list(
 }
 
 /// Why the job above has no Stop, in the `rows` from row `r` down, under its name; gives the
-/// row after. A press on them is a press on that job's row.
+/// row after. A press on its words is a press on that job's row; a line kept empty takes none.
 fn reason(
     ink: &mut Ink,
     (x, r, right): (u16, u16, u16),
@@ -858,8 +858,12 @@ fn reason(
     key: &Key,
 ) -> u16 {
     let quiet = ink.theme.secondary_words();
-    let size = (right.saturating_sub(x), rows);
-    ink.spot((x, r), size, Hit::Machine(key.clone()));
+    let size = (right.saturating_sub(x), words.len() as u16);
+    if !words.is_empty() {
+        ink.spot((x, r), size, Hit::Machine(key.clone()));
+        // Seen with its row, so a press meant for it never picks one come to its place.
+        ink.mark((x, r), size, &Named::Machine(key.clone()));
+    }
     for (at, words) in (r..).zip(words) {
         ink.words((x, at), words, (quiet, false, NOTE), right);
     }

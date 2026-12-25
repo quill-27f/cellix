@@ -25144,5 +25144,12 @@
     "title": "The room a held row's reason takes is not settled by its age or button",
     "test": "a_held_rows_room_for_its_reason_is_not_settled_by_age_or_button",
     "passes": false
+  },
+  {
+    "id": "machine-page-stale-reason",
+    "milestone": 17,
+    "title": "A stale press on a reason picks no other job",
+    "test": "a_stale_press_on_a_reason_picks_no_other_job",
+    "passes": false
   }
 ]
