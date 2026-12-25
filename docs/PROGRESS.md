@@ -10115,3 +10115,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - The two over the cards that are lifted have it upwards: the top edge of Send was Check My Review's. It's Send's now, where Send is drawn: past the pane's foot nothing is pressed there (codex-review). Both are pressed to their painted edges sideways too.
 - The test presses each painted button of nine kinds of card, and those over it, at its corners, edges and middle, in panes from 24 columns to over 100 and with three sizes of cell.
 - Left: with the pointer on a button's foot it's the one under it that lights, as pointing goes by whole rows.
+
+## 2026-12-25 · The test of a helper from an older job presses its row (claude-pages)
+
+- Red on GitHub's Mac at 0.41.5, `a_helper_from_an_older_job_still_opens`: it pressed the last "claude-gate" on the screen, which is the line "claude-gate runs on; it's in Agents" at the foot, on every run, and nothing opened. It was green as "gate-ready" was on the screen all the same, in the name of the stand-in's file in the Explorer; on GitHub the Explorer hadn't listed that file yet.
+- It presses the row now and looks that the agent opened, and no stand-in's file is named by the words its agent says. Nothing Cellix does changes.

@@ -64,9 +64,15 @@ fn row_at(app: &App, words: &str) -> (u16, u16) {
 }
 
 /// A stand-in for an agent's program: it names itself in its terminal's title as Claude Code
-/// does, says `words`, and writes what it's sent to `heard`.
+/// does, says `words`, and writes what it's sent to `heard`. Its file isn't named by those
+/// words: the Explorer lists it, and a test that looks for them on the screen found them there
+/// with the agent's own screen never shown.
 fn stand_in(dir: &Path, title: &str, words: &str, heard: &Path) -> String {
-    let fake = dir.join(format!("fake-{words}"));
+    let fake = dir.join(format!("fake-{}", words.trim_end_matches("-ready")));
+    assert!(
+        !fake.ends_with(format!("fake-{words}")),
+        "the Explorer would say {words}"
+    );
     let script = format!(
         "#!/bin/sh\nprintf '\\033]0;{title}\\007'\necho {words}\nstty raw -echo 2>/dev/null\nexec cat > '{}'\n",
         heard.display()
@@ -977,10 +983,14 @@ fn a_helper_from_an_older_job_still_opens() {
     app.send_to_background(helper);
     app.dock.show_list();
     settle(&mut app);
-    let row = row_at(&app, "claude-gate");
+    assert!(!shows(&app, "gate-ready"), "not shown before the press");
+    // Its row, by its name and the title after it: the line saying it runs on names it too.
+    let row = row_at(&app, "claude-gate Cellix");
     press(&mut app, MouseKind::Left, row);
     settle(&mut app);
-    assert!(shows(&app, "gate-ready"), "{}", screen(&app).text());
+    let text = screen(&app).text();
+    assert_eq!(app.peek.as_deref(), Some("claude-gate"), "{text}");
+    assert!(shows(&app, "gate-ready"), "{text}");
 }
 
 /// A row that needs the person opens on what it asks, though its screen had been scrolled
