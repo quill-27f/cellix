@@ -62,18 +62,29 @@ pub struct Page {
     asking: Option<Asked>,
 }
 
+/// Why a stop answered for does nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Refused {
+    Ended,
+    /// It's another session's or workspace's now, or no longer one to stop from here.
+    Changed,
+}
+
 /// A job asked about before it's stopped, as it was when asked.
 pub(crate) struct Asked {
     pub id: ProcId,
     pub folder: PathBuf,
+    /// The session that had it.
+    socket: PathBuf,
+    /// Which asking this is, of all there have been: what's seen of one question is no word
+    /// of another.
+    pub serial: u64,
     words: String,
     by: String,
     since: u64,
     memory: Load,
     /// Whether the keyboard is on Stop, not on Keep Running.
     pub on_stop: bool,
-    /// When the question came up: Stop takes no answer before it has stood.
-    pub at: Instant,
 }
 
 impl Page {
@@ -285,19 +296,20 @@ impl Page {
     }
 
     /// Puts up the question for the job `id`, where it may be stopped.
-    pub(crate) fn ask_stop(&mut self, id: ProcId, now: Instant) {
+    pub(crate) fn ask_stop(&mut self, id: ProcId, serial: u64) {
         self.asking = self
             .find_job(id)
             .filter(|(.., job)| job.stops)
             .map(|(w, held, job)| Asked {
                 id,
                 folder: w.folder.clone(),
+                socket: held.socket.clone(),
+                serial,
                 words: job.words.clone(),
                 by: held.name.clone(),
                 since: job.since.as_secs(),
                 memory: job.load,
                 on_stop: false,
-                at: now,
             });
     }
 
@@ -308,12 +320,18 @@ impl Page {
         }
     }
 
-    /// Takes the question down: the job to stop, where it was answered so and may still be.
-    pub(crate) fn answer(&mut self, stop: bool) -> Option<Result<(PathBuf, ProcId), ()>> {
+    /// Takes the question down: the job to stop, where it was answered so and it's still the
+    /// one asked about, in the same session of the same workspace, and may be stopped.
+    pub(crate) fn answer(&mut self, stop: bool) -> Option<Result<(PathBuf, ProcId), Refused>> {
         let asked = self.asking.take()?;
         stop.then(|| match self.find_job(asked.id) {
-            Some((.., job)) if job.stops => Ok((asked.folder, asked.id)),
-            _ => Err(()),
+            None => Err(Refused::Ended),
+            Some((w, held, job))
+                if w.folder == asked.folder && held.socket == asked.socket && job.stops =>
+            {
+                Ok((asked.folder, asked.id))
+            }
+            Some(_) => Err(Refused::Changed),
         })
     }
 
@@ -1042,15 +1060,22 @@ fn spark(ink: &mut Ink, (at, r, right): (f32, u16, u16), page: &Page, of_cpu: bo
     end
 }
 
-/// The question before a job is stopped, in the middle of the page.
+/// The question before a job is stopped, in the middle of the page: every word of it whole,
+/// wrapped, with the workspace's folder on a line of its own. Where the window has no room
+/// for all of it, there's no Stop.
 pub(super) fn question(ink: &mut Ink, asked: &Asked) {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     let area = ink.area;
     let wide = 62.min(area.w.saturating_sub(2));
-    let x = area.x + (area.w - wide) / 2;
-    let top = area.h.saturating_sub(8) / 2;
+    let inner = wide.saturating_sub(4).max(4);
+    let measure = ink.measure;
+    let wrapped = |words: &str, bold: bool| {
+        crate::threads::wrap_in(words, f32::from(inner), font(100, bold), measure)
+    };
     let title = format!("Stop {} in {}?", asked.words, name_of(&asked.folder));
+    let title = wrapped(&title, true);
+    let folder = wrapped(&super::tilde(&asked.folder, None), false);
     let started = format!(
         "{} started it {} ago. It holds {}.",
         asked.by,
@@ -1061,10 +1086,30 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
         "{} sees that it was stopped. Nothing else is stopped.",
         asked.by
     );
-    if ink.measure.in_cells() {
-        block(ink, (x, x + wide), (top, top + 8), theme.popup);
+    let body = [wrapped(&started, false), wrapped(&told, false)].concat();
+    let (stop, keep) = ("Stop the Job", "Keep Running");
+    let buttons = ink.button_width(stop) + ink.button_width(keep) + 1;
+    // A row of air above, between the three parts, and below.
+    let needed = (title.len() + folder.len() + body.len() + 5) as u16;
+    let whole = needed <= area.h && buttons <= inner;
+    let lines: Vec<(String, bool)> = if whole {
+        let title = title.into_iter().map(|words| (words, true));
+        let folder = folder.into_iter().map(|words| (words, false));
+        (title.chain(folder))
+            .chain([(String::new(), false)])
+            .chain(body.into_iter().map(|words| (words, false)))
+            .collect()
     } else {
-        let rows = (f32::from(top), f32::from(top + 8));
+        let small = wrapped("Make the window larger to stop this job.", false);
+        small.into_iter().map(|words| (words, false)).collect()
+    };
+    let high = (lines.len() as u16 + 4).min(area.h);
+    let x = area.x + area.w.saturating_sub(wide) / 2;
+    let top = area.h.saturating_sub(high) / 2;
+    if ink.measure.in_cells() {
+        block(ink, (x, x + wide), (top, top + high), theme.popup);
+    } else {
+        let rows = (f32::from(top), f32::from(top + high));
         ink.panel(
             (f32::from(x), f32::from(wide)),
             rows,
@@ -1072,18 +1117,23 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
         );
     }
     let (left, right) = (x + 2, x + wide - 2);
-    ink.words((left, top + 1), &title, (theme.text.fg, true, 100), right);
-    let mut r = top + 3;
-    for words in [started, told] {
-        r += ink.para((left, r), &words, (quiet, 100), right);
+    let mut r = top + 1;
+    for (words, bold) in &lines {
+        let color = if *bold { theme.text.fg } else { quiet };
+        ink.words((left, r), words, (color, *bold, 100), right);
+        r += 1;
     }
-    let r = (r + 1).min(top + 6);
-    let stop = "Stop the Job";
-    let keep = "Keep Running";
+    let r = (r + 1).min(top + high.saturating_sub(2));
     let at_stop = right.saturating_sub(ink.button_width(stop));
-    let at_keep = at_stop.saturating_sub(ink.button_width(keep) + 1);
-    ink.button((at_keep, r), keep, !asked.on_stop, Hit::KeepRunning);
-    ink.button((at_stop, r), stop, asked.on_stop, Hit::StopJob);
+    let at_keep = match whole {
+        true => at_stop.saturating_sub(ink.button_width(keep) + 1),
+        false => right.saturating_sub(ink.button_width(keep)).max(x),
+    };
+    let on_keep = !whole || !asked.on_stop;
+    ink.button((at_keep, r), keep, on_keep, Hit::KeepRunning);
+    if whole {
+        ink.button((at_stop, r), stop, asked.on_stop, Hit::StopJob);
+    }
 }
 
 /// The workspaces, their agents and their jobs; gives the row after it.

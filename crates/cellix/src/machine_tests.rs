@@ -532,14 +532,49 @@ fn press_last(spaces: &mut Workspaces, text: &str) {
     press(spaces, (at.0 + 1, at.1));
 }
 
+/// Draws and has the window show it, as its client does.
+fn seen(spaces: &mut Workspaces) {
+    screen(spaces);
+    spaces.presented();
+}
+
+/// The question about harbor's `cargo test`, asked by its keys.
+fn ask_about_the_test(spaces: &mut Workspaces) {
+    for _ in 0..3 {
+        key(spaces, Key::Down);
+    }
+    key(spaces, Key::Enter);
+    assert!(
+        screen(spaces).text().contains("Stop cargo test in harbor?"),
+        "{}",
+        screen(spaces).text()
+    );
+}
+
+/// Right to Stop, and Enter.
+fn answer_stop(spaces: &mut Workspaces) {
+    key(spaces, Key::Right);
+    key(spaces, Key::Enter);
+}
+
+fn the_test() -> Option<(PathBuf, ProcId)> {
+    Some((
+        PathBuf::from("/made-up/harbor"),
+        ProcId {
+            pid: 10,
+            started: 1,
+        },
+    ))
+}
+
 #[test]
 fn a_job_is_stopped_only_after_the_question_is_answered_so() {
     let (_dir, mut spaces) = window(170);
     spaces.machine_read(short());
-    press_last(&mut spaces, "Stop…");
+    ask_about_the_test(&mut spaces);
     let text = screen(&spaces).text();
     for words in [
-        "in harbor?",
+        "/made-up/harbor",
         "Claude 1 started it",
         "Claude 1 sees that it was stopped. Nothing else is stopped.",
         "Keep Running",
@@ -548,58 +583,185 @@ fn a_job_is_stopped_only_after_the_question_is_answered_so() {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     // Keep Running has the keyboard: Enter keeps it.
+    seen(&mut spaces);
     key(&mut spaces, Key::Enter);
     assert!(!screen(&spaces).text().contains("Keep Running"));
     assert_eq!(spaces.take_job_stop(), None);
 
-    // The first row's test, by its keys: harbor, Claude 1, cargo test.
-    for _ in 0..3 {
-        key(&mut spaces, Key::Down);
-    }
     key(&mut spaces, Key::Enter);
-    assert!(
-        screen(&spaces)
-            .text()
-            .contains("Stop cargo test in harbor?")
-    );
-    key(&mut spaces, Key::Right);
-    key(&mut spaces, Key::Enter);
-    assert_eq!(
-        spaces.take_job_stop(),
-        Some((
-            PathBuf::from("/made-up/harbor"),
-            ProcId {
-                pid: 10,
-                started: 1
-            }
-        ))
-    );
+    seen(&mut spaces);
+    answer_stop(&mut spaces);
+    assert_eq!(spaces.take_job_stop(), the_test());
     assert_eq!(spaces.take_job_stop(), None, "once");
+}
+
+#[test]
+fn stop_takes_no_key_or_press_before_its_question_has_been_seen() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let clock = spaces.app_mut().stop_clock();
+    spaces.app_mut().arm_dialogs();
+    seen(&mut spaces);
+    ask_about_the_test(&mut spaces);
+    // Never presented, however long it's been.
+    clock.advance(crate::app::DIALOG_ARM * 3);
+    answer_stop(&mut spaces);
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None, "not presented");
+
+    seen(&mut spaces);
+    clock.advance(Duration::from_millis(100));
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None, "just come");
+
+    // The window changes size: its time starts again.
+    clock.advance(crate::app::DIALOG_ARM);
+    spaces.resized();
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None, "moved");
+
+    seen(&mut spaces);
+    clock.advance(crate::app::DIALOG_ARM);
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), the_test(), "once it has stood");
+}
+
+#[test]
+fn another_tab_takes_the_question_down() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    ask_about_the_test(&mut spaces);
+    seen(&mut spaces);
+    press_on_tab(&mut spaces, "Notifications");
+    press_on_tab(&mut spaces, "Machine");
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
 }
 
 #[test]
 fn a_job_that_ended_while_asked_about_is_not_stopped() {
     let (_dir, mut spaces) = window(170);
     spaces.machine_read(short());
-    for _ in 0..3 {
-        key(&mut spaces, Key::Down);
-    }
-    key(&mut spaces, Key::Enter);
+    ask_about_the_test(&mut spaces);
     // The number is another process's now.
     let mut after = short();
     after.workspaces[1].sessions[0].jobs[0].id.started = 2;
     spaces.machine_read(after);
-    press_last(&mut spaces, "Stop the Job");
+    seen(&mut spaces);
+    answer_stop(&mut spaces);
     assert_eq!(spaces.take_job_stop(), None);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.app().message_for_test(), crate::above::JOB_ENDED);
+}
+
+#[test]
+fn a_job_that_changed_hands_or_stops_no_longer_is_not_stopped() {
+    let moved = |busy: &mut Busy| {
+        let job = busy.workspaces[1].sessions[0].jobs.remove(0);
+        busy.workspaces[1].sessions[1].jobs.push(job);
+    };
+    let held = |busy: &mut Busy| busy.workspaces[1].sessions[0].jobs[0].stops = false;
+    for change in [&moved as &dyn Fn(&mut Busy), &held] {
+        let (_dir, mut spaces) = window(170);
+        spaces.machine_read(short());
+        ask_about_the_test(&mut spaces);
+        let mut after = short();
+        change(&mut after);
+        spaces.machine_read(after);
+        seen(&mut spaces);
+        answer_stop(&mut spaces);
+        assert_eq!(spaces.take_job_stop(), None);
+        assert_eq!(spaces.app().message_for_test(), crate::above::JOB_CHANGED);
+    }
+}
+
+#[test]
+fn the_question_shows_a_long_command_whole_and_offers_no_stop_it_cannot_show() {
+    let long = format!(
+        "cargo test {}the-end-that-differs",
+        "a-long-name-".repeat(8)
+    );
+    for (width, pixels) in [(170, false), (72, false), (170, true)] {
+        let (_dir, mut spaces) = window(width);
+        if pixels {
+            let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+            spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+        }
+        let mut busy = short();
+        busy.workspaces[1].sessions[0].jobs[0].words = long.clone();
+        spaces.machine_read(busy);
+        for _ in 0..3 {
+            key(&mut spaces, Key::Down);
+        }
+        key(&mut spaces, Key::Enter);
+        let text = screen(&spaces).text();
+        for words in ["differs", "/made-up/harbor", "Stop the Job"] {
+            assert!(text.contains(words), "{width} {words:?} missing:\n{text}");
+        }
+    }
+    // A window too short for all of it: no Stop, by no key.
+    let (_dir, mut spaces) = window(170);
+    spaces.handle(Event::Resize(170, 11));
+    spaces.machine_read(short());
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    key(&mut spaces, Key::Enter);
+    seen(&mut spaces);
+    let text = screen(&spaces).text();
+    assert!(text.contains("Make the window larger"), "{text}");
+    assert!(!text.contains("Stop the Job"), "{text}");
+    answer_stop(&mut spaces);
+    assert_eq!(spaces.take_job_stop(), None);
+}
+
+/// Presses a tab of the layer by its name, on the top row.
+fn press_on_tab(spaces: &mut Workspaces, name: &str) {
+    let line = screen(spaces).row_text(0);
+    let at = line
+        .find(name)
+        .unwrap_or_else(|| panic!("no {name}: {line}"));
+    press(spaces, (line[..at].chars().count() as u16 + 1, 0));
+}
+
+/// Another workspace with two terminals, the first kept as the made-up Claude 1's socket
+/// names it: the window, the machine whose harbor is that workspace, and that tab's place.
+fn two_tabs() -> (tempfile::TempDir, Workspaces, Busy, usize) {
+    let (dir, mut spaces) = window(170);
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let at = spaces.open(other.clone());
+    let target = spaces.list[at].space.tab_for("Claude Code", "s1");
+    spaces.list[at].space.tab_for("Codex", "s2");
+    spaces.list[at].space.dock.sessions[target].kept_for_test = Some("Claude-1".to_string());
+    spaces.switch(0);
+    spaces.app_mut().run(Command::ShowMachine);
+    spaces.poll();
+    let mut busy = short();
+    busy.workspaces[1].folder = other;
+    (dir, spaces, busy, target)
 }
 
 #[test]
 fn go_to_tab_leaves_the_layer_for_the_workspace_of_the_session() {
-    let (dir, mut spaces) = window(170);
-    let mut busy = short();
-    busy.workspaces[1].folder = dir.path().join("harbor");
-    spaces.machine_read(busy);
-    press_last(&mut spaces, "Go to Tab");
-    assert!(spaces.layer.is_none());
-    assert_eq!(spaces.space().root(), dir.path().join("harbor"));
+    for button in ["Go to Tab", "Go to Claude 1"] {
+        let (_dir, mut spaces, busy, target) = two_tabs();
+        spaces.machine_read(busy);
+        let grid = screen(&spaces);
+        // The headline's button, or the one on Claude 1's row.
+        let y = match button {
+            "Go to Claude 1" => (0..grid.height())
+                .find(|y| grid.row_text(*y).contains(button))
+                .unwrap(),
+            _ => row(&spaces, "Claude 1"),
+        };
+        let line = grid.row_text(y);
+        let x = line
+            .find(button)
+            .unwrap_or_else(|| panic!("{}", grid.text()));
+        press(&mut spaces, (line[..x].chars().count() as u16 + 1, y));
+        assert!(spaces.layer.is_none(), "{button}");
+        assert_eq!(spaces.active, 1, "{button}");
+        assert_eq!(spaces.list[1].space.dock.active, Some(target), "{button}");
+    }
 }

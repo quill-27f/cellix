@@ -477,6 +477,8 @@ pub fn outcome_words(outcome: cellix_wire::ListOutcome) -> Option<&'static str> 
 const ALLOW: &str = "Allow";
 const DENY: &str = "Deny";
 
+/// Stop answered for a job that's another's now, or no longer one to stop.
+pub const JOB_CHANGED: &str = "Nothing was done: that job changed, and can't be stopped from here";
 /// Stop answered after the job had ended.
 pub const JOB_ENDED: &str = "Nothing was done: that job has ended";
 
@@ -1300,12 +1302,13 @@ pub fn draw(
         }
     };
     spots.append(&mut ink.spots);
-    let marks = std::mem::take(&mut ink.marks);
+    let mut marks = std::mem::take(&mut ink.marks);
     if layer.tab == Tab::Machine
         && let Some(asked) = layer.machine_page.asked()
     {
         // The question stands over the page, and only its own buttons and the tabs act.
         spots.retain(|(rect, _)| rect.y == sheet.y);
+        marks.clear();
         let mut ink = Ink {
             grid: grid.as_deref_mut(),
             theme,

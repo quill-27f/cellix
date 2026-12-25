@@ -5052,8 +5052,10 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
   to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
   which asks first, naming the job, who started it and what it holds: Keep Running has the
-  keyboard, and Stop takes no answer before the question has stood, nor for a job that has ended
-  since (by process id and start time). Up and Down pick a row, Enter opens or shuts a workspace,
+  keyboard, and Stop takes no key or press before the window has shown that question, with Stop
+  where it is, as long as other dangerous questions stand; another tab takes it down; where the
+  window has no room for all of its words there is no Stop; and a job that has ended, changed its
+  workspace or session, or can no longer be stopped, is left alone and the status bar says which. Up and Down pick a row, Enter opens or shuts a workspace,
   goes to a session's tab or asks about a job, m and c draw by memory or cores, and Escape lets
   the row go before it goes back. Terminal only so far.
 - **Notifications**: what needs the person (permission, a question, a plan, and what Compass

@@ -228,6 +228,12 @@ pub struct Workspaces {
     layer_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
     /// Each Allow and Deny the layer last drew.
     answer_drawn: std::cell::RefCell<Vec<AnswerButton>>,
+    /// Where the layer last drew the Stop of its question, and which asking that was; and
+    /// since when the window has shown it there.
+    stop_drawn: std::cell::Cell<Option<(Rect, u64)>>,
+    stop_shown: crate::shown::Shown<(Rect, u64)>,
+    /// Stops asked about so far.
+    asks: u64,
     /// What came of the last row's answer pressed here, where it didn't answer, shown in the
     /// layer while it's up, whichever workspace answered (codex-106 on 6aaa16f3, 6 and 7).
     answer_note: Option<&'static str>,
@@ -340,6 +346,9 @@ impl Workspaces {
             folds: std::cell::RefCell::default(),
             layer_rows: std::cell::RefCell::default(),
             answer_drawn: std::cell::RefCell::default(),
+            stop_drawn: std::cell::Cell::default(),
+            stop_shown: Default::default(),
+            asks: 0,
             answer_note: None,
             answer_buttons: Vec::new(),
         }
@@ -364,6 +373,7 @@ impl Workspaces {
         }
         if !focused {
             self.answer_buttons.clear();
+            self.stop_shown.unseen();
         }
         // Back in front, what wasn't told yet can be seen.
         if focused {
@@ -619,12 +629,15 @@ impl Workspaces {
         for (_, shown) in &mut self.answer_buttons {
             shown.reading(at);
         }
+        self.stop_shown.reading(at);
     }
 
     /// Whether a dialog of any workspace is timed now: only then does the loop ask the
     /// terminal its size before input acts (claude-5 on #138, g).
     pub fn timing(&self) -> bool {
-        self.list.iter().any(|w| w.space.timing()) || !self.answer_buttons.is_empty()
+        self.list.iter().any(|w| w.space.timing())
+            || !self.answer_buttons.is_empty()
+            || self.stop_shown.timing()
     }
 
     /// A look for input after the last presentation found none waiting: what that
@@ -640,6 +653,7 @@ impl Workspaces {
         for (_, shown) in &mut self.answer_buttons {
             shown.quiet(now);
         }
+        self.stop_shown.quiet(now);
     }
 
     /// The screen just written shows what the layer last drew: the Allow and Deny it drew
@@ -649,8 +663,10 @@ impl Workspaces {
         let drawn = self.answer_drawn.borrow().clone();
         if self.layer.is_none() || self.choosing || !self.focused {
             self.answer_buttons.clear();
+            self.stop_shown.unseen();
             return;
         }
+        self.stop_shown.presented(self.stop_drawn.get());
         let mut was = std::mem::take(&mut self.answer_buttons);
         for button in drawn {
             let mut shown = (was.iter().position(|(b, _)| *b == button))
@@ -669,6 +685,7 @@ impl Workspaces {
             workspace.space.unseen();
         }
         self.answer_buttons.clear();
+        self.stop_shown.unseen();
     }
 
     /// The window changed with a button down: what's being dragged is let go of, in whichever
@@ -2816,6 +2833,10 @@ impl Workspaces {
         }
         let fresh = self.layer.is_none();
         let layer = self.layer.get_or_insert_with(|| Layer::new(tab));
+        if layer.tab != tab {
+            layer.machine_page.answer(false);
+            self.stop_shown.unseen();
+        }
         layer.tab = tab;
         layer.choosing = false;
         if fresh {
@@ -3022,10 +3043,27 @@ impl Workspaces {
     fn draw_layer(&self, grid: &mut Grid, record: &crate::rows_shown::Recording) {
         let laid = self.lay_out_layer(Some(grid));
         self.layer_rows.borrow_mut().note(record, laid.lines());
+        self.stop_drawn.set(self.stop_on(&laid));
         // Timed from their presenting, not from here (`present_answer_buttons`).
         *self.answer_drawn.borrow_mut() = (laid.spots.iter())
             .filter_map(|(rect, hit)| self.answer_button(*rect, hit))
             .collect();
+    }
+
+    /// Where `laid` has the question's Stop, and which asking it is.
+    fn stop_on(&self, laid: &crate::above::Laid) -> Option<(Rect, u64)> {
+        let asked = self.layer.as_ref()?.machine_page.asked()?;
+        let (rect, _) = (laid.spots.iter()).find(|(_, hit)| *hit == LayerHit::StopJob)?;
+        Some((*rect, asked.serial))
+    }
+
+    /// Whether the window has shown this question's Stop, where it is now, for as long as a
+    /// button that ends something must stand before it takes a press or a key.
+    fn stop_stood(&self) -> bool {
+        let (now, arm) = self.press_clock();
+        let there = self.stop_on(&self.lay_out_layer(None));
+        (self.stop_shown.seen(now))
+            .is_some_and(|(shown, ms)| Some(shown) == there && u128::from(ms) >= arm.as_millis())
     }
 
     /// The Allow or Deny at `rect`, as the layer's button clock names it.
@@ -3308,9 +3346,10 @@ impl Workspaces {
                 self.list[at].space.look_at_agent(&named);
             }
             LayerHit::AskStop(id) => {
-                let now = self.press_clock().0;
+                self.asks += 1;
+                self.stop_shown.unseen();
                 if let Some(layer) = &mut self.layer {
-                    layer.machine_page.ask_stop(id, now);
+                    layer.machine_page.ask_stop(id, self.asks);
                 }
             }
             LayerHit::KeepRunning => {
@@ -3318,19 +3357,19 @@ impl Workspaces {
                     layer.machine_page.answer(false);
                 }
             }
+            // By key or by press, only once it has been seen.
             LayerHit::StopJob => {
-                let (now, arm) = self.press_clock();
+                if !self.stop_stood() {
+                    return;
+                }
                 let Some(layer) = &mut self.layer else {
                     return;
                 };
-                let stood = (layer.machine_page.asked())
-                    .is_some_and(|a| now.saturating_duration_since(a.at) >= arm);
-                if !stood {
-                    return;
-                }
+                use crate::above::machine_page::Refused;
                 match layer.machine_page.answer(true) {
                     Some(Ok(job)) => self.job_stop = Some(job),
-                    Some(Err(())) => self.space().say(crate::above::JOB_ENDED),
+                    Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
+                    Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
                     None => {}
                 }
             }
