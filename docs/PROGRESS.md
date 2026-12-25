@@ -10187,3 +10187,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - **Not proven by a test:** that hosts that say nothing hold an open up for two seconds at most. The test proves they're all asked at once and that it waits, not that it stops waiting by then.
 - A trial build for Windows found `hold::shown` called where it was unix's alone, and an import only unix uses. By reading, three helpers only unix tests call would be next, as dead code: they're unix's now too. Everything unix-only that the new tests use is behind the same cfg.
 - **Not run:** Linux, Windows with these cfgs, the whole suites, `harness/x verify` and wire 1.47's golden.
+
+## 2026-12-25 · A quit that waited passes the one check again (#347, claude-stop)
+
+- The whole lib suite, run first on the join of 0.41.6, found two reds that runs by name had missed. Both were #347's, not the join's.
+- `every_way_out_passes_the_one_check` was right: a Stop and Quit that waited for what was just started went on by the check from before its wait, though the windows go on meanwhile. It passes `clear_to_quit` again now, in the window that asked.
+- codex-review found two more on the way. With a tab's close waiting for its kernel, the second check wiped what that close goes on with: the quit now gives way to any question that's up, and `wait_for_stop` no longer assigns where its question wasn't asked. And whether it waits and whether it gives way were two looks at a live ledger: they're one now. By reading, no other decision of the gate rests on two looks that could end more than was agreed to.
+- `a_child_runs_on_while_its_parent_cant_be_reached`: its stand-in said who it was on each new connection and dropped it again, and the ledger tries a lost one again, so it was reached in turns. Red 5 times of 10 before, 0 of 10 on 0.41.5, 0 of 10 now. The stand-in drops or hangs without a word after its first drop, as a real host that can't take a viewer does, and that never counts as reached. It counts a viewer only where that's still there as it's let go, by a read of the socket itself: the first connection is only a look at whether the host answers.
+- Left as it is: a host lets a viewer go that's over 4 MB behind and has read nothing for two seconds. Where Cellix keeps falling behind so, "can't be reached" comes and goes, and is true each time.
+- On the Mac, at 35506dc89: fmt and Clippy clean, the whole lib suite, 3089 passed and 7 ignored, and 18 of the server's PTY tests. Four breaks, one each, turned their own test red 10 times of 10.
+- **Not run:** Linux, Windows, Desktop again, the other suites and `harness/x verify`.

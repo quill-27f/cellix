@@ -1354,6 +1354,41 @@ impl Core {
             .is_some_and(|quit| (self.shut(quit.stop) && self.caught_up()) || now >= quit.by)
     }
 
+    /// The quit `stop`, held, goes on in the window that asked, unless the one check stops it.
+    fn quit_goes_on(&mut self, stop: u64) {
+        if let Some(quit) = &mut self.quitting {
+            quit.held = false;
+        }
+        let goes = match self.app.quit_by() {
+            Some(view) => self.app.with_view(view, |app| app.resume_quit(stop)),
+            None => self.app.resume_quit(stop),
+        };
+        if !goes {
+            self.quit_over();
+        }
+    }
+
+    /// A quit that waited is over where another question came up meanwhile, such as a tab's close
+    /// that stops its cells: that question stays, with what it goes on with, and only the window
+    /// that asked for the quit is told (codex-review on #347's gate).
+    fn quit_gives_way(&mut self, asker: Option<u64>) {
+        let view = self.app.quit_by();
+        self.app.retire_quit();
+        self.app.take_stop_by();
+        self.quit_over();
+        if let Some(view) = view {
+            self.app.with_view(view, |app| {
+                app.stop_let_go(
+                    "Another question came up while the Stop waited, so nothing was stopped: \
+                     answer it, then stop again",
+                );
+            });
+        }
+        if let Some(Asker::Client(index)) = asker.and_then(|number| self.asker(number)) {
+            self.clients[index].quit = QuitResult::Cancelled;
+        }
+    }
+
     /// The window's quit is decided, or came to nothing: launches may begin again unless it was.
     fn quit_over(&mut self) {
         if let Some(quit) = self.quitting.take() {
@@ -2536,7 +2571,6 @@ impl Core {
     /// Where a quit asked in a client has got to: stopped, the server ends with its sessions;
     /// kept running, the clients go and the server stays while anything runs.
     fn settle_quit(&mut self, now: Instant) {
-        let asking = self.app.asking();
         let held = (self.quitting.as_ref()).filter(|quit| quit.held);
         if let Some((stop, asker)) = held.map(|quit| (quit.stop, quit.asker)) {
             // Its window gone, or going with what it sent not yet read, it's taken back.
@@ -2547,12 +2581,15 @@ impl Core {
             if !self.app.holds_quit(stop) {
                 self.quit_over();
             } else if self.quit_ready(now) {
-                if let Some(quit) = &mut self.quitting {
-                    quit.held = false;
+                // Inside that one look: the broker may settle the last launch between two.
+                if self.app.asking() {
+                    self.quit_gives_way(asker);
+                } else {
+                    self.quit_goes_on(stop);
                 }
-                self.app.resume_quit(stop);
             }
         }
+        let asking = self.app.asking();
         match self.app.take_quit() {
             Some(false) if self.quit_waits(now) => {}
             // Stopped, it ends once what it holds is on disk; until then the windows keep their

@@ -4649,11 +4649,173 @@ fn run_its_cell(core: &mut Core, dir: &std::path::Path) {
         words = {'output_type': 'stream', 'name': 'stdout', 'text': 'its last words'}\n\
         say(id=job['id'], output=words)\n\
         say(gone=True)\n";
+    run_a_cell(core, dir, RUNNER);
+}
+
+/// Runs the notebook's cell by `code`, which stands in for the kernel's runner.
+#[cfg(unix)]
+fn run_a_cell(core: &mut Core, dir: &std::path::Path, code: &str) {
     let runner = dir.join("runner.py");
-    std::fs::write(&runner, RUNNER).unwrap();
+    std::fs::write(&runner, code).unwrap();
     let command = ["python3", "-I", runner.to_str().unwrap()].map(String::from);
     core.app_mut().run_cells_for_test(command.to_vec());
     assert_eq!(core.app().kernels_busy().len(), 1, "SET-UP: nothing runs");
+}
+
+/// A window's Stop and Quit that waited passes the one check again as it goes on: a cell run
+/// meanwhile left a result its Don't Save was never about, so it's asked about, with nothing
+/// stopped and all of it kept. That answered, the quit goes through (#347's gate, joined with
+/// #322).
+#[cfg(unix)]
+#[test]
+fn a_quit_that_waited_asks_about_a_result_that_came_meanwhile() {
+    const RUNNER: &str = "import json, sys\n\
+        def say(**said): print(json.dumps(said), flush=True)\n\
+        say(ready=True)\n\
+        job = json.loads(sys.stdin.readline())\n\
+        words = {'output_type': 'stream', 'name': 'stdout', 'text': 'came meanwhile'}\n\
+        say(id=job['id'], output=words)\n\
+        say(id=job['id'], done=True, count=1)\n\
+        for line in sys.stdin: pass\n\
+        say(gone=True)\n";
+    let (dir, mut core, _) = core_with_a_silent_lead();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let recorded = || {
+        let folder = crate::hold::folder_of(&root);
+        std::fs::read_to_string(folder.join("state.json")).unwrap()
+    };
+    core.app_mut().showing_answer = Some((0, 0));
+    let mut window = attach(&mut core, (100, 30));
+    open_a_notebook(&mut core, dir.path());
+    let typed = cellix_wire::Input::Text("mine".into());
+    window.send(&ClientMsg::Input(typed)).unwrap();
+    let now = Instant::now();
+    core.step(now);
+    let view = core.clients[0].view;
+    core.app_mut().with_view(view, |app| {
+        let shown = app.stop_shown().1;
+        assert!(app.quit_choosing(false, Some(&shown)));
+        app.answer_for_test("Don't Save");
+    });
+    assert!(!core.step(now).ended);
+    assert!(
+        core.app().ledger.may_begin().is_err(),
+        "SET-UP: it didn't wait"
+    );
+    run_a_cell(&mut core, dir.path(), RUNNER);
+    steps_until(&mut core, now, |core| core.app().kernels_busy().is_empty());
+
+    let later = now + Duration::from_secs(3);
+    assert!(!core.step(later).ended, "it went past a result nobody saw");
+    assert!(core.app().question_for_test().is_some(), "it never asked");
+    assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+    core.step(later + TICK);
+    let record = recorded();
+    assert!(record.contains("mine"), "{record}");
+    assert!(record.contains("came meanwhile"), "{record}");
+
+    (core.app_mut()).with_view(view, |app| app.answer_for_test("Don't Save"));
+    assert!(!core.step(later + TICK * 2).ended, "SET-UP: it didn't wait");
+    assert!(core.step(later + Duration::from_secs(9)).ended);
+    assert!(!recorded().contains("mine"), "Don't Save kept it");
+}
+
+/// A window's Stop and Quit that waited gives way to a question that came up meanwhile: a
+/// notebook's tab closed with its cell running, whose kernel ends only after the quit's deadline,
+/// closes all the same. The quit is over, its window is told, and launches may begin again
+/// (codex-review on #347's gate).
+#[cfg(unix)]
+#[test]
+fn a_quit_that_waited_gives_way_to_a_close_that_waits_for_its_kernel() {
+    const RUNNER: &str = "import json, os, sys, time\n\
+        def say(**said): print(json.dumps(said), flush=True)\n\
+        say(ready=True)\n\
+        for line in sys.stdin: pass\n\
+        while not os.path.exists(sys.argv[0] + '.go'): time.sleep(0.01)\n\
+        say(gone=True)\n";
+    let (dir, mut core, _) = core_with_a_silent_lead();
+    core.app_mut().showing_answer = Some((0, 0));
+    let mut window = attach(&mut core, (100, 30));
+    open_a_notebook(&mut core, dir.path());
+    let now = Instant::now();
+    core.step(now);
+    let view = core.clients[0].view;
+    let shown = (core.app_mut()).with_view(view, |app| app.stop_shown().1);
+    let stop = WireCommand::StopShown(shown);
+    window.send(&ClientMsg::Command(stop)).unwrap();
+    assert!(!core.step(now).ended);
+    assert!(
+        core.app().ledger.may_begin().is_err(),
+        "SET-UP: it didn't wait"
+    );
+    assert_eq!(core.clients[0].quit, QuitResult::Pending, "SET-UP");
+    run_a_cell(&mut core, dir.path(), RUNNER);
+    core.app_mut().with_view(view, |app| {
+        app.run(cellix_input::Command::CloseTab);
+        app.answer_for_test("Stop and Close");
+    });
+    let question = core.app().question_for_test();
+    assert!(question.is_some(), "SET-UP: the close doesn't wait");
+
+    let later = now + Duration::from_secs(3);
+    assert!(!core.step(later).ended);
+    assert_eq!(core.app().question_for_test(), question, "it was taken");
+    assert_eq!(core.clients[0].quit, QuitResult::Cancelled, "never told");
+    assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+    std::fs::write(dir.path().join("runner.py.go"), "").unwrap();
+    steps_until(&mut core, later, |core| !core.app().cells_run());
+    assert!(core.app().question_for_test().is_none(), "it still waits");
+    assert_eq!(core.app().files_for_test(), 0, "the tab stays");
+    assert!(!core.step(later + Duration::from_secs(60)).ended);
+}
+
+/// Whether a quit waits, and whether it gives way to a question that's up, go by one look at what
+/// was started: one that turns out never to have run just after that look leaves the quit
+/// waiting, and the next look has it give way. Only the window that asked is told (codex-review
+/// on #347's gate).
+#[cfg(unix)]
+#[test]
+fn a_launch_that_never_ran_takes_no_quit_past_a_question() {
+    let (_dir, mut core) = core();
+    core.app_mut().showing_answer = Some((0, 0));
+    let mut window = attach(&mut core, (100, 30));
+    let launch = core.app().ledger.begin("late").unwrap();
+    let view = core.clients[0].view;
+    let shown = (core.app_mut()).with_view(view, |app| app.stop_shown().1);
+    let stop = WireCommand::StopShown(shown);
+    window.send(&ClientMsg::Command(stop)).unwrap();
+    let now = Instant::now();
+    assert!(!core.step(now).ended);
+    assert!(
+        core.app().ledger.may_begin().is_err(),
+        "SET-UP: it didn't wait"
+    );
+    let open = WireCommand::OpenFile("notes.txt".into());
+    window.send(&ClientMsg::Command(open)).unwrap();
+    let typed = cellix_wire::Input::Text("a".into());
+    window.send(&ClientMsg::Input(typed)).unwrap();
+    core.step(now);
+    (core.app_mut()).with_view(view, |app| app.run(cellix_input::Command::CloseTab));
+    let question = core.app().question_for_test();
+    assert!(question.is_some(), "SET-UP: closing it asked nothing");
+    let _other = attach(&mut core, (80, 24));
+    core.clients[1].quit = QuitResult::Pending;
+
+    crate::ledger::AFTER_LOOK.with(|then| {
+        *then.borrow_mut() = Some(Box::new(move || drop(launch)));
+    });
+    core.settle_quit(now);
+    let waits = core.quitting.as_ref().is_some_and(|quit| quit.held);
+    assert!(waits, "it went on by a second look");
+    assert!(core.app().ledger.may_begin().is_err(), "it opened the gate");
+    assert_eq!(core.clients[0].quit, QuitResult::Pending);
+
+    core.settle_quit(now);
+    assert!(core.quitting.is_none() && !core.app().quit);
+    assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+    let told: Vec<_> = core.clients.iter().map(|client| client.quit).collect();
+    assert_eq!(told, [QuitResult::Cancelled, QuitResult::Pending]);
+    assert_eq!(core.app().question_for_test(), question, "it was taken");
 }
 
 /// A notebook's cells end only once a server's stop is decided: refused at the last look, as who

@@ -24119,5 +24119,33 @@
     "title": "After a word to stop fails, all its host still says is read, within the one deadline, before its agent is named as what may still run",
     "test": "a_failed_word_is_waited_on_while_its_host_is_still_read",
     "passes": true
+  },
+  {
+    "id": "quit-waited-asks-again",
+    "milestone": 17,
+    "title": "A Stop and Quit that waited for an agent just started asks about a notebook's result that came meanwhile, and stops nothing until that's answered",
+    "test": "a_quit_that_waited_asks_about_a_result_that_came_meanwhile",
+    "passes": true
+  },
+  {
+    "id": "quit-waited-gives-way",
+    "milestone": 17,
+    "title": "A Stop and Quit that waited gives way to a question that came up meanwhile: a notebook's tab being closed closes, and the window that asked to quit is told why nothing was stopped",
+    "test": "a_quit_that_waited_gives_way_to_a_close_that_waits_for_its_kernel",
+    "passes": true
+  },
+  {
+    "id": "quit-one-look",
+    "milestone": 17,
+    "title": "A Stop and Quit that waits never goes on past a question that's up as the last agent being started turns out never to have run",
+    "test": "a_launch_that_never_ran_takes_no_quit_past_a_question",
+    "passes": true
+  },
+  {
+    "id": "close-keeps-its-wait",
+    "milestone": 17,
+    "title": "A notebook's tab that closes once its kernel has ended still does where a quit couldn't ask meanwhile",
+    "test": "a_quit_that_cant_ask_leaves_a_close_that_waits_for_its_kernel",
+    "passes": true
   }
 ]

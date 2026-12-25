@@ -11860,7 +11860,7 @@ impl App {
     /// What Quit's Don't Save threw away is thrown away only as the quit happens. Where another
     /// question stands first, or it was refused, those edits are kept on disk as any are, and
     /// the answer waits for that question's. With none up, that quit is over, its answer too.
-    fn settle_discarded(&mut self, went: bool) {
+    pub(super) fn settle_discarded(&mut self, went: bool) {
         if went {
             return;
         }
@@ -50580,6 +50580,34 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 
+    /// Reads what `stream` is sent into `kept` for `most`, and says whether whoever is at its other
+    /// end is there still by then: a look at whether a host answers hangs up at once, and is no
+    /// viewer. The last read says so on the socket itself, however late this thread runs.
+    #[cfg(unix)]
+    fn stays(
+        stream: &mut std::os::unix::net::UnixStream,
+        most: std::time::Duration,
+        kept: &std::sync::Mutex<Vec<u8>>,
+    ) -> bool {
+        use std::io::{ErrorKind, Read};
+        let until = std::time::Instant::now() + most;
+        let mut buffer = [0; 256];
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            // None at all isn't a wait. macOS refuses it on one whose other end is gone.
+            let wait = left.max(std::time::Duration::from_millis(1));
+            if stream.set_read_timeout(Some(wait)).is_err() {
+                return false;
+            }
+            match stream.read(&mut buffer) {
+                Ok(0) => return false,
+                Ok(read) => kept.lock().unwrap().extend(&buffer[..read]),
+                Err(e) if e.kind() == ErrorKind::Interrupted => {}
+                Err(e) => return matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
+            }
+        }
+    }
+
     /// A current host in `dir`'s hold folder, at `name`, holding `job`: it says its token
     /// first, then shows a prompt. Where `ends` is `Some(said)`, it lets each connection go
     /// after a moment, saying first that its program ended where `said`, and nothing where
@@ -50593,6 +50621,7 @@ chmod +x terminal-browser"#,
     ) -> Arc<std::sync::Mutex<Vec<u8>>> {
         use std::io::{Read, Write};
         use std::os::unix::fs::PermissionsExt;
+        use std::sync::atomic::Ordering;
         let token = format!("{:0>32}", name.replace('-', ""));
         let folder = crate::hold::folder_of(dir);
         fs::create_dir_all(&folder).unwrap();
@@ -50605,7 +50634,20 @@ chmod +x terminal-browser"#,
         let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
         let keeping = heard.clone();
         std::thread::spawn(move || {
+            // One that let its viewer go without a word can't be reached after, though it takes
+            // each connection Cellix tries again: it drops one, as a host that can't have a
+            // thread for it, and says nothing on the next, as one that hangs. Neither says who
+            // it is, so neither counts as reached.
+            let let_go = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let (mut silent, mut after) = (Vec::new(), 0);
             for mut stream in listener.incoming().flatten() {
+                if let_go.load(Ordering::SeqCst) {
+                    after += 1;
+                    if after % 2 == 0 {
+                        silent.push(stream);
+                    }
+                    continue;
+                }
                 let mut frames = vec![b'n'];
                 frames.extend((token.len() as u32).to_be_bytes());
                 frames.extend(token.as_bytes());
@@ -50613,6 +50655,17 @@ chmod +x terminal-browser"#,
                 frames.extend(b"$ ready");
                 let _ = stream.write_all(&frames);
                 let keeping = keeping.clone();
+                if ends == Some(false) {
+                    let let_go = let_go.clone();
+                    std::thread::spawn(move || {
+                        let most = std::time::Duration::from_millis(300);
+                        if stays(&mut stream, most, &keeping) {
+                            let_go.store(true, Ordering::SeqCst);
+                            let _ = stream.shutdown(std::net::Shutdown::Both);
+                        }
+                    });
+                    continue;
+                }
                 let mut reading = stream.try_clone().unwrap();
                 std::thread::spawn(move || {
                     let mut buffer = [0; 256];
@@ -50623,12 +50676,10 @@ chmod +x terminal-browser"#,
                         keeping.lock().unwrap().extend(&buffer[..read]);
                     }
                 });
-                if let Some(said) = ends {
+                if ends == Some(true) {
                     std::thread::spawn(move || {
                         std::thread::sleep(std::time::Duration::from_millis(300));
-                        if said {
-                            let _ = stream.write_all(&[b'x', 0, 0, 0, 0]);
-                        }
+                        let _ = stream.write_all(&[b'x', 0, 0, 0, 0]);
                         let _ = stream.shutdown(std::net::Shutdown::Both);
                     });
                 }
@@ -60863,6 +60914,8 @@ def held():
             "app.rs: self.quit=true",
             // A window that goes while another stays on the workspace, which keeps it all.
             "server.rs: App::let_go",
+            // `resume_quit`: a server's quit that waited, past `clear_to_quit` a second time.
+            "serving.rs: self.quit=true",
             // `take_tab`, which wants `clear_to_close`'s word.
             "stopping.rs: self.editors.remove(",
             // `detach_if_shared`, as in server.rs; and `detach_served`, where the workspace stays
@@ -60901,6 +60954,27 @@ def held():
             assert!(printed[0].contains("at last"), "{printed:?}");
             end(&dir, app);
         }
+    }
+
+    /// A quit that finds a kernel stopping for a tab's close, and can't ask as that close's
+    /// question is up, leaves it what it goes on with: the tab closes once the kernel has ended
+    /// (codex-review on #347's gate).
+    #[test]
+    fn a_quit_that_cant_ask_leaves_a_close_that_waits_for_its_kernel() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let slow = "ending.wait(60); time.sleep(0.5); leave()";
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), slow));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        app.run(Command::CloseTab);
+        stop_them(&mut app);
+        assert!(screen(&app).text().contains("Stay Open"));
+        assert!(!app.clear_to_quit(), "SET-UP: its kernel had ended");
+        assert!(screen(&app).text().contains("Stay Open"));
+        poll_until(&mut app, |app| app.stopping.is_empty());
+        assert!(app.editors.is_empty(), "the tab stays");
+        assert!(app.asking.is_none(), "its question stays");
+        end(&dir, app);
     }
 
     /// Whether a state window closes a document or discards it, a result that has only just come

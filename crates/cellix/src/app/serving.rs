@@ -201,12 +201,21 @@ impl App {
         self.say("Stopping…");
     }
 
-    /// The quit `stop`, held, goes on.
-    pub(crate) fn resume_quit(&mut self, stop: u64) {
-        if self.quit_held == Some(stop) {
-            self.quit_held = None;
+    /// The quit `stop`, held, goes on, looked at from the window that asked: past the one check
+    /// again, as cells ran and results came while it waited. Says whether it does: where not, it's
+    /// over, and what the check asks is up. Never with another question up, which the check would
+    /// answer or be taken for (`server::Core::quit_gives_way`).
+    pub(crate) fn resume_quit(&mut self, stop: u64) -> bool {
+        if self.quit_held != Some(stop) {
+            return false;
+        }
+        self.quit_held = None;
+        let clear = self.clear_to_quit();
+        if clear {
             self.quit = true;
         }
+        self.settle_discarded(clear);
+        clear
     }
 
     /// Whether the quit `stop` still waits: not once it was taken back.
@@ -238,6 +247,12 @@ impl App {
     #[cfg(all(test, unix))]
     pub(crate) fn question_for_test(&self) -> Option<String> {
         self.asking.as_ref().map(|asking| asking.detail.clone())
+    }
+
+    /// How many files are open.
+    #[cfg(all(test, unix))]
+    pub(crate) fn files_for_test(&self) -> usize {
+        self.editors.len()
     }
 
     /// Answers the question that's up by its button `label`, as a window that has shown it does: a

@@ -464,12 +464,15 @@ impl App {
             buttons: vec![("Stay Open", Choice::Cancel)],
             selected: 0,
         });
-        self.going = asked.then(|| Going {
-            leaving,
-            view: self.views.current,
-            tab: tab.filter(|_| leaving == Leaving::CloseTab),
-            question: self.raised.as_ref().map(|raised| raised.id),
-        });
+        // Not asked, another question is up, and what that one goes on with stays its own.
+        if asked {
+            self.going = Some(Going {
+                leaving,
+                view: self.views.current,
+                tab: tab.filter(|_| leaving == Leaving::CloseTab),
+                question: self.raised.as_ref().map(|raised| raised.id),
+            });
+        }
     }
 
     /// Notes a kernel nobody saw end, and says so. Said isn't told: that takes a frame a window
