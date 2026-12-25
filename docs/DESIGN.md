@@ -5328,9 +5328,12 @@ for another program (`--wait`) leaves the socket where it is. `cellix open` answ
 file is open, and says where: in front, in a workspace that isn't, behind a proposed change,
 or why it couldn't. The file comes out from behind Review, a maximized pane or the sidebar's
 drawer, as it does for Claude Code's IDE `openFile`.
-Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait` they are
-also appended to the file as a "Review comments" section, because `$VISUAL` only returns
-the file. `--wait` hands back
+Comments reach an agent through `cellix comments [--take]` as JSON. With `--wait`, those on a
+file it was given are kept with that file, for the program that waits and no agent, and are
+added to its end as a "Review comments" section, because `$VISUAL` only returns the file; no byte
+before them changes. Where a file can't take them they're in the error Cellix ends with. No comment is begun on
+another file in such a run, as nothing would read it. The
+project's own waiting comments are left as they are (#309). `--wait` hands back
 text files only: a PDF, a notebook, a picture or a file that isn't UTF-8 among them is refused before anything opens. `cellix comments` lists the review's comments on code alone; `cellix comments
 --waiting` lists everything an agent hasn't had, a document's comments and kept suggestions
 too, and takes nothing, so the prompt hook still hands each over once. The Claude Code mod

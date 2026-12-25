@@ -435,7 +435,9 @@ fn finish_workspace(
         app.keep_blink_time();
     }
     // As an editor for another program, only the file it asked for opens.
-    if !wait {
+    if wait {
+        app.edit_for_another();
+    } else {
         app.restore_state();
     }
     // The Cellix opened last on a folder serves its agents: it's the one in front of the
@@ -2154,6 +2156,13 @@ pub fn run(options: Options) -> io::Result<()> {
     if options.wait {
         for path in paths.iter_mut().filter(|p| p.is_file()) {
             let target = dunce::canonicalize(&*path)?;
+            // Comments name their file in words, where two such names could be one.
+            if target.to_str().is_none() {
+                return Err(io::Error::other(format!(
+                    "--wait can't hand back {}: its name isn't text",
+                    target.display()
+                )));
+            }
             if !crate::app::is_text(path) || !crate::app::is_text(&target) {
                 let name = path.display();
                 return Err(io::Error::other(format!(
@@ -3200,10 +3209,7 @@ pub fn run(options: Options) -> io::Result<()> {
         if spaces.bar {
             crate::hold::remember_open(workspace.space.root());
         }
-        let result = workspace.space.finish();
-        if finished.is_ok() {
-            finished = result;
-        }
+        finished = both(finished, workspace.space.finish());
         // Before Windows ends the process, which it does as soon as a closing console is let go.
         workspace.space.close_ide();
         drop(workspace.server);
@@ -3225,8 +3231,8 @@ pub fn run(options: Options) -> io::Result<()> {
     both(ended, finished)
 }
 
-/// How the run ended, and what couldn't be kept as it did.
-fn both(ended: io::Result<()>, finished: io::Result<()>) -> io::Result<()> {
+/// How the run ended, and what couldn't be kept as it did: each said, none lost to a later one.
+pub(crate) fn both(ended: io::Result<()>, finished: io::Result<()>) -> io::Result<()> {
     match (ended, finished) {
         (Err(ended), Err(finished)) => {
             let kind = ended.kind();

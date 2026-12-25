@@ -21339,5 +21339,110 @@
     "title": "A rewrite is never put in a notebook as a suggestion (#311)",
     "test": "a_rewrite_is_never_put_in_a_notebook_as_a_suggestion",
     "passes": true
+  },
+  {
+    "id": "wait-several-files",
+    "milestone": 17,
+    "title": "Every --wait file gets its own comments (#309)",
+    "test": "every_waited_file_gets_its_own_comments",
+    "passes": true
+  },
+  {
+    "id": "wait-several-unwritten",
+    "milestone": 17,
+    "title": "Several --wait files each get their comments or have them said (#309)",
+    "test": "several_waited_files_each_get_their_comments_or_have_them_said",
+    "passes": true
+  },
+  {
+    "id": "wait-comments-own",
+    "milestone": 17,
+    "title": "A waited file's comments are no agent's and no plan's (#309)",
+    "test": "a_waited_files_comments_are_no_agents_and_no_plans",
+    "passes": true
+  },
+  {
+    "id": "wait-keeps-bytes",
+    "milestone": 17,
+    "title": "A waited file keeps every byte it had (#309)",
+    "test": "a_waited_file_keeps_every_byte_it_had",
+    "passes": true
+  },
+  {
+    "id": "wait-file-replaced",
+    "milestone": 17,
+    "title": "A waited file replaced by something else is left and its comments said (#309)",
+    "test": "a_waited_file_replaced_by_something_else_is_left_and_its_comments_said",
+    "passes": true
+  },
+  {
+    "id": "wait-comment-elsewhere",
+    "milestone": 17,
+    "title": "A comment on a file nothing waits for isn't begun (#309)",
+    "test": "a_comment_on_a_file_nothing_waits_for_isnt_begun",
+    "passes": true
+  },
+  {
+    "id": "wait-queue-alone",
+    "milestone": 17,
+    "title": "A waiting editor leaves the project's waiting comments alone (#309)",
+    "test": "a_waiting_editor_leaves_the_projects_waiting_comments_alone",
+    "passes": true
+  },
+  {
+    "id": "wait-name-not-text",
+    "milestone": 17,
+    "title": "A waited file whose name isn't text is refused (#309)",
+    "test": "a_waited_file_whose_name_isnt_text_is_refused",
+    "passes": false
+  },
+  {
+    "id": "wait-during-plan",
+    "milestone": 17,
+    "title": "A waited file's comment made while a plan waits is no part of the plan (#309)",
+    "test": "a_waited_files_comment_made_while_a_plan_waits_is_no_part_of_the_plan",
+    "passes": true
+  },
+  {
+    "id": "wait-threads-apart",
+    "milestone": 17,
+    "title": "Threads on a waited file never change its comments (#309)",
+    "test": "threads_on_a_waited_file_never_change_its_comments",
+    "passes": true
+  },
+  {
+    "id": "wait-folder-swapped",
+    "milestone": 17,
+    "title": "A waited file's folder swapped for a link sends its comments nowhere (#309)",
+    "test": "a_waited_files_folder_swapped_for_a_link_sends_its_comments_nowhere",
+    "passes": true
+  },
+  {
+    "id": "wait-other-workspace",
+    "milestone": 17,
+    "title": "Guard for the new code: a waited file's words that couldn't be written stay in what Cellix ends with when a workspace that waits for nobody ends too (#309)",
+    "test": "a_waited_files_words_outlive_another_workspaces_end",
+    "passes": true
+  },
+  {
+    "id": "wait-name-shown-alike",
+    "milestone": 17,
+    "title": "A name that isn't text never passes for the waited file's (#309)",
+    "test": "a_name_that_isnt_text_never_passes_for_the_waited_files",
+    "passes": false
+  },
+  {
+    "id": "wait-no-reason",
+    "milestone": 17,
+    "title": "No reason is asked for where none can be given (#309)",
+    "test": "no_reason_is_asked_for_where_none_can_be_given",
+    "passes": true
+  },
+  {
+    "id": "wait-discard-asks",
+    "milestone": 17,
+    "title": "A discard in a run for another program only asks whether to (#309)",
+    "test": "a_discard_in_a_run_for_another_program_only_asks_whether_to",
+    "passes": true
   }
 ]

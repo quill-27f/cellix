@@ -2560,6 +2560,131 @@ fn a_waited_file_outside_the_project_gets_its_comments() {
     }
 }
 
+/// Each of the files `cellix --wait` was given gets its own comments, as `[--wait] [files]`
+/// promises: only the last did, and the others' were lost with nothing said (#309). One that
+/// can't be written has its comments said, and the others get theirs.
+#[test]
+fn every_waited_file_gets_its_own_comments() {
+    for gone in [false, true] {
+        let (dir, other) = (project(), project());
+        let (first, last) = (dir.path().join("plan.md"), other.path().join("plan.md"));
+        std::fs::write(&first, "# First\nstep\n").unwrap();
+        std::fs::write(&last, "# Last\nstep\n").unwrap();
+        let files = ["--wait", first.to_str().unwrap(), last.to_str().unwrap()];
+        let mut screen = Screen::start(dir.path(), &files);
+        screen.wait_for("Last");
+        screen.send(b"\x1bc"); // Alt+C on line 1
+        screen.wait_for("Comment on line 1");
+        screen.send(b"for the last\r");
+        screen.wait_for("\u{25c6}");
+        screen.send(b"\x1b[5;5~"); // Ctrl+PageUp
+        screen.wait_for("First");
+        screen.send(b"\x1bc");
+        screen.wait_for("Comment on line 1");
+        screen.send(b"for the first\r");
+        screen.wait_for("\u{25c6}");
+        if gone {
+            std::fs::remove_file(&first).unwrap();
+        }
+        screen.send(b"\x11");
+        if gone {
+            screen.wait_for("- Line 1: for the first");
+        }
+        assert_eq!(screen.wait_end().success(), !gone);
+        let text = std::fs::read_to_string(&last).unwrap();
+        assert!(
+            text.contains("for the last") && !text.contains("for the first"),
+            "{text}"
+        );
+        if !gone {
+            let text = std::fs::read_to_string(&first).unwrap();
+            assert!(
+                text.contains("for the first") && !text.contains("for the last"),
+                "{text}"
+            );
+        }
+    }
+}
+
+/// The comments that wait for this project's agents are no `cellix --wait`'s: it took them, wrote
+/// those on the file it was given into that file and dropped them from the ones waiting, with no
+/// comment made in it at all (#309).
+#[test]
+fn a_waiting_editor_leaves_the_projects_waiting_comments_alone() {
+    let dir = project();
+    let mut screen = Screen::start(dir.path(), &["hello.txt"]);
+    screen.wait_for("hello from a file");
+    screen.send(b"\x1bc");
+    screen.wait_for("Enter sends");
+    screen.send(b"kept for later\r");
+    screen.wait_for("kept for later");
+    screen.send(b"\x11");
+    screen.wait_exit();
+    drop(screen);
+    let sessions = Path::new(&test_cache(dir.path())).join("cellix/sessions");
+    let queue = (std::fs::read_dir(&sessions).unwrap().flatten())
+        .map(|entry| entry.path().join("unsent.json"))
+        .find(|file| file.is_file())
+        .expect("the comment waits");
+    let kept = std::fs::read(&queue).unwrap();
+    for comment in [false, true] {
+        let hello = std::fs::read(dir.path().join("hello.txt")).unwrap();
+        let mut screen = Screen::start(dir.path(), &["--wait", "hello.txt", "other.txt"]);
+        screen.wait_for("other contents");
+        if comment {
+            screen.send(b"\x1bc");
+            screen.wait_for("Comment on line 1");
+            screen.send(b"for the other\r");
+            // The comment's mark, as a plain terminal has it.
+            screen.wait_for("#   1   other contents");
+        }
+        screen.send(b"\x11");
+        assert!(screen.wait_end().success());
+        assert_eq!(std::fs::read(dir.path().join("hello.txt")).unwrap(), hello);
+        let other = std::fs::read_to_string(dir.path().join("other.txt")).unwrap();
+        assert!(other.starts_with("other contents\n"), "{other}");
+        assert_eq!(
+            other.contains("- Line 1: for the other"),
+            comment,
+            "{other}"
+        );
+        assert!(!other.contains("kept for later"), "{other}");
+        assert_eq!(std::fs::read(&queue).unwrap(), kept, "still waiting");
+    }
+}
+
+/// Two files whose names differ only in bytes that aren't text would be one to their comments,
+/// so such a file is refused before anything opens, by a link's name too, in either order (#309).
+#[test]
+#[cfg_attr(
+    not(target_os = "linux"),
+    ignore = "only Linux's file systems take a name that isn't text"
+)]
+fn a_waited_file_whose_name_isnt_text_is_refused() {
+    #[cfg(target_os = "linux")]
+    a_name_that_isnt_text_is_refused();
+}
+
+#[cfg(target_os = "linux")]
+fn a_name_that_isnt_text_is_refused() {
+    use std::os::unix::ffi::OsStrExt;
+    let dir = project();
+    let bad = dir.path().join(std::ffi::OsStr::from_bytes(b"bad\xff.md"));
+    let near = dir.path().join("bad\u{fffd}.md");
+    for (file, link) in [(&bad, "one.md"), (&near, "two.md")] {
+        std::fs::write(file, "# Doc\n").unwrap();
+        std::os::unix::fs::symlink(file, dir.path().join(link)).unwrap();
+    }
+    for order in [["one.md", "two.md"], ["two.md", "one.md"]] {
+        let mut screen = Screen::start(dir.path(), &["--wait", order[0], order[1]]);
+        screen.wait_for("its name isn't text");
+        assert!(!screen.wait_end().success());
+        for file in [&bad, &near] {
+            assert_eq!(std::fs::read(file).unwrap(), b"# Doc\n");
+        }
+    }
+}
+
 /// Comments that can't be written into the file another program waits on are said where Cellix
 /// ends, with why, and it ends as a failure: they were lost, and nothing said so (#308).
 #[test]
