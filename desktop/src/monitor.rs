@@ -761,7 +761,7 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         // An area with no room for a word of any piece shows none: the list has them.
         let says = |(part, wide): (&model::Part, &f32)| {
             let fits = |words: &str| width(ui, words, 12.) <= *wide - 16.;
-            fits(&part.name) || !model::figure_rows(figure_of(part), true, fits).is_empty()
+            fits(&part.name) || !model::figure_rows(figure_of(part), !narrow, fits).is_empty()
         };
         if !parts.iter().zip(&wides).any(says) {
             continue;
@@ -794,7 +794,8 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
                     words(ui, piece, under, Align2::LEFT_TOP, note, 12., weak);
                 }
             } else {
-                let figure = model::figure_rows(figure_of(part), true, fits);
+                // Narrow, a part has one line only.
+                let figure = model::figure_rows(figure_of(part), !narrow, fits);
                 for (row, said) in figure.into_iter().enumerate() {
                     let under = room.min + vec2(0., 16. * row as f32);
                     words(ui, piece, under, Align2::LEFT_TOP, said, 12., weak);
@@ -1367,6 +1368,116 @@ mod tests {
             let heading = texts.iter().any(|t| t == "On other machines");
             assert_eq!(heading, headed, "{texts:?}");
         }
+    }
+
+    #[test]
+    fn desktop_cuts_no_word_of_a_narrow_part_whose_size_is_partial() {
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        busy.workspaces[0].sessions.truncate(1);
+        let job = &mut busy.workspaces[0].sessions[0].jobs[0];
+        job.words = "cargo test --workspace --no-fail-fast -- a_long_name".into();
+        // All its workspace holds, some of it unread: one part, the size "at least" it.
+        job.load.memory = Some(4 << 30);
+        job.load.unknown = 1;
+        let load = job.load;
+        busy.workspaces[0].sessions[0].load = load;
+        busy.workspaces[0].load = load;
+        monitor.readings.take(busy, false, Instant::now());
+        // Narrow widths, so that in one the part has room for "at least" and for the size, and
+        // none for both on a line.
+        for wide in (240..620).step_by(3) {
+            let mut cut = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let size = vec2(wide as f32, 2000.);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                cut = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => {
+                            let bottom = t.pos.y + t.galley.size().y;
+                            (bottom > shape.clip_rect.bottom() + 0.5)
+                                .then(|| t.galley.text().to_string())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(cut.is_empty(), "{wide}: {cut:?}");
+        }
+    }
+
+    #[test]
+    fn desktop_says_why_a_connected_workspace_in_a_box_has_no_numbers_and_opens_it() {
+        use cellix_components::machine::{Away, BoxKind, LinuxBox, Load, ProcId, Untold};
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        let id = ProcId {
+            pid: 40,
+            started: 1,
+        };
+        busy.boxes = vec![LinuxBox {
+            id,
+            kind: BoxKind::Vitrine,
+            tie: None,
+            load: Load {
+                memory: Some(5 << 30),
+                ..Load::default()
+            },
+        }];
+        monitor.readings.take(busy, false, Instant::now());
+        let maven = Away {
+            key: "maven-key".into(),
+            name: "maven".into(),
+            machine: Some("orchard".into()),
+            within: Some(id),
+            why: Untold::NotRead,
+        };
+        monitor.readings.open_elsewhere(vec![maven], false);
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 2000.))),
+                events,
+                ..Default::default()
+            };
+            let mut act = None;
+            let output = crate::tests::headless(&ctx, input, |ui| act = draw(ui, &mut monitor));
+            let texts: Vec<(String, Pos2)> = (output.shapes.iter())
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_string(), t.pos + t.galley.size() / 2.))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (texts, act)
+        };
+        frame(Vec::new());
+        let (texts, _) = frame(Vec::new());
+        // Under Vitrine's row of the list, in this order.
+        let at = |from: usize, word: &str| {
+            let found = texts.iter().skip(from).position(|(text, _)| text == word);
+            from + found.unwrap_or_else(|| panic!("{word:?} after {from} in {texts:?}"))
+        };
+        let list = at(0, "Workspaces");
+        let name = at(at(list, "Vitrine"), "maven");
+        at(name, "This page doesn’t read its numbers yet.");
+        let open = texts[at(name, "Open")].1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos: open,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(open), button(true)]);
+        let (_, act) = frame(vec![button(false)]);
+        assert!(matches!(&act, Some(Act::Open(key)) if key == "maven-key"));
     }
 
     #[test]

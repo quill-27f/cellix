@@ -1590,12 +1590,26 @@ fn a_piece_with_no_room_for_its_name_says_its_figure() {
     }
     // Room for every charge: the small ones and kite come to 3.2 GB, six cells of the picture.
     busy.elsewhere = load(5.0, 6.0);
+    // Not the size the totals say of swap.
+    busy.machine.swap_used = Some(gib(2.0));
     spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let names = 2
+        + (0..grid.height())
+            .find(|y| grid.row_text(*y).contains("[Memory]"))
+            .unwrap_or_else(|| panic!("{}", grid.text()));
+    // Looked for in the picture's own rows: the totals under it have a 3.2 GB too.
+    let (x, y) = (names..names + 4)
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("3.2 GB")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    assert!(!grid.text().contains("12 more"), "{}", grid.text());
+    mouse(&mut spaces, MouseKind::Move, (x, y));
     let text = screen(&spaces).text();
-    assert!(
-        text.contains("3.2 GB") && !text.contains("12 more"),
-        "{text}"
-    );
+    assert!(text.contains("12 more · 3.2 GB"), "{text}");
 }
 
 #[test]
