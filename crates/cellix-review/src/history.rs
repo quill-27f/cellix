@@ -2600,6 +2600,7 @@ mod tests {
     }
 
     /// Whether these words were ever read into `.git`.
+    #[cfg(unix)]
     fn is_kept(root: &Path, words: &str) -> bool {
         fs::write(root.join(".git/words"), words).unwrap();
         let args = ["hash-object", "--no-filters", ".git/words"];
@@ -2607,6 +2608,7 @@ mod tests {
         git(root, &["cat-file", "-e", blob.trim()]).is_some()
     }
 
+    #[cfg(unix)]
     fn stores(root: &Path) -> usize {
         let found = fs::read_dir(root.join(".git/objects")).unwrap().flatten();
         let own = found.filter(|e| e.file_name().to_string_lossy().starts_with(STORE));
@@ -2777,6 +2779,7 @@ mod tests {
 
     /// How many files the index kept for the next checkpoint has, each of which `.git` must have
     /// the words of.
+    #[cfg(unix)]
     pub(super) fn sound(root: &Path) -> usize {
         let shared = root.join(".git").join(SHARED);
         let args = ["ls-files", "-s", "-z"];

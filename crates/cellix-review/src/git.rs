@@ -155,10 +155,14 @@ fn failed_look(error: &std::io::Error) -> Look {
     Look::Unknown
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 thread_local! {
     /// Has the look at a git this thread waits for fail.
     static BLIND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+thread_local! {
     /// The thread the system refuses this one, by its name.
     static REFUSED: std::cell::Cell<&'static str> = const { std::cell::Cell::new("") };
 }
