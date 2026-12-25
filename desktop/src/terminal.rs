@@ -426,7 +426,7 @@ fn refused_of(summary: &cellix_wire::Summary) -> Option<String> {
 /// What a Go to Tab says where what it opens has gone, as the workspace's own list says it.
 const GONE: &str = "That request is gone: it was answered or withdrawn.";
 /// Said where Go to Tab on the Machine page could only open the workspace.
-const UNSEEN: &str = "The workspace is open; its tab couldn't be brought forward from here.";
+const UNSEEN: &str = "Its tab couldn't be brought forward from here.";
 
 /// Whether a kind needs the person, by the rule the workspace's own bar and bell go by, not by
 /// what an older Cellix's report says of it (#287).
