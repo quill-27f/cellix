@@ -1,0 +1,366 @@
+//! One stop, from the person's answer to what came of it (#381). It has a thread of its own, so a
+//! reading that hangs doesn't hold it up, and the window waits for neither: it keeps the time
+//! itself, and takes the order back where nothing was sent in it.
+
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::time::Duration;
+
+use super::ProcId;
+use super::stop::{After, Moment, Nothing, Order, Sent};
+
+/// How long those that were asked are looked at, to say how they are.
+pub(super) const LOOKS: Duration = Duration::from_secs(5);
+/// Without a word for this long after the answer, what came of a signal that went isn't known.
+const SILENT: Duration = Duration::from_secs(20);
+
+/// What the thread says, in this order: what was sent, and then how those are.
+enum Said {
+    Sent(Result<Sent, Nothing>),
+    After(After),
+}
+
+/// What came of a stop.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Came {
+    /// No signal went, and why.
+    Nothing(Nothing),
+    /// So many were asked, and that's how they are; so many of the job weren't, as they had
+    /// changed or couldn't be.
+    Asked {
+        asked: usize,
+        after: After,
+        skipped: usize,
+    },
+    /// A signal went, or may have, and there's no word of what came of it.
+    Unsure,
+}
+
+/// A stop that's under way. Let go of, it's taken back where nothing was sent.
+pub struct Stopping {
+    order: Arc<Order>,
+    heard: Receiver<Said>,
+    sent: Option<Sent>,
+    given: Moment,
+    done: bool,
+}
+
+impl Stopping {
+    /// Begins one at `given`, the moment of the answer: `send` sends it, and `look` says how those
+    /// that were asked are.
+    pub(super) fn begin(
+        given: Moment,
+        send: impl FnOnce(&Order) -> Result<Sent, Nothing> + Send + 'static,
+        look: impl FnOnce(&[ProcId]) -> After + Send + 'static,
+    ) -> Self {
+        let order = Arc::new(Order::given(given));
+        // A window at rest is woken by what's said, and draws it as it comes.
+        let (tell, heard) = crate::wake::channel();
+        let sends = order.clone();
+        let work = move || {
+            let sent = send(&sends);
+            let asked = sent.as_ref().map(|sent| sent.asked.clone());
+            if tell.send(Said::Sent(sent)).is_ok()
+                && let Ok(asked) = asked
+            {
+                let _ = tell.send(Said::After(look(&asked)));
+            }
+        };
+        // Where no thread can be had, nobody holds the other end, and that's heard at once.
+        let _ = std::thread::Builder::new()
+            .name("machine stop".into())
+            .spawn(work);
+        Self {
+            order,
+            heard,
+            sent: None,
+            given,
+            done: false,
+        }
+    }
+
+    /// What came of it, once, by `now`. It never waits.
+    pub fn poll(&mut self, now: Moment) -> Option<Came> {
+        if self.done {
+            return None;
+        }
+        let came = self.came(now);
+        self.done = came.is_some();
+        came
+    }
+
+    fn came(&mut self, now: Moment) -> Option<Came> {
+        loop {
+            match self.heard.try_recv() {
+                Ok(Said::Sent(Err(why))) => return Some(Came::Nothing(why)),
+                Ok(Said::Sent(Ok(sent))) => self.sent = Some(sent),
+                Ok(Said::After(after)) => {
+                    let sent = self.sent.take()?;
+                    return Some(Came::Asked {
+                        asked: sent.asked.len(),
+                        after,
+                        skipped: sent.skipped,
+                    });
+                }
+                Err(TryRecvError::Empty) => break,
+                // It's gone. Only an order that can still be taken back was surely not sent.
+                Err(TryRecvError::Disconnected) => {
+                    let back = self.sent.is_none() && self.order.expire();
+                    return Some(if back {
+                        Came::Nothing(Nothing::Refused)
+                    } else {
+                        Came::Unsure
+                    });
+                }
+            }
+        }
+        if self.sent.is_none() && self.order.late(now) && self.order.expire() {
+            return Some(Came::Nothing(Nothing::Late));
+        }
+        let waited = now.steady.saturating_duration_since(self.given.steady);
+        (waited >= SILENT).then_some(Came::Unsure)
+    }
+}
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        self.order.expire();
+    }
+}
+
+impl Came {
+    /// What's said of it, of the job called `words`. `containers` is whether docker or podman was
+    /// in it.
+    pub fn says(&self, words: &str, containers: bool) -> String {
+        let nothing = |why: &str| format!("Nothing was sent to {words}: {why}");
+        let said = match self {
+            Self::Nothing(Nothing::Ended) => {
+                return format!(
+                    "{words} had already ended, so nothing was sent. What it started may still run."
+                );
+            }
+            Self::Nothing(Nothing::Changed) => {
+                return nothing("it runs something else now. Press Stop again.");
+            }
+            Self::Nothing(Nothing::Refused) => {
+                return nothing("it can't be told for sure what would end.");
+            }
+            Self::Nothing(Nothing::Late) => {
+                return nothing("this machine couldn't be read in time.");
+            }
+            Self::Unsure => format!("{words} was asked to stop. What came of it can't be told."),
+            Self::Asked {
+                asked,
+                after,
+                skipped,
+            } => {
+                let mut said = if after.ended == *asked {
+                    match asked {
+                        1 => format!("{words}: the process asked has ended."),
+                        many => format!("{words}: the {many} processes asked have ended."),
+                    }
+                } else {
+                    let mut parts = Vec::new();
+                    if after.ended > 0 {
+                        parts.push(format!("{} ended", after.ended));
+                    }
+                    if after.runs > 0 {
+                        let run = if after.runs == 1 { "runs" } else { "run" };
+                        parts.push(format!("{} still {run}", after.runs));
+                    }
+                    if after.unknown > 0 {
+                        parts.push(format!("{} can't be told", after.unknown));
+                    }
+                    format!("{words}: {asked} asked to end, {}.", parts.join(", "))
+                };
+                match skipped {
+                    0 => {}
+                    1 => said += " 1 wasn't asked, as it had changed or couldn't be.",
+                    many => {
+                        said +=
+                            &format!(" {many} weren't asked, as they had changed or couldn't be.");
+                    }
+                }
+                said
+            }
+        };
+        if containers {
+            said + " A container it started can still run."
+        } else {
+            said
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{Sender, channel};
+    use std::time::Instant;
+
+    use super::*;
+
+    fn sent(skipped: usize) -> Sent {
+        let id = |pid| ProcId { pid, started: 1 };
+        Sent {
+            asked: vec![id(7), id(8)],
+            skipped,
+        }
+    }
+
+    const ENDED: After = After {
+        ended: 2,
+        runs: 0,
+        unknown: 0,
+    };
+
+    fn later(at: Moment, by: u64) -> Moment {
+        let by = Duration::from_secs(by);
+        Moment {
+            steady: at.steady + by,
+            wall: at.wall + by,
+        }
+    }
+
+    /// What comes of it at `now`, given a moment to come.
+    fn wait(stopping: &mut Stopping, now: Moment) -> Came {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(came) = stopping.poll(now) {
+                return came;
+            }
+            assert!(Instant::now() < deadline, "nothing came of it");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// One whose sender does nothing till it's let go on, then says whether it could still take
+    /// the order for sending, by a clock that says no time has passed.
+    fn hangs(given: Moment) -> (Stopping, Sender<()>, Receiver<bool>) {
+        let (go, wait) = channel::<()>();
+        let (tell, could) = channel();
+        let send = move |order: &Order| {
+            let _ = wait.recv();
+            let may = order.claim(given);
+            let _ = tell.send(may);
+            if may { Ok(sent(0)) } else { Err(Nothing::Late) }
+        };
+        (Stopping::begin(given, send, |_| ENDED), go, could)
+    }
+
+    #[test]
+    fn what_came_of_it_is_told_once() {
+        let given = Moment::now();
+        let send = |order: &Order| {
+            assert!(order.claim(Moment::now()));
+            Ok(sent(1))
+        };
+        let mut stopping = Stopping::begin(given, send, |asked| {
+            assert_eq!(asked.len(), 2);
+            ENDED
+        });
+        let came = Came::Asked {
+            asked: 2,
+            after: ENDED,
+            skipped: 1,
+        };
+        assert_eq!(wait(&mut stopping, given), came);
+        assert_eq!(stopping.poll(later(given, 60)), None);
+    }
+
+    /// The window says so at five seconds however long its thread hangs, and nothing is sent then.
+    #[test]
+    fn a_stop_that_hangs_is_taken_back_in_time() {
+        let given = Moment::now();
+        let (mut stopping, go, could) = hangs(given);
+        assert_eq!(stopping.poll(later(given, 4)), None);
+        let late = Some(Came::Nothing(Nothing::Late));
+        assert_eq!(stopping.poll(later(given, 5)), late);
+        assert_eq!(stopping.poll(later(given, 6)), None, "said once");
+        go.send(()).unwrap();
+        assert!(!could.recv().unwrap(), "it's never sent after that");
+    }
+
+    #[test]
+    fn a_window_that_goes_takes_its_stop_back() {
+        let (stopping, go, could) = hangs(Moment::now());
+        drop(stopping);
+        go.send(()).unwrap();
+        assert!(!could.recv().unwrap());
+    }
+
+    /// A signal went and then there's no word: never that nothing was sent.
+    #[test]
+    fn what_was_sent_is_never_said_not_to_have_been() {
+        let given = Moment::now();
+        let (go, hold) = channel::<()>();
+        let (tell, claimed) = channel();
+        let send = move |order: &Order| {
+            assert!(order.claim(given));
+            tell.send(()).unwrap();
+            let _ = hold.recv();
+            Ok(sent(0))
+        };
+        let mut stopping = Stopping::begin(given, send, |_| ENDED);
+        claimed.recv().unwrap();
+        assert_eq!(stopping.poll(later(given, 6)), None);
+        assert_eq!(stopping.poll(later(given, 20)), Some(Came::Unsure));
+        drop(go);
+
+        // Its thread ends as a panic does, with nothing printed: after the claim, and before.
+        for (claims, came) in [
+            (true, Came::Unsure),
+            (false, Came::Nothing(Nothing::Refused)),
+        ] {
+            let send = move |order: &Order| -> Result<Sent, Nothing> {
+                assert!(!claims || order.claim(given));
+                std::panic::resume_unwind(Box::new(()));
+            };
+            let mut stopping = Stopping::begin(given, send, |_| ENDED);
+            assert_eq!(wait(&mut stopping, given), came);
+        }
+    }
+
+    #[test]
+    fn it_says_what_was_seen_and_no_more() {
+        let asked = |after, skipped| Came::Asked {
+            asked: 2,
+            after,
+            skipped,
+        };
+        let some = After {
+            ended: 0,
+            runs: 1,
+            unknown: 1,
+        };
+        for (came, said) in [
+            (asked(ENDED, 0), "make: the 2 processes asked have ended."),
+            (
+                asked(ENDED, 1),
+                "make: the 2 processes asked have ended. 1 wasn't asked, as it had changed or \
+                 couldn't be.",
+            ),
+            (
+                asked(some, 0),
+                "make: 2 asked to end, 1 still runs, 1 can't be told.",
+            ),
+            (
+                Came::Unsure,
+                "make was asked to stop. What came of it can't be told.",
+            ),
+        ] {
+            assert_eq!(came.says("make", false), said);
+            let containers = format!("{said} A container it started can still run.");
+            assert_eq!(came.says("make", true), containers);
+        }
+        for why in [
+            Nothing::Ended,
+            Nothing::Changed,
+            Nothing::Refused,
+            Nothing::Late,
+        ] {
+            let said = Came::Nothing(why).says("make", true);
+            assert!(said.to_lowercase().contains("nothing was sent"), "{said}");
+            assert!(!said.contains("container"), "{said}");
+        }
+    }
+}

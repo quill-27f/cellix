@@ -21,9 +21,21 @@ pub struct Reader {
     placed: Option<Instant>,
     /// None before the first reading.
     steady: Option<Steady>,
+    /// For a window that may stop what it shows. Without it no job is said to have a stop.
+    #[cfg(unix)]
+    stops: Option<std::sync::Arc<Stops>>,
 }
 
 impl Reader {
+    /// One for a window that may stop what it shows, by `stops`.
+    #[cfg(unix)]
+    pub(super) fn that_stops(stops: std::sync::Arc<Stops>) -> Self {
+        Self {
+            stops: Some(stops),
+            ..Self::default()
+        }
+    }
+
     /// How busy the machine is now, with what was used since the last time this was asked. It
     /// asks the hosts and servers here, so it's never for the thread that draws.
     pub fn read(&mut self) -> Busy {
@@ -47,6 +59,13 @@ impl Reader {
             (steady, Some(first)) => steady.insert(Steady::begun(first)).so,
             (None, None) => false,
         };
+        #[cfg(unix)]
+        let clues: &dyn super::Clues = match &self.stops {
+            Some(stops) => &**stops,
+            None => &system::Asked,
+        };
+        #[cfg(not(unix))]
+        let clues: &dyn super::Clues = &system::Asked;
         let busy = match &reading {
             Some(now) => super::busy(
                 machine,
@@ -54,7 +73,7 @@ impl Reader {
                 (before, now),
                 &self.found,
                 &mut self.ties,
-                &system::Asked,
+                clues,
             ),
             // The machine as a whole can still be told.
             None => Busy {
@@ -66,6 +85,22 @@ impl Reader {
         };
         self.before = Some((reading, totals));
         busy
+    }
+
+    /// Begins the stop the person has just said yes to, on a thread of its own.
+    #[cfg(unix)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn begin_stop(
+        stops: std::sync::Arc<Stops>,
+        wanted: Wanted,
+    ) -> super::stopping::Stopping {
+        use super::stopping::{LOOKS, Stopping};
+        let looks = stops.clone();
+        Stopping::begin(
+            super::stop::Moment::now(),
+            move |order| Self::default().stop(&stops, order, &wanted),
+            move |asked| super::stop::after(&looks.system, asked, LOOKS),
+        )
     }
 
     /// Asks the job the person agreed to end to do so: found anew, never by what the page was drawn
@@ -522,14 +557,12 @@ impl Wanted {
 
 /// What a process says when it's asked, for a window that may stop what it shows.
 #[cfg(unix)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) struct Stops {
     asked: system::Asked,
     system: super::stop::System,
 }
 
 #[cfg(unix)]
-#[cfg_attr(not(test), allow(dead_code))]
 impl Stops {
     pub fn new() -> Self {
         Self {

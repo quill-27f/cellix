@@ -187,7 +187,7 @@ pub(super) trait Processes {
 /// A moment by both clocks: the one that only goes forward may stand still while the machine
 /// sleeps, and an answer given before that is an old one.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Moment {
+pub struct Moment {
     pub steady: Instant,
     pub wall: SystemTime,
 }
@@ -236,7 +236,7 @@ impl Order {
     }
 
     /// Takes it for sending, once, and only in time by the sender's own look at the clock.
-    fn claim(&self, now: Moment) -> bool {
+    pub fn claim(&self, now: Moment) -> bool {
         if self.late(now) {
             self.expire();
             return false;
@@ -263,7 +263,7 @@ pub(super) struct Plan {
 
 /// Why nothing was sent. Only ever said where no signal went.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Nothing {
+pub enum Nothing {
     /// The top had ended already.
     Ended,
     /// It runs something else than what was agreed to.
@@ -284,7 +284,7 @@ pub(super) struct Sent {
 
 /// How those that were asked are, some time after.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) struct After {
+pub struct After {
     pub ended: usize,
     pub runs: usize,
     pub unknown: usize,

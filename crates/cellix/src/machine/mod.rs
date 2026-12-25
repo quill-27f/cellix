@@ -38,6 +38,8 @@ mod seen_tests;
 mod stop;
 #[cfg(all(test, unix))]
 mod stop_tests;
+#[cfg_attr(not(test), allow(dead_code))]
+mod stopping;
 #[cfg(test)]
 mod tests;
 mod watch;

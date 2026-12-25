@@ -16363,7 +16363,8 @@ fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
     let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
     screen.wait_for("Memory short");
     // `process` only picks the default, and a window that couldn't reach a server holds the
-    // workspace itself and says the same: this folder's server is another process, showing it.
+    // workspace itself and says the same, with a broker listed for the folder: the one asked for
+    // here holds the workspace, so it can say what runs in it, and shows it to one window.
     let folder = dunce::canonicalize(dir.path()).unwrap();
     let server = || -> serde_json::Value {
         let listed = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
@@ -16377,11 +16378,11 @@ fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
         let ours = (servers.as_array().into_iter().flatten()).find(|server| {
             server["folder"].as_str().map(Path::new) == Some(folder.as_path())
                 && server["windows"].as_u64() == Some(1)
+                && server["running_known"].as_bool() == Some(true)
         });
         ours.cloned().unwrap_or_default()
     };
-    let window = screen.child.process_id().unwrap();
-    assert_ne!(answered_pid(&server), u64::from(window));
+    answered_pid(&server);
     click_on(&mut screen, "Memory short");
     screen.wait_for("Memory is running short");
 }

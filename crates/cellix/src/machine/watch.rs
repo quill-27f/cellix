@@ -35,6 +35,9 @@ pub struct Watch {
     heard: Instant,
     /// Whether the page was told it can't be read, and no reading has come since.
     failed: bool,
+    /// What offers a stop and sends it: the two go by one key. None where nothing can be.
+    #[cfg(unix)]
+    stops: Option<std::sync::Arc<super::reader::Stops>>,
 }
 
 /// A thread that reads, and what goes to it and comes back.
@@ -79,7 +82,14 @@ impl Watch {
         if super::made_up() {
             return None;
         }
-        Some(Self::with(Box::new(|| {
+        #[cfg(unix)]
+        let stops = std::sync::Arc::new(super::reader::Stops::new());
+        #[cfg(unix)]
+        let reads = stops.clone();
+        let watch = Self::with(Box::new(move || {
+            #[cfg(unix)]
+            let mut reader = Reader::that_stops(reads.clone());
+            #[cfg(not(unix))]
             let mut reader = Reader::default();
             Some(Box::new(move |first| {
                 if first {
@@ -88,7 +98,21 @@ impl Watch {
                 }
                 reader.read()
             }))
-        })))
+        }));
+        #[cfg(unix)]
+        let watch = Self {
+            stops: Some(stops),
+            ..watch
+        };
+        Some(watch)
+    }
+
+    /// Begins the stop the person has just said yes to. None where nothing can be stopped.
+    #[cfg(unix)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn stop(&self, wanted: super::reader::Wanted) -> Option<super::stopping::Stopping> {
+        let stops = self.stops.clone()?;
+        Some(Reader::begin_stop(stops, wanted))
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {
@@ -100,6 +124,8 @@ impl Watch {
             last: None,
             heard: Instant::now(),
             failed: false,
+            #[cfg(unix)]
+            stops: None,
         }
     }
 
