@@ -99,6 +99,7 @@ mod kept_ask;
 mod layer;
 pub(crate) mod layouts;
 mod links;
+mod machine_totals;
 mod peek;
 mod port_list;
 mod remote;
@@ -2530,6 +2531,9 @@ pub struct App {
     suggest_asked: bool,
     /// Whether the agents on this machine were looked for, for the welcome page to offer them.
     agents_looked: bool,
+    /// Reads the machine's totals for the bottom bar. None in tests, whose bar would else be
+    /// that of whatever machine they run on.
+    gauge: Option<crate::machine::Gauge>,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
     pub(crate) vscode_found: bool,
@@ -3203,6 +3207,7 @@ impl App {
             git_now: None,
             agents: Agents::default(),
             agents_looked: false,
+            gauge: (!cfg!(test)).then(crate::machine::Gauge::default),
             vscode_found: false,
             server_words: Vec::new(),
             state_symbols: VecDeque::new(),
@@ -5555,8 +5560,15 @@ impl App {
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let clashed = self.poll_clashes() | self.poll_ports() | self.read_seen_replies();
         let installed = self.installed.poll();
-        let changed =
-            self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
+        let totals = self.poll_machine(std::time::Instant::now());
+        let changed = self.poll_rest()
+            || scrolled
+            || pdf
+            || turns
+            || clashed
+            || loaded
+            || installed
+            || totals;
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         // On the App suite's state route, what this did reaches the window (#134).

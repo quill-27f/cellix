@@ -71,7 +71,7 @@ fn found() -> Found {
     Found {
         places: places(),
         whole: true,
-        again: false,
+        ..Found::default()
     }
 }
 
@@ -912,6 +912,27 @@ fn what_runs_in_no_list_is_missed() {
     assert!(!whole(server, true), "a server in no list");
 }
 
+/// A host started after a look is one that look misses, so another is taken at once. The
+/// commands an agent gives Cellix aren't, however many there are.
+#[test]
+fn a_host_started_since_is_missed_by_the_look_before() {
+    let before = reading(Instant::now(), &table(&[]));
+    let entries = [("a", Some(21), Peer::Is(20)), ("b", Some(31), Peer::Is(30))];
+    let found = joined(vec![asked(&entries)], &look_at(&before, says(&[])));
+    let misses = |more: &[Proc]| found.misses(&reading(Instant::now(), &table(more)));
+    assert!(!misses(&[]));
+    assert!(!misses(&[proc(50, 1, 5, "Finder"), proc(51, 21, 5, "zsh")]));
+    assert!(!misses(&[
+        proc(50, 21, 5, "zsh"),
+        proc(51, 50, 6, "cellix")
+    ]));
+    assert!(misses(&[proc(50, 1, 5, "cellix")]));
+    assert!(
+        misses(&[proc(50, 10, 5, "cellix")]),
+        "before the server lets go"
+    );
+}
+
 /// A process that couldn't be read has its number still, so what it started isn't taken for
 /// nobody's: only what else is known of it says whose it is.
 #[test]
@@ -962,6 +983,35 @@ fn a_session_that_stops_answering_keeps_its_work_from_the_others() {
     let owners = whose(&now, &places, &mut ties, &told).whose;
     assert_eq!(owners[&id(50, 5)], Whose::Unknown(Some(0)), "seen before");
     assert_eq!(owners[&id(60, 5)], Whose::Unknown(Some(0)), "by its name");
+}
+
+/// The sign comes and goes with two readings in a row, a page with what it shows at first.
+#[test]
+fn one_reading_alone_turns_no_sign_on_or_off() {
+    let mut steady = Steady::default();
+    let said = [true, false, true, true, false, true, false, false, true];
+    let shown = said.map(|so| steady.take(so));
+    let wanted = [false, false, false, true, true, true, true, false, false];
+    assert_eq!(shown, wanted);
+    let mut page = Steady::begun(true);
+    assert_eq!(
+        [true, false, false].map(|so| page.take(so)),
+        [true, true, false]
+    );
+
+    // As the bar's gauge has it, every 30 seconds.
+    let mut gauge = Gauge::by(|| Totals {
+        memory_total: Some(100),
+        memory_free: Some(5),
+        ..Totals::default()
+    });
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let short = |gauge: &mut Gauge, seconds| gauge.poll(at(seconds)).map(|m| m.short);
+    assert_eq!(short(&mut gauge, 0), Some(false), "at once");
+    assert_eq!(short(&mut gauge, 29), None);
+    assert_eq!(short(&mut gauge, 30), Some(true));
+    assert_eq!(short(&mut gauge, 31), None);
 }
 
 #[test]

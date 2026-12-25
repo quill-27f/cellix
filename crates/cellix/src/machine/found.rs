@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::{Place, ProcId, Reading, Session, Unknown};
+use super::{Place, Proc, ProcId, Reading, Session, Unknown};
 
 /// What a look for workspaces found.
 #[derive(Clone, Debug, Default)]
@@ -14,6 +14,32 @@ pub struct Found {
     pub whole: bool,
     /// Something here couldn't be told by this look alone, so it's no word for the next.
     pub(super) again: bool,
+    /// Cellix's processes this look went by.
+    pub(super) known: HashSet<ProcId>,
+}
+
+impl Found {
+    /// Whether a process of Cellix's runs in `now` that this look didn't know, as the host of an
+    /// agent started since. What runs under a host it knew, as a command an agent gives, isn't.
+    pub(super) fn misses(&self, now: &Reading) -> bool {
+        let hosts = |place: &Place| {
+            let sessions = place.sessions.iter().filter_map(|session| session.host);
+            let unknown = place.unknown.iter().filter_map(|unknown| unknown.host);
+            let hosts = sessions.chain(unknown).chain(place.idle.iter().copied());
+            hosts.collect::<Vec<_>>()
+        };
+        let hosts: HashSet<ProcId> = self.places.iter().flat_map(hosts).collect();
+        let mut new = now
+            .procs
+            .values()
+            .filter(|p| cellixs(p) && !self.known.contains(&p.id));
+        new.any(|p| !now.above(p).any(|over| hosts.contains(&over.id)))
+    }
+}
+
+/// Whether `proc` is a program of Cellix's, by its name.
+fn cellixs(proc: &Proc) -> bool {
+    proc.name.starts_with("cellix")
 }
 
 /// What became of a process since a reading found it, asked of it by itself.
@@ -54,7 +80,7 @@ impl Says {
             whole: true,
             ..Self::default()
         };
-        for proc in now.procs.values().filter(|p| p.name.starts_with("cellix")) {
+        for proc in now.procs.values().filter(|p| cellixs(p)) {
             let args = args(proc.id);
             let args: Vec<&str> = args.iter().map(String::as_str).collect();
             match still(proc.id) {
@@ -174,7 +200,7 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
     }
     let cellix = |pid: u32| {
         let proc = now.procs.get(&pid)?;
-        proc.name.starts_with("cellix").then_some(proc.id)
+        cellixs(proc).then_some(proc.id)
     };
     let mut places: Vec<Place> = (asked.into_iter())
         .map(|asked| {
@@ -210,6 +236,9 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
     let whole = look.whole() && all_listed;
     let told = |place: &Place| place.whole && place.unknown.is_empty();
     Found {
+        known: (now.procs.values().filter(|p| cellixs(p)))
+            .map(|p| p.id)
+            .collect(),
         again: !whole || !places.iter().all(told),
         places,
         whole,

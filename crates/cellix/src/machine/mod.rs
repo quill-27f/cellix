@@ -19,6 +19,7 @@ mod system;
 
 #[cfg_attr(not(unix), allow(dead_code))]
 mod found;
+mod gauge;
 #[cfg(any(target_os = "linux", test))]
 mod proc_text;
 mod reader;
@@ -26,12 +27,15 @@ mod reader;
 mod real_tests;
 #[cfg(test)]
 mod tests;
+mod watch;
 mod words;
 
 pub use found::Found;
+pub use gauge::Gauge;
 #[cfg(unix)]
 pub use reader::look;
 pub use reader::{Reader, places};
+pub use watch::Watch;
 
 /// One process, told from any that has its number after it: when it started is in the units of
 /// `hold::started_of`, which only compare on one machine since it started.
@@ -471,7 +475,7 @@ pub struct Machine {
     pub memory_free: Option<u64>,
     pub swap_used: Option<u64>,
     pub disk_free: Option<u64>,
-    /// Memory is running short (`short`).
+    /// Memory is running short (`short`), as two readings in a row say (`Steady`).
     pub short: bool,
 }
 
@@ -537,6 +541,47 @@ pub fn short(free: Option<u64>, total: Option<u64>, pressure: Option<Pressure>) 
         Some(Pressure::Warned) => left(5),
         Some(Pressure::Normal) | None => left(10),
     }
+}
+
+/// Whether something is so, once two readings in a row say it is or isn't: one alone would have a
+/// sign come and go.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Steady {
+    so: bool,
+    last: bool,
+}
+
+impl Steady {
+    /// One that begins with what its first reading says, for a page that shows that reading.
+    fn begun(so: bool) -> Self {
+        Self { so, last: so }
+    }
+
+    fn take(&mut self, now: bool) -> bool {
+        if self.last == now {
+            self.so = now;
+        }
+        self.last = now;
+        self.so
+    }
+}
+
+/// Every process there is now (`system::reading`).
+fn processes() -> Option<Reading> {
+    #[cfg(test)]
+    READINGS.with(|readings| readings.set(readings.get() + 1));
+    system::reading()
+}
+
+#[cfg(test)]
+thread_local! {
+    static READINGS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How often this thread has read the processes.
+#[cfg(test)]
+pub(crate) fn process_readings() -> usize {
+    READINGS.with(std::cell::Cell::get)
 }
 
 /// What a process's memory is a count of, which differs by system.

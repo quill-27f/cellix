@@ -5,7 +5,7 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{Busy, Found, Reading, Ties, Totals, system};
+use super::{Busy, Found, Reading, Steady, Ties, Totals, system};
 
 /// How long what's known of the workspaces and their sessions stands: each host and server is
 /// asked for it, which costs more than a reading does.
@@ -19,29 +19,33 @@ pub struct Reader {
     before: Option<(Option<Reading>, Totals)>,
     found: Found,
     placed: Option<Instant>,
+    /// None before the first reading.
+    steady: Option<Steady>,
 }
 
 impl Reader {
     /// How busy the machine is now, with what was used since the last time this was asked. It
     /// asks the hosts and servers here, so it's never for the thread that draws.
     pub fn read(&mut self) -> Busy {
-        if (self.placed).is_none_or(|placed| placed.elapsed() >= PLACES_STAND) {
-            match places() {
-                Ok(found) => {
-                    // What wasn't told whole is asked again the next time.
-                    self.placed = (!found.again).then(Instant::now);
-                    self.found = found;
-                }
-                // What was known stands, as a part, and it's asked again the next time.
-                Err(_) => self.found.whole = false,
-            }
+        let looked = (self.placed).is_none_or(|placed| placed.elapsed() >= PLACES_STAND);
+        if looked {
+            self.look();
         }
-        let (reading, totals) = (system::reading(), system::totals());
+        let mut reading = super::processes();
+        // An agent is started just as the page is opened, or while it's up: its work isn't said
+        // to be somebody else's till the next look.
+        if !looked && (reading.as_ref()).is_some_and(|now| self.found.misses(now)) {
+            self.look();
+            reading = super::processes();
+        }
+        let totals = system::totals();
         let (before, earlier) = match &self.before {
             Some((reading, totals)) => (reading.as_ref(), Some(totals)),
             None => (None, None),
         };
-        let machine = totals.since(earlier, disk_free());
+        let mut machine = totals.since(earlier, disk_free());
+        let steady = self.steady.get_or_insert(Steady::begun(machine.short));
+        machine.short = steady.take(machine.short);
         let busy = match &reading {
             Some(now) => super::busy(
                 machine,
@@ -61,6 +65,28 @@ impl Reader {
         };
         self.before = Some((reading, totals));
         busy
+    }
+
+    /// Lets go of the reading before: the next would be measured over all the time since.
+    pub fn forget(&mut self) {
+        self.before = None;
+        self.steady = None;
+    }
+
+    /// Finds the workspaces and their sessions anew.
+    fn look(&mut self) {
+        match places() {
+            Ok(found) => {
+                // What wasn't told whole is asked again the next time.
+                self.placed = (!found.again).then(Instant::now);
+                self.found = found;
+            }
+            // What was known stands, as a part, and it's asked again the next time.
+            Err(_) => {
+                self.found.whole = false;
+                self.placed = None;
+            }
+        }
     }
 }
 
@@ -153,7 +179,7 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
         })
         .collect();
     // Read after all have answered, so each that did is in it while it runs.
-    let now = system::reading()?;
+    let now = super::processes()?;
     let args = |id| super::Clues::args(&system::Asked, id);
     // SAFETY: it only reads this process's user.
     let me = unsafe { libc::geteuid() };

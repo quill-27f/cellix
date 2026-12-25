@@ -8246,6 +8246,15 @@ All hosts and servers are asked side by side, a host given half a second and a s
 halves, one for what it says and one for who it is. Nothing is stopped from here
 yet, and Cellix ends nothing by itself.
 
+The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
+only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as
+the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
+second reading beside one that runs, and a slow one skips those that fell due meanwhile. The
+workspaces are looked for anew at once where a program of Cellix's runs that the last look didn't
+know, as a new agent's host. The sign in the bottom bar is the App's, which draws the bar in its
+server or in its own process: it reads the machine's totals alone, every 30 seconds, and no process
+for them (`machine::Gauge`). Memory runs short, and stops doing so, once two readings in a row say.
+
 Of a command line only this is shown: the program's plain name, what it's told to do where that's on
 a list, and the plain name of a script. No option, address or setting. The name of a script, its
 file's or the one npm runs it by, is free text the person chose, and is shown as it is: nothing is
