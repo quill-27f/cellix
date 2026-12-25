@@ -1260,7 +1260,7 @@ fn a_very_narrow_row_keeps_its_name_and_goes_by_enter() {
 }
 
 #[test]
-fn a_change_of_the_sign_alone_asks_for_a_redraw() {
+fn the_bar_takes_new_totals_as_a_change_and_the_same_ones_as_none() {
     let (_dir, mut spaces) = window(170);
     let app = spaces.app_mut();
     assert!(app.machine_totals(&short().machine));

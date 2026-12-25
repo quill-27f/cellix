@@ -19,7 +19,7 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
-    use crate::machine::Gauge;
+    use crate::machine::{Gauge, Totals};
 
     /// However long a workspace is open, with a window or none, its App reads no process for the
     /// machine's sake.
@@ -45,5 +45,29 @@ mod tests {
             app.poll();
         }
         assert_eq!(crate::machine::process_readings(), before);
+    }
+
+    /// A settled App with nothing else to say: its own poll asks for the redraw when the sign
+    /// alone changes, and not once it has.
+    #[test]
+    fn a_change_of_the_sign_alone_asks_for_a_redraw() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (100, 30));
+        let settled = Instant::now() + Duration::from_secs(10);
+        while app.poll() {
+            assert!(Instant::now() < settled, "the App never settled");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let mut gauge = Gauge::by(|| Totals {
+            memory_total: Some(100),
+            memory_free: Some(5),
+            ..Totals::default()
+        });
+        // Read once long ago, so the next read is due and says short for the second time.
+        let long_ago = Instant::now().checked_sub(Duration::from_secs(31)).unwrap();
+        gauge.poll(long_ago);
+        app.gauge = Some(gauge);
+        assert!(app.poll(), "the sign came and nothing asked for a redraw");
+        assert!(!app.poll(), "nothing new since");
     }
 }

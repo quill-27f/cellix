@@ -444,7 +444,11 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
         ui.set_min_size(line);
         let by_cpu = monitor.readings.by_cpu;
         for (name, cpu) in [("CPU", true), ("Memory", false)] {
-            if ui.selectable_label(by_cpu == cpu, name).clicked() {
+            // Both halves are outlined: an unpicked one with none reads as a label.
+            let half = egui::Button::new(name)
+                .selected(by_cpu == cpu)
+                .frame_when_inactive(true);
+            if ui.add(half).clicked() {
                 monitor.readings.order_by(cpu);
             }
         }
@@ -567,7 +571,12 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let (text, weak) = (visuals.text_color(), visuals.weak_text_color());
     let line = visuals.widgets.noninteractive.bg_stroke;
     // Workspaces stand off the ground, and what's in them off them.
-    let fill = visuals.widgets.inactive.weak_bg_fill;
+    // In the light theme a control's fill is white, which hardly shows on the ground there.
+    let fill = if visuals.dark_mode {
+        visuals.widgets.inactive.weak_bg_fill
+    } else {
+        visuals.panel_fill.lerp_to_gamma(text, 0.08)
+    };
     let raised = fill.lerp_to_gamma(text, 0.08);
     let amber = crate::alerts::approval_colour(ui);
     const GAP: f32 = 2.;
