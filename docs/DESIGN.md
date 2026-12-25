@@ -8306,7 +8306,7 @@ path can't be, it isn't known.
 What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't. Nor is its memory where
 ours come to all that's used or more, which they can: macOS charges a process with what it has compressed
 or in swap too. It's never said to be nothing then. A load also has what's in memory at this moment
-(`resident`, on macOS), for the page to say beside the charge where it's less than half of it (`Load::in_memory`).
+(`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
 All hosts and servers are asked side by side, a host given half a second and a server at most two
 halves, one for what it says and one for who it is. Nothing is stopped from here
 yet, and Cellix ends nothing by itself.
