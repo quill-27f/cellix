@@ -2899,7 +2899,8 @@ impl Workspaces {
         let laid = self.lay_out_layer(None);
         if let Some(layer) = &mut self.layer {
             // The tab's rows stand two under the top, less what's scrolled past.
-            let list = (laid.list).map(|row| (row + 2).saturating_sub(layer.top()));
+            // Scrolled under them, the tabs' two rows are still not the list.
+            let list = (laid.list).map(|row| (row + 2).saturating_sub(layer.top()).max(2));
             let held = list
                 .zip(layer.hover)
                 .is_some_and(|(list, (_, y))| y >= list);

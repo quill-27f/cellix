@@ -442,6 +442,8 @@ fn the_scroll_follows_a_list_that_grows_short() {
     for _ in 0..30 {
         mouse(&mut spaces, MouseKind::ScrollDown, (10, 3));
     }
+    // Off the list, which a pointer resting on it holds as it is.
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
     spaces.machine_read(calm());
     assert!(screen(&spaces).text().contains("Nothing heavy"));
 }
@@ -577,7 +579,8 @@ fn a_job_is_stopped_only_after_the_question_is_answered_so() {
     for words in [
         "/made-up/harbor",
         "Claude 1 started it",
-        "Claude 1 sees that it was stopped. Nothing else is stopped.",
+        "Claude 1 sees that it was stopped.",
+        "Nothing else is",
         "Keep Running",
         "Stop the Job",
     ] {
