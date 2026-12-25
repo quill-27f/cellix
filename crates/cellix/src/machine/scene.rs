@@ -73,7 +73,11 @@ pub fn readings(name: &str) -> Vec<Busy> {
 
 fn busy(name: &str) -> Busy {
     let test = job(10, "cargo test", 240, 6.1, 31.0);
-    let server = job(11, "npm run dev", 7200, 1.1, 0.0);
+    // One that may not be stopped from here, as many may not: its row has no Stop.
+    let server = Job {
+        stops: false,
+        ..job(11, "npm run dev", 7200, 1.1, 0.0)
+    };
     let mut harbor = place(
         "harbor",
         11.2,

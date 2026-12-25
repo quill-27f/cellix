@@ -557,9 +557,10 @@ fn answer_stop(spaces: &mut Workspaces) {
     key(spaces, Key::Enter);
 }
 
-fn the_test() -> Option<(PathBuf, ProcId)> {
+fn the_test() -> Option<(PathBuf, PathBuf, ProcId)> {
     Some((
         PathBuf::from("/made-up/harbor"),
+        PathBuf::from("/made-up/Claude 1.sock"),
         ProcId {
             pid: 10,
             started: 1,

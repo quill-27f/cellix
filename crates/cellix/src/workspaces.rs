@@ -198,7 +198,7 @@ pub struct Workspaces {
     /// program, as for a commit message.
     pub bar: bool,
     machine: String,
-    job_stop: Option<(PathBuf, crate::machine::ProcId)>,
+    job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId)>,
     start: Starter,
     /// Whether the terminal says Cellix is the window in front. Without word from it, it is.
     focused: bool,
@@ -3332,10 +3332,11 @@ impl Workspaces {
         }
     }
 
-    /// The job the person said to stop, for what ends it: its workspace's folder and it.
+    /// The job the person said to stop, for what ends it: its workspace's folder, its
+    /// session's socket and it.
     // Nothing ends jobs yet: the reader's side takes it when it lands.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn take_job_stop(&mut self) -> Option<(PathBuf, crate::machine::ProcId)> {
+    pub(crate) fn take_job_stop(&mut self) -> Option<(PathBuf, PathBuf, crate::machine::ProcId)> {
         self.job_stop.take()
     }
 

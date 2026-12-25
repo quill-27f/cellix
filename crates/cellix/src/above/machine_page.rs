@@ -329,14 +329,17 @@ impl Page {
 
     /// Takes the question down: the job to stop, where it was answered so and it's still the
     /// one asked about, in the same session of the same workspace, and may be stopped.
-    pub(crate) fn answer(&mut self, stop: bool) -> Option<Result<(PathBuf, ProcId), Refused>> {
+    pub(crate) fn answer(
+        &mut self,
+        stop: bool,
+    ) -> Option<Result<(PathBuf, PathBuf, ProcId), Refused>> {
         let asked = self.asking.take()?;
         stop.then(|| match self.find_job(asked.id) {
             None => Err(Refused::Ended),
             Some((w, held, job))
                 if w.folder == asked.folder && held.socket == asked.socket && job.stops =>
             {
-                Ok((asked.folder, asked.id))
+                Ok((asked.folder, asked.socket, asked.id))
             }
             Some(_) => Err(Refused::Changed),
         })
