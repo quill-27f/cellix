@@ -16,7 +16,7 @@ use crate::event::sys::Waker;
 use crate::event::{
     source::EventSource,
     sys::unix::parse::{parse_event, report_goes_on},
-    InternalEvent,
+    InternalEvent, KeyEventState,
 };
 use crate::terminal::sys::file_descriptor::{tty_fd, FileDesc};
 
@@ -374,9 +374,14 @@ impl Parser {
         let rest = self.buffer.split_off(1);
         let report = rest.starts_with(b"[?");
         self.buffer.clear();
-        if !std::mem::take(&mut self.second) {
-            self.internal_events.push_back(super::esc());
+        let mut esc = super::esc();
+        if std::mem::take(&mut self.second) {
+            super::mark(&mut esc, KeyEventState::SECOND);
         }
+        if report {
+            super::mark(&mut esc, KeyEventState::NO_REPORT);
+        }
+        self.internal_events.push_back(esc);
         self.held = None;
         self.opening = None;
         self.report = None;
@@ -387,8 +392,8 @@ impl Parser {
             match parse_event(&self.buffer, true) {
                 Ok(None) => {}
                 Ok(Some(mut event)) => {
-                    if report && byte == b'?' {
-                        super::no_report(&mut event);
+                    if report {
+                        super::mark(&mut event, KeyEventState::NO_REPORT);
                     }
                     self.internal_events.push_back(event);
                     self.buffer.clear();
@@ -456,10 +461,13 @@ impl Parser {
                 self.give_back();
                 fresh = true;
             }
-            // cellix-crossterm: nor does what's no part of a report go on with one's start.
+            // cellix-crossterm: nor does what's no part of a report go on with one's start. A
+            // character that says so was typed with it.
+            let mut refused = false;
             if self.buffer.starts_with(b"\x1B[?") && !report_goes_on(&self.buffer, *byte) {
                 self.give_back();
                 fresh = true;
+                refused = matches!(*byte, b' '..=b'~');
             }
             self.buffer.push(*byte);
             // cellix-crossterm
@@ -470,6 +478,12 @@ impl Parser {
             if super::second_esc(&mut self.buffer) {
                 if !self.expired {
                     self.internal_events.push_back(super::esc());
+                    // Neither begins what came behind them.
+                    if !pair && self.buffer.len() == 1 {
+                        let mut second = super::esc();
+                        super::mark(&mut second, KeyEventState::SECOND);
+                        self.internal_events.push_back(second);
+                    }
                 } else {
                     self.dropped = true;
                 }
@@ -483,7 +497,10 @@ impl Parser {
             let more = more || self.buffer == b"\x1B";
 
             match parse_event(&self.buffer, more) {
-                Ok(Some(ie)) => {
+                Ok(Some(mut ie)) => {
+                    if refused {
+                        super::mark(&mut ie, KeyEventState::NO_REPORT);
+                    }
                     // cellix-crossterm: by what it turned out to be.
                     if ie == InternalEvent::Report {
                         self.dropped = true;
@@ -554,5 +571,52 @@ impl Iterator for Parser {
 
     fn next(&mut self) -> Option<Self::Item> {
         self.internal_events.pop_front()
+    }
+}
+
+// cellix-crossterm: what the parser makes of bytes in slices, with no terminal and no clock: for
+// Cellix's tests of what it makes of the events in turn.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct Slices(Parser);
+
+impl Slices {
+    /// One read. However long the last one was ago, no time is up: `over` says so.
+    pub fn read(&mut self, bytes: &[u8]) -> Vec<crate::event::Event> {
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(3600);
+        self.0.report = self.0.report.map(|_| later);
+        self.0.opening = self.0.opening.map(|_| later);
+        self.0.advance(bytes, false);
+        self.events()
+    }
+
+    /// The time of what's held is up, with nothing there to read.
+    pub fn over(&mut self) -> Vec<crate::event::Event> {
+        if self.0.held.is_some() {
+            self.0.give_back();
+        }
+        self.events()
+    }
+
+    /// For how long what's held of the last read may go on, if anything is: a report from its `?`.
+    pub fn held(&self) -> Option<std::time::Duration> {
+        let report = self.0.buffer.starts_with(b"\x1B[?");
+        self.0.held.map(|_| {
+            if report {
+                super::REPORT_FOR
+            } else {
+                super::ESC_FOR
+            }
+        })
+    }
+
+    fn events(&mut self) -> Vec<crate::event::Event> {
+        let events = self.0.internal_events.drain(..);
+        events
+            .filter_map(|event| match event {
+                InternalEvent::Event(event) => Some(event),
+                _ => None,
+            })
+            .collect()
     }
 }

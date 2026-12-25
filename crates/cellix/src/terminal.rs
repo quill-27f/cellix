@@ -73,6 +73,11 @@ fn terminal_gone() -> bool {
 /// input goes by zero. Elsewhere it's a tenth of a millisecond more to wait at most.
 const LOOK: Duration = Duration::from_micros(100);
 
+/// Waits so long for input, or looks for it where that's no time at all (`LOOK`).
+fn look(wait: Duration) -> io::Result<bool> {
+    ct::poll(wait.max(LOOK))
+}
+
 /// Waits up to `wait` for a key, or, where `woken`, for a session on screen to print
 /// (`wake.rs`). Says whether input is waiting. crossterm keeps what it has read and not yet
 /// handed over, so it's asked first; then the terminal and the pipe are waited on together.
@@ -103,7 +108,7 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
     #[cfg(not(unix))]
     let _ = woken;
     // Something due already leaves no time to wait, and still a look to take.
-    ct::poll(wait.max(LOOK))
+    look(wait)
 }
 
 /// Notes, before a wait, how much of an input has been read whose rest hasn't come: where a read
@@ -1142,7 +1147,7 @@ const OSC_XFER: [Sent; 7] = [
 ];
 
 /// How long to wait for the rest of a message under way before drawing a frame.
-const OSC_PATIENCE: Duration = Duration::from_millis(100);
+const OSC_PATIENCE: Duration = cellix_term::PATIENCE;
 /// The most a message is let grow to: a picture over that isn't worth the memory.
 const OSC_LIMIT: usize = 96 << 20;
 
@@ -1187,14 +1192,109 @@ fn bytes_of(event: &ct::Event) -> Option<Vec<u8>> {
 /// terminal's pipe runs dry. So is what may start an answer while answers are owed, and,
 /// where paste events are on, whatever the answers' filter holds, since it's held before the
 /// clipboard's reader sees it and may start a message: an Alt+] alone waited there before.
-/// So does a file transfer under way, whose packets each start with an ESC.
+/// So does a file transfer under way, whose packets each start with an ESC. And while the colour
+/// is asked, what may start its answer waits as long as the question does.
+/// Past an answer's time only what's there already is looked through for its end.
 fn patience(osc: &Osc, replies: &cellix_term::Replies<ct::Event>, now: Instant) -> Duration {
-    let listening = osc.on || osc.transfer_on;
-    let held = replies.waiting(now) || (listening && replies.holding());
-    if osc.reading() || held {
+    if replies.late() {
+        return LOOK;
+    }
+    let message = if osc.reading() && !replies.passing() {
         OSC_PATIENCE
     } else {
         LOOK
+    };
+    start_yet(osc, replies, now).max(message)
+}
+
+/// How long what may start an answer, or a message, waits yet for its next byte: from its own last
+/// one, or as long as the question has. What comes behind it gives it no more.
+fn start_yet(osc: &Osc, replies: &cellix_term::Replies<ct::Event>, now: Instant) -> Duration {
+    let listening = osc.on || osc.transfer_on;
+    if replies.waiting(now) || (listening && replies.holding()) {
+        replies.held_yet(now)
+    } else {
+        Duration::ZERO
+    }
+}
+
+/// Whether something read is held that will be given as its time is up. In a message an Esc
+/// alone may be its end's, and waits for that.
+fn held_back(osc: &Osc, replies: &cellix_term::Replies<ct::Event>) -> bool {
+    replies.undecided() && !replies.late() && (!osc.open() || replies.passing())
+}
+
+/// When to look again though nothing comes: what's held has its time then, or an answer whose end
+/// hasn't come is given up.
+fn ends(osc: &Osc, replies: &cellix_term::Replies<ct::Event>, now: Instant) -> Option<Instant> {
+    let held = held_back(osc, replies).then(|| now + start_yet(osc, replies, now));
+    replies.ends_by().into_iter().chain(held).min()
+}
+
+/// Whether the input stands in a paste, in a message of the clipboard's or a transfer's, or in
+/// any sequence that has begun. Nothing is asked of the terminal there: its answer could come in
+/// the midst of that, and a paste took it as its text.
+fn inside_an_input(osc: &Osc, replies: &cellix_term::Replies<ct::Event>) -> bool {
+    ct::begun() > 0 || osc.open() || replies.holding()
+}
+
+/// Whether the cell's size may be asked: in no paste, which would take the answer as its text, and
+/// no message. An answer under way is no matter: the size goes past it (`read_from`).
+fn clear_for_a_size(osc: &Osc) -> bool {
+    ct::begun() == 0 && !osc.open()
+}
+
+/// As Cellix leaves, waits for what it has just asked, as long as the questions would have, and
+/// takes what's there by then: else the shell would have the answers as typed. What comes with
+/// them goes, as it did when each question had a wait of its own.
+fn read_out(
+    asked: &mut crate::asked::AskedColour,
+    cell: &mut crate::asked::AskedCell,
+    osc: &mut Osc,
+    replies: &mut cellix_term::Replies<ct::Event>,
+) {
+    // More than any answer takes: past its time, a terminal that never stops sending ends it too.
+    let mut late = 4096;
+    if let Some(until) = asked.out().max(cell.out()) {
+        crate::input_trace::note(|| {
+            let left = until.saturating_duration_since(Instant::now());
+            format!(
+                "window leaves, and waits {} ms for an answer",
+                left.as_millis()
+            )
+        });
+    }
+    while let Some(until) = asked.out().max(cell.out()) {
+        let left = until.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            late -= 1;
+        }
+        match look(left) {
+            Ok(true) if late > 0 => {}
+            // The time is up, and there's a last look, without waiting.
+            Ok(false) if !left.is_zero() => continue,
+            _ => return,
+        }
+        let Ok((events, _)) = read_events(osc, replies, &mut Vec::new(), Some(until), false) else {
+            return;
+        };
+        if replies.take_background().is_some() {
+            asked.colour_came();
+        }
+        for event in events {
+            match event {
+                // Tmux has heard the terminal by this, and isn't asked now: that question alone
+                // ends with a size, the colour's doesn't.
+                ct::Event::CellSize(..) => {
+                    asked.size_came();
+                    cell.size_came(Instant::now());
+                }
+                ct::Event::DeviceAttributes => {
+                    cell.closed();
+                }
+                _ => {}
+            }
+        }
     }
 }
 
@@ -1230,51 +1330,144 @@ fn moved_under(
 }
 
 /// Read one terminal event, withholding answers to probes from text fields.
+///
+/// No wait for more goes past `until`, where there's one. With something read before it still to
+/// be acted on, `behind`, that waits for nothing: what's held is given by `give_up` in its time.
 fn read_events(
     osc: &mut Osc,
     replies: &mut cellix_term::Replies<ct::Event>,
     messages: &mut Vec<(Msg, String)>,
+    until: Option<Instant>,
+    behind: bool,
 ) -> io::Result<(Vec<ct::Event>, bool)> {
-    read_from((ct::read, ct::poll), osc, replies, messages)
+    let poll = |wait: Duration| look(no_later(wait, until, Instant::now()));
+    read_from(
+        (ct::read, poll, Instant::now),
+        osc,
+        replies,
+        messages,
+        behind,
+    )
 }
 
-/// The same, of a terminal that's read and polled so.
+/// What's given with nothing there to read, which no key may come to say (`ends`): what may have
+/// been an answer's start, and what was held in the midst of one whose time was up. The rest of
+/// that, if it comes yet, is typed.
+fn give_up(
+    osc: &mut Osc,
+    replies: &mut cellix_term::Replies<ct::Event>,
+    messages: &mut Vec<(Msg, String)>,
+    now: Instant,
+) -> Vec<ct::Event> {
+    let mut events = Vec::new();
+    if ends(osc, replies, now).is_some_and(|until| until <= now) {
+        crate::input_trace::note(|| {
+            let answer = replies.ends_by().is_some_and(|until| until <= now);
+            let what = if answer {
+                "an answer that hasn't ended"
+            } else {
+                "an answer behind what's held: it was keys"
+            };
+            format!("window gives up on {what}")
+        });
+        for event in replies.settle(now) {
+            through_osc(osc, event, &mut events, messages);
+        }
+        let_go(osc, replies, &mut events, messages, now);
+    }
+    events
+}
+
+/// Gives back what's held, with nothing more there to read. In a message an Esc may be its end's
+/// or an answer's, cut there: what comes next says which. But what has come behind it and is no
+/// byte of either ends the message, as it would have by itself.
+fn let_go(
+    osc: &mut Osc,
+    replies: &mut cellix_term::Replies<ct::Event>,
+    events: &mut Vec<ct::Event>,
+    messages: &mut Vec<(Msg, String)>,
+    now: Instant,
+) {
+    if !osc.open() || replies.passing() {
+        let mut given = replies.quiet(now);
+        given.extend(replies.release());
+        for event in given {
+            through_osc(osc, event, events, messages);
+        }
+    }
+    if !osc.open() {
+        events.extend(osc.release());
+    }
+}
+
+/// So long, or as long as there is `until` then.
+fn no_later(wait: Duration, until: Option<Instant>, now: Instant) -> Duration {
+    until.map_or(wait, |until| wait.min(until.saturating_duration_since(now)))
+}
+
+/// The same, of a terminal that's read and polled so, by this clock.
 fn read_from(
-    (read, poll): (
+    (read, poll, clock): (
         impl FnOnce() -> io::Result<ct::Event>,
         impl Fn(Duration) -> io::Result<bool>,
+        impl Fn() -> Instant,
     ),
     osc: &mut Osc,
     replies: &mut cellix_term::Replies<ct::Event>,
     messages: &mut Vec<(Msg, String)>,
+    behind: bool,
 ) -> io::Result<(Vec<ct::Event>, bool)> {
     let read = read()?;
     crate::input_trace::note(|| format!("window read {}", crate::input_trace::event(&read)));
     let bytes = bytes_of(&read);
-    let no_report = matches!(
-        &read,
-        ct::Event::Key(key) if key.state.contains(ct::KeyEventState::NO_REPORT)
-    );
+    // What was held for a report where it's read, and given back from there, is no answer's start;
+    // and of an Esc read as two ESC bytes, the second is one only where the first ended an answer.
+    let marks = match &read {
+        ct::Event::Key(key) => cellix_term::Marks {
+            refused: key.state.contains(ct::KeyEventState::NO_REPORT),
+            second: key.state.contains(ct::KeyEventState::SECOND),
+        },
+        _ => cellix_term::Marks::default(),
+    };
     let mut events = Vec::new();
-    // Held for a report where it's read, and given back from there: it's no answer's start,
-    // though the rest of one is here by now, so what's held of it is typed as it is.
-    if no_report {
-        for event in replies.release() {
+    if matches!(
+        read,
+        ct::Event::DeviceAttributes
+            | ct::Event::CellSize(..)
+            | ct::Event::Resize(..)
+            | ct::Event::FocusGained
+            | ct::Event::FocusLost
+    ) {
+        // No key, and the end of nothing that's held or begun: it goes past both. A resize is a
+        // signal's, and comes in the midst of an answer or a message as of anything; the others
+        // are the terminal's own, and say nothing of what another answer has still to bring.
+        // Nor do they keep what's held any longer.
+        for event in replies.overdue(clock()) {
             through_osc(osc, event, &mut events, messages);
         }
-    }
-    if matches!(read, ct::Event::DeviceAttributes) {
-        // No key, and the end of nothing that's held or begun: it goes past both.
         events.push(read);
     } else {
         // The terminal's answers first, then its clipboard's messages.
-        for event in replies.take(read, bytes.as_deref()) {
+        for event in replies.take(read, bytes.as_deref(), marks, clock()) {
             through_osc(osc, event, &mut events, messages);
         }
+        told(replies, &mut events);
     }
     // The Esc just read may have another behind it, held: this wait may be the one its rest ends.
     note_begun();
-    let more = poll(patience(osc, replies, Instant::now()))?;
+    // What's given waits for nothing that's held behind it: the wheel came as late as an Esc read
+    // right after it. That's given in its time (`ends`), with what waits behind it, and a frame
+    // drawn meanwhile isn't acknowledged before. Nor for the rest of a message that has begun.
+    let now = clock();
+    let given = behind || !events.is_empty();
+    let yet = start_yet(osc, replies, now);
+    let later = given && held_back(osc, replies) && !yet.is_zero();
+    let wait = if later || (given && osc.open()) {
+        LOOK
+    } else {
+        patience(osc, replies, now)
+    };
+    let more = poll(wait)?;
     crate::input_trace::note(|| {
         format!(
             "window read gives {} events, more {more}, held: message {} answer {}",
@@ -1283,14 +1476,28 @@ fn read_from(
             replies.holding()
         )
     });
-    // An Alt+] or an Esc with nothing after it, even after waiting, was a key.
+    // Nothing more is there: an answer past its time has ended in what came, or never will.
     if !more {
-        for event in replies.release() {
+        for event in replies.settle(clock()) {
             through_osc(osc, event, &mut events, messages);
         }
-        events.extend(osc.release());
+        told(replies, &mut events);
+    }
+    // An Alt+] or an Esc with nothing after it, even after waiting, was a key.
+    if !more && !later {
+        let_go(osc, replies, &mut events, messages, clock());
     }
     Ok((events, more))
+}
+
+/// The answers about the cell's size that came as keys, cut after their Esc: as the fork tells
+/// them.
+fn told(replies: &mut cellix_term::Replies<ct::Event>, events: &mut Vec<ct::Event>) {
+    let answers = std::iter::from_fn(|| replies.take_answer());
+    events.extend(answers.map(|answer| match answer {
+        cellix_term::Answer::CellSize(width, height) => ct::Event::CellSize(width, height),
+        cellix_term::Answer::DeviceAttributes => ct::Event::DeviceAttributes,
+    }));
 }
 
 impl Osc {
@@ -1305,6 +1512,11 @@ impl Osc {
     /// start of one counts, since the terminal's write can be split anywhere.
     fn reading(&self) -> bool {
         self.body.is_some() || self.matched > 0
+    }
+
+    /// Whether one has begun for certain, and hasn't ended.
+    fn open(&self) -> bool {
+        self.body.is_some() && (self.on || self.transfer_on)
     }
 
     fn take(&mut self, event: ct::Event) -> Took {
@@ -1524,9 +1736,10 @@ struct Display {
     /// tmux made up, so a resize doesn't overrule it.
     told_cell: bool,
     /// The terminal said its cell size when it was asked at the start, so it can be asked
-    /// again. One that doesn't answer would only be waited on, with what's typed meanwhile
-    /// taken for its answer.
+    /// again. One that doesn't answer would only be waited for.
     answers_cell: bool,
+    /// And its device attributes behind it, which tell that it has answered.
+    closes_cell: bool,
     pixel_mouse: bool,
     /// The terminal sends paste events, so pictures can be pasted.
     paste_events: bool,
@@ -1789,6 +2002,8 @@ impl Display {
             cell,
             told_cell: env.cell.is_some() && env.multiplexer == cellix_term::Multiplexer::Tmux,
             answers_cell: env.cell.is_some(),
+            // Zellij answers for itself, in an order that isn't measured.
+            closes_cell: env.cell_closed && env.multiplexer == cellix_term::Multiplexer::None,
             pixel_mouse: env.pixel_mouse,
             // Set to 0, it leaves pastes as plain bracketed text, should paste events misbehave.
             paste_events: env.paste_events
@@ -2352,15 +2567,28 @@ fn desktop_pick(
             out.flush()?;
             first = false;
         }
-        while !ct::poll(Duration::from_secs(1))? {
+        // Till there's something to read, or an answer whose end hasn't come is given up.
+        let mut given = loop {
+            let now = Instant::now();
+            let until = ends(&osc, &replies, now);
+            if look(no_later(Duration::from_secs(1), until, now))? {
+                break None;
+            }
             if STOPPED.load(Ordering::Relaxed) {
                 return Ok(None);
             }
-        }
+            let now = Instant::now();
+            if ends(&osc, &replies, now).is_some_and(|until| until <= now) {
+                break Some(give_up(&mut osc, &mut replies, &mut Vec::new(), now));
+            }
+        };
         let started = Instant::now();
         let pixels = display.grid_cell().filter(|_| pixel_mouse);
         loop {
-            let (events, more) = read_events(&mut osc, &mut replies, &mut Vec::new())?;
+            let (events, more) = match given.take() {
+                Some(events) => (events, false),
+                None => read_events(&mut osc, &mut replies, &mut Vec::new(), None, false)?,
+            };
             for event in events {
                 let Some(event) = translate(event, pixels) else {
                     continue;
@@ -2687,6 +2915,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut osc = Osc::new(display.paste_events);
     // The terminal's answers that come after their questions' waits, never keys.
     let mut replies = cellix_term::Replies::default();
+    // The colour it's asked while the window runs, with no wait of its own.
+    let mut asked = crate::asked::AskedColour::new(display.multiplexer, display.passthrough);
     let mut clipboard = cellix_term::clipboard::Reader::default();
     // Whether the read under way is of files copied on the terminal's machine, which over SSH
     // are read by their list, since their paths there aren't paths here.
@@ -2695,6 +2925,8 @@ pub fn run(options: Options) -> io::Result<()> {
     let mut redraw = true;
     // Whether the acknowledgement held waits for the rest of an input (`unfinished`).
     let mut half_read = false;
+    // Since when an Esc is held that may be an answer's start, with what was read before it gone.
+    let mut held_since: Option<Instant> = None;
     let mut shape = None;
     // A paste on Windows that the console handed over in parts.
     let mut pasting = Pasting::default();
@@ -2734,8 +2966,9 @@ pub fn run(options: Options) -> io::Result<()> {
     let notice =
         cellix_term::Notice::for_terminal(&cellix_term::terminal_names(|n| std::env::var(n).ok()));
     let inside_tmux = display.multiplexer == cellix_term::Multiplexer::Tmux;
-    // When the terminal is next asked how big a cell is.
-    let mut cell_asked: Option<Instant> = None;
+    // What the terminal is asked of its cells' size, once the window has changed.
+    let asks_cell = display.placement.is_some() && !display.told_cell && display.answers_cell;
+    let mut asked_cell = crate::asked::AskedCell::new(asks_cell, display.closes_cell);
     // Whether anything has been written to the screen since the window opened, ever: unlike
     // `shown`, which goes with each new grid, workspace or colour.
     let mut presented_yet = false;
@@ -2745,6 +2978,32 @@ pub fn run(options: Options) -> io::Result<()> {
     // under Cellix can fail its last frame.
     #[allow(clippy::redundant_closure_call)]
     let ended = (|| -> io::Result<()> {
+        // Lays everything out by a cell of another size than it was, said or guessed.
+        macro_rules! lay_out_by {
+            ($cell:expr, $lines:expr) => {
+                if let Some(cell) = $cell
+                    && display.placement.is_some()
+                    && !display.told_cell
+                    && display.cell != Some(cell)
+                {
+                    let aim = pixel_mouse.then_some(&mut aim);
+                    measured((&mut display, &mut spaces), aim, cell, $lines);
+                    backend = display.backend();
+                    let measure = display.measure();
+                    look.borrow_mut().measure = measure.clone();
+                    let wire = display.wire(spaces.size(), wheel_lines);
+                    look.borrow_mut().wire = wire.clone();
+                    for workspace in &mut spaces.list {
+                        workspace.space.set_measure(measure.clone());
+                        workspace.space.set_display(&wire);
+                    }
+                    backend.invalidate();
+                    shown = None;
+                    redraw = true;
+                    causes.add(Cause::Resize);
+                }
+            };
+        }
         loop {
             if let Some(prof) = &mut prof {
                 prof.wake();
@@ -2799,7 +3058,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 // padding, or a tab bar the terminal counts, made each row two or three
                 // pixels taller than it is, and a press in pixels then landed three or four
                 // lines above the pointer, low in the window.
-                cell_asked = Some(Instant::now() + CELL_SETTLE);
+                asked_cell.changed(Instant::now() + CELL_SETTLE);
                 backend.invalidate();
                 redraw = true;
                 causes.add(Cause::Resize);
@@ -2810,7 +3069,7 @@ pub fn run(options: Options) -> io::Result<()> {
             // than the lines are.
             let seen = if display.desktop { once } else { window_now() };
             if window_changed(&mut window, seen, regrid) {
-                cell_asked = Some(Instant::now() + CELL_SETTLE);
+                asked_cell.changed(Instant::now() + CELL_SETTLE);
                 crate::input_trace::note(|| "window changed: no press is taken".into());
                 if pixel_mouse && aim.change() {
                     spaces.let_go_of_drags();
@@ -2822,46 +3081,39 @@ pub fn run(options: Options) -> io::Result<()> {
             // refused the first press on it (to-do #341). That frame has still to be shown and
             // acknowledged, and a change after it is settled as any other.
             let known = once.is_some() && !presented_yet;
-            if display.desktop && settled_unseen(known, &mut cell_asked) && aim.settled() {
+            if display.desktop && settled_unseen(known, &mut asked_cell.due) && aim.settled() {
                 crate::input_trace::note(|| "window is settled before its first frame".into());
                 redraw = true;
             }
-            if cell_asked.is_some_and(|at| Instant::now() >= at) {
-                cell_asked = None;
-                if display.placement.is_some() && !display.told_cell {
-                    // What the terminal says, and the guess only where it says nothing.
-                    let told = display
-                        .answers_cell
-                        .then(|| cellix_term::cell_size(display.multiplexer, display.passthrough))
-                        .flatten();
-                    let cell = told.or_else(window_cell);
-                    if let Some(cell) = cell
-                        && display.cell != Some(cell)
-                    {
-                        let aim = pixel_mouse.then_some(&mut aim);
-                        measured((&mut display, &mut spaces), aim, cell, lines);
-                        backend = display.backend();
-                        let measure = display.measure();
-                        look.borrow_mut().measure = measure.clone();
-                        let wire = display.wire(spaces.size(), wheel_lines);
-                        look.borrow_mut().wire = wire.clone();
-                        for workspace in &mut spaces.list {
-                            workspace.space.set_measure(measure.clone());
-                            workspace.space.set_display(&wire);
-                        }
-                        backend.invalidate();
-                        shown = None;
-                        redraw = true;
-                        causes.add(Cause::Resize);
-                    }
-                }
-                // Said, guessed, or as it was, where there's no telling or it isn't asked: what's
-                // painted from here is what a press is aimed at, so it's painted though nothing
-                // came out different.
-                if aim.settled() {
-                    crate::input_trace::note(|| "window knows its cells again".into());
-                    redraw = true;
-                }
+            // A transfer can have ended by its time, with nothing read since.
+            osc.transfer_on = spaces.space().transfer_waiting();
+            let cell = asked_cell.due(&mut out, Instant::now(), clear_for_a_size(&osc))?;
+            if !asked_cell.owes() {
+                replies.cell_heard();
+            } else if cell.asked
+                && let Some(until) = asked_cell.out()
+            {
+                replies.asked_cell(until);
+            }
+            if cell.asked {
+                crate::input_trace::note(|| "window asks its cell".into());
+            }
+            if cell.guess {
+                lay_out_by!(window_cell(), lines);
+            }
+            // Said, guessed, or as it was, where there's no telling or it isn't asked: what's
+            // painted from here is what a press is aimed at, so it's painted though nothing came
+            // out different.
+            if cell.settles && aim.settled() {
+                crate::input_trace::note(|| "window knows its cells again".into());
+                redraw = true;
+            }
+            let now = Instant::now();
+            let clear = !inside_an_input(&osc, &replies) && !replies.underway(now);
+            if asked.due(&mut out, now, clear)?
+                && let Some(until) = asked.until(now)
+            {
+                replies.asked(until);
             }
             if spaces.take_switched() {
                 // Another workspace is in front: none of what's on screen can be kept.
@@ -3044,7 +3296,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 if let Some(frame) = frame {
                     // A look that fails counts as keys waiting (Codex's recheck of ad643bff, 1).
                     let waiting = ct::poll(LOOK).unwrap_or(true);
-                    half_read = unfinished().is_some();
+                    half_read = unfinished().is_some() || held_back(&osc, &replies);
                     let waiting = waiting || half_read;
                     let after = if waiting {
                         " after the keys waiting"
@@ -3101,7 +3353,12 @@ pub fn run(options: Options) -> io::Result<()> {
             let woke_state = spaces.state_wake();
             // An Esc read last of all is held a moment, and nothing more may come to wake this.
             let esc = ct::lone_esc();
-            for deadline in [spaces.update_deadline(), cell_asked, woke_state, esc]
+            let cell = asked_cell.wake(clear_for_a_size(&osc));
+            let asks = asked.wake();
+            // An answer whose end was lost has what's typed till it's given up, and what may be
+            // an answer's start its own time, and nothing more may come to say so.
+            let held = ends(&osc, &replies, Instant::now());
+            for deadline in [spaces.update_deadline(), cell, asks, woke_state, esc, held]
                 .into_iter()
                 .flatten()
             {
@@ -3129,6 +3386,8 @@ pub fn run(options: Options) -> io::Result<()> {
                             )
                         });
                     }
+                    // Woken as its time is up (`ends`), it's given then.
+                    None if held_back(&osc, &replies) => {}
                     None => {
                         half_read = false;
                         if !keys {
@@ -3147,7 +3406,14 @@ pub fn run(options: Options) -> io::Result<()> {
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 ready => ready?,
             };
-            if ready {
+            // An answer's end may just have come: it's given up only with nothing there.
+            let late = {
+                let now = Instant::now();
+                ends(&osc, &replies, now).is_some_and(|at| at <= now)
+            };
+            let ready = ready || (late && ct::poll(LOOK).unwrap_or(false));
+            let ended = late && !ready;
+            if ready || ended {
                 let started = Instant::now();
                 lively = started;
                 pace.typed(started);
@@ -3160,20 +3426,36 @@ pub fn run(options: Options) -> io::Result<()> {
                 let mut came_back = false;
                 let mut left = false;
                 let mut messages = Vec::new();
-                // The cell's size the terminal said after its question's wait stopped.
-                let mut late_cell = None;
+                // The cell's size the terminal said, and whether that settles the window.
+                let (mut said_cell, mut settles) = (None, false);
                 // Whether the read emptied what was waiting.
                 let quiet = loop {
                     osc.transfer_on = spaces.space().transfer_waiting();
-                    let (events, more) = read_events(&mut osc, &mut replies, &mut messages)?;
+                    let (events, more) = if ended {
+                        (
+                            give_up(&mut osc, &mut replies, &mut messages, started),
+                            false,
+                        )
+                    } else {
+                        let behind = !batch.is_empty();
+                        read_events(&mut osc, &mut replies, &mut messages, None, behind)?
+                    };
                     let mut typing = false;
                     for event in events {
                         if let ct::Event::CellSize(width, height) = event {
-                            late_cell = Some((usize::from(width), usize::from(height)));
+                            crate::input_trace::note(|| {
+                                format!("window hears its cell: {width}x{height}")
+                            });
+                            said_cell = Some((usize::from(width), usize::from(height)));
+                            asked.size_came();
+                            // One more behind it takes nothing back.
+                            settles |= asked_cell.size_came(Instant::now());
                             continue;
                         }
-                        // The end of a question whose wait had stopped. It's no input.
+                        // What closes the question for that size, if one is out. It's no input.
                         if matches!(event, ct::Event::DeviceAttributes) {
+                            crate::input_trace::note(|| "window hears device attributes".into());
+                            settles |= asked_cell.closed();
                             continue;
                         }
                         // Anything but the wheel or a passing pointer may change what's under a scroll.
@@ -3225,6 +3507,9 @@ pub fn run(options: Options) -> io::Result<()> {
                         typing |= cfg!(windows) && typed(&event).is_some();
                         batch.push(event);
                     }
+                    if !asked_cell.owes() {
+                        replies.cell_heard();
+                    }
                     // A stream of input mustn't hold up the frames it's asking for, but a
                     // pasted picture is read whole first.
                     let slice = started.elapsed() >= INPUT_SLICE && !typing && !osc.reading();
@@ -3232,30 +3517,13 @@ pub fn run(options: Options) -> io::Result<()> {
                         break !more;
                     }
                 };
-                // A cell's size that came after its question's wait stopped, as over a slow
-                // link: taken as one that came in time. A press read with it was aimed at the
-                // frame before, and one that comes before the next frame shows is too: neither
+                // The size the terminal said, whenever it comes. A press read with it was aimed at
+                // the frame before, and one that comes before the next frame shows is too: neither
                 // answers anything (`Aim`).
-                if let Some(cell) = late_cell
-                    && display.placement.is_some()
-                    && !display.told_cell
-                    && display.cell != Some(cell)
-                {
-                    let aim = pixel_mouse.then_some(&mut aim);
-                    measured((&mut display, &mut spaces), aim, cell, lines);
-                    backend = display.backend();
-                    let measure = display.measure();
-                    look.borrow_mut().measure = measure.clone();
-                    let wire = display.wire(spaces.size(), wheel_lines);
-                    look.borrow_mut().wire = wire.clone();
-                    for workspace in &mut spaces.list {
-                        workspace.space.set_measure(measure.clone());
-                        workspace.space.set_display(&wire);
-                    }
-                    backend.invalidate();
-                    shown = None;
+                lay_out_by!(said_cell, lines);
+                if settles && aim.settled() {
+                    crate::input_trace::note(|| "window knows its cells again".into());
                     redraw = true;
-                    causes.add(Cause::Resize);
                 }
                 // Desktop hands its clipboard's picture over when asked, which Paste from
                 // Clipboard does over SSH. Ghostty and kitty would ask the person first.
@@ -3331,7 +3599,8 @@ pub fn run(options: Options) -> io::Result<()> {
                 // dialog had stood then, not when it's dispatched (Codex's review of bde23a36,
                 // 2). And a resize the terminal says after a press it had already reflowed for
                 // leaves no dialog seen before anything in the read acts (3).
-                spaces.reading(Some(started));
+                // What was held is of when it was read.
+                spaces.reading(Some(held_since.unwrap_or(started)));
                 // The window may have changed since the loop last looked, with this read's press
                 // made on what the terminal then showed, though it comes before the word of it,
                 // or with that word and the same numbers: nothing read is taken before that's
@@ -3349,7 +3618,7 @@ pub fn run(options: Options) -> io::Result<()> {
                     if (told || batch.iter().any(button))
                         && window_changed(&mut window, window_now(), told)
                     {
-                        cell_asked = Some(Instant::now() + CELL_SETTLE);
+                        asked_cell.changed(Instant::now() + CELL_SETTLE);
                         crate::input_trace::note(|| "window changed: no press is taken".into());
                         if aim.change() {
                             spaces.let_go_of_drags();
@@ -3455,7 +3724,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 // The keys that were waiting have gone: the frame presented before them is
                 // acknowledged now, and, with nothing left waiting, a dialog it showed stands
                 // seen from now.
-                half_read = quiet && unfinished().is_some();
+                let held = held_back(&osc, &replies);
+                held_since = held.then(|| held_since.unwrap_or(started));
+                half_read = quiet && (unfinished().is_some() || held);
                 if quiet && !half_read {
                     spaces.acknowledge_held();
                     aim.acknowledged();
@@ -3475,19 +3746,17 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
                 // The terminal may have turned dark or light while Cellix was away, as a Mac
                 // does at sunset, or a reattach finds it changed: its colour is asked again.
-                // An answer that came after its wait says the colour too, if none newer does.
-                let late = replies
-                    .take_background()
-                    .and_then(|answer| cellix_term::background_in(&answer));
-                let asked = came_back
-                    .then(|| cellix_term::background(display.multiplexer, display.passthrough))
-                    .flatten();
-                let answer = if desktop {
-                    late.or(asked)
-                } else {
-                    asked.or(late)
-                };
-                if let Some((light, background)) = answer
+                // The answer comes with the input, at once or late.
+                if came_back {
+                    asked.want();
+                }
+                let answer = replies.take_background();
+                if answer.is_some() {
+                    crate::input_trace::note(|| "window hears its colour".into());
+                    asked.colour_came();
+                }
+                if let Some((light, background)) =
+                    answer.and_then(|answer| cellix_term::background_in(&answer))
                     && (desktop
                         || display.light != Some(light)
                         || display.background != Some(background))
@@ -3642,6 +3911,10 @@ pub fn run(options: Options) -> io::Result<()> {
     }
     #[cfg(unix)]
     KEPT.store(true, Ordering::SeqCst);
+    // Not from a terminal that has gone, whose end crossterm would read for ever.
+    if finished.is_ok() && ended.is_ok() && !STOPPED.load(Ordering::Relaxed) {
+        read_out(&mut asked, &mut asked_cell, &mut osc, &mut replies);
+    }
     // After a hang-up there's no terminal to tell, and the rest must still happen.
     let _ = write!(out, "\x1b]22;default\x1b\\");
     let _ = out.flush();
@@ -3794,6 +4067,24 @@ mod tests {
     /// how long it waited in all with nothing there.
     #[cfg(unix)]
     fn read_apart(pieces: &[(u64, &str)]) -> (String, Duration) {
+        read_asking(cellix_term::Replies::default(), pieces)
+    }
+
+    /// The same with an answer to come.
+    #[cfg(unix)]
+    fn read_asking(
+        replies: cellix_term::Replies<ct::Event>,
+        pieces: &[(u64, &str)],
+    ) -> (String, Duration) {
+        read_asking_with(Osc::new(true), replies, pieces)
+    }
+
+    #[cfg(unix)]
+    fn read_asking_with(
+        mut osc: Osc,
+        mut replies: cellix_term::Replies<ct::Event>,
+        pieces: &[(u64, &str)],
+    ) -> (String, Duration) {
         use std::cell::{Cell, RefCell};
         use std::collections::VecDeque;
         let keys = |(at, text): &(u64, &str)| {
@@ -3806,7 +4097,7 @@ mod tests {
             let held = text.starts_with("\x1b[?");
             let given = |c| {
                 let mut key = ct::KeyEvent::from(key(c));
-                if held && c == '?' {
+                if held {
                     key.state = ct::KeyEventState::NO_REPORT;
                 }
                 (at, key)
@@ -3814,8 +4105,10 @@ mod tests {
             text.chars().map(given).collect::<Vec<_>>()
         };
         let left: RefCell<VecDeque<_>> = RefCell::new(pieces.iter().flat_map(keys).collect());
+        let begun = Instant::now();
         let now = Cell::new(Duration::ZERO);
         let waited = Cell::new(Duration::ZERO);
+        let clock = || begun + now.get();
         let poll = |wait: Duration| {
             let next = left.borrow().front().map(|(at, _)| *at);
             let until = next.map_or(wait, |at| at.saturating_sub(now.get()).min(wait));
@@ -3823,7 +4116,6 @@ mod tests {
             waited.set(waited.get() + until);
             Ok(next.is_some_and(|at| at <= now.get()))
         };
-        let (mut osc, mut replies) = (Osc::new(true), cellix_term::Replies::default());
         let mut given = String::new();
         while !left.borrow().is_empty() {
             let read = || {
@@ -3831,17 +4123,989 @@ mod tests {
                 now.set(now.get().max(at));
                 Ok(ct::Event::Key(key))
             };
-            let (events, _) =
-                read_from((read, poll), &mut osc, &mut replies, &mut Vec::new()).unwrap();
+            let (events, _) = read_from(
+                (read, poll, clock),
+                &mut osc,
+                &mut replies,
+                &mut Vec::new(),
+                false,
+            )
+            .unwrap();
             given.extend(events.iter().map(|event| match event {
                 ct::Event::Key(key) => match key.code {
                     KeyCode::Char(c) => c,
                     _ => '\x1b',
                 },
+                ct::Event::CellSize(21, 40) => 'S',
+                ct::Event::DeviceAttributes => 'D',
                 other => panic!("{other:?}"),
             }));
         }
         (given, waited.get())
+    }
+
+    /// A terminal that sends these bytes at these times, in ms, through the crossterm fork's own
+    /// parser, read as the loop reads it and by a clock of the test's own.
+    #[cfg(unix)]
+    struct Wire {
+        begun: Instant,
+        now: std::cell::Cell<u64>,
+        pieces: std::cell::RefCell<std::collections::VecDeque<(u64, Vec<u8>)>>,
+        slices: std::cell::RefCell<ct::Slices>,
+        /// Until when the fork holds what it read last, and whether that's a report's start.
+        held: std::cell::Cell<Option<(u64, bool)>>,
+        events: std::cell::RefCell<std::collections::VecDeque<ct::Event>>,
+    }
+
+    /// What came of it: all that was given, with when; the answers about a cell; the colour.
+    #[cfg(unix)]
+    #[derive(Debug, Default, PartialEq)]
+    struct Heard {
+        given: Vec<(u64, String)>,
+        messages: Vec<String>,
+        /// Which column each word of the mouse was of, and when it was given.
+        mice: Vec<(u64, u16)>,
+        told: String,
+        colour: Option<String>,
+    }
+
+    #[cfg(unix)]
+    impl Heard {
+        fn text(&self) -> String {
+            self.given.iter().map(|(_, text)| text.as_str()).collect()
+        }
+
+        /// The same without what a mouse that only moved gave.
+        fn typed(&self) -> String {
+            self.text().replace("<move>", "")
+        }
+
+        fn at(&self, what: &str) -> u64 {
+            let one = self.given.iter().find(|(_, text)| text == what);
+            one.unwrap_or_else(|| panic!("no {what:?} in {self:?}")).0
+        }
+    }
+
+    #[cfg(unix)]
+    impl Wire {
+        fn new(pieces: &[(u64, &[u8])]) -> Self {
+            let pieces = pieces.iter().filter(|(_, bytes)| !bytes.is_empty());
+            let pieces = pieces.map(|(at, bytes)| (*at, bytes.to_vec())).collect();
+            Self {
+                begun: Instant::now(),
+                now: std::cell::Cell::new(0),
+                pieces: std::cell::RefCell::new(pieces),
+                slices: std::cell::RefCell::default(),
+                held: std::cell::Cell::new(None),
+                events: std::cell::RefCell::default(),
+            }
+        }
+
+        fn clock(&self) -> Instant {
+            self.begun + Duration::from_millis(self.now.get())
+        }
+
+        /// As `ct::poll`: what has come by now is one read, and what the fork held is given once
+        /// its time is up with nothing there.
+        fn poll(&self, wait: Duration) -> bool {
+            let until = self.now.get() + u64::try_from(wait.as_millis()).unwrap();
+            while self.events.borrow().is_empty() {
+                let next = self.pieces.borrow().front().map(|(at, _)| *at);
+                let held = self.held.get();
+                let first = next.into_iter().chain(held.map(|(at, _)| at)).min();
+                let Some(first) = first.filter(|at| *at <= until) else {
+                    self.now.set(until);
+                    return false;
+                };
+                let now = self.now.get().max(first);
+                self.now.set(now);
+                let mut read = Vec::new();
+                let mut pieces = self.pieces.borrow_mut();
+                while pieces.front().is_some_and(|(at, _)| *at <= now) {
+                    read.extend(pieces.pop_front().unwrap().1);
+                }
+                let mut slices = self.slices.borrow_mut();
+                let events = if read.is_empty() {
+                    slices.over()
+                } else {
+                    slices.read(&read)
+                };
+                self.held.set(slices.held().map(|time| {
+                    let report = time > Duration::from_millis(100);
+                    match held {
+                        // A report's time is one, however it's cut.
+                        Some((at, true)) if report && !read.is_empty() => (at, true),
+                        _ => (now + u64::try_from(time.as_millis()).unwrap(), report),
+                    }
+                }));
+                self.events.borrow_mut().extend(events);
+            }
+            true
+        }
+
+        /// Reads it all as the loop does, which asked for the colour and a cell's size and holds
+        /// what may start an answer for `asked` ms. After its first look it's busy till `busy`,
+        /// and each event takes it `takes` ms.
+        fn heard(self, asked: u64, busy: u64, takes: u64) -> Heard {
+            self.heard_by(Osc::new(false), asked, busy, takes)
+        }
+
+        /// The same where a file transfer is under way, whose messages can come.
+        fn heard_in_a_transfer(self, asked: u64) -> Heard {
+            let mut osc = Osc::new(false);
+            osc.transfer_on = true;
+            self.heard_by(osc, asked, 0, 0)
+        }
+
+        /// The same where a wait before the loop had read this of an answer.
+        fn heard_after(self, waited: &[u8], asked: u64) -> Heard {
+            let mut replies = cellix_term::Replies::default();
+            replies.owe(cellix_term::Owed::after(waited, self.begun));
+            self.heard_from(replies, Osc::new(false), asked, 0, 0)
+        }
+
+        fn heard_by(self, osc: Osc, asked: u64, busy: u64, takes: u64) -> Heard {
+            self.heard_from(cellix_term::Replies::default(), osc, asked, busy, takes)
+        }
+
+        fn heard_from(
+            self,
+            mut replies: cellix_term::Replies<ct::Event>,
+            mut osc: Osc,
+            asked: u64,
+            busy: u64,
+            takes: u64,
+        ) -> Heard {
+            let mut messages = Vec::new();
+            let until = self.begun + Duration::from_millis(asked);
+            replies.asked(until);
+            replies.asked_cell(until);
+            let mut heard = Heard::default();
+            let mut rounds = 0;
+            loop {
+                rounds += 1;
+                assert!(rounds < 100_000, "wakes for ever");
+                let until = ends(&osc, &replies, self.clock());
+                let wait = no_later(Duration::from_secs(5), until, self.clock());
+                let mut more = self.poll(wait);
+                let until = ends(&osc, &replies, self.clock());
+                let late = until.is_some_and(|at| at <= self.clock());
+                if !more && late {
+                    let now = self.clock();
+                    let events = give_up(&mut osc, &mut replies, &mut messages, now);
+                    self.note(events, &mut heard);
+                } else if !more && self.pieces.borrow().is_empty() {
+                    break;
+                }
+                // What's read is acted on once nothing more is there, or enough was.
+                let (started, mut batch) = (self.clock(), Vec::new());
+                while more {
+                    let read = || Ok(self.events.borrow_mut().pop_front().unwrap());
+                    let poll = |wait| Ok(self.poll(wait));
+                    let from = (read, poll, || self.clock());
+                    let events;
+                    let behind = !batch.is_empty();
+                    (events, more) =
+                        read_from(from, &mut osc, &mut replies, &mut messages, behind).unwrap();
+                    batch.extend(events);
+                    self.now.set(self.now.get() + takes);
+                    if self.clock() - started >= INPUT_SLICE {
+                        break;
+                    }
+                }
+                self.note(batch, &mut heard);
+                self.now.set(self.now.get().max(busy));
+            }
+            assert!(!replies.holding() && replies.ends_by().is_none() && !osc.open());
+            heard.messages = messages.into_iter().map(|(_, body)| body).collect();
+            let colour = replies.take_background();
+            heard.colour = colour.map(|colour| String::from_utf8(colour).unwrap());
+            heard
+        }
+
+        fn note(&self, events: Vec<ct::Event>, heard: &mut Heard) {
+            for event in events {
+                if let ct::Event::Mouse(mouse) = &event {
+                    heard.mice.push((self.now.get(), mouse.column));
+                }
+                match event {
+                    ct::Event::CellSize(17, 37) => heard.told.push('S'),
+                    ct::Event::DeviceAttributes => heard.told.push('D'),
+                    event => heard.given.push((self.now.get(), as_text(&event))),
+                }
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    fn as_text(event: &ct::Event) -> String {
+        if let Some(bytes) = bytes_of(event) {
+            return String::from_utf8(bytes).unwrap();
+        }
+        let text = match event {
+            ct::Event::Key(key) if key.code == KeyCode::Up => "<up>",
+            ct::Event::Key(key) if key.code == KeyCode::Enter => "<enter>",
+            ct::Event::Mouse(mouse) => match mouse.kind {
+                ct::MouseEventKind::Moved => "<move>",
+                ct::MouseEventKind::Down(_) => "<click>",
+                ct::MouseEventKind::Up(_) => "<release>",
+                _ => "<mouse>",
+            },
+            ct::Event::FocusGained => "<focus>",
+            // Such as Ctrl+Alt+G: an Esc with an answer's BEL right behind it.
+            ct::Event::Key(key) => return format!("<{:?} {:?}>", key.modifiers, key.code),
+            event => panic!("{event:?}"),
+        };
+        text.to_string()
+    }
+
+    /// Long enough that nothing held is given back for its time.
+    #[cfg(unix)]
+    const HELD: u64 = 60_000;
+    #[cfg(unix)]
+    const COLOUR: &[u8] = b"\x1b]11;rgb:1010/1111/1414\x1b\\";
+    #[cfg(unix)]
+    const GRAPHICS: &[u8] = b"\x1b_Gi=31;OK\x1b\\";
+    #[cfg(unix)]
+    const MOVE: &[u8] = b"\x1b[<35;12;5M";
+    #[cfg(unix)]
+    const CLICK: &[u8] = b"\x1b[<0;12;5M\x1b[<0;12;5m";
+
+    #[cfg(unix)]
+    fn colour_of(answer: &[u8]) -> Option<String> {
+        let said = answer.strip_prefix(b"\x1b]11;")?;
+        let said = said
+            .strip_suffix(b"\x1b\\")
+            .or(said.strip_suffix(b"\x07"))?;
+        Some(String::from_utf8(said.to_vec()).unwrap())
+    }
+
+    #[cfg(unix)]
+    fn shown(pieces: &[(u64, &[u8])]) -> String {
+        let one = |(at, bytes): &(u64, &[u8])| format!("{at} {:?}", String::from_utf8_lossy(bytes));
+        pieces.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
+
+    /// From the bytes the terminal writes: an answer cut at every byte inside a colour's or a
+    /// graphics answer cut at every byte, each piece a read. Both are whole, each about a cell is
+    /// told once, and only what's typed round them is given. Also where the first piece ends
+    /// in the end's ESC with the inner one's right behind it (codex-review on 703f3df36, 1).
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_in_a_cut_colour_is_whole_from_its_bytes() {
+        let bell: &[u8] = b"\x1b]11;rgb:ffff/fefe/fdfd\x07";
+        let inner: [&[u8]; 9] = [
+            b"\x1b[?62;22c",
+            b"\x1b[6;37;17t",
+            b"\x1b[4;888;1394t",
+            b"\x1b[?1016;2$y",
+            b"\x1b[?1u",
+            b"\x1b[?997;1n",
+            COLOUR,
+            bell,
+            GRAPHICS,
+        ];
+        let mut tried = 0;
+        for outer in [COLOUR, bell, GRAPHICS] {
+            for inner in inner.into_iter().filter(|inner| inner[1] != outer[1]) {
+                let told = match inner {
+                    [_, b'[', b'6', ..] => "S",
+                    [_, b'[', .., b'c'] => "D",
+                    _ => "",
+                };
+                let colour = colour_of(outer).or(colour_of(inner));
+                for cut in 1..outer.len() {
+                    let (start, end) = outer.split_at(cut);
+                    let start = [b"a", start].concat();
+                    let end = [end, b"b"].concat();
+                    for within in 1..=inner.len() {
+                        let (first, rest) = inner.split_at(within);
+                        let joined = [&start[..], first].concat();
+                        for pieces in [
+                            vec![(0, &start[..]), (10, first), (20, rest), (30, &end)],
+                            vec![(0, &start[..]), (80, first), (160, rest), (240, &end)],
+                            vec![(0, &joined[..]), (80, rest), (160, &end)],
+                        ] {
+                            let heard = Wire::new(&pieces).heard(HELD, 0, 0);
+                            let what = shown(&pieces);
+                            assert_eq!(heard.text(), "ab", "{what}");
+                            assert_eq!(heard.told, told, "{what}");
+                            assert_eq!(heard.colour, colour, "{what}");
+                            tried += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert!(tried > 9000, "{tried}");
+    }
+
+    /// A known loss (to-do #376), as in the releases: where the answer that's cut is itself an
+    /// `ESC [`, a cell's size or the device attributes, the crossterm fork loses it once another
+    /// comes inside it, and that one too where it was cut right behind its `ESC [`. So the table
+    /// above isn't whole. But what's left never closes a question: none is told that was lost.
+    #[cfg(unix)]
+    #[test]
+    fn a_cut_size_with_an_answer_inside_it_is_lost_and_closes_nothing() {
+        let sized: &[u8] = b"\x1b[6;37;17t";
+        let attributes: &[u8] = b"\x1b[?62;22c";
+        let mut lost = 0;
+        for (outer, inner, told) in [
+            (attributes, COLOUR, ""),
+            (attributes, sized, "S"),
+            (sized, attributes, "D"),
+            (sized, COLOUR, ""),
+        ] {
+            for cut in 1..outer.len() {
+                let (start, end) = outer.split_at(cut);
+                for gap in [10, 80] {
+                    let pieces = [(0, start), (gap, inner), (2 * gap, end)];
+                    let heard = Wire::new(&pieces).heard(HELD, 0, 0);
+                    // Behind an `ESC [` alone the inner one is lost as well.
+                    let own = if outer == sized { "S" } else { "D" };
+                    let both = format!("{told}{own}");
+                    let whole = heard.told == both && heard.text().is_empty();
+                    let known = heard.told.is_empty() || heard.told == told;
+                    assert!(whole || known, "{heard:?}: {}", shown(&pieces));
+                    lost += usize::from(!whole);
+                }
+            }
+        }
+        assert!(
+            lost > 0,
+            "to-do #376 is solved: the table above can have these"
+        );
+        let pieces: [(u64, &[u8]); 3] = [(0, b"\x1b[?"), (10, sized), (20, b"62;22c")];
+        let heard = Wire::new(&pieces).heard(HELD, 0, 0);
+        assert_eq!((heard.text().as_str(), &*heard.told), ("\x1b[?62;22c", "S"));
+    }
+
+    /// What's typed in the midst of an answer whose body has begun goes to the field whole and as
+    /// typed, and the answer goes on: an `ESC [ ?` that's no report too, of which only the start
+    /// was let go (codex-review on 703f3df36, 2). The mouse goes past an answer cut anywhere, a
+    /// click at once where it's certain to be one, and none of its rest is typed into the field
+    /// that click opened (3).
+    #[cfg(unix)]
+    #[test]
+    fn what_comes_in_the_midst_of_an_answer_ends_it_not() {
+        let mice: [(&[u8], &str); 3] = [
+            (MOVE, "<move>"),
+            (CLICK, "<click><release>"),
+            (b"\x1b[<35;12;5M\x1b[<0;12;5M", "<move><click>"),
+        ];
+        let typed: [(&[u8], &str); 5] = [
+            (b"\x1b[?x", "\x1b[?x"),
+            (b"\x1b[?62;22x", "\x1b[?62;22x"),
+            (b"\x1b[A", "<up>"),
+            (b"\x1bx", "\x1bx"),
+            (b"\x1b", "\x1b"),
+        ];
+        for answer in [COLOUR, b"\x1b]11;rgb:ffff/fefe/fdfd\x07", GRAPHICS] {
+            for cut in 1..answer.len() {
+                let (start, end) = answer.split_at(cut);
+                let start = [b"a", start].concat();
+                let end = [end, b"b"].concat();
+                for gap in [10, 80] {
+                    let is = |pieces: &[(u64, &[u8])], gives: &str| {
+                        let heard = Wire::new(pieces).heard(HELD, 0, 0);
+                        let what = shown(pieces);
+                        assert_eq!(heard.text(), format!("a{gives}b"), "{what}");
+                        assert_eq!(heard.colour, colour_of(answer), "{what}");
+                        heard
+                    };
+                    for (mouse, gives) in mice {
+                        let heard = is(&[(0, &start), (gap, mouse), (2 * gap, &end)], gives);
+                        // Behind its end's ESC as well: with all said, that's no press.
+                        if cut >= 5 && mouse == CLICK {
+                            assert_eq!(heard.at("<click>"), gap, "cut at {cut}");
+                        }
+                    }
+                    // Its body has begun: before that nobody can say what it is.
+                    for (typed, gives) in typed.into_iter().filter(|_| cut >= 5) {
+                        is(&[(0, &start), (gap, typed), (2 * gap, &end)], gives);
+                        let joined = [&start[..], typed].concat();
+                        is(&[(0, &joined), (gap, &end)], gives);
+                        // Its Esc by itself. An `x` could be a graphics answer's own.
+                        if typed.len() > 1 && !(typed == b"\x1bx" && answer == GRAPHICS) {
+                            let (esc, rest) = typed.split_at(1);
+                            let gives = if gives == "<up>" { "\x1b[A" } else { gives };
+                            // Behind all that the answer says, an Esc is its end's. Behind
+                            // that one it's a key.
+                            let said = answer.len() - if answer.ends_with(b"\\") { 2 } else { 1 };
+                            let gives = if cut == said { &gives[1..] } else { gives };
+                            let pieces = [(0, &start[..]), (10, esc), (90, rest), (170, &end[..])];
+                            is(&pieces, gives);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The wheel, a click and a drag wait for no answer, though one is asked for and hasn't come,
+    /// or has come in part. Only behind an Esc, which may start it, do they wait with that, to
+    /// come in order: 250 ms from the question, however long the wheel goes on.
+    #[cfg(unix)]
+    #[test]
+    fn the_wheel_waits_for_no_answer() {
+        let wheel: &[u8] = b"\x1b[<65;12;5M";
+        let drag: &[u8] = b"\x1b[<32;12;5M";
+        for (sent, gives) in [
+            (wheel, "<mouse>"),
+            (drag, "<mouse>"),
+            (CLICK, "<click>"),
+            (MOVE, "<move>"),
+        ] {
+            for first in [&b"a"[..], b"\x1b]11;rgb:10"] {
+                let heard = Wire::new(&[(0, first), (20, sent)]).heard(HELD, 0, 0);
+                assert_eq!(heard.at(gives), 20, "{gives} behind {first:?}");
+            }
+            // Nor for an Esc pressed right after it, read with it or a moment later.
+            for esc in [&b"\x1b"[..], b"\x1b\x1b"] {
+                let heard = Wire::new(&[(20, &[sent, esc].concat()[..])]).heard(250, 0, 0);
+                assert_eq!(heard.at(gives), 20, "{gives} before {esc:?}");
+                assert_eq!((heard.at("\x1b"), heard.colour), (250, None));
+            }
+        }
+        let mut pieces = vec![(0, &b"\x1b"[..]), (10, CLICK)];
+        pieces.extend((2..200).map(|n| (n * 10, wheel)));
+        let heard = Wire::new(&pieces).heard(250, 0, 0);
+        assert!(heard.text().starts_with("\x1b<click><release><mouse>"));
+        assert_eq!((heard.at("\x1b"), heard.at("<click>")), (250, 250));
+        let wheels = heard.given.iter().filter(|(_, text)| text == "<mouse>");
+        let late: Vec<u64> = wheels.map(|(at, _)| *at).collect();
+        assert_eq!(late.len(), 198);
+        assert_eq!(
+            late[198 - 174..],
+            (26..200).map(|n| n * 10).collect::<Vec<_>>()
+        );
+    }
+
+    /// An Esc that may be an answer's start is given when its time is up, and what came behind it
+    /// right after it, in order, though the mouse goes on moving for seconds (codex-review on
+    /// ae30b8f64, 1).
+    #[cfg(unix)]
+    #[test]
+    fn an_esc_comes_in_time_through_moves_that_go_on() {
+        let (down, up) = CLICK.split_at(CLICK.len() / 2);
+        let wheel: &[u8] = b"\x1b[<65;12;5M";
+        for every in [5, 7, 50, 90] {
+            // Read as a key at 60, 50 after its byte.
+            let mut pieces = vec![(10, &b"\x1b"[..]), (230, down), (240, up), (245, wheel)];
+            let moves = (1..).map(|n| 245 + n * every).take_while(|at| *at < 3300);
+            pieces.extend(moves.clone().map(|at| (at, MOVE)));
+            let heard = Wire::new(&pieces).heard(250, 0, 0);
+            assert_eq!(heard.typed(), "\x1b<click><release><mouse>", "{every}");
+            for what in ["\x1b", "<click>", "<release>", "<mouse>"] {
+                assert_eq!(heard.at(what), 250, "{what} with moves each {every} ms");
+            }
+            let given = heard.given.iter().filter(|(_, text)| text == "<move>");
+            let given: Vec<u64> = given.map(|(at, _)| *at).collect();
+            let wanted: Vec<u64> = moves.map(|at| at.max(250)).collect();
+            assert_eq!(given, wanted, "a move by itself waits for nothing");
+        }
+    }
+
+    /// An Esc and a press before an answer that begins after them have their own time, though that
+    /// answer is one for certain by then: nothing after them comes first, and the answer is whole,
+    /// or lost, as it would be (codex-review on 2275c183d, 1).
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_begins_holds_nothing_from_before_it() {
+        let (down, up) = CLICK.split_at(CLICK.len() / 2);
+        let wheel: &[u8] = b"\x1b[<65;12;5M";
+        for tail in [&b"/11/14\x07"[..], b"/11/14\x1b\\", b""] {
+            let pieces = [
+                (0, &b"\x1b"[..]),
+                (80, down),
+                (100, b"\x1b]11;rgb:10"),
+                (120, up),
+                (140, wheel),
+                (400, MOVE),
+                (500, tail),
+                (600, CLICK),
+            ];
+            let heard = Wire::new(&pieces).heard(250, 0, 0);
+            let given: Vec<(u64, &str)> = (heard.given.iter())
+                .map(|(at, text)| (*at, text.as_str()))
+                .collect();
+            let wanted = [
+                (250, "\x1b"),
+                (250, "<click>"),
+                (250, "<release>"),
+                (250, "<mouse>"),
+                (400, "<move>"),
+                (600, "<click>"),
+                (600, "<release>"),
+            ];
+            assert_eq!(given, wanted, "{tail:?}");
+            let colour = (!tail.is_empty()).then(|| "rgb:10/11/14".to_string());
+            assert_eq!(heard.colour, colour, "{tail:?}");
+        }
+        // Another that may start as its time is up keeps none of it, whatever is read behind that
+        // at once: those two wait together (codex-review on abe46471e).
+        for (sent, gives) in [(up, "<release>"), (down, "<click>"), (wheel, "<mouse>")] {
+            let pieces = [(0, &b"\x1b"[..]), (80, down), (250, b"\x1b]"), (250, sent)];
+            let heard = Wire::new(&pieces).heard(250, 0, 0);
+            let given: Vec<(u64, &str)> = (heard.given.iter())
+                .map(|(at, text)| (*at, text.as_str()))
+                .collect();
+            let wanted = [
+                (250, "\x1b"),
+                (250, "<click>"),
+                (350, "\x1b]"),
+                (350, gives),
+            ];
+            assert_eq!(given, wanted);
+        }
+    }
+
+    /// Behind all that an answer says an ESC is its end's: no press of Esc comes of it, however
+    /// late the rest is, and a click right behind it goes at once. Behind a part of one it's
+    /// undecided: a key in its time, and the click after it.
+    #[cfg(unix)]
+    #[test]
+    fn an_end_cut_behind_its_esc_is_no_press() {
+        let (down, _) = CLICK.split_at(CLICK.len() / 2);
+        let wheel: &[u8] = b"\x1b[<65;12;5M";
+        for answer in [COLOUR, b"\x1b]11;rgb:10/11/14\x1b\\", GRAPHICS] {
+            let (start, end) = answer.split_at(answer.len() - 1);
+            for (mouse, gives) in [(down, "<click>"), (wheel, "<mouse>")] {
+                for rest in [120, 700, 1900] {
+                    let pieces = [(0, start), (100, mouse), (rest, end), (2500, b"y")];
+                    let heard = Wire::new(&pieces).heard(250, 0, 0);
+                    assert_eq!(heard.text(), format!("{gives}y"), "{rest}");
+                    assert_eq!(heard.at(gives), 100);
+                    assert_eq!(heard.colour, colour_of(answer));
+                }
+            }
+            // The rest never comes.
+            let heard = Wire::new(&[(0, start), (2500, b"y")]).heard(250, 0, 0);
+            assert_eq!(
+                (heard.text().as_str(), heard.colour),
+                ("y", colour_of(answer))
+            );
+        }
+        // Known: nobody can say whether an error's words are all there, so its end's is given.
+        let error: &[u8] = b"\x1b_Gi=31;ENOENT:gone\x1b";
+        let heard =
+            Wire::new(&[(0, error), (100, down), (700, b"\\"), (1000, b"y")]).heard(250, 0, 0);
+        assert_eq!(
+            heard.text(),
+            "\x1b<click>y",
+            "its rest ends it, and isn't typed"
+        );
+        assert_eq!(heard.at("<click>"), 250);
+        let (start, end) = COLOUR.split_at(COLOUR.len() - 4);
+        let pieces = [(0, start), (10, b"\x1b"), (100, down), (700, end)];
+        let heard = Wire::new(&pieces).heard(250, 0, 0);
+        assert_eq!(heard.text(), "\x1b<click>");
+        assert_eq!((heard.at("\x1b"), heard.at("<click>")), (250, 250));
+        assert_eq!(heard.colour, colour_of(COLOUR));
+    }
+
+    /// The same where the wait at start-up read a part of it, wherever that ended (codex-review on
+    /// 4c7715a28, 1).
+    #[cfg(unix)]
+    #[test]
+    fn an_end_behind_what_a_wait_read_is_no_press() {
+        let (down, _) = CLICK.split_at(CLICK.len() / 2);
+        for answer in [COLOUR, b"\x1b]11;rgb:10/11/14\x1b\\", GRAPHICS] {
+            let all = answer.len();
+            for cut in 1..all {
+                let (waited, rest) = answer.split_at(cut);
+                let (rest, end) = rest.split_at(all - cut - 1);
+                let pieces = [(10, rest), (100, down), (700, end), (1500, b"y")];
+                let heard = Wire::new(&pieces).heard_after(waited, 250);
+                assert_eq!(heard.text(), "<click>y", "a wait read up to {cut}");
+                assert_eq!(heard.at("<click>"), 100, "a wait read up to {cut}");
+                // Its end never comes.
+                let heard = Wire::new(&pieces[..2]).heard_after(waited, 250);
+                assert_eq!(heard.text(), "<click>", "a wait read up to {cut}");
+            }
+        }
+    }
+
+    /// And where the wait ended inside an answer that stood inside another (codex-review on
+    /// 7325b5c1d, 1).
+    #[cfg(unix)]
+    #[test]
+    fn an_end_behind_two_answers_a_wait_began_is_no_press() {
+        let cuts: [(&[u8], &[u8]); 7] = [
+            (b"\x1b]11;rgb:10/\x1b[6;", b"20;10t11/14\x1b"),
+            (b"\x1b]11;rgb:10/11/14\x1b[6;", b"20;10t\x1b"),
+            // Right behind the inner one's ESC.
+            (b"\x1b]11;rgb:10/\x1b", b"[6;20;10t11/14\x1b"),
+            (b"\x1b]11;rgb:10/11/14\x1b", b"[6;20;10t\x1b"),
+            // The device attributes, as well.
+            (b"\x1b]11;rgb:10/\x1b[?6", b"2c11/14\x1b"),
+            (b"\x1b]11;rgb:10/\x1b", b"[?62c11/14\x1b"),
+            (b"\x1b]11;rgb:10/11/14\x1b", b"[?62c\x1b"),
+        ];
+        let (down, _) = CLICK.split_at(CLICK.len() / 2);
+        for (waited, rest) in cuts {
+            let pieces = [(10, rest), (100, down), (700, b"\\"), (1500, b"y")];
+            let heard = Wire::new(&pieces).heard_after(waited, 250);
+            let given = [(100, "<click>".to_owned()), (1500, "y".to_owned())];
+            let what = String::from_utf8_lossy(waited);
+            assert_eq!(heard.given, given, "{what}");
+            // Asked before the loop, they answer nothing that the loop asks.
+            assert_eq!(heard.told, "", "{what}");
+        }
+    }
+
+    /// One end uses up one ESC: a letter behind it says that nothing more of it comes, and each
+    /// Esc pressed after that arrives (codex-review on 4c7715a28, 2).
+    #[cfg(unix)]
+    #[test]
+    fn an_end_that_never_came_takes_one_esc_at_most() {
+        let (start, _) = COLOUR.split_at(COLOUR.len() - 1);
+        let typed: [(u64, &[u8]); 4] = [(300, b"x"), (500, b"\x1b"), (800, b"y"), (1000, b"\x1b")];
+        // The fork holds an Esc for 50 ms, and it may start an answer for 100 more.
+        let given = [(300, "x"), (650, "\x1b"), (800, "y"), (1150, "\x1b")];
+        let given = given.map(|(at, text)| (at, text.to_owned()));
+        let heard = Wire::new(&[&[(0, start)][..], &typed].concat()).heard(250, 0, 0);
+        assert_eq!(heard.given, given);
+        let heard = Wire::new(&typed).heard_after(start, 250);
+        assert_eq!(heard.given, given);
+    }
+
+    /// From the bytes, as handed out: one answer in pieces with Esc and the mouse between them, at
+    /// random. No more Escs come than were pressed, by any moment, and the answer is whole.
+    #[cfg(unix)]
+    #[test]
+    fn no_more_escs_come_than_were_pressed() {
+        let seed = std::env::var("CELLIX_SEED").map_or(1, |seed| seed.parse().unwrap());
+        for seed in seed..seed + 3000_u64 {
+            let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+            let mut any = |below: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                usize::try_from(state >> 33).unwrap() % below
+            };
+            let answer = [COLOUR, b"\x1b]11;rgb:10/11/14\x07", GRAPHICS][any(3)];
+            let mut cuts: Vec<usize> = (0..=any(3))
+                .map(|_| answer.len() - 1 - any(answer.len() - 5).min(any(answer.len())))
+                .collect();
+            cuts.push(answer.len());
+            cuts.sort_unstable();
+            cuts.dedup();
+            let (mut at, mut from) = ([0, 30, 200, 300][any(4)], 0);
+            // The first piece may have been read by a wait, before the loop.
+            let waited: &[u8] = if any(2) == 0 { &answer[..cuts[0]] } else { b"" };
+            if !waited.is_empty() {
+                at = 0;
+            }
+            let mut last = at + 1800;
+            let mut pieces: Vec<(u64, &[u8])> = Vec::new();
+            let mut presses = Vec::new();
+            for cut in cuts {
+                // An Esc less than 50 ms before a letter is Alt with that, as from any keyboard.
+                if pieces.last().is_some_and(|one| one.1 == b"\x1b") {
+                    (at, last) = (at + 60, last + 60);
+                }
+                if from > 0 || waited.is_empty() {
+                    pieces.push((at, &answer[from..cut]));
+                }
+                from = cut;
+                for _ in 0..any(4) {
+                    at = last.min(at + [0, 10, 40, 90, 150, 300][any(6)]);
+                    let press: [&[u8]; 4] = [b"\x1b", b"\x1b", MOVE, CLICK];
+                    pieces.push((at, press[any(4)]));
+                    if pieces.last().unwrap().1 == b"\x1b" {
+                        presses.push(at);
+                    }
+                }
+                at = last.min(at + [0, 60, 300][any(3)]);
+            }
+            let what = format!("CELLIX_SEED={seed}: {waited:?}, {}", shown(&pieces));
+            let heard = if waited.is_empty() {
+                let heard = Wire::new(&pieces).heard(250, 0, 0);
+                assert_eq!(heard.colour, colour_of(answer), "{what}");
+                heard
+            } else {
+                Wire::new(&pieces).heard_after(waited, 250)
+            };
+            let escs = heard.given.iter().filter(|(_, text)| text == "\x1b");
+            for (n, (at, _)) in escs.enumerate() {
+                let pressed = presses.iter().filter(|one| *one <= at).count();
+                assert!(n < pressed, "one at {at} that nobody pressed, {what}");
+            }
+            let typed = heard
+                .given
+                .iter()
+                .find(|(_, text)| !matches!(&**text, "\x1b" | "<move>" | "<click>" | "<release>"));
+            assert_eq!(typed, None, "{what}");
+        }
+    }
+
+    /// From the bytes: whatever comes at random, keys and answers cut anywhere, inside each other
+    /// or with their ends lost, all of the mouse comes in its order, each at once or within the
+    /// time of what may have been keys before it.
+    #[cfg(unix)]
+    #[test]
+    fn the_mouse_is_neither_overtaken_nor_late() {
+        let seed = std::env::var("CELLIX_SEED").map_or(1, |seed| seed.parse().unwrap());
+        let answers: [&[u8]; 5] = [
+            COLOUR,
+            b"\x1b]11;rgb:10/11/14\x07",
+            GRAPHICS,
+            b"\x1b[?62;22c",
+            b"\x1b[6;37;17t",
+        ];
+        for seed in seed..seed + 3000_u64 {
+            let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
+            let mut any = |below: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                usize::try_from(state >> 33).unwrap() % below
+            };
+            let (mut at, mut pieces) = (0, Vec::<(u64, Vec<u8>)>::new());
+            let mut rest: Vec<&[u8]> = Vec::new();
+            for n in 1..=2 + any(12) {
+                at += [0, 0, 10, 50, 80, 100, 150, 250, 2200][any(9)];
+                let piece = match any(10) {
+                    0..=3 => {
+                        let kind = ["0;{}M", "0;{}m", "65;{}M", "35;{}M", "32;{}M"][any(5)];
+                        let place = format!("{n};5");
+                        format!("\x1b[<{}", kind.replace("{}", &place)).into_bytes()
+                    }
+                    4 | 5 => b"\x1b".to_vec(),
+                    9 => b"\x1b]".to_vec(),
+                    6 => b"x1[]_\\"[any(6)..][..1].to_vec(),
+                    7 if !rest.is_empty() => rest.remove(any(rest.len())).to_vec(),
+                    _ => {
+                        let answer = answers[any(answers.len())];
+                        let (start, end) = answer.split_at(1 + any(answer.len() - 1));
+                        rest.push(end);
+                        start.to_vec()
+                    }
+                };
+                pieces.push((at, piece));
+            }
+            let pieces: Vec<(u64, &[u8])> = (pieces.iter())
+                .map(|(at, piece)| (*at, &piece[..]))
+                .collect();
+            // What the fork makes of it, and when.
+            let alone = Wire::new(&pieces);
+            let (mut came, mut read) = (Vec::new(), Vec::new());
+            while alone.poll(Duration::from_secs(5)) {
+                for event in alone.events.borrow_mut().drain(..) {
+                    if let ct::Event::Mouse(mouse) = &event {
+                        came.push((alone.now.get(), mouse.column));
+                    }
+                    if !matches!(event, ct::Event::CellSize(..) | ct::Event::DeviceAttributes) {
+                        read.push(as_text(&event));
+                    }
+                }
+            }
+            let heard = Wire::new(&pieces).heard(250, 0, 0);
+            let what = format!("CELLIX_SEED={seed}: {}", shown(&pieces));
+            let columns = |mice: &[(u64, u16)]| mice.iter().map(|one| one.1).collect::<Vec<_>>();
+            assert_eq!(columns(&heard.mice), columns(&came), "{what}");
+            // The keys among them, too: what's given is what was read, in that order, less the
+            // answers.
+            let mut read = read.iter();
+            for (at, text) in &heard.given {
+                let next = read.any(|one| one == text);
+                assert!(next, "{text:?} at {at} out of its turn, {what}");
+            }
+            for ((given, column), (came, _)) in heard.mice.iter().zip(&came) {
+                let most = (came + 100).max(250);
+                assert!(
+                    (*came..=most).contains(given),
+                    "{column} at {given}, {what}"
+                );
+            }
+        }
+    }
+
+    /// What goes past an Esc that's held, such as word of the window's focus, keeps it no longer:
+    /// with that read without a pause, the Esc and the click behind it are given in their time.
+    #[cfg(unix)]
+    #[test]
+    fn what_goes_past_an_esc_keeps_it_no_longer() {
+        let (down, _) = CLICK.split_at(CLICK.len() / 2);
+        let mut pieces = vec![(10, &b"\x1b"[..]), (100, down)];
+        pieces.extend((21..200).map(|n| (n * 5, &b"\x1b[I"[..])));
+        // Each takes 5 ms, so there's always another.
+        let heard = Wire::new(&pieces).heard(250, 0, 5);
+        assert_eq!(heard.text().replace("<focus>", ""), "\x1b<click>");
+        let (esc, click) = (heard.at("\x1b"), heard.at("<click>"));
+        assert!((250..=270).contains(&esc) && esc == click, "{esc} {click}");
+    }
+
+    /// A message cut after its end's ESC goes on however long the pause, and what's no byte of it
+    /// ends it, as it did before an answer was asked for: Enter, a click or the wheel is given in
+    /// that Esc's time at the latest, through moves that go on and in a quiet gap as well, and
+    /// the terminal can be asked again (codex-review on ae30b8f64, 1).
+    #[cfg(unix)]
+    #[test]
+    fn a_cut_message_is_ended_by_what_isnt_its() {
+        let cut: &[u8] = b"\x1b]5113;ac=data\x1b";
+        for rest in [20, 400, 5000] {
+            let heard = Wire::new(&[(0, cut), (rest, b"\\")]).heard_in_a_transfer(250);
+            assert_eq!(heard.messages, ["ac=data"], "its end {rest} ms later");
+            assert_eq!(heard.text(), "");
+        }
+        let (down, _) = CLICK.split_at(CLICK.len() / 2);
+        let wheel: &[u8] = b"\x1b[<65;12;5M";
+        for (sent, gives) in [
+            (&b"\r"[..], "<enter>"),
+            (down, "<click>"),
+            (wheel, "<mouse>"),
+        ] {
+            for (at, comes) in [(100, 250), (240, 250), (400, 400), (1000, 1000)] {
+                for moves in [false, true] {
+                    let mut pieces = vec![(0, cut), (at, sent)];
+                    let after = (1..60).map(|n| (at + n * 50, MOVE));
+                    pieces.extend(after.filter(|_| moves));
+                    // Its end is lost, or comes once it's no message any more.
+                    let heard = Wire::new(&pieces).heard_in_a_transfer(250);
+                    let what = format!("{gives} at {at}, moves {moves}");
+                    assert_eq!(heard.at(gives), comes, "{what}");
+                    assert_eq!(heard.typed(), gives, "{what}");
+                    assert!(heard.messages.is_empty(), "{what}");
+                }
+            }
+        }
+    }
+
+    /// An answer whose end is lost has 2 s, and then what's typed arrives: with a mouse that never
+    /// rests, though something is always there to read; and after a quiet time, the first key.
+    #[cfg(unix)]
+    #[test]
+    fn an_answer_that_never_ends_is_given_up() {
+        for answer in [&COLOUR[..COLOUR.len() - 2], &GRAPHICS[..GRAPHICS.len() - 2]] {
+            for cut in 5..=answer.len() {
+                let start = [b"a", &answer[..cut]].concat();
+                let what = shown(&[(0, &start)]);
+                // Moves every 4 ms, each of which the loop takes as long to read, or none.
+                for takes in [0, 4] {
+                    let mut pieces: Vec<(u64, &[u8])> = vec![(0, &start)];
+                    pieces.extend((1..900).map(|n| (n * 4, MOVE)));
+                    let at = pieces.iter().position(|(at, _)| *at == 2100).unwrap();
+                    pieces.insert(at, (2100, b"x"));
+                    pieces.push((3600, b"y"));
+                    let heard = Wire::new(&pieces).heard(250, 0, takes);
+                    assert_eq!(heard.typed(), "axy", "{takes} ms, {what}");
+                    assert_eq!(heard.text().matches("<move>").count(), 899, "{what}");
+                    let late = heard.at("x") - 2100;
+                    let most = if takes == 0 { 0 } else { 300 };
+                    assert!(late <= most, "x {late} ms late, {what}");
+                }
+                // Nothing at all comes, and then the first key, even one that ends an answer.
+                for key in ["x", "1", "\x07", "\x1b"] {
+                    let pieces = [(0, &start[..]), (5000, key.as_bytes()), (6000, b"y")];
+                    let heard = Wire::new(&pieces).heard(250, 0, 0);
+                    assert_eq!(heard.text(), format!("a{key}y"), "{what}");
+                }
+                // An Esc pressed in it is given with no key behind it.
+                let heard = Wire::new(&[(0, &start), (500, b"\x1b")]).heard(250, 0, 0);
+                if cut < answer.len() {
+                    // Read at 550, it has as long as any other: 100 ms.
+                    assert_eq!(heard.text(), "a\x1b", "{what}");
+                    assert_eq!(heard.at("\x1b"), 650, "{what}");
+                } else {
+                    // Behind all it says, it's taken for the end that was lost.
+                    assert_eq!(heard.text(), "a", "{what}");
+                }
+                // What's typed before that is taken for the answer's, as in the releases.
+                let heard = Wire::new(&[(0, &start), (1000, b"1"), (2500, b"y")]).heard(250, 0, 0);
+                assert_eq!(
+                    (heard.typed().as_str(), heard.colour),
+                    ("ay", None),
+                    "{what}"
+                );
+            }
+        }
+    }
+
+    /// All of an answer was there while the loop drew for longer than it has: none of it's typed,
+    /// and what came with it is. With its end lost, all that came since is typed.
+    #[cfg(unix)]
+    #[test]
+    fn an_answers_end_that_was_there_already_is_heard_after_a_long_draw() {
+        let long = [b"\x1b_Gi=31;ENOENT:", &[b'n'; 900][..], b"\x1b\\"].concat();
+        for answer in [COLOUR, b"\x1b]11;rgb:ffff/fefe/fdfd\x07", GRAPHICS, &long] {
+            for cut in 5..answer.len().min(40) {
+                let (start, end) = answer.split_at(cut);
+                let start = [b"a", start].concat();
+                let end = [end, b"b"].concat();
+                let pieces = [(0, &start[..]), (100, CLICK), (120, &end)];
+                let heard = Wire::new(&pieces).heard(250, 3000, 0);
+                let what = shown(&pieces);
+                assert_eq!(heard.text(), "a<click><release>b", "{what}");
+                assert_eq!(heard.colour, colour_of(answer), "{what}");
+                let pieces = [(0, &start[..]), (100, b"xy"), (120, CLICK), (140, b"z")];
+                let heard = Wire::new(&pieces).heard(250, 3000, 0);
+                // Nor its end's ESC: all it says was there.
+                assert_eq!(heard.text(), "axy<click><release>z", "{what}");
+            }
+        }
+    }
+
+    /// What's typed, in any pieces and at any pace, comes as the fork alone gives it, in order,
+    /// though answers are asked for: 3000 at random, the seed named on red.
+    #[cfg(unix)]
+    #[test]
+    fn typing_at_random_comes_as_typed() {
+        let seed = std::env::var("CELLIX_SEED").map_or(20_251_225, |seed| seed.parse().unwrap());
+        for seed in seed..seed + 3000 {
+            let mut state = seed ^ 0x9e37_79b9_7f4a_7c15_u64;
+            let mut any = |below: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                usize::try_from(state >> 33).unwrap() % below
+            };
+            let bits: [&[u8]; 16] = [
+                b"\x1b", b"\x1b", b"\x1b", b"[", b"]", b"_", b"1", b"11", b"x", b"?", b"G", b"\\",
+                b"6;", b"2", b"\x1b[A", MOVE,
+            ];
+            let (mut at, mut pieces) = (0, Vec::new());
+            for _ in 0..=any(9) {
+                at += [0, 10, 80, 400][any(4)];
+                pieces.push((at, bits[any(bits.len())]));
+            }
+            let alone = Wire::new(&pieces);
+            let mut plain = String::new();
+            while alone.poll(Duration::from_secs(5)) {
+                for event in alone.events.borrow_mut().drain(..) {
+                    let second = matches!(&event, ct::Event::Key(key)
+                        if key.state.contains(ct::KeyEventState::SECOND));
+                    if !second {
+                        plain += &as_text(&event);
+                    }
+                }
+            }
+            let heard = Wire::new(&pieces).heard(250, 0, 0);
+            assert_eq!(
+                heard.text(),
+                plain,
+                "CELLIX_SEED={seed}: {}",
+                shown(&pieces)
+            );
+        }
+    }
+
+    /// A cell's size, or the attributes behind it, cut after its Esc is told in its place among
+    /// what's typed, though no paste events are on. A `c` typed behind a report's start that was
+    /// given back is a letter.
+    #[cfg(unix)]
+    #[test]
+    fn a_cells_answer_cut_after_its_esc_is_told_in_its_place() {
+        let asked = || {
+            let mut replies = cellix_term::Replies::default();
+            replies.asked_cell(Instant::now() + Duration::from_secs(60));
+            replies
+        };
+        let given = |pieces: &[(u64, &str)]| read_asking_with(Osc::new(false), asked(), pieces).0;
+        assert_eq!(given(&[(0, "a\x1b"), (80, "[6;40;21tb")]), "aSb");
+        assert_eq!(given(&[(0, "\x1b"), (80, "[?62;22cx")]), "Dx");
+        assert_eq!(given(&[(0, "\x1b[?62;"), (80, "22c")]), "\x1b[?62;22c");
     }
 
     /// An answer whose Esc was given as a key before the rest came is put together here, as
@@ -3856,7 +5120,9 @@ mod tests {
             // The rest right behind that Esc or later.
             for next in [0, 1, 80] {
                 let (given, _) = read_apart(&[(0, "\x1b"), (next, start), (next + 20, &end)]);
-                assert_eq!(given, "x", "{start} after {next} ms");
+                // The attributes are told, as whole ones are. The others are nobody's.
+                let told = if start == "[?62;" { "Dx" } else { "x" };
+                assert_eq!(given, told, "{start} after {next} ms");
             }
             let whole = format!("\x1b{start}");
             let (given, waited) = read_apart(&[(0, &whole)]);
@@ -3871,6 +5137,130 @@ mod tests {
         let (given, waited) = read_apart(&[(0, "\x1b")]);
         assert_eq!(given, "\x1b");
         assert!(waited >= OSC_PATIENCE);
+    }
+
+    /// The colour's answer, cut anywhere, is the terminal's as long as its question waits: longer
+    /// than what's held waits otherwise. Then a start that's no more than keys is given as typed.
+    #[cfg(unix)]
+    #[test]
+    fn the_colours_answer_is_held_as_long_as_its_question() {
+        let answer = "\x1b]11;rgb:1010/1111/1414\x07";
+        let asking = || {
+            let mut replies = cellix_term::Replies::default();
+            replies.asked(Instant::now() + Duration::from_millis(250));
+            replies
+        };
+        for cut in 1..answer.len() {
+            let (start, rest) = (&answer[..cut], format!("{}x", &answer[cut..]));
+            let (given, _) = read_asking(asking(), &[(0, start), (200, &rest)]);
+            assert_eq!(given, "x", "cut at {cut}");
+        }
+        for typed in ["\x1b", "\x1b]1"] {
+            let (given, waited) = read_asking(asking(), &[(0, typed)]);
+            assert_eq!(given, typed);
+            assert!(waited <= Duration::from_millis(250), "{waited:?}");
+        }
+        // Answered, nothing waits for it any more.
+        let whole = format!("{answer}\x1b[A");
+        let (given, waited) = read_asking(asking(), &[(0, &whole)]);
+        assert_eq!(given, "\x1b[A");
+        assert!(waited < Duration::from_millis(1), "{waited:?}");
+    }
+
+    /// A resize is a signal's, and a cell's size, the device attributes and the window's coming and
+    /// going are the terminal's: none ends an answer or a message that it comes in the midst of.
+    /// Nor does a pause in a message's end, or an answer within one, cut after its Esc.
+    #[cfg(unix)]
+    #[test]
+    fn a_resize_or_a_pause_ends_no_answer_and_no_message() {
+        let key = |c: char| match c {
+            '\x1b' => ct::Event::Key(KeyCode::Esc.into()),
+            '\x07' => ct::Event::Key(ct::KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL)),
+            c => ct::Event::Key(KeyCode::Char(c).into()),
+        };
+        let passing = [
+            ct::Event::Resize(90, 30),
+            ct::Event::CellSize(17, 37),
+            ct::Event::DeviceAttributes,
+            ct::Event::FocusGained,
+            ct::Event::FocusLost,
+        ];
+        let read = |passes: &ct::Event, transfer: bool, pieces: &[&str]| {
+            let (mut osc, mut replies) = (Osc::new(!transfer), cellix_term::Replies::default());
+            osc.transfer_on = transfer;
+            replies.asked(Instant::now() + Duration::from_secs(60));
+            let (mut given, mut said) = (Vec::new(), Vec::new());
+            for piece in pieces {
+                let last = piece.chars().count() - 1;
+                let events = piece.chars().map(key).enumerate();
+                for (at, event) in events.chain([(last, passes.clone())]) {
+                    // Nothing more there, however long it's waited for, once a piece is read.
+                    let poll = |_| Ok(at < last);
+                    let (events, _) = read_from(
+                        (|| Ok(event), poll, Instant::now),
+                        &mut osc,
+                        &mut replies,
+                        &mut said,
+                        false,
+                    )
+                    .unwrap();
+                    given.extend(events.into_iter().filter(|event| event != passes));
+                }
+            }
+            (given, said, replies.take_background())
+        };
+        let answer = "\x1b]11;rgb:1010/1111/1414\x07";
+        let colour = Some(b"rgb:1010/1111/1414".to_vec());
+        for passes in passing {
+            let (given, said, heard) =
+                read(&passes, false, &["\x1b]11;rgb:10", "10/1111/1414\x07"]);
+            assert_eq!((given.len(), said.len(), heard), (0, 0, colour.clone()));
+            for (transfer, start) in [(false, "\x1b]5522;"), (true, "\x1b]5113;")] {
+                let begun = format!("{start}one ");
+                let (given, said, _) = read(&passes, transfer, &[&begun, "two\x1b", "\\"]);
+                assert_eq!(given, [], "{start}");
+                assert_eq!(said.len(), 1, "{start}");
+                assert_eq!(said[0].1, "one two", "{start}");
+                let (given, said, heard) = read(
+                    &passes,
+                    transfer,
+                    &[&begun, "\x1b", &answer[1..], "two\x1b\\"],
+                );
+                assert_eq!(given, [], "{start}");
+                assert_eq!(said[0].1, "one two", "{start}");
+                assert_eq!(heard, colour, "{start}");
+            }
+        }
+    }
+
+    /// An Esc is held for the colour's answer till 250 ms after that was asked, and for as long
+    /// as any other time where that ends later: 100 ms from when it was read.
+    #[cfg(unix)]
+    #[test]
+    fn an_esc_near_the_questions_end_waits_no_longer_than_ever() {
+        // By when it's read as a key, 50 ms after its byte.
+        for (read, comes) in [(50, 250), (60, 250), (149, 250), (150, 250), (280, 380)] {
+            for moves in [false, true] {
+                let mut pieces = vec![(read - 50, &b"\x1b"[..])];
+                let after = (1..200).map(|n| (read + n * 10, MOVE));
+                pieces.extend(after.filter(|_| moves));
+                let heard = Wire::new(&pieces).heard(250, 0, 0);
+                assert_eq!(heard.typed(), "\x1b");
+                assert_eq!(heard.at("\x1b"), comes, "read at {read}, moves {moves}");
+            }
+        }
+        assert_eq!(OSC_PATIENCE, Duration::from_millis(100));
+    }
+
+    /// As Cellix leaves, no wait for the rest of what's cut goes past the question's end.
+    #[test]
+    fn a_wait_has_an_end_as_cellix_leaves() {
+        let now = Instant::now();
+        let ms = Duration::from_millis;
+        assert_eq!(no_later(ms(90), None, now), ms(90));
+        assert_eq!(no_later(ms(90), Some(now + ms(200)), now), ms(90));
+        assert_eq!(no_later(ms(90), Some(now + ms(20)), now), ms(20));
+        assert_eq!(no_later(ms(90), Some(now), now + ms(1)), Duration::ZERO);
     }
 
     /// Desktop's window is looked at once a turn: a resize between two looks gave the new size to
@@ -4665,6 +6055,7 @@ mod tests {
             cell: Some((17, 36)),
             told_cell: false,
             answers_cell: true,
+            closes_cell: true,
             pixel_mouse: true,
             paste_events: false,
             light: None,
@@ -5095,6 +6486,15 @@ mod tests {
     }
 
     /// Keys as crossterm makes them of what a terminal sent, each byte one key.
+    fn taken(
+        replies: &mut cellix_term::Replies<ct::Event>,
+        event: ct::Event,
+        bytes: Option<Vec<u8>>,
+    ) -> Vec<ct::Event> {
+        let marks = cellix_term::Marks::default();
+        replies.take(event, bytes.as_deref(), marks, Instant::now())
+    }
+
     fn sent_as_keys(bytes: &str, split_escapes: bool) -> Vec<ct::Event> {
         let mut out = Vec::new();
         let mut chars = bytes.chars().peekable();
@@ -5189,7 +6589,7 @@ mod tests {
         let (mut keys, mut messages) = (Vec::new(), Vec::new());
         for event in events {
             let bytes = bytes_of(&event);
-            for event in replies.take(event, bytes.as_deref()) {
+            for event in taken(&mut replies, event, bytes) {
                 through_osc(&mut osc, event, &mut keys, &mut messages);
             }
         }
@@ -5260,7 +6660,7 @@ mod tests {
         let alt_bracket = sent_as_keys("\x1b]", false).remove(0);
         let mut replies = cellix_term::Replies::default();
         let bytes = bytes_of(&alt_bracket);
-        assert!(replies.take(alt_bracket, bytes.as_deref()).is_empty());
+        assert!(taken(&mut replies, alt_bracket, bytes).is_empty());
         assert_eq!(patience(&Osc::new(true), &replies, now), OSC_PATIENCE);
         assert_eq!(patience(&Osc::new(false), &replies, now), LOOK);
         let nothing = cellix_term::Replies::default();
@@ -5296,7 +6696,7 @@ mod tests {
                     // As `read_events`, with crossterm's keys for this read.
                     for event in sent_as_keys(read, false) {
                         let bytes = bytes_of(&event);
-                        for event in replies.take(event, bytes.as_deref()) {
+                        for event in taken(&mut replies, event, bytes) {
                             through_osc(&mut osc, event, &mut keys, &mut said);
                         }
                     }

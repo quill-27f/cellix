@@ -28,11 +28,10 @@ pub(crate) const REPORT_FOR: std::time::Duration = std::time::Duration::from_mil
 #[cfg(test)]
 pub(crate) const REPORT_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
-// cellix-crossterm: marks a key as the `?` of what was held for a report.
-pub(crate) fn no_report(event: &mut crate::event::InternalEvent) {
-    use crate::event::{Event, InternalEvent, KeyEventState};
-    if let InternalEvent::Event(Event::Key(key)) = event {
-        key.state |= KeyEventState::NO_REPORT;
+// cellix-crossterm: marks a key with what was made out as it was read (`NO_REPORT`, `SECOND`).
+pub(crate) fn mark(event: &mut crate::event::InternalEvent, state: crate::event::KeyEventState) {
+    if let crate::event::InternalEvent::Event(crate::event::Event::Key(key)) = event {
+        key.state |= state;
     }
 }
 
@@ -60,7 +59,8 @@ pub(crate) fn esc() -> crate::event::InternalEvent {
 // cellix-crossterm: ESC ESC, as where a person's Esc comes just before a sequence, or is pressed
 // twice, or with Alt. The first is the key, given at once: takes it out of `buffer`. The second may
 // begin what comes next: it stays where a byte that can follow it has come, or none has yet. If
-// nothing goes on with it it was the same key, as upstream has ESC ESC.
+// nothing goes on with it it was the same key, as upstream has ESC ESC: it's given all the same,
+// marked `SECOND`, as the first may have been the end of an answer that was cut there.
 pub(crate) fn second_esc(buffer: &mut Vec<u8>) -> bool {
     match buffer.as_slice() {
         [0x1B, 0x1B] | [0x1B, 0x1B, b']' | b'_' | b'['] => {
@@ -83,9 +83,15 @@ pub(crate) mod mio;
 
 #[cfg(feature = "use-dev-tty")]
 pub(crate) use self::tty::UnixInternalEventSource;
+// cellix-crossterm
+#[cfg(feature = "use-dev-tty")]
+pub use self::tty::Slices;
 
 #[cfg(not(feature = "use-dev-tty"))]
 pub(crate) use self::mio::UnixInternalEventSource;
+// cellix-crossterm
+#[cfg(not(feature = "use-dev-tty"))]
+pub use self::mio::Slices;
 
 // cellix-crossterm: a source on a terminal of the test's own, whichever source this build has.
 #[cfg(test)]
@@ -168,7 +174,30 @@ mod tests {
     /// Reads for `ms` at most, on a thread of its own: a source that doesn't come back fails the
     /// test, where it would have stopped it.
     fn read(source: &mut UnixInternalEventSource, ms: u64) -> Option<InternalEvent> {
-        tried(source, ms).unwrap_or_else(|e| panic!("the source can't be read: {e}"))
+        loop {
+            let event =
+                tried(source, ms).unwrap_or_else(|e| panic!("the source can't be read: {e}"))?;
+            if let Some(event) = plain(event) {
+                return Some(event);
+            }
+        }
+    }
+
+    /// An event for a program that asks nothing in keys: the second of ESC ESC is left out, and
+    /// what says that a report was refused. `what_was_made_out_is_marked` looks at those.
+    fn plain(mut event: InternalEvent) -> Option<InternalEvent> {
+        if let InternalEvent::Event(Event::Key(key)) = &mut event {
+            if key.state.contains(KeyEventState::SECOND) {
+                return None;
+            }
+            key.state.remove(KeyEventState::NO_REPORT);
+        }
+        Some(event)
+    }
+
+    fn slice(source: &mut UnixInternalEventSource, read: &[u8], full: bool) -> Vec<InternalEvent> {
+        let events = source.slice(read, full).into_iter();
+        events.filter_map(plain).collect()
     }
 
     fn tried(
@@ -263,12 +292,7 @@ mod tests {
             } else {
                 KeyModifiers::NONE
             };
-            let mut key = KeyEvent::new(KeyCode::Char(c), shift);
-            // Typed here only behind an `ESC [` it was held with.
-            if c == '?' {
-                key.state = KeyEventState::NO_REPORT;
-            }
-            InternalEvent::Event(Event::Key(key))
+            InternalEvent::Event(Event::Key(KeyEvent::new(KeyCode::Char(c), shift)))
         };
         text.chars().map(event).collect()
     }
@@ -538,8 +562,8 @@ mod tests {
                 let (one, two) = sent.as_bytes().split_at(cut);
                 // Told by its first byte that isn't a report's, it's held no longer.
                 let (_main, mut source) = terminal();
-                let mut events = source.slice(one, false);
-                events.extend(source.slice(two, false));
+                let mut events = slice(&mut source, one, false);
+                events.extend(slice(&mut source, two, false));
                 assert_eq!(events, all, "{sent:?} cut after {cut}");
                 assert!(source.lone_esc().is_none(), "{sent:?} cut after {cut}");
             }
@@ -561,8 +585,8 @@ mod tests {
         for cut in 1..whole.len() {
             let (one, two) = whole.as_bytes().split_at(cut);
             let (_main, mut source) = terminal();
-            assert_eq!(source.slice(one, false), []);
-            let given = source.slice(two, false);
+            assert_eq!(slice(&mut source, one, false), []);
+            let given = slice(&mut source, two, false);
             assert_eq!(given, [paste.clone()], "cut after {cut}");
         }
     }
@@ -572,33 +596,97 @@ mod tests {
     #[test]
     fn a_reports_time_is_one() {
         let (_main, mut source) = terminal();
-        assert_eq!(source.slice(b"\x1b[?", false), []);
+        assert_eq!(slice(&mut source, b"\x1b[?", false), []);
         let until = source.lone_esc();
         assert!(until.is_some());
         for more in [&b"6"[..], b"2", b";"] {
-            assert_eq!(source.slice(more, false), []);
+            assert_eq!(slice(&mut source, more, false), []);
             assert_eq!(source.lone_esc(), until);
         }
         source.end_hold();
-        assert_eq!(source.slice(b"22cx", false), typed("x"));
-        assert_eq!(source.slice(b"\x1b[?62;22c", false).len(), 1);
+        assert_eq!(slice(&mut source, b"22cx", false), typed("x"));
+        assert_eq!(slice(&mut source, b"\x1b[?62;22c", false).len(), 1);
         // Another's time is its own.
-        assert_eq!(source.slice(b"\x1b[?62;", false), []);
+        assert_eq!(slice(&mut source, b"\x1b[?62;", false), []);
         assert!(source.lone_esc() > until);
         source.end_hold();
         let lost = InternalEvent::Event(Event::FocusLost);
         let keys = [vec![esc()], typed("[?62;"), vec![lost]].concat();
-        assert_eq!(source.slice(b"\x1b[O", false), keys);
+        assert_eq!(slice(&mut source, b"\x1b[O", false), keys);
         assert!(source.lone_esc().is_none());
     }
 
-    /// Behind an Esc whose time was up a `[?` was held for no report, and its `?` doesn't say so.
+    /// Every key of a report's start that's none says so, with the character that told it, and
+    /// nothing before or behind them. So does the second of ESC ESC, where nothing goes on with
+    /// it: a program that has asked something may have had the end of an answer in the first.
     #[test]
-    fn a_question_mark_typed_later_was_not_held() {
-        let read = given(&[Read(b"\x1b", 1), Over, Read(b"[?6", 0)]);
-        let plain = InternalEvent::Event(Event::Key(KeyCode::Char('?').into()));
-        assert_eq!(read[2], plain);
-        assert_eq!(read.len(), 4);
+    fn what_was_made_out_is_marked() {
+        let both = KeyEventState::SECOND | KeyEventState::NO_REPORT;
+        let (none, held, second) = (
+            KeyEventState::NONE,
+            KeyEventState::NO_REPORT,
+            KeyEventState::SECOND,
+        );
+        // Each piece read by itself, `over` where its time is up before the next.
+        let over = &b"over"[..];
+        let marked = |pieces: &[&[u8]]| {
+            let (_main, mut source) = terminal();
+            let mut said = Vec::new();
+            for piece in pieces {
+                let events = if *piece == over {
+                    source.end_hold();
+                    let mut events = Vec::new();
+                    while let Some(event) = tried(&mut source, 5).unwrap() {
+                        events.push(event);
+                    }
+                    events
+                } else {
+                    source.slice(piece, false)
+                };
+                said.extend(events.into_iter().map(|event| match event {
+                    InternalEvent::Event(Event::Key(key)) => match key.code {
+                        KeyCode::Esc => ('E', key.state),
+                        KeyCode::Char(c) => (c, key.state),
+                        _ => ('^', key.state),
+                    },
+                    _ => ('-', none),
+                }));
+            }
+            let keys: String = said.iter().map(|(key, _)| *key).collect();
+            let states: Vec<_> = said.into_iter().map(|(_, state)| state).collect();
+            (keys, states)
+        };
+        let all = |keys: &str, states: &[(KeyEventState, usize)]| {
+            let states = states.iter().flat_map(|(state, n)| vec![*state; *n]);
+            (keys.to_string(), states.collect::<Vec<_>>())
+        };
+        let refused = marked(&[b"a\x1b[?62;22xy"]);
+        assert_eq!(
+            refused,
+            all("aE[?62;22xy", &[(none, 1), (held, 9), (none, 1)])
+        );
+        // The same cut anywhere.
+        for cut in 2..11 {
+            let (one, two) = b"a\x1b[?62;22xy".split_at(cut);
+            assert_eq!(marked(&[one, two]), refused, "cut at {cut}");
+        }
+        let late = marked(&[b"\x1b[?62", over, b"x"]);
+        assert_eq!(late, all("E[?62x", &[(held, 5), (none, 1)]));
+        let another = marked(&[b"\x1b[?6\x1b[O"]);
+        assert_eq!(another, all("E[?6-", &[(held, 4), (none, 1)]));
+        // Behind an Esc whose time was up it was held for no report.
+        assert_eq!(marked(&[b"\x1b", over, b"[?6"]), all("E[?6", &[(none, 4)]));
+        let twice = all("EEx", &[(none, 1), (second, 1), (none, 1)]);
+        assert_eq!(marked(&[b"\x1b\x1bx"]), twice);
+        assert_eq!(marked(&[b"\x1b\x1b", b"x"]), twice);
+        assert_eq!(marked(&[b"\x1b\x1b", over, b"x"]), twice);
+        // Two reads are two presses, and what goes on with the second has it.
+        assert_eq!(marked(&[b"\x1b", b"\x1b", over]), all("EE", &[(none, 2)]));
+        assert_eq!(marked(&[b"\x1b\x1b[A"]), all("E^", &[(none, 2)]));
+        let third = marked(&[b"\x1b\x1b\x1b", over]);
+        assert_eq!(third, all("EEE", &[(none, 1), (second, 1), (none, 1)]));
+        let report = marked(&[b"\x1b\x1b[?x"]);
+        assert_eq!(report, all("EE[?x", &[(none, 1), (both, 1), (held, 3)]));
     }
 
     /// An Esc whose time is up joins nothing: a `[` after it is typed.
@@ -640,7 +728,7 @@ mod tests {
         for full in [false, true] {
             for (sent, given) in [(&b"\x1b"[..], vec![]), (&b"\x1b\x1b"[..], vec![esc()])] {
                 let (_main, mut source) = terminal();
-                assert_eq!(source.slice(sent, full), given, "full {full}");
+                assert_eq!(slice(&mut source, sent, full), given, "full {full}");
                 assert!(source.lone_esc().is_some(), "full {full}");
                 assert_eq!(source.begun(), 1, "full {full}");
                 // Nothing comes: one Esc in all.
@@ -649,8 +737,8 @@ mod tests {
                 assert_eq!(read(&mut source, 5), None);
                 assert_eq!(source.begun(), 0);
                 let (_main, mut source) = terminal();
-                source.slice(sent, full);
-                assert_eq!(source.slice(b"[A", false), [key(KeyCode::Up)]);
+                slice(&mut source, sent, full);
+                assert_eq!(slice(&mut source, b"[A", false), [key(KeyCode::Up)]);
             }
         }
         // A letter is no part of it: held with the Esc, it took the next sequence's Esc with it,
@@ -658,21 +746,21 @@ mod tests {
         let lost = InternalEvent::Event(Event::FocusLost);
         for late in [false, true] {
             let (_main, mut source) = terminal();
-            assert_eq!(source.slice(b"\x1b", true), []);
+            assert_eq!(slice(&mut source, b"\x1b", true), []);
             if late {
                 source.end_hold();
             }
-            assert_eq!(source.slice(b"O", false), with(typed("O").pop()));
-            assert_eq!(source.slice(b"\x1b[O", false), [lost.clone()]);
+            assert_eq!(slice(&mut source, b"O", false), with(typed("O").pop()));
+            assert_eq!(slice(&mut source, b"\x1b[O", false), [lost.clone()]);
         }
         let (_main, mut source) = terminal();
         let alt = KeyEvent::new(KeyCode::Char(']'), KeyModifiers::ALT);
         let alt = InternalEvent::Event(Event::Key(alt));
-        let mut both = source.slice(b"\x1b\x1b", true);
-        both.extend(source.slice(b"]", false));
+        let mut both = slice(&mut source, b"\x1b\x1b", true);
+        both.extend(slice(&mut source, b"]", false));
         assert_eq!(both, with(Some(alt)));
-        let mut both = source.slice(b"\x1b\x1b", true);
-        both.extend(source.slice(b"j", false));
+        let mut both = slice(&mut source, b"\x1b\x1b", true);
+        both.extend(slice(&mut source, b"j", false));
         assert_eq!(both, with(typed("j").pop()));
     }
 

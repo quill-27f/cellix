@@ -63,8 +63,12 @@ another kind held every key, press and focus change till then.
 - At the first byte that isn't one's, or 250 ms after the `?` however it's cut, what there was is
   keys, given in order, and what came next is what it is by itself. Where the program reads again
   only after that and finds all the rest there, it's dropped, and counts as no answer.
-- The `?` of keys given back so has KeyEventState::NO_REPORT, so that a program which looks for
-  answers in keys itself knows that these have been held for one.
+- Every key given back so has KeyEventState::NO_REPORT, and so has the character that told it was
+  no report, so that a program which looks for answers in keys itself knows that these have been
+  held for one, and where they end.
+- The second of ESC ESC read together, with nothing that goes on with it, is a key as well, with
+  KeyEventState::SECOND: the first may have ended an answer cut there. Cellix leaves it out where
+  both are one press. Upstream gives one key.
 
 The fifth is two of the terminal's answers, given as events in the order they came, in
 src/event.rs, filter.rs and sys/unix/parse.rs:

@@ -86,37 +86,16 @@ fn background_question(asking: Asking) -> &'static str {
 /// tmux's own answer about the background, asked once the terminal has told it.
 const ASK_TMUX_BACKGROUND: &str = "\x1b]11;?\x1b\\\x1b[c";
 
-/// Asks the terminal for its background again, as when Cellix comes back into focus: it may
-/// have turned from light to dark since Cellix started. Must run in raw mode, between reads
-/// of input. Gives whether it's light, and its colour, when the terminal said.
-pub fn background(multiplexer: Multiplexer, passthrough: bool) -> Option<(bool, (u8, u8, u8))> {
-    let asking = match multiplexer {
-        Multiplexer::Tmux if passthrough => Asking::TmuxPassthrough,
-        Multiplexer::Tmux => Asking::Tmux,
-        Multiplexer::None | Multiplexer::Zellij => Asking::Terminal,
-    };
-    let mut out = io::stdout();
-    let reply = if asking == Asking::TmuxPassthrough {
-        let refresh = format!(
-            "{}\x1bPtmux;\x1b\x1b[16t\x1b\\\x1b[c",
-            background_question(asking)
-        );
-        ask_for(&mut out, &refresh, asking, |reply| {
-            parse_cell_size(reply).is_some()
-        })
-        .ok()?;
-        ask_for(&mut out, ASK_TMUX_BACKGROUND, Asking::Tmux, |_| true).ok()?
-    } else {
-        let question = format!("{}\x1b[c", background_question(asking));
-        ask_for(&mut out, &question, asking, |reply| {
-            parse_background(reply).is_some()
-        })
-        .ok()?
-    };
-    colour_in(&reply)
-}
+/// The question for the background's colour that a running window asks, of the terminal or of
+/// tmux for itself. Its answer is read with the input, by `Replies`.
+pub const ASK_COLOUR: &str = "\x1b]11;?\x1b\\";
 
-/// Whether the background an answer that came after its wait gives is light, and its colour,
+/// What has the terminal behind tmux tell tmux its colour, and then this window a cell's size,
+/// which tmux passes on: once that has come, tmux's own answer to `ASK_COLOUR` is current.
+pub const REFRESH_TMUX_COLOUR: &str =
+    "\x1bPtmux;\x1b\x1b]11;?\x07\x1b\\\x1bPtmux;\x1b\x1b[16t\x1b\\";
+
+/// Whether the background that an answer read with the input gives is light, and its colour,
 /// from the `rgb:…` that `Replies::take_background` hands over.
 pub fn background_in(answer: &[u8]) -> Option<(bool, (u8, u8, u8))> {
     colour_in(&[b"]11;".as_slice(), answer].concat())
@@ -129,27 +108,13 @@ fn colour_in(reply: &[u8]) -> Option<(bool, (u8, u8, u8))> {
     Some((light, (byte(r), byte(g), byte(b))))
 }
 
-/// Asks the terminal how big a cell is, in pixels, as (width, height): what it says is
-/// exact, where the window's pixels over its cells is a guess that takes its padding, and a
-/// tab bar some terminals count, for part of every row. Asked when the window's size has
-/// settled after a change. Must run in raw mode, between reads of input. `None` when the
-/// terminal doesn't say, or under tmux without passthrough, which would answer for itself.
-pub fn cell_size(multiplexer: Multiplexer, passthrough: bool) -> Option<(usize, usize)> {
-    let (question, asking) = match multiplexer {
-        Multiplexer::Tmux if passthrough => (
-            "\x1bPtmux;\x1b\x1b[16t\x1b\\\x1b[c",
-            Asking::TmuxPassthrough,
-        ),
-        Multiplexer::Tmux => return None,
-        Multiplexer::None | Multiplexer::Zellij => ("\x1b[16t\x1b[c", Asking::Terminal),
-    };
-    let mut out = io::stdout();
-    let reply = ask_for(&mut out, question, asking, |reply| {
-        asking != Asking::TmuxPassthrough || parse_cell_size(reply).is_some()
-    })
-    .ok()?;
-    parse_cell_size(&reply)
-}
+/// Asks the terminal how big a cell is, and its device attributes right behind: once those have
+/// come, it has answered, whatever it said. Not past tmux, which says at the start whether the
+/// terminal there is asked at all.
+pub const ASK_CELL_CLOSED: &str = "\x1b[16t\x1b[c";
+/// Asks how big a cell is and nothing else, where nobody goes by the attributes: they'd only be
+/// one more answer to come late.
+pub const ASK_CELL: &str = "\x1b[16t";
 
 /// Asks for the cell size and for Kitty graphics, then device attributes, which every
 /// terminal answers, so a terminal without graphics doesn't cost the full timeout.
@@ -322,13 +287,13 @@ fn attributes_at(reply: &[u8]) -> Option<usize> {
 }
 
 /// Whether the cell's size came whole before the first whole device attributes, whatever came
-/// between them, and they did come. Attributes longer than the loop takes any answer for don't
-/// count: it gives those back as keys, so they'd never close a question there.
+/// between them, and they did come. Where those are longer than the loop takes any answer for
+/// they don't count: it gives them back as keys, so they'd never close a question there.
 fn cell_closed(reply: &[u8]) -> bool {
-    let end = (0..reply.len()).find(|&at| {
-        attributes_at(&reply[at..]).is_some_and(|long| long <= crate::replies::CSI_LONG.into())
-    });
-    end.is_some_and(|end| parse_cell_size(&reply[..end]).is_some())
+    let first = (0..reply.len()).find_map(|at| Some((at, attributes_at(&reply[at..])?)));
+    first.is_some_and(|(at, long)| {
+        long <= crate::replies::CSI_LONG.into() && parse_cell_size(&reply[..at]).is_some()
+    })
 }
 
 /// Works out what this terminal can do. Must run in raw mode, before input is read. Where
@@ -459,6 +424,9 @@ mod tests {
         ] {
             assert!(!cell_closed(not), "{:?}", String::from_utf8_lossy(not));
         }
+        // The first are what counts, too long as they are.
+        let long = format!("\x1b[?{}c\x1b[6;37;17t\x1b[?62c", "6".repeat(49));
+        assert!(!cell_closed(long.as_bytes()));
         // As long as the loop still takes them, and one longer, which ends the wait all the same.
         for (long, closes) in [(48, true), (49, false)] {
             let said = format!("\x1b[6;37;17t\x1b[?{}c", "6".repeat(long));

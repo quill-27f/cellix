@@ -23789,6 +23789,230 @@
     "milestone": 17,
     "title": "The terminal's device attributes come to the window's loop once each, in order with a cell's size, and type nothing",
     "test": "device_attributes_come_once_in_order_and_are_no_input",
-    "passes": false
+    "passes": true
+  },
+  {
+    "id": "colour-asked-keeps-input",
+    "milestone": 17,
+    "title": "What's typed or pasted as the window comes back, while the terminal is asked its colour, is kept",
+    "test": "what_comes_as_the_colour_is_asked_is_kept",
+    "passes": true
+  },
+  {
+    "id": "colour-asked-goes-behind",
+    "milestone": 17,
+    "title": "A window that goes behind again while the terminal is asked its colour counts as behind",
+    "test": "a_window_that_goes_behind_as_the_colour_is_asked_is_behind",
+    "passes": true
+  },
+  {
+    "id": "colour-asked-as-it-leaves",
+    "milestone": 17,
+    "title": "The colour asked just before Cellix leaves isn't typed into the shell",
+    "test": "a_colour_asked_as_cellix_leaves_isnt_left_to_the_shell",
+    "passes": true
+  },
+  {
+    "id": "cells-asked-beside-the-colour",
+    "milestone": 17,
+    "title": "A press counts after a resize though the terminal never says its colour and the window comes back again and again",
+    "test": "a_press_counts_though_the_colour_is_never_said",
+    "passes": true
+  },
+  {
+    "id": "cell-answer-awaited",
+    "milestone": 17,
+    "title": "While a terminal owes its cell size the wheel and keys go on, and a press is taken 1.25 s later at the most",
+    "test": "a_window_without_its_answer_scrolls_and_types_and_takes_a_press_soon",
+    "passes": true
+  },
+  {
+    "id": "cell-answer-cut",
+    "milestone": 17,
+    "title": "A cell size cut after its Esc is heard, and nothing of it is typed",
+    "test": "a_cells_answer_cut_after_its_esc_is_heard_and_not_typed",
+    "passes": true
+  },
+  {
+    "id": "cell-size-outlives-a-loss",
+    "milestone": 17,
+    "title": "A cell size that was said isn't replaced by a guess when another answer is lost",
+    "test": "a_size_that_was_said_outlives_a_lost_answer",
+    "passes": true
+  },
+  {
+    "id": "cell-answer-twice",
+    "milestone": 17,
+    "title": "A cell size said twice in one read settles the window",
+    "test": "a_size_said_twice_in_one_read_settles_the_window",
+    "passes": true
+  },
+  {
+    "id": "cell-asked-as-it-leaves",
+    "milestone": 17,
+    "title": "The cell size asked just before Cellix leaves isn't typed into the shell",
+    "test": "a_size_asked_as_cellix_leaves_isnt_left_to_the_shell",
+    "passes": true
+  },
+  {
+    "id": "cell-answer-late",
+    "milestone": 17,
+    "title": "An answer that was given up settles no later change of the window",
+    "test": "an_answer_given_up_settles_no_later_change",
+    "passes": true
+  },
+  {
+    "id": "cell-answer-turned",
+    "milestone": 17,
+    "title": "A cell size said behind the device attributes still settles the window",
+    "test": "a_size_said_behind_the_attributes_settles_the_window",
+    "passes": true
+  },
+  {
+    "id": "cell-answer-never",
+    "milestone": 17,
+    "title": "A terminal that never says its cell size isn't waited for",
+    "test": "a_window_that_never_said_its_size_takes_a_press_soon",
+    "passes": true
+  },
+  {
+    "id": "colour-cut-by-an-answer",
+    "milestone": 17,
+    "title": "A colour cut by another answer is whole, and nothing of it is typed",
+    "test": "a_colour_cut_by_another_answer_is_whole",
+    "passes": true
+  },
+  {
+    "id": "answer-in-a-cut-colour",
+    "milestone": 17,
+    "title": "An answer cut at any byte inside a colour cut at any byte: both are whole, from the terminal's bytes on",
+    "test": "an_answer_in_a_cut_colour_is_whole_from_its_bytes",
+    "passes": true
+  },
+  {
+    "id": "input-in-a-cut-answer",
+    "milestone": 17,
+    "title": "Keys and the mouse in the midst of an answer go past it, and none of its rest is typed",
+    "test": "what_comes_in_the_midst_of_an_answer_ends_it_not",
+    "passes": true
+  },
+  {
+    "id": "click-in-a-cut-colour",
+    "milestone": 17,
+    "title": "A click into a field while the colour's answer is half read leaves that field with what's typed and no more",
+    "test": "a_click_or_keys_in_the_midst_of_the_colour_leave_it_whole",
+    "passes": true
+  },
+  {
+    "id": "lost-end-of-an-answer",
+    "milestone": 17,
+    "title": "An answer whose end is lost takes what's typed for 2 s at the most, though the mouse never rests",
+    "test": "a_colour_whose_end_is_lost_takes_no_more_keys",
+    "passes": true
+  },
+  {
+    "id": "late-end-of-an-answer",
+    "milestone": 17,
+    "title": "An answer's end that was there while Cellix drew for long isn't typed",
+    "test": "an_answers_end_that_was_there_already_is_heard_after_a_long_draw",
+    "passes": true
+  },
+  {
+    "id": "wheel-waits-for-no-answer",
+    "milestone": 17,
+    "title": "The wheel, a click and a drag wait for no answer of the terminal's, but behind an Esc for as long as that does",
+    "test": "the_wheel_waits_for_no_answer",
+    "passes": true
+  },
+  {
+    "id": "wheel-asks-nothing",
+    "milestone": 17,
+    "title": "Scrolling and dragging ask the terminal nothing",
+    "test": "the_wheel_and_a_drag_ask_the_terminal_nothing",
+    "passes": true
+  },
+  {
+    "id": "size-asked-once-more",
+    "milestone": 17,
+    "title": "A cell size is asked once more only where the answer took over a second, and once in a window",
+    "test": "a_size_is_asked_once_more_only_past_a_second",
+    "passes": true
+  },
+  {
+    "id": "esc-in-time-through-moves",
+    "milestone": 17,
+    "title": "An Esc and what's pressed behind it come in time and in order though the mouse goes on moving",
+    "test": "an_esc_comes_in_time_through_moves_that_go_on",
+    "passes": true
+  },
+  {
+    "id": "cut-message-is-ended",
+    "milestone": 17,
+    "title": "A clipboard's or a transfer's message cut after an ESC is ended by a key, a click or the wheel",
+    "test": "a_cut_message_is_ended_by_what_isnt_its",
+    "passes": true
+  },
+  {
+    "id": "answer-begun-holds-nothing",
+    "milestone": 17,
+    "title": "An answer that begins holds back nothing that was pressed before it, and nothing pressed later comes first",
+    "test": "an_answer_that_begins_holds_nothing_from_before_it",
+    "passes": true
+  },
+  {
+    "id": "nothing-overtaken-or-late",
+    "milestone": 17,
+    "title": "Whatever keys, clicks and cut answers come, none is overtaken or waits past its first deadline",
+    "test": "nothing_is_overtaken_or_waits_past_its_time",
+    "passes": true
+  },
+  {
+    "id": "mouse-in-order-and-in-time",
+    "milestone": 17,
+    "title": "From the terminal's bytes, the mouse comes in order and in time among answers cut anywhere",
+    "test": "the_mouse_is_neither_overtaken_nor_late",
+    "passes": true
+  },
+  {
+    "id": "frame-under-a-held-esc",
+    "milestone": 17,
+    "title": "The wheel doesn't wait for an Esc behind it, and a frame drawn meanwhile isn't what that Esc was pressed on",
+    "test": "a_frame_drawn_while_an_esc_is_held_waits_for_it",
+    "passes": true
+  },
+  {
+    "id": "no-esc-nobody-pressed",
+    "milestone": 17,
+    "title": "An answer's end that comes late never counts as a press of Esc, and a click behind it goes at once",
+    "test": "an_end_cut_behind_its_esc_is_no_press",
+    "passes": true
+  },
+  {
+    "id": "escs-given-were-pressed",
+    "milestone": 17,
+    "title": "However a whole answer is cut, no more Escs come than were pressed",
+    "test": "no_more_escs_come_than_were_pressed",
+    "passes": true
+  },
+  {
+    "id": "end-after-a-wait-is-no-press",
+    "milestone": 17,
+    "title": "An answer that start-up read a part of ends as any other: its late end is no press of Esc",
+    "test": "an_end_behind_what_a_wait_read_is_no_press",
+    "passes": true
+  },
+  {
+    "id": "an-end-takes-one-esc",
+    "milestone": 17,
+    "title": "An answer's end that never came takes one Esc at most: after a letter each press arrives",
+    "test": "an_end_that_never_came_takes_one_esc_at_most",
+    "passes": true
+  },
+  {
+    "id": "two-answers-after-a-wait",
+    "milestone": 17,
+    "title": "Answers one inside another that start-up read a part of are both dropped, and their late end is no press of Esc",
+    "test": "an_end_behind_two_answers_a_wait_began_is_no_press",
+    "passes": true
   }
 ]

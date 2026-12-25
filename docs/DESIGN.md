@@ -432,9 +432,53 @@ before a read with a button in it is taken: the press can come before the word. 
 at before anything of it is measured, and a grid laid out for another size counts too, so a change
 while the workspaces are opened is one. Only a frame painted since the size was settled, and
 acknowledged, ends it, so one is painted though the size came out equal. The size is what the
-terminal says. Where it says nothing in time it's the window's pixels over its cells, and where
-there are no pixels either, or a multiplexer told it as Cellix started and isn't asked, it stays as
-it was. A second change starts it again. Keys, the wheel and the pointer's passing go on.
+terminal says. Where it has said nothing after 250 ms the window's pixels over its cells are laid
+out by, and where there are no pixels either, or a multiplexer told it as Cellix started and isn't
+asked, it stays as it was. A second change starts it again. Keys, the wheel and the pointer's
+passing go on.
+
+The question (`asked.rs`) is `CSI 16t` with `CSI c` behind it, and nothing waits for it: the loop
+reads the answer with the keys. A size doesn't say which question it answers, but a terminal answers
+in order. In one that said both so as Cellix started, and with no multiplexer between, each size
+with the attributes behind it closes the oldest question that's out, and a change is asked about as
+it's due, whatever is out. Only once all are closed is the window settled; the guess before that is
+shown and can't be pressed. A question that isn't closed within a second, or within 250 ms of its
+size, two sizes in a row, or attributes with no size before them, end that for the window's life, in
+one place: from then on `CSI 16t` is sent alone, one at a time, and each has its whole 250 ms, as
+nothing tells a late answer from the next one's. If the last question then has no size, it's asked
+once more, for no press to go by a guess that can still be put right. So no change costs a press
+more than 1.25 s from when it's due, and that only after an answer was lost. An answer cut after its
+ESC comes as keys, and `Replies` holds those as long as the question is out, puts it together and
+tells it as the fork does. A size said since the last change is kept apart from the questions, so a
+lost answer never has a guess laid over it. The 1.25 s hold where the input is clear and the loop
+goes round: inside a paste or a clipboard's message nothing is asked, so either can put the
+question off for as long as it lasts.
+
+It's asked seldom: once the window's size has changed and held still for 200 ms, and once more
+where an answer took over a second, once in a window's life. The colour is asked as the window
+comes back to the front, one question at a time. Nothing is asked on a clock, nor for a key, the
+wheel, a click or a drag. Those wait for no answer, with one exception: an Esc may be an answer's
+first byte, so while one is out it's held, 250 ms from the question or 100 ms from the Esc if that's
+later, and whatever comes behind it waits with it, for them to come in order. Two things hold
+whatever comes. Nothing is overtaken by what was read after it. And nothing waits past its first
+deadline: with something behind it, that's fixed, and only while there's nothing does each further
+byte of what may be an answer give it another 100 ms. An answer that begins meanwhile changes
+neither. An ESC in the midst of one is a key by its deadline, unless the answer had said all by then
+(a colour with its parts, or a graphics answer's `OK`): then it's the end's, never a key, nothing waits
+behind it, and a `\` right after it within 2 s belongs to it. What was read before an
+Esc doesn't wait for it, and a frame drawn meanwhile isn't taken for one that Esc was pressed on.
+
+One answer can come inside another that was cut, and so can a key or the mouse. Once a colour's or a
+graphics answer's body has begun it's an answer for certain, and nothing that comes inside it ends
+it: another answer is read apart, a sequence that turns out to be typed goes on whole to where the
+keys go, and the mouse goes past at once, so no rest of an answer is typed into the field a click
+has just opened. The crossterm fork says which keys it had held for a report that was none
+(`NO_REPORT`), and gives the second ESC of two read at once as well (`SECOND`), since the first can
+be the end of an answer: Cellix leaves it out where both are one press. An answer whose end is lost
+would have all that's typed, so it has 2 s from its body's first byte, which nothing renews. Then
+only what's there to read already is looked through for its end, as a loop that was busy finds a
+whole answer late; without one all of that is input, in order. The loop, and Desktop's folder
+picker, wake for it.
 
 A size said or guessed can give the window another grid, where Cellix's cells aren't the
 terminal's. The grid is laid out in the step that takes the size, before anything is painted, so
