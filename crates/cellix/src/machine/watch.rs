@@ -178,7 +178,8 @@ impl Watch {
 
     /// A made-up machine's, for a test of the real program: its stops send nothing, and speak in
     /// files of the folder `CELLIX_STOP_STAND_IN` names. `begun` is there once one waits, `go`
-    /// lets it on, and `came` says what became of its order.
+    /// lets it on, and `came` says what became of its order. Where there's a `runs`, the jobs whose
+    /// numbers it has run on and the others end; without it, how they are isn't known.
     #[cfg(debug_assertions)]
     fn stand_in() -> Option<Self> {
         let at = std::path::PathBuf::from(std::env::var_os(STAND_IN)?);
@@ -187,7 +188,18 @@ impl Watch {
             let last = super::scene::readings(&name).pop()?;
             Some(Box::new(move |_| last.clone()))
         }));
-        let told = at.clone();
+        let (told, runs) = (at.clone(), at.join("runs"));
+        let how = move |id: super::ProcId| {
+            let mut after = super::stop::After::default();
+            let on = std::fs::read_to_string(&runs);
+            let list = match on.as_deref() {
+                Ok(on) if on.split_whitespace().any(|n| n == id.pid.to_string()) => &mut after.runs,
+                Ok(_) => &mut after.ended,
+                Err(_) => &mut after.unknown,
+            };
+            list.push(id);
+            after
+        };
         let waits = move || {
             let _ = std::fs::write(at.join("begun"), "");
             let until = Instant::now() + Duration::from_secs(60);
@@ -198,12 +210,7 @@ impl Watch {
         let tells = move |_, came: &'static str| {
             let _ = std::fs::write(told.join("came"), came);
         };
-        Some(
-            watch.that_stops(false, waits, tells, |id| super::stop::After {
-                unknown: vec![id],
-                ..Default::default()
-            }),
-        )
+        Some(watch.that_stops(false, waits, tells, how))
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {
