@@ -38,7 +38,7 @@ impl Found {
 }
 
 /// Whether `proc` is a program of Cellix's, by its name.
-fn cellixs(proc: &Proc) -> bool {
+pub(super) fn cellixs(proc: &Proc) -> bool {
     proc.name.starts_with("cellix")
 }
 

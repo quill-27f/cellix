@@ -68,6 +68,37 @@ impl Reader {
         busy
     }
 
+    /// Asks the job the person agreed to end to do so: found anew, never by what the page was drawn
+    /// from, which can be seconds old, and only while it's what `wanted` says was agreed to.
+    #[cfg(unix)]
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(super) fn stop(
+        &mut self,
+        stops: &Stops,
+        order: &super::stop::Order,
+        wanted: &Wanted,
+    ) -> Result<super::stop::Sent, super::stop::Nothing> {
+        use super::stop::Nothing;
+        let ties = &mut self.ties;
+        let mut plan = || {
+            let mut found = Found::default();
+            look_anew(&mut found);
+            let now = settled(&mut found, &mut look_anew, &mut super::processes);
+            let now = now.ok_or(Nothing::Refused)?;
+            wanted.plan(&now, &found, ties, stops)
+        };
+        let first = plan()?;
+        if super::Clues::offer(stops, &first.agreed) != wanted.offer {
+            return Err(Nothing::Changed);
+        }
+        let agreed = first.agreed.clone();
+        let mut first = Some(first);
+        super::stop::send(&stops.system, order, &agreed, &mut || match first.take() {
+            Some(first) => Ok(first),
+            None => plan(),
+        })
+    }
+
     /// Lets go of the reading before: the next would be measured over all the time since.
     pub fn forget(&mut self) {
         self.before = None;
@@ -437,4 +468,108 @@ fn notes(socket: &Path) -> Option<super::found::Notes> {
         kind,
         program,
     })
+}
+
+/// The job the person said to stop, as its question named it.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wanted {
+    /// Its session's socket.
+    pub socket: PathBuf,
+    pub id: super::ProcId,
+    /// What was agreed to (`Ends::offer`).
+    pub offer: u64,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl Wanted {
+    /// The job as it is in `now`, where it may be stopped still.
+    pub(super) fn plan(
+        &self,
+        now: &Reading,
+        found: &Found,
+        ties: &mut Ties,
+        clues: &dyn super::Clues,
+    ) -> Result<super::stop::Plan, super::stop::Nothing> {
+        use super::{Why, stop::Nothing};
+        let whose = super::whose(now, &found.places, ties, clues);
+        let sessions = (found.places.iter().enumerate())
+            .flat_map(|(at, place)| (0..place.sessions.len()).map(move |n| (at, n)));
+        let at = sessions
+            .into_iter()
+            .find(|(at, n)| found.places[*at].sessions[*n].socket == self.socket)
+            .ok_or(Nothing::Refused)?;
+        let children = super::children(now);
+        let tops = super::tops(now, &found.places, &whose, at, &children);
+        let Some(top) = tops.into_iter().find(|top| top.id == self.id) else {
+            let there = now.get(self.id).is_some() || !now.whole;
+            return Err(if there {
+                Nothing::Changed
+            } else {
+                Nothing::Ended
+            });
+        };
+        super::offer::to_stop(now, found, &whose, at, top, &children, clues).map_err(|why| {
+            match why {
+                // It was offered before, so that came since.
+                Why::Tests | Why::Interpreter(_) | Why::Unknown | Why::Cellix => Nothing::Changed,
+                Why::Doubt | Why::Unconfirmed | Why::AgentUnsure => Nothing::Refused,
+                Why::System | Why::Elsewhere => Nothing::Refused,
+            }
+        })
+    }
+}
+
+/// What a process says when it's asked, for a window that may stop what it shows.
+#[cfg(unix)]
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct Stops {
+    asked: system::Asked,
+    system: super::stop::System,
+}
+
+#[cfg(unix)]
+#[cfg_attr(not(test), allow(dead_code))]
+impl Stops {
+    pub fn new() -> Self {
+        Self {
+            asked: system::Asked,
+            system: super::stop::System::new(),
+        }
+    }
+}
+
+#[cfg(unix)]
+impl super::Clues for Stops {
+    fn held(&self, id: super::ProcId) -> Option<PathBuf> {
+        self.asked.held(id)
+    }
+
+    fn folder(&self, id: super::ProcId) -> Option<PathBuf> {
+        self.asked.folder(id)
+    }
+
+    fn args(&self, id: super::ProcId) -> Vec<String> {
+        self.asked.args(id)
+    }
+
+    fn may_stop(&self) -> Result<(), super::Why> {
+        self.system.can().then_some(()).ok_or(super::Why::System)
+    }
+
+    fn seen(&self, id: super::ProcId) -> Option<super::stop::Seen> {
+        use super::stop::{Looked, Processes};
+        match self.system.look(id) {
+            Looked::Is(seen) if seen.user == self.system.me() => Some(seen),
+            _ => None,
+        }
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        std::env::var_os("HOME").map(PathBuf::from)
+    }
+
+    fn offer(&self, agreed: &[super::stop::Seen]) -> u64 {
+        self.system.offer(agreed)
+    }
 }

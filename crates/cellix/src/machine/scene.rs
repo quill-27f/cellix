@@ -31,6 +31,7 @@ fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
         since: Duration::from_secs(since),
         load: load(memory, cpu),
         stops: true,
+        stop: None,
     }
 }
 

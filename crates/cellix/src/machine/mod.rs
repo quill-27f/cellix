@@ -21,6 +21,9 @@ mod system;
 mod found;
 mod gauge;
 mod lines;
+mod offer;
+#[cfg(all(test, unix))]
+mod offer_tests;
 #[cfg(any(target_os = "linux", test))]
 mod proc_text;
 mod reader;
@@ -30,8 +33,7 @@ mod real_tests;
 pub mod scene;
 #[cfg(all(test, unix))]
 mod seen_tests;
-// Nothing asks for it yet: the reader does once it knows what a job may be stopped with.
-#[cfg(unix)]
+// Nothing sends an order yet: the window does once its question says what's asked to end.
 #[cfg_attr(not(test), allow(dead_code))]
 mod stop;
 #[cfg(all(test, unix))]
@@ -41,7 +43,9 @@ mod tests;
 mod watch;
 mod words;
 
-pub use cellix_components::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
+pub use cellix_components::machine::{
+    Busy, Ends, Held, Job, Load, Machine, MemoryIs, ProcId, Stop, Why, Workspace,
+};
 pub use found::Found;
 pub use gauge::Gauge;
 pub use lines::lines;
@@ -175,6 +179,23 @@ pub trait Clues {
     fn folder(&self, id: ProcId) -> Option<PathBuf>;
     /// What it was started with, its program first: read for `words` alone, and kept nowhere.
     fn args(&self, id: ProcId) -> Vec<String>;
+    /// Whether whoever asks could stop anything at all, or why not.
+    fn may_stop(&self) -> Result<(), Why> {
+        Err(Why::Elsewhere)
+    }
+    /// All that tells the process from another, and from itself once it runs something else.
+    /// None where any of it can't be told.
+    fn seen(&self, _: ProcId) -> Option<stop::Seen> {
+        None
+    }
+    /// The person's own folder, where their tools can be installed.
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+    /// The number of what's agreed to with `agreed`, by a key nobody else has.
+    fn offer(&self, _agreed: &[stop::Seen]) -> u64 {
+        0
+    }
 }
 
 /// Whom a process was seen to be under, kept for when what started it ends before it does.
@@ -600,7 +621,7 @@ pub fn busy(
         machine,
         memory_is,
         partial,
-        workspaces: workspaces(spent, now, places, &whose, clues),
+        workspaces: workspaces(spent, now, found, &whose, clues),
         // What's left is only known where all of ours is: else what ours didn't say would be
         // in it. The two are read a moment apart, so ours can come out over the whole. Its memory
         // can by far: macOS charges what's compressed or in swap too, and what's shared is counted
@@ -627,10 +648,11 @@ pub fn busy(
 fn workspaces(
     spent: Option<&Spent>,
     now: &Reading,
-    places: &[Place],
+    found: &Found,
     whose: &Owners,
     clues: &dyn Clues,
 ) -> Vec<Workspace> {
+    let places = &found.places[..];
     let of = |wanted: &dyn Fn(Whose) -> bool| {
         let procs = now.procs.values();
         let wanted = procs.filter(|p| whose.whose.get(&p.id).is_some_and(|w| wanted(*w)));
@@ -649,12 +671,17 @@ fn workspaces(
                 let own = under(top, &children)
                     .into_iter()
                     .filter(|p| whose.is(p, mine));
+                let plan = offer::to_stop(now, found, whose, (at, n), top, &children, clues);
                 Job {
                     id: top.id,
                     words: words::of(&says.name, &args),
                     since: top.age,
                     load: load(spent, own),
                     stops: false,
+                    stop: Some(match plan {
+                        Ok(plan) => Stop::Ends(offer::ends(&plan, clues.offer(&plan.agreed))),
+                        Err(why) => Stop::Not(why),
+                    }),
                 }
             })
             .collect(),

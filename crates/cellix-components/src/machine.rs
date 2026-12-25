@@ -56,6 +56,53 @@ pub struct Job {
     pub load: Load,
     /// Whether it may be offered to be stopped: not from here yet, none is.
     pub stops: bool,
+    /// What a stop of it would ask to end, or why there's none. None from a reader that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Stop>,
+}
+
+/// Whether a job may be stopped: one or the other, never both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stop {
+    Ends(Ends),
+    Not(Why),
+}
+
+/// What a stop asks to end, all of the job or none of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ends {
+    /// What the person agrees to, by a number of this window's own: the order carries it, and
+    /// nothing is sent once the job has another.
+    pub offer: u64,
+    /// The names of the files that run, each once, the job's top first.
+    pub names: Vec<String>,
+    /// Whether a build's compilers are ended with them, which come and go by themselves.
+    pub compilers: bool,
+    /// How many processes that is now.
+    pub processes: usize,
+}
+
+/// Why a job has no stop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    /// Not all agents can be read just now, or not all of the machine.
+    Doubt,
+    /// Tests that cargo runs: one can be an agent itself.
+    Tests,
+    /// This runs a script, which can be an agent.
+    Interpreter(String),
+    /// A program that's no known tool, or can't be read.
+    Unknown,
+    /// Something of Cellix's is in it.
+    Cellix,
+    /// It can't be confirmed now which session holds it.
+    Unconfirmed,
+    /// The session's agent isn't found by its name.
+    AgentUnsure,
+    /// This system can't hold on to one process.
+    System,
+    /// Whoever reads this takes no orders, as Desktop's reader.
+    Elsewhere,
 }
 
 /// A session, all that's its own, and its jobs.
@@ -211,6 +258,7 @@ mod tests {
             since: Duration::from_secs(240),
             load: load(1.5, 3),
             stops: true,
+            stop: Some(Stop::Not(Why::Interpreter("node".into()))),
         };
         let held = Held {
             socket: "/c/1/claude-1.sock".into(),

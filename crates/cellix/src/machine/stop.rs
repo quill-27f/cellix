@@ -148,8 +148,8 @@ fn for_target(name: &str) -> &str {
 }
 
 /// A process as it was looked at: all that has to be the same for it to be the one meant.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Seen {
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Seen {
     pub id: ProcId,
     pub user: u32,
     /// The file it runs, and which file that is: its device and number.
@@ -413,11 +413,13 @@ pub(super) fn after(procs: &impl Processes, asked: &[ProcId], wait: Duration) ->
 }
 
 /// The system's own processes.
+#[cfg(unix)]
 pub(super) struct System {
     /// Made up for each window, so what's kept of arguments says nothing outside it.
     key: std::hash::RandomState,
 }
 
+#[cfg(unix)]
 impl System {
     pub fn new() -> Self {
         Self {
@@ -425,7 +427,30 @@ impl System {
         }
     }
 
-    fn seen(&self, id: ProcId) -> Option<Seen> {
+    /// Whether this system has what stopping takes: on Linux a handle on one process, which a
+    /// kernel from before 5.3 doesn't give.
+    pub fn can(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::fd::FromRawFd;
+            // SAFETY: as `open`'s, of this very process.
+            let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, libc::getpid(), 0) };
+            let fd = libc::c_int::try_from(fd).ok().filter(|fd| *fd >= 0);
+            // SAFETY: the descriptor just given, closed here.
+            fd.map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+                .is_some()
+        }
+        #[cfg(not(target_os = "linux"))]
+        true
+    }
+
+    /// The number of what's agreed to, by this window's own key.
+    pub fn offer(&self, agreed: &[Seen]) -> u64 {
+        use std::hash::BuildHasher;
+        self.key.hash_one(agreed)
+    }
+
+    fn about(&self, id: ProcId) -> Option<Seen> {
         use std::hash::BuildHasher;
         use std::os::unix::fs::MetadataExt;
         let file = crate::hold::program_of(id.pid)?;
@@ -446,11 +471,13 @@ impl System {
 
 /// The process number `id` has, where a signal to it reaches one process that isn't this one:
 /// 0 and less are whole groups, and 1 is the system.
+#[cfg(unix)]
 fn one(id: ProcId) -> Option<libc::pid_t> {
     let pid = libc::pid_t::try_from(id.pid).ok()?;
     (pid > 1 && id.pid != std::process::id()).then_some(pid)
 }
 
+#[cfg(unix)]
 impl Processes for System {
     #[cfg(target_os = "linux")]
     type Handle = std::os::fd::OwnedFd;
@@ -460,7 +487,7 @@ impl Processes for System {
 
     fn look(&self, id: ProcId) -> Looked {
         use super::found::Still;
-        let seen = self.seen(id);
+        let seen = self.about(id);
         // Asked after all else, so what was read is this very process's.
         match (super::system::still(id), seen) {
             (Still::Ended, _) => Looked::Gone,

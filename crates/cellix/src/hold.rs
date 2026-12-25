@@ -18,9 +18,7 @@ pub(crate) use host::Locked;
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
 #[cfg(unix)]
-pub(crate) use host::{
-    Again, connect_within as reach_host, greets, seen_ended, stop_again,
-};
+pub(crate) use host::{Again, connect_within as reach_host, greets, seen_ended, stop_again};
 pub use host::{
     Held, Keys, Moving, bring_back, claim_move, keep_to_move, keep_to_resume, keep_unsure,
     launched, left_running, mark_moving, serve, start, start_within, stopped, unmark_moving,

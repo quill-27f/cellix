@@ -997,6 +997,7 @@ mod tests {
                     since: Duration::from_secs(60),
                     load: load(gib),
                     stops: false,
+                    stop: None,
                 }],
             }
         };
