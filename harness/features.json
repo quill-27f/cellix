@@ -22903,5 +22903,12 @@
     "title": "Go to Tab on the Machine tab goes to the session's workspace",
     "test": "go_to_tab_leaves_the_layer_for_the_workspace_of_the_session",
     "passes": false
+  },
+  {
+    "id": "machine-tab-older-peer-keeps-its-page",
+    "milestone": 17,
+    "title": "A peer from before the Machine tab keeps its page when asked for it",
+    "test": "a_tab_this_window_does_not_know_leaves_its_page_as_it_is",
+    "passes": false
   }
 ]

@@ -3557,6 +3557,13 @@ fn listed_out(row: &Listed, at: Instant, minor: u16) -> wire::InboxItem {
 
 #[cfg(test)]
 mod tests {
+    /// Asked for a tab it doesn't know, a window does nothing: it keeps the page it has.
+    #[test]
+    fn a_tab_this_window_does_not_know_leaves_its_page_as_it_is() {
+        let ask = cellix_wire::WorkspaceAsk::Above(cellix_wire::AboveTab::Unknown);
+        assert!(super::request_in(ask).is_none());
+    }
+
     use super::*;
 
     /// A terminal window that offers state (#115) draws the workspace from its data: the file

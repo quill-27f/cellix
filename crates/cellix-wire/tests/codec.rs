@@ -904,3 +904,16 @@ fn the_fixed_object_ids_are_distinct_and_below_the_documents() {
 #[cfg(test)]
 #[path = "../../test_env.rs"]
 mod test_env;
+
+/// A tab a newer peer has and this one doesn't, as 1.47's Machine to a peer before it, reads
+/// as `Unknown`: the message still reads.
+#[test]
+fn a_tab_from_a_newer_peer_reads_as_unknown() {
+    #[derive(Serialize)]
+    enum Newer {
+        Later,
+    }
+    let bytes = rmp_serde::to_vec_named(&Newer::Later).unwrap();
+    let read: AboveTab = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(read, AboveTab::Unknown);
+}

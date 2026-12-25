@@ -178,6 +178,7 @@ pub enum AboveTab {
     Workspaces,
     Projects,
     Notifications,
+    /// Came with 1.47. An older peer reads it as `Unknown`, and keeps the page it has.
     Machine,
     #[serde(other)]
     Unknown,
