@@ -22812,5 +22812,26 @@
     "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
     "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
+  },
+  {
+    "id": "discard-late-file",
+    "milestone": 17,
+    "title": "A file that comes after the last look isn't written over",
+    "test": "a_file_that_comes_after_the_last_look_stays",
+    "passes": true
+  },
+  {
+    "id": "discard-made-folders",
+    "milestone": 17,
+    "title": "Folders made for a file that isn't made go again",
+    "test": "folders_made_for_a_file_that_isnt_go_again",
+    "passes": true
+  },
+  {
+    "id": "undo-past-turn-end",
+    "milestone": 17,
+    "title": "A past turn whose end isn't a point here makes none of it",
+    "test": "a_past_turn_whose_end_isnt_a_point_here_makes_none_of_it",
+    "passes": true
   }
 ]

@@ -9904,3 +9904,7 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known too: a light or dark notice left on by another program can swallow input until a letter ends it (#361); Enter in a file with Windows line ends (#348); a paste over a selection with Track Changes (#350); a press on the tab row as a tab closes (#346).
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
+
+## 2026-12-25 · Three rules of Discard and Undo Turn have a test each (#275; claude-pages)
+
+- No change to what Cellix does. Three rules held by reading alone: a file that comes where none was after the last look isn't written over; folders made for a file that then isn't made go again; a past turn whose end isn't a point here is refused, and its end isn't made one.

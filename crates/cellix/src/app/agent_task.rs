@@ -1499,6 +1499,43 @@ mod tests {
         }
     }
 
+    /// A past turn that began at a point here and ended at a commit that's none: trying to undo it
+    /// is refused, and doesn't make its end a point.
+    #[test]
+    fn a_past_turn_whose_end_isnt_a_point_here_makes_none_of_it() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        let saved = cellix_review::turns(&root);
+        let [first, second] = &saved[..] else {
+            panic!("two turns: {saved:?}");
+        };
+        let mut listed = Process::new("git");
+        let listed = (listed.arg("-C").arg(&root))
+            .args(["for-each-ref", "--format=%(refname)", "--points-at"])
+            .args([&second.commit, "refs/cellix/places/"])
+            .output()
+            .unwrap();
+        let name = String::from_utf8(listed.stdout).unwrap();
+        git(&root, &["update-ref", "-d", name.trim()]);
+        git(
+            &root,
+            &["update-ref", "refs/cellix/turns/0000000001", &second.commit],
+        );
+        at_the_latest(&mut app);
+        click_on(&mut app, MouseKind::Left, "1  Add a refund");
+        wait_for(&mut app, "Turn 1");
+        put_undo(&mut app);
+        app.press_button("Undo");
+        let said = app.message.borrow().to_string();
+        assert!(said.starts_with("Could not undo: "), "{said}");
+        let now: Vec<_> = cellix_review::turns(&root)
+            .into_iter()
+            .map(|t| t.commit)
+            .collect();
+        assert_eq!(now, std::slice::from_ref(&first.commit));
+        assert!(cellix_review::restore(&root, &second.commit).is_err());
+    }
+
     /// Show All brings the list in front of what was there, a file, the Task page or Review, and
     /// closing it goes back (codex-review).
     #[cfg(unix)]
