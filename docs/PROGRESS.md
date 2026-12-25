@@ -10359,7 +10359,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - A file changed after it was read stays in as it was read. Its rules were asked before and after, so it's not refused: a log written all the time would leave a project with no checkpoint.
 - A clean filter of the person's own can put words elsewhere, as Git LFS does in `.git/lfs`: that isn't Cellix's to hold back.
 - Asked again also where nothing new was read: a file from an earlier checkpoint can be ignored while git only takes another away, and it's in the index all the same (codex-review).
-- Costs four more gits where nothing was read, and eight where something was, counted at 200 and at 50,000 files.
+- Costs four more gits where nothing was read, and eight where something was, counted at 200 and at 50,000 files. The first checkpoint of 50,000 files written a moment before took some seconds longer with it, by the median of five each, with a wide spread; why isn't known.
 
 ## 2026-12-25 · A large project is read for its next prompt (#398; claude-pages)
 
@@ -10367,7 +10367,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - Not one long `git add` left to run on: one file deleted meanwhile has git take nothing of it all, and it holds the index the whole time.
 - Files changed since the last checkpoint are read too, else a project with one good checkpoint and many changes after it had none again for good (codex-review).
 - Each part goes by the project as it is then: the first version kept its lists for up to ten minutes, and a file taken out of git and ignored meanwhile went in with its private words (codex-review).
-- Known: a prompt sent before the pass is done may have no checkpoint either, and waits its 20 s for that in a tab, 3 s in a terminal agent. The pass waits as long, and goes on after it. With 50,000 files new to git the first prompt had none, nor one sent 30 s into the pass; the first after it had.
+- Known: a prompt sent before the pass is done may have no checkpoint either, and waits its 20 s for that in a tab, 3 s in a terminal agent. The pass waits as long, and goes on after it. With 50,000 files new to git, one run each: in a tab the first prompt had none, nor one sent 30 s into the pass, and the first after it had. In a terminal agent the first after the pass had none either, and the one after that had; why isn't known (#412).
 - Not after a hook that was killed before it had its answer, a prompt that never went, or a checkpoint that failed otherwise.
 - A file changed while its part was read is left to the next one, seen by when it was last touched too: a change as long as before, with its date put back, is one git itself can't see (codex-review).
 - What a pass read has nothing that refers to it till there's a checkpoint, so git may clear it away. The next pass looks whether it's there, and reads it again (codex-review).
