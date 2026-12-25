@@ -594,8 +594,8 @@ pub fn busy(
         workspaces: workspaces(spent, now, places, &whose, clues),
         // What's left is only known where all of ours is: else what ours didn't say would be
         // in it. The two are read a moment apart, so ours can come out over the whole. Its memory
-        // can by far: what's compressed or in swap is charged too. Then what's left isn't known,
-        // which is never nothing.
+        // can by far: macOS charges what's compressed or in swap too, and what's shared is counted
+        // in each. Then what's left isn't known, which is never nothing.
         elsewhere: Load {
             cpu: (machine
                 .cpu

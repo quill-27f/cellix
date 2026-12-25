@@ -132,8 +132,8 @@ pub struct Busy {
     pub partial: bool,
     /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
     /// what processes share doesn't add up. Not known where the workspaces' come to all that's
-    /// used or more: what's compressed or in swap is counted in them, so they can hold more than
-    /// the machine has.
+    /// used or more, as they can: a footprint counts what's compressed or in swap too, and what
+    /// processes share is counted in each.
     pub elsewhere: Load,
 }
 
