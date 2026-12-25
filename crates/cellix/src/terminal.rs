@@ -715,6 +715,20 @@ impl Aim {
         began && self.down.iter().any(Option::is_some)
     }
 
+    /// Cellix laid itself out again by a cell's size that came: what's under a press may have
+    /// moved, though a row and a column can be as high and wide as before, as the number of rows,
+    /// the type's size or the foot changes. No press is let through till a frame painted from here
+    /// is acknowledged, and nothing is to be asked for it. A change of the window that isn't
+    /// settled yet stays so. Whether a drag is to be let go of.
+    fn relaid(&mut self) -> bool {
+        let before = self.doubt;
+        let drags = self.change();
+        if before != Doubt::Open {
+            self.doubt = Doubt::Settled;
+        }
+        drags
+    }
+
     /// The last change is settled. Whether there was one: a frame is to be painted for it, though
     /// nothing came out different, as only that ends the doubt.
     fn settled(&mut self) -> bool {
@@ -1967,6 +1981,32 @@ impl Display {
 /// a window being dragged changes many times a second, and each question is a round trip.
 const CELL_SETTLE: Duration = Duration::from_millis(200);
 
+/// Takes a cell's size that isn't the one there was, said or guessed, and lays the grid out by it
+/// at once, in a window of so many columns and `lines` as last looked at. Left to the loop's next
+/// turn, a grid of another size was taken there for a window that had changed: it was asked again,
+/// and with a guess and a late answer that give different grids that went round for ever, taking
+/// no press. What's read with the size is still dispatched, on the new grid: so a press in it is
+/// refused, and a drag let go of, as when the window changes (`Aim::relaid`), where the mouse is
+/// told in `pixels`.
+fn measured(
+    (display, spaces): (&mut Display, &mut Workspaces),
+    aim: Option<&mut Aim>,
+    cell: (usize, usize),
+    lines: (u16, u16),
+) {
+    display.cell = Some(cell);
+    display.fit_to(lines.1);
+    let grid = display.grid_size(lines);
+    if grid != spaces.size() {
+        spaces.handle(Event::Resize(grid.0, grid.1));
+        // A dialog stands elsewhere now, and what's read with this was meant for it as it was.
+        spaces.resized();
+    }
+    if aim.is_some_and(Aim::relaid) {
+        spaces.let_go_of_drags();
+    }
+}
+
 /// A window's columns and rows, and its width and height in pixels.
 type WindowSize = (u16, u16, u16, u16);
 
@@ -2692,8 +2732,11 @@ pub fn run(options: Options) -> io::Result<()> {
                         .then(|| cellix_term::cell_size(display.multiplexer, display.passthrough))
                         .flatten();
                     let cell = told.or_else(window_cell);
-                    if cell.is_some() && cell != display.cell {
-                        display.cell = cell;
+                    if let Some(cell) = cell
+                        && display.cell != Some(cell)
+                    {
+                        let aim = pixel_mouse.then_some(&mut aim);
+                        measured((&mut display, &mut spaces), aim, cell, lines);
                         backend = display.backend();
                         let measure = display.measure();
                         look.borrow_mut().measure = measure.clone();
@@ -3088,7 +3131,8 @@ pub fn run(options: Options) -> io::Result<()> {
                     && !display.told_cell
                     && display.cell != Some(cell)
                 {
-                    display.cell = Some(cell);
+                    let aim = pixel_mouse.then_some(&mut aim);
+                    measured((&mut display, &mut spaces), aim, cell, lines);
                     backend = display.backend();
                     let measure = display.measure();
                     look.borrow_mut().measure = measure.clone();
@@ -3568,6 +3612,54 @@ mod tests {
         assert!(!aim.misses(MouseEventKind::Up(right), sized(19)).0);
         assert!(aim.misses(MouseEventKind::Up(left), sized(19)).0);
         assert!(!aim.misses(MouseEventKind::Up(left), sized(19)).0, "once");
+    }
+
+    /// A grid Cellix laid out again itself refuses a press till a frame painted since is
+    /// acknowledged, though its cells are as large as before, and ends no doubt the window's own
+    /// change still has open (codex-review on ae718a4aa, 2).
+    #[test]
+    fn a_grid_laid_out_again_waits_for_a_frame_of_it() {
+        let (left, now) = (MouseButton::Left, sized(19));
+        let down = MouseEventKind::Down(left);
+        let press = MouseEvent {
+            kind: MouseKind::Left,
+            x: 3,
+            y: 3,
+            fine_x: 3.0,
+            fine_y: 3.0,
+            mods: Mods::default(),
+        };
+        let shown = |aim: &mut Aim| {
+            aim.painted(now);
+            aim.hold();
+            aim.acknowledged();
+        };
+        let mut aim = Aim::new(now);
+        assert!(!aim.misses(down, now).0);
+        aim.let_through(left, press);
+        // A frame of the grid before, painted already, shows nothing of this one.
+        aim.painted(now);
+        aim.hold();
+        assert!(aim.relaid(), "a drag to let go of");
+        assert!(aim.misses(MouseEventKind::Drag(left), now).0);
+        aim.acknowledged();
+        assert!(aim.misses(down, now).0);
+        shown(&mut aim);
+        assert!(!aim.misses(down, now).0, "with nothing asked or settled");
+        // While the window's own change is open, a frame isn't enough.
+        aim.change();
+        aim.relaid();
+        shown(&mut aim);
+        assert!(aim.misses(down, now).0);
+        assert!(aim.settled());
+        // Settled, and laid out again before its frame was shown.
+        aim.painted(now);
+        aim.hold();
+        aim.relaid();
+        aim.acknowledged();
+        assert!(aim.misses(down, now).0);
+        shown(&mut aim);
+        assert!(!aim.misses(down, now).0);
     }
 
     /// A window that changed while the workspaces were opened, its signal unheard, is first seen

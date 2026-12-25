@@ -436,6 +436,14 @@ terminal says. Where it says nothing in time it's the window's pixels over its c
 there are no pixels either, or a multiplexer told it as Cellix started and isn't asked, it stays as
 it was. A second change starts it again. Keys, the wheel and the pointer's passing go on.
 
+A size said or guessed can give the window another grid, where Cellix's cells aren't the
+terminal's. The grid is laid out in the step that takes the size, before anything is painted, so
+that's never taken for a window that changed: only what comes from outside is. What's under a press
+may have moved all the same, also where a cell is as large as before and only the number of rows,
+the type's size or the foot changed. So whenever another size is taken, drags are let go of and no
+press is taken till a frame painted since is acknowledged, with no question and no wait besides. A
+change from outside that isn't settled yet stays open through it.
+
 A drag ends as that begins, in whichever workspace had its press: what it carries, a file, a tab,
 an edge, would land by the old size, a file with another agent. Its release still comes, at the
 last place taken, so a program that has the press isn't left with it, unless that place is now on

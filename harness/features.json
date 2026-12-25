@@ -21255,5 +21255,12 @@
     "title": "A terminal window's resize lets go of its own drags, no other window's and no Desktop's",
     "test": "an_unchanged_resize_lets_go_of_that_terminals_drags_alone",
     "passes": true
+  },
+  {
+    "id": "a-late-cell-size-settles-once",
+    "milestone": 17,
+    "title": "A window whose cell size is guessed and then said late is asked once and takes presses again",
+    "test": "a_guess_and_a_late_answer_settle_the_window_once",
+    "passes": false
   }
 ]

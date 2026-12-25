@@ -173,6 +173,22 @@ struct Screen {
     pty: Option<portable_pty::PtyPair>,
 }
 
+/// A terminal of `size`. macOS says ENXIO now and then where many are opened at once, so for
+/// that error alone, opening one is tried again for a second; nothing after it is.
+fn open_pty(size: PtySize) -> portable_pty::PtyPair {
+    let limit = Instant::now() + Duration::from_secs(1);
+    loop {
+        let error = match native_pty_system().openpty(size) {
+            Ok(pty) => return pty,
+            Err(error) => format!("{error:?}"),
+        };
+        // Told in words only, and the Mac's comes with its sign turned.
+        let passing = error.contains("code: 6,") || error.contains("code: -6,");
+        assert!(passing && Instant::now() < limit, "no terminal: {error}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 impl Screen {
     fn start(dir: &Path, args: &[&str]) -> Self {
         Self::start_with(dir, args, &[])
@@ -211,14 +227,12 @@ impl Screen {
         (colour, answers): (Colour, Answers),
         (cols, rows): (u16, u16),
     ) -> Self {
-        let pty = native_pty_system()
-            .openpty(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
+        let pty = open_pty(PtySize {
+            rows,
+            cols,
+            pixel_width: 0,
+            pixel_height: 0,
+        });
         let mut command = CommandBuilder::new(env!("CARGO_BIN_EXE_cellix"));
         command.cwd(dir);
         command.args(args);
@@ -11906,6 +11920,17 @@ fn a_card_that_came_behind_isnt_allowed_by_the_press_that_comes_back() {
     let shown = screen.contents();
     assert_eq!(notes(), "remember the milk\n", "allowed unseen:\n{shown}");
     assert!(!shown.contains("Done."), "allowed unseen:\n{shown}");
+    assert!(shown.contains("Nothing was done"), "not said:\n{shown}");
+    // Its rows are looked at twice a second: once they've stood 300 ms in front, Allow is lit,
+    // and that stands as long again before it takes a press.
+    let deadline = Instant::now() + WAIT;
+    while screen.contents().contains(" to allow") {
+        let shown = screen.contents();
+        assert!(Instant::now() < deadline, "its rows never read:\n{shown}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    std::thread::sleep(READ);
+    assert_eq!(notes(), "remember the milk\n", "allowed by no press");
     // In front and read, it's allowed.
     let press = allow(&screen);
     screen.send(press.as_bytes());
@@ -13967,6 +13992,8 @@ struct PixelWindow {
     /// The cell the terminal has said, in pixels.
     cell: (u16, u16),
     answers: Answers,
+    /// How long its trace was as the press with a size behind it was sent.
+    fence: usize,
 }
 
 #[cfg(unix)]
@@ -13974,15 +14001,14 @@ impl PixelWindow {
     const CELLS: (u16, u16) = (160, 44);
 
     fn start(dir: &Path, home: &Path, mode: &str, cache: &Path) -> Self {
-        Self::start_set(dir, home, mode, cache, "")
+        Self::start_set(dir, home, mode, cache, r#"{"interface_size":100}"#)
     }
 
-    /// The same, with more in its settings: `,"name":value`.
-    fn start_set(dir: &Path, home: &Path, mode: &str, cache: &Path, more: &str) -> Self {
+    /// The same, with these settings.
+    fn start_set(dir: &Path, home: &Path, mode: &str, cache: &Path, settings: &str) -> Self {
         let config = home.join(".config/cellix");
         std::fs::create_dir_all(&config).unwrap();
         // The terminal's own cells, whatever Interface size comes to be the default.
-        let settings = format!(r#"{{"interface_size":100{more}}}"#);
         std::fs::write(config.join("settings.json"), settings).unwrap();
         let text = home.join("screen.txt");
         let config = home.join(".config");
@@ -14005,6 +14031,7 @@ impl PixelWindow {
             text,
             cell: (19, 40),
             answers,
+            fence: 0,
         }
     }
 
@@ -14257,9 +14284,26 @@ impl PixelWindow {
         } else {
             let mut read = press;
             read.extend_from_slice(self.says_wide(wide).as_bytes());
+            self.fence = self.traced().len();
             self.screen.send(&read);
         }
         Some(pressed)
+    }
+
+    /// What became of the press sent at `fence` with a size behind it, by its trace as it is once
+    /// both have been taken.
+    fn attempt(&self) -> (Attempt, String) {
+        let limit = Instant::now() + WAIT;
+        loop {
+            let trace = self.traced();
+            let sent = &trace[self.fence..];
+            let whole = sent.contains("window read CellSize")
+                && sent.contains("window takes mouse Up(Left)");
+            if whole || Instant::now() > limit {
+                return (Attempt::of(&trace, self.fence), trace);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
     }
 
     /// What of a refused press isn't as it should be: the window's loop drops it and says so,
@@ -14521,13 +14565,27 @@ fn presses_answer_again_once_a_flood_of_moves_ends() {
     assert!(!out.status.success(), "{out:?}");
 }
 
+/// The columns and rows of the frame that a line of the window's trace says was put on the screen.
+/// Other lines name a size too: of a frame that only came, or is waited for.
+#[cfg(unix)]
+fn presented(line: &str) -> Option<(u16, u16)> {
+    let (_, size) = line
+        .split_once(" window presented frame ")?
+        .1
+        .split_once(" at ")?;
+    let (wide, high) = size.split(',').next()?.split_once('x')?;
+    Some((wide.parse().ok()?, high.parse().ok()?))
+}
+
 /// A press low in the editor, read with a paste and a shorter cell, by which it's past the last
 /// row and on the other workspace's tile: the paste goes to the workspace in front, and the other
-/// gets nothing (#316, codex-review on dca2c0be6, 1).
+/// gets nothing (#316, codex-review on dca2c0be6, 1). Nor does it where the size said, after a
+/// guess, leaves every cell as large as it was and the grid with fewer rows (on ae718a4aa, 2).
 #[test]
 #[cfg(unix)]
 fn a_paste_goes_to_no_other_workspace_as_the_cell_size_changes() {
-    for mode in ["local", ""] {
+    // Whether its press was read with the size: one before it is to be made again.
+    let case = |mode: &str, late: bool| {
         // Short, since a socket's path has to fit in about a hundred bytes.
         let parent = tempfile::tempdir_in("/tmp").unwrap();
         let cache = tempfile::tempdir_in("/tmp").unwrap();
@@ -14551,26 +14609,73 @@ fn a_paste_goes_to_no_other_workspace_as_the_cell_size_changes() {
         screen.send(b"\x11");
         screen.wait_exit();
         drop(screen);
-        let mut window = PixelWindow::start(&beta, home.path(), mode, cache.path());
+        let settings = if late {
+            r#"{"interface_base":110,"interface_size":80,"row_height":"comfortable"}"#
+        } else {
+            r#"{"interface_size":100}"#
+        };
+        let mut window = PixelWindow::start_set(&beta, home.path(), mode, cache.path(), settings);
         window.wait("no page", |w| w.says("this is beta"));
         window.wait("no tile", |w| !w.places("alpha").is_empty());
         std::thread::sleep(READ * 3);
+        if late {
+            // The terminal says nothing in time, and the window's pixels are the guess.
+            window.answers_cells_of(None);
+            window.window_has_cells_of((19, 22));
+            window.cell.1 = 22;
+            // Shown and acknowledged since, or the guard of the change itself would refuse the
+            // press. One whose acknowledgement waited for input doesn't say when it came.
+            window.wait("no frame by the guess", |w| {
+                let trace = w.traced();
+                let guessed = trace.find("window knows its cells again");
+                guessed.is_some_and(|at| {
+                    let mut lines = trace[at..].lines();
+                    lines.any(|line| presented(line).is_some() && line.ends_with("x44, acked"))
+                })
+            });
+        }
         let (x, _) = (window.places("alpha").into_iter())
             .max_by_key(|(_, y)| *y)
             .unwrap();
         let (_, rows) = PixelWindow::CELLS;
-        let low = usize::from(rows - 6) * usize::from(window.cell.1);
-        window.cell.1 = 32;
-        assert!(low > usize::from(rows) * 32, "past the last row by then");
-        let press = String::from_utf8(window.press(x, low)).unwrap();
+        // The grid as last put on the screen, in columns and rows.
+        let grid = |w: &PixelWindow| w.traced().lines().rev().find_map(presented).unwrap();
+        let shown = grid(&window);
+        let press = if late {
+            // By 22 pixels a line there are 44 rows of 22, and by 21, 42 of 22: the row above the
+            // last two is the tile's by then, with every cell as large as it was.
+            window.cell.1 = 21;
+            let across = x * f32::from(PixelWindow::CELLS.0 * window.cell.0) / f32::from(shown.0);
+            PixelWindow::press_at(across as usize + 4, 913)
+        } else {
+            let low = usize::from(rows - 6) * usize::from(window.cell.1);
+            window.cell.1 = 32;
+            assert!(low > usize::from(rows) * 32, "past the last row by then");
+            window.press(x, low)
+        };
+        let press = String::from_utf8(press).unwrap();
         let size = window.says_wide(window.cell.0);
         let read = format!("{press}{size}\x1b[200~pasted-words\x1b[201~");
+        window.fence = window.traced().len();
         window.screen.send(read.as_bytes());
         window.wait("not pasted in front", |w| {
             w.says("pasted-words") && w.says("this is beta")
         });
         assert!(!window.says("this is alpha"), "{mode}");
-        assert!(window.traced().contains("window drops a press: moved"));
+        let (attempt, trace) = window.attempt();
+        if matches!(attempt, Attempt::Split { .. }) {
+            return false;
+        }
+        assert_eq!(attempt, Attempt::Refused, "{mode}, late {late}:\n{trace}");
+        if late {
+            window.wait("no grid by the size said", |w| grid(w).1 + 2 == shown.1);
+            assert_eq!(grid(&window).0, shown.0, "{mode}: as wide as before");
+        }
+        true
+    };
+    for (mode, late) in [("local", false), ("", false), ("local", true), ("", true)] {
+        let refused = (0..5).any(|_| case(mode, late));
+        assert!(refused, "{mode}, late {late}: never read with the size");
     }
 }
 
@@ -14605,11 +14710,29 @@ fn a_press_on_deny_allows_nothing_as_the_cell_size_changes() {
         let pressed = window.press_as_the_cell_changes("Deny", "Always Allow Here", how, steady)?;
         if steady.is_some() {
             let out = answered.recv_timeout(WAIT).expect("denied");
-            assert!(!out.status.success(), "{case}, steady: {out:?}");
+            assert!(denied(&out), "{case}, steady: {out:?}");
             return Some(pressed);
         }
         let wrongly = window.refused_wrongly(mode);
-        if let Ok(out) = answered.recv_timeout(Duration::from_secs(2)) {
+        let answer = answered.recv_timeout(Duration::from_secs(2));
+        if how == Change::Said {
+            let (attempt, trace) = window.attempt();
+            let aimed = match attempt {
+                Attempt::Refused => false,
+                Attempt::Split { dropped } => match &answer {
+                    Ok(out) => !dropped && denied(out),
+                    Err(_) => dropped,
+                },
+                Attempt::Wrong => {
+                    wrong.push(format!("{case}: {answer:?}:\n{trace}"));
+                    return Some(pressed);
+                }
+            };
+            if aimed {
+                return None;
+            }
+        }
+        if let Ok(out) = answer {
             wrong.push(format!("{case}: {}: answered {out:?}", pressed.words));
             return Some(pressed);
         }
@@ -14620,7 +14743,7 @@ fn a_press_on_deny_allows_nothing_as_the_cell_size_changes() {
         let (x, _, y) = window.beside("Deny", "Always Allow Here").expect("a card");
         window.screen.send(&window.press(x, y));
         let out = answered.recv_timeout(WAIT).expect("denied");
-        assert!(!out.status.success(), "{case}: {out:?}");
+        assert!(denied(&out), "{case}: {out:?}");
         Some(pressed)
     });
 }
@@ -14710,6 +14833,88 @@ fn verdict(how: Resized, trace: &str) -> Verdict {
     } else {
         Verdict::Again
     }
+}
+
+/// What became of a press sent with its cell's new size behind it. The loop stops reading after
+/// 4 ms to draw, so on a busy machine a read ends between the two.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Attempt {
+    /// The size was read, then the press was taken and dropped: the guard on that size.
+    Refused,
+    /// The press was taken before its size was read, which says nothing of that guard: the case
+    /// is to be made again. Let through, it has to have done what it was aimed at, on the cells
+    /// still shown; dropped, nothing.
+    Split { dropped: bool },
+    /// Let through after its size or inside the guard of another change, or not one press and one
+    /// size: the trace doesn't say how large a size is, so with two there's no telling which.
+    Wrong,
+}
+
+#[cfg(unix)]
+impl Attempt {
+    /// By what the trace has since it was `fence` long, and the guard's state from all of it.
+    fn of(trace: &str, fence: usize) -> Self {
+        let (earlier, sent) = trace.split_at(fence);
+        let before = Taken::each(earlier).len();
+        let mut sizes = sent.match_indices("window read CellSize");
+        let mut presses = sent.match_indices("window takes mouse Down(Left)");
+        let (Some((size, _)), None) = (sizes.next(), sizes.next()) else {
+            return Self::Wrong;
+        };
+        let (Some((press, _)), None) = (presses.next(), presses.next()) else {
+            return Self::Wrong;
+        };
+        match (press < size, Taken::each(trace)[before]) {
+            (false, Taken::Dropped) => Self::Refused,
+            (true, Taken::Dropped) => Self::Split { dropped: true },
+            (true, Taken::Before | Taken::Settled) => Self::Split { dropped: false },
+            _ => Self::Wrong,
+        }
+    }
+}
+
+/// Only a size, its press and the drop prove the guard, and only a press before its own size is
+/// made again (codex-review on a660084c4).
+#[test]
+#[cfg(unix)]
+fn a_press_and_its_size_are_judged_by_their_order() {
+    let (changed, known, shown) = (
+        "1 1 window changed: no press is taken\n",
+        "1 1 window knows its cells again\n",
+        "1 1 window presented frame 3 at 160x32, acked\n",
+    );
+    let (size, down, drop) = (
+        "1 1 window read CellSize\n",
+        "1 1 window takes mouse Down(Left)\n",
+        "1 1 window drops a press: moved\n",
+    );
+    let of = |earlier: &[&str], sent: &[&str]| {
+        let earlier = earlier.concat();
+        Attempt::of(&(earlier.clone() + &sent.concat()), earlier.len())
+    };
+    let (through, dropped) = (
+        Attempt::Split { dropped: false },
+        Attempt::Split { dropped: true },
+    );
+    let settled = [changed, known, shown];
+    for earlier in [&[][..], &settled, &[size, down, drop], &[down, size]] {
+        assert_eq!(of(earlier, &[size, down, drop]), Attempt::Refused);
+        assert_eq!(of(earlier, &[down, size]), through);
+        assert_eq!(of(earlier, &[down, drop, size]), dropped);
+        // Let through once its size was read.
+        assert_eq!(of(earlier, &[size, down]), Attempt::Wrong);
+        // Two sizes, two presses, or none of either.
+        assert_eq!(of(earlier, &[size, down, size]), Attempt::Wrong);
+        assert_eq!(of(earlier, &[size, size, down, drop]), Attempt::Wrong);
+        assert_eq!(of(earlier, &[down, size, down, drop]), Attempt::Wrong);
+        assert_eq!(of(earlier, &[size]), Attempt::Wrong);
+        assert_eq!(of(earlier, &[down, drop]), Attempt::Wrong);
+    }
+    // Let through inside the guard of a change, from before it was sent or since.
+    assert_eq!(of(&[changed], &[down, size]), Attempt::Wrong);
+    assert_eq!(of(&[changed, known], &[down, size]), Attempt::Wrong);
+    assert_eq!(of(&[], &[changed, down, size]), Attempt::Wrong);
 }
 
 /// Whether the person said no, which a timeout, with the same code, or a failure isn't.
@@ -14914,6 +15119,140 @@ fn a_press_as_the_window_changes_allows_nothing() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A window that changed once is asked once how big its cells are, and settles, though each answer
+/// comes after its time and the guess before it lays out another grid: 160 cells of 19 pixels are
+/// 144 columns at Interface size 100%, and 145 by the 3200 pixels the window says. Each of those grids was taken
+/// for a window that had changed again, for ever, and no press was taken (codex-review on
+/// 3f6bc3482, 1). A window that does change between the guess and the answer is asked again.
+#[test]
+#[cfg(unix)]
+fn a_guess_and_a_late_answer_settle_the_window_once() {
+    let case = |mode: &str, again: bool| {
+        let case = format!("server {mode:?}, again {again}");
+        let dir = project();
+        let cache = tempfile::tempdir_in("/tmp").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let env = [
+            ("HOME", home.path()),
+            ("XDG_CACHE_HOME", cache.path()),
+            ("CELLIX_SERVER", Path::new(mode)),
+        ];
+        let _stop = StopServer::new(dir.path(), &env);
+        // Said with its base, so it isn't taken for an older scale and converted.
+        let settings = r#"{"interface_size":100,"interface_base":110}"#;
+        let mut window =
+            PixelWindow::start_set(dir.path(), home.path(), mode, cache.path(), settings);
+        window.wait("no page", |w| w.says("hello from a file"));
+        std::thread::sleep(READ * 3);
+        let questions = |w: &PixelWindow| {
+            let all = w.screen.all.lock().unwrap();
+            all.windows(5).filter(|said| said == b"\x1b[16t").count()
+        };
+        let (first, before) = (questions(&window), window.traced().len());
+        let count = |w: &PixelWindow, words: &str| w.traced()[before..].matches(words).count();
+        let shown_wide = |trace: &str, wide: u16| {
+            let shown = trace.lines().filter_map(presented);
+            shown.filter(|(columns, _)| *columns == wide).count()
+        };
+        let guesses = |w: &PixelWindow| shown_wide(&w.traced()[before..], 145);
+        // A press and what became of it. Never while a question's wait reads the terminal itself,
+        // which loses it (#314).
+        let press_after = |w: &mut PixelWindow, read: &str| {
+            let ups = count(w, "window takes mouse Up(Left)");
+            let press = PixelWindow::press_at(1500, 700);
+            w.screen.send(&[read.as_bytes().to_vec(), press].concat());
+            w.wait("a press never came", |w| {
+                count(w, "window takes mouse Up(Left)") > ups
+            });
+            *Taken::each(&w.traced()[before..]).last().unwrap()
+        };
+        let press = |w: &mut PixelWindow| press_after(w, "");
+        window.answers_cells_of(None);
+        window.window_has_cells_of((20, 40));
+        assert_eq!(press(&mut window), Taken::Dropped, "{case}: as it changed");
+        let started = Instant::now();
+        let (mut answered, mut changed, mut refused) = (0, false, 0);
+        // Each question it's to ask is answered, however slow the frames between are.
+        let (times, wide) = if again { (2, 153) } else { (1, 144) };
+        while started.elapsed() < Duration::from_secs(5)
+            || (answered < times && started.elapsed() < WAIT)
+        {
+            if questions(&window) - first == answered {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            answered += 1;
+            // Its time runs out, and the loop goes round with the guess, before the answer.
+            let guessed = guesses(&window);
+            std::thread::sleep(Duration::from_millis(310));
+            window.screen.send(b"\x1b[<35;1;1M");
+            let limit = Instant::now() + Duration::from_secs(1);
+            while !changed && guesses(&window) == guessed && Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            if again && !changed {
+                changed = true;
+                // The window's own, before the first answer: that one is of the size before.
+                window.window_is((170, PixelWindow::CELLS.1), (20, 40));
+                assert_eq!(press(&mut window), Taken::Dropped, "{case}: changed again");
+                // In one read with that answer: it doesn't settle the window as it is now.
+                let answer = window.says_wide(19);
+                let late = press_after(&mut window, &answer);
+                assert_eq!(
+                    late,
+                    Taken::Dropped,
+                    "{case}: by an answer of the size before"
+                );
+                refused += 1;
+                continue;
+            }
+            std::thread::sleep(Duration::from_millis(80));
+            window.screen.send(window.says_wide(19).as_bytes());
+            // Before it can be asked again, 200 ms from a change.
+            std::thread::sleep(Duration::from_millis(50));
+            refused += usize::from(press(&mut window) == Taken::Dropped);
+        }
+        let asked = questions(&window) - first;
+        let asked_for = started.elapsed();
+        // The frame by the last answer may still be drawing.
+        let limit = Instant::now() + WAIT;
+        let last = |w: &PixelWindow| w.traced()[before..].lines().rev().find_map(presented);
+        while last(&window).is_none_or(|(columns, _)| columns != wide) && Instant::now() < limit {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        std::thread::sleep(READ);
+        let trace = window.traced()[before..].to_owned();
+        let shown = trace.lines().rev().find_map(presented);
+        let counts = format!(
+            "{case}: {asked} questions in {:.1} s, {refused} of {answered} presses after an answer refused, \
+             {} notices of a change, last {} columns",
+            asked_for.as_secs_f32(),
+            trace.matches("window changed: no press is taken").count(),
+            shown.map_or(0, |(wide, _)| wide)
+        );
+        eprintln!("{counts}");
+        assert!(
+            shown_wide(&trace, 145) > 0,
+            "the guess never showed: {counts}"
+        );
+        assert_eq!(asked, times, "{counts}\n{trace}");
+        assert_eq!(
+            shown.map(|(columns, _)| columns),
+            Some(wide),
+            "{counts}\n{trace}"
+        );
+        assert_ne!(press(&mut window), Taken::Dropped, "{counts}\n{trace}");
+        assert_eq!(questions(&window) - first, times, "{counts}\n{trace}");
+    };
+    std::thread::scope(|scope| {
+        for mode in ["local", ""] {
+            for again in [false, true] {
+                scope.spawn(move || case(mode, again));
+            }
+        }
+    });
+}
+
 /// The wheel goes on as the window changes, though a press in the same read is refused.
 #[test]
 #[cfg(unix)]
@@ -14966,9 +15305,9 @@ fn a_file_let_go_of_as_the_window_changes_goes_to_no_agent() {
         ];
         let _stop = StopServer::new(&root, &env);
         let side = if columns {
-            r#","side_pane":"left""#
+            r#"{"interface_size":100,"side_pane":"left"}"#
         } else {
-            ""
+            r#"{"interface_size":100}"#
         };
         let mut window = PixelWindow::start_set(&root, home.path(), mode, cache.path(), side);
         window.wait("no page", |w| w.says("hello from a file"));
@@ -15093,7 +15432,23 @@ fn a_press_on_reject_accepts_nothing_as_the_cell_size_changes() {
         let pressed = window.press_as_the_cell_changes("Reject", "Accept", how, steady)?;
         if steady.is_none() {
             let wrongly = window.refused_wrongly(mode);
-            if let Ok(out) = answered.recv_timeout(Duration::from_secs(2)) {
+            let answer = answered.recv_timeout(Duration::from_secs(2));
+            if how == Change::Said {
+                let (attempt, trace) = window.attempt();
+                let asked = window.says("Why reject it?");
+                let aimed = match attempt {
+                    Attempt::Refused => false,
+                    Attempt::Split { dropped } => answer.is_err() && asked != dropped,
+                    Attempt::Wrong => {
+                        wrong.push(format!("{case}: {answer:?}, asked why {asked}:\n{trace}"));
+                        return Some(pressed);
+                    }
+                };
+                if aimed {
+                    return None;
+                }
+            }
+            if let Ok(out) = answer {
                 wrong.push(format!("{case}: {}: answered {out}", pressed.words));
                 return Some(pressed);
             }

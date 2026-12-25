@@ -9587,3 +9587,10 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Run: on the Mac at 224c6776e, 194 lib tests, the hot path, 16 PTY tests, Clippy and fmt; the same tests on Linux. After that only the press test changed, to judge both its presses by the window's trace whatever was answered (codex-review): nine runs on the Mac, three at a time, and three at once on Linux, no press let through and no case repeated.
 - Once, on 76e10e4d9, the case with only the signal had Deny answer no and a press dropped. Most likely that press was read before the signal came, which is fair; that run kept no trace to show it, and it hasn't come up since. The test tells the two apart now.
 - Not run: the whole gate. Next: #314 on this, with a deadline of its own for the time its question is out.
+
+## 2026-12-25 · A measurement's own grid is no change of the window (to-do #316; codex-review on 3f6bc3482, 1; claude-leads)
+
+- Where Cellix's cells aren't the terminal's, as at the default Interface size, a cell's size said or guessed can give another number of columns. That grid was laid out in the loop's next turn, which took it for a window that had changed and asked again. With a terminal that answers after 250 ms, and a window whose pixels give another size than it says, guess and answer went round for as long as the window was open. 0.41.2 already asked again there; since the guard (dfb9b95c8, in no release) no press was taken either.
+- Laid out there, it's under what's read with the size: a press meant for the editor was on another workspace's tile, though each cell was as large as before, and a paste behind it went there (codex-review on ae718a4aa, 2). Whenever another cell size is taken, presses are refused and drags let go of till a frame painted since is acknowledged.
+- The grid is laid out where the size is taken, both when it's guessed or answered in time and when it comes late. A grid that's old as Cellix starts, and any change of the window's own, still start the guard.
+- Not run yet.
