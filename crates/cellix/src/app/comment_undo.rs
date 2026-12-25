@@ -71,6 +71,9 @@ pub(super) struct CommentUndo {
     /// The comments have the keyboard: an action there, and no key or press in the document
     /// since.
     pub lit: bool,
+    /// How many more looks find the notice still fresh, for a test of one that goes between two.
+    #[cfg(test)]
+    pub looks: std::cell::Cell<Option<usize>>,
 }
 
 impl CommentUndo {
@@ -467,6 +470,13 @@ impl App {
         let now = cellix_review::threads::now();
         if now.saturating_sub(last.at) >= FRESH {
             return None;
+        }
+        #[cfg(test)]
+        if let Some(left) = self.comment_undo.looks.get() {
+            self.comment_undo.looks.set(Some(left.saturating_sub(1)));
+            if left == 0 {
+                return None;
+            }
         }
         self.comment_undo.key.set(self.undo_key());
         Some((last.what.as_str(), &self.comment_undo.key))

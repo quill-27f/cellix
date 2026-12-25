@@ -22266,5 +22266,12 @@
     "title": "A tool's own state where tools keep it is no clash, nor is a log or a lock outside the project or ignored in it; any other file of the project is (#287)",
     "test": "a_tools_own_state_logs_and_locks_are_no_clash",
     "passes": true
+  },
+  {
+    "id": "reply-read-once-shown",
+    "milestone": 17,
+    "title": "An answer to a comment is read once the window has shown a frame with its last words, not as one is drawn (#287)",
+    "test": "an_answer_is_read_once_the_window_has_shown_it_not_as_its_drawn",
+    "passes": true
   }
 ]

@@ -1691,39 +1691,52 @@ pub fn picture_spans(text: &str) -> Vec<(usize, usize)> {
 /// between colons as its emoji, where the screen draws emoji, since an agent's answer may
 /// spell one out; and a picture's name taken out, where the picture itself is shown.
 fn shown<'t>(text: &'t str, view: View) -> (Cow<'t, str>, Vec<String>) {
-    let words = if view.quick.is_some() {
-        crate::emoji::expand(text)
-    } else {
-        Cow::Borrowed(text)
+    let drawn = |words: Cow<'t, str>| match words {
+        words if view.quick.is_none() => words,
+        Cow::Borrowed(words) => crate::emoji::expand(words),
+        Cow::Owned(words) => Cow::Owned(crate::emoji::expand(&words).into_owned()),
     };
-    let Some(pictures) = view.pictures else {
-        return (words, Vec::new());
+    // By the words as they're written, as `pictures_named` has them looked for.
+    let named = |pictures: &Pictures| -> Vec<(usize, usize)> {
+        let spans = picture_spans(text).into_iter();
+        spans
+            .filter(|(start, end)| pictures.contains_key(&text[*start..*end]))
+            .collect()
     };
-    let spans: Vec<(usize, usize)> = picture_spans(&words)
-        .into_iter()
-        .filter(|(start, end)| pictures.contains_key(&words[*start..*end]))
-        .collect();
+    let spans = view.pictures.map(named).unwrap_or_default();
     if spans.is_empty() {
-        return (words, Vec::new());
+        return (drawn(Cow::Borrowed(text)), Vec::new());
     }
     let names = spans
         .iter()
-        .map(|(start, end)| words[*start..*end].to_string())
+        .map(|(start, end)| text[*start..*end].to_string())
         .collect();
     let mut left = String::new();
     let mut from = 0;
     for (start, end) in spans {
-        left.push_str(&words[from..start]);
+        left.push_str(&text[from..start]);
         // The space after it goes with it, or the one before where it ends a line.
         from = end;
-        if words[end..].starts_with(' ') {
+        if text[end..].starts_with(' ') {
             from += 1;
         } else if left.ends_with(' ') {
             left.pop();
         }
     }
-    left.push_str(&words[from..]);
-    (Cow::Owned(left.trim().to_string()), names)
+    left.push_str(&text[from..]);
+    (drawn(Cow::Owned(left.trim().to_string())), names)
+}
+
+/// The pictures `reply` names, as its card would show them: in what it says once its verdict is
+/// taken off, and none in a rewrite, which is shown in its own words (`answer_shown`).
+pub fn pictures_named(reply: &Reply) -> Vec<String> {
+    if rewrite(&reply.text).is_some() {
+        return Vec::new();
+    }
+    let body = reply_parts(reply).2;
+    (picture_spans(&body).into_iter())
+        .map(|(start, end)| body[start..end].to_string())
+        .collect()
 }
 
 /// `body`, what `reply` says, as `shown` has it; a rewrite word for word, as it would be put
@@ -4454,39 +4467,125 @@ pub fn hit(
     }
 }
 
-/// The comments whose latest answer has its last words inside `area` with the list scrolled to
-/// `top`. A card's frame and its buttons aren't its words: a short card has none of them.
-pub fn answers_in_view(area: Rect, shown: Shown, top: usize, measure: &dyn Measure) -> Vec<u32> {
-    let width = text_width(area, shown.4, measure);
-    let all = lines(shown, width, measure);
-    let top = top.min(last_of(all.len(), area.h));
-    let seen = top..top + usize::from(area.h);
-    // Each card's last row of its latest answer; one with no words but its verdict's ends there.
-    let mut ends: Vec<(u32, usize)> = Vec::new();
-    let mut answer = None;
-    for (at, line) in all.iter().enumerate() {
-        match line {
-            Line::Answer(id, .., own) => {
-                answer = (!own).then_some(*id);
-                if !own {
-                    ends.retain(|(card, _)| card != id);
-                    ends.push((*id, at));
-                }
-            }
-            Line::Reply(id, _) | Line::Proposed(id, _) | Line::Picture { thread: id, .. }
-                if answer == Some(*id) =>
-            {
-                if let Some(end) = ends.last_mut() {
-                    end.1 = at;
-                }
-            }
-            _ => {}
+/// Where an agent's answer on a card ends, on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnswerEnd {
+    /// Its comment, and which of the comment's replies it is.
+    pub thread: u32,
+    pub reply: usize,
+    /// The row its last words are on, or its picture's foot.
+    pub row: u16,
+    /// An answer that's only a picture: where that stands, as much as is in the pane.
+    pub picture: Option<Bounds>,
+}
+
+/// The list as it was drawn: its rows and which was at the pane's top. What's asked of a draw is
+/// asked of these: laid out again, the list may be another by then, as a notice at its top
+/// goes with time.
+pub struct Drawn {
+    rows: Rc<Vec<Line>>,
+    top: usize,
+}
+
+impl Drawn {
+    /// The agents' answers that end inside `area`, where the list was drawn: with their last
+    /// words, not a blank row or a picture after them; with their picture where they're nothing
+    /// else; with their verdict where there's no more, on its chip or, for Addressed, on the pill
+    /// at the card's top. Who wrote it isn't what it says, nor are a card's frame and its buttons:
+    /// an answer that shows nothing ends nowhere, and a short card has none.
+    pub fn answers(&self, area: Rect, shown: Shown, measure: &dyn Measure) -> Vec<AnswerEnd> {
+        let (threads, view) = (shown.0, shown.4);
+        let (all, top) = (&self.rows, self.top);
+        let seen = top..top + usize::from(area.h);
+        /// An answer, by its comment and number.
+        struct End<'a> {
+            thread: u32,
+            reply: usize,
+            /// The row it ends on, if any.
+            at: Option<usize>,
+            /// Whether that row has words.
+            worded: bool,
+            /// The picture that starts there, where it has none.
+            picture: Option<&'a str>,
         }
+        let mut ends: Vec<End> = Vec::new();
+        let mut open = false;
+        // The pill that says a comment's last answer is that it was addressed, which that answer's
+        // own chip leaves out.
+        let mut pill = None;
+        for (at, line) in all.iter().enumerate() {
+            match line {
+                Line::Header(id, _, _, Some((_, Words::Addressed)))
+                | Line::Pill(id, _, Words::Addressed) => pill = Some((*id, at)),
+                _ => {}
+            }
+            if let Line::Answer(id, word, _, n, own) = line {
+                open = !own;
+                if open {
+                    let last = (threads.iter()).any(|t| t.id == *id && t.replies.len() == n + 1);
+                    let said = pill.filter(|(of, _)| last && of == id);
+                    ends.push(End {
+                        thread: *id,
+                        reply: *n,
+                        at: word.as_ref().map(|_| at).or(said.map(|(_, at)| at)),
+                        worded: false,
+                        picture: None,
+                    });
+                }
+                continue;
+            }
+            let Some(end) = ends.last_mut().filter(|_| open) else {
+                continue;
+            };
+            match line {
+                Line::Reply(id, text) | Line::Proposed(id, text)
+                    if *id == end.thread && !text.trim().is_empty() =>
+                {
+                    (end.at, end.worded) = (Some(at), true);
+                }
+                Line::Picture {
+                    thread,
+                    name,
+                    row: 0,
+                    ..
+                } if *thread == end.thread && !end.worded => {
+                    (end.at, end.picture) = (Some(at), Some(name.as_str()));
+                }
+                _ => {}
+            }
+        }
+        let row_of = |at: usize| area.y + (at - top) as u16;
+        (ends.into_iter())
+            .filter_map(|end| {
+                let (thread, reply, at) = (end.thread, end.reply, end.at?);
+                let figure = (end.picture)
+                    .filter(|_| !end.worded)
+                    .and_then(|name| view.pictures?.get(name));
+                let Some(figure) = figure else {
+                    return seen.contains(&at).then(|| AnswerEnd {
+                        thread,
+                        reply,
+                        row: row_of(at),
+                        picture: None,
+                    });
+                };
+                // Its rows have air under it: it ends where it's painted to.
+                let (left, (wide, tall)) = picture_place(area, (thread, view), figure, measure);
+                let foot = at + ((PICTURE_DROP + tall).ceil() as usize).saturating_sub(1);
+                if !seen.contains(&foot) {
+                    return None;
+                }
+                let from = f32::from(area.y) + at as f32 - top as f32 + PICTURE_DROP;
+                let cut = from.max(f32::from(area.y));
+                Some(AnswerEnd {
+                    thread,
+                    reply,
+                    row: row_of(foot),
+                    picture: Some(Bounds::cells(left, cut, wide, from + tall - cut)),
+                })
+            })
+            .collect()
     }
-    (ends.into_iter())
-        .filter(|(_, at)| seen.contains(at))
-        .map(|(id, _)| id)
-        .collect()
 }
 
 pub fn draw(
@@ -4496,7 +4595,7 @@ pub fn draw(
     top: usize,
     hover: Option<(u16, u16)>,
     (measure, theme): (&dyn Measure, &Theme),
-) {
+) -> Drawn {
     grid.fill(area, theme.sidebar);
     // A card is painted whole, and one half out of the pane would land on the bar under it.
     let begun = grid.painted_so_far();
@@ -5980,6 +6079,7 @@ pub fn draw(
     let thumb_x = (a.right + f32::from(area.right())) / 2.0;
     draw_thumb(grid, area, (all.len(), top), thumb_x, (measure, theme));
     grid.keep_to_rows(begun, area.y, area.bottom());
+    Drawn { rows: all, top }
 }
 
 #[cfg(test)]

@@ -219,6 +219,11 @@ pub struct View {
         std::cell::RefCell<crate::rows_shown::RowsShown<super::Version, crate::review::HunkButton>>,
     /// Review as the draw going on drew it, until all that stands over it is drawn too.
     pub(super) review_drawn: std::cell::RefCell<Option<super::ReviewDrawn>>,
+    /// Comments as the draw going on drew it, with the answers still to be read whose last
+    /// words it has in view, by the row they end on.
+    pub(super) answers_drawn: std::cell::RefCell<Option<(super::ReviewDrawn, super::AnswerRows)>>,
+    /// Those answers as this window showed them (#287).
+    pub(super) answers_shown: std::cell::RefCell<crate::rows_shown::RowsShown<(u32, u64)>>,
     /// What was typed of why to reject an agent's change, when its text changed under the
     /// question, with that change's asking: every way to reject it asks again with the words.
     pub(super) reject_draft: Option<(u64, String)>,
@@ -434,6 +439,8 @@ impl View {
             title_rows: std::cell::RefCell::default(),
             presented: None,
             review_drawn: std::cell::RefCell::default(),
+            answers_drawn: std::cell::RefCell::default(),
+            answers_shown: std::cell::RefCell::default(),
             reject_draft: None,
             hunks_covered: std::cell::RefCell::default(),
             change_covered: std::cell::Cell::new(false),

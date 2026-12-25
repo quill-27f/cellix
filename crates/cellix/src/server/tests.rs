@@ -4521,6 +4521,107 @@ fn a_change_refused_in_the_same_pixels_gets_a_frame_of_its_own() {
     assert_eq!(new.try_recv().unwrap(), ["FILE_SAVED", "a new line\n"]);
 }
 
+/// An answer that names a picture is read by its window's own acknowledgement and nothing else.
+/// Come before any window showed pictures, it's looked for by a tick; there's none by that
+/// name, so the draw is the same as the one shown, and one frame goes all the same: no frame
+/// meant no acknowledgement, and the answer waited for something else to change (codex-review,
+/// #287). One that comes with the window there is looked for before its first frame.
+#[test]
+fn an_answer_whose_picture_is_missing_is_read_by_the_acknowledgement() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("notes.txt"), "one\n").unwrap();
+    let thread = |id| cellix_review::threads::Thread {
+        id,
+        file: "notes.txt".into(),
+        line: 1,
+        quote: "one".into(),
+        text: "Why one?".into(),
+        ..Default::default()
+    };
+    cellix_review::threads::save(&root, &[thread(1), thread(2)]).unwrap();
+    let mut core = Core::new(App::new(root, (80, 24)), None);
+    let answer = |core: &mut Core, id, words: &str| {
+        let (found, known) = std::sync::mpsc::channel();
+        core.app_mut().serve(cellix_agent::Request::Reply {
+            id,
+            author: "Codex".into(),
+            text: words.into(),
+            found,
+        });
+        assert!(known.try_recv().unwrap());
+    };
+    // The one window there shows no pictures, nor the comments.
+    let mut cells = attach(&mut core, (80, 24));
+    let mut first = Held::default();
+    let mut now = Instant::now();
+    settle(&mut core, &mut cells, &mut first, &mut now);
+    answer(&mut core, 1, "gone.png");
+    // Another opens on them, and takes its frames without a word.
+    let (server, mut client) = Pipe::pair();
+    let ClientMsg::Hello(mut said) = hello(cellix_wire::MAJOR, None, (150, 40)) else {
+        unreachable!("a hello");
+    };
+    said.display.cell = Some((10, 20));
+    said.display.tier = cellix_wire::Tier::Direct;
+    client.send(&ClientMsg::Hello(said)).unwrap();
+    core.connect(server).unwrap();
+    let mut held = Held::default();
+    let mut step = |core: &mut Core, held: &mut Held, client: &mut ClientConn, by: Duration| {
+        now += by;
+        core.step(now);
+        held.take(client, false);
+    };
+    step(&mut core, &mut held, &mut client, FRAME_GAP * 2);
+    let view = welcomed(&held);
+    core.app_mut()
+        .with_view(view, |app| app.run(Command::ShowComments));
+    client
+        .send(&ClientMsg::Input(cellix_wire::Input::Mouse {
+            steps: 1,
+            kind: cellix_wire::MouseKind::Move,
+            x: 75.0,
+            y: 20.5,
+            mods: cellix_wire::Mods::default(),
+        }))
+        .unwrap();
+    let ack = |core: &Core, client: &mut ClientConn| {
+        let seq = core.clients[1].sender.seq();
+        client.send(&ClientMsg::Ack { seq }).unwrap();
+    };
+    step(&mut core, &mut held, &mut client, FRAME_GAP * 2);
+    let text = text_of(held.mirror.grid());
+    assert!(text.contains("gone.png"), "{text}");
+    ack(&core, &mut client);
+    step(&mut core, &mut held, &mut client, FRAME_GAP * 2);
+    assert!(core.app_mut().inbox.has("reply:1"), "not looked for yet");
+    // The tick looks, and nothing on the screen changes.
+    let frames = held.frames;
+    step(&mut core, &mut held, &mut client, TICK);
+    assert_eq!(held.frames, frames + 1, "a frame of its own");
+    assert_eq!(text_of(held.mirror.grid()), text, "the same");
+    assert!(core.app_mut().inbox.has("reply:1"), "not acknowledged");
+    ack(&core, &mut client);
+    step(&mut core, &mut held, &mut client, FRAME_GAP * 2);
+    assert!(!core.app_mut().inbox.has("reply:1"));
+    // Asked for once: with nothing new, no more come.
+    let frames = held.frames;
+    step(&mut core, &mut held, &mut client, TICK);
+    ack(&core, &mut client);
+    step(&mut core, &mut held, &mut client, TICK);
+    assert!(
+        held.frames <= frames + 1,
+        "only what the news' going changed"
+    );
+    // With the window there, the first frame that has the answer is enough.
+    answer(&mut core, 2, "none.png");
+    step(&mut core, &mut held, &mut client, TICK);
+    assert!(text_of(held.mirror.grid()).contains("none.png"));
+    ack(&core, &mut client);
+    step(&mut core, &mut held, &mut client, FRAME_GAP * 2);
+    assert!(!core.app_mut().inbox.has("reply:2"));
+}
+
 /// A question asked while its window is covered isn't seen there, however long its frames were
 /// acknowledged; once the window is shown again and takes the frame after, it is (#185).
 #[test]

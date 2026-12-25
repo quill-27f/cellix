@@ -1521,6 +1521,21 @@ impl Choice {
     }
 }
 
+/// Answers in view: the row of the screen each ends on, its picture's place where it's only a
+/// picture, and its comment with its news' occurrence.
+type AnswerRows = Vec<(u16, Option<Bounds>, (u32, u64))>;
+
+/// The news of an answer to a comment.
+struct ReplyNews {
+    /// Its item's in the inbox.
+    occurrence: u64,
+    /// The very reply, whatever others say the same or stand before it.
+    reply: cellix_review::threads::ReplyId,
+    /// The pictures it names were looked for: its card shows them now, or their names where
+    /// there are none.
+    looked: bool,
+}
+
 /// The inbox's key for an answer to comment `id`.
 fn reply_key(id: u32) -> String {
     format!("reply:{id}")
@@ -2688,6 +2703,9 @@ pub struct App {
     /// that isn't there, so it's read again only when that changes.
     comment_pictures: threads::Pictures,
     picture_stamps: HashMap<String, Option<std::time::SystemTime>>,
+    /// Goes up as a picture is read or found gone, and as one was looked for an answer in the
+    /// news: a tick that did either draws (`tick_mark`).
+    pictures_looked: u64,
     /// The Comments pane's rows as they were last laid out, kept until what they're laid
     /// out from changes.
     comment_rows: threads::Laid,
@@ -2833,6 +2851,9 @@ pub struct App {
     /// The comment being answered, and the answer that waited on it as Reply was pressed, by
     /// its occurrence: sending reads that one, and not one come since.
     answering: Option<(u32, u64)>,
+    /// Which reply the news of an answer to a comment is of, by the comment: no other on the
+    /// card reads it.
+    reply_news: HashMap<u32, ReplyNews>,
     /// What listens on a port here, for the Ports tab.
     ports: port_list::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
@@ -3020,6 +3041,7 @@ impl App {
             commands_used: Vec::new(),
             comment_pictures: threads::Pictures::new(),
             picture_stamps: HashMap::new(),
+            pictures_looked: 0,
             comment_rows: threads::Laid::default(),
             comment_unsent: threads::Unsent::default(),
             comment_kind: None,
@@ -3061,6 +3083,7 @@ impl App {
             clashes: clashes::Watch::default(),
             replies_seen: RefCell::default(),
             answering: None,
+            reply_news: HashMap::new(),
             ports: port_list::Watch::default(),
             #[cfg(test)]
             turn_at: None,
@@ -3215,13 +3238,10 @@ impl App {
         self.dock.open = true;
         self.dock.show_comments();
         self.dock.focused = false;
-        let author = thread
-            .replies
-            .iter()
-            .find(|reply| reply.author != cellix_review::todos::YOU)
-            .map(|reply| reply.author.clone());
-        if let Some(author) = author {
-            self.note_reply(id, &author, &thread.quote, &thread.file);
+        let answer =
+            (thread.replies.iter()).position(|reply| reply.author != cellix_review::todos::YOU);
+        if let Some(n) = answer {
+            self.note_reply(id, n);
         }
     }
 
@@ -8384,6 +8404,7 @@ impl App {
         self.ask_left_comments();
         // An agent's answer, or a picture it has only now made, arrives between events.
         self.refresh_comment_pictures();
+        self.look_for_news_pictures(false);
         if let Some(view) = &mut self.dock.pdf {
             view.refresh();
         }
@@ -9156,7 +9177,9 @@ impl App {
                         thread.told = Some(thread.replies.len());
                     }
                 }
-                if let Some((_, answer)) = self.answering.take().filter(|(to, _)| *to == id) {
+                if let Some((_, answer)) = self.answering.take().filter(|(to, _)| *to == id)
+                    && (self.reply_waiting(id)).is_some_and(|(waits, _)| waits == answer)
+                {
                     self.read_answer(&reply_key(id), answer);
                 }
             }
@@ -12404,6 +12427,7 @@ impl App {
         self.with_view(view, |app| {
             let now = app.clock.now();
             app.view.draws.borrow_mut().shown(number, now);
+            app.note_answers_shown();
         });
     }
 
@@ -12419,6 +12443,7 @@ impl App {
             draws.shown(number, now);
             draws.number()
         };
+        self.note_answers_shown();
         // What a later draw has of a question isn't on the screen yet.
         if number != last {
             return;
@@ -19941,7 +19966,6 @@ impl App {
         }
         let panel = self.dock_panel().unwrap_or(screen);
         self.draw_pane_view(grid, (area, screen, panel), record);
-        self.note_answers_drawn(panel, record);
         // A program's first row is painted the pane's ground from the line down, under what
         // it drew (`inset_program`), which took the line with it: beside the file
         // `draw_sheets` draws it again, and under the file this does, or a column of it was
@@ -20091,23 +20115,67 @@ impl App {
         }
     }
 
-    /// Notes the answers whose last words this draw of the window has in view on `panel`, where
-    /// Comments is in front with nothing over it. Only a draw the window's to show says so:
-    /// Find draws the list too, into grids nobody sees, to look for a match (#287).
-    fn note_answers_drawn(&self, panel: Rect, record: Record) {
-        let seen = record.is_some()
-            && self.dock.front == Front::Comments
+    /// Whether answers that Comments shows in this draw may count as read: one waits, and
+    /// nothing is over the window. Only a draw that's the window's to show counts: Find draws
+    /// the list too, into grids nobody sees, to look for a match (#287).
+    fn answers_count(&self, record: Record) -> bool {
+        record.is_some()
             && self.window_focused()
             && self.view.in_front
-            && self.nothing_over();
-        if !seen || !threads_waiting(&self.inbox) {
+            && self.nothing_over()
+            && threads_waiting(&self.inbox)
+    }
+
+    /// Notes which of the answers this draw has in view on `panel`, as the list drawn there
+    /// says, are news.
+    fn note_answers_drawn(&self, grid: &mut Grid, panel: Rect, ends: &[threads::AnswerEnd]) {
+        let rows: AnswerRows = (ends.iter())
+            .filter_map(|end| {
+                let (occurrence, n) = self.reply_waiting(end.thread)?;
+                (n == end.reply && !self.pictures_to_come(end.thread)).then_some((
+                    end.row,
+                    end.picture,
+                    (end.thread, occurrence),
+                ))
+            })
+            .collect();
+        if !rows.is_empty() {
+            let drawn = ReviewDrawn::of(grid, panel);
+            self.view.answers_drawn.replace(Some((drawn, rows)));
+        }
+    }
+
+    /// The draw `record` is of is done, as `grid` has it: the answers it noted that nothing
+    /// drawn since lies over are what this window shows, once it shows this draw.
+    fn note_answers_uncovered(&self, grid: &Grid, record: &Recording) {
+        let rows = self.view.answers_drawn.take().map(|(drawn, rows)| {
+            let covered = drawn.covered(grid, &[]);
+            (rows.into_iter())
+                .filter(|(y, picture, _)| match picture {
+                    Some(place) => drawn.is_clear(grid, *place),
+                    None => !covered.contains(y),
+                })
+                .map(|(y, _, answer)| (y, answer))
+                .collect()
+        });
+        (self.view.answers_shown.borrow_mut()).note(record, rows.unwrap_or_default());
+    }
+
+    /// This window says a draw of its is on the screen: the answers it has in view are read,
+    /// where the window is in front and can be seen (`read_seen_replies` takes their news). In
+    /// Claude Code's own pane none is: Cellix is drawn there with the pane put away too, and
+    /// isn't told.
+    fn note_answers_shown(&self) {
+        if self.view.in_pane || !self.view.in_front || !self.window_focused() {
             return;
         }
-        let top = self.dock.tops.of(Front::Comments);
-        let read =
-            self.card_rows(|shown, measure| threads::answers_in_view(panel, shown, top, measure));
-        let news = |id: u32| Some((reply_key(id), self.reply_waiting(id)?));
-        (self.replies_seen.borrow_mut()).extend(read.into_iter().filter_map(news));
+        let draws = self.view.draws.borrow();
+        let mut shown = self.view.answers_shown.borrow_mut();
+        let now = self.clock.now();
+        let read = (shown.rows_before(&draws, u64::MAX).into_iter())
+            .filter(|(.., since)| crate::rows_shown::stood(*since, now, std::time::Duration::ZERO))
+            .map(|(_, (id, occurrence), _)| (reply_key(*id), *occurrence));
+        self.replies_seen.borrow_mut().extend(read);
     }
 
     /// What's in front of the pane, under its tabs: a list on `panel`, or a session, the
@@ -20146,7 +20214,10 @@ impl App {
             let mut view = self.comments_view();
             view.selected = self.card_selected(panel);
             let shown = (listed.as_slice(), draft, agent.as_str(), resolved, view);
-            threads::draw(grid, panel, shown, top, self.view.hover, look);
+            let drawn = threads::draw(grid, panel, shown, top, self.view.hover, look);
+            if self.answers_count(record) {
+                self.note_answers_drawn(grid, panel, &drawn.answers(panel, shown, look.0));
+            }
             return;
         }
         match self.dock.session().filter(|_| !self.dock.listing()) {
@@ -22062,9 +22133,32 @@ impl App {
         n
     }
 
+    /// Starts the person's reply on comment `id`, with `text` in it to go on from. Sent, it
+    /// answers the news that waits there now, and none that comes while it's written.
+    fn start_reply(&mut self, id: u32, text: TextBox) {
+        self.answering = self.reply_waiting(id).map(|(answer, _)| (id, answer));
+        self.dock.draft = Some(Draft {
+            basis: None,
+            copy: (0, 0),
+            thread: Some(id),
+            file: String::new(),
+            line: 0,
+            quote: String::new(),
+            selection: String::new(),
+            text,
+            ask: false,
+            code: false,
+            about: None,
+            editing: false,
+            reply: None,
+            kind: String::new(),
+        });
+    }
+
     /// Takes reply `n` off comment `id`, as one step Undo brings back.
     fn delete_reply(&mut self, id: u32, n: usize) {
         self.undoable("Reply deleted", &[id], |app| {
+            let news = app.reply_waiting(id);
             if let Some(thread) = app.threads.iter_mut().find(|t| t.id == id)
                 && n < thread.replies.len()
             {
@@ -22076,6 +22170,10 @@ impl App {
                 }
                 app.forget_reply_checks(id);
                 app.save_threads();
+                // Its own news goes with it, and no other reply's.
+                if let Some((occurrence, _)) = news.filter(|(_, of)| *of == n) {
+                    app.read_answer(&reply_key(id), occurrence);
+                }
             }
         });
     }
@@ -22419,6 +22517,72 @@ impl App {
         self.workspace.root().join(name)
     }
 
+    /// Whether the answer that's news on comment `id` names pictures that weren't looked for yet
+    /// (`look_for_news_pictures`). Till they are, its card shows their names, which isn't what
+    /// it says. In cells a picture is its name.
+    fn pictures_to_come(&self, id: u32) -> bool {
+        let looked = self.reply_news.get(&id).is_some_and(|news| news.looked);
+        self.view.measure.cell_pixels().is_some() && !looked
+    }
+
+    /// Looks once for the pictures that answers in the news name, for whichever window shows
+    /// pictures, before one can count as read. As an answer `arrived` that's before its first
+    /// draw. Where no window showed pictures then, a tick does it once one does, and asks each
+    /// for a frame: with no picture by that name the next draw is the same as the last, and
+    /// nothing would come to say it was shown. Never from a draw, as it reads the disk.
+    fn look_for_news_pictures(&mut self, arrived: bool) {
+        let inbox = &self.inbox;
+        self.reply_news.retain(|id, news| {
+            let key = reply_key(*id);
+            (inbox.items.iter()).any(|w| w.key == key && w.occurrence == news.occurrence)
+        });
+        if self.reply_news.values().all(|news| news.looked) {
+            return;
+        }
+        let cell = std::iter::once(&self.view)
+            .chain(self.views.parked_views())
+            .find_map(|view| view.measure.cell_pixels());
+        let mut names = Vec::new();
+        for (id, news) in self.reply_news.iter_mut().filter(|(_, news)| !news.looked) {
+            let thread = self.threads.iter().find(|t| t.id == *id);
+            let reply = thread.and_then(|t| t.replies.iter().find(|r| r.id == news.reply));
+            let named = reply.map(threads::pictures_named).unwrap_or_default();
+            news.looked = named.is_empty() || cell.is_some();
+            names.extend(named);
+        }
+        let Some(cell) = cell.filter(|_| !names.is_empty()) else {
+            return;
+        };
+        for name in &names {
+            self.look_for_picture(name, cell);
+        }
+        self.pictures_looked += 1;
+        if !arrived {
+            for view in std::iter::once(&self.view).chain(self.views.parked_views()) {
+                if view.measure.cell_pixels().is_some() {
+                    view.wants_frame.set(true);
+                }
+            }
+        }
+    }
+
+    /// Reads the picture a comment names, to stand on its card, unless it was read as its file
+    /// is now.
+    fn look_for_picture(&mut self, name: &str, cell: (u32, u32)) {
+        let path = self.comment_picture_path(name);
+        let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+        if self.picture_stamps.get(name) == Some(&stamp) {
+            return;
+        }
+        self.pictures_looked += 1;
+        self.picture_stamps.insert(name.to_string(), stamp);
+        let read = stamp.and_then(|_| crate::rendered::thumbnail(&path, cell, THUMBNAIL));
+        match read {
+            Some(figure) => self.comment_pictures.insert(name.to_string(), figure),
+            None => self.comment_pictures.remove(name),
+        };
+    }
+
     /// Reads the pictures the comments in view name, to stand on their cards: those not
     /// read yet, and any whose file has changed since. Only where the screen shows pictures
     /// and the Comments pane is the one in front.
@@ -22429,36 +22593,23 @@ impl App {
         if !self.dock.open || self.dock.front != Front::Comments {
             return;
         }
-        let mut names: Vec<String> = Vec::new();
-        let mut note = |text: &str| {
-            let spans = threads::picture_spans(text);
-            names.extend(
-                spans
-                    .into_iter()
-                    .map(|(start, end)| text[start..end].to_string()),
-            );
+        let named = |text: &str| -> Vec<String> {
+            (threads::picture_spans(text).into_iter())
+                .map(|(start, end)| text[start..end].to_string())
+                .collect()
         };
+        let mut names: Vec<String> = Vec::new();
         for thread in self.shown_threads().0 {
-            note(&thread.text);
-            thread.replies.iter().for_each(|reply| note(&reply.text));
+            names.extend(named(&thread.text));
+            names.extend(thread.replies.iter().flat_map(threads::pictures_named));
         }
         if let Some(draft) = &self.dock.draft {
-            note(&draft.text);
+            names.extend(named(&draft.text));
         }
         names.sort();
         names.dedup();
         for name in names {
-            let path = self.comment_picture_path(&name);
-            let stamp = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-            if self.picture_stamps.get(&name) == Some(&stamp) {
-                continue;
-            }
-            self.picture_stamps.insert(name.clone(), stamp);
-            let read = stamp.and_then(|_| crate::rendered::thumbnail(&path, cell, THUMBNAIL));
-            match read {
-                Some(figure) => self.comment_pictures.insert(name, figure),
-                None => self.comment_pictures.remove(&name),
-            };
+            self.look_for_picture(&name, cell);
         }
     }
 
@@ -22971,25 +23122,7 @@ impl App {
                 self.lit_range = range;
                 self.dock.focused = false;
             }
-            ThreadHit::Reply(id) => {
-                self.answering = self.reply_waiting(id).map(|answer| (id, answer));
-                self.dock.draft = Some(Draft {
-                    basis: None,
-                    copy: (0, 0),
-                    thread: Some(id),
-                    file: String::new(),
-                    line: 0,
-                    quote: String::new(),
-                    selection: String::new(),
-                    text: TextBox::default(),
-                    ask: false,
-                    code: false,
-                    about: None,
-                    editing: false,
-                    reply: None,
-                    kind: String::new(),
-                });
-            }
+            ThreadHit::Reply(id) => self.start_reply(id, TextBox::default()),
             ThreadHit::Ask(id) => {
                 let message = self
                     .threads
@@ -23251,23 +23384,7 @@ impl App {
             // Not done: a reply saying so, begun for the reviewer to say why, which goes to the
             // agent as any reply does.
             ThreadHit::NotDone(id) => {
-                let text = "Not done: ".to_string();
-                self.dock.draft = Some(Draft {
-                    basis: None,
-                    copy: (0, 0),
-                    thread: Some(id),
-                    file: String::new(),
-                    line: 0,
-                    quote: String::new(),
-                    selection: String::new(),
-                    text: TextBox::new(text),
-                    ask: false,
-                    code: false,
-                    about: None,
-                    editing: false,
-                    reply: None,
-                    kind: String::new(),
-                });
+                self.start_reply(id, TextBox::new("Not done: ".to_string()));
             }
             ThreadHit::ResolveAddressed => {
                 let shown: Vec<u32> = self.shown_threads().0.iter().map(|t| t.id).collect();
@@ -23773,10 +23890,9 @@ impl App {
                         thread.kind = kind.to_string();
                     }
                     thread.replies.push(Reply::new(author.clone(), text));
-                    let quote = thread.quote.clone();
-                    let file = thread.file.clone();
+                    let n = thread.replies.len() - 1;
                     let addressed = thread.addressed_by().is_some();
-                    self.note_reply(id, &author, &quote, &file);
+                    self.note_reply(id, n);
                     self.save_threads();
                     if addressed {
                         self.say_done(format!(
@@ -24868,8 +24984,16 @@ impl App {
         });
     }
 
-    fn note_reply(&mut self, id: u32, author: &str, quote: &str, file: &str) {
-        let quote: String = quote
+    /// Notes the answer that's reply `n` on comment `id` as news.
+    fn note_reply(&mut self, id: u32, n: usize) {
+        let Some(thread) = self.threads.iter().find(|t| t.id == id) else {
+            return;
+        };
+        let Some(reply) = thread.replies.get(n) else {
+            return;
+        };
+        let (author, file) = (&reply.author, &thread.file);
+        let quote: String = (thread.quote)
             .lines()
             .next()
             .unwrap_or("")
@@ -24879,8 +25003,9 @@ impl App {
         let place = Path::new(file)
             .file_name()
             .map_or_else(|| file.to_string(), |n| n.to_string_lossy().to_string());
+        let occurrence = crate::inbox::occurrence();
         self.inbox.note(Waiting {
-            occurrence: 0,
+            occurrence,
             kind: Waits::Reply,
             key: reply_key(id),
             title: format!("{author} answered your comment"),
@@ -24888,13 +25013,25 @@ impl App {
             since: std::time::Instant::now(),
             target: WaitTarget::Thread(id),
         });
+        let news = ReplyNews {
+            occurrence,
+            reply: reply.id,
+            looked: false,
+        };
+        self.reply_news.insert(id, news);
+        self.look_for_news_pictures(true);
     }
 
-    /// The answer that waits to be read on comment `id`, by its occurrence.
-    fn reply_waiting(&self, id: u32) -> Option<u64> {
+    /// The answer that waits to be read on comment `id`: its news' occurrence, and which of the
+    /// comment's replies it is now. None where that very reply is no longer there: nothing else
+    /// on the card reads it.
+    fn reply_waiting(&self, id: u32) -> Option<(u64, usize)> {
         let key = reply_key(id);
         let item = self.inbox.items.iter().find(|w| w.key == key)?;
-        Some(item.occurrence)
+        let news = self.reply_news.get(&id)?;
+        let thread = self.threads.iter().find(|t| t.id == id)?;
+        let n = (thread.replies.iter()).position(|reply| reply.id == news.reply)?;
+        (news.occurrence == item.occurrence).then_some((news.occurrence, n))
     }
 
     /// The one place an answer's news goes as read: that answer, `occurrence` of `key`, whose
@@ -30825,6 +30962,7 @@ impl App {
             self.note_review_drawn(grid, &record);
             let set = vec![(0, self.threads_set)];
             self.view.comments_drawn.borrow_mut().note(&record, set);
+            self.note_answers_uncovered(grid, &record);
         }
         #[cfg(test)]
         self.show_itself();
@@ -36279,7 +36417,7 @@ impl App {
             session.state_word().hash(&mut mark);
         }
         self.agents.mark().hash(&mut mark);
-        self.comment_pictures.len().hash(&mut mark);
+        self.pictures_looked.hash(&mut mark);
         // Another set of comments, though it's laid out alike and nothing was said.
         self.threads_set.hash(&mut mark);
         self.view.rest.map(|rest| rest.2).hash(&mut mark);

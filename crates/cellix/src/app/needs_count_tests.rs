@@ -4,6 +4,7 @@
 //! said 1, and Notifications 3, each having worked its own count out.
 
 use cellix_agent::{AgentEvent, AgentState, Request};
+use cellix_input::{Event, Key, KeyEvent};
 use cellix_render::Grid;
 
 use super::{App, TileState};
@@ -747,6 +748,540 @@ fn an_answer_find_only_looked_past_waits_to_be_read() {
     );
 }
 
+/// An answer is read by a frame the window has shown, not by one that was only drawn: a window
+/// that never says it showed it, that showed only a later one without it, or that went behind
+/// before it did, has read nothing (codex-review, #287).
+#[test]
+fn an_answer_is_read_once_the_window_has_shown_it_not_as_its_drawn() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("note.md"), "The cache goes first.\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+    app.open(&dir.path().join("note.md")).unwrap();
+    commented(&mut app, "note.md", 14);
+    app.dock.open = true;
+    app.dock.show_comments();
+    // A server's window: it says itself which draw it has shown.
+    app.client_windows = true;
+    app.lit_thread = Some(14);
+    let drawn = |app: &mut App, there: bool| {
+        app.dock.tops.set(super::Front::Comments, 0);
+        if there {
+            app.show_lit_comment(14);
+        }
+        assert_eq!(screen(app).text().contains("It saves a read."), there);
+        app.view.draws.borrow().number()
+    };
+    let waits = |app: &mut App| {
+        app.poll();
+        app.inbox.has("reply:14")
+    };
+    let view = app.views.current;
+    answer(&mut app, 14, "It saves a read.");
+    drawn(&mut app, true);
+    assert!(waits(&mut app), "drawn, and never shown");
+    let without = drawn(&mut app, false);
+    app.draw_shown(view, without);
+    assert!(waits(&mut app), "only the next one was shown, without it");
+    let behind = drawn(&mut app, true);
+    app.view.in_front = false;
+    app.draw_shown(view, behind);
+    assert!(waits(&mut app), "the window went behind first");
+    app.view.in_front = true;
+    // The one shown has the first answer; another came as it was on its way.
+    let first = drawn(&mut app, true);
+    answer(&mut app, 14, "It saves a read. And it halves the wait.");
+    app.draw_shown(view, first);
+    assert!(waits(&mut app), "the newer one");
+    let second = drawn(&mut app, true);
+    app.draw_shown(view, second);
+    assert!(!waits(&mut app), "shown");
+}
+
+/// The comment the answers are to: enough others stand before it and after it that its card
+/// comes to the pane's foot and goes out over its top.
+const MID: u32 = 12;
+const NEWS: &str = "reply:12";
+/// How far those comments are scrolled through.
+fn tops() -> std::ops::Range<usize> {
+    0..150
+}
+
+/// Twice as many comments on a page, in Comments.
+fn with_comments(size: (u16, u16)) -> (tempfile::TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("note.md"), "The cache goes first.\n").unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), size);
+    app.open(&dir.path().join("note.md")).unwrap();
+    commented(&mut app, "note.md", MID * 2);
+    app.dock.open = true;
+    app.dock.show_comments();
+    (dir, app)
+}
+
+fn at_top(app: &mut App, top: usize) {
+    app.lit_thread = None;
+    app.dock.tops.set(super::Front::Comments, top);
+}
+
+/// The rows of Comments, each with its place. Not the screen's: the tree beside it lists a file
+/// by its name once it has seen it, and the bar says for a while who answered.
+fn rows_in_pane(app: &App, grid: &Grid) -> Vec<(u16, String)> {
+    let Some(panel) = app.dock_panel() else {
+        return Vec::new();
+    };
+    (panel.y..panel.bottom())
+        .map(|y| {
+            let cells = &grid.row(y)[usize::from(panel.x)..usize::from(panel.right())];
+            (y, cells.iter().map(|cell| cell.symbol.as_str()).collect())
+        })
+        .collect()
+}
+
+/// The row of Comments that has `words`.
+fn row_with(app: &App, grid: &Grid, words: &str) -> Option<u16> {
+    let mut rows = rows_in_pane(app, grid).into_iter();
+    rows.find(|(_, row)| row.contains(words)).map(|(y, _)| y)
+}
+
+/// Whether `words` are painted in Comments, from a place on it: a pill's are, whole, over cells
+/// cut at its width.
+fn painted_with(app: &App, grid: &Grid, words: &str) -> bool {
+    let Some(panel) = app.dock_panel() else {
+        return false;
+    };
+    let unit = cellix_render::UNIT;
+    grid.paint.iter().any(|paint| match paint {
+        cellix_render::Paint::Text { x, y, text, .. } => {
+            let across = i32::from(panel.x) * unit..i32::from(panel.right()) * unit;
+            let down = i32::from(panel.y) * unit..i32::from(panel.bottom()) * unit;
+            across.contains(x) && down.contains(y) && text.contains(words)
+        }
+        _ => false,
+    })
+}
+
+/// An answer's last words are words: with blank rows after them, it's read with the words on
+/// the pane's last row, and not with only the blank rows in view (codex-review, #287).
+#[test]
+fn an_answer_that_ends_in_blank_rows_is_read_by_its_words() {
+    let (_dir, mut app) = with_comments((150, 40));
+    let panel = app.dock_panel().unwrap();
+    let last = "Do not ship.";
+    let (mut at_foot, mut gone_above) = (false, false);
+    let mut before = None;
+    for top in tops() {
+        app.threads[MID as usize - 1].replies.clear();
+        answer(&mut app, MID, &format!("{last}\n\n"));
+        at_top(&mut app, top);
+        let row = row_with(&app, &screen(&app), last);
+        app.poll();
+        assert_eq!(app.inbox.has(NEWS), row.is_none(), "from {top}");
+        at_foot |= row == Some(panel.bottom() - 1);
+        // One row on from the words at the top, the pane starts with the row after them.
+        gone_above |= before == Some(panel.y) && row.is_none();
+        before = row;
+    }
+    assert!(at_foot, "the words on the last row");
+    assert!(gone_above, "only what's after them");
+}
+
+/// What's drawn over an answer's last words, as a language server's card over the pane, keeps it
+/// waiting; the same card over other rows doesn't.
+#[test]
+fn an_answer_under_a_card_waits_to_be_read() {
+    let (_dir, mut app) = with_comments((150, 40));
+    let last = "It saves a read.";
+    answer(&mut app, MID, last);
+    app.client_windows = true;
+    let top = tops()
+        .find(|top| {
+            at_top(&mut app, *top);
+            row_with(&app, &screen(&app), last).is_some_and(|y| (12..30).contains(&y))
+        })
+        .expect("the words mid-pane");
+    at_top(&mut app, top);
+    let row = row_with(&app, &screen(&app), last).unwrap();
+    let x = app.dock_panel().unwrap().x;
+    app.client_windows = false;
+    // The card stands two rows under the place it's about.
+    app.view.hover_info = Some(("fn cache()".repeat(5), (x, row - 2)));
+    assert!(row_with(&app, &screen(&app), last).is_none(), "covered");
+    app.poll();
+    assert!(app.inbox.has(NEWS));
+    app.view.hover_info = Some(("fn cache()".repeat(5), (x, row - 8)));
+    assert_eq!(row_with(&app, &screen(&app), last), Some(row));
+    app.poll();
+    assert!(!app.inbox.has(NEWS));
+}
+
+/// What counts is the list that was drawn, not one laid out again after it: the notice of what
+/// Undo takes back goes with time, and with it the answers move up two rows. With an answer's
+/// words just under the pane's foot, one that goes at any moment of the draw reads nothing that
+/// wasn't in view (codex-review, #287).
+#[test]
+fn an_answer_just_under_the_foot_isnt_read_as_a_notice_goes() {
+    let (_dir, mut app) = with_comments((150, 40));
+    let last = "It saves a read.";
+    app.undoable("Comment changed", &[1], |app| {
+        app.threads[0].text = "Why is it first?".into();
+    });
+    answer(&mut app, MID, last);
+    let foot = app.dock_panel().unwrap().bottom() - 1;
+    app.client_windows = true;
+    let row_at = |app: &mut App, top| {
+        at_top(app, top);
+        row_with(app, &screen(app), last)
+    };
+    let top = tops()
+        .find(|top| row_at(&mut app, *top).is_none() && row_at(&mut app, top + 1) == Some(foot))
+        .expect("the words just under the foot");
+    app.client_windows = false;
+    let (mut under, mut read) = (0, 0);
+    for looks in 0..12 {
+        app.threads[MID as usize - 1].replies.clear();
+        answer(&mut app, MID, last);
+        app.comment_undo.looks.set(Some(looks));
+        let there = row_at(&mut app, top).is_some();
+        app.poll();
+        assert_eq!(app.inbox.has(NEWS), !there, "gone after {looks} looks");
+        under += usize::from(!there);
+        read += usize::from(there);
+    }
+    assert!(read > 0, "it moves up as the notice goes");
+    assert!(under > 0, "and is under the foot till then");
+}
+
+/// A picture is looked for by the name its card shows it by: with a verdict before it and no
+/// space between, the first frame has the picture, not its name, and has it as its file is by
+/// then, though an earlier answer named it too (codex-review, #287).
+#[test]
+fn a_picture_right_after_a_verdict_is_looked_for_by_its_name() {
+    for verdict in ["Addressed:", "Agree:"] {
+        let (dir, mut app) = with_comments((150, 40));
+        app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        app.threads.truncate(1);
+        let mut tall = Vec::new();
+        for (turn, height) in [80, 40].into_iter().enumerate() {
+            let path = dir.path().join("plot.png");
+            let color = image::Rgba([200, 30, 30, 255]);
+            image::RgbaImage::from_pixel(80, height, color)
+                .save(&path)
+                .unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+            let later = std::time::Duration::from_secs(10 * (turn as u64 + 1));
+            file.set_modified(std::time::SystemTime::now() + later)
+                .unwrap();
+            app.refresh_tree();
+            app.threads[0].replies.clear();
+            answer(&mut app, 1, &format!("{verdict}plot.png"));
+            // No tick and no input first.
+            let grid = screen(&app);
+            assert!(
+                row_with(&app, &grid, "plot.png").is_none(),
+                "{verdict} its name"
+            );
+            tall.extend(grid.paint.iter().filter_map(|paint| match paint {
+                cellix_render::Paint::Image { bounds, .. } => Some(bounds.h),
+                _ => None,
+            }));
+            app.poll();
+            assert!(!app.inbox.has("reply:1"), "{verdict} shown whole");
+        }
+        assert_eq!(tall.len(), 2, "{verdict}");
+        assert!(tall[1] < tall[0], "{verdict} as it is now: {tall:?}");
+    }
+}
+
+/// Not Done answers as Reply does: where nothing is read by being drawn, as in Claude Code's
+/// pane, sending it settles the answer it's about, and one that came meanwhile waits
+/// (codex-review, #287).
+#[test]
+fn not_done_answers_the_news_it_was_pressed_on() {
+    for another in [false, true] {
+        let (_dir, mut app) = with_comments((150, 40));
+        app.view.in_pane = true;
+        answer(&mut app, MID, "Addressed: fixed");
+        app.thread_hit(crate::threads::Hit::NotDone(MID));
+        for c in "not yet".chars() {
+            app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+        }
+        if another {
+            answer(&mut app, MID, "Addressed: now it is");
+        }
+        app.poll();
+        assert!(app.inbox.has(NEWS), "not sent yet");
+        app.thread_hit(crate::threads::Hit::Send);
+        let replies = &app.threads[MID as usize - 1].replies;
+        assert!(
+            replies.iter().any(|r| r.text == "Not done: not yet"),
+            "{replies:?}"
+        );
+        assert_eq!(app.inbox.has(NEWS), another);
+    }
+}
+
+/// An answer that's only a picture is read by the picture, whole to its foot and with nothing
+/// over it: not by its name, which stands on the card until the picture is looked for. Where
+/// there's none by that name, and in cells, the name is what there is to read.
+#[test]
+fn an_answer_thats_a_picture_is_read_by_the_picture() {
+    let (dir, mut app) = with_comments((150, 40));
+    let image = image::RgbaImage::from_pixel(80, 80, image::Rgba([200, 30, 30, 255]));
+    image.save(dir.path().join("plot.png")).unwrap();
+    // The tree lists it from the start, not once it happens to look.
+    app.refresh_tree();
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    // The place of `words` among the draws of a window that never says it showed one.
+    let top_with = |app: &mut App, words: &str| {
+        app.client_windows = true;
+        let found = tops().find(|top| {
+            at_top(app, *top);
+            row_with(app, &screen(app), words).is_some()
+        });
+        app.client_windows = false;
+        found.unwrap_or_else(|| panic!("{words} in view"))
+    };
+    let waits = |app: &mut App, top: usize| {
+        at_top(app, top);
+        screen(app);
+        app.poll();
+        app.inbox.has(NEWS)
+    };
+    // Looked for as the answer comes: its name is all there is, and reads it.
+    answer(&mut app, MID, "gone.png");
+    let top = top_with(&mut app, "gone.png");
+    assert!(!waits(&mut app, top), "there's none");
+    // It came while no window showed pictures: its name alone reads nothing till a tick has
+    // looked, which asks for a frame, as the draw may be the same as the last.
+    app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
+    app.threads[MID as usize - 1].replies.clear();
+    answer(&mut app, MID, "plot.png");
+    app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(10, 20)));
+    let top = top_with(&mut app, "plot.png");
+    assert!(waits(&mut app, top), "its name alone was shown");
+    assert!(!app.wants_frame());
+    let mark = app.tick_mark();
+    app.tick();
+    assert!(app.wants_frame());
+    assert_ne!(app.tick_mark(), mark);
+    let mark = app.tick_mark();
+    app.tick();
+    assert_eq!(app.tick_mark(), mark, "looked for once");
+    app.client_windows = true;
+    let picture = |app: &App| {
+        let grid = screen(app);
+        grid.paint.iter().find_map(|paint| match paint {
+            cellix_render::Paint::Image { bounds, .. } => Some(*bounds),
+            _ => None,
+        })
+    };
+    let unit = cellix_render::UNIT;
+    let panel = app.dock_panel().unwrap();
+    let foot = i32::from(panel.bottom()) * unit;
+    let mut places = Vec::new();
+    for top in tops() {
+        at_top(&mut app, top);
+        places.push(picture(&app));
+    }
+    let cut = (places.iter())
+        .position(|at| at.is_some_and(|b| b.y + b.h > foot))
+        .expect("its foot under the pane's");
+    let whole = (places.iter())
+        .position(|at| at.is_some_and(|b| b.y > 12 * unit && b.y + b.h < 30 * unit))
+        .expect("whole, mid-pane");
+    app.client_windows = false;
+    assert!(waits(&mut app, cut), "cut at the pane's foot");
+    let at = places[whole].unwrap();
+    let row = (at.y / unit) as u16;
+    app.view.hover_info = Some(("fn cache()".repeat(5), (panel.x, row - 1)));
+    assert!(waits(&mut app, whole), "under a card");
+    app.view.hover_info = None;
+    assert!(!waits(&mut app, whole), "shown");
+    // In cells no picture is to come.
+    app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
+    app.threads[MID as usize - 1].replies.clear();
+    answer(&mut app, MID, "other.png");
+    let top = top_with(&mut app, "other.png");
+    assert!(!waits(&mut app, top), "in cells");
+}
+
+/// Two answers on one comment: the news is the later one's, and only that one reads it. Lost
+/// from the comment, as by an Undo that put back an older comment, its news is read by no
+/// other; and deleted by the person, it goes with its reply (codex-review, #287).
+#[test]
+fn an_answers_news_is_read_by_that_answer_alone() {
+    let (dir, mut app) = with_comments((150, 60));
+    let (first, second) = ("It saves a read.", "And it halves the wait.");
+    let saved = |dir: &std::path::Path| {
+        let threads = cellix_review::threads::load(dir).unwrap();
+        let thread = threads.into_iter().find(|t| t.id == MID).unwrap();
+        thread
+            .replies
+            .into_iter()
+            .map(|r| r.text)
+            .collect::<Vec<_>>()
+    };
+    let see = |app: &mut App, words: &str| {
+        app.dock.open = true;
+        let there = tops().any(|top| {
+            app.client_windows = true;
+            at_top(app, top);
+            let there = row_with(app, &screen(app), words).is_some();
+            app.client_windows = false;
+            there
+        });
+        assert!(there, "{words}");
+        screen(app);
+        app.poll();
+    };
+    answer(&mut app, MID, first);
+    see(&mut app, first);
+    assert!(!app.inbox.has(NEWS));
+    let old = app.threads[MID as usize - 1].clone();
+    // The second comes with Comments away, and the comment is put back as it was before it.
+    app.dock.open = false;
+    answer(&mut app, MID, second);
+    assert_eq!(saved(dir.path()), [first, second]);
+    let new = std::mem::replace(&mut app.threads[MID as usize - 1], old);
+    see(&mut app, first);
+    assert!(app.inbox.has(NEWS), "the first isn't the second");
+    // Nor by a reply the person writes under the first.
+    app.thread_hit(super::ThreadHit::Reply(MID));
+    assert!(app.answering.is_none());
+    app.dock.draft = None;
+    // Back on the comment, it's read by its own words.
+    app.threads[MID as usize - 1] = new;
+    see(&mut app, second);
+    assert!(!app.inbox.has(NEWS));
+    // Deleting an earlier reply leaves the news with its own; deleting its own takes it.
+    app.dock.open = false;
+    answer(&mut app, MID, "Then measure it.");
+    app.delete_reply(MID, 0);
+    app.poll();
+    assert!(app.inbox.has(NEWS), "another reply went");
+    assert_eq!(saved(dir.path()), [second, "Then measure it."]);
+    app.delete_reply(MID, 1);
+    app.poll();
+    assert!(!app.inbox.has(NEWS), "its own went");
+    assert_eq!(saved(dir.path()), [second]);
+    // Nothing is kept of it.
+    app.tick();
+    assert!(app.reply_news.is_empty());
+}
+
+/// Two answers in the same words in the same second are two: with the first deleted, brought
+/// back by Undo and deleted again, the second's news still waits for the second, and goes
+/// with it (codex-review, #287).
+#[test]
+fn one_of_two_equal_answers_never_settles_the_others_news() {
+    let (_dir, mut app) = with_comments((150, 40));
+    app.dock.open = false;
+    answer(&mut app, MID, "Done.");
+    answer(&mut app, MID, "Done.");
+    let thread = &mut app.threads[MID as usize - 1];
+    thread.replies[1].at = thread.replies[0].at;
+    app.delete_reply(MID, 0);
+    app.undo_comment();
+    assert_eq!(app.threads[MID as usize - 1].replies.len(), 2);
+    assert_eq!(app.reply_waiting(MID).map(|(_, n)| n), Some(1));
+    app.delete_reply(MID, 0);
+    app.poll();
+    assert!(app.inbox.has(NEWS), "the second waits");
+    app.delete_reply(MID, 0);
+    app.poll();
+    assert!(!app.inbox.has(NEWS));
+}
+
+/// Who wrote it isn't what an answer says: with only that row in view it waits, whatever kind
+/// it is, till its words, its verdict or the pill that says it shows; one that shows nothing
+/// at all waits for the person (codex-review, #287).
+#[test]
+fn an_answer_isnt_read_by_its_authors_name() {
+    // What each says, what of it shows, and whether that's on rows after its author's.
+    let kinds = [
+        ("It saves a read.", "It saves a read.", true),
+        ("Rewrite: plot.png", "plot.png", true),
+        ("Addressed: it's first now.", "It's first now.", true),
+        ("Addressed:", "Addressed by Codex", true),
+        ("Agree", "Agrees", false),
+    ];
+    for pixels in [false, true] {
+        let (dir, mut app) = with_comments((150, 40));
+        let image = image::RgbaImage::from_pixel(80, 80, image::Rgba([200, 30, 30, 255]));
+        image.save(dir.path().join("plot.png")).unwrap();
+        // The tree lists it from the start, not once it happens to look.
+        app.refresh_tree();
+        if pixels {
+            app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        }
+        for (says, shows, apart) in kinds {
+            let (mut author_alone, mut read) = (0, 0);
+            for top in tops() {
+                app.threads[MID as usize - 1].replies.clear();
+                answer(&mut app, MID, says);
+                at_top(&mut app, top);
+                let grid = screen(&app);
+                app.poll();
+                let there =
+                    row_with(&app, &grid, shows).is_some() || painted_with(&app, &grid, shows);
+                assert_eq!(app.inbox.has(NEWS), !there, "{says:?} from {top}, {pixels}");
+                let author = (rows_in_pane(&app, &grid).iter())
+                    .any(|(_, row)| row.contains("Codex") && !row.contains("Addressed by"));
+                author_alone += usize::from(author && !there);
+                read += usize::from(there);
+            }
+            assert!(read > 0, "{says:?}");
+            assert_eq!(author_alone > 0, apart, "{says:?}");
+        }
+    }
+}
+
+/// An answer that shows nothing but who wrote it is never read by being drawn, wherever the
+/// list stands: it waits till it's answered or let go of (codex-review, #287).
+#[test]
+fn an_answer_that_shows_nothing_waits_for_the_person() {
+    for pixels in [false, true] {
+        let (_dir, mut app) = with_comments((150, 40));
+        if pixels {
+            app.set_measure(std::rc::Rc::new(cellix_render::FontMeasure::new(10, 20)));
+        }
+        answer(&mut app, MID, "Rewrite: ");
+        let mut author = 0;
+        for top in tops() {
+            at_top(&mut app, top);
+            let grid = screen(&app);
+            author += usize::from(row_with(&app, &grid, "Codex suggests").is_some());
+            app.poll();
+            assert!(app.inbox.has(NEWS), "from {top}, {pixels}");
+        }
+        assert!(author > 0, "its author's row was in view");
+    }
+}
+
+/// In Claude Code's side pane Cellix is drawn with the pane put away too, and isn't told: an
+/// answer waits there until the person answers it or lets it go (codex-review, #287).
+#[test]
+fn in_claude_codes_pane_an_answer_waits_for_the_person() {
+    for in_pane in [false, true] {
+        let (_dir, mut app) = with_comments((150, 40));
+        app.view.in_pane = in_pane;
+        let last = "It saves a read.";
+        let mut shown = 0;
+        answer(&mut app, MID, last);
+        for top in tops() {
+            at_top(&mut app, top);
+            shown += usize::from(row_with(&app, &screen(&app), last).is_some());
+            app.poll();
+        }
+        assert!(shown > 0);
+        assert_eq!(app.inbox.has(NEWS), in_pane);
+        if in_pane {
+            let (occurrence, _) = app.reply_waiting(MID).unwrap();
+            assert!(app.inbox.dismiss_shown(NEWS, occurrence));
+        }
+    }
+}
+
 /// Open Thread, in Notifications and from Desktop, brings the comment's card into view and
 /// reads nothing itself: its words showing do. Where its file has gone it says so and the
 /// answer waits, as one does that came after the row was drawn (codex-review, #287).
@@ -796,7 +1331,6 @@ fn opening_an_answers_thread_shows_it_and_a_missing_file_leaves_it_waiting() {
 /// and hasn't been in view, waits (codex-review, #287).
 #[test]
 fn an_answer_that_comes_while_a_reply_is_written_waits_to_be_read() {
-    use cellix_input::{Event, Key, KeyEvent};
     for another in [false, true] {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("note.md"), "The cache goes first.\n").unwrap();

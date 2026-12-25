@@ -4701,8 +4701,13 @@ What waits for the person, in any workspace, is kept as it happens: an agent ask
 run something, a plan to review, a finished turn, an agent's answer to a comment, a failed test
 run. Each workspace keeps its own list and drops what's dealt with (answered, approved, resolved,
 a passing run, or opened when it only wanted seeing; an answer to a comment also once its
-own last words are in view in Comments in the window in front, or it's answered; opening its
-thread brings them into view and reads nothing by itself). Notifications, a tab of the layer above
+own last words, or its picture where it's nothing else (not its name before it's been looked for, which
+is done as the answer comes and never by a draw; nor its author's name alone),
+have been in view in Comments,
+uncovered, in a frame the window in front has shown, or it's answered; another answer on the
+same comment never reads it, and deleting it settles it; opening its thread brings it into view
+and reads nothing by itself. Inside Claude Code's side pane only an answer or a dismissal reads
+one: Cellix is drawn there while the pane is put away too, and isn't told whether it's in view). Notifications, a tab of the layer above
 the workspaces (below), behind a bell at the right end of the status bar as in VS Code, lists
 them all, and a press goes to the workspace and opens the thing. Only an agent asking and a plan
 stand under NEEDS YOU, with what Compass has; the rest is news, listed
