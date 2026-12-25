@@ -1165,9 +1165,15 @@ fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Opti
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
 }
 
+/// Ends what a short card says of its replies, as "Changed in version 2 \u{203a}" ends: a press
+/// opens them. Without it Reply is the nearest thing to press, and a reply that may be on the
+/// doc already would be written again.
+const OPENS: &str = " \u{203a}";
+
 /// What a short card on a remote doc says of its replies: how many, and which of the reviewer's
-/// own may have been posted or weren't, on one row where that fits `room`. Its buttons stand
-/// under it always, so it can't take their place as a local card's note does.
+/// own may have been posted or weren't, on one row where that fits `room`, `OPENS` at the last
+/// one's end. Its buttons stand under it always, so it can't take their place as a local card's
+/// note does.
 fn short_replies(thread: &Thread, room: f32, measure: &dyn Measure) -> Vec<Line> {
     use cellix_wire::review::threads::Sent;
     if thread.replies.is_empty() {
@@ -1196,20 +1202,27 @@ fn short_replies(thread: &Thread, room: f32, measure: &dyn Measure) -> Vec<Line>
     let count = replies_note(thread.replies.len());
     let warned = warned.join(" \u{b7} ");
     if warned.is_empty() {
-        return vec![Line::Replies(thread.id, count, warned)];
+        return vec![Line::Replies(thread.id, count + OPENS, warned)];
     }
     let before = format!("{count} \u{b7} ");
-    let whole = format!("{before}{warned}");
+    let whole = format!("{before}{warned}{OPENS}");
     // The cells hold a letter each, whatever is painted over them.
     let wide = measure
         .width(&whole, small())
         .max(whole.chars().count() as f32);
     if wide <= room {
-        return vec![Line::Replies(thread.id, before, warned)];
+        return vec![Line::Replies(thread.id, before, warned + OPENS)];
     }
-    let rows = wrap(&warned, room, measure).into_iter();
+    // Room is kept for the mark, so it never stands on a row of its own.
+    let mark = measure
+        .width(OPENS, Font::default())
+        .max(OPENS.chars().count() as f32);
+    let mut rows = wrap(&warned, room - mark, measure);
+    if let Some(last) = rows.last_mut() {
+        last.push_str(OPENS);
+    }
     std::iter::once((count, String::new()))
-        .chain(rows.map(|row| (String::new(), row)))
+        .chain(rows.into_iter().map(|row| (String::new(), row)))
         .map(|(count, warned)| Line::Replies(thread.id, count, warned))
         .collect()
 }
@@ -7264,12 +7277,70 @@ mod tests {
                         said.1.push(red.trim());
                     }
                     let joined = |parts: &[&str]| parts.join(" ").trim().to_string();
-                    let expected = if lit.is_none() {
-                        (count.to_string(), warned.to_string())
-                    } else {
+                    let expected = if lit.is_some() {
                         (String::new(), String::new())
+                    } else if warned.is_empty() {
+                        (format!("{count} \u{203a}"), String::new())
+                    } else {
+                        (count.to_string(), format!("{warned} \u{203a}"))
                     };
                     assert_eq!((joined(&said.0), joined(&said.1)), expected, "{what}");
+                }
+            }
+        }
+    }
+
+    /// What a short card says of its replies ends as a thing to press does, once, after its last
+    /// words, and a press on that mark opens the card: Reply stood nearest, and a reply that may
+    /// be on the doc already would have been written again (the ui-expert).
+    #[test]
+    fn what_a_short_card_says_of_its_replies_shows_that_it_opens() {
+        const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
+        const POSTED: &str = r#"{"state":{"is":"posted","at":1}}"#;
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let mut both = on_a_doc(1, DOUBTED, true);
+        both.replies.extend(on_a_doc(1, FAILED, true).replies);
+        let cases = [
+            on_a_doc(1, POSTED, true),
+            on_a_doc(1, DOUBTED, true),
+            on_a_doc(1, FAILED, true),
+            both,
+        ];
+        let view = View {
+            compact: true,
+            ..View::default()
+        };
+        for measure in measures {
+            for (case, thread) in cases.iter().enumerate() {
+                for width in 24..80 {
+                    let what = format!("case {case}, {width} columns");
+                    let threads = [thread];
+                    let shown: Shown = (&threads, None, "", (0, false), view);
+                    let area = Rect::new(0, 0, width, 60);
+                    let a = across(area, view, measure);
+                    let all = lines(shown, text_width(area, view, measure), measure);
+                    let rows: Vec<(usize, String)> = (all.iter().enumerate())
+                        .filter_map(|(y, line)| match line {
+                            Line::Replies(_, plain, red) => Some((y, format!("{plain}{red}"))),
+                            _ => None,
+                        })
+                        .collect();
+                    let marks: usize = rows
+                        .iter()
+                        .map(|(_, r)| r.matches('\u{203a}').count())
+                        .sum();
+                    assert_eq!(marks, 1, "{what}: {rows:?}");
+                    let (y, last) = rows.last().unwrap();
+                    let words = last.strip_suffix(" \u{203a}");
+                    assert!(
+                        words.is_some_and(|w| w.ends_with(char::is_alphabetic)),
+                        "{what}: after words, on their row: {rows:?}"
+                    );
+                    let mark = a.text + measure.width(last, small()) - 0.25;
+                    let press = (mark, *y as u16, *y as f32 + 0.5);
+                    let hit = hit(area, shown, 0, press, measure);
+                    assert_eq!(hit, Some(Hit::Open(1)), "{what}: a press on the mark");
                 }
             }
         }

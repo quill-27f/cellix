@@ -10120,3 +10120,4 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - In a narrow pane a card is short until it's pressed, and leaves its replies out. On a remote doc nothing said so: a reply that failed, or that may have been posted, had no sign at all. It says "1 reply" there now, and in the error's colour "yours may have been posted" or "yours wasn't posted"; a press on it opens the card.
 - A local card's note stands in the place of its buttons till it's pointed at; a remote one's buttons stand always, so this has a row of its own under the words.
+- That row ends in " ›", as "Changed in version 2 ›" does, so it shows a press opens it: Reply was the nearest thing to press, and a reply that may be on the doc already would have been written twice (the ui-expert).

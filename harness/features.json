@@ -23790,5 +23790,12 @@
     "title": "A short card says when a reply of the reviewer's may have been posted, or wasn't (#377)",
     "test": "a_short_card_says_when_a_reply_isnt_on_the_doc_for_sure",
     "passes": true
+  },
+  {
+    "id": "short-card-reply-opens",
+    "milestone": 17,
+    "title": "What a short card says of its replies shows that a press opens it (#377)",
+    "test": "what_a_short_card_says_of_its_replies_shows_that_it_opens",
+    "passes": true
   }
 ]
