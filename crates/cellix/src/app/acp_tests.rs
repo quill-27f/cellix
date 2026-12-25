@@ -1353,7 +1353,11 @@ fn a_checkpoint_another_prompt_went_past_begins_no_turn() {
     assert!(app.asking.is_none(), "it can be undone");
     app.run(Command::UndoTurn);
     let detail = app.asking.take().unwrap().detail;
-    assert!(detail.contains("all another agent did"), "{detail}");
+    assert!(
+        detail.starts_with("All file changes since this point"),
+        "{detail}"
+    );
+    assert!(detail.contains("no checkpoint of its own"), "{detail}");
     assert!(dir.path().join("a.txt").exists() && dir.path().join("b.txt").exists());
 }
 

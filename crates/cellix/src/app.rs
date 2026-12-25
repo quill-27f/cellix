@@ -21696,12 +21696,13 @@ impl App {
         let unsaved = cellix_review::tasks::latest_unsaved(&events);
         match target {
             Some(turn) => {
-                let mut detail =
-                    "Files go back to that point. A checkpoint is kept, so you can redo."
-                        .to_string();
+                let mut detail = format!(
+                    "{} A checkpoint is kept, so you can redo.",
+                    agent_task::ALL_SINCE
+                );
                 if unsaved {
                     detail.push_str(
-                        " The last turn has no checkpoint of its own: what it changed goes too, and so does all another agent did since that point.",
+                        " The last turn has no checkpoint of its own, so its changes go too.",
                     );
                 }
                 self.put_question(Confirm {

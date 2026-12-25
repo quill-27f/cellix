@@ -3976,9 +3976,10 @@ for every undo, at the question and at the yes, though the log is slow or can't 
 Quitting waits a second for the log, so on a disk that hangs its last lines can be lost.
 A checkpoint that another prompt sent from the same Cellix went past begins no turn, however well
 git ended (`tasks::Began`): it can be from before that one's changes. The two turns can't be undone
-one by one then, and the whole tree's undo says what goes with it. No two prompts sent from one
-Cellix have the same time, and a question's yes goes by which prompts there are (`tasks::identity`),
-not by their times.
+one by one then. Nor can one whose order is in doubt: a log's lines are in the order they were
+sent, and where the times say another, as after a clock was set back, a turn's end counts as not
+saved. A question's yes goes by which prompts there are (`tasks::identity`), not by their times. The
+whole tree's undo begins by saying that all file changes since that point go, the person's too.
 Esc or Stop while the prompt is held takes it back unsent: its words are in the box again, then
 those of the messages that waited behind it, in order, then what was being written.
 

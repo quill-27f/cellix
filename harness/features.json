@@ -25069,10 +25069,17 @@
     "passes": false
   },
   {
-    "id": "sent-prompts-never-tie",
+    "id": "doubtful-order-no-single-undo",
     "milestone": 17,
-    "title": "Prompts sent from one Cellix never tie (#397)",
-    "test": "prompts_sent_from_here_never_tie",
+    "title": "A turn whose order is in doubt isn't undone by itself (#397)",
+    "test": "a_turn_whose_order_is_in_doubt_isnt_undone_by_itself",
+    "passes": false
+  },
+  {
+    "id": "whole-tree-undo-says-yours",
+    "milestone": 17,
+    "title": "A whole-tree undo says first that your own changes go (#397)",
+    "test": "a_whole_tree_undo_says_first_that_the_persons_changes_go",
     "passes": false
   }
 ]

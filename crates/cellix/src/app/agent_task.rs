@@ -408,6 +408,7 @@ impl App {
                 if changes.len() > NAMED {
                     detail.push_str(&format!("\n  \u{2026}and {} more", changes.len() - NAMED));
                 }
+                detail.push_str("\n\nAnything you changed by hand in these files during that turn goes back too.");
                 let span = TurnSpan {
                     root,
                     at: turn.at,
@@ -454,16 +455,15 @@ impl App {
                         n => format!("{}'s {n} turns", crate::agents::tab_name(agent)),
                     })
                     .collect::<Vec<_>>();
-                // The detail has one line, so when other agents' work goes too, that's what
-                // it says.
+                // The person's own work isn't in any turn, so that it goes too is said first.
                 let detail = if also.is_empty() {
                     format!(
-                        "Files go back to how they were before \u{201c}{}\u{201d}. A checkpoint is kept, so you can redo.",
+                        "{ALL_SINCE} Files go back to how they were before \u{201c}{}\u{201d}. A checkpoint is kept, so you can redo.",
                         tasks::name_from(&turn.text)
                     )
                 } else {
                     format!(
-                        "This also undoes {} since then. A checkpoint is kept, so you can redo.",
+                        "{ALL_SINCE} This also undoes {} since then. A checkpoint is kept, so you can redo.",
                         also.join(" and ")
                     )
                 };
@@ -560,6 +560,10 @@ impl App {
         self.show_review(review);
     }
 }
+
+/// What a question to put the whole tree back begins with.
+pub(super) const ALL_SINCE: &str =
+    "All file changes since this point will be undone, including yours.";
 
 /// The turn a question to undo it was about, as it stood then: where it began and ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1727,6 +1731,45 @@ mod tests {
         assert!(root.join("unpaid.rs").exists() && root.join("later.rs").exists());
     }
 
+    /// Putting the whole tree back takes what the person did by hand since then, before the
+    /// question and while it stands, and that's what the question begins with, from the page and
+    /// by the command alike (codex-review on #397).
+    #[test]
+    fn a_whole_tree_undo_says_first_that_the_persons_changes_go() {
+        for by_command in [true, false] {
+            let (dir, mut app) = worked_on();
+            let root = dir.path().canonicalize().unwrap();
+            fs::write(root.join("by-hand.rs"), "mine\n").unwrap();
+            app.run(Command::ShowAgentTask);
+            wait_for(&mut app, "Reject a refund");
+            if by_command {
+                app.run(Command::UndoTurn);
+            } else {
+                at_the_latest(&mut app);
+                app.use_task_hit(super::Hit::UndoFromHere);
+            }
+            let asked = app.asking.as_ref().expect("a question");
+            assert!(
+                asked.detail.starts_with(super::ALL_SINCE),
+                "{}",
+                asked.detail
+            );
+            fs::write(root.join("meanwhile.rs"), "mine too\n").unwrap();
+            app.press_button(if by_command { "Undo Turn" } else { "Undo" });
+            let said = app.message.borrow().to_string();
+            assert!(said.contains("saved a point to redo"), "{said}");
+            for gone in ["by-hand.rs", "meanwhile.rs", "unpaid.rs"] {
+                assert!(!root.join(gone).exists(), "{gone} is there");
+            }
+            // The point to redo has them, and is what the command goes to next.
+            app.run(Command::UndoTurn);
+            app.press_button("Undo Turn");
+            for back in ["by-hand.rs", "meanwhile.rs", "unpaid.rs"] {
+                assert!(root.join(back).exists(), "{back} isn't back");
+            }
+        }
+    }
+
     /// A turn that went without a checkpoint says so where Undo would stand, not that the folder
     /// isn't in git, and Undo Turn says what it would take with it (#397).
     #[test]
@@ -1844,7 +1887,7 @@ mod tests {
         assert!(text.contains("Undo turn 1 and the one after it?"), "{text}");
         let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("This also undoes Codex's turn since then."),
+            flat.contains("including yours. This also undoes Codex's turn since then."),
             "{flat}"
         );
         press(&mut app, Key::Esc);

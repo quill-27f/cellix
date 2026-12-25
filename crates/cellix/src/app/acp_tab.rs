@@ -2570,7 +2570,6 @@ fn checkpoint_turn(root: &Path, text: &str, tell: &crate::wake::Sender<acp::Told
     if line.chars().count() > 60 {
         label.push('…');
     }
-    cellix_review::tasks::look_up_latest(root);
     let saved = cellix_review::checkpoint_told(root, &label, |turn| {
         let _ = tell.send(acp::Told::Naming(turn.clone()));
     });

@@ -66,8 +66,9 @@ pub fn ignore_own_files(folder: &Path) -> io::Result<()> {
 }
 
 /// Adds an event to the project's log. One short write in append mode, so hooks running at
-/// once don't tear each other's lines. It begins on a line of its own whatever is there: after
-/// one a full disk cut short it was read as part of that one, and skipped with it.
+/// once don't tear each other's lines. After a line a full disk cut short it begins on one of
+/// its own: it was read as part of that one, and skipped with it. That holds for what's torn as
+/// the end is looked at, not for what another program tears between that and the append.
 pub fn record(root: &Path, event: &Event) -> io::Result<()> {
     let path = file(root);
     if let Some(folder) = path.parent() {
@@ -129,22 +130,14 @@ struct AllSent {
     waiting: Vec<Sent>,
     /// The last one's number.
     number: u64,
-    projects: std::collections::BTreeMap<PathBuf, Sends>,
-}
-
-/// What's known of a project's prompts without its log.
-#[derive(Default)]
-struct Sends {
-    /// How many were sent from here.
-    count: u64,
-    /// The latest time any of them has, those of the log too once it was looked at.
-    latest: u64,
+    /// How many were sent from here, by project.
+    counts: std::collections::BTreeMap<PathBuf, u64>,
 }
 
 static SENT: std::sync::Mutex<AllSent> = std::sync::Mutex::new(AllSent {
     waiting: Vec::new(),
     number: 0,
-    projects: std::collections::BTreeMap::new(),
+    counts: std::collections::BTreeMap::new(),
 });
 
 fn sent() -> std::sync::MutexGuard<'static, AllSent> {
@@ -162,7 +155,7 @@ impl Began {
     pub fn now(root: &Path) -> Self {
         Self {
             root: root.to_path_buf(),
-            count: sent().projects.get(root).map_or(0, |sends| sends.count),
+            count: sent().counts.get(root).copied().unwrap_or(0),
         }
     }
 
@@ -174,35 +167,19 @@ impl Began {
     }
 }
 
-/// Looks up the latest prompt in a project's log, so that one sent from here comes after it
-/// though the clock was set back since. It reads the disk.
-pub fn look_up_latest(root: &Path) {
-    let prompts = load(root).into_iter().filter_map(|event| match event {
-        Event::Prompt { at, .. } => Some(at),
-        _ => None,
-    });
-    let found = prompts.max().unwrap_or(0);
-    let mut sent = sent();
-    let sends = sent.projects.entry(root.to_path_buf()).or_default();
-    sends.latest = sends.latest.max(found);
-}
-
 /// A prompt that's in the history, and still has to be written to its log.
 #[must_use]
 pub struct ToLog(u64);
 
 /// Puts a prompt in its project's history as it's sent, with the checkpoint its turn began at.
 /// Its time is this moment's, not when it was asked: another agent's turn may have begun while
-/// it waited, and the later of the two is the one that was sent later. No two sent from here
-/// have the same, and none one before the last's, whatever the clock says.
+/// it waited, and the later of the two is the one that was sent later. Where the clock was set back
+/// between them, what `tasks` makes of the two goes by the log's order as well.
 pub fn say_sent(root: &Path, mut prompt: Event, turn: Option<&Turn>) -> ToLog {
     let mut sent = sent();
-    let sends = sent.projects.entry(root.to_path_buf()).or_default();
-    sends.count += 1;
-    sends.latest = now().max(sends.latest.saturating_add(1));
-    let time = sends.latest;
+    *sent.counts.entry(root.to_path_buf()).or_default() += 1;
     if let Event::Prompt { at, commit, .. } = &mut prompt {
-        *at = time;
+        *at = now();
         *commit = turn.map(|turn| turn.commit.clone());
     }
     sent.number += 1;
@@ -400,8 +377,24 @@ fn log_prompt(log: &Path, prompt: Event, turn: Option<&Turn>) {
 
 /// The tasks in a log, oldest first. `plan_title` gives a plan's heading, to name a task that
 /// began with a plan and has no prompt to be named from.
+///
+/// Turns are put in order by their times, and a log's lines are in the order they were sent. A
+/// clock that was set back, or two prompts whose hooks ended the other way round, has the two
+/// differ: then a turn's end can't be told, and it's one that wasn't saved, so it isn't undone by
+/// itself. It took the changes of a turn sent after it (codex-review on #397).
 pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> Vec<Task> {
     let mut events: Vec<&Event> = events.iter().collect();
+    // Which prompt was sent next, by the log, for each.
+    let mut sent_next: HashMap<*const Event, Option<&Event>> = HashMap::new();
+    let mut next = None;
+    for event in events
+        .iter()
+        .rev()
+        .filter(|e| matches!(e, Event::Prompt { .. }))
+    {
+        sent_next.insert(std::ptr::from_ref(*event), next);
+        next = Some(*event);
+    }
     events.sort_by_key(|e| (e.at(), e.rank()));
     let mut tasks: Vec<Task> = Vec::new();
     // Each session's task in progress, by index into `tasks`.
@@ -409,7 +402,7 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
     let mut splits: HashMap<&str, Vec<u64>> = HashMap::new();
     let mut names: HashMap<&str, &str> = HashMap::new();
     // Every turn in the project, as (task, step), to know where each one ended.
-    let mut order: Vec<(usize, usize)> = Vec::new();
+    let mut order: Vec<(usize, usize, &Event)> = Vec::new();
 
     let begin = |tasks: &mut Vec<Task>, session: &str, agent: &str, at: u64| {
         tasks.push(Task {
@@ -459,14 +452,20 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
                     threads: (*threads, None),
                     decisions: Vec::new(),
                 }));
-                if let Some(&(before, step)) = order.last()
+                if let Some(&(before, step, prompt)) = order.last()
                     && let Step::Turn(previous) = &mut tasks[before].steps[step]
                 {
-                    previous.until.clone_from(commit);
+                    let sent = sent_next
+                        .get(&std::ptr::from_ref(prompt))
+                        .copied()
+                        .flatten();
+                    if sent.is_some_and(|sent| std::ptr::eq(sent, *event)) {
+                        previous.until.clone_from(commit);
+                    }
                     previous.ended = Some(*at);
                     previous.threads.1 = Some(*threads);
                 }
-                order.push((index, tasks[index].steps.len() - 1));
+                order.push((index, tasks[index].steps.len() - 1, *event));
             }
             Event::Plan {
                 at,
@@ -494,7 +493,7 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
                         if let Some(Step::Turn(mut turn)) = moved {
                             turn.number = 1;
                             if let Some(slot) = order.iter_mut().rev().find(|o| o.0 == index) {
-                                *slot = (new, 0);
+                                *slot = (new, 0, slot.2);
                             }
                             tasks[new].steps.push(Step::Turn(turn));
                         }
@@ -569,6 +568,16 @@ pub fn tasks(events: &[Event], plan_title: impl Fn(&str) -> Option<String>) -> V
             // What's been reviewed is the queue's, and evidence is Review's, not a task's.
             Event::Reviewed { .. } | Event::Evidence { .. } => {}
         }
+    }
+    // The last by its time isn't the latest where the log has one sent after it.
+    if let Some(&(last, step, prompt)) = order.last()
+        && let Some(after) = sent_next
+            .get(&std::ptr::from_ref(prompt))
+            .copied()
+            .flatten()
+        && let Step::Turn(turn) = &mut tasks[last].steps[step]
+    {
+        turn.ended = Some(after.at());
     }
 
     // A decision belongs to the turn that was the latest when its comment was made.
@@ -867,40 +876,54 @@ mod tests {
         assert_eq!(written.lines().count(), 4);
     }
 
-    /// Prompts sent in one moment, and one sent after the clock was set back, still come one
-    /// after another, and each changes the history's identity (codex-review on #397).
+    /// A clock set back an hour between two prompts has the later one come first by its time.
+    /// Neither is undone by itself then, nor the one before them, whose end by the times would be
+    /// after the other's changes: not before the log has it, nor after, nor read again. The next
+    /// in order is as ever. And each prompt changes the history's identity (codex-review on #397).
     #[test]
-    fn prompts_sent_from_here_never_tie() {
+    fn a_turn_whose_order_is_in_doubt_isnt_undone_by_itself() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let mut ahead = asked("a", "by the clock before");
-        let later = now() + 3_600_000;
-        if let Event::Prompt { at, .. } = &mut ahead {
-            *at = later;
-        }
-        record(root, &ahead).unwrap();
-        look_up_latest(root);
+        let turn = |commit: &str| Turn {
+            commit: commit.into(),
+            number: 1,
+            label: String::new(),
+        };
+        let at_time = |time: u64, text: &str| {
+            let mut prompt = asked(text, text);
+            if let Event::Prompt { at, commit, .. } = &mut prompt {
+                *at = time;
+                *commit = Some(format!("c-{text}"));
+            }
+            prompt
+        };
+        let can_undo = |events: &[Event]| {
+            let tasks = tasks(events, |_| None);
+            let mut turns: Vec<_> = tasks.iter().flat_map(Task::turns).collect();
+            turns.sort_by_key(|turn| turn.text.clone());
+            turns.iter().map(|turn| turn.can_undo()).collect::<Vec<_>>()
+        };
+        let hour = 3_600_000;
+        record(root, &at_time(now() - hour, "1 before")).unwrap();
+        record(root, &at_time(now() + hour, "2 ahead")).unwrap();
+        assert_eq!(can_undo(&load(root)), [true, true]);
         let began = Began::now(root);
         assert!(!began.crossed());
-        let mut identities = vec![identity(&load(root))];
-        let waiting: Vec<ToLog> = (0..20)
-            .map(|_| {
-                let sent = say_sent(root, asked("b", "again"), None);
-                identities.push(identity(&load(root)));
-                sent
-            })
-            .collect();
+        let first = identity(&load(root));
+        let sent = say_sent(root, asked("3", "3 sent now"), Some(&turn("c-3")));
         assert!(began.crossed());
         assert!(!Began::now(&root.join("other")).crossed());
-        let times: Vec<u64> = load(root).iter().map(Event::at).collect();
-        assert_eq!(times, (later..=later + 20).collect::<Vec<_>>());
-        let last = identities[20];
-        identities.sort_unstable();
-        identities.dedup();
-        assert_eq!(identities.len(), 21);
-        // In the log or not, it's the same history.
-        waiting.into_iter().for_each(ToLog::write);
-        assert_eq!(identity(&load(root)), last);
+        let waiting = load(root);
+        assert_eq!(can_undo(&waiting), [false, false, false]);
+        assert_ne!(identity(&waiting), first);
+        sent.write();
+        assert_eq!(load(root), waiting);
+        assert_eq!(can_undo(&load(root)), [false, false, false]);
+        assert_eq!(identity(&load(root)), identity(&waiting));
+        // Once the clock is past it, the turns after are in order again.
+        record(root, &at_time(now() + 2 * hour, "4 later")).unwrap();
+        record(root, &at_time(now() + 3 * hour, "5 last")).unwrap();
+        assert_eq!(can_undo(&load(root)), [false, false, false, true, true]);
     }
 
     /// The audit trail says which agent last changed each file and which made each commit,
