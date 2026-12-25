@@ -2853,6 +2853,12 @@ impl Workspaces {
             layer.machine_page.answer(false);
             self.stop_shown.unseen();
         }
+        if unread {
+            // Its numbers are of now, and nothing reads them while another tab is up.
+            let by_cpu = layer.machine_page.by_cpu;
+            layer.machine_page = Default::default();
+            layer.machine_page.by_cpu = by_cpu;
+        }
         layer.tab = tab;
         layer.choosing = false;
         if fresh || unread {

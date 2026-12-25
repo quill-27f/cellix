@@ -312,6 +312,7 @@ fn the_machine_tab_never_reads_the_workspaces_cards() {
     assert_eq!(reads(), before, "on Machine");
     let tabs = |spaces: &Workspaces| screen(spaces).row_text(0);
     assert!(!tabs(&spaces).contains("Workspaces 1"), "{}", tabs(&spaces));
+    spaces.layer.as_mut().unwrap().machine_page.by_cpu = true;
     spaces.show_tab(Tab::Workspaces);
     assert_eq!(reads(), before + 1, "as Workspaces comes up");
     assert!(tabs(&spaces).contains("Workspaces 1"), "{}", tabs(&spaces));
@@ -320,6 +321,9 @@ fn the_machine_tab_never_reads_the_workspaces_cards() {
     spaces.show_tab(Tab::Machine);
     polled(&mut spaces);
     assert_eq!(reads(), before + 2, "back on Machine");
+    // What it said before isn't how it is now. The order picked stays.
+    assert!(!has_numbers(&spaces), "{}", screen(&spaces).text());
+    assert!(spaces.layer.as_ref().unwrap().machine_page.by_cpu);
 }
 
 #[test]
