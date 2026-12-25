@@ -423,6 +423,34 @@ tmux swallows the replies, so under tmux Cellix asks tmux for the client termina
 because the window size call was not reliable under Zellij at startup. Window size is
 polled as well as signalled, because a resize during font loading is otherwise lost.
 
+**No press as the window changes.** Where the mouse is reported in pixels, a press is turned into a
+cell by the cells' size, and after a resize that's asked only once the window has held still for
+200 ms. Till then the terminal may already show other cells, and Deny pressed where it then is was
+Always Allow Here by the old size. So from the moment the window's numbers change, or its resize is
+signalled though they're the same, a press is refused, and said once. The window is looked at again
+before a read with a button in it is taken: the press can come before the word. It's first looked
+at before anything of it is measured, and a grid laid out for another size counts too, so a change
+while the workspaces are opened is one. Only a frame painted since the size was settled, and
+acknowledged, ends it, so one is painted though the size came out equal. The size is what the
+terminal says. Where it says nothing in time it's the window's pixels over its cells, and where
+there are no pixels either, or a multiplexer told it as Cellix started and isn't asked, it stays as
+it was. A second change starts it again. Keys, the wheel and the pointer's passing go on.
+
+A drag ends as that begins, in whichever workspace had its press: what it carries, a file, a tab,
+an edge, would land by the old size, a file with another agent. Its release still comes, at the
+last place taken, so a program that has the press isn't left with it, unless that place is now on
+the workspaces' bar or another workspace has come to the front (#323). A server is told by its
+`Resize` said again, unchanged: at any from a terminal's window it lets go of that view's drags,
+and only that view's. A Desktop's says its panes' sizes, also as its own divider is dragged, and
+lets go of nothing. A server older than 0.41.3 lets go of nothing either, and a release at the last
+place, or at its own once the size is known, would give the file to the agent there. It gets the
+release where the press began, however long the button is held, where a file goes to no agent and a
+tab stays. Three things still act there with such a server: a picture's edge writes the width it
+has, to the nearest 5%; a program in the side pane sees a click where it was pressed; and where the
+window's columns changed, an agent may have come to stand where the file was picked up, as with the
+side pane at the left and the window widened, and is given its name. Restarting the server ends all
+three.
+
 The answers come on the input the keys come on, and one that comes after its wait (250 ms,
 three times that past tmux) has run out, over a slow link or on a loaded machine, is read by
 the loop. crossterm makes keys of what it doesn't know, so a late background answer was typed
@@ -1280,7 +1308,7 @@ pointer that never rests holds it as it holds every acknowledgement, till the fi
 
 What was being dragged as the size changed is let go of, by the workspace itself
 (`let_go_of_drags`): a file or a tab would land by where another place is now. A selection stands
-as it is and goes on once a frame shows the new size.
+as it is, and the drag that made it goes no further.
 
 The bar of workspaces waits like the rest, though the window draws it itself: placed by the new
 size, a press low in the editor is on a tile, and what's typed after it would go to a workspace

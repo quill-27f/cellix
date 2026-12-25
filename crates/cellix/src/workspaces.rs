@@ -669,6 +669,14 @@ impl Workspaces {
         self.answer_buttons.clear();
     }
 
+    /// The window changed with a button down: what's being dragged is let go of, in whichever
+    /// workspace had the press, though another may be in front by now.
+    pub fn let_go_of_drags(&mut self) {
+        for workspace in &mut self.list {
+            workspace.space.let_go_of_drags();
+        }
+    }
+
     /// Acknowledges what `presented_frame` gave: from now it's what presses and keys answer.
     #[cfg(test)]
     pub fn acknowledge(&mut self, shown: Presented) {

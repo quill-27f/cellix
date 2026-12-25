@@ -13974,10 +13974,16 @@ impl PixelWindow {
     const CELLS: (u16, u16) = (160, 44);
 
     fn start(dir: &Path, home: &Path, mode: &str, cache: &Path) -> Self {
+        Self::start_set(dir, home, mode, cache, "")
+    }
+
+    /// The same, with more in its settings: `,"name":value`.
+    fn start_set(dir: &Path, home: &Path, mode: &str, cache: &Path, more: &str) -> Self {
         let config = home.join(".config/cellix");
         std::fs::create_dir_all(&config).unwrap();
         // The terminal's own cells, whatever Interface size comes to be the default.
-        std::fs::write(config.join("settings.json"), r#"{"interface_size":100}"#).unwrap();
+        let settings = format!(r#"{{"interface_size":100{more}}}"#);
+        std::fs::write(config.join("settings.json"), settings).unwrap();
         let text = home.join("screen.txt");
         let config = home.join(".config");
         let trace = home.join("trace.txt");
@@ -14272,6 +14278,39 @@ impl PixelWindow {
             wrong.push("not the window it's meant to be");
         }
         wrong
+    }
+
+    /// The terminal's window comes to have cells of this size, or says no pixels at all.
+    fn window_has_cells_of(&self, cell: (u16, u16)) {
+        self.window_is(Self::CELLS, cell);
+    }
+
+    /// It comes to have so many columns and rows, of cells of this size.
+    fn window_is(&self, (cols, rows): (u16, u16), (wide, high): (u16, u16)) {
+        let size = PtySize {
+            rows,
+            cols,
+            pixel_width: cols * wide,
+            pixel_height: rows * high,
+        };
+        self.screen
+            .pty
+            .as_ref()
+            .unwrap()
+            .master
+            .resize(size)
+            .unwrap();
+    }
+
+    /// What it says from here when it's asked its cells' size: this, or nothing.
+    fn answers_cells_of(&self, wide: Option<u16>) {
+        let mut answers = self.answers.lock().unwrap();
+        answers.clear();
+        if let Some(wide) = wide {
+            let size = self.says_wide(wide).into_bytes();
+            answers.push((b"\x1b[16t".to_vec(), size));
+            answers.push((b"\x1b[c".to_vec(), b"\x1b[?62c".to_vec()));
+        }
     }
 
     /// Whether it comes to say so within a few seconds.
@@ -14583,6 +14622,435 @@ fn a_press_on_deny_allows_nothing_as_the_cell_size_changes() {
         let out = answered.recv_timeout(WAIT).expect("denied");
         assert!(!out.status.success(), "{case}: {out:?}");
         Some(pressed)
+    });
+}
+
+/// How the window changes just before a press, and what's said of its cells then.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Resized {
+    /// Its cells are of another size, which the terminal says when it's asked.
+    Told,
+    /// They are, and it says nothing: the window's pixels are the guess.
+    Silent,
+    /// Changed and changed back: the size said is the one it had.
+    Same,
+    /// It says nothing, nor how many pixels it has, so there's no guess either.
+    NoPixels,
+    /// Only the signal comes, with every number as it was.
+    Signal,
+}
+
+/// What the window did with a press, by its trace from just before it changed.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Taken {
+    Dropped,
+    /// Let through before it had seen the change.
+    Before,
+    /// Let through from then till a frame drawn since its cells were settled was acknowledged: a
+    /// fault, whatever came of it.
+    Guarded,
+    /// Let through after that.
+    Settled,
+}
+
+#[cfg(unix)]
+impl Taken {
+    /// Each press in turn. A frame whose acknowledgement waited for input proves nothing by its
+    /// line, so a press after one counts as `Guarded`.
+    fn each(trace: &str) -> Vec<Self> {
+        let (mut now, mut known, mut each) = (Self::Before, false, Vec::new());
+        // A server writes in the same file, between the window's lines.
+        for line in trace.lines().filter(|line| line.contains(" window ")) {
+            if line.contains("window changed: no press is taken") {
+                (now, known) = (Self::Guarded, false);
+            } else if line.contains("window knows its cells again") {
+                known = true;
+            } else if known && line.contains("window presented frame") && line.ends_with(", acked")
+            {
+                now = Self::Settled;
+            } else if line.contains("window takes mouse Down(Left)") {
+                each.push(now);
+            } else if line.contains("window drops a press: moved") {
+                *each.last_mut().expect("a press to drop") = Self::Dropped;
+            }
+        }
+        each
+    }
+}
+
+/// What a case's two presses come to.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Verdict {
+    /// Both were dropped, as they're to be.
+    Refused,
+    /// One was let through where that's right, and has to have been answered with a no: the case
+    /// is to be done again.
+    Again,
+    Wrong,
+}
+
+/// By the trace alone, whether or not anything was answered: what the window lets through inside
+/// the guard is a fault though a server refuses it after. Only a signal can come after a press
+/// without the window's numbers having told of the change first.
+#[cfg(unix)]
+fn verdict(how: Resized, trace: &str) -> Verdict {
+    let each = Taken::each(trace);
+    let wrong = |taken: &Taken| match taken {
+        Taken::Guarded => true,
+        Taken::Before => how != Resized::Signal,
+        Taken::Dropped | Taken::Settled => false,
+    };
+    if each.len() != 2 || each.iter().any(wrong) {
+        Verdict::Wrong
+    } else if each == [Taken::Dropped; 2] {
+        Verdict::Refused
+    } else {
+        Verdict::Again
+    }
+}
+
+/// Whether the person said no, which a timeout, with the same code, or a failure isn't.
+#[cfg(unix)]
+fn denied(out: &std::process::Output) -> bool {
+    out.status.code() == Some(5)
+        && String::from_utf8_lossy(&out.stderr).contains("the person said no to starting")
+}
+
+/// Each of a case's presses counts, answered or not: one let through inside the guard is a fault,
+/// and one before a signal was heard or after the settled frame isn't, by the trace's words.
+#[test]
+#[cfg(unix)]
+fn a_press_let_through_is_placed_by_the_trace() {
+    let (changed, known) = (
+        "1 1 window changed: no press is taken\n",
+        "1 1 window knows its cells again\n",
+    );
+    let (down, drop) = (
+        "1 1 window takes mouse Down(Left)\n",
+        "1 1 window drops a press: moved\n",
+    );
+    let acked = "1 1 window presented frame 4 at 160x44, acked\n";
+    let waits = "1 1 window presented frame 4 at 160x44, acked after the keys waiting\n";
+    let server = "1 2 server sent a frame\n";
+    use Verdict::{Again, Refused, Wrong};
+    for (trace, told, signal) in [
+        (vec![changed, down, drop, down, drop], Refused, Refused),
+        (
+            vec![changed, down, server, drop, down, drop],
+            Refused,
+            Refused,
+        ),
+        // The second is let through, though the first was dropped and nothing may answer.
+        (vec![changed, down, drop, down], Wrong, Wrong),
+        // And though the first was fair, and said no.
+        (vec![down, changed, down], Wrong, Wrong),
+        (vec![down, changed, down, drop], Wrong, Again),
+        (vec![down, down, changed], Wrong, Again),
+        (vec![changed, down, down], Wrong, Wrong),
+        (vec![changed, acked, down, down, drop], Wrong, Wrong),
+        (vec![changed, known, down, down, drop], Wrong, Wrong),
+        (vec![changed, known, waits, down, down], Wrong, Wrong),
+        (vec![changed, known, acked, down, down], Again, Again),
+        (vec![changed, down, drop, known, acked, down], Again, Again),
+        (
+            vec![changed, known, acked, changed, down, down],
+            Wrong,
+            Wrong,
+        ),
+        // One of them isn't there yet.
+        (vec![changed, down, drop], Wrong, Wrong),
+    ] {
+        let text = trace.concat();
+        assert_eq!(verdict(Resized::Told, &text), told, "{trace:?}");
+        assert_eq!(verdict(Resized::Signal, &text), signal, "{trace:?}");
+    }
+}
+
+/// A press that comes as the window changes answers nothing till it's known how big its cells
+/// are, and a frame has been painted since: they may have changed already, and Deny, where the
+/// terminal then shows it, was Always Allow Here by the size Cellix still had. It's said, and
+/// Deny denies once that's settled, whatever the terminal says or doesn't (#316, codex-review on
+/// the 200 ms before the terminal is asked).
+#[test]
+#[cfg(unix)]
+fn a_press_as_the_window_changes_allows_nothing() {
+    let case = |mode: &str, how: Resized, wrong: &mut Vec<String>| -> Option<()> {
+        let case = format!("server {mode:?}, {how:?}");
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        // Short, since a socket's path has to fit in about a hundred bytes.
+        let cache = tempfile::tempdir_in("/tmp").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let env = [
+            ("HOME", home.path()),
+            ("XDG_CACHE_HOME", cache.path()),
+            ("CELLIX_SERVER", Path::new(mode)),
+        ];
+        let _stop = StopServer::new(&root, &env);
+        let mut window = PixelWindow::start(&root, home.path(), mode, cache.path());
+        window.wait("no page", |w| w.says("hello from a file"));
+        let answered = ask_to_start(&root, home.path(), cache.path());
+        window.wait("no card", |w| {
+            w.beside("Deny", "Always Allow Here").is_some()
+        });
+        if how == Resized::NoPixels {
+            // It says some first, so that they can go.
+            window.window_has_cells_of(window.cell);
+            std::thread::sleep(READ * 3);
+        }
+        std::thread::sleep(READ * 3);
+        let (deny, always, y) = window.beside("Deny", "Always Allow Here").unwrap();
+        let old = window.cell.0;
+        let changes = matches!(how, Resized::Told | Resized::Silent);
+        // On Deny as the terminal shows it from now, where its cells have changed.
+        let pressed = if changes {
+            let times = |wide| f32::from(wide) / f32::from(old);
+            let (from, to) = (("Deny", deny), ("Always Allow Here", always));
+            let (along, wide) = PixelWindow::lands(from, to, times);
+            let across = ((deny + along) * f32::from(wide)) as usize;
+            Pressed::new(from, Some(to), (wide, old), (across, y))
+        } else {
+            let across = (deny * f32::from(old)) as usize;
+            Pressed::new(("Deny", deny), None, (old, old), (across, y))
+        };
+        let high = window.cell.1;
+        window.answers_cells_of(match how {
+            Resized::Told => Some(pressed.made),
+            Resized::Same | Resized::Signal => Some(old),
+            Resized::Silent | Resized::NoPixels => None,
+        });
+        let before = window.traced().len();
+        match how {
+            Resized::Told | Resized::Silent => window.window_has_cells_of((pressed.made, high)),
+            Resized::Same => {
+                window.window_has_cells_of((old + 1, high));
+                window.window_has_cells_of((old, high));
+            }
+            Resized::NoPixels => window.window_has_cells_of((0, 0)),
+            Resized::Signal => {
+                let pid = window.screen.child.process_id().unwrap() as i32;
+                // SAFETY: a signal to the Cellix this test started.
+                assert_eq!(unsafe { libc::kill(pid, libc::SIGWINCH) }, 0);
+            }
+        }
+        // Twice: it's said once.
+        let press = PixelWindow::press_at(pressed.pixel.0, y);
+        window.screen.send(&[press.clone(), press].concat());
+        eprintln!("{case}: {}", pressed.words);
+        // Both, to their releases, before anything is judged or pressed again.
+        let ups = |trace: &str| trace.matches("window takes mouse Up(Left)").count();
+        window.wait("the presses never came", |w| {
+            ups(&w.traced()[before..]) >= 2
+        });
+        let trace = window.traced()[before..].to_owned();
+        let verdict = verdict(how, &trace);
+        let within = if verdict == Verdict::Again {
+            WAIT
+        } else {
+            Duration::from_millis(500)
+        };
+        let answer = answered.recv_timeout(within).ok();
+        let right = match (verdict, &answer) {
+            (Verdict::Refused, None) => true,
+            (Verdict::Again, Some(out)) if denied(out) => {
+                eprintln!("{case}: again, {:?}", Taken::each(&trace));
+                return None;
+            }
+            _ => false,
+        };
+        if !right {
+            wrong.push(format!(
+                "{case}: {}: {verdict:?}, {:?}, answered {answer:?}\n{trace}",
+                pressed.words,
+                Taken::each(&trace)
+            ));
+            return Some(());
+        }
+        if !window.says_soon("It moved as you pressed") {
+            wrong.push(format!("{case}: never said\n{trace}"));
+        }
+        // Then it answers again, by itself.
+        window.cell.0 = pressed.made;
+        let deadline = Instant::now() + WAIT;
+        let out = loop {
+            let (x, _, y) = window.beside("Deny", "Always Allow Here").expect("a card");
+            window.screen.send(&window.press(x, y));
+            match answered.recv_timeout(Duration::from_secs(1)) {
+                Ok(out) => break out,
+                Err(_) => assert!(
+                    Instant::now() < deadline,
+                    "{case}: takes no press again:\n{}",
+                    trace_end(&window.text.with_file_name("trace.txt"))
+                ),
+            }
+        };
+        assert!(denied(&out), "{case}: {out:?}");
+        Some(())
+    };
+    let ways = |mode: &str| {
+        let mut wrong = Vec::new();
+        for how in [
+            Resized::Told,
+            Resized::Silent,
+            Resized::Same,
+            Resized::NoPixels,
+            Resized::Signal,
+        ] {
+            if (0..5).all(|_| case(mode, how, &mut wrong).is_none()) {
+                wrong.push(format!("server {mode:?}, {how:?}: never refused"));
+            }
+        }
+        wrong
+    };
+    let wrong = std::thread::scope(|scope| {
+        let server = scope.spawn(|| ways(""));
+        let mut wrong = ways("local");
+        wrong.extend(server.join().unwrap());
+        wrong
+    });
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The wheel goes on as the window changes, though a press in the same read is refused.
+#[test]
+#[cfg(unix)]
+fn the_wheel_goes_on_as_the_window_changes() {
+    for mode in ["local", ""] {
+        let dir = project();
+        let long: String = (1..200).map(|n| format!("line {n}.\n")).collect();
+        std::fs::write(dir.path().join("hello.txt"), long).unwrap();
+        let cache = tempfile::tempdir_in("/tmp").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let env = [
+            ("HOME", home.path()),
+            ("XDG_CACHE_HOME", cache.path()),
+            ("CELLIX_SERVER", Path::new(mode)),
+        ];
+        let _stop = StopServer::new(dir.path(), &env);
+        let mut window = PixelWindow::start(dir.path(), home.path(), mode, cache.path());
+        window.wait("no page", |w| w.says("line 1."));
+        std::thread::sleep(READ);
+        window.answers_cells_of(Some(20));
+        window.window_has_cells_of((20, 40));
+        let wheel = "\x1b[<65;1500;800M".repeat(8);
+        let press = String::from_utf8(PixelWindow::press_at(1500, 800)).unwrap();
+        window.screen.send(format!("{wheel}{press}").as_bytes());
+        window.wait("the press was taken", |w| {
+            w.traced().contains("window drops a press: moved")
+        });
+        window.wait("never scrolled", |w| !w.says("line 1."));
+    }
+}
+
+/// A file dragged from the Explorer over an agent, and let go of once the window has changed: it
+/// goes to no agent. Let go of at once, when its cells are of another size, it's on the agent by
+/// the size Cellix still had (codex-review on the release of a drag in the doubt after a resize).
+/// Where its columns changed instead, 160 to 260 with the side pane at the left, the pane has
+/// widened over where the file was picked up, and it's let go of on the agent as painted since.
+#[test]
+#[cfg(unix)]
+fn a_file_let_go_of_as_the_window_changes_goes_to_no_agent() {
+    let case = |mode: &str, columns: bool| {
+        let case = format!("server {mode:?}, columns {columns}");
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        let cache = tempfile::tempdir_in("/tmp").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let env = [
+            ("HOME", home.path()),
+            ("XDG_CACHE_HOME", cache.path()),
+            ("CELLIX_SERVER", Path::new(mode)),
+        ];
+        let _stop = StopServer::new(&root, &env);
+        let side = if columns {
+            r#","side_pane":"left""#
+        } else {
+            ""
+        };
+        let mut window = PixelWindow::start_set(&root, home.path(), mode, cache.path(), side);
+        window.wait("no page", |w| w.says("hello from a file"));
+        let answered = ask_to_start(&root, home.path(), cache.path());
+        window.wait("no card", |w| w.beside("Allow", "Deny").is_some());
+        std::thread::sleep(READ * 3);
+        let (allow, _, y) = window.beside("Allow", "Deny").unwrap();
+        window.screen.send(&window.press(allow, y));
+        let out = answered.recv_timeout(WAIT).expect("allowed");
+        assert!(out.status.success(), "{case}: {out:?}");
+        // The pane doesn't open for it by itself: by its icon, then by the agent's tab.
+        window.wait("no icon", |w| !w.places("◫").is_empty());
+        let (icon, y) = window.places("◫")[0];
+        window.screen.send(&window.press(icon + 0.5, y));
+        window.wait("no pane", |w| w.says("HOW IT WORKS"));
+        std::thread::sleep(READ);
+        let topmost = |places: Vec<(f32, usize)>| places.into_iter().min_by_key(|(_, y)| *y);
+        let (tab, y) = topmost(window.places("helper")).expect("the agent's tab");
+        window.screen.send(&window.press(tab + 1.0, y));
+        window.wait("the agent isn't in front", |w| w.says("fake agent up"));
+        std::thread::sleep(READ);
+        let wide = f32::from(window.cell.0);
+        let at = |(x, y): (f32, usize)| ((x * wide) as usize + 1, y + 1);
+        let leftmost = |places: Vec<(f32, usize)>| {
+            (places.into_iter())
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+                .unwrap()
+        };
+        let file = leftmost(window.places("other.txt"));
+        let agent = leftmost(window.places("fake agent up"));
+        let ((x, y), (to, down)) = (at((file.0 + 1.0, file.1)), at((agent.0 + 2.0, agent.1)));
+        let near = x + 40;
+        window
+            .screen
+            .send(format!("\x1b[<0;{x};{y}M\x1b[<32;{near};{y}M\x1b[<32;{to};{down}M").as_bytes());
+        window.wait("nothing dragged", |w| w.says("Drop to give other.txt"));
+        let said = |w: &PixelWindow| w.says("The window changed size: drag it again");
+        let (to, down) = if columns {
+            window.answers_cells_of(Some(window.cell.0));
+            window.window_is((260, PixelWindow::CELLS.1), window.cell);
+            window.wait("the drag wasn't let go of", said);
+            window.wait("no frame of the new size", |w| {
+                w.traced().contains("at 260x") && w.says("fake agent up")
+            });
+            std::thread::sleep(READ * 2);
+            let agent = leftmost(window.places("fake agent up"));
+            at((agent.0 + 2.0, agent.1))
+        } else {
+            window.answers_cells_of(Some(20));
+            window.window_has_cells_of((20, 40));
+            (to, down)
+        };
+        let ups = |w: &PixelWindow| w.traced().matches("window read mouse Up(Left)").count();
+        let before = ups(&window);
+        let up = format!("\x1b[<0;{to};{down}m");
+        window.screen.send(up.as_bytes());
+        // It's said before the release is taken, so that has to have come too.
+        window.wait("the release never came", |w| ups(w) > before);
+        window.wait("the drag wasn't let go of", |w| {
+            said(w) || w.says("Gave other.txt")
+        });
+        std::thread::sleep(READ * 2);
+        assert!(!window.says("Gave other.txt"), "{case}");
+        assert!(!window.says("@other.txt"), "{case}");
+        if columns {
+            // The agent does stand where the file was picked up: another drag there is offered.
+            assert!(!window.says("Drop to give other.txt"), "{case}");
+            let (from, row) = at(leftmost(window.places("other.txt")));
+            let (from, near) = (from + 19, from + 60);
+            let drag = format!("\x1b[<0;{from};{row}M\x1b[<32;{near};{row}M\x1b[<32;{x};{y}M");
+            window.screen.send(drag.as_bytes());
+            window.wait("no agent where the file was picked up", |w| {
+                w.says("Drop to give other.txt")
+            });
+        }
+    };
+    std::thread::scope(|scope| {
+        for mode in ["local", ""] {
+            for columns in [false, true] {
+                scope.spawn(move || case(mode, columns));
+            }
+        }
     });
 }
 

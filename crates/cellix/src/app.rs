@@ -18948,7 +18948,7 @@ impl App {
     /// file to the agent beside the one meant (#316). What a release would do something with is
     /// let go of here, and said; an edge stays where it was brought. A selection stands as it
     /// is, without scrolling on, and its release ends it.
-    fn let_go_of_drags(&mut self) {
+    pub(crate) fn let_go_of_drags(&mut self) {
         let tab = self.view.tab_drag.take().is_some_and(|drag| drag.moving);
         let file = self.view.file_drag.take().is_some_and(|drag| drag.moved);
         let pages = self.cancel_drag();
@@ -18965,6 +18965,13 @@ impl App {
         if tab || file || pages || held {
             self.say(LET_GO);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn drags(&self) -> bool {
+        self.view.file_drag.is_some()
+            || self.view.tab_drag.is_some()
+            || self.view.drag != Drag::None
     }
 
     /// Lets go of a press in the Preview, putting the pages back where they were. Returns

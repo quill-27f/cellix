@@ -21227,5 +21227,33 @@
     "title": "A press read with a paste and a new cell size gives another workspace nothing",
     "test": "a_paste_goes_to_no_other_workspace_as_the_cell_size_changes",
     "passes": true
+  },
+  {
+    "id": "no-press-as-the-window-changes",
+    "milestone": 17,
+    "title": "A press as the window changes size answers nothing till its cells are known and shown",
+    "test": "a_press_as_the_window_changes_allows_nothing",
+    "passes": true
+  },
+  {
+    "id": "the-wheel-goes-on-as-the-window-changes",
+    "milestone": 17,
+    "title": "The wheel scrolls as the window changes size, though a press then is refused",
+    "test": "the_wheel_goes_on_as_the_window_changes",
+    "passes": true
+  },
+  {
+    "id": "a-file-dropped-as-the-window-changes",
+    "milestone": 17,
+    "title": "A file let go of as the window changes size goes to no agent",
+    "test": "a_file_let_go_of_as_the_window_changes_goes_to_no_agent",
+    "passes": true
+  },
+  {
+    "id": "a-resize-lets-go-of-its-own-drags",
+    "milestone": 17,
+    "title": "A terminal window's resize lets go of its own drags, no other window's and no Desktop's",
+    "test": "an_unchanged_resize_lets_go_of_that_terminals_drags_alone",
+    "passes": true
   }
 ]
