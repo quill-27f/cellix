@@ -841,3 +841,24 @@ fn a_job_that_may_not_be_stopped_is_offered_no_stop_by_row_key_or_question() {
     assert!(!text.contains("Keep Running"), "{text}");
     assert_eq!(spaces.take_job_stop(), None);
 }
+
+#[test]
+fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let words = "programs that ran only a moment";
+    assert!(screen(&spaces).text().contains(words));
+    key(&mut spaces, Key::Char('c'));
+    let grid = screen(&spaces);
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("Everything else")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    mouse(&mut spaces, MouseKind::Move, (x + 1, y));
+    let text = screen(&spaces).text();
+    let tip = format!("Everything else, and {words}");
+    assert!(text.contains(&tip), "{text}");
+}

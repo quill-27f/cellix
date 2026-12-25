@@ -265,11 +265,17 @@ impl Page {
                 }
             }
         }
+        // A program that starts and ends between two readings is counted in nothing of
+        // Cellix's, so its CPU is here. Memory is what's held at the reading.
+        let note = match busy.elsewhere.cpu {
+            Some(_) => "not Cellix’s, and programs that ran only a moment",
+            None => "not Cellix’s",
+        };
         rows.push(Line {
             key: Key::Elsewhere,
             depth: 0,
             name: "Everything else".to_string(),
-            note: "not Cellix’s".to_string(),
+            note: note.to_string(),
             icon: (Icon::More, "…"),
             load: busy.elsewhere,
             ended: false,
@@ -844,6 +850,10 @@ fn picture(
         }
         parts_of(ink, (at, wide), (r + 2, rows - 2), area, narrow);
         ink.ground = back;
+        if area.look == Look::Else && on && by_cpu {
+            let words = "Everything else, and programs that ran only a moment";
+            under = Some((at, format!("{words} · {}", area.said)));
+        }
         if area.look == Look::Free && on && !narrow {
             let means = match by_cpu {
                 true => "Idle: cores with nothing to do",
