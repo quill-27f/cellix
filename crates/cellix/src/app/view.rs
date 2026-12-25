@@ -212,6 +212,8 @@ pub struct View {
     >,
     /// The proposed change this window showed in Review, by its number, as its one row (#267).
     pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<super::Version>>,
+    /// Which set of comments (`App::threads_set`) each draw was of.
+    pub(super) comments_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<u64>>,
     /// The buttons on that change's title, as this window showed them, by the change.
     pub(super) title_rows:
         std::cell::RefCell<crate::rows_shown::RowsShown<super::Version, crate::review::HunkButton>>,
@@ -428,6 +430,7 @@ impl View {
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
             change_drawn: std::cell::RefCell::default(),
+            comments_drawn: std::cell::RefCell::default(),
             title_rows: std::cell::RefCell::default(),
             presented: None,
             review_drawn: std::cell::RefCell::default(),
@@ -728,6 +731,33 @@ impl App {
             self.views.programs_by = None;
         }
         self.views.program_copies.retain(|(by, ..)| *by != view);
+    }
+
+    /// Whether a menu is open in any window.
+    pub(super) fn menu_open(&self) -> bool {
+        let mut views = self.views.parked_views().chain([&self.view]);
+        views.any(|view| matches!(view.overlay, Overlay::Menu(_)))
+    }
+
+    /// Closes the menu open in any window, as what it was opened on is no longer there.
+    pub(super) fn close_menus(&mut self) {
+        let parked = self.views.parked.iter_mut().map(|(_, view)| view);
+        for view in parked.chain([&mut self.view]) {
+            if matches!(view.overlay, Overlay::Menu(_)) {
+                view.overlay = Overlay::None;
+            }
+        }
+    }
+
+    /// Lets go a prompt written for the agent and not yet taken, in any window.
+    pub(super) fn drop_outgoing(&mut self) -> bool {
+        let parked = self.views.parked.iter_mut().map(|(_, view)| view);
+        let mut any = false;
+        // Every window's, not only up to the first that has one.
+        for view in parked.chain([&mut self.view]) {
+            any |= view.outgoing_prompt.take().is_some();
+        }
+        any
     }
 
     /// The windows' views, of which `is` says yes.

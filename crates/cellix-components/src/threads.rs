@@ -165,6 +165,8 @@ pub enum Hit {
     DismissValidation(u32, Option<usize>),
     /// From the top of the pane: puts back what the last action there changed.
     Undo,
+    /// Whose comments are kept, where the file isn't as Cellix last had it.
+    ChooseComments,
     /// Opens the doc a comment is on, in the browser.
     OpenInDoc(u32),
     /// From the top of the pane: Validate or Polish every comment of the reviewer's that has
@@ -219,6 +221,8 @@ const POLISH_ALL: &str = "Polish All";
 const POST_ALL: &str = "Post All Drafts";
 const STOP: &str = "Stop";
 const UNDO: &str = "Undo";
+/// Asks whose comments are kept, where their file isn't Cellix's to write.
+const CHOOSE: &str = "Choose\u{2026}";
 
 fn yours(thread: &Thread) -> bool {
     thread.author.is_empty() && thread.suggested_by.is_empty()
@@ -311,6 +315,8 @@ fn posting_of(thread: &Thread) -> Option<PostState> {
     }
     Some(match remote.state {
         Sent::Draft => PostState::Draft,
+        // Whether it got there isn't known: posted again, or not, by the person.
+        Sent::Posting if remote.doubted => PostState::Failed,
         Sent::Posting => PostState::Posting,
         Sent::Failed { .. } => PostState::Failed,
         Sent::Posted { .. } => PostState::Posted,
@@ -323,6 +329,8 @@ fn reply_posting(reply: &Reply) -> Option<PostState> {
     let remote = reply.remote.as_ref().filter(|_| reply.author == YOU)?;
     Some(match remote.state {
         Sent::Draft => PostState::Draft,
+        // Whether it got there isn't known: posted again, or not, by the person.
+        Sent::Posting if remote.doubted => PostState::Failed,
         Sent::Posting => PostState::Posting,
         Sent::Failed { .. } => PostState::Failed,
         Sent::Posted { .. } => PostState::Posted,
@@ -920,6 +928,8 @@ enum Line {
     BulkRun(String, bool),
     /// At the very top: what the last action did, and Undo.
     Undone(String),
+    /// Over that, while the comments' file isn't theirs to write: what's asked, and Choose.
+    Choose(String),
     Gap,
 }
 
@@ -940,6 +950,20 @@ enum Words {
     Failed,
 }
 
+/// Why a comment or a reply isn't known to be on its doc, as its card says it: a post that
+/// failed, or one whose end nobody here can know.
+fn unposted_why(remote: Option<&cellix_wire::review::threads::Remote>) -> Option<String> {
+    use cellix_wire::review::threads::Sent;
+    let remote = remote?;
+    match &remote.state {
+        Sent::Failed { why } => Some(format!("Couldn't post it: {why}")),
+        Sent::Posting if remote.doubted => {
+            Some("May have been posted. Check the document before you retry.".to_string())
+        }
+        _ => None,
+    }
+}
+
 /// What a remote comment's pill says of where it stands, by the time `now`.
 fn remote_pill(thread: &Thread, now: u64) -> Option<(String, Words)> {
     use cellix_wire::review::threads::Sent;
@@ -949,6 +973,7 @@ fn remote_pill(thread: &Thread, now: u64) -> Option<(String, Words)> {
         .filter(|_| thread.author.is_empty())?;
     Some(match &remote.state {
         Sent::Draft => ("Draft, not posted yet".to_string(), Words::Unposted),
+        Sent::Posting if remote.doubted => ("May have been posted".to_string(), Words::Failed),
         Sent::Posting => ("Posting\u{2026}".to_string(), Words::Unposted),
         Sent::Failed { .. } => ("Not posted".to_string(), Words::Failed),
         Sent::Posted { at } => {
@@ -1962,7 +1987,7 @@ pub struct View<'a> {
     /// What the last action that can be undone did, while Undo is offered.
     pub undo: Option<(&'a str, &'a UndoKey)>,
     /// The comments couldn't be written to their file, and are only here till they are.
-    pub unsaved: bool,
+    pub unsaved: Option<Unsaved>,
     /// What lays out and draws a card's Markdown, as this client has it (`markdown`): the
     /// page's layout in the terminal and on the frame route, words as written without it.
     pub markdown: &'a dyn Markdown,
@@ -2178,7 +2203,7 @@ impl Default for View<'_> {
             polish: None,
             bulk: None,
             undo: None,
-            unsaved: false,
+            unsaved: None,
             markdown: &Plain,
         }
     }
@@ -3177,8 +3202,34 @@ pub fn place_of(thread: &Thread) -> String {
     }
 }
 
-/// Over the list while the comments' file can't be written.
-const UNSAVED: &str = "These comments aren't saved yet. Cellix keeps trying.";
+/// Why the comments aren't in their file, which stands over the list while it's so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Unsaved {
+    /// It can't be written now, and is tried again.
+    Trying,
+    /// Another program wrote it since: the person says whose are kept.
+    Changed,
+    /// What's there can't be read: the person says whether it's put aside.
+    Unread,
+    /// A folder or a link is there, which only the person moves.
+    InTheWay,
+}
+
+impl Unsaved {
+    fn said(self) -> &'static str {
+        match self {
+            Self::Trying => "These comments aren't saved yet. Cellix keeps trying.",
+            Self::Changed => {
+                "These comments aren't saved. The comments file was changed elsewhere."
+            }
+            Self::Unread => "These comments aren't saved. The comments file can't be read.",
+            Self::InTheWay => {
+                "These comments aren't saved. What's at .cellix/threads.json isn't a file: \
+                 move it away."
+            }
+        }
+    }
+}
 
 fn lay_out(
     (threads, draft, agent, resolved, view): Shown,
@@ -3196,9 +3247,14 @@ fn lay_out(
     } else {
         head_width * 100.0 / f32::from(SMALL)
     };
-    if view.unsaved {
-        let hint = wrap(UNSAVED, hint_width, measure);
+    if let Some(unsaved) = view.unsaved {
+        let hint = wrap(unsaved.said(), hint_width, measure);
         out.extend(hint.into_iter().map(Line::EmptyHint));
+        match unsaved {
+            Unsaved::Trying | Unsaved::InTheWay => {}
+            Unsaved::Changed => out.push(Line::Choose("Keep yours or theirs?".to_string())),
+            Unsaved::Unread => out.push(Line::Choose("Put it aside?".to_string())),
+        }
         out.push(Line::Gap);
     }
     if let Some((said, key)) = view.undo {
@@ -3452,11 +3508,7 @@ fn lay_out(
         // Where a post failed, why, in the agent's words or a sign-in's, in the error's
         // colour, across the card as small words go. The pill and the bar say a post is under
         // way, so the card doesn't say it a third time.
-        if let Some(cellix_wire::review::threads::Sent::Failed { why }) =
-            thread.remote.as_ref().map(|r| &r.state)
-            && !short
-        {
-            let said = format!("Couldn't post it: {why}");
+        if let Some(said) = unposted_why(thread.remote.as_ref()).filter(|_| !short) {
             let room = small_width(width, measure);
             out.extend(wrap(&said, room, measure).into_iter().map(Line::Failure));
         }
@@ -3485,6 +3537,9 @@ fn lay_out(
             let author = match sent {
                 Some(PostState::Draft) => format!("{author} \u{b7} Draft"),
                 Some(PostState::Posting) => format!("{author} \u{b7} Posting\u{2026}"),
+                Some(PostState::Failed) if reply.remote.as_ref().is_some_and(|r| r.doubted) => {
+                    format!("{author} \u{b7} May have been posted")
+                }
                 Some(PostState::Failed) => format!("{author} \u{b7} Not posted"),
                 Some(PostState::Posted) if reply.author == YOU => format!("{author} \u{b7} Posted"),
                 _ => author,
@@ -3518,10 +3573,7 @@ fn lay_out(
             }
             picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             // Not on the doc yet: why a post failed, and the buttons that post it or copy it.
-            if let Some(cellix_wire::review::threads::Sent::Failed { why }) =
-                reply.remote.as_ref().map(|r| &r.state)
-            {
-                let said = format!("Couldn't post it: {why}");
+            if let Some(said) = unposted_why(reply.remote.as_ref()) {
                 out.extend(
                     wrap(&said, small_width(width, measure), measure)
                         .into_iter()
@@ -4196,6 +4248,10 @@ pub fn hit(
         Line::Undone(_) => {
             let (cells, at) = end_button(UNDO, area, view, measure);
             (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::Undo)
+        }
+        Line::Choose(_) => {
+            let (cells, at) = end_button(CHOOSE, area, view, measure);
+            (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::ChooseComments)
         }
         Line::Deliver(count) => {
             let (cells, at) = deliver_button(area, (*count, shown.2), view, measure);
@@ -5431,10 +5487,15 @@ pub fn draw(
                     grid.nudge_since(from, head_end(area, view).1);
                 }
             }
-            Line::Undone(said) => {
+            Line::Undone(said) | Line::Choose(said) => {
                 // What was done and the key that undoes it, small, with Undo at the row's end.
+                let button = if matches!(line, Line::Choose(_)) {
+                    CHOOSE
+                } else {
+                    UNDO
+                };
                 let start = head(area);
-                let (cells, x) = end_button(UNDO, area, view, measure);
+                let (cells, x) = end_button(button, area, view, measure);
                 let room = x.saturating_sub(1).min(right);
                 grid.label_at(f32::from(start), start, y, said, body, room, SMALL);
                 let from = grid.painted_so_far();
@@ -5448,7 +5509,7 @@ pub fn draw(
                     fg: theme.text.fg,
                     ..body
                 };
-                grid.button(x, y, &cells, UNDO, fill, style);
+                grid.button(x, y, &cells, button, fill, style);
                 grid.nudge_since(from, head_end(area, view).1);
             }
             Line::Deliver(count) => {

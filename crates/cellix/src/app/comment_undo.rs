@@ -64,6 +64,13 @@ pub(super) struct CommentUndo {
 }
 
 impl CommentUndo {
+    /// The comments are others now: nothing done to those before is undone on these.
+    pub fn forget_all(&mut self) {
+        self.stack.clear();
+        self.notes.clear();
+        self.lit = false;
+    }
+
     fn touched(&mut self) -> impl Iterator<Item = &mut Touched> {
         self.stack.iter_mut().flat_map(|undone| &mut undone.threads)
     }
@@ -313,6 +320,7 @@ impl App {
         }
         self.comment_undo.lit = true;
         self.say_done(format!("{what} \u{b7} {}", self.undo_hint()));
+        self.ask_whose_comments();
     }
 
     /// Takes back what the last comment action did, and nothing that came after it. Where
@@ -348,6 +356,7 @@ impl App {
             said += " \u{b7} an agent has it as it was before the undo";
         }
         self.say_done(said);
+        self.ask_whose_comments();
     }
 
     /// The key that undoes the last comment action, while it would: a comment or a reply being

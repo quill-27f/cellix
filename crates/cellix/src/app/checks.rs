@@ -107,17 +107,11 @@ impl App {
             let Some(reply) = thread.replies.get(n).filter(|r| r.author == YOU) else {
                 return false;
             };
-            let posted = reply.remote.as_ref().is_some_and(|r| {
-                !matches!(
-                    r.state,
-                    cellix_review::threads::Sent::Draft
-                        | cellix_review::threads::Sent::Failed { .. }
-                )
-            });
+            let posted = reply.remote.as_ref().is_some_and(|r| r.fixed());
             return !thread.resolved && !(job == Job::Polish && posted);
         }
         let yours = thread.author.is_empty() && thread.suggested_by.is_empty();
-        let posted = thread.remote.is_some() && !thread.unposted();
+        let posted = thread.remote.as_ref().is_some_and(|r| r.fixed());
         yours && !thread.resolved && !(job == Job::Polish && posted)
     }
 

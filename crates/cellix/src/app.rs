@@ -707,6 +707,25 @@ const CHANGE_MOVED_KEPT: &str =
 const CHANGE_NOT_SEEN: &str = "Look at the change first, then answer";
 const CHANGE_COVERED: &str = "Something covers part of the change: close it, then answer";
 
+/// What Save Mine and Take Theirs were asked about: the comments here, at this many changes,
+/// and the very file in their way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct WhoseAsked {
+    changes: u64,
+    there: cellix_review::threads::Entry,
+}
+
+/// Said where the comments became another set while one waited to be sent.
+const ASK_AGAIN: &str = "The comments changed. Ask again.";
+
+/// Why the comments aren't in their file.
+#[derive(Clone, Debug)]
+struct Unsaved {
+    why: String,
+    /// It isn't written over, as it's another's: the person says what's kept.
+    refused: Option<cellix_review::threads::Refused>,
+}
+
 /// A plan an agent is waiting on an answer for.
 struct PendingPlan {
     path: PathBuf,
@@ -931,6 +950,10 @@ enum Choice {
     Worktree(WorktreeChoice),
     /// Quits though the comments couldn't be saved, as they were at this many changes.
     QuitLosingComments(u64),
+    /// The comments here go in the file, and what's there is put aside.
+    SaveMine(WhoseAsked),
+    /// The comments in the file are taken in, and those here are kept in a file beside it.
+    TakeTheirs(WhoseAsked),
     /// Take a remote doc and its comments off this machine, by its folder's name.
     EndReview(String),
     /// Delete a role's file, the person having said Delete.
@@ -1413,6 +1436,8 @@ impl Choice {
             | Choice::DeleteComment(_)
             | Choice::DiscardHunk(_)
             | Choice::QuitLosingComments(_)
+            | Choice::SaveMine(_)
+            | Choice::TakeTheirs(_)
             | Choice::PostAll
             | Choice::RemoveAgent(_)
             | Choice::DeleteLayout(_)
@@ -2404,7 +2429,19 @@ pub struct App {
     threads_top: std::cell::Cell<u32>,
     /// Why the comments' file couldn't be written, while what's here isn't in it: each tick
     /// tries again, and a quit asks (`save_threads_again`).
-    threads_unsaved: RefCell<Option<String>>,
+    threads_unsaved: RefCell<Option<Unsaved>>,
+    /// Their file's time and length as it was last looked at (`look_at_threads`).
+    threads_stamp: Option<(std::time::SystemTime, u64)>,
+    /// Which set of comments these are: another once their file was taken in as another program
+    /// wrote it. What goes by a comment's number is about its own set's, as the same number may
+    /// be another comment's in the next.
+    threads_set: u64,
+    /// The comment being answered or changed, as it was when that began: what's written outlasts
+    /// it (`free_draft`).
+    draft_on: Option<Thread>,
+    /// The file in the comments' way couldn't be put aside, nor these beside it, when the
+    /// person chose: a quit offers to go without them.
+    comments_stuck: bool,
     /// The changes the person just said to quit without, while that quit is looked at.
     threads_let_go: Option<u64>,
     tests: Vec<TestRun>,
@@ -3007,6 +3044,10 @@ impl App {
             threads_changes: 0,
             threads_top: std::cell::Cell::new(threads_top),
             threads_unsaved: RefCell::new(None),
+            threads_stamp: None,
+            threads_set: 0,
+            draft_on: None,
+            comments_stuck: false,
             threads_let_go: None,
             tests: Vec::new(),
             inbox: Inbox::default(),
@@ -5875,6 +5916,32 @@ impl App {
         (self.change_presented() == Some(front)).then_some(front)
     }
 
+    /// Whether this window has shown the comments as they are now, and not another set's cards,
+    /// by its client's word (`change_presented`): a number on those may be another comment's.
+    /// With none ever taken in there's only the one.
+    fn comments_presented(&self) -> bool {
+        if self.threads_set == 0 {
+            return true;
+        }
+        let draws = self.view.draws.borrow();
+        let mut drawn = self.view.comments_drawn.borrow_mut();
+        drawn.at(&draws, 0).is_some_and(|(set, since)| {
+            let seen = crate::rows_shown::stood(since, self.clock.now(), std::time::Duration::ZERO);
+            seen && *set == self.threads_set
+        })
+    }
+
+    /// The gate for every press on a comment: where the window still shows the set before, it
+    /// does nothing, says so, and asks for a frame, as the new one may look the same.
+    fn comments_pressable(&self) -> bool {
+        let shown = self.comments_presented();
+        if !shown {
+            self.view.wants_frame.set(true);
+            self.say("The comments were changed elsewhere just now. Look again, then press");
+        }
+        shown
+    }
+
     /// Says why an answer did nothing, and asks for a frame, whatever that shows: a change that
     /// looks like the one it replaced makes none of its own, and could never be presented.
     fn refuse_answer(&self) {
@@ -8199,7 +8266,9 @@ impl App {
         for index in 0..self.editors.len() {
             self.recover_aside(index);
         }
+        self.look_at_threads();
         let _ = self.keep_state_said();
+        self.close_settled_whose();
         // An agent's answer, or a picture it has only now made, arrives between events.
         self.refresh_comment_pictures();
         if let Some(view) = &mut self.dock.pdf {
@@ -8849,6 +8918,19 @@ impl App {
     }
 
     fn finish_draft(&mut self, mut draft: Draft) {
+        // The comment it's on went while it was written: nothing would have its words.
+        if let Some(id) = draft.thread
+            && !draft.text.trim().is_empty()
+            && !self.threads.iter().any(|t| t.id == id)
+        {
+            self.dock.draft = Some(draft);
+            self.free_draft(&[]);
+            self.say(
+                "That comment was deleted while you wrote. Your words are still here, as a new \
+                 comment on the same place.",
+            );
+            return;
+        }
         // A reply being changed is saved where it is now: one before it may have gone.
         if let (Some(id), true, Some(_)) = (draft.thread, draft.editing, draft.reply) {
             let editing = self.editing_reply.take();
@@ -8878,7 +8960,10 @@ impl App {
                 };
                 self.undoable(what, &[id], |app| app.finish_draft_now(draft));
             }
-            _ => self.finish_draft_now(draft),
+            _ => {
+                self.finish_draft_now(draft);
+                self.ask_whose_comments();
+            }
         }
     }
 
@@ -11762,6 +11847,8 @@ impl App {
                 }
             }
             Choice::DiscardHunk(seen) => self.discard_seen(&seen, ""),
+            Choice::SaveMine(asked) => self.save_mine(&asked),
+            Choice::TakeTheirs(asked) => self.take_theirs(&asked),
             Choice::DeleteComment(id) if self.keeps_posting(id, None) => {}
             Choice::DeleteComment(id) => self.undoable("Comment deleted", &[id], |app| {
                 if let Some(at) = app.threads.iter().position(|t| t.id == id) {
@@ -13960,6 +14047,7 @@ impl App {
             PromptAction::Comment(file, line) => {
                 if !name.is_empty() {
                     self.add_comment(file.clone(), *line, name.to_string());
+                    self.ask_whose_comments();
                 }
                 Ok(())
             }
@@ -16129,7 +16217,11 @@ impl App {
         // A server stays while they aren't written (`finish_said`); alone, it's asked.
         let let_go = self.threads_let_go == Some(self.threads_changes);
         if !self.served && self.save_threads_again().is_err() && !let_go {
-            let why = self.threads_unsaved.borrow().clone().unwrap_or_default();
+            if !self.comments_stuck && self.ask_whose_comments() {
+                return;
+            }
+            let unsaved = self.threads_unsaved.borrow().clone();
+            let why = unsaved.map(|u| u.why).unwrap_or_default();
             self.put_question(Confirm {
                 title: "Quit without your comments?".to_string(),
                 detail: format!("They couldn't be saved: {why}. Quit now, and what you last did to them is lost."),
@@ -18721,6 +18813,10 @@ impl App {
         }
         if self.dock.front == Front::Comments {
             let screen = self.dock_panel().unwrap_or(area);
+            let pressed = matches!(mouse.kind, MouseKind::Left | MouseKind::Right);
+            if pressed && !self.comments_pressable() {
+                return true;
+            }
             if mouse.kind == MouseKind::Left {
                 let (threads, resolved) = self.shown_threads();
                 let agent = self.comment_agent().0;
@@ -20931,7 +21027,10 @@ impl App {
         let mut file = self.threads_file.borrow_mut();
         let root = self.workspace.root();
         let saved = cellix_review::threads::save_over(root, &self.threads, &mut file);
-        *self.threads_unsaved.borrow_mut() = saved.as_ref().err().map(ToString::to_string);
+        *self.threads_unsaved.borrow_mut() = saved.as_ref().err().map(|e| Unsaved {
+            why: e.to_string(),
+            refused: cellix_review::threads::Refused::of(e),
+        });
         saved.map_err(|e| io::Error::other(format!("Could not save comments: {e}")))
     }
 
@@ -20946,13 +21045,266 @@ impl App {
         Ok(())
     }
 
+    /// Asks what's kept, where the comments here can't go in their file as it isn't as Cellix
+    /// last had it. Asked after the person's own act, at a quit, and by the pane's Choose:
+    /// never for an agent's reply, which would put it under their typing. Says whether it's so.
+    /// Of what isn't a file nothing is asked: only the person moves it.
+    fn ask_whose_comments(&mut self) -> bool {
+        use cellix_review::threads::Refused;
+        let refused = self
+            .threads_unsaved
+            .borrow()
+            .as_ref()
+            .and_then(|u| u.refused);
+        let Some(refused) = refused.filter(|r| *r != Refused::NotAFile) else {
+            return false;
+        };
+        let Ok(Some(there)) = cellix_review::threads::entry(self.workspace.root()) else {
+            // Gone just now, or it can't be looked at: the next try says which.
+            return false;
+        };
+        let asked = WhoseAsked {
+            changes: self.threads_changes,
+            there,
+        };
+        self.put_question(if refused == Refused::Changed {
+            Confirm {
+                title: "Keep your comments or theirs?".to_string(),
+                detail: "Another program changed the comments file, and your last changes here \
+                         aren't in it. The ones you don't keep stay in a file of their own in \
+                         .cellix."
+                    .to_string(),
+                buttons: vec![
+                    ("Cancel", Choice::Cancel),
+                    ("Take Theirs", Choice::TakeTheirs(asked.clone())),
+                    ("Save Mine", Choice::SaveMine(asked)),
+                ],
+                selected: 0,
+            }
+        } else {
+            Confirm {
+                title: "Put the comments file aside?".to_string(),
+                detail: "It can't be read, so your comments here aren't saved. Save Mine keeps \
+                         it as it is under another name in .cellix, and saves yours."
+                    .to_string(),
+                buttons: vec![
+                    ("Cancel", Choice::Cancel),
+                    ("Save Mine", Choice::SaveMine(asked)),
+                ],
+                selected: 0,
+            }
+        });
+        true
+    }
+
+    /// Whether the comments here and the file in their way are those the question was asked
+    /// of. The save is tried first, as each tick does: it may be all that was needed.
+    fn whose_still(&mut self, asked: &WhoseAsked) -> bool {
+        let _ = self.save_threads_again();
+        let there = cellix_review::threads::entry(self.workspace.root());
+        self.threads_unsaved.borrow().is_some()
+            && self.threads_changes == asked.changes
+            && there.is_ok_and(|there| there.as_ref() == Some(&asked.there))
+    }
+
+    /// Closes the question of whose comments are kept once they're saved: a save tried again
+    /// did it, so there's nothing to choose.
+    fn close_settled_whose(&mut self) {
+        let asked = self.asking.as_ref().is_some_and(|confirm| {
+            let choices = confirm.buttons.iter().map(|(_, choice)| choice);
+            choices
+                .into_iter()
+                .any(|c| matches!(c, Choice::SaveMine(_)))
+        });
+        if asked && self.threads_unsaved.borrow().is_none() {
+            self.asking = None;
+            self.raised = None;
+        }
+    }
+
+    fn save_mine(&mut self, asked: &WhoseAsked) {
+        use cellix_review::threads::Refused;
+        // Asked at a quit, that quit is over: the answer is about the comments.
+        self.cancel_desktop_quit();
+        self.discard_agreed.clear();
+        let theirs = match cellix_review::threads::set_aside(self.workspace.root(), &asked.there) {
+            Ok(name) => format!("What was there is in {name}"),
+            Err(e) if Refused::of(&e) == Some(Refused::Changed) => {
+                let _ = self.save_threads_again();
+                let _ = self.ask_whose_again();
+                return;
+            }
+            Err(e) => {
+                // A quit asks the plain way then, or it could never be done.
+                self.comments_stuck = true;
+                self.say(format!("Could not put the comments file aside: {e}"));
+                return;
+            }
+        };
+        self.comments_stuck = false;
+        match self.write_threads() {
+            Ok(()) => self.say(format!("Your comments are saved. {theirs}")),
+            Err(e) => self.say(format!("{e}. {theirs}")),
+        }
+    }
+
+    fn take_theirs(&mut self, asked: &WhoseAsked) {
+        self.cancel_desktop_quit();
+        self.discard_agreed.clear();
+        let root = self.workspace.root().to_path_buf();
+        let (theirs, file) = cellix_review::threads::read(&root);
+        let Ok(theirs) = theirs else {
+            self.say("The comments file can't be read now. Nothing was changed");
+            return;
+        };
+        let kept = cellix_review::threads::keep_beside(&root, &self.threads);
+        self.take_theirs_over(asked, theirs, file, kept);
+    }
+
+    /// Takes their comments in place of these, once these are `kept` in a file of their own.
+    fn take_theirs_over(
+        &mut self,
+        asked: &WhoseAsked,
+        theirs: Vec<Thread>,
+        file: cellix_review::threads::Known,
+        kept: io::Result<cellix_review::threads::KeptCopy>,
+    ) {
+        // What was read is what was asked about, and the copy of these is where it's said to
+        // be: the last thing looked at before they're let go.
+        let there = |copy: &cellix_review::threads::KeptCopy| {
+            let entry = cellix_review::threads::entry(self.workspace.root());
+            entry.is_ok_and(|there| there.as_ref() == Some(&asked.there))
+                && copy.still_there().is_ok()
+        };
+        match kept {
+            Ok(copy) if !there(&copy) => {
+                let _ = self.save_threads_again();
+                let _ = self.ask_whose_again();
+            }
+            Ok(cellix_review::threads::KeptCopy { name, .. }) => {
+                let waited = self.take_threads(theirs, file);
+                let waited = waited.then(|| format!(". {ASK_AGAIN}"));
+                self.say(format!(
+                    "Their comments are shown now. Yours are in {name}{}",
+                    waited.unwrap_or_default()
+                ));
+            }
+            Err(e) => {
+                self.comments_stuck = true;
+                self.say(format!(
+                    "Could not keep your comments aside: {e}. Nothing was changed"
+                ));
+            }
+        }
+    }
+
+    /// Takes in the comments another program wrote, as an outside change to a file is, while
+    /// nothing of the person's is unsaved, being written or on its way. With something being
+    /// written it waits, and sending that finds the file changed and asks.
+    fn look_at_threads(&mut self) {
+        if self.threads_unsaved.borrow().is_some()
+            || self.dock.draft.is_some()
+            || !self.remote.posts.is_empty()
+            || !self.checks.running.is_empty()
+            || self.asking.is_some()
+            || self.menu_open()
+        {
+            return;
+        }
+        let root = self.workspace.root().to_path_buf();
+        // Taken before the file is read, so a write in between is seen the next time.
+        let stamp = cellix_review::threads::stamp(&root);
+        if stamp.is_none() || stamp == self.threads_stamp {
+            return;
+        }
+        self.threads_stamp = stamp;
+        let (theirs, file) = cellix_review::threads::read(&root);
+        let news = matches!(file, cellix_review::threads::Known::Is(_))
+            && file != *self.threads_file.borrow();
+        if let Ok(theirs) = theirs
+            && news
+            && self.take_threads(theirs, file)
+        {
+            self.say(ASK_AGAIN);
+        }
+    }
+
+    /// These comments, as the file has them, in place of those here: another set, though a
+    /// number may be the same. So all that goes by a number here is let go, or tied anew where
+    /// it's proven, and nothing of it is done to a comment of the new set. Says whether
+    /// something about the old ones waited to be sent to an agent, which is let go with them.
+    fn take_threads(&mut self, theirs: Vec<Thread>, file: cellix_review::threads::Known) -> bool {
+        self.note_numbers();
+        let ours = std::mem::replace(&mut self.threads, theirs);
+        self.note_numbers();
+        *self.threads_file.borrow_mut() = file;
+        self.threads_unsaved.borrow_mut().take();
+        // Questions and posts under way look at this as they end.
+        self.threads_set += 1;
+        self.threads_changes += 1;
+        self.threads_seen = None;
+        self.comment_undo.forget_all();
+        self.checks = checks::Checks::default();
+        self.lit_thread = None;
+        self.comment_changes = None;
+        // Each was written with the old words and numbers, or would be with the new.
+        let review = self.pending_review.take().is_some();
+        let ask = self.pending_ask.take().is_some();
+        let waited = self.drop_outgoing() || review || ask;
+        let news = self.inbox.items.iter();
+        let news = news.filter(|w| matches!(w.target, WaitTarget::Thread(_)));
+        for key in news.map(|w| w.key.clone()).collect::<Vec<_>>() {
+            self.inbox.drop_key(&key);
+        }
+        self.comments_stuck = false;
+        self.close_menus();
+        self.free_draft(&ours);
+        self.follow_posts(&ours);
+        // A note goes to an agent all the same, tied to its comment where that's proven.
+        if let Ok(mut waiting) = self.comments.lock() {
+            let kept = waiting.iter().map(|note| KeptNote::of(note, &ours));
+            let tied = self.find_notes_comments(kept.collect());
+            *waiting = tied;
+        }
+        waited
+    }
+
+    /// What's being written on a comment that's gone stays in its box, as a new
+    /// comment on the same words: the person sends it, or copies it.
+    fn free_draft(&mut self, ours: &[Thread]) {
+        self.editing_reply = None;
+        let on = self.draft_on.take();
+        let Some(draft) = &mut self.dock.draft else {
+            return;
+        };
+        let Some(id) = draft.thread.take() else {
+            return;
+        };
+        draft.editing = false;
+        draft.reply = None;
+        if let Some(its) = ours.iter().chain(&on).find(|t| t.id == id) {
+            draft.file.clone_from(&its.file);
+            draft.line = its.line;
+            draft.quote.clone_from(&its.quote);
+            draft.selection.clone_from(&its.selection);
+            draft.copy = its.copy;
+            draft.basis.clone_from(&its.basis);
+            draft.about.clone_from(&its.about);
+            draft.code = Dialect::of(Path::new(&its.file)).is_none();
+        }
+    }
+
     /// Says what was done to a comment, unless it isn't in the file: that's said then, as it's
     /// what the person has to know.
     fn say_done(&self, done: impl Into<String>) {
-        if let Some(why) = &*self.threads_unsaved.borrow() {
-            self.say(format!(
-                "Could not save comments: {why}. Cellix keeps trying"
-            ));
+        if let Some(Unsaved { why, refused }) = &*self.threads_unsaved.borrow() {
+            use cellix_review::threads::Refused;
+            let next = match refused {
+                Some(Refused::NotAFile) => "",
+                Some(_) => ". Choose what to keep at the top of Comments",
+                None => ". Cellix keeps trying",
+            };
+            self.say(format!("Could not save comments: {why}{next}"));
         } else {
             self.say(done);
         }
@@ -21145,7 +21497,15 @@ impl App {
             polish: Some(&self.checks.polish),
             bulk: self.bulk_shown(),
             undo: self.undo_notice(),
-            unsaved: self.threads_unsaved.borrow().is_some(),
+            unsaved: self.threads_unsaved.borrow().as_ref().map(|unsaved| {
+                use cellix_review::threads::Refused;
+                match unsaved.refused {
+                    None => threads::Unsaved::Trying,
+                    Some(Refused::Changed) => threads::Unsaved::Changed,
+                    Some(Refused::Unread) => threads::Unsaved::Unread,
+                    Some(Refused::NotAFile) => threads::Unsaved::InTheWay,
+                }
+            }),
             markdown: &crate::card_page::Pages,
         }
     }
@@ -21808,6 +22168,13 @@ impl App {
     }
 
     fn thread_hit(&mut self, hit: ThreadHit) {
+        if let ThreadHit::Reply(id)
+        | ThreadHit::Edit(id)
+        | ThreadHit::EditReply(id, _)
+        | ThreadHit::NotDone(id) = hit
+        {
+            self.draft_on = self.threads.iter().find(|t| t.id == id).cloned();
+        }
         match hit {
             ThreadHit::File(id) => {
                 let named = self.threads.iter().find(|t| t.id == id);
@@ -21999,6 +22366,9 @@ impl App {
                 self.undoable("Polish dismissed", &[id], |app| app.keep_mine(id, reply))
             }
             ThreadHit::Undo => self.undo_comment(),
+            ThreadHit::ChooseComments => {
+                self.ask_whose_comments();
+            }
             ThreadHit::OpenInDoc(id) => self.open_comment_in_doc(id),
             // A web address, or a picture's name where the picture itself can't stand on the
             // card.
@@ -25205,6 +25575,7 @@ impl App {
         let placed = self.review.placed();
         let answerable = self.change_answerable();
         let comments = self.queued_comments();
+        let comments_shown = self.comments_presented();
         let Some(review) = self.review.as_mut() else {
             return;
         };
@@ -25318,6 +25689,9 @@ impl App {
         }
         match hit {
             Some(Hit::ReviewWith(at)) => self.show_review_with_menu((at, true)),
+            Some(Hit::KeepSuggestion(_) | Hit::DismissSuggestion(_)) if !comments_shown => {
+                self.comments_pressable();
+            }
             Some(Hit::KeepSuggestion(id)) => self.keep_suggestion(id),
             Some(Hit::DismissSuggestion(id)) => self.dismiss_suggestion(id),
             Some(Hit::File(index)) => review.select(index),
@@ -29667,6 +30041,8 @@ impl App {
             self.view.consent_shown.borrow_mut().check(&record, grid);
             self.view.ask_shown.borrow_mut().check(&record, grid);
             self.note_review_drawn(grid, &record);
+            let set = vec![(0, self.threads_set)];
+            self.view.comments_drawn.borrow_mut().note(&record, set);
         }
         #[cfg(test)]
         self.show_itself();
@@ -35126,6 +35502,8 @@ impl App {
         }
         self.agents.mark().hash(&mut mark);
         self.comment_pictures.len().hash(&mut mark);
+        // Another set of comments, though it's laid out alike and nothing was said.
+        self.threads_set.hash(&mut mark);
         self.view.rest.map(|rest| rest.2).hash(&mut mark);
         self.view.hover_info.is_some().hash(&mut mark);
         self.dialog_dimmed().hash(&mut mark);

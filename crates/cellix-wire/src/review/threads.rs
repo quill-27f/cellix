@@ -122,6 +122,11 @@ pub struct Remote {
     pub id: String,
     #[serde(default)]
     pub state: Sent,
+    /// It was being posted by a Cellix that isn't this one now, or by this one before it was
+    /// closed: whether the doc has it can't be known here. Never in the file, where it stays
+    /// posting, as another Cellix may be at it still.
+    #[serde(skip)]
+    pub doubted: bool,
 }
 
 impl Remote {
@@ -135,12 +140,18 @@ impl Remote {
         Self {
             id: id.into(),
             state: Sent::Posted { at },
+            doubted: false,
         }
     }
 
-    /// On its way to the doc now.
+    /// On its way to the doc now, sent from here.
     pub fn posting(&self) -> bool {
-        self.state == Sent::Posting
+        self.state == Sent::Posting && !self.doubted
+    }
+
+    /// The doc has it, or is being sent it from here: it isn't posted again.
+    pub fn fixed(&self) -> bool {
+        self.posting() || matches!(self.state, Sent::Posted { .. })
     }
 
     /// Not on the doc yet: a draft, or one whose post failed, which is still a draft.

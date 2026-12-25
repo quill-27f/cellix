@@ -30,8 +30,10 @@ pub enum Known {
 pub enum Refused {
     /// Another program wrote comments there since.
     Changed,
-    /// What's there can't be read as comments, or isn't a file.
+    /// The file there can't be read as comments.
     Unread,
+    /// What's there isn't a file, such as a folder or a link: it's never moved or written over.
+    NotAFile,
 }
 
 impl Refused {
@@ -46,6 +48,9 @@ impl std::fmt::Display for Refused {
         f.write_str(match self {
             Self::Changed => "another program wrote the comments file since",
             Self::Unread => "the comments file can't be read",
+            Self::NotAFile => {
+                "what's at .cellix/threads.json isn't a file. Move it away, and they're saved"
+            }
         })
     }
 }
@@ -72,6 +77,59 @@ pub fn stamp(root: &Path) -> Option<(std::time::SystemTime, u64)> {
     Some((its.modified().ok()?, its.len()))
 }
 
+/// What stands in the threads' place, told apart from anything else that was or will be there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    file: bool,
+    /// Which one on its disk, where the system says.
+    id: Option<(u64, u64)>,
+    length: u64,
+    modified: Option<std::time::SystemTime>,
+    /// Of what's in it, where it can be read.
+    hash: Option<u64>,
+}
+
+/// What stands in the threads' place now, looked at itself where it's a link; none where
+/// nothing does.
+pub fn entry(root: &Path) -> io::Result<Option<Entry>> {
+    entry_at(&file(root))
+}
+
+fn entry_at(path: &Path) -> io::Result<Option<Entry>> {
+    let its = match fs::symlink_metadata(path) {
+        Ok(its) => its,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    let hash = crate::harness::open_regular(path)
+        .ok()
+        .and_then(|mut file| {
+            let mut text = Vec::new();
+            io::Read::read_to_end(&mut file, &mut text).ok()?;
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            std::hash::Hash::hash(&text, &mut hash);
+            Some(std::hash::Hasher::finish(&hash))
+        });
+    Ok(Some(Entry {
+        file: its.is_file(),
+        id: id_of(&its),
+        length: its.len(),
+        modified: its.modified().ok(),
+        hash,
+    }))
+}
+
+#[cfg(unix)]
+fn id_of(its: &fs::Metadata) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    Some((its.dev(), its.ino()))
+}
+
+#[cfg(not(unix))]
+fn id_of(_its: &fs::Metadata) -> Option<(u64, u64)> {
+    None
+}
+
 /// The project's threads, with their file as it was read, for `save_over`.
 pub fn read(root: &Path) -> (io::Result<Vec<Thread>>, Known) {
     match there(root) {
@@ -96,8 +154,11 @@ pub fn save_over(root: &Path, threads: &[Thread], known: &mut Known) -> io::Resu
             Err(_) => Refused::Unread,
         }),
         // Something is there, or its folder can't be looked in, which passes.
-        Err(_) if fs::symlink_metadata(file(root)).is_ok() => Some(Refused::Unread),
-        Err(e) => return Err(e),
+        Err(e) => match fs::symlink_metadata(file(root)) {
+            Ok(its) if its.is_file() => Some(Refused::Unread),
+            Ok(_) => Some(Refused::NotAFile),
+            Err(_) => return Err(e),
+        },
     };
     if let Some(refused) = refused {
         return Err(io::Error::other(refused));
@@ -106,8 +167,9 @@ pub fn save_over(root: &Path, threads: &[Thread], known: &mut Known) -> io::Resu
     Ok(())
 }
 
-/// A new, empty file beside the threads' for a copy that's `whose`, and its name.
-fn beside(root: &Path, whose: &str) -> io::Result<(PathBuf, String)> {
+/// A new, empty file beside the threads' for a copy that's `whose`: open, where it is, and its
+/// name.
+fn beside(root: &Path, whose: &str) -> io::Result<(fs::File, PathBuf, String)> {
     let folder = root.join(".cellix");
     fs::create_dir_all(&folder)?;
     let _ = crate::tasks::ignore_own_files(&folder);
@@ -116,7 +178,7 @@ fn beside(root: &Path, whose: &str) -> io::Result<(PathBuf, String)> {
         let path = folder.join(&name);
         let mut new = fs::OpenOptions::new();
         match new.write(true).create_new(true).open(&path) {
-            Ok(_) => return Ok((path, format!(".cellix/{name}"))),
+            Ok(file) => return Ok((file, path, format!(".cellix/{name}"))),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
             Err(e) => return Err(e),
         }
@@ -124,40 +186,156 @@ fn beside(root: &Path, whose: &str) -> io::Result<(PathBuf, String)> {
     Err(io::Error::other("no name is free"))
 }
 
-/// Puts what's in the threads' place aside, whatever it is, under a name of its own beside it,
-/// and gives that name; none where nothing is there any more.
-pub fn set_aside(root: &Path) -> io::Result<Option<String>> {
+/// Puts the file in the threads' place aside, under a name of its own beside it, and gives that
+/// name. Only `asked`, the very file the person was asked about: another there now is
+/// `Refused::Changed`, and what isn't a file is never moved.
+pub fn set_aside(root: &Path, asked: &Entry) -> io::Result<String> {
     let path = file(root);
-    let folder = match fs::symlink_metadata(&path) {
-        Ok(its) => its.is_dir(),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    let (aside, name) = beside(root, "theirs")?;
-    // A folder doesn't take a file's place.
-    let made_way = if folder {
-        fs::remove_file(&aside)
-    } else {
-        Ok(())
-    };
-    if let Err(e) = made_way.and_then(|()| fs::rename(&path, &aside)) {
-        let _ = fs::remove_file(&aside);
-        return Err(e);
+    if !asked.file {
+        return Err(io::Error::other(Refused::NotAFile));
     }
-    Ok(Some(name))
+    let folder = root.join(".cellix");
+    let _ = crate::tasks::ignore_own_files(&folder);
+    for n in 1.. {
+        let name = format!("threads.theirs-{n}.json");
+        let aside = folder.join(&name);
+        // This look only keeps another's file from being moved and put back: it's the one after
+        // the move that decides.
+        if entry(root)?.as_ref() != Some(asked) {
+            return Err(io::Error::other(Refused::Changed));
+        }
+        match move_new(&path, &aside) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+        let name = format!(".cellix/{name}");
+        // Another took its place between that look and the move: it goes back, over nothing.
+        if !entry_at(&aside).is_ok_and(|its| its.as_ref() == Some(asked)) {
+            return Err(match move_new(&aside, &path) {
+                Ok(()) => io::Error::other(Refused::Changed),
+                Err(_) => io::Error::other(format!(
+                    "the comments file was changed again, and what was there is in {name}"
+                )),
+            });
+        }
+        return Ok(name);
+    }
+    Err(io::Error::other("no name is free"))
 }
 
-/// Writes these threads to a file of their own beside the project's, and gives its name.
-pub fn keep_beside(root: &Path, threads: &[Thread]) -> io::Result<String> {
-    let (path, name) = beside(root, "mine")?;
-    let written = serde_json::to_vec_pretty(threads)
-        .map_err(io::Error::other)
-        .and_then(|text| fs::write(&path, text));
-    if let Err(e) = written {
-        let _ = fs::remove_file(&path);
-        return Err(e);
+/// Moves a file to a name nothing has, in the same folder: `AlreadyExists` where something
+/// does, whatever it is, and nothing is ever written over.
+#[cfg(unix)]
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{CWD, RenameFlags, renameat_with};
+        use rustix::io::Errno;
+        match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
+            Ok(()) => return Ok(()),
+            // This system, or this disk, has no such move.
+            Err(Errno::NOSYS | Errno::INVAL | Errno::NOTSUP) => {}
+            Err(e) => return Err(e.into()),
+        }
     }
-    Ok(name)
+    link_then_unlink(from, to)
+}
+
+/// `move_new` where the system has no such move: under both names for a moment, and let go of
+/// at the old one only while that's still the same file.
+#[cfg(unix)]
+fn link_then_unlink(from: &Path, to: &Path) -> io::Result<()> {
+    fs::hard_link(from, to)?;
+    let its = |path: &Path| fs::symlink_metadata(path).map(|its| id_of(&its));
+    if its(from)? == its(to)? {
+        fs::remove_file(from)?;
+    }
+    Ok(())
+}
+
+/// Windows' own move, which replaces nothing unless it's asked to.
+#[cfg(windows)]
+fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both are paths that end in a zero, and outlive the call.
+    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) };
+    if moved == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// A copy of the threads beside the project's (`keep_beside`). It's held open, so no other file
+/// can come to have its identity.
+#[derive(Debug)]
+pub struct KeptCopy {
+    file: fs::File,
+    path: PathBuf,
+    /// Where it is, from the project's folder.
+    pub name: String,
+    text: Vec<u8>,
+}
+
+/// Writes these threads to a file of their own beside the project's: only once they're on disk
+/// there, read back from its name.
+pub fn keep_beside(root: &Path, threads: &[Thread]) -> io::Result<KeptCopy> {
+    let text = serde_json::to_vec_pretty(threads)?;
+    let (mut file, path, name) = beside(root, "mine")?;
+    let written = io::Write::write_all(&mut file, &text).and_then(|()| file.sync_all());
+    let copy = KeptCopy {
+        file,
+        path,
+        name,
+        text,
+    };
+    if let Err(e) = written {
+        return Err(copy.unwritten(e, id_of));
+    }
+    copy.still_there()?;
+    Ok(copy)
+}
+
+impl KeptCopy {
+    /// Whether all of it can be read from its name, and the name is still this very file's once
+    /// that's done. To be asked last, right before what it's a copy of is let go.
+    pub fn still_there(&self) -> io::Result<()> {
+        self.read_back(|file| {
+            let mut there = Vec::new();
+            io::Read::read_to_end(file, &mut there)?;
+            Ok(there)
+        })
+    }
+
+    fn read_back(&self, read: impl FnOnce(&mut fs::File) -> io::Result<Vec<u8>>) -> io::Result<()> {
+        let there = read(&mut crate::harness::open_regular(&self.path)?)?;
+        // After the read: what was opened may be gone from the name by its end.
+        let named = fs::symlink_metadata(&self.path)?;
+        let same = named.is_file() && id_of(&named) == id_of(&self.file.metadata()?);
+        if !same || there != self.text {
+            return Err(io::Error::other(format!(
+                "another program changed the copy, {}",
+                self.name
+            )));
+        }
+        Ok(())
+    }
+
+    /// Takes away a copy that couldn't be written, where it's proven to be this file by `id`.
+    /// Where it isn't, or the system can't say, it stays, and the error has its name.
+    fn unwritten(&self, why: io::Error, id: fn(&fs::Metadata) -> Option<(u64, u64)>) -> io::Error {
+        let its = fs::symlink_metadata(&self.path)
+            .ok()
+            .and_then(|its| id(&its));
+        let made = self.file.metadata().ok().and_then(|its| id(&its));
+        if its.is_some() && its == made && fs::remove_file(&self.path).is_ok() {
+            return why;
+        }
+        io::Error::other(format!("{why}. A part may be in {}", self.name))
+    }
 }
 
 /// The project's threads. A file that can't be read is left alone rather than replaced.
@@ -640,11 +818,12 @@ mod tests {
     fn a_copy_put_aside_keeps_its_words_under_a_name_of_its_own() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert_eq!(set_aside(root).unwrap(), None);
+        assert_eq!(entry(root).unwrap(), None);
+        let aside = || set_aside(root, &entry(root).unwrap().unwrap());
         for n in 1..=2 {
             fs::create_dir_all(root.join(".cellix")).unwrap();
             fs::write(file(root), format!("{{ nope {n}")).unwrap();
-            let name = set_aside(root).unwrap().unwrap();
+            let name = aside().unwrap();
             assert_eq!(name, format!(".cellix/threads.theirs-{n}.json"));
             let kept = fs::read_to_string(root.join(&name)).unwrap();
             assert_eq!(kept, format!("{{ nope {n}"));
@@ -652,13 +831,123 @@ mod tests {
         }
         fs::create_dir(file(root)).unwrap();
         fs::write(file(root).join("in it"), "").unwrap();
-        let name = set_aside(root).unwrap().unwrap();
-        assert!(root.join(name).join("in it").is_file());
+        let why = aside().unwrap_err();
+        assert_eq!(Refused::of(&why), Some(Refused::NotAFile));
+        assert!(
+            file(root).join("in it").is_file(),
+            "a folder is never moved"
+        );
+        assert!(!root.join(".cellix/threads.theirs-3.json").exists());
         let mine = [thread()];
-        let name = keep_beside(root, &mine).unwrap();
+        let name = keep_beside(root, &mine).unwrap().name;
         let kept: Vec<Thread> =
-            serde_json::from_slice(&fs::read(root.join(name)).unwrap()).unwrap();
+            serde_json::from_slice(&fs::read(root.join(&name)).unwrap()).unwrap();
         assert_eq!(kept, mine);
+    }
+
+    /// Only the file that was asked about is put aside: one of the same length written over it
+    /// since, or another in its place, stays, and no empty copy is left (codex-review).
+    #[test]
+    fn only_the_comments_file_asked_about_is_put_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir(root.join(".cellix")).unwrap();
+        for replaced in [false, true] {
+            fs::write(file(root), "[ ]").unwrap();
+            let asked = entry(root).unwrap().unwrap();
+            assert_eq!(entry(root).unwrap().as_ref(), Some(&asked));
+            if replaced {
+                fs::remove_file(file(root)).unwrap();
+            }
+            fs::write(file(root), "{ }").unwrap();
+            let why = set_aside(root, &asked).unwrap_err();
+            assert_eq!(Refused::of(&why), Some(Refused::Changed));
+            assert_eq!(fs::read_to_string(file(root)).unwrap(), "{ }");
+            assert!(!root.join(".cellix/threads.theirs-1.json").exists());
+        }
+    }
+
+    /// A copy counts only while its name is the file that was made, with all of it there: one
+    /// another program wrote over, took away or put another in the place of is refused, also
+    /// where that's during the read back, and another's is never taken away (codex-review).
+    #[test]
+    fn a_copy_of_the_comments_counts_only_once_its_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let full = || io::Error::other("the disk is full");
+        let copy = keep_beside(root, &[thread()]).unwrap();
+        copy.still_there().unwrap();
+        let whole = fs::read(&copy.path).unwrap();
+        fs::write(&copy.path, "[]").unwrap();
+        assert!(copy.still_there().is_err(), "written over");
+        fs::write(&copy.path, &whole).unwrap();
+        copy.still_there().unwrap();
+        if cfg!(unix) {
+            for replaced in [false, true] {
+                let copy = keep_beside(root, &[thread()]).unwrap();
+                // Opened, then gone from its name before the read of it ends.
+                let read = copy.read_back(|file| {
+                    fs::remove_file(&copy.path)?;
+                    if replaced {
+                        fs::write(&copy.path, &copy.text)?;
+                    }
+                    let mut there = Vec::new();
+                    io::Read::read_to_end(file, &mut there)?;
+                    assert_eq!(there, copy.text, "the open file still gives it all");
+                    Ok(there)
+                });
+                assert!(read.is_err(), "replaced: {replaced}");
+                assert!(copy.still_there().is_err(), "replaced: {replaced}");
+                let why = copy.unwritten(full(), id_of).to_string();
+                assert!(why.contains(&copy.name), "{why}");
+                assert_eq!(copy.path.exists(), replaced, "another's was taken away");
+            }
+        }
+        // Where the system can't say which file it is, nothing proves it's the one made.
+        let why = copy.unwritten(full(), |_| None).to_string();
+        assert!(why.contains(&copy.name), "{why}");
+        assert!(copy.path.exists(), "taken away with no proof");
+        if cfg!(unix) {
+            copy.unwritten(full(), id_of);
+            assert!(!copy.path.exists(), "half a copy stayed");
+        }
+    }
+
+    /// What has a name by which the file would be put aside stays as it is, whatever it is, and
+    /// the next name is taken: no move here writes over anything (codex-review).
+    #[test]
+    fn putting_the_comments_file_aside_writes_over_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let at = |n: u32| root.join(format!(".cellix/threads.theirs-{n}.json"));
+        fs::create_dir(root.join(".cellix")).unwrap();
+        fs::write(at(1), "").unwrap();
+        fs::create_dir(at(2)).unwrap();
+        fs::write(file(root), "[ ]").unwrap();
+        let next = if cfg!(unix) { 4 } else { 3 };
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("nowhere", at(3)).unwrap();
+            let why = link_then_unlink(&file(root), &at(1)).unwrap_err();
+            assert_eq!(why.kind(), io::ErrorKind::AlreadyExists);
+        }
+        let why = move_new(&file(root), &at(1)).unwrap_err();
+        assert_eq!(why.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(file(root)).unwrap(), "[ ]");
+
+        let asked = entry(root).unwrap().unwrap();
+        let name = set_aside(root, &asked).unwrap();
+        assert_eq!(name, format!(".cellix/threads.theirs-{next}.json"));
+        assert_eq!(fs::read_to_string(at(next)).unwrap(), "[ ]");
+        assert!(!file(root).exists());
+        assert_eq!(fs::read_to_string(at(1)).unwrap(), "");
+        assert!(at(2).is_dir());
+        #[cfg(unix)]
+        {
+            assert_eq!(fs::read_link(at(3)).unwrap(), Path::new("nowhere"));
+            link_then_unlink(&at(next), &file(root)).unwrap();
+            assert!(file(root).exists() && !at(next).exists());
+        }
     }
 
     /// What isn't a file is there and not ours: a pipe isn't waited for, and a link that leads
@@ -674,7 +963,10 @@ mod tests {
             let (read, now) = read(root);
             assert!(read.is_err() && now == Known::Unread);
             let why = save_over(root, &[thread()], known).unwrap_err();
-            assert_eq!(Refused::of(&why), Some(Refused::Unread));
+            assert_eq!(Refused::of(&why), Some(Refused::NotAFile));
+            let asked = entry(root).unwrap().unwrap();
+            let why = set_aside(root, &asked).unwrap_err();
+            assert_eq!(Refused::of(&why), Some(Refused::NotAFile));
         };
         let pipe = std::process::Command::new("mkfifo")
             .arg(file(root))
@@ -687,13 +979,7 @@ mod tests {
                 .file_type()
                 .is_fifo()
         );
-        let name = set_aside(root).unwrap().unwrap();
-        assert!(
-            fs::symlink_metadata(root.join(name))
-                .unwrap()
-                .file_type()
-                .is_fifo()
-        );
+        fs::remove_file(file(root)).unwrap();
 
         std::os::unix::fs::symlink(root.join("nowhere"), file(root)).unwrap();
         refused(&mut Known::Missing);

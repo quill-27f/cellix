@@ -3962,7 +3962,7 @@ fn a_deleted_comments_number_is_never_given_again() {
 
 /// A save tried again never goes over what another program wrote meanwhile, there or not
 /// before, nor over a file that couldn't be read: the comments here stay unsaved, and it's
-/// said why, in sight and at the quit. Moved away as it says, they're saved (codex-review).
+/// said why, in sight and at the quit. With it gone, they're saved (codex-review).
 #[test]
 fn comments_are_never_written_over_a_file_that_is_anothers() {
     let newer = |dir: &TempDir, text: &str| {
@@ -4014,17 +4014,623 @@ fn comments_are_never_written_over_a_file_that_is_anothers() {
         assert!(app.keep_state_said().is_err(), "{before}");
         let said = unsaved_why(&app);
         assert!(said.contains(why), "{before}: {said}");
-        assert!(screen(&app).text().contains(UNSAVED), "{before}");
+        let stands = "These comments aren't saved. The comments file";
+        assert!(screen(&app).text().contains(stands), "{before}");
         assert_eq!(fs::read_to_string(&file).unwrap(), there, "{before}");
         app.run(Command::Quit);
         assert!(!app.quit, "{before}");
-        assert_eq!(asked_title(&app).as_deref(), Some(LOSING), "{before}");
+        let asked = if before == "unread" { ASIDE } else { WHOSE };
+        assert_eq!(asked_title(&app).as_deref(), Some(asked), "{before}");
         app.press_button("Cancel");
 
         fs::remove_file(&file).unwrap();
         app.keep_state_said().unwrap();
         let kept = cellix_review::threads::load(dir.path()).unwrap();
         assert_eq!(kept.len(), app.threads.len(), "{before}");
-        assert!(!screen(&app).text().contains(UNSAVED), "{before}");
+        assert!(!screen(&app).text().contains(stands), "{before}");
+    }
+}
+
+const WHOSE: &str = "Keep your comments or theirs?";
+const ASIDE: &str = "Put the comments file aside?";
+
+/// Another program's comments in place of the project's: one, with the number of the first
+/// here and other words.
+fn replaced(dir: &TempDir, app: &App) -> Vec<cellix_review::threads::Thread> {
+    let mut other = app.threads[0].clone();
+    other.text = "Another set's".to_string();
+    other.at += 1000;
+    other.resolved = false;
+    other.replies.clear();
+    let theirs = vec![other];
+    let text = serde_json::to_string(&theirs).unwrap();
+    fs::write(dir.path().join(".cellix/threads.json"), text).unwrap();
+    theirs
+}
+
+fn in_file(dir: &TempDir) -> Vec<String> {
+    let threads = cellix_review::threads::load(dir.path()).unwrap();
+    threads.into_iter().map(|t| t.text).collect()
+}
+
+fn texts(app: &App) -> Vec<&str> {
+    app.threads.iter().map(|t| t.text.as_str()).collect()
+}
+
+/// With nothing unsaved here, the comments another program wrote are taken in, and they're
+/// another set though a number is the same: Undo does nothing to them, and a note waiting for
+/// an agent isn't the new comment's (codex-review).
+#[test]
+fn comments_changed_elsewhere_are_taken_in_as_another_set() {
+    let (dir, mut app, first, second) = alike();
+    app.tick();
+    app.thread_hit(super::ThreadHit::Resolve(second));
+    replaced(&dir, &app);
+    app.tick();
+    assert_eq!(texts(&app), ["Another set's"]);
+    app.undo_comment();
+    assert_eq!(texts(&app), ["Another set's"]);
+    assert_eq!(in_file(&dir), ["Another set's"]);
+    // Its words still go to an agent, and nothing done to the new one takes them along.
+    app.thread_hit(super::ThreadHit::Resolve(first));
+    assert_eq!(notes(&app), [(1, "B".to_string())]);
+    // No number of the set before is given again.
+    assert!(on_line(&mut app, 5, "Mine") > second);
+}
+
+/// A comment that's the same in the other set, by its time and words, keeps its note.
+#[test]
+fn a_note_stays_its_comments_where_the_other_set_has_it() {
+    let (dir, mut app, first, _) = alike();
+    app.tick();
+    let kept = serde_json::to_string(&app.threads[..1]).unwrap();
+    fs::write(dir.path().join(".cellix/threads.json"), kept).unwrap();
+    app.tick();
+    assert_eq!(texts(&app), ["B"]);
+    app.thread_hit(super::ThreadHit::Resolve(first));
+    assert_eq!(notes(&app), [(3, "A".to_string())]);
+}
+
+/// Delete asked of #1 with the file then replaced by one with another #1: the answer is about
+/// the one that was shown, and the new #1 stays, whether it's taken in before the answer or
+/// after (codex-review).
+#[test]
+fn a_question_about_a_comment_is_never_answered_on_another_sets() {
+    use super::ThreadHit;
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    let id = app.threads[0].id;
+    app.thread_hit(ThreadHit::Delete(id));
+    replaced(&dir, &app);
+    app.tick();
+    assert_eq!(texts(&app), [ASKED], "taken in under a question");
+    app.press_button("Delete");
+    assert_eq!(in_file(&dir), ["Another set's"]);
+    assert_eq!(asked_title(&app).as_deref(), Some(WHOSE));
+    app.press_button("Take Theirs");
+    assert_eq!(texts(&app), ["Another set's"]);
+
+    app.thread_hit(ThreadHit::Delete(id));
+    let theirs = app.threads.clone();
+    let file = app.threads_file.borrow().clone();
+    app.take_threads(theirs, file);
+    app.press_button("Delete");
+    assert_eq!(texts(&app), ["Another set's"], "deleted by an old answer");
+}
+
+/// Nothing is taken in while something is being written. Sent, it finds the file changed and
+/// asks; with theirs taken, what's being written on a comment that's gone stays in its box and
+/// goes as a new comment (codex-review).
+#[test]
+fn words_being_written_outlast_a_change_of_the_comments() {
+    use super::ThreadHit;
+    for hit in [ThreadHit::Reply, ThreadHit::Edit] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        let id = app.threads[0].id;
+        app.thread_hit(hit(id));
+        app.handle(Event::Key(KeyEvent::ctrl('a')));
+        typed(&mut app, "Half written");
+        replaced(&dir, &app);
+        app.tick();
+        assert_eq!(texts(&app), [ASKED]);
+        let (theirs, file) = cellix_review::threads::read(dir.path());
+        app.take_threads(theirs.unwrap(), file);
+        let draft = app.dock.draft.as_ref().unwrap();
+        assert_eq!((draft.text.trim(), draft.thread), ("Half written", None));
+        assert_eq!(texts(&app), ["Another set's"]);
+        key(&mut app, Key::Enter);
+        assert_eq!(texts(&app), ["Another set's", "Half written"]);
+        assert_eq!(app.threads[1].quote, app.threads[0].quote);
+        assert!(app.threads[0].replies.is_empty());
+    }
+}
+
+/// The project's doc read, with the comments `texts` on it, and Claude Code holding every post
+/// till `go` is there.
+fn held_posts(texts: &[&str]) -> (TempDir, App) {
+    let (dir, mut app) = project();
+    stand_in(dir.path());
+    read_doc(dir.path(), &mut app);
+    for (words, text) in ["slow consumer", "holiday week"].into_iter().zip(texts) {
+        comment(&mut app, words, text);
+    }
+    app.tick();
+    holding_stand_in(dir.path(), r#"{"id": "c-41"}"#);
+    (dir, app)
+}
+
+/// The comments file as another program leaves it, once `change` was made to what's there.
+fn elsewhere(dir: &TempDir, change: impl Fn(&mut Vec<cellix_review::threads::Thread>)) {
+    let mut threads = cellix_review::threads::load(dir.path()).unwrap();
+    change(&mut threads);
+    let text = serde_json::to_string(&threads).unwrap();
+    fs::write(dir.path().join(".cellix/threads.json"), text).unwrap();
+}
+
+fn posting_state(threads: &[cellix_review::threads::Thread], text: &str) -> Remote {
+    let its = threads.iter().find(|t| t.text == text).unwrap();
+    its.remote.clone().unwrap()
+}
+
+/// This Cellix's post goes on with its comment where the set taken in has the very same, and
+/// its end is that one's. Where another has its number, nothing of it is written there, and the
+/// end is only said (codex-review).
+#[test]
+fn a_posts_end_is_its_own_comments_in_whatever_set() {
+    for same in [true, false] {
+        let (dir, mut app) = held_posts(&["Mine", "The other"]);
+        let id = ours(&app, "Mine").id;
+        app.post_remote(id, None);
+        assert_eq!(app.remote.posts.len(), 1);
+        elsewhere(&dir, |threads| {
+            let its = threads.iter_mut().find(|t| t.id == id).unwrap();
+            if !same {
+                its.text = "Not mine".to_string();
+                its.remote = Some(Remote::draft());
+            }
+        });
+        let (theirs, file) = cellix_review::threads::read(dir.path());
+        app.take_threads(theirs.unwrap(), file);
+        let now = if same { "Mine" } else { "Not mine" };
+        assert_eq!(posting_state(&app.threads, now).posting(), same);
+        fs::write(dir.path().join("go"), "").unwrap();
+        until(&mut app, "ended the post", |app| {
+            app.remote.posts.is_empty()
+        });
+        let its = posting_state(&app.threads, now);
+        let said = app.message.borrow().to_string();
+        if same {
+            assert_eq!(its.id, "c-41");
+            assert!(matches!(its.state, Sent::Posted { .. }), "{its:?}");
+        } else {
+            assert_eq!(its, Remote::draft());
+            assert!(
+                said.starts_with("Posted your comment to the doc. "),
+                "{said}"
+            );
+        }
+    }
+}
+
+/// A reply's post ends on no other reply: with two alike here, of one second, and only the
+/// first in the set taken in; nor on its own under another of the doc's comments than the one
+/// it was sent under. The end is only said (codex-review).
+#[test]
+fn a_replys_post_ends_on_no_other_reply_or_parent() {
+    for alike in [true, false] {
+        let (dir, mut app) = held_posts(&["Mine"]);
+        let id = ours(&app, "Mine").id;
+        let its = app.threads.iter_mut().find(|t| t.id == id).unwrap();
+        its.remote = Some(Remote::posted("c-1", 1));
+        let mut reply = cellix_review::threads::Reply::new(cellix_review::threads::YOU, "Same");
+        reply.remote = Some(Remote::draft());
+        its.replies.push(reply.clone());
+        if alike {
+            let mut second = cellix_review::threads::Reply::new(&reply.author, "Same");
+            (second.at, second.remote) = (reply.at, reply.remote.clone());
+            its.replies.push(second);
+        }
+        let sent = its.replies.len() - 1;
+        app.post_remote(id, Some(sent));
+        assert_eq!(app.remote.posts.len(), 1);
+        elsewhere(&dir, |threads| {
+            let its = threads.iter_mut().find(|t| t.id == id).unwrap();
+            if alike {
+                its.replies.truncate(1);
+            } else {
+                its.remote = Some(Remote::posted("c-9", 1));
+            }
+        });
+        let (theirs, file) = cellix_review::threads::read(dir.path());
+        app.take_threads(theirs.unwrap(), file);
+        fs::write(dir.path().join("go"), "").unwrap();
+        until(&mut app, "ended the post", |app| {
+            app.remote.posts.is_empty()
+        });
+        let its = app.threads.iter().find(|t| t.id == id).unwrap();
+        let state = &its.replies[0].remote.as_ref().unwrap().state;
+        assert!(
+            !matches!(state, Sent::Posted { .. }),
+            "alike: {alike}: {state:?}"
+        );
+        let said = app.message.borrow().to_string();
+        assert!(said.starts_with("Posted your reply to the doc. "), "{said}");
+    }
+}
+
+/// A comment the file says is being posted, by no post of this Cellix's, may be another's
+/// still under way, or one that never ended. It's neither failed nor posting here: the card
+/// says it may have been posted, with a post of one's own or without, as it does at a start;
+/// the file goes on saying what it said, and only a press posts it again (codex-review).
+#[test]
+fn a_post_of_another_cellix_is_neither_failed_nor_left_posting() {
+    const DOUBT: &str = "May have been posted. Check the document";
+    for own in [true, false] {
+        let (dir, mut app) = held_posts(&["Mine", "Theirs"]);
+        if own {
+            app.post_remote(ours(&app, "Mine").id, None);
+        }
+        elsewhere(&dir, |threads| {
+            let its = threads.iter_mut().find(|t| t.text == "Theirs").unwrap();
+            its.remote.as_mut().unwrap().state = Sent::Posting;
+        });
+        let (theirs, file) = cellix_review::threads::read(dir.path());
+        app.take_threads(theirs.unwrap(), file);
+        assert_eq!(posting_state(&app.threads, "Mine").posting(), own);
+        for again in [false, true] {
+            if again {
+                app = App::new(dir.path().to_path_buf(), (210, 46));
+                let path = remote::doc_file(&remote::slug(LINK));
+                app.open(&dir.path().join(path)).unwrap();
+                app.dock.open = true;
+                app.dock.show_comments();
+            }
+            let text = screen(&app).text();
+            assert!(text.contains(DOUBT), "own: {own}, again: {again}: {text}");
+            assert!(!text.contains("Couldn't post it"), "{text}");
+            app.save_threads();
+            let kept = cellix_review::threads::load(dir.path()).unwrap();
+            assert_eq!(posting_state(&kept, "Theirs").state, Sent::Posting);
+        }
+        assert!(app.remote.posts.is_empty());
+        fs::write(dir.path().join("go"), "").unwrap();
+    }
+
+    // Not with Post All Drafts, nor by itself; by its own press.
+    let (dir, mut app) = held_posts(&["Mine", "Theirs"]);
+    elsewhere(&dir, |threads| {
+        let its = threads.iter_mut().find(|t| t.text == "Theirs").unwrap();
+        its.remote.as_mut().unwrap().state = Sent::Posting;
+    });
+    app.tick();
+    let id = ours(&app, "Theirs").id;
+    assert!(!ours(&app, "Theirs").unposted());
+    app.post_remote(id, None);
+    assert!(posting_state(&app.threads, "Theirs").posting());
+    fs::write(dir.path().join("go"), "").unwrap();
+    until(&mut app, "ended the post", |app| {
+        app.remote.posts.is_empty()
+    });
+    assert_eq!(posting_state(&app.threads, "Theirs").id, "c-41");
+}
+
+/// Comments taken in by a tick with nothing else changed are drawn, and until a window has
+/// shown them a press on what it still shows does nothing, though a comment of the same number
+/// and place is there: with the frame not drawn yet, and with it drawn and its client not yet
+/// saying it's on the screen. Then a press takes (codex-review).
+#[test]
+fn a_press_on_a_card_waits_until_its_set_is_shown() {
+    for served in [false, true] {
+        let (dir, mut app) = held_posts(&["Draft A"]);
+        let (x, y) = find(&screen(&app), "Post to Doc");
+        let mark = app.tick_mark();
+        app.tick();
+        assert_eq!(app.tick_mark(), mark, "an idle tick draws nothing");
+        elsewhere(&dir, |threads| {
+            let its = threads.iter_mut().find(|t| t.text == "Draft A").unwrap();
+            its.text = "Draft B".to_string();
+            its.at += 1000;
+        });
+        app.client_windows = served;
+        app.tick();
+        assert_ne!(app.tick_mark(), mark, "the new cards are drawn");
+
+        let nothing = |app: &App| {
+            assert!(app.remote.posts.is_empty(), "served: {served}");
+            assert_eq!(state_of(app, "Draft B"), Some(Sent::Draft));
+            assert!(app.wants_frame());
+        };
+        click(&mut app, x + 1, y);
+        nothing(&app);
+        let grid = screen(&app);
+        assert_eq!(find(&grid, "Post to Doc"), (x, y), "laid out alike");
+        if served {
+            click(&mut app, x + 1, y);
+            nothing(&app);
+            let number = app.view.draws.borrow().number();
+            app.draw_shown(app.views.current, number);
+        }
+        click(&mut app, x + 1, y);
+        assert_eq!(app.remote.posts.len(), 1, "served: {served}");
+        fs::write(dir.path().join("go"), "").unwrap();
+        until(&mut app, "ended the post", |app| {
+            app.remote.posts.is_empty()
+        });
+    }
+}
+
+/// Save Mine and Take Theirs are about the comments and the very file they were asked of. With
+/// the file replaced once more, or an agent's reply here in between, nothing is moved and it's
+/// asked afresh; the next answer does it, and has the reply (codex-review).
+#[test]
+fn whose_comments_is_asked_again_once_either_side_changed() {
+    for answer in ["Save Mine", "Take Theirs"] {
+        for replied in [false, true] {
+            let on = format!("{answer}, replied: {replied}");
+            let (dir, mut app) = commented(ASKED);
+            app.tick();
+            replaced(&dir, &app);
+            let id = app.threads[0].id;
+            app.thread_hit(super::ThreadHit::Resolve(id));
+            assert_eq!(asked_title(&app).as_deref(), Some(WHOSE), "{on}");
+            let file = dir.path().join(".cellix/threads.json");
+            if replied {
+                let (found, _found) = std::sync::mpsc::channel();
+                app.serve(super::Request::Reply {
+                    id,
+                    author: "Claude".into(),
+                    text: "Said meanwhile".into(),
+                    found,
+                });
+            } else {
+                let text = fs::read_to_string(&file).unwrap();
+                fs::write(&file, text.replace("Another set's", "A third set's")).unwrap();
+            }
+            let there = fs::read(&file).unwrap();
+            app.press_button(answer);
+            assert_eq!(asked_title(&app).as_deref(), Some(WHOSE), "{on}");
+            let detail = &app.asking.as_ref().unwrap().detail;
+            assert!(detail.starts_with("This changed since"), "{on}: {detail}");
+            assert_eq!(fs::read(&file).unwrap(), there, "{on}");
+            assert_eq!(texts(&app), [ASKED], "{on}");
+            for name in ["theirs", "mine"] {
+                let name = format!(".cellix/threads.{name}-1.json");
+                assert!(!dir.path().join(name).exists(), "{on}");
+            }
+
+            app.press_button(answer);
+            assert!(app.asking.is_none(), "{on}");
+            let mine = if answer == "Save Mine" {
+                fs::read_to_string(&file).unwrap()
+            } else {
+                fs::read_to_string(dir.path().join(".cellix/threads.mine-1.json")).unwrap()
+            };
+            assert_eq!(mine.contains("Said meanwhile"), replied, "{on}: {mine}");
+        }
+    }
+}
+
+/// Take Theirs lets go of the comments here only with their copy still where it's said to be:
+/// taken away once it was made, nothing changes and it's asked again (codex-review).
+#[test]
+fn take_theirs_changes_nothing_once_the_copy_is_gone() {
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    replaced(&dir, &app);
+    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+    let buttons = app.asking.take().unwrap().buttons;
+    let asked = buttons.into_iter().find_map(|(_, choice)| match choice {
+        super::Choice::TakeTheirs(asked) => Some(asked),
+        _ => None,
+    });
+    let (theirs, file) = cellix_review::threads::read(dir.path());
+    let kept = cellix_review::threads::keep_beside(dir.path(), &app.threads).unwrap();
+    fs::remove_file(dir.path().join(&kept.name)).unwrap();
+    app.take_theirs_over(&asked.unwrap(), theirs.unwrap(), file, Ok(kept));
+    assert_eq!(texts(&app), [ASKED]);
+    assert_eq!(asked_title(&app).as_deref(), Some(WHOSE));
+
+    app.press_button("Take Theirs");
+    assert!(app.asking.is_none());
+    assert_ne!(texts(&app), [ASKED]);
+    assert!(dir.path().join(".cellix/threads.mine-1.json").exists());
+}
+
+/// A save tried again that works answers the question by itself: it closes, and an answer
+/// given before that's seen moves nothing, whatever is at that name by then (codex-review).
+#[test]
+fn whose_comments_isnt_asked_any_more_once_they_are_saved() {
+    for ticked in [true, false] {
+        let (dir, mut app) = commented(ASKED);
+        app.tick();
+        replaced(&dir, &app);
+        app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+        let file = dir.path().join(".cellix/threads.json");
+        fs::remove_file(&file).unwrap();
+        if ticked {
+            app.tick();
+        } else {
+            app.press_button("Save Mine");
+        }
+        assert!(app.asking.is_none(), "ticked: {ticked}");
+        assert!(app.threads_unsaved.borrow().is_none());
+        assert_eq!(in_file(&dir), [ASKED]);
+        assert!(!dir.path().join(".cellix/threads.theirs-1.json").exists());
+    }
+}
+
+/// A folder in the comments file's place is the person's to move: nothing offers to, it's said
+/// what's in the way, and a quit asks the plain way (claude-1).
+#[test]
+fn a_folder_in_the_comments_place_is_never_moved() {
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    let file = dir.path().join(".cellix/threads.json");
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+    assert_eq!(asked_title(&app), None);
+    let said = app.message.borrow().to_string();
+    assert!(said.contains("isn't a file. Move it away"), "{said}");
+    let text = screen(&app).text();
+    assert!(text.contains("These comments aren't saved."), "{text}");
+    assert!(!text.contains("Choose\u{2026}"), "{text}");
+    app.run(Command::Quit);
+    assert_eq!(
+        asked_title(&app).as_deref(),
+        Some("Quit without your comments?")
+    );
+    app.press_button("Cancel");
+    assert!(file.is_dir());
+    fs::remove_dir(&file).unwrap();
+    app.tick();
+    assert_eq!(in_file(&dir), [ASKED]);
+}
+
+/// A reply, or changed words, written on a comment that's deleted before they're sent aren't
+/// lost with it: they stay in the box, as a new comment on the same words, and the next Enter
+/// keeps that.
+#[test]
+fn words_written_on_a_comment_that_went_stay_in_the_box() {
+    use super::ThreadHit;
+    for hit in [ThreadHit::Reply, ThreadHit::Edit] {
+        let (_dir, mut app) = commented(ASKED);
+        let id = app.threads[0].id;
+        let quote = app.threads[0].quote.clone();
+        app.thread_hit(hit(id));
+        app.handle(Event::Key(KeyEvent::ctrl('a')));
+        typed(&mut app, "Half written");
+        app.threads.clear();
+        app.save_threads();
+        key(&mut app, Key::Enter);
+        assert!(app.threads.is_empty());
+        let draft = app.dock.draft.as_ref().expect("the words are gone");
+        assert_eq!((draft.text.trim(), draft.thread), ("Half written", None));
+        let said = app.message.borrow().to_string();
+        assert!(said.contains("Your words are still here"), "{said}");
+        key(&mut app, Key::Enter);
+        assert_eq!(texts(&app), ["Half written"]);
+        assert_eq!(app.threads[0].quote, quote);
+    }
+}
+
+/// How the question is answered: its button pressed, its letter where it has one, or the arrows
+/// and Enter.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Answered {
+    Press,
+    Letter,
+    Arrows,
+}
+
+/// Answers the question that's up as a person does, once it has stood in view.
+fn answer_whose(app: &mut App, how: Answered, answer: &str) {
+    let seen = |app: &App| {
+        screen(app);
+        app.dialog_stood();
+    };
+    match how {
+        Answered::Press => app.press_button(answer),
+        Answered::Letter => {
+            seen(app);
+            typed(app, &answer[..1].to_lowercase());
+            // No letter answers with what puts another file in a file's place.
+            if answer != "Cancel" {
+                assert!(app.asking.is_some(), "a letter answered {answer}");
+                return answer_whose(app, Answered::Arrows, answer);
+            }
+        }
+        Answered::Arrows => {
+            let buttons = &app.asking.as_ref().unwrap().buttons;
+            let at = buttons.iter().position(|(label, _)| *label == answer);
+            for _ in 0..at.expect("no such answer") {
+                seen(app);
+                key(app, Key::Right);
+            }
+            seen(app);
+            key(app, Key::Enter);
+        }
+    }
+    assert!(app.asking.is_none(), "{how:?} {answer}: still asked");
+}
+
+/// Every answer does what it says from each way the question comes: after the person's own act,
+/// at a quit, and by Choose at the top of Comments; by a press, and the arrows. A letter gives
+/// Cancel alone, as in every question whose answer writes over something.
+/// Both Save Mine and Take Theirs keep everyone's comments: those not chosen are in a file of
+/// their own, named, and one that can't be read is put aside whole. Cancel changes nothing.
+#[test]
+fn whose_comments_are_kept_is_the_persons_choice_and_none_are_lost() {
+    let answers = [
+        ("theirs", "Save Mine"),
+        ("theirs", "Take Theirs"),
+        ("theirs", "Cancel"),
+        ("{ nope", "Save Mine"),
+        ("{ nope", "Cancel"),
+    ];
+    for way in ["own act", "quit", "choose"] {
+        for how in [Answered::Press, Answered::Letter, Answered::Arrows] {
+            for (there, answer) in answers {
+                let on = format!("{way}, {how:?}, {there}, {answer}");
+                let (dir, mut app) = commented(ASKED);
+                app.tick();
+                let theirs = replaced(&dir, &app);
+                let file = dir.path().join(".cellix/threads.json");
+                if there != "theirs" {
+                    fs::write(&file, there).unwrap();
+                }
+                let was = fs::read(&file).unwrap();
+                app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+                let asked = if there == "theirs" { WHOSE } else { ASIDE };
+                if way != "own act" {
+                    app.press_button("Cancel");
+                    if way == "quit" {
+                        app.run(Command::Quit);
+                    } else {
+                        app.dock.show_comments();
+                        let (x, y) = find(&screen(&app), "Choose\u{2026}");
+                        click(&mut app, x, y);
+                    }
+                }
+                assert_eq!(asked_title(&app).as_deref(), Some(asked), "{on}");
+                answer_whose(&mut app, how, answer);
+                assert!(!app.quit, "{on}");
+
+                let said = app.message.borrow().to_string();
+                let beside = |name: &str| {
+                    assert!(said.contains(name), "{on}: {said}");
+                    fs::read(dir.path().join(name)).unwrap()
+                };
+                match answer {
+                    "Save Mine" => {
+                        assert_eq!(in_file(&dir), [ASKED], "{on}");
+                        assert!(app.threads[0].resolved, "{on}");
+                        assert_eq!(beside(".cellix/threads.theirs-1.json"), was, "{on}");
+                    }
+                    "Take Theirs" => {
+                        assert_eq!(app.threads, theirs, "{on}");
+                        assert_eq!(fs::read(&file).unwrap(), was, "{on}");
+                        let mine = beside(".cellix/threads.mine-1.json");
+                        let mine: Vec<cellix_review::threads::Thread> =
+                            serde_json::from_slice(&mine).unwrap();
+                        assert!(mine[0].text == ASKED && mine[0].resolved, "{on}");
+                    }
+                    _ => {
+                        assert_eq!(fs::read(&file).unwrap(), was, "{on}");
+                        assert!(app.threads[0].text == ASKED && app.threads[0].resolved);
+                        assert!(app.threads_unsaved.borrow().is_some(), "{on}");
+                    }
+                }
+                // Saved is saved, and what isn't is asked about again.
+                app.run(Command::Quit);
+                assert_eq!(
+                    app.quit,
+                    answer != "Cancel",
+                    "{on}: {:?}",
+                    asked_title(&app)
+                );
+            }
+        }
     }
 }

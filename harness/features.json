@@ -21801,5 +21801,138 @@
     "title": "A served quit refused after Don't Save leaves the edits on disk",
     "test": "a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk",
     "passes": true
+  },
+  {
+    "id": "comments-another-set",
+    "milestone": 17,
+    "title": "Comments changed elsewhere are taken in, as another set",
+    "test": "comments_changed_elsewhere_are_taken_in_as_another_set",
+    "passes": true
+  },
+  {
+    "id": "comments-set-note",
+    "milestone": 17,
+    "title": "A note stays its comment's where the other set has it",
+    "test": "a_note_stays_its_comments_where_the_other_set_has_it",
+    "passes": true
+  },
+  {
+    "id": "comments-set-question",
+    "milestone": 17,
+    "title": "A question about a comment is never answered on another set's",
+    "test": "a_question_about_a_comment_is_never_answered_on_another_sets",
+    "passes": true
+  },
+  {
+    "id": "comments-set-draft",
+    "milestone": 17,
+    "title": "Words being written outlast a change of the comments",
+    "test": "words_being_written_outlast_a_change_of_the_comments",
+    "passes": true
+  },
+  {
+    "id": "comments-set-post",
+    "milestone": 17,
+    "title": "A post's end is never written on another set's comment",
+    "test": "a_posts_end_is_its_own_comments_in_whatever_set",
+    "passes": true
+  },
+  {
+    "id": "comments-whose",
+    "milestone": 17,
+    "title": "Whose comments are kept is the person's choice, and none are lost",
+    "test": "whose_comments_are_kept_is_the_persons_choice_and_none_are_lost",
+    "passes": true
+  },
+  {
+    "id": "comments-copy-aside",
+    "milestone": 17,
+    "title": "A copy of the comments put aside keeps its words under its own name",
+    "test": "a_copy_put_aside_keeps_its_words_under_a_name_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "comments-press-shown-set",
+    "milestone": 17,
+    "title": "A press on a card waits until its set of comments is shown",
+    "test": "a_press_on_a_card_waits_until_its_set_is_shown",
+    "passes": true
+  },
+  {
+    "id": "comments-whose-again",
+    "milestone": 17,
+    "title": "Whose comments are kept is asked again once either side changed",
+    "test": "whose_comments_is_asked_again_once_either_side_changed",
+    "passes": true
+  },
+  {
+    "id": "comments-whose-settled",
+    "milestone": 17,
+    "title": "Whose comments are kept isn't asked once they are saved",
+    "test": "whose_comments_isnt_asked_any_more_once_they_are_saved",
+    "passes": true
+  },
+  {
+    "id": "comments-folder-stays",
+    "milestone": 17,
+    "title": "A folder in the comments file's place is never moved",
+    "test": "a_folder_in_the_comments_place_is_never_moved",
+    "passes": true
+  },
+  {
+    "id": "comments-stale-prompt",
+    "milestone": 17,
+    "title": "Nothing written of the comments before is sent after they changed",
+    "test": "nothing_written_of_the_comments_before_is_sent_after_they_changed",
+    "passes": true
+  },
+  {
+    "id": "comments-others-post",
+    "milestone": 17,
+    "title": "A post of another Cellix is neither failed nor left posting",
+    "test": "a_post_of_another_cellix_is_neither_failed_nor_left_posting",
+    "passes": true
+  },
+  {
+    "id": "comments-draft-parent-gone",
+    "milestone": 17,
+    "title": "Words written on a comment that went stay in the box",
+    "test": "words_written_on_a_comment_that_went_stay_in_the_box",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-asked",
+    "milestone": 17,
+    "title": "Only the comments file asked about is put aside",
+    "test": "only_the_comments_file_asked_about_is_put_aside",
+    "passes": true
+  },
+  {
+    "id": "comments-copy-there",
+    "milestone": 17,
+    "title": "A copy of the comments counts only once it's there",
+    "test": "a_copy_of_the_comments_counts_only_once_its_there",
+    "passes": true
+  },
+  {
+    "id": "reply-post-own-parent",
+    "milestone": 17,
+    "title": "A reply's post ends on no other reply or parent",
+    "test": "a_replys_post_ends_on_no_other_reply_or_parent",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-no-replace",
+    "milestone": 17,
+    "title": "Putting the comments file aside writes over nothing",
+    "test": "putting_the_comments_file_aside_writes_over_nothing",
+    "passes": true
+  },
+  {
+    "id": "take-theirs-copy-gone",
+    "milestone": 17,
+    "title": "Take Theirs changes nothing once the copy of one's own is gone",
+    "test": "take_theirs_changes_nothing_once_the_copy_is_gone",
+    "passes": true
   }
 ]
