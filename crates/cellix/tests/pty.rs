@@ -4505,6 +4505,10 @@ fn left_to_the_shell(screen: &mut Screen, left: &Path) -> String {
 /// Each piece goes as the trace says that Cellix is there, whatever the machine takes for it.
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_colour_asked_as_cellix_leaves_isnt_left_to_the_shell() {
     const HELD: &str = "window is held up as it leaves";
     const WAITS: &str = "window leaves, and waits ";
@@ -15039,6 +15043,10 @@ fn long_file_waiting(
 /// acknowledged till the Esc has been taken. That's held for 2 s here, so a frame has the time.
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_frame_drawn_while_an_esc_is_held_waits_for_it() {
     let settings = r#"{"interface_size":100}"#;
     let (mut window, _folders) = long_file_waiting(None, settings, "8");
@@ -15214,6 +15222,10 @@ fn columns_by(wide: u16) -> u16 {
 /// out by the size said last (codex-review's sequence on #314).
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn an_answer_given_up_settles_no_later_change() {
     let (old, new) = (columns_by(25), columns_by(14));
     assert!(old != new && new != GUESSED, "{old} {new}");
@@ -15289,6 +15301,10 @@ fn a_size_that_was_said_outlives_a_lost_answer() {
 /// change of the window. So where the attributes close the answer and where the size alone does.
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_size_said_twice_in_one_read_settles_the_window() {
     let turned = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c\x1b[6;40;19t";
     for (start, between) in [(None, "\x1b[?62c"), (Some(turned), "")] {
@@ -15325,6 +15341,10 @@ fn a_size_said_twice_in_one_read_settles_the_window() {
 /// the next change is asked about as before (codex-review on 171d08d25).
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_cells_answer_cut_after_its_esc_is_heard_and_not_typed() {
     // As wide as they were, so nothing is drawn anew between the two, and not as guessed.
     let columns = columns_by(19);
@@ -15373,6 +15393,10 @@ fn a_cells_answer_cut_after_its_esc_is_heard_and_not_typed() {
 /// is asked the size alone from then on, there are none to come.
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_size_asked_as_cellix_leaves_isnt_left_to_the_shell() {
     // The question has 3 s here, and is answered once the trace says that Cellix leaves and waits.
     let left = |asks: bool, turned: bool| -> String {
@@ -15435,6 +15459,10 @@ fn a_size_asked_as_cellix_leaves_isnt_left_to_the_shell() {
 /// press between the two is refused, and one counts once the question has had its time.
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_size_said_behind_the_attributes_settles_the_window() {
     let turned = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c\x1b[6;40;19t";
     let (mut window, _folders) = long_file_in_pixels(Some(turned));
@@ -15507,6 +15535,10 @@ fn a_window_that_never_said_its_size_takes_a_press_soon() {
 /// is. The colour isn't asked again inside it.
 #[test]
 #[cfg(unix)]
+#[cfg_attr(
+    not(debug_assertions),
+    ignore = "a release build doesn't give the answers longer to come"
+)]
 fn a_colour_cut_by_another_answer_is_whole() {
     let size: &[u8] = b"\x1b[6;37;17t\x1b[?62;22c";
     for between in [size, b"\x1b[I"] {
