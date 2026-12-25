@@ -105,7 +105,7 @@ impl Look<'_> {
     }
 }
 
-/// Who answers at a socket./// Who answers at a socket.
+/// Who answers at a socket.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Peer {
     /// This process, as the system says of a connection made to it.
@@ -146,9 +146,10 @@ pub(super) struct Asked {
     pub whole: bool,
 }
 
-/// The workspaces among those `asked` that run anything, by `look`. A session is known where the process
-/// that answered for it is one of Cellix's, which answered for no other, and what its notes say it
-/// runs is that process's own child. Of any other that runs something, or may, only that is told.
+/// The workspaces among those `asked` that run anything, by `look`. A session is known where the
+/// process that answered for it is one of Cellix's, which answered for no other, and what its
+/// notes say it runs is that process's own child. Of any other that runs something, or may, only
+/// that is told.
 ///
 /// It's whole only where every host and server that says it runs is in it too: one whose folder
 /// was taken away, or whose socket was, is in no list, and its work must not be said to be

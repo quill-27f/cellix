@@ -157,11 +157,8 @@ pub fn look(folders: Vec<(PathBuf, Option<PathBuf>)>, base: &Path) -> Option<Fou
     let args = |id| super::Clues::args(&system::Asked, id);
     // SAFETY: it only reads this process's user.
     let me = unsafe { libc::geteuid() };
-    let mut says = Says::of(&now, me, &args, &system::still);
-    // A host that keeps its files elsewhere, and its server, are another cache's: as a test's.
-    says.hosts.retain(|socket, _| under(base, socket));
-    says.servers
-        .retain(|folder| servers.as_ref().is_none_or(|all| ours(all, folder, base)));
+    let says = Says::of(&now, me, &args, &system::still);
+    let says = of_cache(says, servers.as_deref(), base);
     let look = Look {
         now: &now,
         says,
@@ -176,16 +173,27 @@ fn under(base: &Path, path: &Path) -> bool {
     path.starts_with(base) || base.canonicalize().is_ok_and(|base| path.starts_with(base))
 }
 
-/// Whether the server that says it runs for `folder` keeps its sessions under `base`, or doesn't
-/// say. One whose socket isn't with this user's others is of another place altogether.
+/// `says` without what's known to be another cache's, as a test's: a host by its socket, which
+/// isn't under `base`, and a server by what it said for itself among `servers`. One that runs and
+/// isn't among them stays, since nothing says whose it is: its socket may have been cleaned away,
+/// or it started since they were asked.
 #[cfg(unix)]
-fn ours(all: &[cellix_agent::route::Found], folder: &Path, base: &Path) -> bool {
-    let socket = cellix_agent::socket_path(folder);
-    let found = all.iter().find(|found| found.socket == socket);
-    found.is_some_and(|found| {
-        let kept = found.facts.as_ref().and_then(|facts| facts.kept.as_deref());
+pub(super) fn of_cache(
+    mut says: super::found::Says,
+    servers: Option<&[cellix_agent::route::Found]>,
+    base: &Path,
+) -> super::found::Says {
+    says.hosts.retain(|socket, _| under(base, socket));
+    says.servers.retain(|folder| {
+        let socket = cellix_agent::socket_path(folder);
+        let mut all = servers.unwrap_or_default().iter();
+        let facts = all
+            .find(|found| found.socket == socket)
+            .and_then(|found| found.facts.as_ref());
+        let kept = facts.and_then(|facts| facts.kept.as_deref());
         kept.is_none_or(|kept| under(base, Path::new(kept)))
-    })
+    });
+    says
 }
 
 /// Which process is `folder`'s server, among `all` that were found.

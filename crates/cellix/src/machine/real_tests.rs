@@ -91,6 +91,64 @@ fn a_process_says_its_arguments_and_its_folder() {
     }
 }
 
+/// A server the table shows and no list of sockets has is still there: only one that said it
+/// keeps its sessions in another cache is left out. By the very filter a look uses.
+#[test]
+fn only_another_caches_server_is_left_out() {
+    use super::found::{Asked, Look, Peer, Says, joined};
+    use super::reader::of_cache;
+    let folder = std::path::PathBuf::from("/w/shop");
+    let base = std::path::Path::new("/c/sessions");
+    let now = system::reading().unwrap();
+    let listed = |kept: Option<&str>| cellix_agent::route::Found {
+        socket: cellix_agent::socket_path(&folder),
+        facts: Some(
+            serde_json::from_value(serde_json::json!({
+                "pid": 1, "version": "0", "started": 0, "desktop": 0, "terminal": 0, "kept": kept,
+            }))
+            .unwrap(),
+        ),
+        connected: Ok(Some(1)),
+    };
+    let mut silent = listed(None);
+    silent.facts = None;
+    let ours = listed(Some("/c/sessions/1"));
+    let anothers = listed(Some("/tmp/test/sessions/1"));
+    let cases = [
+        (Some(vec![]), true),
+        (None, true),
+        (Some(vec![listed(None)]), true),
+        (Some(vec![silent]), true),
+        (Some(vec![ours]), true),
+        (Some(vec![anothers]), false),
+    ];
+    for (n, (servers, stays)) in cases.into_iter().enumerate() {
+        // The workspace in the list, with no session, and in no list at all.
+        for in_list in [true, false] {
+            let says = Says {
+                servers: [folder.clone()].into(),
+                whole: true,
+                ..Says::default()
+            };
+            let look = Look {
+                now: &now,
+                says: of_cache(says, servers.as_deref(), base),
+                folders: true,
+            };
+            let asked = Asked {
+                folder: folder.clone(),
+                server: Peer::Silent,
+                entries: Vec::new(),
+                whole: true,
+            };
+            let asked = if in_list { vec![asked] } else { Vec::new() };
+            let found = joined(asked, &look);
+            assert_eq!(found.places.len(), usize::from(stays && in_list), "{n}");
+            assert_eq!(found.again, stays, "{n} {in_list}");
+        }
+    }
+}
+
 /// Only what's proven to have ended is said to have: not another start's number, nor a child that
 /// has ended and wasn't collected. Another user's process is told to be theirs.
 #[test]

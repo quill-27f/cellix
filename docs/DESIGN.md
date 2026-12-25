@@ -8237,7 +8237,9 @@ gives what each workspace, agent and job costs. Two rules stand over it.
   nothing. Every process of the table was read, every Cellix process of this user said what it is,
   and every folder of sessions could be listed. Else it isn't known, and is asked for again at the
   next reading. A host or server that says it runs and is in no list, as where its project's folder
-  was renamed, is a part missing too.
+  was renamed, is a part missing too; only one known to be another cache's is left out. Two limits
+  are fine for showing, and are never proof for a stop: Cellix's processes are known by names that
+  begin with `cellix`, and a look for workspaces stands for ten seconds.
 
 What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
 All hosts and servers are asked side by side, a host given half a second and a server at most two
