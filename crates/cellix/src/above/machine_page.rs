@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use cellix_render::{Bounds, Icon, Rect, Rgb, Style};
 
 use super::{Hit, Ink, NOTE, Named, TITLE, filter_chip, font};
-use crate::machine::{Busy, Held, Load, ProcId, Workspace};
+use crate::machine::{Busy, Held, Job, Load, ProcId, Workspace};
 use crate::theme::mix;
 
 /// What the small graphs go back.
@@ -26,6 +26,8 @@ const NARROW: u16 = 90;
 /// The columns of a memory number and of a CPU number, right-aligned.
 const MEMORY_COL: u16 = 16;
 const CPU_COL: u16 = 12;
+/// The columns a row's button stands in.
+const ACT_COL: u16 = 14;
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
 /// A row of the list, and an area of the picture that stands for one.
@@ -56,6 +58,22 @@ pub struct Page {
     opened: Option<PathBuf>,
     /// When each reading came, with the share of the cores busy and of the memory held.
     history: VecDeque<(Instant, Option<f32>, Option<f32>)>,
+    /// The job the person asked to stop, while the question is up.
+    asking: Option<Asked>,
+}
+
+/// A job asked about before it's stopped, as it was when asked.
+pub(crate) struct Asked {
+    pub id: ProcId,
+    pub folder: PathBuf,
+    words: String,
+    by: String,
+    since: u64,
+    memory: Load,
+    /// Whether the keyboard is on Stop, not on Keep Running.
+    pub on_stop: bool,
+    /// When the question came up: Stop takes no answer before it has stood.
+    pub at: Instant,
 }
 
 impl Page {
@@ -95,6 +113,7 @@ impl Page {
                 Some(now) => *line = now.clone(),
                 None => {
                     line.ended = true;
+                    line.act = None;
                 }
             }
         }
@@ -178,6 +197,7 @@ impl Page {
                 },
                 load: place.load,
                 ended: false,
+                act: None,
             });
             if !open {
                 continue;
@@ -194,6 +214,7 @@ impl Page {
                     },
                     load: held.load,
                     ended: false,
+                    act: Some(Hit::GoTo(folder.clone(), held.socket.clone())),
                 });
                 rows.extend(held.jobs.iter().map(|job| Line {
                     key: Key::Job(job.id),
@@ -203,6 +224,7 @@ impl Page {
                     icon: (Icon::Terminal, "$"),
                     load: job.load,
                     ended: false,
+                    act: job.stops.then_some(Hit::AskStop(job.id)),
                 }));
             }
             let others = [
@@ -227,6 +249,7 @@ impl Page {
                         icon: (Icon::More, "…"),
                         load,
                         ended: false,
+                        act: None,
                     });
                 }
             }
@@ -239,6 +262,7 @@ impl Page {
             icon: (Icon::More, "…"),
             load: busy.elsewhere,
             ended: false,
+            act: None,
         });
         rows
     }
@@ -254,6 +278,65 @@ impl Page {
         let key = rows.get(next)?.key.clone();
         self.picked = Some(key);
         Some(next)
+    }
+
+    pub(crate) fn asked(&self) -> Option<&Asked> {
+        self.asking.as_ref()
+    }
+
+    /// Puts up the question for the job `id`, where it may be stopped.
+    pub(crate) fn ask_stop(&mut self, id: ProcId, now: Instant) {
+        self.asking = self
+            .find_job(id)
+            .filter(|(.., job)| job.stops)
+            .map(|(w, held, job)| Asked {
+                id,
+                folder: w.folder.clone(),
+                words: job.words.clone(),
+                by: held.name.clone(),
+                since: job.since.as_secs(),
+                memory: job.load,
+                on_stop: false,
+                at: now,
+            });
+    }
+
+    /// Moves the keyboard between the question's buttons.
+    pub(crate) fn other_answer(&mut self) {
+        if let Some(asked) = &mut self.asking {
+            asked.on_stop = !asked.on_stop;
+        }
+    }
+
+    /// Takes the question down: the job to stop, where it was answered so and may still be.
+    pub(crate) fn answer(&mut self, stop: bool) -> Option<Result<(PathBuf, ProcId), ()>> {
+        let asked = self.asking.take()?;
+        stop.then(|| match self.find_job(asked.id) {
+            Some((.., job)) if job.stops => Ok((asked.folder, asked.id)),
+            _ => Err(()),
+        })
+    }
+
+    fn find_job(&self, id: ProcId) -> Option<(&Workspace, &Held, &Job)> {
+        let busy = self.busy.as_ref()?;
+        busy.workspaces.iter().find_map(|w| {
+            w.sessions.iter().find_map(|held| {
+                let job = held.jobs.iter().find(|job| job.id == id)?;
+                Some((w, held, job))
+            })
+        })
+    }
+
+    /// What Enter does on the row picked: a workspace opens or shuts, a session's tab comes
+    /// forward, a job is asked about.
+    pub(crate) fn entered(&self) -> Option<Hit> {
+        let key = self.picked.as_ref()?;
+        match key {
+            Key::Place(_) => Some(Hit::Machine(key.clone())),
+            _ => (self.lines.iter())
+                .find(|line| line.key == *key)
+                .and_then(|line| line.act.clone()),
+        }
     }
 
     /// A press on a row or on its area: picks it, and a workspace's opens or shuts it.
@@ -282,6 +365,8 @@ pub(crate) struct Line {
     load: Load,
     /// What it stood for has ended while the rows were held.
     ended: bool,
+    /// What its button does, where it has one.
+    act: Option<Hit>,
 }
 
 fn name_of(folder: &Path) -> String {
@@ -596,9 +681,22 @@ fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: 
         theme.heading
     };
     let size_of = if narrow { 100 } else { TITLE };
-    ink.words((x, r), &said, (color, true, size_of), right);
-    // Two rows whatever it says, so the list under it stays where it is.
-    let Some((at, _, job)) = most(busy).filter(|_| machine.short) else {
+    let holder = most(busy).filter(|_| machine.short);
+    let mut end = right;
+    if let Some((at, held, _)) = &holder
+        && !narrow
+    {
+        let label = format!("Go to {}", held.name);
+        end = right.saturating_sub(ink.button_width(&label));
+        let go = Hit::GoTo(busy.workspaces[*at].folder.clone(), held.socket.clone());
+        let key = Named::Machine(Key::Session(held.socket.clone()));
+        ink.mark((end, r), (right - end, 1), &key);
+        ink.button((end, r), &label, false, go);
+        end = end.saturating_sub(2);
+    }
+    ink.words((x, r), &said, (color, true, size_of), end);
+    let Some((at, _, job)) = holder else {
+        // Two rows whatever it says, so the list under it stays where it is.
         return r + 2;
     };
     let most = format!(
@@ -609,9 +707,9 @@ fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: 
     );
     let wide = ink.measure.width(&said, font(size_of, true));
     let after = x + (wide + 2.0).ceil() as u16;
-    let room = f32::from(right.saturating_sub(after));
+    let room = f32::from(end.saturating_sub(after));
     if !narrow && ink.measure.width(&most, font(100, false)) <= room {
-        ink.words((after, r), &most, (quiet, false, 100), right);
+        ink.words((after, r), &most, (quiet, false, 100), end);
     } else {
         ink.words((x, r + 1), &most, (quiet, false, 100), right);
     }
@@ -944,6 +1042,50 @@ fn spark(ink: &mut Ink, (at, r, right): (f32, u16, u16), page: &Page, of_cpu: bo
     end
 }
 
+/// The question before a job is stopped, in the middle of the page.
+pub(super) fn question(ink: &mut Ink, asked: &Asked) {
+    let theme = ink.theme;
+    let quiet = theme.secondary_words();
+    let area = ink.area;
+    let wide = 62.min(area.w.saturating_sub(2));
+    let x = area.x + (area.w - wide) / 2;
+    let top = area.h.saturating_sub(8) / 2;
+    let title = format!("Stop {} in {}?", asked.words, name_of(&asked.folder));
+    let started = format!(
+        "{} started it {} ago. It holds {}.",
+        asked.by,
+        lasted(asked.since),
+        memory_of(asked.memory)
+    );
+    let told = format!(
+        "{} sees that it was stopped. Nothing else is stopped.",
+        asked.by
+    );
+    if ink.measure.in_cells() {
+        block(ink, (x, x + wide), (top, top + 8), theme.popup);
+    } else {
+        let rows = (f32::from(top), f32::from(top + 8));
+        ink.panel(
+            (f32::from(x), f32::from(wide)),
+            rows,
+            (22, Some(theme.popup), Some(theme.popup_border)),
+        );
+    }
+    let (left, right) = (x + 2, x + wide - 2);
+    ink.words((left, top + 1), &title, (theme.text.fg, true, 100), right);
+    let mut r = top + 3;
+    for words in [started, told] {
+        r += ink.para((left, r), &words, (quiet, 100), right);
+    }
+    let r = (r + 1).min(top + 6);
+    let stop = "Stop the Job";
+    let keep = "Keep Running";
+    let at_stop = right.saturating_sub(ink.button_width(stop));
+    let at_keep = at_stop.saturating_sub(ink.button_width(keep) + 1);
+    ink.button((at_keep, r), keep, !asked.on_stop, Hit::KeepRunning);
+    ink.button((at_stop, r), stop, asked.on_stop, Hit::StopJob);
+}
+
 /// The workspaces, their agents and their jobs; gives the row after it.
 fn list(
     ink: &mut Ink,
@@ -954,8 +1096,8 @@ fn list(
 ) -> u16 {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
-    let cpu_at = right;
-    let memory_at = right.saturating_sub(CPU_COL);
+    let cpu_at = right.saturating_sub(ACT_COL);
+    let memory_at = cpu_at.saturating_sub(CPU_COL);
     let name_end = memory_at.saturating_sub(MEMORY_COL);
     ink.words((x, r), "Workspaces", (quiet, true, NOTE), name_end);
     ink.words_right((memory_at, r), "Memory", (quiet, NOTE));
@@ -1038,6 +1180,15 @@ fn list(
         let dim = |said: &str| if said == "not known" { quiet } else { color };
         ink.words_right((memory_at, r), &memory, (dim(&memory), 100));
         ink.words_right((cpu_at, r), &cpu, (dim(&cpu), 100));
+        // Narrow, only the picked row has its button, so names keep their room.
+        if let Some(act) = line.act.clone().filter(|_| !narrow || chosen) {
+            let label = match act {
+                Hit::AskStop(_) => "Stop…",
+                _ => "Go to Tab",
+            };
+            let start = right.saturating_sub(ink.button_width(label));
+            ink.button((start, r), label, false, act);
+        }
         ink.ground = theme.text.bg;
         r += 1;
     }

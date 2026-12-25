@@ -198,6 +198,7 @@ pub struct Workspaces {
     /// program, as for a commit message.
     pub bar: bool,
     machine: String,
+    job_stop: Option<(PathBuf, crate::machine::ProcId)>,
     start: Starter,
     /// Whether the terminal says Cellix is the window in front. Without word from it, it is.
     focused: bool,
@@ -323,6 +324,7 @@ impl Workspaces {
             switched: false,
             bar: true,
             machine,
+            job_stop: None,
             start,
             focused: true,
             says_back: false,
@@ -1053,6 +1055,10 @@ impl Workspaces {
         }
         changed |= self.notify();
         changed |= self.layer.is_some() && self.read_machine(false);
+        #[cfg(debug_assertions)]
+        {
+            changed |= self.stand_in_reading();
+        }
         // What came of a row's answer sent from here, from whichever workspace heard: shown
         // while the layer that pressed it is up, and gone with it.
         let notes: Vec<_> = (self.list.iter_mut())
@@ -2856,11 +2862,17 @@ impl Workspaces {
     // Nothing reads the machine yet but the tests: the reader calls it when it lands.
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn machine_read(&mut self, busy: crate::machine::Busy) {
+        let now = self.press_clock().0;
+        self.machine_read_at(busy, now);
+    }
+
+    /// The same, for a reading that came at `now`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn machine_read_at(&mut self, busy: crate::machine::Busy, now: Instant) {
         if !(self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine) {
             return;
         }
         let laid = self.lay_out_layer(None);
-        let now = self.press_clock().0;
         if let Some(layer) = &mut self.layer {
             // The tab's rows stand two under the top, less what's scrolled past.
             let list = (laid.list).map(|row| (row + 2).saturating_sub(layer.top()));
@@ -2881,6 +2893,28 @@ impl Workspaces {
         {
             layer.scroll(0, (laid.rows, shown));
         }
+    }
+
+    /// The made-up machine the tour names, read once when Machine comes up.
+    #[cfg(debug_assertions)]
+    fn stand_in_reading(&mut self) -> bool {
+        let wanted = (self.layer.as_ref())
+            .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.readings == 0);
+        let Some(name) = std::env::var("CELLIX_SCENE_MACHINE")
+            .ok()
+            .filter(|_| wanted)
+        else {
+            return false;
+        };
+        let now = self.press_clock().0;
+        let readings = crate::machine::scene::readings(&name);
+        // Two seconds apart, the last of them now.
+        let count = readings.len() as u32;
+        for (n, busy) in (1..).zip(readings) {
+            let ago = std::time::Duration::from_secs(2) * (count - n);
+            self.machine_read_at(busy, now.checked_sub(ago).unwrap_or(now));
+        }
+        true
     }
 
     /// Picks the row `by` rows on in Machine's list, and scrolls to it.
@@ -3168,6 +3202,7 @@ impl Workspaces {
                     layer.choosing = false;
                 }
             }
+            _ if self.asked_on_machine() => self.question_key(key),
             Key::Esc if self.picked_on_machine() => {
                 if let Some(layer) = &mut self.layer {
                     layer.machine_page.picked = None;
@@ -3181,11 +3216,8 @@ impl Workspaces {
             Key::Down if plain && on_machine => self.pick_on_machine(1),
             Key::Up if plain && on_machine => self.pick_on_machine(-1),
             Key::Enter if plain && on_machine => {
-                use crate::above::machine_page::Key as Row;
-                if let Some(layer) = &mut self.layer
-                    && let Some(Row::Place(folder)) = layer.machine_page.picked.clone()
-                {
-                    layer.machine_page.toggle(folder);
+                if let Some(hit) = self.layer.as_ref().and_then(|l| l.machine_page.entered()) {
+                    self.use_layer_hit(hit);
                 }
             }
             Key::Char(by @ ('m' | 'c')) if plain && on_machine => {
@@ -3216,6 +3248,40 @@ impl Workspaces {
             .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.picked.is_some())
     }
 
+    fn asked_on_machine(&self) -> bool {
+        (self.layer.as_ref())
+            .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.asked().is_some())
+    }
+
+    /// Keys while a job's stop is asked about: Keep Running has the keyboard at first.
+    fn question_key(&mut self, key: KeyEvent) {
+        let Some(layer) = &mut self.layer else {
+            return;
+        };
+        match key.key {
+            Key::Esc => {
+                layer.machine_page.answer(false);
+            }
+            Key::Left | Key::Right | Key::Tab | Key::BackTab => layer.machine_page.other_answer(),
+            Key::Enter => {
+                let stop = layer.machine_page.asked().is_some_and(|a| a.on_stop);
+                self.use_layer_hit(if stop {
+                    LayerHit::StopJob
+                } else {
+                    LayerHit::KeepRunning
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The job the person said to stop, for what ends it: its workspace's folder and it.
+    // Nothing ends jobs yet: the reader's side takes it when it lands.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn take_job_stop(&mut self) -> Option<(PathBuf, crate::machine::ProcId)> {
+        self.job_stop.take()
+    }
+
     /// Does what a press on the layer landed on.
     fn use_layer_hit(&mut self, hit: LayerHit) {
         match hit {
@@ -3225,6 +3291,48 @@ impl Workspaces {
                     layer.machine_page.press(key);
                 }
                 self.clamp_machine();
+            }
+            LayerHit::GoTo(folder, socket) => {
+                let Some(tab) = socket.file_stem().and_then(|s| s.to_str()) else {
+                    return;
+                };
+                self.layer = None;
+                let at = match self.find(&folder) {
+                    Some(at) => at,
+                    None => self.open(folder),
+                };
+                self.switch(at);
+                // The tab's key, as a program's news names its tab: any tab's, asking or not,
+                // by a message a server already knows.
+                let named = format!("{}{tab}", crate::program::SESSION);
+                self.list[at].space.look_at_agent(&named);
+            }
+            LayerHit::AskStop(id) => {
+                let now = self.press_clock().0;
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.ask_stop(id, now);
+                }
+            }
+            LayerHit::KeepRunning => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.answer(false);
+                }
+            }
+            LayerHit::StopJob => {
+                let (now, arm) = self.press_clock();
+                let Some(layer) = &mut self.layer else {
+                    return;
+                };
+                let stood = (layer.machine_page.asked())
+                    .is_some_and(|a| now.saturating_duration_since(a.at) >= arm);
+                if !stood {
+                    return;
+                }
+                match layer.machine_page.answer(true) {
+                    Some(Ok(job)) => self.job_stop = Some(job),
+                    Some(Err(())) => self.space().say(crate::above::JOB_ENDED),
+                    None => {}
+                }
             }
             LayerHit::MachineBy(cpu) => {
                 if let Some(layer) = &mut self.layer {

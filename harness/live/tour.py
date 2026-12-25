@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 818 if CELLS else 842
+SCENES_IN_ALL = 826 if CELLS else 850
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1158,6 +1158,22 @@ def workspaces(scratch):
     # Narrow, two cards to a row.
     shoot("144-workspaces-narrow", [*told, *command("Show Workspaces"), ["until", "New Workspace"],
                                     ["wait", 0.8]], CODE_FILE, size="100x40", **space)
+    # How busy the machine is and whose work it is, on a made-up reading (#381): short of
+    # memory, calm, fourteen workspaces, what the system doesn't say, narrow, and the question
+    # before a job is stopped.
+    machine = lambda name: {"env": {**space["env"], "CELLIX_SCENE_MACHINE": name}}
+    seen = [*command("Show Machine"), ["until", "Everything else"], ["wait", 0.8]]
+    shoot("381-machine", seen, CODE_FILE, size="160x48", **machine("short"))
+    shoot("381-machine-light", seen, CODE_FILE, size="160x48", background="eff1f5", **machine("short"))
+    shoot("381-machine-narrow", [*command("Show Machine"), ["until", "Disk"], ["wait", 0.8]],
+          CODE_FILE, size="72x44", **machine("short"))
+    shoot("381-machine-calm", seen, CODE_FILE, size="160x44", **machine("calm"))
+    shoot("381-machine-many", seen, CODE_FILE, size="160x48", **machine("many"))
+    shoot("381-machine-unknown", seen, CODE_FILE, size="160x48", **machine("unknown"))
+    # The keyboard picks harbor, its agent and its test, and Enter asks.
+    ask = [*seen, ["keys", "\x1b[B\x1b[B\x1b[B\r"], ["until", "Keep Running"], ["wait", 0.6]]
+    shoot("381-machine-ask", ask, CODE_FILE, size="160x48", **machine("short"))
+    shoot("381-machine-ask-light", ask, CODE_FILE, size="160x48", background="eff1f5", **machine("short"))
     # Settings on the foot beside the workspaces, pointed at, on the status bar's row over the
     # workspaces' own (four tiles and Resume take a row of their own even at 170 columns;
     # 13-settings-hover has them sharing the status bar's row), wide and narrower.

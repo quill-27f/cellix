@@ -5049,8 +5049,13 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   greyed, nothing opens by itself and what's new waits, and a press acts only on what the window
   showed at that place. What the system doesn't say is
   "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Colour
-  says only what's short. Up and Down pick a row, Enter opens or shuts a workspace, m and c draw
-  by memory or cores, and Escape lets the row go before it goes back. Terminal only so far.
+  says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
+  to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
+  which asks first, naming the job, who started it and what it holds: Keep Running has the
+  keyboard, and Stop takes no answer before the question has stood, nor for a job that has ended
+  since (by process id and start time). Up and Down pick a row, Enter opens or shuts a workspace,
+  goes to a session's tab or asks about a job, m and c draw by memory or cores, and Escape lets
+  the row go before it goes back. Terminal only so far.
 - **Notifications**: what needs the person (permission, a question, a plan, and what Compass
   has in a tracked project, grouped under the project's name, "Open in Compass" and no ×) under
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order

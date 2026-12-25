@@ -9909,4 +9909,5 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 
 - The layer's fourth tab, Machine, drawn from `machine::Busy` (claude-count's types; `machine/mod.rs` here is a stand-in for them until the reader lands). Headline, picture, totals with ten minutes of history, list, pointer and keyboard, narrow and calm, "not known". "View: Show Machine" in the palette.
 - Unverified: nothing compiled or run; no real reading feeds it yet, so it shows "Looking at this machine…"; not looked at in a terminal or a picture; no tour scene until there are readings to show.
-- Next: Go to Tab and Stop with its question, then the sign on the bar, then Desktop.
+- Then Go to Tab (no new message: `LookAtAgent` with `program:<tab key>`) and Stop with its question; the ending itself is claude-count's, which takes `Workspaces::take_job_stop`. A debug build reads a made-up machine named in `CELLIX_SCENE_MACHINE`, and the tour has eight scenes of it.
+- Next: the sign on the bar, then Desktop.

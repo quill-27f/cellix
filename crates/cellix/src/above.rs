@@ -442,6 +442,13 @@ pub enum Hit {
     Machine(machine_page::Key),
     /// Machine's picture by cores, or by memory.
     MachineBy(bool),
+    /// Go to the tab of the session at this socket, in the workspace of this folder.
+    GoTo(PathBuf, PathBuf),
+    /// Ask whether to stop this job.
+    AskStop(crate::machine::ProcId),
+    /// The question's two answers.
+    KeepRunning,
+    StopJob,
 }
 
 /// Allow or Deny on a row, with what the row was drawn from: the hash of the request's words
@@ -470,6 +477,9 @@ pub fn outcome_words(outcome: cellix_wire::ListOutcome) -> Option<&'static str> 
 const ALLOW: &str = "Allow";
 const DENY: &str = "Deny";
 
+/// Stop answered after the job had ended.
+pub const JOB_ENDED: &str = "Nothing was done: that job has ended";
+
 /// Allow pressed on a row that didn't show all of what it allows.
 pub const NOT_WHOLE: &str =
     "Nothing was done: not all of the request shows here. Go to its tab to read it all";
@@ -490,6 +500,8 @@ impl Hit {
                 | Hit::Answer(..)
                 | Hit::Dismiss(_)
                 | Hit::Machine(_)
+                | Hit::GoTo(..)
+                | Hit::AskStop(_)
         )
     }
 
@@ -1289,6 +1301,25 @@ pub fn draw(
     };
     spots.append(&mut ink.spots);
     let marks = std::mem::take(&mut ink.marks);
+    if layer.tab == Tab::Machine
+        && let Some(asked) = layer.machine_page.asked()
+    {
+        // The question stands over the page, and only its own buttons and the tabs act.
+        spots.retain(|(rect, _)| rect.y == sheet.y);
+        let mut ink = Ink {
+            grid: grid.as_deref_mut(),
+            theme,
+            measure,
+            hover: layer.hover,
+            ground: theme.popup,
+            area: body,
+            top: 0,
+            spots: Vec::new(),
+            marks: Vec::new(),
+        };
+        machine_page::question(&mut ink, asked);
+        spots.append(&mut ink.spots);
+    }
     if let Some(grid) = grid
         && !measure.in_cells()
     {

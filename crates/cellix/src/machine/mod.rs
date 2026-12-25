@@ -4,6 +4,9 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+#[cfg(debug_assertions)]
+pub mod scene;
+
 /// One process, told from any that has its number after it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ProcId {

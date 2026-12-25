@@ -22882,5 +22882,26 @@
     "title": "The Machine tab's list doesn't move when the chart can first be drawn",
     "test": "the_list_stays_put_when_the_cores_become_known",
     "passes": false
+  },
+  {
+    "id": "machine-tab-stop-asks-first",
+    "milestone": 17,
+    "title": "A job is stopped from the Machine tab only after the question is answered so",
+    "test": "a_job_is_stopped_only_after_the_question_is_answered_so",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-stop-not-an-ended-job",
+    "milestone": 17,
+    "title": "A stop answered after the job ended stops nothing",
+    "test": "a_job_that_ended_while_asked_about_is_not_stopped",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-go-to-tab",
+    "milestone": 17,
+    "title": "Go to Tab on the Machine tab goes to the session's workspace",
+    "test": "go_to_tab_leaves_the_layer_for_the_workspace_of_the_session",
+    "passes": false
   }
 ]

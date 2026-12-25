@@ -1,0 +1,157 @@
+//! A made-up machine, so the Machine page can be seen with no reading of this one: the tour
+//! names it in `CELLIX_SCENE_MACHINE` (`short`, `calm`, `many` or `unknown`). Built into debug
+//! programs only; a release never reads the variable.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use super::{Busy, Held, Job, Load, Machine, ProcId, Workspace};
+
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+fn gib(size: f64) -> u64 {
+    (size * GIB) as u64
+}
+
+/// A load of `memory` GB and `cpu` percent of ten cores.
+fn load(memory: f64, cpu: f64) -> Load {
+    Load {
+        cpu: Some(cpu / 10.0),
+        memory: Some(gib(memory)),
+        unknown: 0,
+    }
+}
+
+fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
+    Job {
+        id: ProcId { pid, started: 1 },
+        words: words.to_string(),
+        since: Duration::from_secs(since),
+        load: load(memory, cpu),
+        stops: true,
+    }
+}
+
+fn agent(name: &str, kind: &str, memory: f64, cpu: f64, jobs: Vec<Job>) -> Held {
+    Held {
+        socket: PathBuf::from(format!("/made-up/{}.sock", name.replace(' ', "-"))),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        load: load(memory, cpu),
+        jobs,
+    }
+}
+
+fn place(name: &str, memory: f64, cpu: f64, sessions: Vec<Held>) -> Workspace {
+    Workspace {
+        folder: PathBuf::from("/made-up").join(name),
+        load: load(memory, cpu),
+        sessions,
+        own: Load::default(),
+        folder_other: Load::default(),
+    }
+}
+
+/// The readings of the machine called `name`: enough of them for ten minutes of graphs.
+pub fn readings(name: &str) -> Vec<Busy> {
+    let calm = name == "calm";
+    let last = busy(name);
+    (0..300)
+        .map(|n| {
+            let mut busy = last.clone();
+            // The graphs' past: rising to now where memory is short, level where it's calm.
+            if n < 299 && !calm {
+                let share = f64::from(n) / 299.0;
+                let wave = f64::from(n % 41) / 41.0;
+                busy.machine.cpu = Some(2.0 + 4.0 * share + 1.5 * wave);
+                busy.machine.memory_free = Some(gib(15.0 - 10.5 * share));
+            }
+            busy
+        })
+        .collect()
+}
+
+fn busy(name: &str) -> Busy {
+    let test = job(10, "cargo test", 240, 6.1, 31.0);
+    let server = job(11, "npm run dev", 7200, 1.1, 0.0);
+    let mut harbor = place(
+        "harbor",
+        11.2,
+        41.0,
+        vec![
+            agent("Claude 1", "claude", 7.6, 33.0, vec![test, server]),
+            agent(
+                "Codex 1",
+                "codex",
+                2.4,
+                8.0,
+                vec![job(12, "npm run build", 40, 1.9, 7.0)],
+            ),
+        ],
+    );
+    harbor.own = load(1.2, 0.0);
+    let mut busy = Busy {
+        machine: Machine {
+            cores: 10,
+            cpu: Some(6.4),
+            load1: Some(7.1),
+            memory_total: Some(gib(32.0)),
+            memory_free: Some(gib(4.5)),
+            swap_used: Some(gib(3.2)),
+            disk_free: Some(gib(44.0)),
+            short: true,
+        },
+        workspaces: vec![
+            harbor,
+            place("lantern", 6.4, 14.0, Vec::new()),
+            place("kite", 2.1, 3.0, Vec::new()),
+            place("paper-mill", 0.9, 0.0, Vec::new()),
+        ],
+        elsewhere: load(6.9, 6.0),
+    };
+    match name {
+        "calm" => {
+            busy.machine = Machine {
+                cpu: Some(0.9),
+                load1: Some(1.2),
+                memory_free: Some(gib(21.0)),
+                swap_used: Some(gib(0.2)),
+                short: false,
+                ..busy.machine
+            };
+            busy.workspaces = vec![
+                place(
+                    "harbor",
+                    3.1,
+                    5.0,
+                    vec![agent("Claude 1", "claude", 1.6, 4.0, Vec::new())],
+                ),
+                place("lantern", 1.8, 2.0, Vec::new()),
+                place("kite", 0.8, 1.0, Vec::new()),
+                place("paper-mill", 0.4, 0.0, Vec::new()),
+            ];
+            busy.elsewhere = load(4.9, 1.0);
+        }
+        "many" => {
+            let more = [
+                "atlas", "quarry", "meadow", "beacon", "copper", "tundra", "sparrow", "delta",
+                "ember", "willow",
+            ];
+            let sizes = [3.0, 1.6, 0.6, 0.5, 0.4, 0.4, 0.3, 0.3, 0.2, 0.2];
+            let more = more.into_iter().zip(sizes);
+            busy.workspaces
+                .extend(more.map(|(name, size)| place(name, size, 1.0, Vec::new())));
+        }
+        "unknown" => {
+            busy.machine.swap_used = None;
+            busy.workspaces[3].load = Load {
+                cpu: None,
+                memory: None,
+                unknown: 3,
+            };
+            busy.workspaces[1].load.unknown = 1;
+        }
+        _ => {}
+    }
+    busy
+}

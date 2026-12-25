@@ -517,3 +517,89 @@ fn the_list_stays_put_when_the_cores_become_known() {
     assert!(screen(&spaces).text().contains("Idle"));
     assert_eq!(row(&spaces, "lantern"), at.1);
 }
+
+/// Presses `text` where it's last drawn.
+fn press_last(spaces: &mut Workspaces, text: &str) {
+    let grid = screen(spaces);
+    let at = (0..grid.height())
+        .rev()
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find(text)?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no {text} in\n{}", grid.text()));
+    press(spaces, (at.0 + 1, at.1));
+}
+
+#[test]
+fn a_job_is_stopped_only_after_the_question_is_answered_so() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    press_last(&mut spaces, "Stop…");
+    let text = screen(&spaces).text();
+    for words in [
+        "in harbor?",
+        "Claude 1 started it",
+        "Claude 1 sees that it was stopped. Nothing else is stopped.",
+        "Keep Running",
+        "Stop the Job",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // Keep Running has the keyboard: Enter keeps it.
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+
+    // The first row's test, by its keys: harbor, Claude 1, cargo test.
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    key(&mut spaces, Key::Enter);
+    assert!(
+        screen(&spaces)
+            .text()
+            .contains("Stop cargo test in harbor?")
+    );
+    key(&mut spaces, Key::Right);
+    key(&mut spaces, Key::Enter);
+    assert_eq!(
+        spaces.take_job_stop(),
+        Some((
+            PathBuf::from("/made-up/harbor"),
+            ProcId {
+                pid: 10,
+                started: 1
+            }
+        ))
+    );
+    assert_eq!(spaces.take_job_stop(), None, "once");
+}
+
+#[test]
+fn a_job_that_ended_while_asked_about_is_not_stopped() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    key(&mut spaces, Key::Enter);
+    // The number is another process's now.
+    let mut after = short();
+    after.workspaces[1].sessions[0].jobs[0].id.started = 2;
+    spaces.machine_read(after);
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None);
+}
+
+#[test]
+fn go_to_tab_leaves_the_layer_for_the_workspace_of_the_session() {
+    let (dir, mut spaces) = window(170);
+    let mut busy = short();
+    busy.workspaces[1].folder = dir.path().join("harbor");
+    spaces.machine_read(busy);
+    press_last(&mut spaces, "Go to Tab");
+    assert!(spaces.layer.is_none());
+    assert_eq!(spaces.space().root(), dir.path().join("harbor"));
+}
