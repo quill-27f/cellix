@@ -4126,14 +4126,18 @@ fn a_hook_killed_as_its_git_is_ended_has_nothing_read() {
         .output()
         .unwrap();
     let real = String::from_utf8(found.stdout).unwrap();
-    for gone in ["asking", "hearing", "neither"] {
+    let mut cases = vec!["neither", "hearing", "asking"];
+    // More with each try, for each case anew.
+    let least = Duration::from_secs(3);
+    let mut time = least;
+    while let Some(gone) = cases.last().copied() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().canonicalize().unwrap();
         git(&root, &["init", "-q"]);
         std::fs::write(root.join("notes.txt"), "the person's\n").unwrap();
         git(&root, &["add", "notes.txt"]);
         // The git that reads the files hangs, and doesn't go when it's asked to: it says that it
-        // was, and is ended a second later.
+        // was, and is ended a second later. It hangs once it can hear.
         let programs = tempfile::tempdir().unwrap();
         let script = format!(
             "#!/bin/sh\ncase \" $* \" in *\" add -u \"*)\n\
@@ -4148,29 +4152,40 @@ fn a_hook_killed_as_its_git_is_ended_has_nothing_read() {
         std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
 
         let mut child = checkpointer_by(&root, Some(programs.path()));
-        let mut asking = Some(ask_for(&mut child, clock() + Duration::from_secs(3)));
+        let mut asking = Some(ask_for(&mut child, clock() + time));
         let mut hearing = child.0.stdout.take();
         assert!(hearing.is_some());
         let began = Instant::now();
-        while !programs.path().join("told").exists() {
-            assert!(began.elapsed() < Duration::from_secs(30), "never told");
+        let (hung, told) = (programs.path().join("hung"), programs.path().join("told"));
+        while !told.exists() && (hung.exists() || child.0.try_wait().unwrap().is_none()) {
+            let most = time + Duration::from_secs(30);
+            assert!(began.elapsed() < most, "hung: {}", hung.exists());
             std::thread::sleep(Duration::from_millis(5));
         }
-        assert!(programs.path().join("hung").exists());
+        if !told.exists() {
+            // Looked at again, as it may have hung since, and the child ended without telling it.
+            assert!(!hung.exists(), "it hung and was never told");
+            // On a busy machine its time was up before that git began, which shows nothing.
+            time *= 3;
+            assert!(time < Duration::from_secs(60), "git never came to hang");
+            continue;
+        }
         // Told to go for its time alone, as both ends are there till now.
         match gone {
             "asking" => drop(asking.take()),
             "hearing" => drop(hearing.take()),
             _ => {}
         }
-        while matches!(child.0.try_wait(), Ok(None)) {
-            assert!(began.elapsed() < Duration::from_secs(60), "still there");
+        while child.0.try_wait().unwrap().is_none() {
+            assert!(began.elapsed() < Duration::from_secs(90), "still there");
             std::thread::sleep(Duration::from_millis(20));
         }
         let read = root.join(".git/cellix-index2.fill.held").exists();
         assert_eq!(read, gone == "neither", "gone: {gone}");
         assert_eq!(checkpoints(&root), "", "gone: {gone}");
         drop((asking, hearing));
+        cases.pop();
+        time = least;
     }
 }
 

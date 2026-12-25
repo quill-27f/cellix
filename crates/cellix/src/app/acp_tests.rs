@@ -1245,6 +1245,8 @@ fn ask(app: &mut App, index: usize, text: &str) {
     let tab = app.dock.sessions[index].acp.as_mut().unwrap();
     tab.paste(text);
     tab.submit();
+    // The tab forgets how the turn before ended only at its next look.
+    tab.ended = None;
 }
 
 /// Waits for the turn under way in tab `index` to end.

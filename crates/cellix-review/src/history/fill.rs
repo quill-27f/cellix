@@ -527,13 +527,21 @@ mod tests {
     #[test]
     fn filling_the_cache_holds_up_no_checkpoint() {
         let (_dir, root, _) = project();
-        let mut taken = 0;
+        // It reads what the pass hasn't yet, so after it there's nothing left to read. That's in
+        // the index only where it had it: held up, it goes by one of its own.
+        let mut taken = Vec::new();
         let ended = fill(&root, &SMALL, &room, &mut |_| {
-            taken += usize::from(checkpoint(&root, "Between").is_some());
+            let had = cached(&root).len();
+            let asked = Instant::now();
+            assert!(checkpoint(&root, "Between").is_some());
+            let took = asked.elapsed();
+            assert!(took < Duration::from_secs(10), "held up for {took:?}");
+            taken.push((had, cached(&root).len()));
             true
         });
         assert_eq!(ended, Ended::Done);
-        assert!(taken > 1, "{taken}");
+        // The project's six files and the two it began with.
+        assert_eq!(taken, [(SMALL.files, 8)]);
 
         let (_dir, root, _) = project();
         let hangs = "echo $$ > .git/hung; sleep 60; cat";
