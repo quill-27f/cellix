@@ -22214,5 +22214,19 @@
     "title": "A copy of the comments before is never written with others",
     "test": "a_copy_of_the_comments_before_is_never_written_with_others",
     "passes": true
+  },
+  {
+    "id": "comments-kept-named",
+    "milestone": 17,
+    "title": "The pane names the file unsaved comments are kept in",
+    "test": "the_pane_names_the_file_unsaved_comments_are_kept_in",
+    "passes": true
+  },
+  {
+    "id": "comments-left-stays",
+    "milestone": 17,
+    "title": "The question of comments left in a file says the file stays",
+    "test": "the_question_of_comments_left_says_the_file_stays",
+    "passes": true
   }
 ]

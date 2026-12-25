@@ -1995,6 +1995,9 @@ pub struct View<'a> {
     pub undo: Option<(&'a str, &'a UndoKey)>,
     /// The comments couldn't be written to their file, and are only here till they are.
     pub unsaved: Option<Unsaved>,
+    /// The number of the file of their own that has them all meanwhile
+    /// (`.cellix/threads.mine-N.json`); none where there's no such file.
+    pub kept: Option<u32>,
     /// What lays out and draws a card's Markdown, as this client has it (`markdown`): the
     /// page's layout in the terminal and on the frame route, words as written without it.
     pub markdown: &'a dyn Markdown,
@@ -2062,7 +2065,7 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
     view.undo
         .map(|(said, key)| (said, key.0.borrow().clone()))
         .hash(&mut hasher);
-    view.unsaved.hash(&mut hasher);
+    (view.unsaved, view.kept).hash(&mut hasher);
     // Validate's and Polish's, by comment, in order: a map has none.
     for pending in [view.validate, view.polish] {
         let mut by: Vec<(&(u32, Option<usize>), &Pending)> =
@@ -2211,6 +2214,7 @@ impl Default for View<'_> {
             bulk: None,
             undo: None,
             unsaved: None,
+            kept: None,
             markdown: &Plain,
         }
     }
@@ -3264,7 +3268,12 @@ fn lay_out(
         let first = wrap(first, hint_width, measure);
         out.extend(first.into_iter().map(Line::Unsaved));
         let dot = if why.ends_with('.') { "" } else { "." };
-        let why = wrap(&format!("{why}{dot}"), hint_width, measure);
+        // Not saved reads as lost, where nothing says they're on disk all the same.
+        let kept = match (unsaved, view.kept) {
+            (Unsaved::Trying, _) | (_, None) => String::new(),
+            (_, Some(n)) => format!(" Yours are kept in .cellix/threads.mine-{n}.json."),
+        };
+        let why = wrap(&format!("{why}{dot}{kept}"), hint_width, measure);
         out.extend(why.into_iter().map(Line::EmptyHint));
         match unsaved {
             Unsaved::Trying | Unsaved::InTheWay => {}

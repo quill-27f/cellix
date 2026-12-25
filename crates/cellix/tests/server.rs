@@ -2876,7 +2876,7 @@ fn a_comment_that_cant_be_saved_outlives_its_server() {
         again.wait_for("Open your comments from last time?");
         assert!(folder.join("threads.mine-1.open").exists());
         std::thread::sleep(READ);
-        press_button(&mut again, "Dismiss");
+        press_button(&mut again, "Don't Ask Again");
         wait_until("the marker outlived its answer", || {
             !folder.join("threads.mine-1.open").exists()
         });

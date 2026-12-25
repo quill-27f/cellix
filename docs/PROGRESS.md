@@ -9718,3 +9718,8 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known, on Windows: Cellix has no way there yet to tell one file from another of its name, so nothing of these is removed or written over: each change goes in a new pair, and a dismissed one is asked about again. To be done before Windows is released.
 - One wording in the pane, the status line and the question: what to do first, then why, the first in the colour of an error. An unreadable file's row has "Save Mine…" for "Choose…", as there's one answer.
 - Tests changed for it: `comments_are_never_written_over_a_file_that_is_anothers` had a tick fail while the question stood, and it's Ok now, as the copy has them; `a_folder_in_the_comments_place_is_never_moved` had the quit ask; `whose_comments_is_asked_again_once_either_side_changed` had no copy beside.
+
+## 2026-12-25 · Unsaved comments are said to be kept, and where (claude-pages; found by the ui-expert, claude-1's call)
+
+- The row over the list said "aren't saved" and no more, as if they were lost, though they were on disk; with a folder in the file's place nothing but a status line, cut at its end, named the file. Its grey words end "Yours are kept in .cellix/threads.mine-1.json." now, for a changed file, an unreadable one and a folder, only while the last look, at each change and tick, found them all there.
+- The next open's question had "Dismiss", which read as throwing them away. It's "Don't Ask Again", and the question ends "The file stays either way."

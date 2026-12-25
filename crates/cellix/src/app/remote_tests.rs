@@ -4704,6 +4704,116 @@ fn an_answer_leaves_no_second_copy_and_nothing_to_tell() {
     }
 }
 
+/// The words over the comments, in the pane's own columns, rows joined and spaces evened out.
+fn over_the_comments(app: &App, first: &str) -> String {
+    let grid = screen(app);
+    let (x, top) = find(&grid, first);
+    let rows = (top..grid.height()).map(|y| {
+        let row: String = grid.row_text(y).chars().skip(x as usize).collect();
+        row.trim_end_matches(|c: char| !c.is_ascii() || c == ' ')
+            .to_string()
+    });
+    let rows: Vec<String> = rows.take_while(|row| !row.trim().is_empty()).collect();
+    let words = rows.join(" ");
+    words.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// While the comments aren't saved the pane names the file that has them, whole at 64 columns
+/// too, for each thing in their way; with no such file to be had nothing says there's one
+/// (the ui-expert on #352).
+#[cfg(unix)]
+#[test]
+fn the_pane_names_the_file_unsaved_comments_are_kept_in() {
+    use std::os::unix::fs::PermissionsExt;
+    const KEPT: &str = "Yours are kept in .cellix/threads.mine-1.json.";
+    for (cols, rows) in [(210, 46), (64, 40)] {
+        for (there, first, why) in [
+            (
+                "changed",
+                "Choose whose",
+                "Another program changed the comments file.",
+            ),
+            (
+                "unread",
+                "Press Save Mine",
+                "The comments file can't be read.",
+            ),
+            ("a folder", "Move .cellix", "It isn't a file."),
+        ] {
+            for had in [true, false] {
+                let on = format!("{there}, {cols} columns, a copy: {had}");
+                let (dir, mut app) = commented(ASKED);
+                app.handle(Event::Resize(cols, rows));
+                app.tick();
+                let folder = dir.path().join(".cellix");
+                let file = folder.join("threads.json");
+                match there {
+                    "changed" => drop(replaced(&dir, &app)),
+                    "unread" => fs::write(&file, "{ nope").unwrap(),
+                    _ => {
+                        fs::remove_file(&file).unwrap();
+                        fs::create_dir(&file).unwrap();
+                    }
+                }
+                let mode = |mode| {
+                    fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+                };
+                mode(if had { 0o700 } else { 0o500 });
+                app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+                if asked_title(&app).is_some() {
+                    app.press_button("Cancel");
+                }
+                let over = over_the_comments(&app, first);
+                let all = screen(&app).text();
+                let said = app.message.borrow().to_string();
+                mode(0o700);
+                assert!(over.contains(why), "{on}: {over}");
+                assert_eq!(over.contains(&format!("{why} {KEPT}")), had, "{on}: {over}");
+                assert_eq!(left_beside(&dir).is_empty(), !had, "{on}");
+                if !had {
+                    for words in [&all, &said] {
+                        assert!(!words.contains("threads.mine-"), "{on}: {words}");
+                        assert!(!words.contains("kept in ."), "{on}: {words}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The question about comments left in a file says that the file stays, and its button that it
+/// only stops asking, both whole at 64 columns: "Dismiss" read as if it threw them away (the
+/// ui-expert on #352).
+#[test]
+fn the_question_of_comments_left_says_the_file_stays() {
+    let (dir, mut app) = commented(ASKED);
+    app.tick();
+    replaced(&dir, &app);
+    app.thread_hit(super::ThreadHit::Resolve(app.threads[0].id));
+    drop(app);
+    for size in [(210, 46), (64, 40)] {
+        let mut app = App::new(dir.path().to_path_buf(), size);
+        app.restore_state();
+        app.tick();
+        assert_eq!(asked_title(&app).as_deref(), Some(LEFT));
+        let grid = screen(&app);
+        let words = over_the_comments(&app, "They couldn't be saved");
+        assert!(words.contains("The file stays either way."), "{words}");
+        for button in ["Not Now", "Don't Ask Again", "Open File"] {
+            assert!(grid.text().contains(button), "{size:?}: {}", grid.text());
+        }
+        assert!(!grid.text().contains("Dismiss"), "{}", grid.text());
+    }
+    let copy = dir.path().join(".cellix/threads.mine-1.json");
+    let was = fs::read(&copy).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (210, 46));
+    app.restore_state();
+    app.tick();
+    app.press_button("Don't Ask Again");
+    assert_eq!(left_beside(&dir), ["threads.mine-1.json"]);
+    assert_eq!(fs::read(&copy).unwrap(), was);
+}
+
 /// With no file of their own to be had either, that's said with why, and a server stays for
 /// them as it did; once it can be had they're in it.
 #[cfg(unix)]
@@ -4973,7 +5083,7 @@ fn comments_left_in_a_file_open_in_front_of_who_answers() {
 /// so, each time, until the person opens or dismisses them: not for being drawn or put off.
 #[test]
 fn comments_left_in_a_file_are_told_of_until_the_person_acts() {
-    for answer in ["Open File", "Dismiss"] {
+    for answer in ["Open File", "Don't Ask Again"] {
         let (dir, mut app) = commented(ASKED);
         app.tick();
         replaced(&dir, &app);

@@ -734,6 +734,15 @@ struct Unsaved {
     aside: Result<String, String>,
 }
 
+impl Unsaved {
+    /// The number of the file of their own that has them all, for the pane to name it.
+    fn kept(&self) -> Option<u32> {
+        let name = self.aside.as_ref().ok()?;
+        let n = name.strip_prefix(".cellix/threads.mine-")?;
+        n.strip_suffix(".json")?.parse().ok()
+    }
+}
+
 /// How the Comments pane shows it.
 fn unsaved_shown(refused: Option<cellix_review::threads::Refused>) -> threads::Unsaved {
     use cellix_review::threads::Refused;
@@ -21493,7 +21502,8 @@ impl App {
         self.threads_left_asked = true;
         let detail = format!(
             "They couldn't be saved with the project's then, so they're kept in {}. Comments \
-             shows the project's. Open yours to copy what's missing there.",
+             shows the project's. Open yours to copy what's missing there. The file stays either \
+             way.",
             left.name
         );
         self.put_question(Confirm {
@@ -21501,7 +21511,7 @@ impl App {
             detail,
             buttons: vec![
                 ("Not Now", Choice::Cancel),
-                ("Dismiss", Choice::DismissLeftComments),
+                ("Don't Ask Again", Choice::DismissLeftComments),
                 ("Open File", Choice::OpenLeftComments),
             ],
             selected: 0,
@@ -22128,6 +22138,7 @@ impl App {
             bulk: self.bulk_shown(),
             undo: self.undo_notice(),
             unsaved: (self.threads_unsaved.borrow().as_ref()).map(|u| unsaved_shown(u.refused)),
+            kept: (self.threads_unsaved.borrow().as_ref()).and_then(Unsaved::kept),
             markdown: &crate::card_page::Pages,
         }
     }
