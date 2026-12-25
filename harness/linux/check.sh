@@ -43,7 +43,7 @@ git archive "$tree" | docker run --rm --init -i --platform linux/arm64 \
     "$image" bash -c '
         bash /check.sh >&2
         result=$?
-        tar -cf - -C /out prune.log fmt.log clippy.log test.log pty-inproc.log desktop-test.log desktop-clippy.log || exit 1
+        tar -cf - -C /out prune.log fmt.log clippy.log test.log pty-inproc.log cli.log desktop-test.log || exit 1
         exit "$result"
     ' | tar -xf - -C "$out" || status=$?
 

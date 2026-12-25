@@ -67,11 +67,27 @@ def problems(ci, x):
     return found
 
 
+def linux_problems(inner):
+    """The Linux check in Docker proves Desktop as CI does: 0.41.3 passed it and was red on
+    GitHub's Linux, as it ran Desktop's tests by a command of its own, without cli-smoke."""
+    code = "\n".join(line for line in inner.splitlines() if not line.lstrip().startswith("#"))
+    found = []
+    if SCRIPT not in code:
+        found.append(f"harness/linux/check-inner.sh doesn't run `{SCRIPT}`")
+    elif BUILD not in code or code.index(BUILD) > code.index(SCRIPT):
+        found.append(f"harness/linux/check-inner.sh runs `{SCRIPT}` without `{BUILD}` first")
+    if re.search(r"cargo test\b.*desktop/Cargo.toml", code):
+        found.append("harness/linux/check-inner.sh runs Desktop's tests by a command of its own")
+    return found
+
+
 def main(argv):
     ci = argv[1] if len(argv) > 1 else os.path.join(ROOT, ".github/workflows/ci.yml")
     x = argv[2] if len(argv) > 2 else os.path.join(ROOT, "harness/x")
     with open(ci) as f, open(x) as g:
         found = problems(f.read(), g.read())
+    with open(os.path.join(ROOT, "harness/linux/check-inner.sh")) as inner:
+        found += linux_problems(inner.read())
     for problem in found:
         print(f"ci parity: {problem}", file=sys.stderr)
     return 1 if found else 0

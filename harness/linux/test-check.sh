@@ -8,6 +8,7 @@ script=$PWD/harness/linux/check.sh
 runner=$PWD/harness/linux/check-inner.sh
 image_sh=$PWD/harness/linux/image.sh
 prune_sh=$PWD/harness/linux/prune.sh
+desktop_sh=$PWD/harness/desktop-test.sh
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
@@ -91,14 +92,15 @@ fi
 
 # Inside: a Desktop step that never checked Desktop proved nothing. In the check's image an
 # unchanged desktop tree was taken as fresh, so clippy and the tests ran on nothing and passed
-# (claude-dstate). With a cargo that prints nothing, the check fails, naming both steps; with
-# one that says it checked and compiled Desktop, it passes, and Desktop's main.rs was touched
-# first, so cargo can't take it as fresh.
+# (claude-dstate). With a cargo that prints nothing, the check fails, naming the step; where each
+# step says its own it passes, and Desktop's main.rs was touched first, so cargo can't take it as
+# fresh. No step's word stands for another's: each is left out in turn below.
 inner() {
     local said=$1 src=$work/inner-src out=$work/inner-out bin=$work/inner-bin
     rm -rf "$src" "$out" "$bin"
-    mkdir -p "$src/desktop/src" "$out" "$bin" "$work/inner-target"
+    mkdir -p "$src/desktop/src" "$src/harness" "$out" "$bin" "$work/inner-target"
     echo 'fn main() {}' > "$src/desktop/src/main.rs"
+    cp "$desktop_sh" "$src/harness/"
     touch -t 200001010000 "$src/desktop/src/main.rs"
     printf '#!/bin/sh\n%s\n' "$said" > "$bin/cargo"
     printf '#!/bin/sh\n' > "$bin/df"
@@ -108,12 +110,52 @@ inner() {
         CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 PATH="$bin:$PATH" \
         bash "$runner" --check > "$work/inner.txt" 2>&1
 }
-result=0
-inner ':' || result=$?
-test "$result" != 0
-grep -q 'desktop-test never checked cellix-desktop' "$work/inner.txt"
-grep -q 'desktop-clippy never checked cellix-desktop' "$work/inner.txt"
-inner 'case "$*" in *desktop/Cargo.toml*) case "$1" in clippy) echo "    Checking cellix-desktop v0.0.0 (/src/desktop)" >&2 ;; test) echo "   Compiling cellix-desktop v0.0.0 (/src/desktop)" >&2 ;; esac ;; esac'
+# A cargo that says what's named of: checking (Clippy; built, where it built build.rs too), compiling and ran (the tests), plain (the
+# build without cli-smoke compiling).
+says() {
+    echo "said=' $* '"
+    cat <<'EOF'
+case "$*" in *desktop/Cargo.toml*) ;; *) exit 0 ;; esac
+say() { case "$said" in *" $1 "*) echo "$2" ;; esac; }
+case "$*" in
+    clippy*) say checking '    Checking cellix-desktop v0.0.0 (/src/desktop)' >&2
+        say built '   Compiling cellix-desktop v0.0.0 (/src/desktop)' >&2 ;;
+    test*--no-run*) say plain '   Compiling cellix-desktop v0.0.0 (/src/desktop)' >&2 ;;
+    test*)
+        say compiling '   Compiling cellix-desktop v0.0.0 (/src/desktop)' >&2
+        say long "$(seq -f 'test a_test_of_many_%g ... ok' 20000)"
+        say ran 'test terminal::desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse ... ok'
+        say failed 'test terminal::desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse ... FAILED' ;;
+esac
+EOF
+}
+# What's wrong with a run that says only this: the steps the check names, or nothing.
+unproved() {
+    local result=0
+    inner "$(says "$@")" || result=$?
+    grep -oE "^desktop (clippy|test) never said '[^']*(Compiling|_mouse)" "$work/inner.txt" |
+        sed -E "s/^desktop ([a-z]+) .*(Compiling|_mouse)$/\1 \2/" | paste -sd, - || true
+    if grep -q '^desktop .* never said' "$work/inner.txt"; then test "$result" != 0; else test "$result" = 0; fi
+}
+wants() {
+    local want=$1 got
+    shift
+    got=$(unproved "$@")
+    [[ $got == "$want" ]] || { echo "said '$*': wanted '$want', got '$got'"; cat "$work/inner.txt"; exit 1; }
+}
+wants 'clippy Compiling,test Compiling,test _mouse'
+wants 'test Compiling,test _mouse' checking
+wants 'test Compiling,test _mouse' built plain
+wants 'clippy Compiling' compiling ran
+wants 'clippy Compiling,test Compiling,test _mouse' plain
+wants 'test Compiling' checking ran plain
+wants 'test _mouse' checking compiling plain
+wants 'test _mouse' checking compiling failed plain
+wants '' checking compiling ran plain
+wants '' built compiling ran plain
+# A long log is read to its end: a look that stopped at its first match broke the pipe before it,
+# and a good run failed (codex-review on #342).
+wants '' checking compiling long ran plain
 test "$(find "$work/inner-src/desktop/src/main.rs" -newer "$work/passed")" != ""
 # And the target was pruned first, under the check's lock, before any build.
 grep -q '^pruned 0: the Mac has 80 GB free' "$work/inner-out/prune.log"

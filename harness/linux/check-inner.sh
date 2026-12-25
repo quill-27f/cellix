@@ -51,23 +51,36 @@ check fmt cargo fmt --all --check
 check clippy cargo clippy --locked --workspace --all-targets -- -D warnings
 check test cargo test --locked --workspace --no-fail-fast
 check pty-inproc env CELLIX_SERVER=inproc cargo test --locked -p cellix --test pty
+# Desktop's tests run this tree's CLI, at target/debug/cellix.
+check cli cargo build --locked -p cellix --bin cellix
 export CARGO_TARGET_DIR=/cache/target/desktop
 # A Desktop step proves something only if cargo checked Desktop: in this image an unchanged
 # desktop tree was taken as fresh even in a new target folder, and clippy and the tests passed
-# on nothing (claude-dstate). Its main.rs touched first, cargo takes it as changed, and a step
-# whose log never says it checked or compiled cellix-desktop fails.
+# on nothing (claude-dstate). Its main.rs touched first, cargo takes it as changed, and each step
+# has to show its own proof in its own part of the log: Clippy that it took cellix-desktop up, which
+# cargo says as Compiling where its build.rs is built too, as it names a package once; the
+# tests that they compiled it and ran one that only cli-smoke builds. One look over the whole log
+# let either stand for the other, and the last step's compile for both (codex-review on #342).
 desktop() {
-    local name=$1
     touch desktop/src/main.rs
-    check "$@"
-    if ! grep -Eq '^ *(Checking|Compiling) cellix-desktop ' "$out/$name.log"; then
+    check desktop-test bash harness/desktop-test.sh
+    proved clippy '^ *(Checking|Compiling) cellix-desktop '
+    proved test '^ *Compiling cellix-desktop '
+    proved test '^test (.*::)?desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse \.\.\. ok$'
+}
+# grep reads to the end, without -q: stopping at a match breaks awk's pipe, which pipefail takes
+# for a failure.
+proved() {
+    if ! awk -v part="== desktop: $1" '/^== desktop: / { on = $0 == part; next } on' \
+        "$out/desktop-test.log" | grep -E "$2" >/dev/null; then
         status=1
-        echo "$name never checked cellix-desktop: $out/$name.log"
+        echo "desktop $1 never said '$2': $out/desktop-test.log"
     fi
 }
-desktop desktop-test cargo test --manifest-path desktop/Cargo.toml --locked
-desktop desktop-clippy cargo clippy --manifest-path desktop/Cargo.toml --locked \
-    --all-targets --features cli-smoke -- -D warnings
+# By the script CI and harness/x desktop run, fmt and Clippy in it. This ran the tests without
+# cli-smoke, where the ones that drive the CLI aren't built, so 0.41.3's red on GitHub's Linux
+# was never seen here (to-do #342). harness/ci_parity.py keeps the three together.
+desktop
 grep -h '^test result:' "$out"/{test,pty-inproc,desktop-test}.log | grep -v 'ok. 0 passed' || true
 if [[ -n ${RUSTC_WRAPPER:-} ]]; then
     sccache --show-stats 2>&1 | grep -E 'Compile requests|Cache hits  |Cache misses' || true
