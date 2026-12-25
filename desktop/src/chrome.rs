@@ -945,7 +945,6 @@ impl Desktop {
                 format!("{tip}Go to {}", entry.name),
             )
         };
-        let words = egui::RichText::new(words).color(crate::alerts::approval_colour(ui));
         // The page, or that workspace: a press let go on a sign that has changed does nothing.
         let target = (!here).then(|| {
             (
@@ -954,10 +953,24 @@ impl Desktop {
                 entry.name.clone(),
             )
         });
+        // A chip on its own wash, with the page's mark, as the board has it.
         let sign = ui.push_id(("memory-sign", target), |ui| {
-            ui.add(egui::Button::new(words).frame(false).truncate())
+            let size = vec2(ui.available_width(), TILE_H);
+            let (rect, response) = tile(ui, size, &tip, false);
+            let amber = crate::alerts::approval_colour(ui);
+            let wash = if response.hovered() { 0.28 } else { 0.18 };
+            ui.painter()
+                .rect_filled(rect, 6., amber.gamma_multiply(wash));
+            draw(ui, rect.left_center() + vec2(15., 0.), Icon::Gauge, amber);
+            let mut job =
+                egui::text::LayoutJob::simple_singleline(words, FontId::proportional(13.), amber);
+            job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 36.);
+            let galley = ui.painter().layout_job(job);
+            let at = pos2(rect.left() + 28., rect.center().y - galley.size().y / 2.);
+            ui.painter().galley(at, galley, amber);
+            response
         });
-        if sign.inner.on_hover_text(tip).clicked() {
+        if sign.inner.clicked() {
             if here {
                 self.page = Page::Machine;
             } else {

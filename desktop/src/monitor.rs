@@ -26,6 +26,8 @@ const ROW: f32 = 28.;
 const HEAD: f32 = 30.;
 /// The air between an area's edges and the parts in it.
 const INSET: f32 = 8.;
+/// The air between one area's edge and the next's.
+const AREA_GAP: f32 = 4.;
 const NARROW: f32 = 720.;
 
 /// The reader process, one to a window, ended when dropped.
@@ -564,13 +566,13 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let amber = crate::alerts::approval_colour(ui);
     const GAP: f32 = 2.;
     let shares = model::shares(whole, &areas);
-    let across = rect.width() - GAP * areas.len().saturating_sub(1) as f32;
+    let across = rect.width() - AREA_GAP * areas.len().saturating_sub(1) as f32;
     let mut at = rect.left();
     let mut pressed = None;
     for (area, share) in areas.iter().zip(shares) {
         let wide = (across * share as f32).max(0.);
         let block = Rect::from_min_size(pos2(at, rect.top()), vec2(wide, rect.height()));
-        at += wide + GAP;
+        at += wide + AREA_GAP;
         let response = ui.interact(
             block,
             egui::Id::unique(("monitor-area", &area.name, format!("{:?}", area.key))),
@@ -663,6 +665,15 @@ fn figures(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) {
     let weak = ui.visuals().weak_text_color();
     ui.horizontal_wrapped(|ui| {
         for (name, value, graph) in model::figures(page, busy, narrow) {
+            // A figure goes to the next row whole, never its name without its number.
+            let gap = ui.spacing().item_spacing.x;
+            let bars = if graph.is_some() { 96. + gap } else { 0. };
+            let needs = width(ui, name, 13.) + width(ui, &value, 13.) + gap + bars;
+            if ui.cursor().left() > ui.max_rect().left()
+                && ui.available_size_before_wrap().x < needs
+            {
+                ui.end_row();
+            }
             ui.colored_label(weak, name);
             if !value.is_empty() {
                 ui.label(value);
