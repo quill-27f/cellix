@@ -22973,5 +22973,26 @@
     "title": "Narrow, the Machine tab's list says each job's age whole",
     "test": "a_narrow_list_says_each_jobs_age_whole",
     "passes": false
+  },
+  {
+    "id": "machine-tab-narrow-button-on-the-row",
+    "milestone": 17,
+    "title": "Narrow, Go to Tab stands on the row pointed at or picked alone",
+    "test": "a_narrow_list_has_go_to_tab_on_the_row_pointed_at_or_picked_alone",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-narrow-switch",
+    "milestone": 17,
+    "title": "A narrow page switches between memory and CPU by the mouse",
+    "test": "a_narrow_page_switches_between_memory_and_cpu_by_the_mouse",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-heaviest-job-size",
+    "milestone": 17,
+    "title": "The heaviest job says its size in the picture",
+    "test": "the_heaviest_job_says_its_size_in_the_picture",
+    "passes": false
   }
 ]

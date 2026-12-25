@@ -877,3 +877,57 @@ fn a_narrow_list_says_each_jobs_age_whole() {
         assert!(text.contains(age), "{age:?} missing:\n{text}");
     }
 }
+
+/// A narrow window that draws pixels, as the tour's.
+fn narrow() -> (tempfile::TempDir, Workspaces) {
+    let (dir, mut spaces) = window(72);
+    let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+    spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+    spaces.machine_read(short());
+    (dir, spaces)
+}
+
+#[test]
+fn a_narrow_list_has_go_to_tab_on_the_row_pointed_at_or_picked_alone() {
+    let (_dir, mut spaces) = narrow();
+    assert!(!screen(&spaces).text().contains("Go to Tab"));
+    let y = row(&spaces, "Claude 1");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    assert!(screen(&spaces).row_text(y).contains("Go to Tab"));
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
+    assert!(!screen(&spaces).text().contains("Go to Tab"));
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Down);
+    assert!(screen(&spaces).row_text(y).contains("Go to Tab"));
+}
+
+#[test]
+fn a_narrow_page_switches_between_memory_and_cpu_by_the_mouse() {
+    let (_dir, mut spaces) = narrow();
+    press_last_but_the_heading(&mut spaces, "CPU");
+    assert!(screen(&spaces).text().contains("Idle"));
+}
+
+/// Presses the first place below the headline that says `text` with "Memory" before it: the
+/// switch.
+fn press_last_but_the_heading(spaces: &mut Workspaces, text: &str) {
+    let grid = screen(spaces);
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line
+                .find(text)
+                .filter(|at| line[..*at].contains("Memory"))?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no switch in {}", grid.text()));
+    press(spaces, (x, y));
+}
+
+#[test]
+fn the_heaviest_job_says_its_size_in_the_picture() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    assert!(text.contains("Claude 1 · 6.1 GB"), "{text}");
+}

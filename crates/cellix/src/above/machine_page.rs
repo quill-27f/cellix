@@ -506,7 +506,7 @@ fn areas(page: &Page, busy: &Busy, narrow: bool) -> Option<(f64, Vec<Area>)> {
     let area = |w: &Workspace, value: f64| {
         let parts = match &biggest {
             Some((at, _, job)) if busy.workspaces[*at].folder == w.folder => {
-                parts(w, job.id, value, by_cpu, machine.short)
+                parts(w, job.id, value, by_cpu, machine)
             }
             _ => Vec::new(),
         };
@@ -587,7 +587,13 @@ fn areas(page: &Page, busy: &Busy, narrow: bool) -> Option<(f64, Vec<Area>)> {
 
 /// What a workspace's area is made of: its largest job, the rest of that job's session, each
 /// other session, and the rest of the workspace.
-fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, short: bool) -> Vec<Part> {
+fn parts(
+    w: &Workspace,
+    biggest: ProcId,
+    whole: f64,
+    by_cpu: bool,
+    machine: &crate::machine::Machine,
+) -> Vec<Part> {
     let value = |load: Load| match by_cpu {
         true => load.cpu.unwrap_or(0.0),
         false => load.memory.unwrap_or(0) as f64,
@@ -606,9 +612,14 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, short: bool) 
     let holds = |held: &&Held| held.jobs.iter().any(|j| j.id == biggest);
     for held in w.sessions.iter().filter(holds) {
         let job = held.jobs.iter().find(|j| j.id == biggest);
-        let job = job.map(|j| (j.words.as_str(), value(j.load)));
-        if let Some((words, v)) = job {
-            push(&mut parts, words, &held.name, v, short && !by_cpu);
+        if let Some(job) = job {
+            let v = value(job.load);
+            let amount = match by_cpu {
+                true => percent(v, machine.cores),
+                false => memory_of(job.load),
+            };
+            let note = format!("{} · {amount}", held.name);
+            push(&mut parts, &job.words, &note, v, machine.short && !by_cpu);
             push(&mut parts, "", "", value(held.load) - v, false);
         }
     }
@@ -650,24 +661,25 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     let mut r = 2;
     r = headline(ink, (x, r, right), busy, narrow);
     r += 1;
+    // Narrow, the switch stands alone: the chart needs no title of its own there.
     if !narrow {
         let title = match page.by_cpu {
             true => "CPU, by who is using it",
             false => "Memory, by who holds it",
         };
         ink.words((x, r), title, (quiet, true, NOTE), right);
-        let wide = |w: &str| ink.measure.width(w, font(NOTE, false)) + 2.0;
-        let start = f32::from(right) - wide("Memory") - wide("CPU") - 1.0;
-        for (at, name, cpu) in [
-            (start, "Memory", false),
-            (start + wide("Memory") + 1.0, "CPU", true),
-        ] {
-            let picked = page.by_cpu == cpu;
-            let color = if picked { theme.text.fg } else { quiet };
-            filter_chip(ink, (at, r), name, (color, picked), Hit::MachineBy(cpu));
-        }
-        r += 2;
     }
+    let wide = |w: &str| ink.measure.width(w, font(NOTE, false)) + 2.0;
+    let start = f32::from(right) - wide("Memory") - wide("CPU") - 1.0;
+    for (at, name, cpu) in [
+        (start, "Memory", false),
+        (start + wide("Memory") + 1.0, "CPU", true),
+    ] {
+        let picked = page.by_cpu == cpu;
+        let color = if picked { theme.text.fg } else { quiet };
+        filter_chip(ink, (at, r), name, (color, picked), Hit::MachineBy(cpu));
+    }
+    r += 2;
     // The chart's rows are kept whether it can be drawn or not, so the list under it stays.
     if let Some((whole, areas)) = areas(page, busy, narrow) {
         let shown = (page.picked.as_ref(), page.by_cpu);
@@ -846,8 +858,19 @@ fn picture(
             };
             ink.words_at((start, cell, r), &area.name, (color, true, 100), last);
             ink.words_at((start, cell, r + 1), &area.said, (quiet, false, NOTE), last);
-        } else if on {
-            under = Some((at, format!("{} · {}", area.name, area.said)));
+        } else {
+            if on {
+                under = Some((at, format!("{} · {}", area.name, area.said)));
+            }
+            if area.look == Look::Unknown && wide >= 2.0 {
+                let mid = at + (wide - ink.measure.width("?", font(100, true))) / 2.0;
+                let cell = mid.ceil() as u16;
+                ink.words_at((mid, cell, r), "?", (quiet, true, 100), last);
+            }
+        }
+        if area.look == Look::Unknown && on {
+            let words = format!("Not known, {}: no reading accounts for it", area.said);
+            under = Some((at, words));
         }
         parts_of(ink, (at, wide), (r + 2, rows - 2), area, narrow);
         ink.ground = back;
@@ -915,9 +938,14 @@ fn parts_of(
                 (theme.text.fg, strong, NOTE),
                 last,
             );
-            if !narrow && ink.measure.width(&part.note, font(NOTE, false)) <= room {
+            // With no room for the size too, whose job it is.
+            let whose = part.note.split(" · ").next().unwrap_or_default();
+            let note = [part.note.as_str(), whose]
+                .into_iter()
+                .find(|note| ink.measure.width(note, font(NOTE, false)) <= room);
+            if let Some(note) = note.filter(|note| !narrow && !note.is_empty()) {
                 let color = if part.hot { theme.text.fg } else { quiet };
-                ink.words_at((start, cell, r + 1), &part.note, (color, false, NOTE), last);
+                ink.words_at((start, cell, r + 1), note, (color, false, NOTE), last);
             }
         }
         ink.ground = back;
@@ -1172,8 +1200,10 @@ fn list(
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     // Narrow, the figures stand closer, so a job's name and age keep their room.
+    // There it keeps no column for buttons either: the row pointed at or picked has its own
+    // beside the figures.
     let (act, cpu, memory) = match narrow {
-        true => (ACT_COL - 2, CPU_COL - 2, MEMORY_COL - 1),
+        true => (0, CPU_COL - 2, MEMORY_COL - 1),
         false => (ACT_COL, CPU_COL, MEMORY_COL),
     };
     let cpu_at = right.saturating_sub(act);
@@ -1235,13 +1265,32 @@ fn list(
             Key::Own(_) | Key::Folder(_) | Key::Elsewhere => quiet,
             _ => theme.text.fg,
         };
-        let end = ink.words((at + 3, r), &line.name, (color, strong, 100), name_end);
+        // Narrow, its button stands before the figures, and the name gives it the room.
+        let button = (line.act.clone())
+            .filter(|_| !narrow || chosen || on)
+            .map(|act| {
+                let label = match act {
+                    Hit::AskStop(_) => "Stop…",
+                    _ => "Go to Tab",
+                };
+                (ink.button_width(label), label, act)
+            });
+        let name_right = match &button {
+            Some((wide, ..)) if narrow => name_end.saturating_sub(wide + 1),
+            _ => name_end,
+        };
+        let end = ink.words((at + 3, r), &line.name, (color, strong, 100), name_right);
         let said = if line.ended { "ended" } else { &line.note };
         if !said.is_empty() {
-            let after = (end + 1.0).ceil() as u16;
+            let after = end + 1.0;
             let note = format!("· {said}");
-            if !narrow || line.ended || matches!(line.key, Key::Job(_)) {
-                ink.words((after, r), &note, (quiet, false, NOTE), name_end);
+            let room = f32::from(name_right) - after;
+            // Whole or not at all: a cut age says nothing.
+            if (!narrow || line.ended || matches!(line.key, Key::Job(_)))
+                && ink.measure.width(&note, font(NOTE, false)) <= room
+            {
+                let cell = after.ceil() as u16;
+                ink.words_at((after, cell, r), &note, (quiet, false, NOTE), name_right);
             }
         }
         let memory = match line.key {
@@ -1260,14 +1309,9 @@ fn list(
         let dim = |said: &str| if said == "not known" { quiet } else { color };
         ink.words_right((memory_at, r), &memory, (dim(&memory), 100));
         ink.words_right((cpu_at, r), &cpu, (dim(&cpu), 100));
-        // Narrow, only the picked row has its button, so names keep their room.
-        if let Some(act) = line.act.clone().filter(|_| !narrow || chosen) {
-            let label = match act {
-                Hit::AskStop(_) => "Stop…",
-                _ => "Go to Tab",
-            };
-            let start = right.saturating_sub(ink.button_width(label));
-            ink.button((start, r), label, false, act);
+        if let Some((wide, label, act)) = button {
+            let edge = if narrow { name_end } else { right };
+            ink.button((edge.saturating_sub(wide), r), label, false, act);
         }
         ink.ground = theme.text.bg;
         r += 1;

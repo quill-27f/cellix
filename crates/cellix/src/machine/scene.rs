@@ -145,6 +145,17 @@ fn busy(name: &str) -> Busy {
             let more = more.into_iter().zip(sizes);
             busy.workspaces
                 .extend(more.map(|(name, size)| place(name, size, 1.0, Vec::new())));
+            // The ten take 8 GB and a core: the sums stay the machine's 32 GB and its cores.
+            busy.workspaces[1] = place("lantern", 3.0, 14.0, Vec::new());
+            busy.elsewhere = load(3.4, 6.0);
+            busy.machine.memory_free = Some(gib(3.4));
+            busy.machine.cpu = Some(7.4);
+        }
+        // As it first comes out: it shows, and stops nothing.
+        "seeing" => {
+            for held in busy.workspaces.iter_mut().flat_map(|w| &mut w.sessions) {
+                held.jobs.iter_mut().for_each(|job| job.stops = false);
+            }
         }
         "unknown" => {
             busy.machine.swap_used = None;

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 826 if CELLS else 850
+SCENES_IN_ALL = 831 if CELLS else 855
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1174,6 +1174,19 @@ def workspaces(scratch):
     ask = [*seen, ["keys", "\x1b[B\x1b[B\x1b[B\r"], ["until", "Keep Running"], ["wait", 0.6]]
     shoot("381-machine-ask", ask, CODE_FILE, size="160x48", **machine("short"))
     shoot("381-machine-ask-light", ask, CODE_FILE, size="160x48", background="eff1f5", **machine("short"))
+    # An area's tip, the keyboard on a job's row (wide and narrow), the picture by CPU, and the
+    # page as it first comes out, with nothing to stop.
+    pick = ["keys", "\x1b[B\x1b[B\x1b[B"]
+    shoot("381-machine-point", [*seen, ["move", ["Free"]], ["wait", 0.6]], CODE_FILE,
+          size="160x48", **machine("short"))
+    shoot("381-machine-picked", [*seen, pick, ["wait", 0.6]], CODE_FILE, size="160x48",
+          **machine("short"))
+    shoot("381-machine-narrow-picked",
+          [*command("Show Machine"), ["until", "Disk"], pick, ["wait", 0.6]], CODE_FILE,
+          size="72x44", **machine("short"))
+    shoot("381-machine-cpu", [*seen, ["keys", "c"], ["until", "Idle"], ["wait", 0.6]], CODE_FILE,
+          size="160x48", **machine("short"))
+    shoot("381-machine-seeing", seen, CODE_FILE, size="160x48", **machine("seeing"))
     # Settings on the foot beside the workspaces, pointed at, on the status bar's row over the
     # workspaces' own (four tiles and Resume take a row of their own even at 170 columns;
     # 13-settings-hover has them sharing the status bar's row), wide and narrower.
