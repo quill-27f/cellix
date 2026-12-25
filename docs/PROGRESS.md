@@ -9667,3 +9667,17 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Where Comment alone is left over, on a bar of 54 to 57 columns, it stays on the bar, as in 0.41.3, and Table goes in the menu: with the words there Comment had gone in too, a press further away (the ui-expert). On a narrower bar Comment is in the menu, as it was.
 - Looked at in pictures: the bar wide and at 80 columns, and its menu. Left from that look: between about 58 and 83 columns the menu holds the words and nothing to press, where a shorter form on the bar would do, and those words are as faint there as a command that can't be picked (#353).
 - Run: Clippy, and the toolbar's, the notebooks' and the kernel's tests, 49, all green. No full verify.
+- Not looked at in a picture yet: the bar at 80 and 120 columns, and its menu.
+
+## 2026-12-25 · A notebook's messages name a cell by what's seen, and what to do next (#333)
+
+- Every message names a cell one way: by the first line of its code, as in: The cell "import torch" is still running. The number over a cell counts its runs, so "cell 3" stood by a box that said [1], and a cell's place is shown nowhere. Several are the first and how many others.
+- A cell edited since it was sent is held back by the code that ran, so that is named, as the earlier code, and never the new line, which hasn't run.
+- Run All says first which cells it held back and why, then how many it queued. A dropped result, part of one and results that aren't saved each say what to do next. A comment refused as another program waits names the file that takes one.
+- An older fault, in 0.41.2 and 0.41.3 alike: a cell was shown as running before the kernel had taken it. Where the send failed it stood so, and its old output could be cleared; in 0.41.3 it also couldn't be run again until the kernel was seen to have gone. It counts as running only once it's sent, and one that wasn't is named, with what to do.
+- A rewrite in a notebook has no Apply as Suggestion button, which only said that it can't. The words for a file read again fit 80 columns, and Track Changes says that it's off there. A cell that can't be read stands as a note of Cellix's, not as words of the author's.
+- Review's last row ends with an ellipsis where it's cut.
+- Tests changed with the words: those of #304, #309 and #311 that read a message want the new one.
+- A test corrected on the way: `an_edited_cell_held_back_names_the_code_that_ran` clicked twice at one place, which is a double press and selects the word, so it failed for the wrong reason before the change. It clicks once now, and fails before it for the right one.
+- The room over and under a result's text is even, measured in the pictures: 68 px and 69. Nothing to change there.
+- Run: Clippy, and the tests of cells, comments, messages, Review and suggestions, 523, all green. `a_name_that_isnt_text_never_passes_for_the_waited_files` runs only on Linux, and hadn't there yet with its new words. No full verify.

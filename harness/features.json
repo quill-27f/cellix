@@ -21647,5 +21647,47 @@
     "title": "A hundred queued cells leave the bar's buttons clear (#332)",
     "test": "a_hundred_queued_cells_leave_the_bars_buttons_clear",
     "passes": true
+  },
+  {
+    "id": "notebook-cell-names",
+    "milestone": 17,
+    "title": "A message names a cell by its first line (#333)",
+    "test": "a_message_names_a_cell_by_its_first_line",
+    "passes": true
+  },
+  {
+    "id": "review-last-words-cut",
+    "milestone": 17,
+    "title": "Review's last words end with an ellipsis where they're cut (#333)",
+    "test": "reviews_last_words_end_with_an_ellipsis_where_theyre_cut",
+    "passes": true
+  },
+  {
+    "id": "notebook-edited-cell-named",
+    "milestone": 17,
+    "title": "An edited cell held back names the code that ran (#333)",
+    "test": "an_edited_cell_held_back_names_the_code_that_ran",
+    "passes": true
+  },
+  {
+    "id": "notebook-lost-results-counted",
+    "milestone": 17,
+    "title": "Two lost results of the same code are two (#333)",
+    "test": "two_lost_results_of_the_same_code_are_two",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-all-says",
+    "milestone": 17,
+    "title": "Run All says what it held back and how many it queued (#333)",
+    "test": "run_all_says_what_it_held_back_and_how_many_it_queued",
+    "passes": true
+  },
+  {
+    "id": "notebook-not-queued",
+    "milestone": 17,
+    "title": "A cell the kernel didn't take isn't said to be queued (#333)",
+    "test": "a_cell_the_kernel_didnt_take_isnt_said_to_be_queued",
+    "passes": true
   }
 ]

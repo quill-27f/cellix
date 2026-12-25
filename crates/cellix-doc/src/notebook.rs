@@ -21,8 +21,8 @@ pub struct Notebook {
     pub language: String,
     /// Runs waiting for or in the kernel, and those done whose results aren't in the file yet.
     runs: Vec<Run>,
-    /// The cells whose results were dropped, by the place they had, until that's said.
-    dropped: Vec<usize>,
+    /// The code whose results were dropped, a run each, until that's said.
+    dropped: Vec<String>,
     /// Whether results here aren't in the file.
     unsaved: bool,
 }
@@ -48,6 +48,13 @@ struct Run {
 /// Whether two texts are the same code, as a page and a file have it.
 fn same_code(a: &str, b: &str) -> bool {
     a.trim_matches('\n') == b.trim_matches('\n')
+}
+
+/// Code that was sent to the kernel, and whether its cell says something else `now`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ran {
+    pub code: String,
+    pub edited: bool,
 }
 
 /// Whether `page` has the cell of `run` once, holding the code that ran. A copy of its hidden
@@ -143,8 +150,7 @@ fn fences(lines: &[&str]) -> Option<(usize, usize)> {
 }
 
 /// What the page says in place of a cell that can't be read.
-const UNREADABLE: &str =
-    "*This cell can't be read here. It stays in the file as it is, whatever is written here.*";
+const UNREADABLE: &str = "> [!NOTE] Cellix can't read this cell\n> It stays in the file as it is, whatever is written here.";
 
 /// Lines the way a notebook stores them, each keeping its newline.
 fn stored(text: &str) -> Value {
@@ -289,9 +295,24 @@ impl Notebook {
         }
     }
 
-    /// Whether the cell has a finished result that isn't in the file.
-    pub fn waits_to_be_saved(&self, cell: usize) -> bool {
-        self.runs.iter().any(|run| run.cell == cell && run.done)
+    /// The code whose finished result, in this cell, isn't in the file.
+    pub fn unsaved_code(&self, cell: usize, now: &str) -> Option<Ran> {
+        self.ran(cell, now, true)
+    }
+
+    /// The code that waits or runs in this cell: what was sent, which the cell may not say any
+    /// more.
+    pub fn running_code(&self, cell: usize, now: &str) -> Option<Ran> {
+        self.ran(cell, now, false)
+    }
+
+    fn ran(&self, cell: usize, now: &str, done: bool) -> Option<Ran> {
+        let mut runs = self.runs.iter();
+        let run = runs.find(|run| run.cell == cell && run.done == done)?;
+        Some(Ran {
+            code: run.code.clone(),
+            edited: !same_code(&run.code, now),
+        })
     }
 
     /// What the cell printed and its count, as the notebook has them.
@@ -334,8 +355,8 @@ impl Notebook {
         }
     }
 
-    /// The cells whose results were dropped since this was last asked, to say.
-    pub fn take_dropped(&mut self) -> Vec<usize> {
+    /// The code that ran, of the results dropped since this was last asked, to say.
+    pub fn take_dropped(&mut self) -> Vec<String> {
         std::mem::take(&mut self.dropped)
     }
 
@@ -364,7 +385,7 @@ impl Notebook {
     /// Gives a run's cell back what its file has, to be said.
     fn drop_results(&mut self, run: Run) {
         self.put_back(run.cell, run.filed);
-        self.dropped.push(run.cell);
+        self.dropped.push(run.code);
     }
 
     fn put_back(&mut self, cell: usize, (outputs, count): (Value, Value)) {
@@ -375,9 +396,9 @@ impl Notebook {
     }
 
     /// Ends the runs that aren't done, as when the kernel has gone. One that printed keeps that
-    /// as its result, with no count, and is among the cells given back, as it's only a part.
+    /// as its result, with no count, and its code is given back, as it's only a part.
     /// Any other cell has again what it had before.
-    pub fn stop_runs(&mut self) -> Vec<usize> {
+    pub fn stop_runs(&mut self) -> Vec<String> {
         let mut partial = Vec::new();
         for mut run in std::mem::take(&mut self.runs) {
             let (printed, _) = self.results(run.cell);
@@ -391,7 +412,7 @@ impl Notebook {
                 continue;
             }
             if run.begun && has_printed {
-                partial.push(run.cell);
+                partial.push(run.code.clone());
                 self.put_back(run.cell, (printed, Value::Null));
             } else {
                 self.put_back(run.cell, run.last.clone());
@@ -432,7 +453,7 @@ impl Notebook {
                 None => self.same_cell(old, run),
             };
             let Some(now) = now.filter(|now| self.holds(*now, &run.code)) else {
-                self.dropped.push(run.cell);
+                self.dropped.push(run.code.clone());
                 continue;
             };
             let (filed, last) = match moved {

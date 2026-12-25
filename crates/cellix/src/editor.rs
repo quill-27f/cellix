@@ -4245,7 +4245,7 @@ impl Editor {
         let why = self.save().err()?;
         self.buffer.unsave();
         Some(format!(
-            "The results in {} aren't saved: {why}",
+            "The results in {} aren't saved: {why}. Save to try again",
             self.title()
         ))
     }

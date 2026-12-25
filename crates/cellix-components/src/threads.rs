@@ -843,8 +843,9 @@ enum Line {
     /// Resolve and Not Done, on a comment an agent says it addressed.
     Addressed(u32),
     /// Accept Rewrite, Apply as Suggestion and Not This, under a rewrite still to be decided:
-    /// which row of them, as many as a narrow card breaks them into.
-    Rewrite(u32, usize),
+    /// which row of them, as many as a narrow card breaks them into, and whether its file takes
+    /// suggestions, as a notebook doesn't yet.
+    Rewrite(u32, usize, bool),
     /// What a comment is about, and what became of those words in a plan's next version.
     Quote(u32, String, Words),
     /// A row of how those words changed since: each word or space, with whether it went (-1),
@@ -2610,7 +2611,7 @@ pub fn card_at(area: Rect, shown: Shown, top: usize, y: u16, measure: &dyn Measu
         | Line::Proposed(id, _)
         | Line::Choices(id)
         | Line::Addressed(id)
-        | Line::Rewrite(id, _)
+        | Line::Rewrite(id, ..)
         | Line::Deck(id, ..)
         | Line::Reopen(id)
         | Line::BoxHead(id, ..)
@@ -3548,8 +3549,10 @@ fn lay_out(
             draft_lines(reply, view, width, measure, &mut out);
         }
         if deciding {
-            let rows = rewrite_rows(width, measure).len();
-            out.extend((0..rows).map(|row| Line::Rewrite(id, row)));
+            // Its marks would stand in the code of a cell, which runs (#311, #333).
+            let suggests = !thread.file.ends_with(".ipynb");
+            let rows = rewrite_rows(width, suggests, measure).len();
+            out.extend((0..rows).map(|row| Line::Rewrite(id, row, suggests)));
         }
         // While it's answered or changed its own buttons give way to the two that send
         // what's being written or drop it: one thing is being done to it at a time.
@@ -3736,11 +3739,15 @@ fn resolved_button(area: Rect, count: usize, shown: bool, measure: &dyn Measure)
 
 /// The buttons under a rewrite, a row at a time, flowing left to right: as many on a row
 /// as fit a card `width` wide, the rest on the next. Accept Rewrite, the filled one, stands
-/// first. Kept alone on a narrow card's first row, it had 400 px free beside it.
-fn rewrite_rows(width: f32, measure: &dyn Measure) -> Vec<Vec<&'static str>> {
+/// first. Kept alone on a narrow card's first row, it had 400 px free beside it. Apply as
+/// Suggestion is among them only where the file `suggests`.
+fn rewrite_rows(width: f32, suggests: bool, measure: &dyn Measure) -> Vec<Vec<&'static str>> {
     let mut rows: Vec<Vec<&'static str>> = Vec::new();
     let mut used = 0.0;
     for label in REWRITE {
+        if label == APPLY_REWRITE && !suggests {
+            continue;
+        }
         let wide = button_cells(label, measure).chars().count() as f32;
         let gap = f32::from(BUTTON_GAP);
         match rows.last_mut() {
@@ -4121,8 +4128,10 @@ pub fn hit(
                 _ => Some(Hit::Dismiss(*id)),
             }
         }
-        Line::Rewrite(id, row) => {
-            let labels = rewrite_rows(width, measure).into_iter().nth(*row)?;
+        Line::Rewrite(id, row, suggests) => {
+            let labels = rewrite_rows(width, *suggests, measure)
+                .into_iter()
+                .nth(*row)?;
             let pressed = row_of(area, &labels, measure)
                 .into_iter()
                 .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
@@ -5498,8 +5507,10 @@ pub fn draw(
                     }
                 }
             }
-            Line::Rewrite(_, row) => {
-                let labels = rewrite_rows(width, measure).into_iter().nth(*row);
+            Line::Rewrite(_, row, suggests) => {
+                let labels = rewrite_rows(width, *suggests, measure)
+                    .into_iter()
+                    .nth(*row);
                 for (label, cells, x) in row_of(area, &labels.unwrap_or_default(), measure) {
                     let width = cells.chars().count() as u16;
                     let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
@@ -5936,19 +5947,24 @@ mod tests {
         let pixels = cellix_render::FontMeasure::new(17, 37);
         let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
         for measure in measures {
-            assert_eq!(rewrite_rows(200.0, measure), vec![REWRITE.to_vec()]);
+            assert_eq!(rewrite_rows(200.0, true, measure), vec![REWRITE.to_vec()]);
+            assert_eq!(
+                rewrite_rows(200.0, false, measure),
+                vec![vec![ACCEPT_REWRITE, "Not This"]],
+                "a notebook takes no suggestions"
+            );
             let one = |label: &str| button_cells(label, measure).chars().count() as f32;
             let gap = f32::from(BUTTON_GAP);
             // Where Accept Rewrite and Apply as Suggestion fit together, they share the first
             // row, which kept Accept Rewrite alone before.
             let two = one(ACCEPT_REWRITE) + gap + one(APPLY_REWRITE);
             assert_eq!(
-                rewrite_rows(two, measure),
+                rewrite_rows(two, true, measure),
                 vec![vec![ACCEPT_REWRITE, APPLY_REWRITE], vec!["Not This"]]
             );
             // At every width, in order, and each row takes the next button where it fits.
             for width in 10..200 {
-                let rows = rewrite_rows(width as f32, measure);
+                let rows = rewrite_rows(width as f32, true, measure);
                 assert_eq!(rows.concat(), REWRITE.to_vec(), "{width}: in order");
                 for pair in rows.windows(2) {
                     let used: f32 = pair[0].iter().map(|l| one(l) + gap).sum::<f32>() - gap;
