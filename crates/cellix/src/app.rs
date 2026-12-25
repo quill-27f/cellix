@@ -27956,6 +27956,12 @@ impl App {
             if mouse.kind == MouseKind::Left && on_bell {
                 self.run_here(Command::ShowInbox);
             }
+            let on_sign = self
+                .status_sign()
+                .is_some_and(|(at, end)| x >= at && x < end);
+            if mouse.kind == MouseKind::Left && on_sign {
+                self.run_here(Command::ShowMachine);
+            }
             let on_workspaces = self
                 .status_workspaces()
                 .is_some_and(|(at, end)| x >= at && x < end);
@@ -31445,6 +31451,10 @@ impl App {
         let Some((x, y)) = self.view.hover else {
             return;
         };
+        let sign = self.view.memory_sign.borrow().clone();
+        let on_sign = self
+            .status_sign()
+            .filter(|(at, end)| y + 1 == self.view.size.1 && x >= *at && x < *end);
         let rail = self.activity_area();
         let font = Font {
             size: TOOLTIP_SIZE,
@@ -31653,6 +31663,14 @@ impl App {
             }
             // The icons before Settings: Workspaces, Compass and the bell, each named over its
             // middle, since an icon alone says nothing to someone who hasn't met it.
+            Overlay::None if on_sign.is_some() => {
+                on_sign.zip(sign.as_deref()).map(|((at, end), name)| {
+                    let middle = (f32::from(at) + f32::from(end)) / 2.0;
+                    let left =
+                        (middle - wide(name) / 2.0).min(self.view.size.0 as f32 - wide(name) - 0.5);
+                    (name, left.max(0.5), f32::from(y) - TOOLTIP_HEIGHT)
+                })
+            }
             Overlay::None if self.status_icon_name(x, y).is_some() => {
                 let (name, at, end) = self.status_icon_name(x, y).unwrap_or_default();
                 let middle = (f32::from(at) + f32::from(end)) / 2.0;
@@ -35959,6 +35977,11 @@ impl App {
             let chip = self.draw_status_update(grid, spot, y);
             item(grid, first, chip, "Restart Server");
         }
+        if let Some(spot) = self.status_sign() {
+            let first = grid.painted_so_far();
+            let chip = self.draw_status_sign(grid, spot, y);
+            item(grid, first, chip, "Memory short");
+        }
         if let Some(spot) = self.status_workspaces() {
             let first = grid.painted_so_far();
             let chip = self.draw_status_workspaces(grid, spot, y);
@@ -36156,6 +36179,39 @@ impl App {
         })
     }
 
+    /// Where the memory sign sits in the status bar, as (start, end) columns: before the
+    /// other items at its end, while memory is short.
+    pub(crate) fn status_sign(&self) -> Option<(u16, u16)> {
+        if self.view.desktop || self.view.in_pane || self.view.memory_sign.borrow().is_none() {
+            return None;
+        }
+        if let Some(end) = self.end_items() {
+            return end.sign.map(status_end::cells_of);
+        }
+        let next = self
+            .status_workspaces()
+            .or_else(|| self.status_compass())
+            .or_else(|| self.status_bell())
+            .or_else(|| self.status_settings());
+        let end = next.map_or(self.status_last(), |(at, _)| at.saturating_sub(1));
+        let width = cellix_components::foot::sign_width(self.view.measure.as_ref()) as u16;
+        Some((end.saturating_sub(width), end))
+    }
+
+    fn draw_status_sign(&self, grid: &mut Grid, (at, end): (u16, u16), y: u16) -> Bounds {
+        let hovered = self
+            .view
+            .hover
+            .is_some_and(|h| h.1 == y && h.0 >= at && h.0 < end);
+        let placed = self.end_items().and_then(|e| e.sign);
+        let look = (
+            &self.view.theme,
+            self.view.measure.as_ref(),
+            self.one_row_foot(),
+        );
+        cellix_components::foot::draw_sign(grid, (at, end), y, (placed, hovered), look)
+    }
+
     /// Where the bell sits in the status bar, as (start, end) columns: at the far right,
     /// before the button that quits, wide enough for its count.
     pub(crate) fn status_bell(&self) -> Option<(u16, u16)> {
@@ -36230,7 +36286,8 @@ impl App {
     pub(crate) fn status_update(&self) -> Option<(u16, u16)> {
         let (said, press) = self.update_words()?;
         let next = self
-            .status_workspaces()
+            .status_sign()
+            .or_else(|| self.status_workspaces())
             .or_else(|| self.status_compass())
             .or_else(|| self.status_bell())
             .or_else(|| self.status_settings());
@@ -36404,6 +36461,9 @@ impl App {
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
                     .status_compass()
+                    .is_some_and(|(at, end)| x >= at && x < end)
+                || self
+                    .status_sign()
                     .is_some_and(|(at, end)| x >= at && x < end)
                 || self
                     .status_workspaces()

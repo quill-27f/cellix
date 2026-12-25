@@ -418,7 +418,7 @@ fn lasted(seconds: u64) -> String {
 }
 
 /// A size of memory or disk, as the system's own tools count a GB.
-fn size(bytes: u64) -> String {
+pub(crate) fn size(bytes: u64) -> String {
     let gib = bytes as f64 / GIB;
     if gib < 0.095 {
         return format!("{:.0} MB", bytes as f64 / (1024.0 * 1024.0));

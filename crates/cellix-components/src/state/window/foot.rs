@@ -128,6 +128,7 @@ impl Window {
         let digits = foot.bell.digits.clone();
         let dotted = foot.bell.dotted(&self.theme);
         let ends = Ends {
+            sign: None,
             width: w,
             last,
             quit: quit.is_some(),

@@ -2314,6 +2314,7 @@ impl App {
     /// Cellix, else the workspaces' button, else Compass's, else the bell's, else Settings'.
     pub(crate) fn status_tail(&self) -> Option<u16> {
         self.status_update()
+            .or_else(|| self.status_sign())
             .or_else(|| self.status_workspaces())
             .or_else(|| self.status_compass())
             .or_else(|| self.status_bell())

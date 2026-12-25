@@ -5051,7 +5051,9 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Colour
   says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
   to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
-  which asks first, naming the job, who started it and what it holds: Keep Running has the
+  which asks first, naming the job, who started it and what it holds: While memory is short
+  the status bar says so before its icons, whatever is on the screen; a press opens the page.
+  Keep Running has the
   keyboard, and Stop takes no key or press before the window has shown that question, with Stop
   where it is, as long as other dangerous questions stand; another tab takes it down; where the
   window has no room for all of its words there is no Stop; and a job that has ended, changed its

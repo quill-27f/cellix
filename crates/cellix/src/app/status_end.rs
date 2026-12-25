@@ -60,7 +60,10 @@ impl App {
         } else {
             self.compass_chip(0.0).map(|(from, to)| to - from)
         };
+        let sign = (framed && self.view.memory_sign.borrow().is_some())
+            .then(|| cellix_components::foot::sign_width(self.view.measure.as_ref()));
         let ends = cellix_components::foot::Ends {
+            sign,
             width: self.view.size.0,
             last: self.status_last(),
             quit: self.quit_button().is_some(),

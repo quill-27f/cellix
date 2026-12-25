@@ -22994,5 +22994,12 @@
     "title": "The heaviest job says its size in the picture",
     "test": "the_heaviest_job_says_its_size_in_the_picture",
     "passes": false
+  },
+  {
+    "id": "machine-tab-bar-sign",
+    "milestone": 17,
+    "title": "The status bar says memory is short, with a tip, and a press opens Machine",
+    "test": "the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it",
+    "passes": false
   }
 ]

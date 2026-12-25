@@ -931,3 +931,35 @@ fn the_heaviest_job_says_its_size_in_the_picture() {
     let text = screen(&spaces).text();
     assert!(text.contains("Claude 1 · 6.1 GB"), "{text}");
 }
+
+/// The status bar's row of the window's workspace.
+fn foot(spaces: &Workspaces) -> (u16, String) {
+    let grid = screen(spaces);
+    (0..grid.height())
+        .rev()
+        .map(|y| (y, grid.row_text(y)))
+        .find(|(_, line)| line.contains("Memory short"))
+        .unwrap_or((0, String::new()))
+}
+
+#[test]
+fn the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it() {
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    assert!(spaces.layer.is_none());
+    assert_eq!(foot(&spaces).1, "");
+    spaces.machine_read(short());
+    let (y, line) = foot(&spaces);
+    let x = line
+        .find("Memory short")
+        .unwrap_or_else(|| panic!("{}", screen(&spaces).text()));
+    let x = line[..x].chars().count() as u16 + 1;
+    mouse(&mut spaces, MouseKind::Move, (x, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Memory short: 4.5 GB free"), "{text}");
+    press(&mut spaces, (x, y));
+    assert!((spaces.layer.as_ref()).is_some_and(|l| l.tab == Tab::Machine));
+
+    spaces.machine_read(calm());
+    assert_eq!(foot(&spaces).1, "");
+}
