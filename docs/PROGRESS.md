@@ -10337,6 +10337,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - A new ignored file makes the next checkpoint a new one, though nothing else changed.
 - A folder git can't open is passed over with a warning only: it's in that list now, whole. Whatever else git warns of, there's no checkpoint: with ignore rules it can't read, the project's or the person's own, what they keep out would be in it.
 - Checkpoints already saved keep what they have (#400).
+- A checkpoint with a blank label is titled "Prompt", so git's first line is never one of the names it left out. An older test, `a_turns_words_never_say_where_it_was_taken`, expected it to have no title, and now expects that one.
 
 ## 2026-12-25 · A hook's checkpoint is never made late (#398, part 1; claude-pages; found with #397)
 
@@ -10357,14 +10358,5 @@ argument". An attach that was taken by a server that then went was said to have 
 - A file taken out in the end is named beside what git lists as ignored, not in that list: there it had its folder's name, which stood for all in it, taken for a folder on the way (codex-review; the same in #399 for a large file).
 - A file changed after it was read stays in as it was read. Its rules were asked before and after, so it's not refused: a log written all the time would leave a project with no checkpoint.
 - A clean filter of the person's own can put words elsewhere, as Git LFS does in `.git/lfs`: that isn't Cellix's to hold back.
-- Costs one more git where nothing was read, and about five more where something was: not measured yet.
 - Asked again also where nothing new was read: a file from an earlier checkpoint can be ignored while git only takes another away, and it's in the index all the same (codex-review).
 - Costs three or four more gits where nothing was read, and up to ten where something was: not measured yet.
-## 2026-12-25 · A large project is read for its next prompt (#398; claude-pages)
-
-- A checkpoint is ended when its prompt can wait no longer, and all it had read went with it, so a project that needs longer had no undo for good. It's read in small parts now once the prompt has gone, and a later prompt has its checkpoint. The first turn has none.
-- Not one long `git add` left to run on: one file deleted meanwhile has git take nothing of it all, and it holds the index the whole time.
-- Files changed since the last checkpoint are read too, else a project with one good checkpoint and many changes after it had none again for good (codex-review).
-- Each part goes by the project as it is then: the first version kept its lists for up to ten minutes, and a file taken out of git and ignored meanwhile went in with its private words (codex-review).
-- Not after a hook that was killed, a prompt that never went, or a checkpoint that failed otherwise.
-- It outlives the hook, by ten minutes at most. Nothing lists it yet, and Windows has none, as nothing there says how much room is free.

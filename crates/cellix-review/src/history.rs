@@ -1772,7 +1772,8 @@ mod tests {
         let Saved::Yes(turn) = work.join().unwrap() else {
             panic!("it's there, and wasn't found");
         };
-        assert_eq!(naming.try_iter().collect::<Vec<_>>(), [turn.clone()]);
+        let named = naming.try_iter().collect::<Vec<_>>();
+        assert_eq!(named, std::slice::from_ref(&turn));
         assert_eq!(turns(&root), [turn]);
         write("exit 1");
         fs::write(root.join("new.txt"), "newer\n").unwrap();
@@ -3341,7 +3342,8 @@ mod tests {
         for (label, shown) in [
             (&*words, "Look at this"),
             ("Cellix-Taken-In: as asked", "Cellix-Taken-In: as asked"),
-            ("", ""),
+            // Titled, so git's first line is never one of the names left out (#399).
+            ("", "Prompt"),
         ] {
             write(&a, "kept.txt", &format!("for {label}"));
             let turn = checkpoint(&a, label).unwrap();

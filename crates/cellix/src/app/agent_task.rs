@@ -355,11 +355,12 @@ impl App {
                     return;
                 };
                 let Some(commit) = turn.commit.clone() else {
-                    self.say(if page.in_git {
+                    let why = if page.in_git {
                         crate::acp::NO_CHECKPOINT
                     } else {
                         "This folder isn't in git, so the turn has no checkpoint to go back to"
-                    });
+                    };
+                    self.say(why);
                     return;
                 };
                 if page.log_behind {
@@ -440,11 +441,12 @@ impl App {
                     return;
                 };
                 let Some(commit) = turn.commit.clone() else {
-                    self.say(if page.in_git {
+                    let why = if page.in_git {
                         crate::acp::NO_CHECKPOINT
                     } else {
                         "This folder isn't in git, so the turn has no checkpoint to go back to"
-                    });
+                    };
+                    self.say(why);
                     return;
                 };
                 let title = match after {
@@ -1927,12 +1929,22 @@ mod tests {
         wait_for(&mut app, "1 file +1 -0");
         click_on(&mut app, MouseKind::Right, "1  Add a refund route");
         click_on(&mut app, MouseKind::Left, "Undo From Here");
-        let text = screen(&app).text().replace('\n', " ");
+        // The question's own columns: beside it stands the page.
+        let area = app.confirm_area(app.asking.as_ref().expect("a question"));
+        let grid = screen(&app);
+        let mut text = String::new();
+        for y in area.y..area.bottom() {
+            text.extend((area.x..area.right()).map(|x| grid.cell(x, y).symbol.as_str()));
+            text.push(' ');
+        }
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(text.contains("Undo turn 1 and the one after it?"), "{text}");
-        let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("including yours. This also undoes Codex's turn since then."),
-            "{flat}"
+            text.contains(
+                "All file changes since this point will be undone, including yours. This also \
+                 undoes Codex's turn since then."
+            ),
+            "{text}"
         );
         press(&mut app, Key::Esc);
     }
