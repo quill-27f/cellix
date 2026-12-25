@@ -605,7 +605,9 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
     let mut busy = short();
     busy.elsewhere = load(0.5, 0.0);
     // One large workspace, so that only the boxes are too narrow.
+    // And it has no sessions, so that it has no pieces of its own to fold.
     busy.workspaces.retain(|w| w.folder.ends_with("harbor"));
+    busy.workspaces[0].sessions.clear();
     busy.boxes = [BoxKind::Vitrine, BoxKind::OrbStack, BoxKind::Vitrine]
         .into_iter()
         .zip(20..)
