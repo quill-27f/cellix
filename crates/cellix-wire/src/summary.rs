@@ -178,6 +178,7 @@ pub enum AboveTab {
     Workspaces,
     Projects,
     Notifications,
+    Machine,
     #[serde(other)]
     Unknown,
 }

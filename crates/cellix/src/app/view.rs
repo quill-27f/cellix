@@ -1115,6 +1115,7 @@ impl App {
                 cellix_wire::AboveTab::Workspaces => Some(crate::above::Tab::Workspaces),
                 cellix_wire::AboveTab::Projects => Some(crate::above::Tab::Projects),
                 cellix_wire::AboveTab::Notifications => Some(crate::above::Tab::Notifications),
+                cellix_wire::AboveTab::Machine => Some(crate::above::Tab::Machine),
                 cellix_wire::AboveTab::Unknown => None,
             }));
             app.view.workspaces = usize::from(chrome.workspaces.max(1));

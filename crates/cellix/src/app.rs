@@ -14840,6 +14840,7 @@ impl App {
             Command::ShowPorts => self.toggle_ports(),
             Command::ShowInbox => self.ask_above(crate::above::Tab::Notifications),
             Command::ShowWorkspaces => self.ask_above(crate::above::Tab::Workspaces),
+            Command::ShowMachine => self.ask_above(crate::above::Tab::Machine),
             Command::ShowComments if self.dock.showing(Front::Comments) => {
                 self.dock.close_view(Front::Comments);
             }

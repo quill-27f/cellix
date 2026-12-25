@@ -3428,6 +3428,7 @@ fn tab_out(tab: Tab) -> wire::AboveTab {
         Tab::Workspaces => wire::AboveTab::Workspaces,
         Tab::Projects => wire::AboveTab::Projects,
         Tab::Notifications => wire::AboveTab::Notifications,
+        Tab::Machine => wire::AboveTab::Machine,
     }
 }
 
@@ -3436,6 +3437,7 @@ fn tab_in(tab: wire::AboveTab) -> Option<Tab> {
         wire::AboveTab::Workspaces => Some(Tab::Workspaces),
         wire::AboveTab::Projects => Some(Tab::Projects),
         wire::AboveTab::Notifications => Some(Tab::Notifications),
+        wire::AboveTab::Machine => Some(Tab::Machine),
         wire::AboveTab::Unknown => None,
     }
 }

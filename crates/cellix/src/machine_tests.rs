@@ -1,0 +1,519 @@
+//! The layer's Machine tab (#381), driven as a person would, with made-up readings of a made-up
+//! machine: read off the drawn grid of the whole window.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
+use cellix_render::Grid;
+
+use super::{Starter, Workspace, Workspaces};
+use crate::above::Tab;
+use crate::app::App;
+use crate::machine::{Busy, Held, Job, Load, Machine, ProcId, Workspace as Of};
+
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+fn gib(size: f64) -> u64 {
+    (size * GIB) as u64
+}
+
+/// A load of `memory` GB and `cpu` percent of ten cores.
+fn load(memory: f64, cpu: f64) -> Load {
+    Load {
+        cpu: Some(cpu / 10.0),
+        memory: Some(gib(memory)),
+        unknown: 0,
+    }
+}
+
+fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
+    Job {
+        id: ProcId { pid, started: 1 },
+        words: words.to_string(),
+        since: Duration::from_secs(since),
+        load: load(memory, cpu),
+        stops: true,
+    }
+}
+
+fn agent(name: &str, kind: &str, memory: f64, cpu: f64, jobs: Vec<Job>) -> Held {
+    Held {
+        socket: PathBuf::from(format!("/made-up/{name}.sock")),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        load: load(memory, cpu),
+        jobs,
+    }
+}
+
+fn place(name: &str, memory: f64, cpu: f64, sessions: Vec<Held>) -> Of {
+    Of {
+        folder: PathBuf::from("/made-up").join(name),
+        load: load(memory, cpu),
+        sessions,
+        own: Load::default(),
+        folder_other: Load::default(),
+    }
+}
+
+/// A machine of 32 GB and ten cores that's running short, `harbor`'s test holding the most.
+fn short() -> Busy {
+    let test = job(10, "cargo test", 240, 6.1, 31.0);
+    let server = job(11, "language server", 7200, 1.1, 0.0);
+    let harbor = place(
+        "harbor",
+        11.2,
+        41.0,
+        vec![
+            agent("Claude 1", "claude", 7.6, 33.0, vec![test, server]),
+            agent("Codex 1", "codex", 2.4, 8.0, Vec::new()),
+        ],
+    );
+    Busy {
+        machine: Machine {
+            cores: 10,
+            cpu: Some(6.4),
+            load1: Some(7.1),
+            memory_total: Some(gib(32.0)),
+            memory_free: Some(gib(4.5)),
+            swap_used: Some(gib(3.2)),
+            disk_free: Some(gib(44.0)),
+            short: true,
+        },
+        workspaces: vec![
+            place("kite", 2.1, 3.0, Vec::new()),
+            harbor,
+            place("lantern", 6.4, 14.0, Vec::new()),
+        ],
+        elsewhere: load(6.9, 6.0),
+    }
+}
+
+/// The same machine with nothing heavy on it.
+fn calm() -> Busy {
+    let mut busy = short();
+    busy.machine.short = false;
+    busy.machine.cpu = Some(0.9);
+    busy.machine.memory_free = Some(gib(21.0));
+    busy.workspaces = vec![
+        place(
+            "harbor",
+            3.1,
+            5.0,
+            vec![agent("Claude 9", "claude", 1.6, 4.0, Vec::new())],
+        ),
+        place("lantern", 1.8, 2.0, Vec::new()),
+    ];
+    busy
+}
+
+fn window(width: u16) -> (tempfile::TempDir, Workspaces) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("harbor");
+    std::fs::create_dir(&root).unwrap();
+    let start: Starter = Box::new(|root, size| Workspace {
+        space: App::new(root, size).into(),
+        server: None,
+    });
+    let mut spaces = Workspaces::new((width, 44), "dev-box".to_string(), start);
+    spaces.open(root);
+    spaces.handle(Event::Resize(width, 44));
+    spaces.app_mut().run(Command::ShowMachine);
+    spaces.poll();
+    (dir, spaces)
+}
+
+fn screen(spaces: &Workspaces) -> Grid {
+    let (width, height) = spaces.size();
+    let mut grid = Grid::new(width, height, spaces.app().background());
+    spaces.draw(&mut grid);
+    spaces.written();
+    grid
+}
+
+/// The row of the list whose name is `name`, by its line on screen.
+fn row(spaces: &Workspaces, name: &str) -> u16 {
+    let grid = screen(spaces);
+    let heading = (0..grid.height())
+        .find(|y| grid.row_text(*y).trim_start().starts_with("Workspaces  "))
+        .unwrap_or_else(|| panic!("no list in\n{}", grid.text()));
+    (heading + 1..grid.height())
+        .find(|y| grid.row_text(*y).contains(name))
+        .unwrap_or_else(|| panic!("no row {name} in\n{}", grid.text()))
+}
+
+fn mouse(spaces: &mut Workspaces, kind: MouseKind, (x, y): (u16, u16)) {
+    spaces.handle(Event::Mouse(MouseEvent {
+        kind,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+}
+
+fn press(spaces: &mut Workspaces, at: (u16, u16)) {
+    mouse(spaces, MouseKind::Left, at);
+    mouse(spaces, MouseKind::Up, at);
+}
+
+fn key(spaces: &mut Workspaces, key: Key) {
+    spaces.handle(Event::Key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    }));
+}
+
+#[test]
+fn the_machine_tab_says_what_is_short_and_who_holds_it() {
+    let (_dir, mut spaces) = window(170);
+    assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Machine));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Looking at this machine"), "{text}");
+
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    for words in [
+        "dev-box · 32 GB · 10 cores",
+        "Memory is running short: 4.5 GB free of 32 GB",
+        "The most is held by cargo test in harbor: 6.1 GB",
+        "Memory, by who holds it",
+        "Everything else",
+        "about 6.9 GB",
+        "Free",
+        "Swap 3.2 GB",
+        "Disk 44 GB free",
+        "Load 7.1 on 10 cores",
+        "Claude 1",
+        "cargo test",
+        "· 4 min",
+        "Codex 1",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // The largest first; the one holding the largest job is open, the others shut.
+    let (harbor, lantern, kite) = (
+        row(&spaces, "harbor"),
+        row(&spaces, "lantern"),
+        row(&spaces, "kite"),
+    );
+    assert!(
+        harbor < lantern && lantern < kite,
+        "{harbor} {lantern} {kite}"
+    );
+    let server = row(&spaces, "language server");
+    assert!(harbor < server && server < lantern, "{harbor} {server}");
+}
+
+#[test]
+fn a_calm_machine_says_nothing_heavy_runs_and_opens_nothing() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(calm());
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Nothing heavy is running. 21 GB free of 32 GB."),
+        "{text}"
+    );
+    assert!(!text.contains("The most is held"), "{text}");
+    assert!(text.contains("harbor"), "{text}");
+    // Shut, its agent is named in the picture and has no row.
+    assert_eq!(
+        row(&spaces, "lantern"),
+        row(&spaces, "harbor") + 1,
+        "{text}"
+    );
+}
+
+#[test]
+fn rows_hold_their_order_under_the_pointer_and_while_one_is_picked() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    // Kite grows past lantern.
+    let mut grown = short();
+    grown.workspaces[0].load = load(9.0, 3.0);
+
+    let at = row(&spaces, "lantern");
+    mouse(&mut spaces, MouseKind::Move, (10, at));
+    spaces.machine_read(grown.clone());
+    assert_eq!(row(&spaces, "lantern"), at, "under the pointer");
+    assert!(row(&spaces, "kite") > at);
+    assert!(
+        screen(&spaces).text().contains("9.0 GB"),
+        "its number is new"
+    );
+
+    mouse(&mut spaces, MouseKind::Move, (10, 3));
+    spaces.machine_read(grown.clone());
+    assert!(
+        row(&spaces, "kite") < row(&spaces, "lantern"),
+        "off the list"
+    );
+
+    // A row picked by the keyboard holds it too, until Escape lets it go.
+    key(&mut spaces, Key::Down);
+    spaces.machine_read(short());
+    assert!(row(&spaces, "kite") < row(&spaces, "lantern"), "picked");
+    key(&mut spaces, Key::Esc);
+    assert!(
+        spaces.layer.is_some(),
+        "the first Escape only lets the row go"
+    );
+    spaces.machine_read(short());
+    assert!(row(&spaces, "lantern") < row(&spaces, "kite"));
+    key(&mut spaces, Key::Esc);
+    assert!(spaces.layer.is_none());
+}
+
+#[test]
+fn the_keyboard_walks_the_list_and_opens_a_workspace_and_orders_by_cores() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    // Kite busiest by cores, smallest by memory.
+    busy.workspaces[0].load = load(2.1, 80.0);
+    spaces.machine_read(busy);
+    assert!(row(&spaces, "harbor") < row(&spaces, "kite"));
+
+    // Harbor is the first row, open: Enter shuts it and Enter opens it.
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("language server"));
+    key(&mut spaces, Key::Enter);
+    assert!(screen(&spaces).text().contains("language server"));
+
+    key(&mut spaces, Key::Char('c'));
+    let text = screen(&spaces).text();
+    assert!(text.contains("CPU, by who is using it"), "{text}");
+    assert!(text.contains("Idle"), "{text}");
+    assert!(row(&spaces, "kite") < row(&spaces, "harbor"), "{text}");
+    key(&mut spaces, Key::Char('m'));
+    assert!(row(&spaces, "harbor") < row(&spaces, "kite"));
+}
+
+#[test]
+fn a_press_on_an_area_picks_its_row() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let grid = screen(&spaces);
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("lantern")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap();
+    assert!(y < row(&spaces, "lantern"), "its area, above the list");
+    press(&mut spaces, (x + 1, y));
+    let picked = spaces.layer.as_ref().unwrap().machine_page.picked.clone();
+    assert_eq!(
+        picked,
+        Some(crate::above::machine_page::Key::Place(PathBuf::from(
+            "/made-up/lantern"
+        )))
+    );
+}
+
+#[test]
+fn what_the_system_does_not_say_is_never_nothing() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    busy.machine.swap_used = None;
+    busy.workspaces[0].load = Load {
+        cpu: None,
+        memory: None,
+        unknown: 3,
+    };
+    busy.workspaces[2].load.unknown = 1;
+    spaces.machine_read(busy.clone());
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let kite = grid.row_text(row(&spaces, "kite"));
+    assert_eq!(kite.matches("not known").count(), 2, "{kite}");
+    let lantern = grid.row_text(row(&spaces, "lantern"));
+    assert!(lantern.contains("at least 6.4 GB"), "{lantern}");
+    assert!(grid.text().contains("Swap not known"), "{}", grid.text());
+}
+
+#[test]
+fn past_six_workspaces_the_small_ones_are_one_area() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = calm();
+    busy.workspaces = (0..14)
+        .map(|n| {
+            let size = 4.0 - f64::from(n) * 0.25;
+            place(&format!("made-up-{n}"), size, 1.0, Vec::new())
+        })
+        .collect();
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("9 more"), "{text}");
+    // The list scrolls to the last of them by the keyboard.
+    for _ in 0..15 {
+        key(&mut spaces, Key::Down);
+    }
+    let text = screen(&spaces).text();
+    assert!(text.contains("made-up-13"), "{text}");
+}
+
+#[test]
+fn at_72_columns_the_page_keeps_its_headline_and_list() {
+    let (_dir, mut spaces) = window(72);
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    for words in [
+        "Memory is running short: 4.5 GB free",
+        "The most is held by cargo test in harbor: 6.1 GB",
+        "Else",
+        "Disk 44 GB free",
+        "cargo test",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Memory, by who holds it"), "{text}");
+}
+
+/// Where `text` is first drawn on a row of the list: its column and row.
+fn in_list(spaces: &Workspaces, text: &str) -> (u16, u16) {
+    let y = row(spaces, text);
+    let line = screen(spaces).row_text(y);
+    let at = line.find(text).unwrap();
+    (line[..at].chars().count() as u16 + 1, y)
+}
+
+fn picked(spaces: &Workspaces) -> Option<crate::above::machine_page::Key> {
+    spaces.layer.as_ref().unwrap().machine_page.picked.clone()
+}
+
+#[test]
+fn nothing_opens_by_itself_under_the_pointer() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(calm());
+    let at = in_list(&spaces, "lantern");
+    mouse(&mut spaces, MouseKind::Move, at);
+    spaces.machine_read(short());
+    assert!(!screen(&spaces).text().contains("language server"));
+    assert_eq!(row(&spaces, "lantern"), at.1);
+    press(&mut spaces, at);
+    let lantern = crate::above::machine_page::Key::Place(PathBuf::from("/made-up/lantern"));
+    assert_eq!(picked(&spaces), Some(lantern));
+}
+
+#[test]
+fn an_ended_job_keeps_its_row_while_the_pointer_is_on_the_list() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let at = in_list(&spaces, "Codex 1");
+    mouse(&mut spaces, MouseKind::Move, at);
+    let mut after = short();
+    after.workspaces[1].sessions[0].jobs.remove(0);
+    spaces.machine_read(after.clone());
+    assert_eq!(row(&spaces, "Codex 1"), at.1);
+    let ended = screen(&spaces).row_text(row(&spaces, "cargo test"));
+    assert!(ended.contains("· ended"), "{ended}");
+    assert!(!ended.contains("Stop"), "{ended}");
+    // Off the list, it goes.
+    mouse(&mut spaces, MouseKind::Move, (10, 3));
+    spaces.machine_read(after);
+    assert!(!screen(&spaces).text().contains("cargo test"));
+}
+
+#[test]
+fn a_press_on_what_was_not_shown_there_does_nothing() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let at = in_list(&spaces, "lantern");
+    // A reading comes and no frame shows it before the press: kite is there now.
+    let mut grown = short();
+    grown.workspaces[0].load = load(9.0, 3.0);
+    spaces.machine_read(grown);
+    press(&mut spaces, at);
+    assert_eq!(picked(&spaces), None);
+}
+
+#[test]
+fn the_scroll_follows_a_list_that_grows_short() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = calm();
+    busy.workspaces = (0..40)
+        .map(|n| place(&format!("made-up-{n}"), 0.1, 1.0, Vec::new()))
+        .collect();
+    spaces.machine_read(busy);
+    for _ in 0..30 {
+        mouse(&mut spaces, MouseKind::ScrollDown, (10, 3));
+    }
+    spaces.machine_read(calm());
+    assert!(screen(&spaces).text().contains("Nothing heavy"));
+}
+
+#[test]
+fn space_no_number_accounts_for_belongs_to_nobody() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = calm();
+    busy.machine.memory_total = Some(gib(16.0));
+    busy.machine.memory_free = None;
+    busy.elsewhere.memory = None;
+    busy.workspaces = vec![place("harbor", 4.0, 5.0, Vec::new())];
+    busy.workspaces[0].load.unknown = 2;
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    for words in [
+        "How much memory is free is not known",
+        "at least 4.0 GB",
+        "Not known",
+        "12 GB",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Nothing heavy"), "{text}");
+    assert!(!text.contains("about "), "{text}");
+}
+
+#[test]
+fn idle_and_free_each_say_what_they_are() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let over = |spaces: &mut Workspaces, word: &str| {
+        let grid = screen(spaces);
+        let at = (0..grid.height())
+            .find_map(|y| {
+                let line = grid.row_text(y);
+                let at = line.find(word)?;
+                Some((line[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("no {word} in\n{}", grid.text()));
+        mouse(spaces, MouseKind::Move, at);
+        screen(spaces).text()
+    };
+    let text = over(&mut spaces, "Free  ");
+    assert!(
+        text.contains("Free: memory available to a new job"),
+        "{text}"
+    );
+    key(&mut spaces, Key::Char('c'));
+    let text = over(&mut spaces, "Idle");
+    assert!(text.contains("Idle: cores with nothing to do"), "{text}");
+    assert!(!text.contains("memory available"), "{text}");
+}
+
+#[test]
+fn a_pointer_resting_where_the_list_will_be_does_not_keep_it_empty() {
+    let (_dir, mut spaces) = window(170);
+    mouse(&mut spaces, MouseKind::Move, (10, 30));
+    spaces.machine_read(short());
+    assert!(row(&spaces, "lantern") > row(&spaces, "harbor"));
+}
+
+#[test]
+fn the_list_stays_put_when_the_cores_become_known() {
+    let (_dir, mut spaces) = window(170);
+    let mut first = short();
+    first.machine.cpu = None;
+    spaces.machine_read(first);
+    key(&mut spaces, Key::Char('c'));
+    let at = in_list(&spaces, "lantern");
+    mouse(&mut spaces, MouseKind::Move, at);
+    spaces.machine_read(short());
+    assert!(screen(&spaces).text().contains("Idle"));
+    assert_eq!(row(&spaces, "lantern"), at.1);
+}

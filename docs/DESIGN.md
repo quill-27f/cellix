@@ -5039,6 +5039,18 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   one not open here forgets it was open, as a tile's × does. A card of its own at the end opens
   the New Workspace picker. Three cards to a row from 120 columns, two from 70, else one.
 - **All projects**: Compass's (below), moved here whole.
+- **Machine** (#381): how busy this machine is and whose work it is, from readings taken while
+  the page is up. A headline says whether memory is short and which job holds the most; a
+  picture gives the machine's memory, or its cores, an area each to every workspace (past six,
+  the small ones are one "N more"), everything that isn't Cellix's, and what's free, the area of
+  the largest job showing what it's made of; then the totals, and a list of workspaces, their
+  agents and jobs. An area too small for its name says it under the pointer, and a press picks
+  its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
+  greyed, nothing opens by itself and what's new waits, and a press acts only on what the window
+  showed at that place. What the system doesn't say is
+  "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Colour
+  says only what's short. Up and Down pick a row, Enter opens or shuts a workspace, m and c draw
+  by memory or cores, and Escape lets the row go before it goes back. Terminal only so far.
 - **Notifications**: what needs the person (permission, a question, a plan, and what Compass
   has in a tracked project, grouped under the project's name, "Open in Compass" and no ×) under
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order

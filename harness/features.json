@@ -22812,5 +22812,75 @@
     "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
     "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
+  },
+  {
+    "id": "machine-tab-says-what-is-short",
+    "milestone": 17,
+    "title": "The Machine tab says whether memory is short, which job holds the most, and lists the workspaces largest first",
+    "test": "the_machine_tab_says_what_is_short_and_who_holds_it",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-rows-hold-their-order",
+    "milestone": 17,
+    "title": "The Machine tab's rows never move from under the pointer or a picked row as readings change",
+    "test": "rows_hold_their_order_under_the_pointer_and_while_one_is_picked",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-keyboard",
+    "milestone": 17,
+    "title": "The Machine tab by keyboard: walk the list, open a workspace, draw by memory or cores",
+    "test": "the_keyboard_walks_the_list_and_opens_a_workspace_and_orders_by_cores",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-never-zero-for-unknown",
+    "milestone": 17,
+    "title": "What the system doesn't say is said as not known or at least, never as nothing",
+    "test": "what_the_system_does_not_say_is_never_nothing",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-nothing-opens-under-the-pointer",
+    "milestone": 17,
+    "title": "Nothing on the Machine tab opens by itself while the pointer is on the list",
+    "test": "nothing_opens_by_itself_under_the_pointer",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-ended-rows-stay",
+    "milestone": 17,
+    "title": "An ended job keeps its row on the Machine tab while the pointer is on the list",
+    "test": "an_ended_job_keeps_its_row_while_the_pointer_is_on_the_list",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-press-acts-on-what-was-shown",
+    "milestone": 17,
+    "title": "A press on the Machine tab acts only on what the window showed there",
+    "test": "a_press_on_what_was_not_shown_there_does_nothing",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-unknown-space-is-nobodys",
+    "milestone": 17,
+    "title": "Memory no number accounts for is drawn as not known and given to nobody",
+    "test": "space_no_number_accounts_for_belongs_to_nobody",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-first-list-under-a-resting-pointer",
+    "milestone": 17,
+    "title": "The Machine tab's first list comes though the pointer rests where it will be",
+    "test": "a_pointer_resting_where_the_list_will_be_does_not_keep_it_empty",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-chart-keeps-its-room",
+    "milestone": 17,
+    "title": "The Machine tab's list doesn't move when the chart can first be drawn",
+    "test": "the_list_stays_put_when_the_cores_become_known",
+    "passes": false
   }
 ]

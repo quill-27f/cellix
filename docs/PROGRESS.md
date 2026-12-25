@@ -9904,3 +9904,9 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Known too: a light or dark notice left on by another program can swallow input until a letter ends it (#361); Enter in a file with Windows line ends (#348); a paste over a selection with Track Changes (#350); a press on the tab row as a tab closes (#346).
 - Unverified: Windows is compiled only; the packaged Desktop wasn't opened by hand; a disk without locks, only by reading.
 - The first full Mac check was red in one Desktop test of time, `a_vitrine_workspaces_browser_reaches_the_guests_web_server_through_its_console`: 208 ms between two frames for a limit of 100, with the whole Linux run beside it. Alone it's 28 to 36 ms, 10 of 10. The check runs with nothing beside it.
+
+## 2026-12-25 · #381, the Machine tab's page (claude-icons)
+
+- The layer's fourth tab, Machine, drawn from `machine::Busy` (claude-count's types; `machine/mod.rs` here is a stand-in for them until the reader lands). Headline, picture, totals with ten minutes of history, list, pointer and keyboard, narrow and calm, "not known". "View: Show Machine" in the palette.
+- Unverified: nothing compiled or run; no real reading feeds it yet, so it shows "Looking at this machine…"; not looked at in a terminal or a picture; no tour scene until there are readings to show.
+- Next: Go to Tab and Stop with its question, then the sign on the bar, then Desktop.

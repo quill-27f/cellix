@@ -979,6 +979,7 @@ impl Workspaces {
         (self.active, self.list.len(), self.choosing).hash(&mut mark);
         if let Some(layer) = &self.layer {
             (layer.tab, layer.machine.len()).hash(&mut mark);
+            layer.machine_page.readings.hash(&mut mark);
         }
         for workspace in &self.list {
             workspace.space.tick_mark().hash(&mut mark);
@@ -2850,6 +2851,58 @@ impl Workspaces {
         true
     }
 
+    /// A reading of this machine, for Machine while it's up. The list's order stands while
+    /// the pointer is on it.
+    // Nothing reads the machine yet but the tests: the reader calls it when it lands.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn machine_read(&mut self, busy: crate::machine::Busy) {
+        if !(self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine) {
+            return;
+        }
+        let laid = self.lay_out_layer(None);
+        let now = self.press_clock().0;
+        if let Some(layer) = &mut self.layer {
+            // The tab's rows stand two under the top, less what's scrolled past.
+            let list = (laid.list).map(|row| (row + 2).saturating_sub(layer.top()));
+            let held = list
+                .zip(layer.hover)
+                .is_some_and(|(list, (_, y))| y >= list);
+            layer.machine_page.take(busy, held, now);
+        }
+        self.clamp_machine();
+    }
+
+    /// Keeps what's scrolled past within the page, which can grow shorter.
+    fn clamp_machine(&mut self) {
+        let laid = self.lay_out_layer(None);
+        let shown = self.layer_area().h.saturating_sub(2);
+        if let Some(layer) = &mut self.layer
+            && layer.tab == Tab::Machine
+        {
+            layer.scroll(0, (laid.rows, shown));
+        }
+    }
+
+    /// Picks the row `by` rows on in Machine's list, and scrolls to it.
+    fn pick_on_machine(&mut self, by: isize) {
+        let Some(at) = self.layer.as_mut().and_then(|l| l.machine_page.step(by)) else {
+            return;
+        };
+        let laid = self.lay_out_layer(None);
+        let shown = self.layer_area().h.saturating_sub(2);
+        let Some((layer, list)) = self.layer.as_mut().zip(laid.list) else {
+            return;
+        };
+        // The list's heading is its first row.
+        let row = list + 1 + at as u16;
+        let top = layer.top();
+        if row < top {
+            layer.scroll(row as isize - top as isize, (laid.rows, shown));
+        } else if row >= top + shown {
+            layer.scroll((row + 1 - shown - top) as isize, (laid.rows, shown));
+        }
+    }
+
     /// Where the layer stands: the window's work area, over the workspace in front, down to
     /// its status bar.
     fn layer_area(&self) -> Rect {
@@ -2924,6 +2977,7 @@ impl Workspaces {
             back: &back,
             untracked: &untracked,
             now: Instant::now(),
+            machine_name: &self.machine,
             said: self.answer_note,
         };
         let measure = app.measure();
@@ -3107,23 +3161,45 @@ impl Workspaces {
         let plain = !key.mods.ctrl && !key.mods.alt;
         let at = Tab::ALL.iter().position(|t| *t == layer.tab).unwrap_or(0);
         let choosing = layer.choosing;
+        let on_machine = layer.tab == Tab::Machine;
         match key.key {
             Key::Esc if choosing => {
                 if let Some(layer) = &mut self.layer {
                     layer.choosing = false;
                 }
             }
+            Key::Esc if self.picked_on_machine() => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.picked = None;
+                }
+            }
             Key::Esc => self.layer = None,
             Key::Right | Key::Left | Key::Tab | Key::BackTab if plain && self.space().desktop() => {
             }
-            Key::Right | Key::Tab if plain => self.show_tab(Tab::ALL[(at + 1) % 3]),
-            Key::Left | Key::BackTab if plain => self.show_tab(Tab::ALL[(at + 2) % 3]),
+            Key::Right | Key::Tab if plain => self.show_tab(Tab::ALL[(at + 1) % 4]),
+            Key::Left | Key::BackTab if plain => self.show_tab(Tab::ALL[(at + 3) % 4]),
+            Key::Down if plain && on_machine => self.pick_on_machine(1),
+            Key::Up if plain && on_machine => self.pick_on_machine(-1),
+            Key::Enter if plain && on_machine => {
+                use crate::above::machine_page::Key as Row;
+                if let Some(layer) = &mut self.layer
+                    && let Some(Row::Place(folder)) = layer.machine_page.picked.clone()
+                {
+                    layer.machine_page.toggle(folder);
+                }
+            }
+            Key::Char(by @ ('m' | 'c')) if plain && on_machine => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.order_by(by == 'c');
+                }
+            }
             Key::Down if plain => self.scroll_layer(1),
             Key::Up if plain => self.scroll_layer(-1),
             Key::PageDown if plain => self.scroll_layer(page),
             Key::PageUp if plain => self.scroll_layer(-page),
             _ => match command {
                 Some(Command::ShowInbox) => self.above(Tab::Notifications),
+                Some(Command::ShowMachine) => self.above(Tab::Machine),
                 Some(Command::ShowWorkspaces) => self.above(Tab::Workspaces),
                 Some(Command::CompassAllProjects) => self.above(Tab::Projects),
                 Some(_) => {
@@ -3135,10 +3211,26 @@ impl Workspaces {
         }
     }
 
+    fn picked_on_machine(&self) -> bool {
+        (self.layer.as_ref())
+            .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.picked.is_some())
+    }
+
     /// Does what a press on the layer landed on.
     fn use_layer_hit(&mut self, hit: LayerHit) {
         match hit {
             LayerHit::Tab(tab) => self.show_tab(tab),
+            LayerHit::Machine(key) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.press(key);
+                }
+                self.clamp_machine();
+            }
+            LayerHit::MachineBy(cpu) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.order_by(cpu);
+                }
+            }
             LayerHit::Back => self.layer = None,
             LayerHit::Open(index) => {
                 let Some(card) = self.cards().into_iter().nth(index) else {
@@ -3298,7 +3390,7 @@ impl Workspaces {
             .flat_map(|(_, line, _)| line.iter())
             .filter_map(|(.., named, _)| match named {
                 crate::above::Named::Note(row) => Some(row.clone()),
-                crate::above::Named::Card(_) => None,
+                crate::above::Named::Card(_) | crate::above::Named::Machine(_) => None,
             })
             .collect()
     }
@@ -3387,6 +3479,10 @@ impl Workspaces {
 #[cfg(test)]
 #[path = "above_tests.rs"]
 mod above_tests;
+
+#[cfg(test)]
+#[path = "machine_tests.rs"]
+mod machine_tests;
 
 #[cfg(test)]
 mod tests {

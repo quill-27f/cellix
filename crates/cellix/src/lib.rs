@@ -52,6 +52,7 @@ mod kernel;
 pub(crate) use cellix_components::{keys, vscode_import};
 mod kitty;
 mod linger;
+pub mod machine;
 mod measures;
 mod menu;
 mod neovim;

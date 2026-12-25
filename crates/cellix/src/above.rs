@@ -23,6 +23,8 @@ use crate::hold::Activity;
 use crate::inbox::{Kind, Listed};
 use crate::theme::{Theme, mix};
 
+pub(crate) mod machine_page;
+
 /// A page's title.
 const TITLE: u8 = 145;
 /// Words that explain, smaller than a row's own.
@@ -49,16 +51,23 @@ pub enum Tab {
     Workspaces,
     Projects,
     Notifications,
+    Machine,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 3] = [Tab::Workspaces, Tab::Projects, Tab::Notifications];
+    pub const ALL: [Tab; 4] = [
+        Tab::Workspaces,
+        Tab::Projects,
+        Tab::Notifications,
+        Tab::Machine,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Tab::Workspaces => "Workspaces",
             Tab::Projects => "All projects",
             Tab::Notifications => "Notifications",
+            Tab::Machine => "Machine",
         }
     }
 
@@ -67,6 +76,7 @@ impl Tab {
             Tab::Workspaces => (Icon::Workspaces, "⊞"),
             Tab::Projects => (Icon::Compass, "◈"),
             Tab::Notifications => (Icon::Bell, "◬"),
+            Tab::Machine => (Icon::Gauge, "◔"),
         }
     }
 
@@ -75,6 +85,7 @@ impl Tab {
             Tab::Workspaces => 0,
             Tab::Projects => 1,
             Tab::Notifications => 2,
+            Tab::Machine => 3,
         }
     }
 }
@@ -102,7 +113,8 @@ impl Filter {
 pub struct Layer {
     pub tab: Tab,
     /// Rows scrolled past, a tab each.
-    pub tops: [u16; 3],
+    pub tops: [u16; 4],
+    pub machine_page: machine_page::Page,
     pub filter: Filter,
     /// The one workspace Notifications shows, by its folder; every one when none.
     pub place: Option<PathBuf>,
@@ -124,7 +136,8 @@ impl Layer {
     pub fn new(tab: Tab) -> Self {
         Self {
             tab,
-            tops: [0; 3],
+            tops: [0; 4],
+            machine_page: Default::default(),
             filter: Filter::All,
             place: None,
             choosing: false,
@@ -391,6 +404,8 @@ pub struct Shown<'a> {
     /// The workspaces Compass doesn't track.
     pub untracked: &'a [PathBuf],
     pub now: Instant,
+    /// This machine's name, for Machine.
+    pub machine_name: &'a str,
     /// What came of the last row's answer pressed here, where it didn't answer: said in
     /// Notifications' title, which never scrolls, in place of what it says, in the warning
     /// colour (#172; codex-106 on e5e830bc, 3; claude-1).
@@ -423,6 +438,10 @@ pub enum Hit {
     Dismiss(Row),
     Settings,
     StartAgent,
+    /// A row of Machine's list, or the area of its picture that stands for one.
+    Machine(machine_page::Key),
+    /// Machine's picture by cores, or by memory.
+    MachineBy(bool),
 }
 
 /// Allow or Deny on a row, with what the row was drawn from: the hash of the request's words
@@ -465,7 +484,12 @@ impl Hit {
     pub fn on_row(&self) -> bool {
         matches!(
             self,
-            Hit::Open(_) | Hit::Stop(_) | Hit::Attend(_) | Hit::Answer(..) | Hit::Dismiss(_)
+            Hit::Open(_)
+                | Hit::Stop(_)
+                | Hit::Attend(_)
+                | Hit::Answer(..)
+                | Hit::Dismiss(_)
+                | Hit::Machine(_)
         )
     }
 
@@ -600,6 +624,8 @@ pub const JUST_MOVED: &str =
 pub enum Named {
     Note(Row),
     Card(CardRow),
+    /// A row of Machine's list, or what stands for one above it.
+    Machine(machine_page::Key),
 }
 
 /// What one line of the screen shows of the layer's rows: each row on it by where it starts
@@ -631,12 +657,17 @@ pub fn pressed(
             .find(|(at, wide, ..)| x >= *at && x < at + wide)
             .cloned()
     };
+    // Machine's areas grow and shrink with their numbers: there it's the key alone.
+    let same = |a: &(u16, u16, Named, u16), b: &(u16, u16, Named, u16)| match (&a.2, &b.2) {
+        (Named::Machine(a), Named::Machine(b)) => a == b,
+        _ => a == b,
+    };
     let now_there = fresh.lines().into_iter().find(|(at, _)| *at == y);
     let now_there = now_there.and_then(|(_, line)| on(&line));
     let was = shown.and_then(|(line, since)| Some((on(line)?, since)));
     match (now_there, was) {
         (None, None) => Pressed::Act,
-        (Some(now_there), Some((was, since))) if now_there == was => {
+        (Some(now_there), Some((was, since))) if same(&now_there, &was) => {
             if armed && !crate::rows_shown::stood(since, now, arm) {
                 Pressed::JustMoved
             } else {
@@ -1219,9 +1250,16 @@ pub fn draw(
         spots: Vec::new(),
         marks: Vec::new(),
     };
+    let mut list = None;
     let rows = match layer.tab {
         Tab::Workspaces => workspaces(&mut ink, (x, right), shown.cards),
         Tab::Notifications => notifications(&mut ink, (x, right), layer, shown),
+        Tab::Machine => {
+            let page = &layer.machine_page;
+            let (rows, from) = machine_page::draw(&mut ink, (x, right), page, shown.machine_name);
+            list = Some(from);
+            rows
+        }
         Tab::Projects => {
             let column = Rect::new(x, body.y, right - x, body.h);
             let around = Around {
@@ -1262,7 +1300,12 @@ pub fn draw(
         );
         crate::app::sheet_edge(grid, bounds, theme.activity.bg, theme.border);
     }
-    Laid { spots, rows, marks }
+    Laid {
+        spots,
+        rows,
+        marks,
+        list,
+    }
 }
 
 /// The layer laid out: where its controls are, how many rows the tab in front has, and where
@@ -1272,6 +1315,8 @@ pub struct Laid {
     pub spots: Vec<(Rect, Hit)>,
     pub rows: u16,
     marks: Vec<(u16, u16, u16, Named, u16)>,
+    /// The row of Machine's tab its list starts on.
+    pub list: Option<u16>,
 }
 
 impl Laid {
@@ -1294,6 +1339,7 @@ impl Laid {
 /// with the colour it's said in.
 fn tab_count(tab: Tab, shown: &Shown, theme: &Theme) -> Option<(String, Rgb)> {
     match tab {
+        Tab::Machine => None,
         Tab::Workspaces => (!shown.cards.is_empty())
             .then(|| (shown.cards.len().to_string(), theme.secondary_words())),
         Tab::Projects => {

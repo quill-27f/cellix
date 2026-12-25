@@ -156,6 +156,7 @@ fn the_layer_opens_from_the_bar_switches_tabs_and_goes_back_with_escape() {
         "Workspaces",
         "All projects",
         "Notifications",
+        "Machine",
         "Back to api-server",
         "Esc",
     ] {
@@ -201,6 +202,8 @@ fn the_layer_opens_from_the_bar_switches_tabs_and_goes_back_with_escape() {
     key(&mut spaces, Key::Left);
     assert_eq!(tab(&spaces), Some(Tab::Projects));
     key(&mut spaces, Key::Right);
+    key(&mut spaces, Key::Right);
+    assert_eq!(tab(&spaces), Some(Tab::Machine));
     key(&mut spaces, Key::Right);
     assert_eq!(tab(&spaces), Some(Tab::Workspaces));
     // Escape goes back to the workspace it came from, as the button does.

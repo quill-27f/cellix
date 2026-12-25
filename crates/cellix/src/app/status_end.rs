@@ -31,6 +31,7 @@ impl App {
             Tab::Workspaces => cellix_wire::AboveTab::Workspaces,
             Tab::Projects => cellix_wire::AboveTab::Projects,
             Tab::Notifications => cellix_wire::AboveTab::Notifications,
+            Tab::Machine => cellix_wire::AboveTab::Machine,
         });
         cellix_components::state::window::Foot {
             bell: self.bell_shown(),

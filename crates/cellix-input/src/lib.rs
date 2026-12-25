@@ -339,6 +339,8 @@ pub enum Command {
     /// Opens the layer above the workspaces on Notifications, what waits for the person in
     /// every workspace, or puts it away.
     ShowInbox,
+    /// The layer's Machine tab: how busy this machine is, and whose work it is.
+    ShowMachine,
     /// Opens the layer above the workspaces on Workspaces, every one on the machine, or puts
     /// it away.
     ShowWorkspaces,

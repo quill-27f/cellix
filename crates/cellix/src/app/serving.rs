@@ -361,6 +361,7 @@ impl App {
                 crate::above::Tab::Workspaces => AboveTab::Workspaces,
                 crate::above::Tab::Projects => AboveTab::Projects,
                 crate::above::Tab::Notifications => AboveTab::Notifications,
+                crate::above::Tab::Machine => AboveTab::Machine,
             }),
         })
     }
