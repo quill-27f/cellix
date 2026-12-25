@@ -25171,76 +25171,76 @@
     "milestone": 17,
     "title": "No part of a workspace is drawn wider than one that holds more",
     "test": "no_part_is_drawn_wider_than_one_that_holds_more",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-area-widths",
     "milestone": 17,
     "title": "An area of the machine is as wide as what it holds and no wider",
     "test": "an_area_is_as_wide_as_what_it_holds_and_no_wider",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-hot-named",
     "milestone": 17,
     "title": "The job the headline is about keeps its name in the picture",
     "test": "the_hot_part_keeps_its_name_and_a_part_with_nothing_has_no_piece",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-else-two-rows",
     "milestone": 17,
     "title": "Everything else's size takes two rows where one has no room",
     "test": "everything_elses_size_takes_two_rows_where_one_has_no_room",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-narrow-stop",
     "milestone": 17,
     "title": "A narrow page has Stop on the job's row pointed at or picked",
     "test": "a_narrow_page_has_stop_on_the_jobs_row_pointed_at_or_picked",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-figure-alone",
     "milestone": 17,
     "title": "A piece with no room for its name says its size, and its name under the pointer",
     "test": "a_piece_with_no_room_for_its_name_says_its_figure",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-whole-cells",
     "milestone": 17,
     "title": "On cells no area gets more of them than one that holds more",
     "test": "on_cells_no_area_gets_more_of_them_than_one_that_holds_more",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-cells-total",
     "milestone": 17,
     "title": "Whole cells keep the order of the sizes and their total",
     "test": "whole_cells_keep_the_order_and_the_total",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-size-not-bare",
     "milestone": 17,
     "title": "A size that is at least or about one never stands without the word",
     "test": "a_size_at_least_or_about_never_stands_bare",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-desktop-narrow-words",
     "milestone": 17,
     "title": "Desktop cuts no word of a narrow part whose size is partial",
     "test": "desktop_cuts_no_word_of_a_narrow_part_whose_size_is_partial",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-desktop-connected-box",
     "milestone": 17,
     "title": "Desktop says why a connected workspace in a box has no numbers, and opens it",
     "test": "desktop_says_why_a_connected_workspace_in_a_box_has_no_numbers_and_opens_it",
-    "passes": false
+    "passes": true
   }
 ]
