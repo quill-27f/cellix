@@ -6931,6 +6931,7 @@ impl App {
     /// Replaces the word before the cursor with a completion, or what's from `from` on.
     fn insert_completion(&mut self, text: &str, from: Option<usize>) {
         if let Some(editor) = self.editor_mut() {
+            editor.stand_whole();
             let head = editor.selections.primary().head;
             let start = from
                 .unwrap_or_else(|| editor.buffer.word_at(head).0)
@@ -15122,6 +15123,10 @@ impl App {
             Command::Copy => self.copy(),
             Command::PasteLine => self.paste_line(),
             Command::Cut => {
+                // What's copied is what goes.
+                if let Some(editor) = self.editor_mut() {
+                    editor.stand_whole();
+                }
                 self.copy();
                 if !self.file_hidden()
                     && let Some(editor) = self.editor_mut()
@@ -38548,6 +38553,98 @@ mod tests {
                 assert_eq!(undone, text, "{pasted:?} into {name}, undone");
             }
         }
+    }
+
+    /// Enter ends a line as the file's own lines end, as do the commands that add or move a line,
+    /// and Backspace, Delete, the arrows and Undo take that end as one: with `\n` alone put into
+    /// a CRLF file, git showed the file as mixed, and Backspace left half an end behind (#348).
+    #[test]
+    fn enter_ends_a_line_as_the_files_own_do() {
+        use cellix_input::Direction::{Bottom, Down, Left, LineEnd, Right, Top};
+        let go = |to| Command::Move(to, false);
+        type Case<'a> = (&'a str, &'a [Command], &'a str);
+        let cases: [Case; 20] = [
+            ("a\nb\n", &[go(Down), Command::DeleteLine], "a\nx"),
+            ("a\nb\n", &[go(LineEnd), Command::Newline], "a\nx\nb\n"),
+            ("  a\n", &[go(LineEnd), Command::Newline], "  a\n  x\n"),
+            (
+                "f(){}\n",
+                &[go(LineEnd), go(Left), Command::Newline],
+                "f(){\n    x\n}\n",
+            ),
+            (
+                "a\nb\n",
+                &[go(LineEnd), Command::Newline, Command::DeleteBackward],
+                "ax\nb\n",
+            ),
+            ("a\nb\n", &[go(Down), Command::DeleteBackward], "axb\n"),
+            ("a\nb\n", &[go(LineEnd), Command::DeleteForward], "axb\n"),
+            ("a\nb\n", &[go(LineEnd), go(Right)], "a\nxb\n"),
+            ("a\nb\n", &[go(Down), go(Left)], "ax\nb\n"),
+            (
+                "a\nb\n",
+                &[go(LineEnd), Command::Newline, Command::Undo],
+                "ax\nb\n",
+            ),
+            ("a\nb\n", &[Command::InsertLineBelow], "a\nx\nb\n"),
+            ("a\nb\n", &[go(Down), Command::InsertLineAbove], "a\nx\nb\n"),
+            (
+                "a\nb\n",
+                &[go(LineEnd), Command::DuplicateLine],
+                "a\nax\nb\n",
+            ),
+            ("a\nb\n", &[go(LineEnd), Command::MoveLineDown], "b\nax\n"),
+            ("a\nb", &[go(LineEnd), Command::MoveLineDown], "b\nax"),
+            (
+                "a\nb\n",
+                &[go(Down), go(LineEnd), Command::MoveLineUp],
+                "bx\na\n",
+            ),
+            ("a\nb", &[go(Bottom), Command::DeleteLine], "xa"),
+            ("a\nb\n", &[Command::DeleteLine], "xb\n"),
+            (
+                "a\nb\n",
+                &[Command::SelectAll, Command::ToggleComment, go(Top)],
+                "x// a\n// b\n",
+            ),
+            ("a\nb\n", &[go(Bottom), Command::Newline], "a\nb\n\nx"),
+        ];
+        let (dir, mut app) = project();
+        for (index, (text, keys, wanted)) in cases.into_iter().enumerate() {
+            for end in ["\n", "\r\n"] {
+                let path = dir.path().join(format!("{index}-{}.rs", end.len()));
+                fs::write(&path, text.replace('\n', end)).unwrap();
+                app.open(&path).unwrap();
+                for key in keys {
+                    app.run(*key);
+                }
+                typed(&mut app, "x");
+                let whole = app.active_text().unwrap();
+                assert_eq!(whole, wanted.replace('\n', end), "{index}, with {end:?}");
+            }
+        }
+        // A page's list goes on, too, and in a file of both ends the first line's counts.
+        for (name, text, wanted) in [
+            ("list.md", "- a\r\n", "- a\r\n- x\r\n"),
+            ("text.md", "a\r\n", "a\r\nx\r\n"),
+            ("mixed.txt", "a\r\nb\n", "a\r\nx\r\nb\n"),
+            ("mixed-lf.txt", "a\nb\r\n", "a\nx\nb\r\n"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            app.open(&path).unwrap();
+            app.run(go(LineEnd));
+            app.run(Command::Newline);
+            typed(&mut app, "x");
+            assert_eq!(app.active_text().unwrap(), wanted, "{name}");
+        }
+        // Each line keeps the end it had, where the command only rebuilds them.
+        let path = dir.path().join("each.rs");
+        fs::write(&path, "a\r\nb\nc\r\n").unwrap();
+        app.open(&path).unwrap();
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleComment);
+        assert_eq!(app.active_text().unwrap(), "// a\r\n// b\n// c\r\n");
     }
 
     /// A box isn't a file: each pasted line ends as one there, a box of one line takes the first
@@ -69709,6 +69806,142 @@ def held():
         enter(&mut app);
         typed(&mut app, "x");
         assert_eq!(app.active_text().unwrap(), "fn a() {\n    x\n}");
+    }
+
+    /// From between the halves of a line's end, where a found `\n` can leave the caret, each
+    /// command does as from before it, and what's typed next goes where it shows.
+    #[test]
+    fn no_command_splits_a_line_end_of_two_characters() {
+        use cellix_core::{Selection, Selections};
+        use cellix_input::Direction::{Left, Right};
+        let opened = |text: &str, (anchor, head): (usize, usize)| {
+            let (dir, mut app) = code(text);
+            let active = app.active();
+            app.editors[active].selections = Selections::single(Selection {
+                anchor,
+                head,
+                goal: None,
+            });
+            (dir, app)
+        };
+        // Back to the text by Undo, whole.
+        let undone = |app: &mut App, text: &str| {
+            while app.active_text().unwrap() != text {
+                let before = app.active_text().unwrap().to_string();
+                app.run(Command::Undo);
+                assert_ne!(app.active_text().unwrap(), before, "undone to {text:?}");
+            }
+        };
+        let two = "a\r\nb\r\n";
+        type Case<'a> = (&'a str, (usize, usize), &'a [Command], &'a str);
+        let cases: [Case; 14] = [
+            ("a\r\nb", (2, 2), &[Command::MoveLineDown], "b\r\nax"),
+            (two, (5, 5), &[Command::MoveLineUp], "bx\r\na\r\n"),
+            (two, (2, 2), &[Command::DuplicateLine], "a\r\nax\r\nb\r\n"),
+            ("a\r\nb", (2, 2), &[Command::Newline], "a\r\nx\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteBackward], "x\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteForward], "axb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteToLineStart], "x\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteToLineEnd], "ax\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::Move(Right, true)], "axb"),
+            ("a\r\nb", (2, 2), &[Command::Move(Left, true)], "x\r\nb"),
+            ("a\r\nb", (3, 3), &[Command::Move(Left, true)], "axb"),
+            ("a\r\nb", (1, 2), &[Command::Move(Right, false)], "a\r\nxb"),
+            ("a\r\nb", (2, 3), &[Command::Cut], "axb"),
+            ("a\r\nb", (2, 2), &[], "ax\r\nb"),
+        ];
+        for (text, at, keys, wanted) in cases {
+            let (_dir, mut app) = opened(text, at);
+            for key in keys {
+                app.run(*key);
+            }
+            typed(&mut app, "x");
+            let whole = app.active_text().unwrap();
+            assert_eq!(whole, wanted, "{text:?} at {at:?} {keys:?}");
+            undone(&mut app, text);
+        }
+        // Between brackets, beside the end and around it.
+        for (at, keys, wanted) in [
+            ((2, 2), "(", "a()\r\nb"),
+            ((2, 2), "(x", "a(x)\r\nb"),
+            ((2, 3), "(", "a(\r\n)b"),
+            ((1, 2), "(x", "a(x)b"),
+        ] {
+            let (_dir, mut app) = opened("a\r\nb", at);
+            typed(&mut app, keys);
+            assert_eq!(app.active_text().unwrap(), wanted, "{keys:?} at {at:?}");
+            undone(&mut app, "a\r\nb");
+        }
+        // And a paste, over half of it.
+        let (_dir, mut app) = opened("a\r\nb", (2, 3));
+        let active = app.active();
+        app.editors[active].paste("y");
+        assert_eq!(app.active_text().unwrap(), "ayb");
+    }
+
+    /// A table is rebuilt with its own line ends, and the caret is in the same cell as where
+    /// they're one character long.
+    #[test]
+    fn a_changed_table_keeps_its_line_ends() {
+        use cellix_core::{Selection, Selections};
+        let markdown = "| a |\n| --- |\n| b |\nafter\n";
+        let html = "<table>\n<tr><td>a</td></tr>\n<tr><td>b</td></tr>\n</table>\nafter\n";
+        let latex = "\\begin{tabular}{l}\na \\\\\nb \\\\\n\\end{tabular}\nafter\n";
+        let (dir, mut app) = project();
+        for (name, cell, text, edit) in [
+            ("row.md", "| b", markdown, Some(TableEdit::RowBelow)),
+            ("enter.md", "| b", markdown, None),
+            ("column.md", "| b", markdown, Some(TableEdit::ColumnRight)),
+            ("gone.md", "| b", markdown, Some(TableEdit::Delete)),
+            ("html.md", ">b<", html, Some(TableEdit::RowBelow)),
+            ("html-gone.md", ">b<", html, Some(TableEdit::Delete)),
+            ("rows.csv", "b,", "a,1\nb,2\n", Some(TableEdit::RowBelow)),
+            ("rows.tex", "b \\\\", latex, Some(TableEdit::RowBelow)),
+        ] {
+            let mut after = |end: &str| {
+                let path = dir.path().join(format!("{}-{name}", end.len()));
+                let text = text.replace('\n', end);
+                fs::write(&path, &text).unwrap();
+                app.open(&path).unwrap();
+                let active = app.active();
+                let at = text.find(cell).unwrap() + cell.find('b').unwrap();
+                app.editors[active].selections = Selections::single(Selection::cursor(at));
+                match edit {
+                    Some(edit) => app.editors[active].edit_table(edit),
+                    None => enter(&mut app),
+                }
+                let changed = app.active_text().unwrap().to_string();
+                assert_ne!(changed, text, "{name}: nothing changed");
+                typed(&mut app, "x");
+                let typed = app.active_text().unwrap().to_string();
+                assert!(
+                    edit.is_some() || typed.contains("| x"),
+                    "a new row: {typed:?}"
+                );
+                typed
+            };
+            assert_eq!(after("\r\n"), after("\n").replace('\n', "\r\n"), "{name}");
+        }
+        // Its cells joined, too.
+        let mut merged = |end: &str| {
+            let path = dir.path().join(format!("{}-cells.md", end.len()));
+            let text = "<table>\n<tr><td>a</td><td>b</td></tr>\n</table>\nafter\n";
+            let text = text.replace('\n', end);
+            fs::write(&path, &text).unwrap();
+            app.open(&path).unwrap();
+            let active = app.active();
+            app.editors[active].selections = Selections::single(Selection {
+                anchor: text.find(">a<").unwrap() + 1,
+                head: text.find(">b<").unwrap() + 2,
+                goal: None,
+            });
+            let done = app.editors[active].edit_cells(CellEdit::Merge);
+            assert!(done.is_some(), "merged");
+            let changed = app.active_text().unwrap().to_string();
+            assert_ne!(changed, text);
+            changed
+        };
+        assert_eq!(merged("\r\n"), merged("\n").replace('\n', "\r\n"));
     }
 
     /// Enter stands by each caret's own brackets, and by what's left once a selection has gone:

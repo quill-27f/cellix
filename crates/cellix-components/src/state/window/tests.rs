@@ -1175,6 +1175,44 @@ fn a_line_put_in_a_state_window_ends_as_the_files_own_do() {
     }
 }
 
+/// Enter ends a line so too, with its indent, and between a pair the closing one's line as well;
+/// the caret stands on the new line, and Backspace there takes the whole end back (#348).
+#[test]
+fn enter_in_a_state_window_ends_a_line_as_the_files_own_do() {
+    let edits = |f: &mut Fixture| -> Vec<(u64, u64, String)> {
+        (f.acts().iter())
+            .filter_map(|act| match &act.action {
+                Action::Edit { at, remove, insert } => Some((*at, *remove, insert.clone())),
+                _ => None,
+            })
+            .collect()
+    };
+    for end in ["\n", "\r\n"] {
+        let long = end.len() as u64;
+        let mut f = fixture_named(&format!("  a{end}"), "a.rs");
+        f.draw();
+        f.key(Key::Char('{'), false);
+        f.key(Key::Enter, false);
+        f.input(Input::Text("x".into()));
+        let said = edits(&mut f);
+        assert_eq!(
+            said[1].2,
+            format!("{end}{}{end}", typing::INDENT),
+            "{end:?}"
+        );
+        let caret = 1 + long + typing::INDENT.len() as u64;
+        assert_eq!(said[2], (caret, 0, "x".into()), "{end:?}");
+
+        let mut f = fixture_named(&format!("a{end}"), "a.rs");
+        f.draw();
+        f.key(Key::Enter, false);
+        f.key(Key::Backspace, false);
+        let said = edits(&mut f);
+        assert_eq!(said[0], (0, 0, end.into()));
+        assert_eq!(said[1], (0, long, String::new()), "{end:?}");
+    }
+}
+
 /// To a server of 1.35 an answer says how long its question had stood on the screen as the
 /// key came, by this window's clock: from when it was first presented, and from the start
 /// again once resized or behind another, so the server takes one that loses work only after

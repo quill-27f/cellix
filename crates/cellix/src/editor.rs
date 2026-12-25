@@ -615,6 +615,13 @@ thread_local! {
     pub(crate) static AFTER_NUMBERED: RefCell<Option<Box<dyn FnOnce()>>> = RefCell::new(None);
 }
 
+/// `text` with `end` for each `\n`, and where the place `at` in it is then.
+fn ending_so(text: &str, at: usize, end: &str) -> (String, usize) {
+    let ends = text.chars().take(at).filter(|c| *c == '\n').count();
+    let at = at + ends * (end.len() - 1);
+    (cellix_core::line_end::ending(text, end), at)
+}
+
 impl Editor {
     pub fn new(buffer: Buffer, measure: Rc<dyn Measure>, registry: Rc<Registry>) -> Self {
         // A file of definitions is code: it has no page to show.
@@ -1918,15 +1925,18 @@ impl Editor {
         let at_end = head == start + line.chars().count();
         match rendered::enter_intent(&line) {
             Intent::Continue(marker) if at_end => {
-                self.buffer
-                    .replace(&mut self.selections, &format!("\n{marker}"));
+                let text = self.with_its_ends(&format!("\n{marker}"));
+                self.buffer.replace(&mut self.selections, &text);
             }
             Intent::EndList(hidden) => {
                 self.buffer
                     .replace_range(&mut self.selections, start, start + hidden, "");
                 self.selections.set_single(Selection::cursor(start));
             }
-            _ => self.buffer.replace(&mut self.selections, "\n"),
+            _ => {
+                let end = self.with_its_ends("\n");
+                self.buffer.replace(&mut self.selections, &end);
+            }
         }
     }
 
@@ -2152,6 +2162,30 @@ impl Editor {
 
     fn line_len(&self, line: usize) -> usize {
         self.buffer.position(line, usize::MAX) - self.buffer.rope().line_to_char(line)
+    }
+
+    /// `text`, whose lines end in `\n`, with each ending as the file's own do.
+    fn with_its_ends(&self, text: &str) -> String {
+        let end = cellix_core::line_end::of(self.buffer.rope());
+        cellix_core::line_end::ending(text, end)
+    }
+
+    /// What the lines from `first` to `last` end in, by the first: the file's own where they're
+    /// one.
+    fn ends_between(&self, first: usize, last: usize) -> &'static str {
+        if first == last {
+            cellix_core::line_end::of(self.buffer.rope())
+        } else if self.end_of_line(first).ends_with("\r\n") {
+            "\r\n"
+        } else {
+            "\n"
+        }
+    }
+
+    /// What ends this line, whichever it is, and nothing on the last.
+    fn end_of_line(&self, line: usize) -> String {
+        let text = self.buffer.rope().line(line).to_string();
+        text[text.trim_end_matches(['\n', '\r']).len()..].to_string()
     }
 
     pub fn line_text(&self, line: usize) -> String {
@@ -3264,6 +3298,13 @@ impl Editor {
         if self.run_view(command, area) {
             return;
         }
+        // Not what the next match is looked for by, which was found as it is.
+        if !matches!(
+            command,
+            Command::SelectNextMatch | Command::SelectAllMatches
+        ) {
+            self.stand_whole();
+        }
         let page = area.h.max(2) as usize - 1;
         if self.rendered {
             let text_area = self.text_area(area);
@@ -3497,6 +3538,12 @@ impl Editor {
         true
     }
 
+    /// No edit and no motion goes by a place between the halves of a `\r\n`, where a found `\n`
+    /// can leave the caret. Each begins with this, before it looks where the caret is.
+    pub(crate) fn stand_whole(&mut self) {
+        self.selections.stand_whole(self.buffer.rope());
+    }
+
     /// Edits start from a visible place. Moves start wherever the caret is.
     fn prepare_for_command(&mut self, command: Command, area: Rect) {
         if matches!(
@@ -3537,7 +3584,9 @@ impl Editor {
     /// bracket on a line of its own: at each caret by what stands around it, once what's selected
     /// there has gone.
     fn newline(&mut self) {
+        self.stand_whole();
         let rope = self.buffer.rope();
+        let end = self.with_its_ends("\n");
         let texts: Vec<(String, usize)> = (self.selections.iter())
             .map(|s| {
                 let line = rope.line(rope.char_to_line(s.start()));
@@ -3557,10 +3606,10 @@ impl Editor {
                 } else {
                     String::new()
                 };
-                let inner = format!("\n{indent}{unit}");
+                let inner = format!("{end}{indent}{unit}");
                 let caret = inner.chars().count();
                 let closing = if closes {
-                    format!("\n{indent}")
+                    format!("{end}{indent}")
                 } else {
                     String::new()
                 };
@@ -3574,6 +3623,7 @@ impl Editor {
     /// Types a character, closing brackets and quotes, wrapping a selection in them, and
     /// stepping over a closing one that's already there.
     pub fn type_char(&mut self, c: char) {
+        self.stand_whole();
         if self.tracking && self.rendered {
             self.tracked_type(c.encode_utf8(&mut [0; 4]));
             return;
@@ -3694,7 +3744,12 @@ impl Editor {
                 }
             })
             .collect();
-        let text = changed.join("\n");
+        // Each keeps the end it had.
+        let ends = (first..last).map(|line| self.end_of_line(line));
+        let ends = ends.chain([String::new()]);
+        let text: String = (changed.into_iter().zip(ends))
+            .flat_map(|(line, end)| [line, end])
+            .collect();
         self.buffer
             .replace_range(&mut self.selections, start, end, &text);
         self.selections
@@ -3715,21 +3770,25 @@ impl Editor {
         let Some(other) = other else {
             return;
         };
-        let head = self.selections.primary().head;
+        // From between the halves of the line's end, as from before it.
+        let head = self.selections.primary().head.min(end);
         let block = rope.slice(start..end).to_string();
         let neighbour = self.line_text(other);
+        // The upper one's end stays between them, and the lower one's, if any, after both.
+        let between = self.end_of_line(if by < 0 { other } else { last });
         let (from, to, text, moved) = if by < 0 {
             let from = rope.line_to_char(other);
             (
                 from,
                 end,
-                format!("{block}\n{neighbour}"),
+                format!("{block}{between}{neighbour}"),
                 from + head - start,
             )
         } else {
             let to = rope.line_to_char(other) + neighbour.chars().count();
-            let shift = neighbour.chars().count() + 1;
-            (start, to, format!("{neighbour}\n{block}"), head + shift)
+            let shift = neighbour.chars().count() + between.len();
+            let text = format!("{neighbour}{between}{block}");
+            (start, to, text, head + shift)
         };
         self.buffer
             .replace_range(&mut self.selections, from, to, &text);
@@ -3746,9 +3805,9 @@ impl Editor {
         } else {
             rope.len_chars()
         };
-        // The last line takes the newline before it instead.
-        let start = if end == rope.len_chars() && first > 0 && start > 0 {
-            start - 1
+        // The last line, with no end of its own, takes the one before it instead.
+        let start = if last + 1 == lines && first > 0 {
+            cellix_core::line_end::before(rope, start)
         } else {
             start
         };
@@ -3770,9 +3829,9 @@ impl Editor {
             .take_while(|c| *c == ' ' || *c == '\t')
             .collect();
         let (at, text) = if above {
-            (start, format!("{indent}\n"))
+            (start, self.with_its_ends(&format!("{indent}\n")))
         } else {
-            (end, format!("\n{indent}"))
+            (end, self.with_its_ends(&format!("\n{indent}")))
         };
         self.buffer
             .replace_range(&mut self.selections, at, at, &text);
@@ -3787,11 +3846,11 @@ impl Editor {
     fn duplicate_line(&mut self) {
         let (_, _, start, end) = self.selected_lines();
         let block = self.buffer.rope().slice(start..end).to_string();
-        let head = self.selections.primary().head;
-        let copy = format!("\n{block}");
+        let head = self.selections.primary().head.min(end);
+        let copy = format!("{}{block}", self.with_its_ends("\n"));
         self.buffer
             .replace_range(&mut self.selections, end, end, &copy);
-        let at = head + block.chars().count() + 1;
+        let at = head + copy.chars().count();
         self.selections.set_single(Selection::cursor(at));
     }
 
@@ -3853,6 +3912,7 @@ impl Editor {
 
     /// Deletes from the cursor to where a motion lands, or just the selection if any.
     fn delete_to(&mut self, motion: Motion) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             let mut moved = self.selections.clone();
@@ -3877,6 +3937,7 @@ impl Editor {
     }
 
     fn toggle_inline(&mut self, marker: &str) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             self.buffer.word_at(primary.head)
@@ -3941,6 +4002,7 @@ impl Editor {
     }
 
     fn toggle_lines(&mut self, format: Format) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
@@ -3962,6 +4024,7 @@ impl Editor {
 
     /// Wraps the word or selection in a command, or takes it back out.
     fn toggle_command(&mut self, open: &str) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             self.buffer.word_at(primary.head)
@@ -4008,6 +4071,7 @@ impl Editor {
     }
 
     fn set_section(&mut self, level: u8) {
+        self.stand_whole();
         let (line, plain) = self.line_as_text();
         let start = self.buffer.rope().line_to_char(line);
         let end = start + self.line_len(line);
@@ -4025,6 +4089,7 @@ impl Editor {
 
     /// Puts the selected lines in an environment, each one an `\\item` if it's a list.
     fn wrap_environment(&mut self, name: &str, items: bool) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
@@ -4087,6 +4152,7 @@ impl Editor {
 
     /// Makes the word or selection a link to `address`.
     pub fn make_link(&mut self, address: &str) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let (start, end) = if primary.is_empty() {
             self.buffer.word_at(primary.head)
@@ -4133,6 +4199,7 @@ impl Editor {
 
     /// Puts text in a block of its own below this line, with the caret `caret` chars in.
     pub fn insert_block(&mut self, block: &str, caret: usize) {
+        self.stand_whole();
         let head = self.selections.primary().head;
         let rope = self.buffer.rope();
         let line = rope.char_to_line(head);
@@ -4372,6 +4439,7 @@ impl Editor {
 
     /// Adds a cell after the one the caret is in, with the caret ready in it.
     pub fn insert_cell(&mut self, code: bool) {
+        self.stand_whole();
         let language = self
             .notebook
             .as_ref()
@@ -4603,6 +4671,7 @@ impl Editor {
 
     /// Takes out what's selected, as a suggestion if changes are being tracked.
     pub fn cut_selection(&mut self) {
+        self.stand_whole();
         if self.tracking && self.rendered {
             self.tracked_delete(false);
         } else {
@@ -4613,8 +4682,8 @@ impl Editor {
     /// Puts what's pasted, whose lines end in `\n`, at the caret or over what's selected, each
     /// line ending as the file's own do; as a suggestion if changes are being tracked.
     pub fn paste(&mut self, text: &str) {
-        let end = cellix_core::line_end::of(self.buffer.rope());
-        let text = cellix_core::line_end::ending(text, end);
+        self.stand_whole();
+        let text = self.with_its_ends(text);
         if self.tracking && self.rendered {
             self.tracked_type(&text);
         } else {
@@ -4861,6 +4930,7 @@ impl Editor {
 
     /// Types text where the caret is.
     pub fn insert_text(&mut self, text: &str) {
+        self.stand_whole();
         self.buffer.replace(&mut self.selections, text);
     }
 
@@ -4875,6 +4945,7 @@ impl Editor {
     /// Inserts a symbol or template. Inside a formula it goes in where the caret is, and
     /// anywhere else it starts a new formula.
     pub fn insert_math(&mut self, symbol: &Symbol) {
+        self.stand_whole();
         let display = if self.dialect() == Dialect::Latex {
             ("\\begin{equation}\n", "\n\\end{equation}")
         } else {
@@ -4998,49 +5069,57 @@ impl Editor {
 
     /// Changes the table the caret is in, and leaves the caret in the cell that matters.
     pub fn edit_table(&mut self, edit: TableEdit) {
+        self.stand_whole();
         let Some((first, last, row, column)) = self.table_at_caret() else {
             return;
         };
         let rope = self.buffer.rope();
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
-        let text = rope.slice(start..end).to_string();
+        // It's rebuilt with `\n`, and has its own ends again as it's put back.
+        let own = self.ends_between(first, last);
+        let raw = rope.slice(start..end).to_string();
+        let text = raw.replace("\r\n", "\n");
+        let with_ends = |table: &str, at: usize| {
+            let (table, at) = ending_so(table, at, own);
+            (table, start + at)
+        };
+        let behind = cellix_core::line_end::after(rope, end);
         if let Dialect::Data(separator) = self.dialect() {
             if let Some((table, at)) =
                 cellix_doc::table::edit_rows(&text, separator, row, column, edit)
             {
+                let (table, at) = with_ends(&table, at);
                 self.buffer
                     .replace_range(&mut self.selections, start, end, &table);
-                self.selections.set_single(Selection::cursor(start + at));
+                self.selections.set_single(Selection::cursor(at));
             }
             return;
         }
         if self.html_table_lines(first).is_some() {
-            let head = self.selections.primary().head;
+            let head = self.selections.primary().head.saturating_sub(start);
+            let before: String = raw.chars().take(head).collect();
+            let inside = before.replace("\r\n", "\n").chars().count();
             let Some(mut table) = cellix_doc::cells::Table::html(&text) else {
                 return;
             };
-            let Some(place) = table.locate(head.saturating_sub(start)) else {
+            let Some(place) = table.locate(inside) else {
                 return;
             };
             match table.edit(edit, place) {
                 Some((table, at)) => {
+                    let (table, at) = with_ends(&table, at);
                     self.buffer
                         .replace_range(&mut self.selections, start, end, &table);
-                    self.selections.set_single(Selection::cursor(start + at));
+                    self.selections.set_single(Selection::cursor(at));
                 }
                 None if matches!(
                     edit,
                     TableEdit::Delete | TableEdit::DeleteRow | TableEdit::DeleteColumn
                 ) =>
                 {
-                    let total = self.buffer.rope().len_chars();
-                    self.buffer.replace_range(
-                        &mut self.selections,
-                        start,
-                        (end + 1).min(total),
-                        "",
-                    );
+                    self.buffer
+                        .replace_range(&mut self.selections, start, behind, "");
                     self.selections.set_single(Selection::cursor(start));
                 }
                 None => {}
@@ -5050,26 +5129,27 @@ impl Editor {
         if self.dialect() == Dialect::Latex {
             let table = cellix_doc::latex::edit_tabular(&text, row, column, edit);
             let table = table.unwrap_or_default();
-            self.buffer
-                .replace_range(&mut self.selections, start, end, &table);
             let row = row + usize::from(edit == TableEdit::RowBelow);
             let column = column + usize::from(edit == TableEdit::ColumnRight);
             let at = cellix_doc::latex::tabular_cell_offset(&table, row, column);
-            self.selections.set_single(Selection::cursor(start + at));
+            let (table, at) = with_ends(&table, at);
+            self.buffer
+                .replace_range(&mut self.selections, start, end, &table);
+            self.selections.set_single(Selection::cursor(at));
             return;
         }
         match cellix_doc::table::apply(&text, row, column, edit) {
             Some((table, row, column)) => {
+                let at = cellix_doc::table::cell_offset(&table, row, column);
+                let (table, at) = with_ends(&table, at);
                 self.buffer
                     .replace_range(&mut self.selections, start, end, &table);
-                let at = start + cellix_doc::table::cell_offset(&table, row, column);
                 self.selections.set_single(Selection::cursor(at));
             }
             None => {
                 // Whatever's after the table closes up behind it.
-                let total = self.buffer.rope().len_chars();
                 self.buffer
-                    .replace_range(&mut self.selections, start, (end + 1).min(total), "");
+                    .replace_range(&mut self.selections, start, behind, "");
                 self.selections.set_single(Selection::cursor(start));
             }
         }
@@ -5160,6 +5240,7 @@ impl Editor {
     /// what the table now needs; what's returned is what it needs that this file can't load,
     /// having no preamble of its own.
     pub fn edit_cells(&mut self, edit: CellEdit) -> Option<Vec<Package>> {
+        self.stand_whole();
         if self.buffer.read_only {
             return None;
         }
@@ -5168,13 +5249,15 @@ impl Editor {
         let rope = self.buffer.rope();
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
-        let text = rope.slice(start..end).to_string();
+        let own = self.ends_between(first, last);
+        let text = rope.slice(start..end).to_string().replace("\r\n", "\n");
         let mut table = match block.form {
             CellForm::Tex => cellix_doc::cells::Table::tex(&text)?,
             CellForm::Html => cellix_doc::cells::Table::html(&text)?,
             CellForm::Markdown => cellix_doc::cells::Table::from_markdown(&text)?,
         };
         let (written, caret) = table.apply(edit, block.from, block.to)?;
+        let (written, caret) = ending_so(&written, caret, own);
         let mut packages = if block.form == CellForm::Tex {
             Package::needed(&written)
         } else {
@@ -5185,6 +5268,9 @@ impl Editor {
         if !packages.is_empty()
             && let Some(more) = cellix_doc::cells::preamble_edits(&self.buffer.text(), &packages)
         {
+            let more: Vec<_> = (more.into_iter())
+                .map(|(from, to, inserted)| (from, to, self.with_its_ends(&inserted)))
+                .collect();
             for (from, to, inserted) in &more {
                 if *to <= start {
                     shift += inserted.chars().count() as isize - (to - from) as isize;
@@ -5253,6 +5339,7 @@ impl Editor {
 
     /// Puts the selected lines in a fenced block, with the caret on its first line.
     fn fence_lines(&mut self) {
+        self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
@@ -5268,6 +5355,7 @@ impl Editor {
 
     /// Adds a new table below this line, with its first heading selected to type over.
     pub fn insert_table(&mut self, rows: usize, columns: usize) {
+        self.stand_whole();
         if self.dialect() == Dialect::Latex {
             let table = cellix_doc::latex::new_table(rows, columns);
             let first = table.find("Column 1").unwrap_or(0);

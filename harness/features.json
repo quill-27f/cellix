@@ -22826,5 +22826,33 @@
     "title": "A report from the terminal that Cellix never asked for, such as of the system going dark, holds no key, click or wheel back",
     "test": "a_report_nobody_asked_for_holds_no_input",
     "passes": false
+  },
+  {
+    "id": "enter-ends-a-line-as-the-file-does",
+    "milestone": 17,
+    "title": "Enter and the commands that add or move a line end it as the file's own lines end, and Backspace takes that end as one",
+    "test": "enter_ends_a_line_as_the_files_own_do",
+    "passes": false
+  },
+  {
+    "id": "enter-in-a-state-window-ends-a-line-so",
+    "milestone": 17,
+    "title": "Enter in a state window ends a line as the file's own lines end",
+    "test": "enter_in_a_state_window_ends_a_line_as_the_files_own_do",
+    "passes": false
+  },
+  {
+    "id": "no-split-line-end",
+    "milestone": 17,
+    "title": "No motion stops inside a CRLF, and no command splits one",
+    "test": "no_command_splits_a_line_end_of_two_characters",
+    "passes": false
+  },
+  {
+    "id": "table-line-ends",
+    "milestone": 17,
+    "title": "A changed table keeps its own line ends, and the caret its cell",
+    "test": "a_changed_table_keeps_its_line_ends",
+    "passes": false
   }
 ]

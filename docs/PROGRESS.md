@@ -9918,3 +9918,14 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - An answer whose Esc was given as a key first, after its 50 ms, is still put together by `Replies` while one is owed, as before: however the rest is cut, if no gap in it is longer than the 100 ms that `Replies` waits. What the fork held for a report, and gave back, is no answer's any more: its `?` says so, and it's typed with its rest, also where that is there already. Told by whether anything came at once behind the Esc, it went wrong where the rest came just as the Esc's time ended: 1 of 5 runs.
 - Known: an answer cut behind its `?` for more than 250 ms, with Cellix idle, is typed, its Esc too. Where Cellix was busy meanwhile and the rest is there as it reads again, it's dropped.
 - Not run yet.
+
+## 2026-12-25 · Enter ends a line as the file's own do (to-do #348; claude-leads)
+
+- Enter put `\n` into a CRLF file, so the file was saved with both ends. It puts in the end of the file's first line now, in the code editor, on a page and in the state window, and between a pair of brackets twice. So do Insert Line Above and Below and Duplicate Line. Move Line and Toggle Comment put the lines together again with `\n` between them; each line keeps the end it had.
+- `\r\n` is one character to Backspace, Delete, the left and right arrows, and Delete Line on the last line. Backspace at a line's start took the `\n` alone and left the `\r`, which the editor shows as a line's end of its own, so it took two to join the lines. With Enter as it is now, one Backspace would have left half of what Enter put in.
+- No motion stops between the two (Vim's `w` did), and an edit from there, where a found `\n` can leave the caret, is as from before them; a selection that holds one half holds both. Move Line from there put the caret past the file's end, and the next key could end Cellix. Each edit and each motion stands so before it looks where the caret is. Find and Replace still take a `\r` or a `\n` as it was asked for.
+- A table that's changed, also by Enter in its last row, keeps its own line ends: it came back with `\n`.
+- Delete Line on the last line of a file that ends in a line's end took the end before it as well, with `\n` too. It takes its own now.
+- As designed: a `\r` alone is one step, and a file whose first line ends in one gets `\n` from Enter.
+- Left: Track Changes takes a line's end out a character at a time (#350). What a menu puts in over several lines, as a block, an environment, a formula or a package's line, goes in with `\n`, and so does a notebook's new cell, as a notebook's text is written.
+- Not run yet.

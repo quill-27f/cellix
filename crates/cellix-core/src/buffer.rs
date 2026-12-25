@@ -839,6 +839,7 @@ impl Buffer {
     pub fn type_text(&mut self, selections: &mut Selections, text: &str) {
         let keeps_group = !text.contains(['\n', ' ']);
         let (owned, chars) = (text.to_string(), keeps_group);
+        selections.stand_whole(&self.rope);
         self.edit_each(
             selections,
             chars,
@@ -847,7 +848,8 @@ impl Buffer {
         );
     }
 
-    /// Replaces each selection with `text`, as one undo step.
+    /// Replaces each selection with `text`, as one undo step: just what's selected, half of a
+    /// `\r\n` too, as Find and Replace ask for it. What a person selects stands whole before.
     pub fn replace(&mut self, selections: &mut Selections, text: &str) {
         let owned = text.to_string();
         self.edit_each(
@@ -889,12 +891,13 @@ impl Buffer {
     }
 
     pub fn delete_backward(&mut self, selections: &mut Selections) {
+        selections.stand_whole(&self.rope);
         self.edit_each(
             selections,
             false,
-            |s, _| {
+            |s, rope| {
                 if s.is_empty() {
-                    (s.head.saturating_sub(1), s.head)
+                    (crate::line_end::before(rope, s.head), s.head)
                 } else {
                     (s.start(), s.end())
                 }
@@ -904,12 +907,13 @@ impl Buffer {
     }
 
     pub fn delete_forward(&mut self, selections: &mut Selections) {
+        selections.stand_whole(&self.rope);
         self.edit_each(
             selections,
             false,
             |s, rope| {
                 if s.is_empty() {
-                    (s.head, (s.head + 1).min(rope.len_chars()))
+                    (s.head, crate::line_end::after(rope, s.head))
                 } else {
                     (s.start(), s.end())
                 }
@@ -1416,6 +1420,62 @@ mod tests {
         });
         b.replace_each(&mut s, &["x".into(), "yz".into()]);
         assert_eq!((b.text(), &s), ("xyz".to_string(), &carets(&[1, 3])));
+    }
+
+    /// A `\r\n` goes whole: at several carets, from between its halves and with one of them
+    /// selected, and it's back whole after Undo.
+    #[test]
+    fn a_line_end_of_two_characters_goes_whole_at_every_caret() {
+        let of = |places: &[(usize, usize)]| {
+            let each = |&(anchor, head): &(usize, usize)| Selection {
+                anchor,
+                head,
+                goal: None,
+            };
+            let mut all = Selections::single(each(&places[0]));
+            for place in &places[1..] {
+                all.add(each(place));
+            }
+            all
+        };
+        for (text, places, forward, left, after) in [
+            ("a\r\nb", &[(3, 3), (4, 4)][..], false, "a", &[1][..]),
+            ("a\r\nb", &[(1, 1), (4, 4)], true, "ab", &[1, 2]),
+            ("a\r\nb\r\nc", &[(3, 3), (6, 6)], false, "abc", &[1, 2]),
+            ("a\r\nb\r\nc", &[(1, 1), (4, 4)], true, "abc", &[1, 2]),
+            ("a\r\nb", &[(2, 2)], false, "\r\nb", &[0]),
+            ("a\r\nb", &[(2, 2)], true, "ab", &[1]),
+            ("a\r\nb", &[(1, 2)], false, "ab", &[1]),
+            ("a\r\nb", &[(3, 2)], true, "ab", &[1]),
+        ] {
+            let mut b = Buffer::from_text(text);
+            let mut s = of(places);
+            if forward {
+                b.delete_forward(&mut s);
+            } else {
+                b.delete_backward(&mut s);
+            }
+            let after = of(&after.iter().map(|at| (*at, *at)).collect::<Vec<_>>());
+            let what = format!("{text:?} at {places:?}, forward: {forward}");
+            assert_eq!((b.text(), &s), (left.to_string(), &after), "{what}");
+            assert!(b.undo(&mut s));
+            assert_eq!(b.text(), text, "{what}");
+            assert!(b.redo(&mut s));
+            assert_eq!((b.text(), &s), (left.to_string(), &after), "{what}");
+        }
+    }
+
+    /// Find and Replace take a `\n` out of a `\r\n` where that's what was asked for.
+    #[test]
+    fn a_replacement_is_of_just_what_was_found() {
+        let mut b = Buffer::from_text("a\r\nb");
+        let mut s = Selections::single(Selection {
+            anchor: 2,
+            head: 3,
+            goal: None,
+        });
+        b.replace(&mut s, "");
+        assert_eq!(b.text(), "a\rb");
     }
 
     #[test]
