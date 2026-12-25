@@ -475,7 +475,8 @@ pub struct Machine {
     pub memory_free: Option<u64>,
     pub swap_used: Option<u64>,
     pub disk_free: Option<u64>,
-    /// Memory is running short (`short`), as two readings in a row say (`Steady`).
+    /// Memory is running short (`short`), as two readings in a row say (`Steady`), or the first
+    /// a page shows.
     pub short: bool,
 }
 
@@ -500,6 +501,11 @@ pub struct Totals {
 }
 
 impl Totals {
+    /// Whether memory runs short by this look alone (`short`).
+    fn short(&self) -> Option<bool> {
+        short(self.memory_free, self.memory_total, self.pressure)
+    }
+
     /// The machine now, with what its processors did since `before`.
     pub fn since(&self, before: Option<&Self>, disk_free: Option<u64>) -> Machine {
         let ticks = before.and_then(|before| before.ticks).zip(self.ticks);
@@ -516,7 +522,7 @@ impl Totals {
             memory_free: self.memory_free,
             swap_used: self.swap_used,
             disk_free,
-            short: short(self.memory_free, self.memory_total, self.pressure),
+            short: self.short().unwrap_or_default(),
         }
     }
 }
@@ -531,15 +537,15 @@ pub enum Pressure {
 
 /// Whether memory is running short, the one rule for all that says so: a tenth or less is left,
 /// or the system says it's critical, or it warns with a fifth or less left. A warning alone
-/// isn't enough: macOS gives one with a third of the memory free.
-pub fn short(free: Option<u64>, total: Option<u64>, pressure: Option<Pressure>) -> bool {
-    let left = |part: u64| {
-        (free.zip(total)).is_some_and(|(free, total)| free.saturating_mul(part) <= total)
-    };
+/// isn't enough: macOS gives one with a third of the memory free. None where that isn't known.
+pub fn short(free: Option<u64>, total: Option<u64>, pressure: Option<Pressure>) -> Option<bool> {
+    let left = |part: u64| Some(free?.saturating_mul(part) <= total?);
     match pressure {
-        Some(Pressure::Critical) => true,
+        Some(Pressure::Critical) => Some(true),
         Some(Pressure::Warned) => left(5),
-        Some(Pressure::Normal) | None => left(10),
+        // Without a number, the system's word that all is well is still one.
+        Some(Pressure::Normal) => left(10).or(Some(false)),
+        None => left(10),
     }
 }
 
@@ -557,11 +563,15 @@ impl Steady {
         Self { so, last: so }
     }
 
-    fn take(&mut self, now: bool) -> bool {
-        if self.last == now {
-            self.so = now;
+    /// Whether it's so with what a reading says of it `now`. One that doesn't know is no word
+    /// either way: it changes nothing, and what was said before it still counts with the next.
+    fn take(&mut self, now: Option<bool>) -> bool {
+        if let Some(now) = now {
+            if self.last == now {
+                self.so = now;
+            }
+            self.last = now;
         }
-        self.last = now;
         self.so
     }
 }

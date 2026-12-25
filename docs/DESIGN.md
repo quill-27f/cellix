@@ -8252,9 +8252,12 @@ only asks and never waits for: one that hangs holds up neither drawing nor quitt
 the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
 second reading beside one that runs, and a slow one skips those that fell due meanwhile. The
 workspaces are looked for anew at once where a program of Cellix's runs that the last look didn't
-know, as a new agent's host. The sign in the bottom bar is the App's, which draws the bar in its
+know, as a new agent's host, and where one more starts meanwhile
+the page is partial till the next reading. The sign in the bottom bar is the App's, which draws the bar in its
 server or in its own process: it reads the machine's totals alone, every 30 seconds, and no process
-for them (`machine::Gauge`). Memory runs short, and stops doing so, once two readings in a row say.
+for them (`machine::Gauge`). For the sign, memory runs short, and
+stops doing so, once two readings in a row say. The page says at first what its first reading does,
+and from then on goes by two as well. A reading that doesn't know counts for neither.
 
 Of a command line only this is shown: the program's plain name, what it's told to do where that's on
 a list, and the plain name of a script. No option, address or setting. The name of a script, its

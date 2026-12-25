@@ -1008,19 +1008,97 @@ fn an_environment_says_only_where_the_sessions_are_kept() {
     }
 }
 
+/// A host that starts between a look and the table it's shown with is looked for once more. One
+/// that starts between those two as well leaves the page partial, and nothing is left over.
+#[test]
+fn a_host_that_starts_between_a_look_and_its_table_isnt_somebody_elses() {
+    let base = table(&[]);
+    let one = table(&[proc(50, 1, 5, "cellix"), proc(51, 50, 6, "codex")]);
+    let two = table(&[
+        proc(50, 1, 5, "cellix"),
+        proc(51, 50, 6, "codex"),
+        proc(60, 1, 7, "cellix"),
+        proc(61, 60, 8, "codex"),
+    ]);
+    // What a look at each of these finds.
+    let look_of = |procs: &[Proc]| {
+        let now = reading(Instant::now(), procs);
+        let mut entries = vec![("a", Some(21), Peer::Is(20)), ("b", Some(31), Peer::Is(30))];
+        for (name, host) in [("c", 50), ("d", 60)] {
+            if now.procs.contains_key(&host) {
+                entries.push((name, Some(host + 1), Peer::Is(host)));
+            }
+        }
+        joined(vec![asked(&entries)], &look_at(&now, says(&[])))
+    };
+    let machine = Machine {
+        memory_total: Some(4000 * MIB),
+        memory_free: Some(1000 * MIB),
+        ..Machine::default()
+    };
+    // What the first look saw, each table after it, what the second look saw, and then how many
+    // looks there were, how many sessions are shown, and whether that's all.
+    for (first, tables, second, looks, sessions, whole) in [
+        (&base, vec![&base], None, 0, 2, true),
+        (&base, vec![&one, &one], Some(&one), 1, 3, true),
+        (&base, vec![&one, &two], Some(&one), 1, 3, false),
+    ] {
+        let mut found = look_of(first);
+        assert!(found.whole && !found.again);
+        let mut looked = 0;
+        let count = tables.len();
+        let mut tables = tables.into_iter();
+        let mut read = 0;
+        let now = super::reader::settled(
+            &mut found,
+            &mut |found| {
+                looked += 1;
+                *found = look_of(second.expect("no second look"));
+            },
+            &mut || {
+                read += 1;
+                Some(reading(Instant::now(), tables.next().expect("no more")))
+            },
+        );
+        assert_eq!((looked, read), (looks, count));
+        assert_eq!(found.again, !whole, "asked again the next time");
+        let (ties, told) = (&mut Ties::default(), Told::default());
+        let now = now.unwrap();
+        let seen = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &told);
+        assert_eq!(seen.workspaces[0].sessions.len(), sessions);
+        assert_eq!(seen.partial, !whole);
+        assert_eq!(seen.elsewhere.memory.is_some(), whole);
+    }
+}
+
 /// The sign comes and goes with two readings in a row, a page with what it shows at first.
 #[test]
 fn one_reading_alone_turns_no_sign_on_or_off() {
     let mut steady = Steady::default();
     let said = [true, false, true, true, false, true, false, false, true];
-    let shown = said.map(|so| steady.take(so));
+    let shown = said.map(|so| steady.take(Some(so)));
     let wanted = [false, false, false, true, true, true, true, false, false];
     assert_eq!(shown, wanted);
     let mut page = Steady::begun(true);
     assert_eq!(
-        [true, false, false].map(|so| page.take(so)),
+        [true, false, false].map(|so| page.take(Some(so))),
         [true, true, false]
     );
+
+    // One that doesn't know turns nothing on or off, and takes nothing from what was said.
+    let mut steady = Steady::default();
+    let said = [
+        Some(true),
+        None,
+        Some(true),
+        None,
+        None,
+        Some(false),
+        None,
+        Some(false),
+    ];
+    let shown = said.map(|so| steady.take(so));
+    assert_eq!(shown, [false, false, true, true, true, true, true, false]);
 
     // As the bar's gauge has it, every 30 seconds.
     let mut gauge = Gauge::by(|| Totals {
@@ -1041,14 +1119,15 @@ fn one_reading_alone_turns_no_sign_on_or_off() {
 fn memory_is_short_by_one_rule() {
     use Pressure::*;
     for (free, pressure, wanted) in [
-        (Some(35), Some(Warned), false),
-        (Some(20), Some(Warned), true),
-        (Some(20), Some(Normal), false),
-        (Some(20), None, false),
-        (Some(10), None, true),
-        (Some(35), Some(Critical), true),
-        (None, Some(Warned), false),
-        (None, None, false),
+        (Some(35), Some(Warned), Some(false)),
+        (Some(20), Some(Warned), Some(true)),
+        (Some(20), Some(Normal), Some(false)),
+        (Some(20), None, Some(false)),
+        (Some(10), None, Some(true)),
+        (Some(35), Some(Critical), Some(true)),
+        (None, Some(Warned), None),
+        (None, Some(Normal), Some(false)),
+        (None, None, None),
     ] {
         let short = short(free, Some(100), pressure);
         assert_eq!(short, wanted, "{free:?} {pressure:?}");

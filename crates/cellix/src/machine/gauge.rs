@@ -41,7 +41,7 @@ impl Gauge {
         self.last = Some(now);
         let totals = (self.read)();
         let mut machine = totals.since(self.before.as_ref(), None);
-        machine.short = self.steady.take(machine.short);
+        machine.short = self.steady.take(totals.short());
         self.before = Some(totals);
         Some(machine)
     }

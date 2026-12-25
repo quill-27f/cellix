@@ -27,16 +27,14 @@ impl Reader {
     /// How busy the machine is now, with what was used since the last time this was asked. It
     /// asks the hosts and servers here, so it's never for the thread that draws.
     pub fn read(&mut self) -> Busy {
-        let looked = (self.placed).is_none_or(|placed| placed.elapsed() >= PLACES_STAND);
-        if looked {
-            self.look();
+        if (self.placed).is_none_or(|placed| placed.elapsed() >= PLACES_STAND) {
+            look_anew(&mut self.found);
+            self.placed = Some(Instant::now());
         }
-        let mut reading = super::processes();
-        // An agent is started just as the page is opened, or while it's up: its work isn't said
-        // to be somebody else's till the next look.
-        if !looked && (reading.as_ref()).is_some_and(|now| self.found.misses(now)) {
-            self.look();
-            reading = super::processes();
+        let reading = settled(&mut self.found, &mut look_anew, &mut super::processes);
+        if self.found.again {
+            // What wasn't told whole is asked again the next time.
+            self.placed = None;
         }
         let totals = system::totals();
         let (before, earlier) = match &self.before {
@@ -44,8 +42,11 @@ impl Reader {
             None => (None, None),
         };
         let mut machine = totals.since(earlier, disk_free());
-        let steady = self.steady.get_or_insert(Steady::begun(machine.short));
-        machine.short = steady.take(machine.short);
+        machine.short = match (&mut self.steady, totals.short()) {
+            (Some(steady), now) => steady.take(now),
+            (steady, Some(first)) => steady.insert(Steady::begun(first)).so,
+            (None, None) => false,
+        };
         let busy = match &reading {
             Some(now) => super::busy(
                 machine,
@@ -72,22 +73,38 @@ impl Reader {
         self.before = None;
         self.steady = None;
     }
+}
 
-    /// Finds the workspaces and their sessions anew.
-    fn look(&mut self) {
-        match places() {
-            Ok(found) => {
-                // What wasn't told whole is asked again the next time.
-                self.placed = (!found.again).then(Instant::now);
-                self.found = found;
-            }
-            // What was known stands, as a part, and it's asked again the next time.
-            Err(_) => {
-                self.found.whole = false;
-                self.placed = None;
-            }
+/// Finds the workspaces and their sessions anew. Where they can't be listed, what was known
+/// stands, as a part.
+fn look_anew(found: &mut Found) {
+    match places() {
+        Ok(new) => *found = new,
+        Err(_) => (found.whole, found.again) = (false, true),
+    }
+}
+
+/// The table that's shown, with `found` as the look it goes by. An agent is started just as the
+/// page is opened, or while it's up: where the table has a host the look didn't know, there's one
+/// look more and one table after it. Where even that has another, what's found is a part and is
+/// asked for again the next time, and the new one's work isn't said to be somebody else's.
+pub(super) fn settled(
+    found: &mut Found,
+    look: &mut dyn FnMut(&mut Found),
+    read: &mut dyn FnMut() -> Option<Reading>,
+) -> Option<Reading> {
+    let misses = |found: &Found, reading: &Option<Reading>| {
+        reading.as_ref().is_some_and(|now| found.misses(now))
+    };
+    let mut reading = read();
+    if misses(found, &reading) {
+        look(found);
+        reading = read();
+        if misses(found, &reading) {
+            (found.whole, found.again) = (false, true);
         }
     }
+    reading
 }
 
 /// The room left on the disk that holds the person's own folder.
