@@ -10336,3 +10336,9 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - Behind a line of code that begins as a list item or a quote does, such as YAML's `- item`, Enter wrote the next `- `, and it took a bare `- ` away. It asks the page first, as Backspace and Tab do.
 - Not compiled and not run yet.
+
+## The bar's line buttons leave a page's code block alone (found with #370; claude-leads)
+
+- Text, Heading, Bullet, Numbered, Task and Quote judged each line alone too: in a code block, Text or Bullet took YAML's `- ` off, and Text a comment's `#`. On a page they leave code and its fences as they are now, and change the lines around it where more is selected. Where it's all code the status bar says that code stays as it is. In the source view they do as before.
+- Also judged by the line alone, and left: the table menu on a table written inside a fence, the image menu on an image line there, and the bar's lit heading or list button in code. The menus change what's picked and nothing else; the bar only shows it wrong. A task's box, Tab in a table and Shift+Tab don't, and the counting of numbered lists knows fences.
+- Not compiled and not run yet.

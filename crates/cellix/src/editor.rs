@@ -4105,17 +4105,33 @@ impl Editor {
         }
     }
 
-    fn toggle_lines(&mut self, format: Format) {
+    /// Makes the selected lines what `format` says, or takes that back. On a page a line of code
+    /// stays as it is: it's no paragraph, and what it begins with is its own. False where all of
+    /// them are code.
+    fn toggle_lines(&mut self, format: Format) -> bool {
         self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
         let last = rope.char_to_line(primary.end());
+        let code = if self.rendered {
+            let lines: Vec<String> = (0..rope.len_lines()).map(|n| self.line_text(n)).collect();
+            rendered::code_lines(lines.iter().map(String::as_str))
+        } else {
+            vec![false; rope.len_lines()]
+        };
+        if code[first..=last].iter().all(|code| *code) {
+            return false;
+        }
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
         let mut text = Vec::new();
-        for line in first..=last {
-            let line = self.line_text(line);
+        for (index, code) in (first..).zip(&code[first..=last]) {
+            let line = self.line_text(index);
+            if *code {
+                text.push(line);
+                continue;
+            }
             let (drop, add) = Self::next_prefix(format, &line);
             text.push(format!("{add}{}", &line[drop..]));
         }
@@ -4124,6 +4140,7 @@ impl Editor {
             .replace_range(&mut self.selections, start, end, &text);
         let at = start + text.chars().count();
         self.selections.set_single(Selection::cursor(at));
+        true
     }
 
     /// Wraps the word or selection in a command, or takes it back out.
@@ -4235,11 +4252,13 @@ impl Editor {
         }
     }
 
-    pub fn format(&mut self, format: Format, area: Rect) {
+    /// Formats what's selected, or where the caret is. False where that's code, which no format
+    /// of a whole line is for.
+    pub fn format(&mut self, format: Format, area: Rect) -> bool {
         self.prepare_edit(area);
         if self.dialect() == Dialect::Latex {
             self.format_latex(format);
-            return;
+            return true;
         }
         match format {
             Format::Bold => self.toggle_inline("**"),
@@ -4250,8 +4269,9 @@ impl Editor {
             Format::Table => self.insert_table(3, 3),
             Format::Rule => self.insert_block("---", 3),
             Format::Link => self.make_link("https://"),
-            _ => self.toggle_lines(format),
+            _ => return self.toggle_lines(format),
         }
+        true
     }
 
     /// Makes the word or selection a link to `address`.

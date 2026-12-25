@@ -15022,8 +15022,8 @@ impl App {
             Command::Format(Format::Link) => self.ask("Link address", PromptAction::Link),
             Command::Format(format) => {
                 let area = self.focused_area();
-                if let Some(editor) = self.editor_mut() {
-                    editor.format(format, area);
+                if (self.editor_mut()).is_some_and(|editor| !editor.format(format, area)) {
+                    self.say("Code stays as it is");
                 }
             }
             // On a page, with words picked, it means what it means in any writing tool.
@@ -59600,6 +59600,54 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 app.run(Command::Undo);
                 assert_eq!(app.active_text().unwrap(), text, "{line:?}");
             }
+        }
+    }
+
+    /// The bar's buttons that make a line a heading, an item, a quote or plain text leave a page's
+    /// code block as it is: they took YAML's `- ` and a comment's `#` away. Of what's selected
+    /// across one, the lines around it change alone (#370).
+    #[test]
+    fn a_line_of_code_is_made_no_heading_and_no_item() {
+        use cellix_core::{Selection, Selections};
+        let select = |app: &mut App, anchor: usize, head: usize| {
+            let active = app.active();
+            app.editors[active].selections = Selections::single(Selection {
+                anchor,
+                head,
+                goal: None,
+            });
+        };
+        let formats = [
+            Format::PlainText,
+            Format::Heading,
+            Format::Level(2),
+            Format::Bullet,
+            Format::Numbered,
+            Format::Task,
+            Format::Quote,
+        ];
+        for fence in ["~~~", "```"] {
+            for line in ["- item", "# comment", "1. one", "> more", "plain"] {
+                let text = format!("{fence}yaml\n{line}\n{fence}\n");
+                for format in formats {
+                    let (_dir, mut app) = page_app(&text);
+                    let at = fence.len() + "yaml\n".len() + line.len();
+                    select(&mut app, at, at);
+                    app.run(Command::Format(format));
+                    assert_eq!(app.active_text().unwrap(), text, "{format:?}");
+                    let said = screen(&app).text().contains("Code stays as it is");
+                    assert!(said, "{format:?} says why nothing changed");
+                }
+            }
+            let text = format!("- one\n{fence}yaml\n- two\n{fence}\n- three\n");
+            let (_dir, mut app) = page_app(&text);
+            select(&mut app, 0, text.len() - 1);
+            app.run(Command::Format(Format::PlainText));
+            let after = format!("one\n{fence}yaml\n- two\n{fence}\nthree\n");
+            assert_eq!(app.active_text().unwrap(), after);
+            assert!(!screen(&app).text().contains("Code stays as it is"));
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text);
         }
     }
 

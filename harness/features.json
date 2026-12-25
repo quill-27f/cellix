@@ -24990,5 +24990,12 @@
     "title": "Enter in a code block of a page only starts a line, behind - , 1. or > too",
     "test": "enter_in_a_code_block_only_starts_a_line",
     "passes": false
+  },
+  {
+    "id": "code-is-no-paragraph",
+    "milestone": 17,
+    "title": "The bar's heading, list, quote and text buttons leave a page's code block as it is",
+    "test": "a_line_of_code_is_made_no_heading_and_no_item",
+    "passes": false
   }
 ]

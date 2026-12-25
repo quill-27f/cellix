@@ -3512,6 +3512,22 @@ pub fn list_numbers(lines: &[&str]) -> Vec<Option<(usize, u64)>> {
     numbers
 }
 
+/// Which of these lines are a code block's on a page, its fences with it.
+pub fn code_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<bool> {
+    let mut fence: Option<cellix_doc::fence::Fence> = None;
+    let code = lines.map(|line| {
+        if let Some(open) = fence {
+            if open.closes(line) {
+                fence = None;
+            }
+            return true;
+        }
+        fence = cellix_doc::fence::Fence::open(line).map(|(open, _)| open);
+        fence.is_some()
+    });
+    code.collect()
+}
+
 /// What to change so the numbered lists with an item near `line` count on from their
 /// first item: each as (line, chars its number takes, the number it should be). A list
 /// whose items all say the same number is left as it is, since that's written on purpose
