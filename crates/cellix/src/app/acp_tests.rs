@@ -1373,8 +1373,9 @@ fn a_prompt_not_in_the_log_yet_ends_the_turn_before_it() {
     let index = start(&mut app);
     ask(&mut app, index, "the first");
     until_ended(&mut app, index);
+    let root = app.workspace.root().to_path_buf();
     until(&mut app, "it in the log", |_| {
-        task_log(dir.path()).ends_with('\n')
+        task_log(dir.path()).ends_with('\n') && !cellix_review::tasks::behind(&root)
     });
     fs::write(dir.path().join("one.txt"), "the first's\n").unwrap();
     let (back, gone) = std::sync::mpsc::channel::<()>();
@@ -1412,19 +1413,27 @@ fn a_prompt_not_in_the_log_yet_ends_the_turn_before_it() {
     page.choose(0);
     app.use_task_hit(crate::agent_task::Hit::UndoTurn);
     let said = app.message.borrow().to_string();
-    assert_eq!(
-        said,
-        "This turn can't be undone: where it ended wasn't saved"
-    );
+    assert_eq!(said, "This turn can't be undone yet: the log isn't written");
     assert!(app.asking.is_none());
     app.run(Command::UndoTurn);
     let detail = app.asking.take().unwrap().detail;
     assert!(detail.contains("no checkpoint of its own"), "{detail}");
     back.send(()).unwrap();
     until(&mut app, "the second in the log", |_| {
-        task_log(dir.path()).contains("the second")
+        task_log(dir.path()).contains("the second") && !cellix_review::tasks::behind(&root)
     });
-    let root = app.workspace.root().to_path_buf();
+    // Nor once the log has it: the second went without a checkpoint, so nothing says where the
+    // first ended.
+    let page = app.task_page.as_mut().unwrap();
+    page.catch_up();
+    page.choose(0);
+    app.use_task_hit(crate::agent_task::Hit::UndoTurn);
+    let said = app.message.borrow().to_string();
+    assert_eq!(
+        said,
+        "This turn can't be undone: where it ended wasn't saved"
+    );
+    assert!(app.asking.is_none());
     let prompts = cellix_review::tasks::load(&root).len();
     assert_eq!(
         prompts,

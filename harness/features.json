@@ -25088,5 +25088,12 @@
     "title": "A prompt that can't be logged holds back the next (#397)",
     "test": "a_prompt_that_cant_be_logged_holds_back_the_next",
     "passes": false
+  },
+  {
+    "id": "hung-log-holds-own-project",
+    "milestone": 17,
+    "title": "A log that hangs holds no other project's prompts (#397)",
+    "test": "a_log_that_hangs_holds_no_other_projects",
+    "passes": false
   }
 ]

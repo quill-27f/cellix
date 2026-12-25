@@ -198,28 +198,36 @@ impl ToLog {
     /// later one first would tell another order (codex-review on #397). Until then they stay in
     /// this process's history.
     pub fn write(self) {
-        // One writer at a time, so none is written twice. No reader takes this.
-        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-        // The other lock isn't held while the disk is waited for: every reader takes it.
-        let due: Vec<(u64, PathBuf, Event)> = {
-            let sent = sent();
-            let own = sent.waiting.iter().find(|sent| sent.number == self.0);
-            let Some(root) = own.map(|sent| sent.root.clone()) else {
-                return;
-            };
-            (sent.waiting.iter())
-                .filter(|sent| sent.root == root && sent.number <= self.0)
-                .map(|sent| (sent.number, sent.root.clone(), sent.event.clone()))
-                .collect()
+        let own = (sent().waiting.iter())
+            .find(|sent| sent.number == self.0)
+            .map(|sent| sent.root.clone());
+        let Some(root) = own else {
+            return;
         };
-        for (number, root, event) in due {
+        // One writer at a time for a project, so none is written twice.
+        let writing = writing(&root);
+        let _writing = writing.lock().unwrap_or_else(|e| e.into_inner());
+        // The other lock isn't held while the disk is waited for: every reader takes it.
+        let due: Vec<(u64, Event)> = (sent().waiting.iter())
+            .filter(|sent| sent.root == root && sent.number <= self.0)
+            .map(|sent| (sent.number, sent.event.clone()))
+            .collect();
+        for (number, event) in due {
             if record(&root, &event).is_err() {
                 return;
             }
             sent().waiting.retain(|sent| sent.number != number);
         }
     }
+}
+
+/// What a writer to a project's log holds as it writes. Each project has its own: a disk that
+/// hangs under one mustn't keep another's prompts from theirs (codex-review on #397).
+fn writing(root: &Path) -> std::sync::Arc<std::sync::Mutex<()>> {
+    type Held = std::collections::BTreeMap<PathBuf, std::sync::Arc<std::sync::Mutex<()>>>;
+    static WRITING: std::sync::Mutex<Held> = std::sync::Mutex::new(Held::new());
+    let mut held = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    held.entry(root.to_path_buf()).or_default().clone()
 }
 
 /// Whether a prompt sent from here isn't in its project's log yet. Another program may have
@@ -1018,6 +1026,59 @@ mod tests {
         assert_eq!(fs::read_to_string(file(root)).unwrap().lines().count(), 3);
         assert_eq!(texts(&load(root)), ["a", "b", "c", "d", "e"]);
         assert!(behind(root));
+    }
+
+    /// A log that hangs as it's written holds only its own project's prompts: another's are in
+    /// theirs at once (codex-review on #397). Here the one is a pipe that's full.
+    #[cfg(unix)]
+    #[test]
+    fn a_log_that_hangs_holds_no_other_projects() {
+        use std::io::Read;
+        use std::os::unix::ffi::OsStrExt;
+        use std::os::unix::fs::OpenOptionsExt;
+        use std::time::{Duration, Instant};
+        let (hung, works) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        fs::create_dir(hung.path().join(".cellix")).unwrap();
+        let pipe = file(hung.path());
+        let name = std::ffi::CString::new(pipe.as_os_str().as_bytes()).unwrap();
+        // SAFETY: the name ends in a NUL and outlives the call.
+        assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+        let mut full = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .custom_flags(libc::O_NONBLOCK)
+            .open(&pipe)
+            .unwrap();
+        // By ever less, so there's not room for one byte more.
+        for size in [4096, 1] {
+            while full.write(&vec![b'\n'; size]).is_ok() {}
+        }
+        let stuck = say_sent(hung.path(), asked("a", "held"), None);
+        let stuck = std::thread::spawn(move || stuck.write());
+        let began = Instant::now();
+        while writing(hung.path()).try_lock().is_ok() {
+            assert!(began.elapsed() < Duration::from_secs(30), "never writing");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let root = works.path().to_path_buf();
+        let (done, written) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            say_sent(&root, asked("b", "goes"), None).write();
+            let _ = done.send(());
+        });
+        let written = written.recv_timeout(Duration::from_secs(10));
+        let (held, behind) = (!stuck.is_finished(), behind(hung.path()));
+        // Read empty first, whatever came of it, so nothing is left hanging.
+        let mut read = [0; 4096];
+        while !stuck.is_finished() {
+            let _ = full.read(&mut read);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stuck.join().unwrap();
+        assert!(written.is_ok(), "the other's waited for it");
+        assert!(held && behind, "it never hung");
+        assert_eq!(load(works.path()).len(), 1);
+        assert!(!super::behind(works.path()) && !super::behind(hung.path()));
     }
 
     /// The audit trail says which agent last changed each file and which made each commit,
