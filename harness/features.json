@@ -24202,77 +24202,77 @@
     "milestone": 17,
     "title": "The rest is counted by its own processes, whatever the workspaces come to",
     "test": "the_rest_is_known_whatever_the_workspaces_come_to",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-unplaced",
     "milestone": 17,
     "title": "Hosts in no workspace have a row of their own with all they run",
     "test": "hosts_in_no_workspace_have_their_own_row",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-one-owner",
     "milestone": 17,
     "title": "Every process is in one sum: a box's, a workspace's, not placed, or the rest",
     "test": "every_process_is_in_one_sum",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-left-by-a-host",
     "milestone": 17,
     "title": "What a host started stays its workspace's after the host has gone",
     "test": "what_a_host_left_stays_its_workspaces_across_readings",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-name-no-tie",
     "milestone": 17,
     "title": "A session's name in an environment doesn't make a process the work of the host at that socket",
     "test": "a_name_alone_makes_nothing_an_unplaced_hosts",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-unread-once",
     "milestone": 17,
     "title": "What's known of a process is kept while a reading can't read it, and not for the next with its number",
     "test": "one_unread_for_a_reading_is_remembered_and_its_numbers_next_is_not",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-gone-forgotten",
     "milestone": 17,
     "title": "One process that can never be read keeps nothing of those that come and go beside it",
     "test": "one_never_read_keeps_nothing_of_a_thousand_that_come_and_go",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-name-anew",
     "milestone": 17,
     "title": "What names a silent session is that session's once it answers",
     "test": "a_name_is_asked_anew_once_its_session_is_known",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-rest-doesnt-fit",
     "milestone": 17,
     "title": "Processor time left over that doesn't fit is not known, never 0",
     "test": "a_rest_that_doesnt_fit_is_not_known",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-linux-box",
     "milestone": 17,
     "title": "A Linux box is told by all of its marks",
     "test": "a_linux_box_is_told_by_all_of_its_marks",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-away-never-missing",
     "milestone": 17,
     "title": "A workspace open on another machine is on the Machine page, in a box only by proof",
     "test": "an_open_workspace_is_never_missing_and_in_a_box_only_by_proof",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-read-in-memory-now",
@@ -25017,111 +25017,111 @@
     "milestone": 17,
     "title": "The Machine picture puts two or more pieces too narrow to name into one N more",
     "test": "two_or_more_that_cannot_say_their_names_stand_as_one",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-widens",
     "milestone": 17,
     "title": "A piece that must say its name is never narrower than it",
     "test": "a_narrow_one_is_widened_and_the_others_give_the_room",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-away-rows",
     "milestone": 17,
     "title": "A workspace elsewhere stands under its box where that's proven, else apart, and is in no sum",
     "test": "a_workspace_elsewhere_stands_under_its_box_or_apart_and_is_in_no_sum",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-held-gone",
     "milestone": 17,
     "title": "A held row of a box, or of what's elsewhere or unplaced, is not said to have ended",
     "test": "a_held_row_of_a_box_or_of_what_is_elsewhere_or_unplaced_is_not_said_to_have_ended",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-agent-pieces",
     "milestone": 17,
     "title": "An agent's piece is itself only with one job in its session",
     "test": "an_agent_is_itself_only_with_one_job_in_its_session",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-part",
     "milestone": 17,
     "title": "What may be a part is said so in the Machine list and in its picture",
     "test": "a_part_is_said_to_be_one_in_the_list_and_in_the_picture",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-widths",
     "milestone": 17,
     "title": "The Machine picture gives out no more width than it has, and what's free keeps its share",
     "test": "widths_give_out_no_more_than_there_is_and_keep_what_is_free",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-idle",
     "milestone": 17,
     "title": "An idle CPU draws no area for what uses none",
     "test": "an_idle_cpu_draws_no_area_for_what_uses_none",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-held-groups",
     "milestone": 17,
     "title": "Held rows keep their groups as a box comes and goes",
     "test": "held_rows_keep_their_groups_as_a_box_comes_and_goes",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-narrow-boxes",
     "milestone": 17,
     "title": "At 72 columns small boxes fold into one and each keeps its row",
     "test": "at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-desktop-boxes",
     "milestone": 17,
     "title": "Desktop folds small boxes in a narrow picture",
     "test": "desktop_folds_small_boxes_in_a_narrow_picture_of_an_idle_machine",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-unlisted",
     "milestone": 17,
     "title": "A local workspace the reading lacks stands with the workspaces, and what nothing says is Cellix's isn't named so",
     "test": "a_workspace_the_reading_lacks_stands_with_the_workspaces_and_untold_names_nobody",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-local-unlisted",
     "milestone": 17,
     "title": "A local workspace stands above those elsewhere, and one the reading finds isn't said closed",
     "test": "a_local_workspace_stands_above_those_elsewhere_and_found_is_not_said_closed",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-desktop-heading",
     "milestone": 17,
     "title": "Desktop heads only other machines' workspaces as on other machines",
     "test": "desktop_heads_only_other_machines_workspaces_as_on_other_machines",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-not-told",
     "milestone": 17,
     "title": "What a partial workspace doesn't tell is said to be a part",
     "test": "what_is_not_told_of_a_partial_workspace_is_said_to_be_a_part",
-    "passes": false
+    "passes": true
   },
   {
     "id": "machine-page-desktop-held-away",
     "milestone": 17,
     "title": "Desktop keeps a held row elsewhere where it was as the one above it changes",
     "test": "desktop_keeps_a_held_away_row_where_it_was_as_the_one_above_changes",
-    "passes": false
+    "passes": true
   }
 ]
