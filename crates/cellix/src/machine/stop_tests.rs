@@ -714,3 +714,127 @@ fn a_signal_never_goes_to_a_group_the_system_or_this_program() {
         assert!(system.open(ProcId { pid, started: 0 }).is_none(), "{pid}");
     }
 }
+
+/// The top was asked, and the last look at its child hangs. The window gives up at twenty seconds
+/// and may stop something else, whether it waited or its page was shut, and the child isn't asked
+/// when that look comes back (codex-review on 7240ac0fb, 6).
+#[test]
+fn a_look_that_hangs_between_signals_holds_up_no_other_stop() {
+    use super::stopping::{Came, One};
+    use std::sync::mpsc::channel;
+    for shut in [false, true] {
+        let given = Moment::now();
+        let later = |by| {
+            let by = Duration::from_secs(by);
+            Moment {
+                steady: given.steady + by,
+                wall: given.wall + by,
+            }
+        };
+        let one = One::default();
+        let (tell, hangs) = channel();
+        let (go, wait) = channel::<()>();
+        let (told, went) = channel();
+        // Its own clock stands, so only the window can have ended the order.
+        let send = move |order: &Order| {
+            let (all, plan) = job();
+            let stand = Stand::of(&all);
+            stand.now.set(given);
+            let hang = |_: &Stand| {
+                tell.send(()).unwrap();
+                let _ = wait.recv();
+            };
+            let at = At::the(&stand, (21, 4), &hang);
+            let sent = super::stop::send(&at, order, &plan, &mut || Ok(plan.clone()));
+            let asked = stand.asked.borrow().clone();
+            told.send((asked, sent.clone())).unwrap();
+            sent
+        };
+        let mut first = one.begin(given, send, |_| After::default()).ok().unwrap();
+        hangs.recv().unwrap();
+        let begin = |at: Moment| {
+            let send = move |order: &Order| {
+                assert!(order.claim(at));
+                Ok(Sent {
+                    asked: Vec::new(),
+                    skipped: 0,
+                })
+            };
+            one.begin(at, send, |_| After::default())
+        };
+        assert_eq!(begin(later(9)).err(), Some(Nothing::Busy), "it may go on");
+        let kept = if shut {
+            drop(first);
+            None
+        } else {
+            assert_eq!(first.poll(later(19)), None);
+            assert_eq!(first.poll(later(20)), Some(Came::Unsure));
+            Some(first)
+        };
+        let second = begin(later(20));
+        assert!(second.is_ok(), "shut: {shut}");
+
+        go.send(()).unwrap();
+        let (asked, sent) = went.recv().unwrap();
+        assert_eq!(asked, [20], "no child, shut: {shut}");
+        assert_eq!(sent.unwrap().skipped, 2);
+        drop(kept);
+    }
+}
+
+/// The top's signal fails, and the look for why hangs: the order is over before that.
+#[test]
+fn a_signal_that_failed_holds_up_no_other_stop() {
+    let (all, plan) = job();
+    let mut stand = Stand::of(&all);
+    stand.refuse.insert(id(20));
+    let order = Order::given(stand.now());
+    let hangs = |_: &Stand| assert!(!order.active(), "nothing goes by it any more");
+    // Its fourth look, after the three before the signal.
+    let at = At::the(&stand, (20, 4), &hangs);
+    let went = send(&at, &order, &plan, &mut || Ok(plan.clone()));
+    assert_eq!(went, Err(Nothing::Refused));
+    assert_eq!(at.looks.get(), 4);
+    assert!(stand.asked.borrow().is_empty());
+}
+
+/// While a signal goes the order is held, however late it is, and each next one takes it anew.
+#[test]
+fn an_order_is_held_across_each_signal() {
+    struct Holds<'a>(&'a Stand, &'a Order, Cell<usize>);
+    impl Processes for Holds<'_> {
+        type Handle = ();
+        fn look(&self, id: ProcId) -> Looked {
+            self.0.look(id)
+        }
+        fn open(&self, id: ProcId) -> Option<()> {
+            self.0.open(id)
+        }
+        fn ask(&self, handle: &(), id: ProcId) -> bool {
+            let now = self.0.now();
+            let late = Duration::from_secs(60);
+            self.1.retire(Moment {
+                steady: now.steady + late,
+                wall: now.wall + late,
+            });
+            assert!(self.1.active(), "it's being sent");
+            self.2.set(self.2.get() + 1);
+            self.0.ask(handle, id)
+        }
+        fn me(&self) -> u32 {
+            ME
+        }
+        fn now(&self) -> Moment {
+            self.0.now()
+        }
+        fn pause(&self, wait: Duration) {
+            self.0.pause(wait);
+        }
+    }
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    let holds = Holds(&stand, &order, Cell::new(0));
+    let went = send(&holds, &order, &plan, &mut || Ok(plan.clone())).unwrap();
+    assert_eq!((went.asked.len(), holds.2.get()), (3, 3));
+}

@@ -403,11 +403,11 @@ fn an_order_finds_the_job_the_row_offered() {
 }
 
 /// Another workspace's host takes the connection and doesn't say its token, with nothing under it,
-/// as one that starts: the sums call it idle, and still nothing is stopped beside it (codex-review
+/// as one whose program has ended: the sums call it idle, and still nothing is stopped beside it (codex-review
 /// on 26eb79aec, 4).
 #[test]
 fn an_idle_host_that_isnt_proven_is_a_doubt_for_all() {
-    use super::found::{Asked, Entry, Look, Peer, Says, joined};
+    use super::found::{Asked, Entry, Look, Notes, Peer, Says, joined};
     for (greets, said) in [(true, None), (false, Some(Why::Doubt))] {
         let mut case = Case::of(&[ZSH, CARGO]);
         let host = Proc {
@@ -425,7 +425,12 @@ fn an_idle_host_that_isnt_proven_is_a_doubt_for_all() {
             entries: vec![Entry {
                 socket: socket.clone(),
                 name: "other".into(),
-                notes: None,
+                // Of a program that has ended, the same for both.
+                notes: Some(Notes {
+                    name: "other".into(),
+                    kind: "claude".into(),
+                    program: 31,
+                }),
                 peer: Peer::Is(30),
                 greets,
             }],

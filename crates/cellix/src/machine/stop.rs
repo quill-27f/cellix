@@ -226,9 +226,12 @@ const WAITS: u8 = 0;
 const SENDS: u8 = 1;
 const EXPIRED: u8 = 2;
 const DONE: u8 = 3;
+/// Some were asked, and none is being asked right now: a look goes on, which can hang.
+const BETWEEN: u8 = 4;
 
 /// The person's yes to one stop. The thread that sends and the window that waits both have it,
-/// and only one of them can take it out of waiting.
+/// and only one of them can take it out of waiting. The sender has it to itself for each signal and
+/// no longer: between two it looks at processes, which can hang, and the window can end it there.
 #[derive(Debug)]
 pub(super) struct Order {
     given: Moment,
@@ -270,6 +273,34 @@ impl Order {
         self.leaves(SENDS)
     }
 
+    /// The signal it was taken for has gone, or failed: another needs it taken again.
+    fn between(&self) {
+        self.moves(SENDS, BETWEEN);
+    }
+
+    /// Whether the rest may still be looked at and asked, at `now`.
+    fn goes_on(&self, now: Moment) -> bool {
+        self.retire(now);
+        self.state.load(Ordering::SeqCst) == BETWEEN
+    }
+
+    /// Takes it for one signal more, right beside it. Not once its time is over, nor once the
+    /// window retired it.
+    fn claim_next(&self, now: Moment) -> bool {
+        self.goes_on(now) && self.moves(BETWEEN, SENDS)
+    }
+
+    /// Ends it where its time is over at `now`, however long its sender hangs in a look: no signal
+    /// goes by it after that. One that's being sent this moment isn't touched.
+    pub fn retire(&self, now: Moment) {
+        if self.late(now) {
+            self.leaves(EXPIRED);
+        }
+        if self.over(now, REST_IN) {
+            self.moves(BETWEEN, DONE);
+        }
+    }
+
     /// Its sender is through with it, whatever came of it: no signal goes by it after this.
     pub fn finish(&self) {
         if !self.expire() {
@@ -279,12 +310,16 @@ impl Order {
 
     /// Whether a signal may still go by it.
     pub fn active(&self) -> bool {
-        matches!(self.state.load(Ordering::SeqCst), WAITS | SENDS)
+        matches!(self.state.load(Ordering::SeqCst), WAITS | SENDS | BETWEEN)
     }
 
     fn leaves(&self, to: u8) -> bool {
+        self.moves(WAITS, to)
+    }
+
+    fn moves(&self, from: u8, to: u8) -> bool {
         (self.state)
-            .compare_exchange(WAITS, to, Ordering::SeqCst, Ordering::SeqCst)
+            .compare_exchange(from, to, Ordering::SeqCst, Ordering::SeqCst)
             .is_ok()
     }
 }
@@ -406,31 +441,37 @@ pub(super) fn send<P: Processes>(
         return Err(Nothing::Late);
     }
     if !procs.ask(hold, top.id) {
+        // Nothing more is sent, and the look for why can hang.
+        order.finish();
         return Err(match procs.look(top.id) {
             Looked::Gone => Nothing::Ended,
             _ => Nothing::Refused,
         });
     }
+    order.between();
     let mut sent = Sent {
         asked: vec![top.id],
         skipped: 0,
     };
     for one in rest {
-        // Neither asked nor looked at any more: a look can hang too.
-        if order.over(procs.now(), REST_IN) {
+        // Neither asked nor looked at any more.
+        if !order.goes_on(procs.now()) {
             sent.skipped += 1;
             continue;
         }
-        match same(procs, one) {
-            // The look itself may have hung.
-            Ok(())
-                if !order.over(procs.now(), REST_IN)
-                    && handle(one).is_some_and(|(_, hold)| procs.ask(hold, one.id)) =>
-            {
-                sent.asked.push(one.id);
+        match (same(procs, one), handle(one)) {
+            // The look may have hung, and the window given it up: it's taken anew for each.
+            (Ok(()), Some((_, hold))) if order.claim_next(procs.now()) => {
+                let went = procs.ask(hold, one.id);
+                order.between();
+                if went {
+                    sent.asked.push(one.id);
+                } else {
+                    sent.skipped += 1;
+                }
             }
             // It ended by itself, or with its parent: there was nobody to ask.
-            Err(Nothing::Ended) => {}
+            (Err(Nothing::Ended), _) => {}
             _ => sent.skipped += 1,
         }
     }

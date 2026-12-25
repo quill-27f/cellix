@@ -59,6 +59,11 @@ impl One {
         look: impl FnOnce(&[ProcId]) -> After + Send + 'static,
     ) -> Result<Stopping, Nothing> {
         let mut last = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        // One whose time is over is ended here too: the page may have been shut, and nobody waits
+        // for it any more.
+        if let Some(order) = last.as_ref() {
+            order.retire(given);
+        }
         if last.as_ref().is_some_and(|order| order.active()) {
             return Err(Nothing::Busy);
         }
@@ -149,6 +154,7 @@ impl Stopping {
                 }
             }
         }
+        self.order.retire(now);
         if self.sent.is_none() && self.order.late(now) && self.order.expire() {
             return Some(Came::Nothing(Nothing::Late));
         }
