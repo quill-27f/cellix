@@ -1292,18 +1292,36 @@ fn a_machine_list_says_it_may_be_incomplete_and_what_it_could_read() {
     assert!(text.contains("The most that could be read"), "{text}");
 }
 
+/// Opens harbor, where no job is left to open it, and picks its first row.
+fn open_harbor(spaces: &mut Workspaces) {
+    key(spaces, Key::Down);
+    key(spaces, Key::Enter);
+    key(spaces, Key::Down);
+}
+
+fn unknown_row(name: &str) -> Option<crate::above::machine_page::Key> {
+    Some(crate::above::machine_page::Key::Unknown(
+        PathBuf::from("/made-up/harbor"),
+        name.to_string(),
+    ))
+}
+
 #[test]
 fn sessions_of_one_name_that_cannot_be_told_apart_are_one_row() {
     let (_dir, mut spaces) = window(170);
     spaces.machine_read(unread(short(), &["Claude 7", "Claude 7"]));
+    open_harbor(&mut spaces);
     let text = screen(&spaces).text();
     assert_eq!(text.matches("Claude 7, 2 of them").count(), 1, "{text}");
-    for _ in 0..3 {
-        key(&mut spaces, Key::Down);
-    }
-    let second = picked(&spaces);
+    assert_eq!(picked(&spaces), unknown_row("Claude 7"));
     key(&mut spaces, Key::Down);
-    assert_ne!(picked(&spaces), second, "Down goes on past it");
+    assert_eq!(
+        picked(&spaces),
+        Some(crate::above::machine_page::Key::Place(PathBuf::from(
+            "/made-up/lantern"
+        ))),
+        "Down goes on to the next workspace"
+    );
     spaces.machine_read(unread(short(), &["Claude 7"]));
     let text = screen(&spaces).text();
     assert!(
@@ -1354,9 +1372,8 @@ fn a_job_with_no_memory_reading_leaves_the_most_unproven() {
 fn a_session_that_becomes_known_is_not_said_to_have_ended() {
     let (_dir, mut spaces) = window(170);
     spaces.machine_read(unread(short(), &["Claude 1"]));
-    for _ in 0..2 {
-        key(&mut spaces, Key::Down);
-    }
+    open_harbor(&mut spaces);
+    assert_eq!(picked(&spaces), unknown_row("Claude 1"));
     let y = row(&spaces, "Claude 1");
     spaces.machine_read(short());
     let grid = screen(&spaces);

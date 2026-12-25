@@ -22,6 +22,8 @@ const LONGEST: u64 = 4 << 20;
 /// A reader told to end that hasn't by then is ended.
 const GRACE: Duration = Duration::from_secs(5);
 const ROW: f32 = 28.;
+/// The height of the line over the picture.
+const HEAD: f32 = 30.;
 const NARROW: f32 = 720.;
 
 /// The reader process, one to a window, ended when dropped.
@@ -343,16 +345,12 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
         ui.colored_label(weak, model::what(&busy, here, narrow));
     });
     let headline = model::headline(&busy, narrow);
-    ui.horizontal_wrapped(|ui| {
-        let said = egui::RichText::new(&headline.said).strong().size(16.);
-        ui.label(if busy.machine.short {
-            said.color(amber)
-        } else {
-            said
-        });
-        if let Some(most) = &headline.most {
-            ui.colored_label(weak, most);
-        }
+    // One line of one height whatever it says, so the rows under it stay where they are. Words
+    // too long for it are cut, and said whole under the pointer.
+    let line = vec2(ui.available_width(), HEAD);
+    let across = egui::Layout::right_to_left(egui::Align::Center);
+    ui.allocate_ui_with_layout(line, across, |ui| {
+        ui.set_min_size(line);
         if let Some((name, folder, socket)) = &headline.holder
             && whole(folder).is_some()
             && ui
@@ -364,6 +362,19 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
         {
             act = Some(Act::GoTo(folder.clone(), socket.clone()));
         }
+        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let said = egui::RichText::new(&headline.said).strong().size(16.);
+            let said = if busy.machine.short {
+                said.color(amber)
+            } else {
+                said
+            };
+            ui.add(egui::Label::new(said).truncate());
+            if let Some(most) = &headline.most {
+                let most = egui::RichText::new(most).color(weak);
+                ui.add(egui::Label::new(most).truncate());
+            }
+        });
     });
     ui.horizontal(|ui| {
         let by_cpu = monitor.readings.by_cpu;
@@ -381,7 +392,8 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     let reveal = monitor.reveal.take();
     // Its line is kept when there's nothing to say, so the rows under it stay where they are.
     let lacks = model::incomplete(&busy);
-    ui.colored_label(weak, if lacks { model::INCOMPLETE } else { " " });
+    let said = if lacks { model::INCOMPLETE } else { " " };
+    ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
     let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
     monitor.over_list = ui.rect_contains_pointer(list.response.rect);
     act.or(list.inner)
@@ -877,5 +889,32 @@ mod tests {
         for act in [first, next].into_iter().flatten() {
             assert_eq!(Some(act), go());
         }
+    }
+
+    #[test]
+    fn desktop_keeps_the_machine_list_in_place_whatever_the_headline_says() {
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let at = |ctx: &Context, monitor: &mut Monitor| {
+            frame(ctx, monitor, vec![]);
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 720.))),
+                ..Default::default()
+            };
+            let output = crate::tests::headless(ctx, input, |ui| drop(draw(ui, monitor)));
+            let found = output.shapes.iter().find_map(|shape| match &shape.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Workspaces" => Some(t.pos.y),
+                _ => None,
+            });
+            found.expect("the list's head")
+        };
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        let before = at(&ctx, &mut monitor);
+        // A job said at length, and a part, so the headline says more.
+        let mut long = leads("Ada");
+        long.partial = true;
+        long.workspaces[0].sessions[0].jobs[0].words = "cargo test ".repeat(20);
+        monitor.readings.take(long, false, Instant::now());
+        assert_eq!(at(&ctx, &mut monitor), before);
     }
 }
