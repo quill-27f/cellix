@@ -45,10 +45,20 @@ impl InternalEventReader {
     }
 
     // cellix-crossterm
+    pub(crate) fn begun(&self) -> usize {
+        self.source.as_ref().map_or(0, |source| source.begun())
+    }
+
+    // cellix-crossterm
     pub(crate) fn expire_partial(&mut self) {
         if let Some(source) = &mut self.source {
             source.expire_partial();
         }
+    }
+
+    // cellix-crossterm
+    pub(crate) fn lone_esc(&self) -> Option<std::time::Instant> {
+        self.source.as_ref()?.lone_esc()
     }
 
     pub(crate) fn poll<F>(&mut self, timeout: Option<Duration>, filter: &F) -> io::Result<bool>

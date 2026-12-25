@@ -1843,6 +1843,11 @@ fn a_slow_paste_and_keys_that_look_unfinished_come_as_before() {
         assert!(Instant::now() < deadline, "not saved whole");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Given up on, its end is dropped, and what's typed right after it isn't.
+    screen.send(b"\x1b[<35;40;15M\x1b[");
+    late();
+    screen.send(b"A five");
+    screen.wait_for("caf\u{e9}! five");
     screen.send(b"\x06"); // Ctrl+F
     screen.wait_for("Find");
     let asked = Instant::now();
@@ -1905,6 +1910,280 @@ fn only_a_late_press_is_dropped_of_all_that_comes_late() {
     let _ = screen.wait_end();
 }
 
+/// The first bytes of a paste, or of a press, leave the window going until the rest comes: it
+/// takes a resize meanwhile, and gives up on a press by itself (to-do #313).
+#[test]
+#[cfg(unix)]
+fn part_of_a_paste_or_a_press_leaves_the_window_going() {
+    let dir = project();
+    std::fs::write(dir.path().join("typed.txt"), "").unwrap();
+    let mut screen = Screen::start(dir.path(), &["typed.txt"]);
+    screen.wait_for("Ln 1");
+    screen.send(b"\x1b[200~one ");
+    std::thread::sleep(Duration::from_millis(300));
+    // Its last row, which says this, goes with the rows cut off, until it's drawn again.
+    screen.resize((100, 24));
+    screen.wait_for("Ln 1");
+    screen.send(b"two\x1b[201~");
+    screen.wait_for("one two");
+    press_as_a_change_is_written(Some(Cut::LateAlone));
+}
+
+/// A stop with part of a paste read: the window isn't held in a read, sees the stop, and keeps
+/// what it has to, here a waiting file's comment. Held there, it was ended by the stop's watch
+/// two seconds on, and the comment was lost (to-do #313).
+#[test]
+#[cfg(unix)]
+fn a_stop_in_the_midst_of_a_paste_keeps_a_waited_files_comment() {
+    let dir = project();
+    let cache = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan.md");
+    std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+    let env = [("XDG_CACHE_HOME", cache.path())];
+    let mut screen = Screen::start_with(dir.path(), &["--wait", "plan.md"], &env);
+    screen.wait_for("step");
+    screen.send(b"\x1bc"); // Alt+C on line 1
+    screen.wait_for("Comment on line 1");
+    screen.send(b"nice\r");
+    screen.wait_for("\u{25c6}");
+    screen.send(b"\x1b[200~one ");
+    std::thread::sleep(READ);
+    // Still this test's child, not waited for, so the number is still its own.
+    assert!(screen.child.try_wait().unwrap().is_none());
+    screen.signal(libc::SIGTERM);
+    screen.wait_exit();
+    let text = std::fs::read_to_string(&plan).unwrap();
+    assert!(text.ends_with("- Line 1: nice\n"), "lost: {text:?}");
+}
+
+/// Within the time an Esc is held for what follows it, with some to spare.
+#[cfg(unix)]
+const ESC_SOON: Duration = Duration::from_millis(40);
+
+/// A page to type on, whose input's cuts are proven by its trace.
+#[cfg(unix)]
+struct CutInput {
+    dir: tempfile::TempDir,
+    home: tempfile::TempDir,
+    screen: Screen,
+}
+
+#[cfg(unix)]
+impl CutInput {
+    fn start() -> Self {
+        let dir = project();
+        std::fs::write(dir.path().join("typed.txt"), "").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let trace = home.path().join("trace.txt");
+        let env = [("CELLIX_INPUT_TRACE", trace.as_path())];
+        let mut screen = Screen::start_with(dir.path(), &["typed.txt"], &env);
+        screen.wait_for("Ln 1");
+        Self { dir, home, screen }
+    }
+
+    /// The trace from `from` on.
+    fn since(&self, from: usize) -> String {
+        let all = std::fs::read_to_string(self.home.path().join("trace.txt"));
+        all.unwrap_or_default()[from..].to_owned()
+    }
+
+    /// What the window read from `from` on, in order.
+    fn read(&self, from: usize) -> Vec<String> {
+        (self.since(from).lines())
+            .filter_map(|line| line.split_once(" window read "))
+            .filter(|(_, what)| !what.starts_with("gives "))
+            .map(|(_, what)| what.to_owned())
+            .collect()
+    }
+
+    /// Saves the page, whose text has to be `text`, but for the last line's end.
+    fn has(&mut self, text: &str, what: &str) {
+        self.screen.send(b"\x13"); // Ctrl+S
+        let path = self.dir.path().join("typed.txt");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let saved = std::fs::read_to_string(&path).unwrap();
+            if saved.trim_end_matches('\n') == text {
+                return;
+            }
+            let shown = self.screen.contents();
+            let late = Instant::now() >= deadline;
+            assert!(!late, "{what}: {saved:?}, not {text:?}\n{shown}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// An empty page again, and all that was sent read.
+    fn clear(&mut self) {
+        let from = self.since(0).len();
+        self.screen.send(b"\x01\x7f"); // Ctrl+A, Backspace
+        let deadline = Instant::now() + WAIT;
+        while !(self.read(from).iter()).any(|what| what.starts_with("key Backspace")) {
+            assert!(
+                Instant::now() < deadline,
+                "never cleared: {}",
+                self.since(from)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.has("", "cleared");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    /// Sends `parts`, each so many milliseconds after the one before, on an empty page. The window
+    /// has to read `read` and nothing else, and the page to hold `text`. A try shows that only
+    /// where a read ended at each cut, with so many bytes begun, by the trace, and where those that
+    /// should come within an Esc's time did; another is made where it doesn't.
+    fn gives(&mut self, parts: &[(&[u8], u64, usize)], read: &[&str], text: &str) {
+        let what = format!("{parts:?}");
+        for _ in 0..20 {
+            self.clear();
+            let from = self.since(0).len();
+            let mut in_time = true;
+            for (part, after, _) in parts {
+                let waited = Instant::now();
+                let after = Duration::from_millis(*after);
+                // The guard's jobs run where a sleep this short may be three times as long, and
+                // the Esc's time is up: so it's waited out awake.
+                while after < ESC_SOON && waited.elapsed() < after {
+                    std::hint::spin_loop();
+                }
+                std::thread::sleep(after.saturating_sub(waited.elapsed()));
+                self.screen.send(part);
+                in_time &= after >= ESC_SOON || waited.elapsed() < ESC_SOON;
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while self.read(from).len() < read.len() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Anything more would come by now, an Esc that was held too.
+            std::thread::sleep(Duration::from_millis(200));
+            let trace = self.since(from);
+            let mut rest = trace.as_str();
+            let cut = parts.iter().filter(|(_, _, begun)| *begun > 0).all(|part| {
+                let mark = format!("window waits {} bytes into an input", part.2);
+                let found = rest.split_once(&mark);
+                rest = found.map_or("", |(_, after)| after);
+                found.is_some()
+            });
+            if !in_time || !cut {
+                continue;
+            }
+            assert_eq!(self.read(from), read, "{what}:\n{trace}");
+            self.has(text, &what);
+            return;
+        }
+        panic!("never cut there: {what}\n{}", self.since(0));
+    }
+
+    fn end(mut self) {
+        self.screen.close();
+        let _ = self.screen.wait_end();
+    }
+}
+
+/// A read that ends right after a sequence's Esc, or a person's Esc and that one, takes nothing
+/// from it: the window's going behind another is heard, and a paste is one paste, with no letter
+/// typed of either. An Esc that's a key stays one, whatever comes right after it (to-do #313,
+/// codex-review on 3f6bc3482, 3, and 045f2a8fd, 1). Each cut byte by byte is the fork's own test,
+/// `a_sequence_cut_anywhere_is_whole`; here the window's loop is what holds them.
+#[test]
+#[cfg(unix)]
+fn a_sequence_cut_after_its_esc_is_whole() {
+    let mut input = CutInput::start();
+    let (esc, char) = ("key Esc Press", "key char Press");
+    let paste = b"[200~one\rtwo\x1b[201~";
+    let (one, two): (&[u8], &[u8]) = (b"\x1b", b"\x1b\x1b");
+    input.gives(&[(one, 0, 1), (b"[O", 15, 0)], &["focus lost"], "");
+    input.gives(
+        &[(one, 0, 1), (paste, 15, 0)],
+        &["paste of 7 chars"],
+        "one\rtwo",
+    );
+    input.gives(&[(two, 0, 1), (b"[O", 15, 0)], &[esc, "focus lost"], "");
+    input.gives(
+        &[(two, 0, 1), (paste, 15, 0)],
+        &[esc, "paste of 7 chars"],
+        "one\rtwo",
+    );
+    // Keys, in their order: a letter, a `[`, which the page closes as one typed, and nothing.
+    input.gives(&[(one, 0, 1), (b"j", 15, 0)], &[esc, char], "j");
+    input.gives(&[(two, 0, 1), (b"j", 15, 0)], &[esc, char], "j");
+    let e = "\u{e9}".as_bytes();
+    let three = [(one, 0, 1), (&b"["[..], 15, 2), (e, 15, 0)];
+    input.gives(&three, &[esc, char, char], "[\u{e9}]");
+    input.gives(&[(one, 0, 1), (b"[", 15, 2)], &[esc, char], "[]");
+    input.gives(&[(one, 0, 1)], &[esc], "");
+    input.gives(&[(two, 0, 1)], &[esc], "");
+    input.end();
+}
+
+/// Cut after its Esc and once more, longer than an Esc is held: from where it can only be a paste
+/// or the mouse's, and from a paste's first digit, it's what it would be had the Esc come with it.
+/// Given back as keys, a paste was typed with its Enters, which sends a prompt. A release comes
+/// however late, so no drag is left hanging (to-do #313, codex-review on 562894922, 2).
+#[test]
+#[cfg(unix)]
+fn a_sequence_cut_twice_is_no_typing() {
+    let mut input = CutInput::start();
+    let esc = &b"\x1b"[..];
+    let paste = b"\x1b[200~one\rtwo\x1b[201~";
+    // A paste has no limit; a press has a second.
+    for (cut, after) in [(3, 100), (5, 100), (5, 1300)] {
+        let parts = [
+            (esc, 0, 1),
+            (&paste[1..cut], 15, cut),
+            (&paste[cut..], after, 0),
+        ];
+        input.gives(&parts, &["paste of 7 chars"], "one\rtwo");
+    }
+    // Anything but the rest of it is its own, and what there was were keys.
+    let (key, char) = ("key Esc Press", "key char Press");
+    let parts = [(esc, 0, 1), (&b"[2"[..], 15, 3), (&b"a"[..], 200, 0)];
+    input.gives(&parts, &[key, char, char, char], "[2a]");
+    let parts = [(esc, 0, 1), (&b"[200"[..], 15, 5), (&b"\x1b[O"[..], 15, 0)];
+    let read = [key, char, char, char, char, "focus lost"];
+    input.gives(&parts, &read, "[200]");
+    let down = b"\x1b[<0;60;10M";
+    let parts = [(esc, 0, 1), (&down[1..8], 15, 8), (&down[8..], 100, 0)];
+    input.gives(&parts, &["mouse Down(Left)"], "");
+    let up = b"\x1b[<0;60;10m";
+    let parts = [(esc, 0, 1), (&up[1..10], 15, 10), (&up[10..], 1300, 0)];
+    input.gives(&parts, &["mouse Up(Left)"], "");
+    input.end();
+}
+
+/// Esc by itself, in a window where nothing else goes on, is a key within its own short time, and
+/// a `[` that comes 150 ms after it is typed. The loop slept on the wait it had worked out before
+/// it read the Esc, to the caret's next blink, and a `[` till then still joined it (to-do #313,
+/// codex-review on 562894922, 1). A busy machine may be late with it twice in ten.
+#[test]
+#[cfg(unix)]
+fn an_esc_alone_is_a_key_at_once_in_an_idle_window() {
+    let mut input = CutInput::start();
+    let mut late = Vec::new();
+    for round in 0..10 {
+        input.clear();
+        // Each at another moment of the blink.
+        std::thread::sleep(Duration::from_millis(700 + round * 53));
+        let from = input.since(0).len();
+        input.screen.send(b"\x1b");
+        std::thread::sleep(Duration::from_millis(150));
+        let alone = input.read(from) == ["key Esc Press"];
+        if !alone {
+            late.push(input.since(from));
+        }
+        input.screen.send(b"[O");
+        std::thread::sleep(READ);
+        if alone {
+            input.has("[O]", "after an Esc's time");
+        }
+    }
+    let times = late.len();
+    assert!(times <= 2, "late {times} times: {}", late.join("\n--\n"));
+    input.end();
+}
+
 /// Where a press is cut in two.
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1917,6 +2196,8 @@ enum Cut {
     AfterEsc,
     /// As the first, and the rest comes more than a second later, after a resize.
     Late,
+    /// The same with no move before it.
+    LateAlone,
 }
 
 /// Waits till Cellix stands in a write to a terminal that isn't reading: no more room for a
@@ -1951,6 +2232,7 @@ fn stuck_in_a_write(screen: &Screen) {
 
 #[cfg(unix)]
 fn press_as_a_change_is_written(cut: Option<Cut>) {
+    let late = matches!(cut, Some(Cut::Late | Cut::LateAlone));
     use tungstenite::Message;
     let dir = project();
     let home = dir.path().join("agents-home");
@@ -2042,7 +2324,7 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
     );
     drop(shut);
     screen.wait_for("SECOND_9");
-    if cut == Some(Cut::Late) {
+    if late {
         // The window gives up on it with nothing more coming in, and acknowledges what it shows.
         let deadline = Instant::now() + WAIT;
         while !(traced().split_once("gives up on"))
@@ -2061,7 +2343,7 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
         std::thread::sleep(Duration::from_millis(200));
     }
     let mut rest = rest;
-    if cut == Some(Cut::Late) {
+    if late {
         // Its end alone gives nothing, and the window goes on without waiting for more.
         let (end, release) = rest.split_at(1);
         screen.send(end.as_bytes());
@@ -2096,7 +2378,7 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
     }
     let shown = screen.contents();
     let refused = shown.contains("was replaced");
-    assert_eq!(refused, cut != Some(Cut::Late), "{shown}\n{}", traced());
+    assert_eq!(refused, !late, "{shown}\n{}", traced());
     let press = press_on_accept(&screen);
     screen.send(press.as_bytes());
     let answered = second(WAIT).unwrap_or_else(|| panic!("no answer:\n{}", screen.contents()));

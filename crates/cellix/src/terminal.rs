@@ -82,6 +82,11 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
         if ct::poll(LOOK)? {
             return Ok(true);
         }
+        note_begun();
+        // That look may have read an Esc alone, which goes as a key when its time is up.
+        let wait = ct::lone_esc().map_or(wait, |until| {
+            wait.min(until.saturating_duration_since(Instant::now()))
+        });
         let woke = crate::wake::wait(libc::STDIN_FILENO, wait)?;
         return if woke.input {
             let got = ct::poll(LOOK)?;
@@ -99,6 +104,14 @@ fn wait_for_input(wait: Duration, woken: bool) -> io::Result<bool> {
     let _ = woken;
     // Something due already leaves no time to wait, and still a look to take.
     ct::poll(wait.max(LOOK))
+}
+
+/// Notes, before a wait, how much of an input has been read whose rest hasn't come: where a read
+/// was cut, and never what's in it.
+fn note_begun() {
+    if crate::input_trace::on() && ct::begun() > 0 {
+        crate::input_trace::note(|| format!("window waits {} bytes into an input", ct::begun()));
+    }
 }
 
 /// How long the rest of an input that has begun is waited for: past any link's cut between two
@@ -1226,6 +1239,8 @@ fn read_events(
     for event in replies.take(read, bytes.as_deref()) {
         through_osc(osc, event, &mut events, messages);
     }
+    // The Esc just read may have another behind it, held: this wait may be the one its rest ends.
+    note_begun();
     let more = ct::poll(patience(osc, replies, Instant::now()))?;
     crate::input_trace::note(|| {
         format!(
@@ -3004,7 +3019,9 @@ pub fn run(options: Options) -> io::Result<()> {
             // terminal is asked its cell's size once the window has settled, and a state
             // window's question is drawn again once its dimmed button can be pressed.
             let woke_state = spaces.state_wake();
-            for deadline in [spaces.update_deadline(), cell_asked, woke_state]
+            // An Esc read last of all is held a moment, and nothing more may come to wake this.
+            let esc = ct::lone_esc();
+            for deadline in [spaces.update_deadline(), cell_asked, woke_state, esc]
                 .into_iter()
                 .flatten()
             {

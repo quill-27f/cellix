@@ -269,6 +269,20 @@ pub fn expire_partial() {
     lock_internal_event_reader().expire_partial();
 }
 
+// cellix-crossterm
+/// When an Esc that was the last byte read is given as a key, if nothing goes on with it: `poll`
+/// gives it from then on. Only a program that waits for input by other means has to look here,
+/// as nothing more may come to wake it. Neither reads nor waits.
+pub fn lone_esc() -> Option<std::time::Instant> {
+    lock_internal_event_reader().lone_esc()
+}
+
+/// How many bytes of a sequence, a paste or a letter have been read whose end hasn't: for a
+/// program that notes where its reads were cut.
+pub fn begun() -> usize {
+    lock_internal_event_reader().begun()
+}
+
 /// Polls to check if there are any `InternalEvent`s that can be read within the given duration.
 pub(crate) fn poll_internal<F>(timeout: Option<Duration>, filter: &F) -> std::io::Result<bool>
 where

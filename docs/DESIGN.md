@@ -6241,7 +6241,7 @@ them again, decoded for the new one. The server refuses a root that isn't a trac
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
-| `cellix-crossterm` | crossterm 0.29.0 with one fix and one question added, carried until upstream has them (below) |
+| `cellix-crossterm` | crossterm 0.29.0 with three fixes and two questions added, carried until upstream has them (below) |
 | `cellix` | Binary and app views |
 
 **We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
@@ -6254,12 +6254,20 @@ while the loop spun on a stdin its own `poll()` saw readable. Now every token of
 taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
 because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
 is published with the other crates at Cellix's version. Linux already reads through crossterm's
-`use-dev-tty` source, which polls and has no edge to lose. Its second is a question to both Unix
-sources, `event::partial`: whether part of a sequence has been read, of which `poll` says
+`use-dev-tty` source, which polls and has no edge to lose. Its second is to both Unix sources: with part of a
+sequence read they read again, and a terminal blocks, so the whole window stood still until the
+rest came, in a slow paste too. They ask first whether anything is there, and a terminal that has
+closed isn't read again in the same poll. And an Esc that ends a read is held for 50 ms, as the
+first byte of what a `[` goes on with: given at once, a focus change, a press or a paste cut there
+came as Esc and typed text. Any other byte, or none, leaves it the key. Once what joined it can
+only be the mouse's (`[<`), or begins a paste (`[2` to `[200~`), it has no such time: a paste's
+text would be typed, with its Enters. Till `[200~` is whole, only the rest of it goes on with it
+once the 50 ms are over, and an Esc never does: then it was keys, and what came is its own. Of ESC ESC the first is given at once and the second held so. Its third is a question
+to both, `event::partial`: whether part of a sequence has been read, of which `poll` says
 nothing. A frame isn't acknowledged while a key or a press has begun and not ended, for a second
 at most; a key pressed or a button going down that ends later is dropped by the parser
 (`event::expire_partial`), as nobody can say which screen it was for; anything else comes, such as
-the word that the window went behind another. A paste, or a letter of several bytes, is neither waited for nor dropped. When crossterm has both,
+the word that the window went behind another. A paste, or a letter of several bytes, is neither waited for nor dropped. When crossterm has them,
 `cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)

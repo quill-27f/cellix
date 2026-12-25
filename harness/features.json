@@ -21619,5 +21619,82 @@
     "title": "A result that comes as its tab closes is asked about (#304)",
     "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
     "passes": true
+  },
+  {
+    "id": "half-a-sequence-holds-nothing",
+    "milestone": 17,
+    "title": "The first bytes of a key, a press or a paste don't stop the window until the rest comes",
+    "test": "part_of_a_paste_or_a_press_leaves_the_window_going",
+    "passes": true
+  },
+  {
+    "id": "a-stop-in-a-paste-keeps-the-comment",
+    "milestone": 17,
+    "title": "A stop in the midst of a paste keeps a waited file's comment",
+    "test": "a_stop_in_the_midst_of_a_paste_keeps_a_waited_files_comment",
+    "passes": true
+  },
+  {
+    "id": "a-sequence-cut-after-its-esc",
+    "milestone": 17,
+    "title": "A focus change, a press or a paste cut right after its first byte is still that, and an Esc typed is still a key",
+    "test": "a_sequence_cut_after_its_esc_is_whole",
+    "passes": true
+  },
+  {
+    "id": "a-sequence-cut-twice",
+    "milestone": 17,
+    "title": "A paste or a press cut twice is still that, and no text of it is typed",
+    "test": "a_sequence_cut_twice_is_no_typing",
+    "passes": true
+  },
+  {
+    "id": "an-esc-alone-at-once",
+    "milestone": 17,
+    "title": "Esc alone in an idle window is a key at once, and a [ typed after it is a key",
+    "test": "an_esc_alone_is_a_key_at_once_in_an_idle_window",
+    "passes": true
+  },
+  {
+    "id": "a-sequence-cut-anywhere",
+    "milestone": 17,
+    "title": "A sequence cut at any byte, after an Esc or two, is given whole, and what's typed as fast is keys",
+    "test": "a_sequence_cut_anywhere_is_whole",
+    "passes": true
+  },
+  {
+    "id": "a-closed-terminal-ends-the-read",
+    "milestone": 17,
+    "title": "A terminal that has closed ends a read of the input source",
+    "test": "a_terminal_that_closed_ends_the_read",
+    "passes": true
+  },
+  {
+    "id": "esc-esc-before-a-sequence",
+    "milestone": 17,
+    "title": "Esc pressed twice is one Esc, and one right before a sequence leaves it whole",
+    "test": "an_esc_before_a_sequence_is_an_esc",
+    "passes": true
+  },
+  {
+    "id": "a-pastes-opening-is-nothing-else",
+    "milestone": 17,
+    "title": "What may be a paste's opening, cut for long, goes on only as that, and else is the keys typed",
+    "test": "a_pastes_opening_goes_on_as_nothing_else",
+    "passes": true
+  },
+  {
+    "id": "a-full-read-that-ends-in-an-esc",
+    "milestone": 17,
+    "title": "An Esc, or two, that end a read which fills the buffer are held as after a short one",
+    "test": "a_full_read_that_ends_in_an_esc_holds_it",
+    "passes": true
+  },
+  {
+    "id": "the-terminal-behind-a-pipe",
+    "milestone": 17,
+    "title": "With a pipe on standard input, the terminal says rightly whether there's something to read, and an Esc alone holds nothing up",
+    "test": "the_terminal_behind_a_pipe_says_when_it_has_something",
+    "passes": true
   }
 ]
