@@ -25018,5 +25018,19 @@
     "title": "A line break in a file's name is never typed into a program as a key, dragged or pasted",
     "test": "a_line_break_in_a_files_name_is_never_typed_as_a_key",
     "passes": false
+  },
+  {
+    "id": "a-refusal-is-said-last",
+    "milestone": 17,
+    "title": "Where a program isn't given a pasted path, the status bar's last word says so, and where the file is kept",
+    "test": "a_path_that_wasnt_given_isnt_said_to_be_pasted",
+    "passes": false
+  },
+  {
+    "id": "desktop-names-are-no-keys",
+    "milestone": 17,
+    "title": "Files copied here and pasted into a workspace that Desktop draws as a terminal: a name with a line break or another control character is refused with its whole lot",
+    "test": "a_line_break_in_a_copied_files_name_reaches_no_cellix_as_text",
+    "passes": false
   }
 ]

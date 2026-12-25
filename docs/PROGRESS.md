@@ -10362,3 +10362,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Known, and left: a file's own line end is read from its first line. Such a name pasted into the first line of a page with CRLF ends leaves a bare LF there, so what's pasted into that page afterwards ends its lines in LF, though every other line ends in CRLF (to-do #416).
 - Text that's pasted is as it was, and so is a path that the terminal itself pastes as text for a file dropped on it: nothing tells that one from words.
 - Not compiled and not run yet.
+
+## A refused path is what's said last, and Desktop's older way refuses too (to-do #324; claude-leads)
+
+- After codex-review on ac63b6099. A path that a program wasn't given was said to be pasted all the same: after a pasted picture, after a fetch in kitty, and where the bar advises scp. Whoever pastes gets the refusal back now and says it, with where the picture or the fetched file is kept. The same goes for one that it had no room for, not having read what came before.
+- With Draw Cellix directly off, Desktop gives a workspace on this computer copied files as text, so Cellix couldn't tell a line break in a name from Enter. Desktop refuses the whole lot there, before it's text, and its banner says why. Such a name can't be pasted into a document or a chat agent's box that way either; with direct drawing on, it can.
+- Not compiled and not run yet.

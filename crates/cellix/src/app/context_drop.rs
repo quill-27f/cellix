@@ -12,6 +12,12 @@ pub(super) struct FileDrag {
     pub moved: bool,
 }
 
+/// That a file's path wasn't given to `program`, which would have had part of it as keys
+/// (`Session::paste_names`).
+pub(super) fn untyped(program: &str) -> String {
+    format!("Not given to {program}: its path has a control character")
+}
+
 impl App {
     /// The session a pointer at (`x`, `y`) would give a dragged file to: an agent's tab, or the
     /// screen of the agent in front.
@@ -50,14 +56,6 @@ impl App {
         } else {
             format!("{shown} ")
         }
-    }
-
-    /// A file's name wasn't given to `program`, which would have had part of it as keys
-    /// (`Session::paste_names`).
-    pub(super) fn say_name_untyped(&mut self, program: &str) {
-        self.say(format!(
-            "Not given to {program}: its name has a line break or a control character"
-        ));
     }
 
     /// Follows a file dragged from the Explorer, and lets it go on an agent. Says whether the
@@ -99,7 +97,7 @@ impl App {
                 let words = self.context_words(&drag.path);
                 let agent = self.dock.sessions[index].name.clone();
                 if !self.dock.sessions[index].paste_names(&words) {
-                    self.say_name_untyped(&agent);
+                    self.say(untyped(&agent));
                     return true;
                 }
                 self.dock.active = Some(index);

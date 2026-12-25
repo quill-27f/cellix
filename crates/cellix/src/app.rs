@@ -8348,16 +8348,20 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
-        self.paste_in(text, &cellix_core::line_end::plain(text), false);
+        if let Err(why) = self.paste_in(text, &cellix_core::line_end::plain(text), false) {
+            self.say(why);
+        }
     }
 
     /// Paths known to be paths go where a paste does, letter for letter: a line's end in one is
-    /// part of a file's name. A program that would have one as a key gets none of them.
-    fn paste_paths(&mut self, paths: &str) {
-        self.paste_in(paths, paths, true);
+    /// part of a file's name. A program that would have one as a key gets none of them, and why
+    /// is the caller's to say, with whatever else it has to.
+    fn paste_paths(&mut self, paths: &str) -> Result<(), String> {
+        self.paste_in(paths, paths, true)
     }
 
-    fn paste_in(&mut self, text: &str, lines: &str, names: bool) {
+    /// Puts what's pasted where the keyboard is, or says why the program there has none of it.
+    fn paste_in(&mut self, text: &str, lines: &str, names: bool) -> Result<(), String> {
         // Its lines, however the terminal ended them: for a box written in, and for a box of one
         // line its first. What's looked for in files, or put in its place there, and what goes to
         // a program are `text`, as it came.
@@ -8367,21 +8371,21 @@ impl App {
         match &mut self.view.overlay {
             Overlay::Emoji(picker) => {
                 picker.paste(text);
-                return;
+                return Ok(());
             }
             Overlay::Palette(_) => {
                 self.paste_into_palette(lines);
-                return;
+                return Ok(());
             }
             Overlay::NewWorktree(_) => {
                 self.new_worktree_paste(first);
-                return;
+                return Ok(());
             }
             Overlay::AgentForm(_) => {
                 if let Some(field) = self.focused_box_mut() {
                     field.insert(first);
                 }
-                return;
+                return Ok(());
             }
             Overlay::TodoForm(form) => {
                 // The title is one line; the description takes what's pasted whole, its
@@ -8394,28 +8398,28 @@ impl App {
                     // The priority's row takes nothing pasted.
                     _ => {}
                 }
-                return;
+                return Ok(());
             }
             Overlay::Prompt(prompt) => {
                 prompt.input.insert(text);
-                return;
+                return Ok(());
             }
             Overlay::Find(find) => {
                 find.paste(text);
                 if !find.in_replace {
                     self.search_file();
                 }
-                return;
+                return Ok(());
             }
             _ => {}
         }
-        if self.peek_paste(text, names) {
-            return;
+        if let Some(taken) = self.peek_paste(text, names) {
+            return taken;
         }
         // Ask's field, while it has the keyboard: a question is one line.
         if let Some(field) = self.side.as_mut().and_then(|s| s.field.as_mut()) {
             field.insert(first);
-            return;
+            return Ok(());
         }
         if self.dock.draft.is_some() {
             // A picture's file dropped on the terminal arrives as its path.
@@ -8424,11 +8428,11 @@ impl App {
             } else if let Some(draft) = &mut self.dock.draft {
                 draft.text.insert(lines);
             }
-            return;
+            return Ok(());
         }
         if self.source.focused {
             self.source.message_insert(lines);
-            return;
+            return Ok(());
         }
         if self.dock.focused
             && let Some(session) = self.dock.session_mut()
@@ -8437,24 +8441,22 @@ impl App {
             // name dropped on its tab is, stays as it is.
             if names {
                 if !session.paste_names(text) {
-                    let name = session.name.clone();
-                    self.say_name_untyped(&name);
-                    return;
+                    return Err(context_drop::untyped(&session.name));
                 }
             } else {
                 session.paste(if session.acp.is_some() { lines } else { text });
             }
             if session.take_refused() {
-                let name = session.name.clone();
-                self.say(format!(
+                let name = &session.name;
+                return Err(format!(
                     "{name} hasn't read what was sent to it, so the paste wasn't sent"
                 ));
             }
-            return;
+            return Ok(());
         }
         // A box on the Project setup page with the keyboard takes its first line.
         if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_paste(first) {
-            return;
+            return Ok(());
         }
         // Settings' filter has what's typed there, and so what's pasted; and a search box
         // with the keyboard has it too, at its caret.
@@ -8462,7 +8464,7 @@ impl App {
             page.filter.insert(first);
             page.found_top = 0;
             page.focus = None;
-            return;
+            return Ok(());
         }
         // Ask Compass has it while a question is being written, in one line.
         if self.asking_compass()
@@ -8470,25 +8472,25 @@ impl App {
         {
             let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
             page.brief.question.insert(&line);
-            return;
+            return Ok(());
         }
         if self.search_has_keys()
             && let Some(field) = self.search.field_mut()
         {
             field.insert(text);
             self.search_edited();
-            return;
+            return Ok(());
         }
         // On any other page there's nowhere for it: the file behind isn't what's looked at.
         if self.file_hidden() {
-            return;
+            return Ok(());
         }
         // A file dropped on a terminal arrives as its path.
         if self.on_page()
             && let Some(path) = dropped_image(text)
         {
             self.place_image(&path, false);
-            return;
+            return Ok(());
         }
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
@@ -8500,6 +8502,7 @@ impl App {
             }
         }
         self.reveal();
+        Ok(())
     }
 
     /// Puts what was pasted into a palette's field: its first line, and where a path is
@@ -8563,11 +8566,12 @@ impl App {
             Ok(path) if to_page => self.place_image(&path, false),
             Ok(path) => {
                 let shown = path.display().to_string().replace(' ', "\\ ");
-                self.paste_paths(&shown);
-                self.say(format!(
-                    "Pasted a picture, kept as {}",
-                    self.relative(&path)
-                ));
+                let kept = self.relative(&path);
+                let said = match self.paste_paths(&shown) {
+                    Ok(()) => format!("Pasted a picture, kept as {kept}"),
+                    Err(why) => format!("{why}. Kept as {kept}"),
+                };
+                self.say(said);
             }
             Err(e) => self.say(format!("Could not keep the pasted picture: {e}")),
         }
@@ -8590,7 +8594,9 @@ impl App {
             escaped.join(" ")
         };
         if paths.iter().all(|path| Path::new(path).exists()) {
-            self.paste_paths(&joined(&paths));
+            if let Err(why) = self.paste_paths(&joined(&paths)) {
+                self.say(why);
+            }
             return;
         }
         if crate::transfer::supported() {
@@ -8601,7 +8607,10 @@ impl App {
             self.fetch_next_pasted();
             return;
         }
-        self.paste_paths(&joined(&paths));
+        if let Err(why) = self.paste_paths(&joined(&paths)) {
+            self.say(why);
+            return;
+        }
         let pictures = paths.iter().all(|path| {
             let path = Path::new(path);
             let ext = path.extension().and_then(|e| e.to_str());
@@ -8633,17 +8642,20 @@ impl App {
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
-            self.paste_paths(&shown.join(" "));
+            let pasted = self.paste_paths(&shown.join(" "));
             let folder = self.relative(&self.workspace.root().join(PASTED));
             let names: Vec<String> = got
                 .iter()
                 .filter_map(|path| path.file_name())
                 .map(|name| name.to_string_lossy().into_owned())
                 .collect();
-            self.say(format!(
-                "Pasted {}, fetched from your computer into {folder}",
-                names.join(", ")
-            ));
+            self.say(match pasted {
+                Ok(()) => format!(
+                    "Pasted {}, fetched from your computer into {folder}",
+                    names.join(", ")
+                ),
+                Err(why) => format!("{why}. Kept in {folder}"),
+            });
             return;
         };
         let folder = self.workspace.root().join(PASTED);
@@ -63719,6 +63731,66 @@ def held():
             let (_dir, mut app) = page_app("one\r\ntwo\r\n");
             app.handle(Event::Paste("x\ny".into()));
             assert!(app.active_text().unwrap().contains("x\r\ny"));
+        }
+    }
+
+    /// That a program wasn't given what was pasted is what the bar says last, with where a
+    /// picture or a fetched file is kept: a picture where the project's own path holds a tab, a
+    /// file fetched there, and paths on another computer. It said Pasted, or how to use scp
+    /// (codex-review on ac63b6099, 2).
+    #[cfg_attr(not(unix), ignore = "names there hold no control characters")]
+    #[test]
+    fn a_path_that_wasnt_given_isnt_said_to_be_pasted() {
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap().join("a\tb");
+            fs::create_dir(&root).unwrap();
+            let mut app = App::new(root.clone(), (200, 40));
+            session(&mut app, "stty raw -echo; printf ready; cat > heard.txt");
+            app.dock.focused = true;
+            let said = |app: &App| {
+                let said = app.message.borrow().clone();
+                let bar = screen(app).row_text(app.size().1 - 1);
+                assert!(said.starts_with("Not given to Stand-in: "), "{said}");
+                assert!(bar.contains("Not given to Stand-in: "), "{bar}");
+                app.message.borrow_mut().clear();
+                said
+            };
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            app.paste_picture(&png, "image/png");
+            let first = said(&app);
+            let kept = fs::read_dir(root.join(PASTED)).unwrap().flatten();
+            let kept: Vec<String> = kept
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".png"))
+                .collect();
+            assert_eq!(kept.len(), 1, "{kept:?}");
+            assert!(
+                first.ends_with(&format!("Kept as {PASTED}/{}", kept[0])),
+                "{first}"
+            );
+
+            app.view.fetching_pasted = Some(FetchingPasted {
+                waiting: Default::default(),
+                got: vec![root.join(PASTED).join("notes.txt")],
+            });
+            app.fetch_next_pasted();
+            let fetched = said(&app);
+            assert!(fetched.ends_with(&format!("Kept in {PASTED}")), "{fetched}");
+
+            // In kitty these are fetched instead, which is the case above.
+            if !crate::transfer::supported() {
+                app.paste_copied_files(vec!["/nowhere/a\nb.txt".into(), "/nowhere/c.txt".into()]);
+                let there = said(&app);
+                assert!(!there.contains("scp") && !there.contains("Kept"), "{there}");
+            }
+
+            app.handle(Event::Paste("end.".into()));
+            assert_eq!(heard(&mut app, &root.join("heard.txt"), "end."), "end.");
         }
     }
 
