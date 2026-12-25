@@ -10330,13 +10330,14 @@ argument". An attach that was taken by a server that then went was said to have 
 
 ## 2026-12-25 · A file ignored since is in no new checkpoint (#399; claude-pages)
 
-- A checkpoint's index is kept for the next, and git takes what's in it for tracked. A small file taken in before it was ignored went on into every checkpoint with its new words, as did one grown past 10 MB. They're taken out before anything is read, so those words aren't in `.git` at all. What the project tracks stays in, ignored or large.
+- A checkpoint's index is kept for the next, and git takes what's in it for tracked. A small file taken in before it was ignored went on into every checkpoint with its new words, as did one grown past 10 MB. They're taken out before anything is read, so those words don't get into `.git`, but for the case under Known. What the project tracks stays in, ignored or large.
 - A checkpoint writes down what it leaves out, by name only, in a header of its commit, where no prompt's words can pass for one: what git ignores, a folder of which all is ignored as one line, and what's too large. An undo goes by that: such a file is never taken for one that wasn't there, so it's neither taken away nor written back, and it's named as left. Undoing all since a point refuses there and says which file. Review doesn't call one deleted. The rules of then can't be worked out later: they can be ignored themselves.
 - Costs one more git a checkpoint: 15 ms here beside 50,000 files in `node_modules`, and 0.2 to 2.3 KB in this project.
 - A checkpoint from an older version, or with over 512 KB of names, doesn't say, so no undo takes a file away that it hasn't, nor writes one back for its sake: the file is left and named.
 - A new ignored file makes the next checkpoint a new one, though nothing else changed.
 - A folder git can't open is passed over with a warning only: it's in that list now, whole. Whatever else git warns of, there's no checkpoint: with ignore rules it can't read, the project's or the person's own, what they keep out would be in it.
 - Checkpoints already saved keep what they have (#400).
+- Known (#406): the ignore rules are asked before the files are read. A file that's ignored, and given private words, while another is still being read can get in: for as long as a checkpoint may take, about 3 seconds for a hook and 20 in a tab.
 ## 2026-12-25 · A hook's checkpoint is never made late (#398, part 1; claude-pages; found with #397)
 
 - The prompt hook waited 3 s for its checkpoint and let the agent begin while it went on: a file the agent wrote by then was in it, so Undo left that file and Review didn't show it as the turn's. One that isn't done in time is ended now, and the turn says it has none.
