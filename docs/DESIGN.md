@@ -8497,9 +8497,13 @@ by itself.
   turns every Stop off. An interpreter, a program cargo built, its tests too, or anything of Cellix's
   turns it off for the whole job, and the job says why in its place. A Linux without pidfd offers none,
   and neither does Desktop, whose reader takes no orders.
-- A job is stopped whole or not at all. The question names what's asked to end by the files that really
-  run, and is tied to them by a digest: where the job runs something else by the time of the answer,
-  nothing is sent, and the person is told to press Stop again.
+- A job is offered whole or not at all, never one of its commands, and all of it has to pass before the
+  first signal. That's no promise that all of it ends: once the top was asked, a process that has
+  changed is skipped, and what's left after 10 seconds isn't asked. Both are counted in what's said.
+- The question names what's asked to end by the files that really run, and is tied to them by a digest:
+  where the job runs something else by the time of the answer, nothing is sent, and the person is told
+  to press Stop again. The compilers under a build are the exception: they're agreed to as a group,
+  "cargo's compilers", and which of them run can change between the question and the answer.
 - The first signal goes within 5 seconds of the answer or not at all. It's SIGTERM, to one process at a
   time, the top first, each looked at again right before; never to a group, never SIGKILL, and with no
   second try. What was seen to end, still runs, was skipped or can't be told is counted apart. What
