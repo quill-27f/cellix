@@ -2,7 +2,7 @@
 
 use std::cell::RefCell;
 
-use super::found::{Asked, Entry, Notes, Peer, joined};
+use super::found::{Asked, Entry, Notes, Peer, Says, joined};
 use super::*;
 
 const MIB: u64 = 1024 * 1024;
@@ -71,6 +71,7 @@ fn found() -> Found {
     Found {
         places: places(),
         whole: true,
+        again: false,
     }
 }
 
@@ -622,12 +623,22 @@ fn told_of(places: &[Place]) -> (Vec<(&str, u32)>, Vec<&str>) {
     )
 }
 
+/// What Cellix's processes say, all of them: hosts by the socket each serves.
+fn says(hosts: &[(&str, ProcId)]) -> Says {
+    let hosts = hosts.iter();
+    Says {
+        hosts: hosts.map(|(at, id)| (at.into(), vec![*id])).collect(),
+        servers: HashSet::new(),
+        whole: true,
+    }
+}
+
 /// What a file says a host runs is only taken where that host answered and it's its own child:
 /// a number somebody else has now gave one agent another's work.
 #[test]
 fn a_session_is_only_what_its_own_host_started() {
     let now = reading(Instant::now(), &table(&[]));
-    let read = |entries: &[_]| joined(vec![asked(entries)], &now);
+    let read = |entries: &[_]| joined(vec![asked(entries)], &now, &says(&[])).places;
     let b = ("b", Some(31), Peer::Is(30));
 
     let places = read(&[("a", Some(21), Peer::Is(20)), b]);
@@ -648,10 +659,8 @@ fn a_session_is_only_what_its_own_host_started() {
     for peer in [Peer::Is(21), Peer::Unsaid] {
         assert_eq!(told_of(&read(&[("a", Some(21), peer)])).1, ["a"]);
     }
-    // Busy: it's there by what it runs. Where that's another's now, it has ended.
-    let places = read(&[("a", Some(21), Peer::Silent), b]);
-    assert_eq!(told_of(&places), (vec![("b", 31)], vec!["a"]));
-    for gone in [Some(31), Some(99), None] {
+    // It doesn't answer, and no process says it's there: it has ended, whatever its notes name.
+    for gone in [Some(21), Some(31), Some(99), None] {
         let places = read(&[("a", gone, Peer::Silent), b]);
         assert_eq!(told_of(&places), (vec![("b", 31)], vec![]));
     }
@@ -659,7 +668,8 @@ fn a_session_is_only_what_its_own_host_started() {
     let mut ended = table(&[]);
     ended.retain(|p| p.id.pid != 21);
     let now = reading(Instant::now(), &ended);
-    let places = joined(vec![asked(&[("a", Some(31), Peer::Is(20)), b])], &now);
+    let entries = [("a", Some(31), Peer::Is(20)), b];
+    let places = joined(vec![asked(&entries)], &now, &says(&[])).places;
     assert_eq!(told_of(&places), (vec![("b", 31)], vec![]));
     assert_eq!(places[0].idle, [id(20, 2)]);
 }
@@ -682,10 +692,7 @@ fn work_that_isnt_known_is_said_so_and_given_to_nobody() {
     };
     let now = reading(Instant::now(), &procs);
     let entries = [("a", None, Peer::Is(20)), ("b", Some(31), Peer::Is(30))];
-    let unknown = Found {
-        places: joined(vec![asked(&entries)], &now),
-        whole: true,
-    };
+    let unknown = joined(vec![asked(&entries)], &now, &says(&[]));
     let seen = read(&unknown, &now);
     let shop = &seen.workspaces[0];
     assert_eq!(
@@ -711,6 +718,95 @@ fn work_that_isnt_known_is_said_so_and_given_to_nobody() {
     let mut part = now.clone();
     part.whole = false;
     assert_eq!(read(&found(), &part).elsewhere.memory, None, "the table");
+}
+
+/// Two busy hosts, whose files both name what one of them runs: neither workspace gets the
+/// other's work, whichever comes first. A busy host's own is known by what it was started as.
+#[test]
+fn a_busy_hosts_file_gives_no_workspace_anothers_work() {
+    let machine = Machine {
+        memory_total: Some(4000 * MIB),
+        memory_free: Some(1000 * MIB),
+        ..Machine::default()
+    };
+    // Host 30 runs 31, which holds 100 MiB in all with what it started.
+    let procs = table(&[used(proc(50, 31, 5, "cargo"), 0, 99)]);
+    let now = reading(Instant::now(), &procs);
+    let look = |folders: [&str; 2], says: &Says| {
+        let entries = |name| [(name, Some(31), Peer::Silent)];
+        let places = ["a", "b"].iter().zip(folders).map(|(name, folder)| Asked {
+            folder: folder.into(),
+            server: Peer::Silent,
+            ..asked(&entries(*name))
+        });
+        let found = joined(places.collect(), &now, says);
+        assert!(found.again, "asked again the next time");
+        let (ties, told) = (&mut Ties::default(), Told::default());
+        let seen = busy(machine, MemoryIs::Rss, (None, &now), &found, ties, &told);
+        assert!(seen.partial);
+        assert_eq!(seen.elsewhere.memory, None);
+        let shown = seen.workspaces.into_iter();
+        shown
+            .map(|w| (w.unknown.concat(), w.load.memory))
+            .collect::<Vec<_>>()
+    };
+    let (a, b) = ("a".to_string(), "b".to_string());
+    // Each says itself which socket it serves.
+    let both = says(&[("/s/a.sock", id(20, 2)), ("/s/b.sock", id(30, 2))]);
+    let own = [(a.clone(), Some(2 * MIB)), (b.clone(), Some(101 * MIB))];
+    assert_eq!(look(["/w/1", "/w/2"], &both), own);
+    assert_eq!(
+        look(["/w/2", "/w/1"], &both),
+        [own[1].clone(), own[0].clone()]
+    );
+    // Some of Cellix's didn't say: neither is told to have ended, and neither has a cost.
+    let none = Says {
+        whole: false,
+        ..says(&[])
+    };
+    let nothing = [(a, Some(0)), (b, Some(0))];
+    assert_eq!(look(["/w/1", "/w/2"], &none), nothing);
+    let turned = [nothing[1].clone(), nothing[0].clone()];
+    assert_eq!(look(["/w/2", "/w/1"], &none), turned);
+}
+
+/// A host or its program that isn't in a table with a part missing hasn't ended by that: it's
+/// not known, and asked for again.
+#[test]
+fn a_session_a_partial_table_lacks_hasnt_ended() {
+    let entries = [("a", Some(21), Peer::Is(20)), ("b", Some(31), Peer::Is(30))];
+    for (missing, unread) in [(20, true), (21, true), (20, false), (21, false)] {
+        let mut now = reading(Instant::now(), &table(&[]));
+        now.procs.remove(&missing);
+        if unread {
+            now.unread.insert(missing);
+        } else {
+            now.whole = false;
+        }
+        let found = joined(vec![asked(&entries)], &now, &says(&[]));
+        assert_eq!(told_of(&found.places), (vec![("b", 31)], vec!["a"]));
+        assert!(found.again && !found.whole, "{missing}");
+        // The table is whole again before it's asked: what's left still isn't known.
+        let (ties, told) = (&mut Ties::default(), Told::default());
+        let whole = reading(Instant::now(), &table(&[]));
+        let machine = Machine::default();
+        let seen = busy(machine, MemoryIs::Rss, (None, &whole), &found, ties, &told);
+        assert!(seen.partial, "{missing}");
+        assert_eq!(seen.elsewhere.memory, None);
+    }
+    let now = reading(Instant::now(), &table(&[]));
+    let found = joined(vec![asked(&entries)], &now, &says(&[]));
+    assert!(found.whole && !found.again, "all of it known");
+    // The server doesn't answer, and a process says it's that folder's: a busy one.
+    let mut busy = says(&[]);
+    busy.servers.insert("/w/shop".into());
+    let silent = Asked {
+        server: Peer::Silent,
+        ..asked(&entries)
+    };
+    let found = joined(vec![silent.clone()], &now, &busy);
+    assert!(!found.places[0].whole && found.again);
+    assert!(joined(vec![silent], &now, &says(&[])).places[0].whole);
 }
 
 /// A process that couldn't be read has its number still, so what it started isn't taken for

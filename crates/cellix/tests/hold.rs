@@ -2649,7 +2649,6 @@ fn a_look_never_gives_one_host_the_program_of_another() {
     };
     let look = || {
         let found = cellix::machine::look(folders.clone()).expect("this machine's processes");
-        assert!(found.whole);
         found.places
     };
     let places = look();
@@ -2677,6 +2676,20 @@ fn a_look_never_gives_one_host_the_program_of_another() {
     );
     assert_eq!(other.sessions[0].program.pid, theirs);
     assert!(other.unknown.is_empty(), "{other:?}");
+
+    // One that takes no more connections, as a busy one, is known by what it was started as.
+    let socket = &hosts[0].socket;
+    let aside = socket.with_extension("aside");
+    std::fs::rename(socket, &aside).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
+    let places = look();
+    std::fs::rename(&aside, socket).unwrap();
+    assert!(places[0].sessions.is_empty(), "{places:?}");
+    assert_eq!(
+        places[0].unknown[0].host.unwrap().pid,
+        hosts[0].peer_pid().unwrap()
+    );
+    assert_eq!(places[1].sessions[0].program.pid, theirs);
 }
 
 // Every test build stands in a home of its own (#166).

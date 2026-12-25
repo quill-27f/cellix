@@ -8230,11 +8230,14 @@ gives what each workspace, agent and job costs. Two rules stand over it.
 - **Work is one session's only where that's seen.** The process that answers at a host's socket is
   the host, as the system says of the connection, and what it runs is its own child in the table of
   processes. A number in a file beside the socket may be another's by now. Where the two don't
-  agree, where one process answers for two, or where a host that runs something doesn't answer, that
-  session is named as not known, and its work is given to no other.
+  agree, where one process answers for two, or where a host is busy and doesn't answer, that session
+  is named as not known, and its work is given to no other. A busy host or server is known by what
+  its own process was started as (`cellix session-host <socket>`), never by the file. What a table
+  with a part missing lacks hasn't ended by that, and is asked for again at the next reading.
 
 What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
-All hosts and servers are asked side by side, each given half a second. Nothing is stopped from here
+All hosts and servers are asked side by side, a host given half a second and a server at most two
+halves, one for what it says and one for who it is. Nothing is stopped from here
 yet, and Cellix ends nothing by itself.
 
 Of a command line only this is shown: the program's plain name, what it's told to do where that's on

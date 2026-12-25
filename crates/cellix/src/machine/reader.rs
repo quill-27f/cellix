@@ -28,8 +28,9 @@ impl Reader {
         if (self.placed).is_none_or(|placed| placed.elapsed() >= PLACES_STAND) {
             match places() {
                 Ok(found) => {
+                    // What wasn't told whole is asked again the next time.
+                    self.placed = (!found.again).then(Instant::now);
                     self.found = found;
-                    self.placed = Some(Instant::now());
                 }
                 // What was known stands, as a part, and it's asked again the next time.
                 Err(_) => self.found.whole = false,
@@ -156,10 +157,38 @@ pub fn look(folders: Vec<(PathBuf, PathBuf)>) -> Option<Found> {
         .collect();
     // Read after all have answered, so each that did is in it while it runs.
     let now = system::reading()?;
-    Some(Found {
-        places: joined(asked, &now),
+    Some(joined(asked, &now, &says(&now)))
+}
+
+/// What Cellix's processes in `now` were started as: `cellix session-host <socket>` and
+/// `cellix serve <folder>` (`main`).
+#[cfg(unix)]
+fn says(now: &Reading) -> super::found::Says {
+    use super::Clues;
+    let mut says = super::found::Says {
         whole: true,
-    })
+        ..Default::default()
+    };
+    // One whose cost isn't said is another user's on macOS, which says no more of it, and runs
+    // nothing of this user's.
+    let ours = |p: &&super::Proc| p.name.starts_with("cellix") && p.cost.is_some();
+    for proc in now.procs.values().filter(ours) {
+        let args = system::Asked.args(proc.id);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        match args[..] {
+            // It didn't say, unless it has ended since.
+            [] => says.whole &= crate::hold::started_of(proc.id.pid) != Some(proc.id.started),
+            [_, "session-host", socket] => {
+                let hosts = says.hosts.entry(socket.into());
+                hosts.or_default().push(proc.id);
+            }
+            [_, "serve" | "workspace-broker", folder] | [_, "serve", "--after", folder] => {
+                says.servers.insert(folder.into());
+            }
+            _ => {}
+        }
+    }
+    says
 }
 
 /// Which process is `folder`'s server, among `all` that were found.
@@ -170,11 +199,10 @@ fn server(all: &[cellix_agent::route::Found], folder: &Path, kept: &Path) -> sup
     let Some(found) = all.iter().find(|found| found.socket == socket) else {
         return Peer::Silent;
     };
-    // One that keeps its sessions in another cache is a server of that one's.
     let facts = found.facts.as_ref();
     let at = facts.and_then(|facts| facts.kept.as_deref());
     if at.is_some_and(|at| Path::new(at) != kept) {
-        return Peer::Silent;
+        return Peer::AnotherCaches;
     }
     peer(&found.connected)
 }

@@ -116,7 +116,7 @@ pub fn reading() -> Option<Reading> {
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     let mut procs = HashMap::new();
     let mut own_state = None;
-    for row in table.chunks_exact(ROW) {
+    for row in table.as_chunks::<ROW>().0 {
         let number_of = i32::from_ne_bytes(number(row, PID));
         let (Ok(pid), Ok(parent)) = (
             u32::try_from(number_of),
