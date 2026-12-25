@@ -25165,5 +25165,40 @@
     "title": "Desktop keeps what a scene waits for when the reading fails",
     "test": "desktop_keeps_what_a_scene_waits_for_when_the_reading_fails",
     "passes": true
+  },
+  {
+    "id": "machine-page-part-widths",
+    "milestone": 17,
+    "title": "No part of a workspace is drawn wider than one that holds more",
+    "test": "no_part_is_drawn_wider_than_one_that_holds_more",
+    "passes": false
+  },
+  {
+    "id": "machine-page-area-widths",
+    "milestone": 17,
+    "title": "An area of the machine is as wide as what it holds and no wider",
+    "test": "an_area_is_as_wide_as_what_it_holds_and_no_wider",
+    "passes": false
+  },
+  {
+    "id": "machine-page-hot-named",
+    "milestone": 17,
+    "title": "The job the headline is about keeps its name in the picture",
+    "test": "the_hot_part_keeps_its_name_and_a_part_with_nothing_has_no_piece",
+    "passes": false
+  },
+  {
+    "id": "machine-page-else-two-rows",
+    "milestone": 17,
+    "title": "Everything else's size takes two rows where one has no room",
+    "test": "everything_elses_size_takes_two_rows_where_one_has_no_room",
+    "passes": false
+  },
+  {
+    "id": "machine-page-narrow-stop",
+    "milestone": 17,
+    "title": "A narrow page has Stop on the job's row pointed at or picked",
+    "test": "a_narrow_page_has_stop_on_the_jobs_row_pointed_at_or_picked",
+    "passes": false
   }
 ]
