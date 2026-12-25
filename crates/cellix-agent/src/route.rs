@@ -1824,7 +1824,8 @@ fn greet(path: &Path, attach: &Attach, expected: Option<&str>) -> io::Result<Gre
     if !welcome.attached {
         return Err(io::Error::other(welcome.error));
     }
-    stream.set_read_timeout(None)?;
+    // One that has closed since is read to its end, which says that it's gone.
+    wait_at_most(&stream, None)?;
     Ok((stream, reader, welcome))
 }
 
@@ -1849,6 +1850,48 @@ mod tests {
                 });
             }
         });
+    }
+
+    /// A broker that took a window and closed at once is one that took it and then went: what it
+    /// said is read, and then its end, never an attach that failed (codex-review on #373). The
+    /// first says no line's end, so that its welcome is only whole once it has closed.
+    #[test]
+    fn an_attach_answered_then_closed_is_read_to_its_end() {
+        for more in ["", "\n{\"kind\":\"note\"}\n"] {
+            let dir = tempfile::tempdir_in("/tmp").unwrap();
+            let path = dir.path().join("s.sock");
+            let listener = UnixListener::bind(&path).unwrap();
+            let broker = thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut asked = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut asked)
+                    .unwrap();
+                let welcome = Welcome {
+                    runtime: "r".into(),
+                    attached: true,
+                    protocol: PROTOCOL,
+                    took: false,
+                    error: String::new(),
+                };
+                let said = serde_json::to_string(&welcome).unwrap() + more;
+                stream.write_all(said.as_bytes()).unwrap();
+            });
+            let attach = Attach {
+                protocol: PROTOCOL,
+                version: "0".into(),
+                passive: false,
+                always: false,
+                pane: false,
+                desktop: false,
+            };
+            let (_stream, mut reader, welcome) = greet(&path, &attach, None).unwrap();
+            assert!(welcome.attached);
+            broker.join().unwrap();
+            let mut rest = String::new();
+            io::Read::read_to_string(&mut reader, &mut rest).unwrap();
+            assert_eq!(rest, more.trim_start(), "after {more:?}");
+        }
     }
 
     /// An answer is read whole where the server closed as soon as it had said it, however long it

@@ -22826,5 +22826,19 @@
     "title": "A host that said who it is and closed at once is heard whole on macOS",
     "test": "a_host_that_has_closed_is_heard_whole",
     "passes": false
+  },
+  {
+    "id": "refusal-read-after-close",
+    "milestone": 17,
+    "title": "On macOS a window hears a server that refused it and closed at once, and starts no other for it",
+    "test": "a_greeting_answered_and_closed_before_its_waited_for_is_the_answer",
+    "passes": false
+  },
+  {
+    "id": "attach-read-after-close",
+    "milestone": 17,
+    "title": "On macOS a window taken by a server that then went reads what it said and its end",
+    "test": "an_attach_answered_then_closed_is_read_to_its_end",
+    "passes": false
   }
 ]

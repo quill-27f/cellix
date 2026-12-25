@@ -9915,3 +9915,7 @@ answer was over 512 bytes, could be listed as unknown or as not having answered,
 
 Found from two tests of `cellix server` that failed on GitHub's Mac alone. That this is what
 failed them there isn't proven: an answer that came too late is said in the same words.
+
+The same in two more places (codex-review on #373). A window that said hello to a server which
+refused it and closed at once could lose the refusal, and go on to start a server or say "Invalid
+argument". An attach that was taken by a server that then went was said to have failed.
