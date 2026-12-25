@@ -340,13 +340,19 @@ impl App {
     /// to ask yet, and closing it would lose them.
     pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        // What has come from its kernel is saved first, or makes it unsaved.
+        self.save_results();
         if self.editors[index].buffer.is_dirty() {
             return Err(format!(
                 "{} has unsaved changes: save it first",
                 self.editors[index].title()
             ));
         }
-        let closed = self.editors.remove(index);
+        // Where it asks, its question stands in every window, and the document until it's answered.
+        let cleared = self.as_person(|app| app.clear_to_close(index));
+        let Some(closed) = cleared.and_then(|cleared| self.take_tab(cleared)) else {
+            return Ok(());
+        };
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
         {

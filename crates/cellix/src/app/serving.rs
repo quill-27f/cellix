@@ -181,6 +181,13 @@ impl App {
         }
     }
 
+    /// Says for the next open what the end of the notebook kernels left (`end_kernels`).
+    pub(super) fn note_kernels(&self, said: &[String]) {
+        if !said.is_empty() {
+            self.note_ran_on(said);
+        }
+    }
+
     /// What the side pane holds once the workspace's folder was deleted or moved away, by
     /// name: every session whose program still runs, a browser's too. None is ended: Cellix
     /// never ends a session by itself, as four rounds of review found every sign that one was
@@ -400,7 +407,7 @@ impl App {
 }
 
 /// Beside the folder's sessions, what ran on as Cellix last quit (`App::note_ran_on`).
-const RAN_ON: &str = "ran-on";
+pub(super) const RAN_ON: &str = "ran-on";
 
 /// Why what ran in the server's own process ended, as each line about it says.
 const SERVER_STOPPED: &str = "when Cellix's server stopped";

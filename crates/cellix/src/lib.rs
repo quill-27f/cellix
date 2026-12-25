@@ -50,6 +50,7 @@ mod install;
 pub mod integrations;
 mod kernel;
 pub(crate) use cellix_components::{keys, vscode_import};
+pub use kernel::settle as settle_kernels;
 mod kitty;
 mod linger;
 mod measures;

@@ -4210,10 +4210,18 @@ impl Editor {
     }
 
     /// The one place a file is written from. A notebook's results that couldn't be saved are
-    /// noted, however it was to be saved, until a save succeeds (#304).
+    /// noted, however it was to be saved, until a save succeeds (#304). One whose file changed
+    /// under it is written only `over` what the person was asked about, whoever saves: its
+    /// results are saved without a key pressed, and went over a newer file (#322).
     fn write(&mut self, over: Option<cellix_core::OnDisk>) -> io::Result<()> {
         let results = self.notebook.as_ref().is_some_and(Notebook::unsaved);
-        let written = self.write_through(over);
+        let written = if self.notebook.is_some() && self.conflict && over.is_none() {
+            // Refused as any save over a changed file is, so whoever saves asks as for that.
+            let deleted = self.buffer.seen_disk() == Some(cellix_core::OnDisk::Absent);
+            Err(io::Error::other(cellix_core::ChangedOnDisk { deleted }))
+        } else {
+            self.write_through(over)
+        };
         self.results_failed = results && written.is_err();
         written
     }
@@ -4235,6 +4243,12 @@ impl Editor {
             book.saved(&page);
         }
         Ok(())
+    }
+
+    /// Whether its file lacks something it holds: edits, or a cell's finished result, which can
+    /// wait there with the text as saved, as while another cell runs (#322).
+    pub fn holds_unsaved(&self) -> bool {
+        self.buffer.is_dirty() || self.notebook.as_ref().is_some_and(Notebook::unsaved)
     }
 
     /// Saves the results of cells that ran, where nothing else here waits to be saved: they

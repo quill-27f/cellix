@@ -4,7 +4,7 @@
 //! and a shell in the side pane can do it.
 
 use base64::Engine;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// What a cell printed or drew.
@@ -25,6 +25,49 @@ pub struct Notebook {
     dropped: Vec<String>,
     /// Whether results here aren't in the file.
     unsaved: bool,
+}
+
+/// A finished result that isn't in the notebook's file, as it's kept beside the unsaved edits.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeptResult {
+    cell: usize,
+    /// Its cell's id, where no other cell had it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    code: String,
+    /// What the file had for the cell then.
+    filed: (Value, Value),
+    outputs: Value,
+    count: Value,
+}
+
+impl KeptResult {
+    /// The finished run it is, in the cell at `at`.
+    fn run_at(&self, at: usize) -> Run {
+        Run {
+            number: 0,
+            cell: at,
+            code: self.code.clone(),
+            filed: self.filed.clone(),
+            last: self.filed.clone(),
+            missed: false,
+            begun: true,
+            done: true,
+        }
+    }
+}
+
+/// A notebook of `results` alone, each under the code that printed it.
+pub fn of_results(results: &[KeptResult]) -> String {
+    let cells: Vec<Value> = (results.iter())
+        .map(|kept| {
+            json!({"cell_type": "code", "metadata": {}, "source": kept.code,
+                "outputs": kept.outputs, "execution_count": kept.count})
+        })
+        .collect();
+    // 4.4: the last whose cells need no ids.
+    let book = json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 4});
+    format!("{book:#}\n")
 }
 
 /// A cell sent to the kernel, by a number of the run's own.
@@ -425,6 +468,80 @@ impl Notebook {
             self.runs.push(run);
         }
         partial
+    }
+
+    /// The runs that are done and whose results aren't in the file yet, by their numbers.
+    pub fn waiting(&self) -> Vec<usize> {
+        let done = self.runs.iter().filter(|run| run.done);
+        done.map(|run| run.number).collect()
+    }
+
+    /// Those results themselves, to be kept beside the unsaved text, each with what proves its
+    /// cell: a cell that runs again now has the last run's.
+    pub fn kept_results(&self) -> Vec<KeptResult> {
+        (self.runs.iter())
+            .filter(|run| run.done || run.last != run.filed)
+            .map(|run| {
+                let id = self.cells().get(run.cell).and_then(|cell| cell.get("id"));
+                let id = id.and_then(Value::as_str).filter(|id| !id.is_empty());
+                let (outputs, count) = match run.done {
+                    true => self.results(run.cell),
+                    false => run.last.clone(),
+                };
+                KeptResult {
+                    cell: run.cell,
+                    id: id
+                        .filter(|id| self.only_with(id) == Some(run.cell))
+                        .map(str::to_string),
+                    code: run.code.clone(),
+                    filed: run.filed.clone(),
+                    outputs,
+                    count,
+                }
+            })
+            .collect()
+    }
+
+    /// Where a kept result goes back beside `page`, the unsaved text it was kept with: by the
+    /// proof a reload wants (`same_cell`), the one cell with its id, one of code, which has the
+    /// results the file had before it, and whose code on the page is the code that ran. A cell
+    /// without an id of its own is known only by its place, so only in the `same_file`; and in
+    /// another, the file must have that code there too.
+    fn place_of(&self, kept: &KeptResult, page: &str, same_file: bool) -> Option<usize> {
+        let at = match &kept.id {
+            Some(id) => self.only_with(id)?,
+            None if same_file => kept.cell,
+            None => return None,
+        };
+        let cell = self.cells().get(at)?;
+        let code = cell.get("cell_type").and_then(Value::as_str) == Some("code");
+        let own = code && self.results(at) == kept.filed;
+        let there = same_file || self.holds(at, &kept.code);
+        (own && there && stands(&kept.run_at(at), page)).then_some(at)
+    }
+
+    /// Those of `kept` with no cell to go back to, to be kept somewhere else.
+    pub fn unplaced(&self, kept: &[KeptResult], page: &str, same_file: bool) -> Vec<KeptResult> {
+        (kept.iter())
+            .filter(|result| self.place_of(result, page, same_file).is_none())
+            .cloned()
+            .collect()
+    }
+
+    /// Puts kept results back where `place_of` says, still not in the file. Says whether any
+    /// was: the notebook is unsaved then.
+    pub fn put_kept(&mut self, kept: &[KeptResult], page: &str, same_file: bool) -> bool {
+        let mut put = false;
+        for result in kept {
+            let Some(at) = self.place_of(result, page, same_file) else {
+                continue;
+            };
+            self.put_back(at, (result.outputs.clone(), result.count.clone()));
+            self.runs.push(result.run_at(at));
+            self.unsaved = true;
+            put = true;
+        }
+        put
     }
 
     /// How many runs wait for or are in the kernel.
@@ -859,5 +976,66 @@ mod tests {
     fn something_else_is_not_a_notebook() {
         assert!(Notebook::read("{}").is_err());
         assert!(Notebook::read("not json").is_err());
+    }
+
+    /// A result kept with unsaved edits goes back only into its own cell: known by an id no
+    /// other cell has, still of code, with the results the file had then. One that has gone, or
+    /// was replaced by a cell of the same code, takes nothing (#322).
+    #[test]
+    fn a_kept_result_goes_back_only_into_its_own_cell() {
+        let cell = |id: &str, kind: &str, outputs: Value| {
+            json!({"cell_type": kind, "id": id, "metadata": {}, "source": "one()",
+                "outputs": outputs, "execution_count": null})
+        };
+        let book = |cells: Vec<Value>| {
+            let json = json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+            Notebook::read(&json.to_string()).unwrap()
+        };
+        let kept = KeptResult {
+            cell: 0,
+            id: Some("a".to_string()),
+            code: "one()".to_string(),
+            filed: (json!([]), Value::Null),
+            outputs: json!([{"output_type": "stream", "name": "stdout", "text": "kept"}]),
+            count: json!(3),
+        };
+        let puts = |mut book: Notebook, kept: &KeptResult, same_file: bool| {
+            let page = book.page();
+            let kept = [kept.clone()];
+            let fits = book.unplaced(&kept, &page, same_file).is_empty();
+            let put = book.put_kept(&kept, &page, same_file);
+            assert_eq!((put, put), (fits, book.unsaved()));
+            put.then(|| book.write(&page))
+        };
+        let own = || cell("a", "code", json!([]));
+        let printed = puts(book(vec![own()]), &kept, true).unwrap();
+        assert!(printed.contains("kept"));
+        // Its place in the file is another's now: it's found by its id.
+        let moved = book(vec![cell("b", "code", json!([])), own()]);
+        let there: Value = serde_json::from_str(&puts(moved, &kept, false).unwrap()).unwrap();
+        assert_eq!(there["cells"][0]["outputs"], json!([]));
+        assert_eq!(there["cells"][1]["execution_count"], 3);
+        for (cells, what) in [
+            (
+                vec![cell("b", "code", json!([]))],
+                "another cell of the same code",
+            ),
+            (vec![cell("a", "markdown", json!([]))], "one of text"),
+            (vec![own(), own()], "two with its id"),
+            (
+                vec![cell(
+                    "a",
+                    "code",
+                    json!([{"output_type": "stream", "text": "newer"}]),
+                )],
+                "it has run since",
+            ),
+        ] {
+            assert_eq!(puts(book(cells), &kept, false), None, "{what}");
+        }
+        // Without an id it's known by its place alone, so only in the file as it was.
+        let nameless = KeptResult { id: None, ..kept };
+        assert!(puts(book(vec![own()]), &nameless, true).is_some());
+        assert_eq!(puts(book(vec![own()]), &nameless, false), None);
     }
 }

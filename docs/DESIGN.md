@@ -1362,6 +1362,12 @@ it has one. Outputs land under each cell as they come, and are saved with the no
 gets its own bar with Run, Run All, Interrupt, Restart, adding cells and what the kernel is doing,
 and Jupyter's keys: Shift+Enter runs and moves on, Ctrl+Enter runs and stays.
 
+A notebook's cells are work, as an agent is: closing its tab, quitting and stopping the workspace's
+server ask before they stop one, and a server stays while one runs. The runner ends its kernel and
+says so, within a bound; where nobody saw it end, Cellix says that rather than that it stopped, and
+never signals a process by its number. A result that can't go into the file is kept with the unsaved
+edits, goes back only into its own cell, and is never put over a file that changed.
+
 CSV and TSV files open as a table on the same page, with cells edited in place and rows and columns
 from the menu. A long file shows its first 2,000 rows and says so. Every table moves like a sheet:
 Tab and Shift+Tab go along the row and select what they land on, so typing replaces it, Enter goes

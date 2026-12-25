@@ -639,10 +639,13 @@ impl Core {
     /// Keep a lost remote workspace addressable by its original runtime.
     /// The route otherwise reaps an idle folder after just two seconds,
     /// often before even the first SSH retry reaches it.
-    /// Whether the server must stay: sessions run, a remote window may come back, or unsaved
-    /// edits couldn't be written, whose only copy it holds (#107).
+    /// Whether the server must stay: sessions or a notebook's cells run, a remote window may
+    /// come back, or unsaved edits couldn't be written, whose only copy it holds (#107).
     pub fn running(&self) -> bool {
-        self.app.has_session() || self.waiting_for_remote || self.app.holds_unkept()
+        self.app.has_session()
+            || self.app.cells_run()
+            || self.waiting_for_remote
+            || self.app.holds_unkept()
     }
 
     #[cfg(not(unix))]
@@ -779,7 +782,9 @@ impl Core {
         if !keep_sessions || end_unheld {
             return None;
         }
-        let ending = self.app.sessions_ending_with_server();
+        let mut ending = self.app.sessions_ending_with_server();
+        let kernels = [self.app.kernels_busy(), self.app.kernels_idle()];
+        ending.extend(kernels.into_iter().flatten().map(|(name, _)| name));
         if ending.is_empty() {
             return None;
         }
@@ -830,6 +835,11 @@ impl Core {
         {
             return Err(format!("its unsaved edits couldn't be kept on disk ({e})"));
         }
+        // What the cells printed last is kept too, with the edits, before anything else ends.
+        let kept = self.end_kernels();
+        if !at_once {
+            kept?;
+        }
         self.app.end_unhosted_said();
         self.end(ByeReason::Shutdown);
         Ok(())
@@ -849,7 +859,7 @@ impl Core {
         if self.ended.is_some() {
             return Ok(());
         }
-        let ended = whatever.then(|| self.app.stop_set());
+        let ended = whatever.then(|| self.ends_with_stop().0);
         self.release(keep_sessions, end_unheld)?;
         if let Some(ended) = ended {
             let said = ServerMsg::Ended { ended };
@@ -877,12 +887,13 @@ impl Core {
         // person agreed it would (`end_unheld`, 1.29).
         let own = self.app.unhosted();
         if keep_sessions && !end_unheld && !own.is_empty() {
+            let one = own.len() == 1 && !own[0].starts_with(crate::app::CELLS_IN);
             return Err(format!(
                 "{} {} in this server itself and would end with it: stop {} first, or stop the \
                  server",
                 own.join(", "),
-                if own.len() == 1 { "runs" } else { "run" },
-                if own.len() == 1 { "it" } else { "them" },
+                if one { "runs" } else { "run" },
+                if one { "it" } else { "them" },
             ));
         }
         // Written before anything is stopped: a stop whose write fails ends nothing (Codex's
@@ -890,10 +901,23 @@ impl Core {
         self.app
             .finish_said()
             .map_err(|e| format!("its unsaved edits couldn't be kept on disk ({e})"))?;
+        // The kernels first: what their cells printed last is kept with the edits, as they were.
+        self.end_kernels()?;
         if !keep_sessions {
             self.app.stop_sessions();
         }
         Ok(())
+    }
+
+    /// Ends the notebooks' kernels and keeps what their cells printed last with the unsaved
+    /// edits. Where that can't be written, why, once they're stopped: the results are here still.
+    fn end_kernels(&mut self) -> Result<(), String> {
+        self.app.end_kernels();
+        let kept = self.app.finish_said();
+        self.app.note_results(kept.is_ok());
+        kept.map_err(|e| {
+            format!("its notebooks' cells were stopped, but their results couldn't be kept on disk ({e})")
+        })
     }
 
     /// Ends the server, once `leave` has kept what it holds.
@@ -1253,13 +1277,21 @@ impl Core {
             let views = (self.clients.iter().enumerate())
                 .filter(|(index, client)| Some(*index) != leaving_out && !client.disconnected)
                 .map(|(_, client)| format!("v{}", client.view));
-            let mut members = self.app.stop_members();
+            let (running, mut members) = self.ends_with_stop();
             members.extend(views);
-            *jobs = Some(cellix_agent::route::StopSet {
-                running: self.app.stop_set(),
-                members,
-            });
+            *jobs = Some(cellix_agent::route::StopSet { running, members });
         }
+    }
+
+    /// What a stop of this server ends, by name and by identity: what quitting would, and the
+    /// idle kernels, whose variables only this asks about.
+    fn ends_with_stop(&self) -> (Vec<String>, Vec<String>) {
+        let (names, ids): (Vec<String>, Vec<String>) = self.app.kernels_idle().into_iter().unzip();
+        let mut running = self.app.stop_set();
+        running.extend(names);
+        let mut members = self.app.stop_members();
+        members.extend(ids);
+        (running, members)
     }
 
     /// Tells each view which other windows are attached (#108), and the route how many of

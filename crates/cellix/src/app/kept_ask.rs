@@ -732,7 +732,9 @@ impl App {
         for (path, name) in aside {
             let index = (self.editors.iter()).position(|e| e.buffer.path() == Some(&path));
             if index.is_some_and(|index| self.recover_aside(index)) {
-                done.back += 1;
+                // Not a notebook's results that were kept apart: that's been said.
+                let editor = index.and_then(|index| self.editors.get(index));
+                done.back += usize::from(editor.is_some_and(|e| e.buffer.is_dirty()));
             } else {
                 done.kept.push(name);
             }
