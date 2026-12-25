@@ -1243,3 +1243,113 @@ fn a_machine_page_says_at_least_where_a_process_could_not_be_read() {
         assert!(rest.contains("not known"), "{width}: {rest}");
     }
 }
+
+/// harbor as a reading gives it when its hosts couldn't be asked.
+fn unread(mut busy: Busy, names: &[&str]) -> Busy {
+    let harbor = &mut busy.workspaces[1];
+    harbor.sessions.clear();
+    harbor.unknown = names.iter().map(|name| name.to_string()).collect();
+    harbor.partial = true;
+    busy
+}
+
+#[test]
+fn a_machine_row_held_while_it_cannot_be_read_is_not_said_to_have_ended() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Down);
+    let y = row(&spaces, "Claude 1");
+    spaces.machine_read(unread(short(), &["Claude 1", "Codex 1"]));
+    let grid = screen(&spaces);
+    let line = grid.row_text(y);
+    assert!(line.contains("can’t be read now"), "{line}");
+    assert!(!grid.text().contains("ended"), "{}", grid.text());
+    assert!(
+        !line.contains("7.6 GB") && !line.contains("Go to Tab"),
+        "{line}"
+    );
+    spaces.machine_read(short());
+    let line = screen(&spaces).row_text(y);
+    assert!(
+        line.contains("7.6 GB") && !line.contains("read now"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_machine_list_says_it_may_be_incomplete_and_what_it_could_read() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    busy.partial = true;
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("may be incomplete"), "{text}");
+    assert!(text.contains("The most that could be read"), "{text}");
+}
+
+#[test]
+fn sessions_of_one_name_that_cannot_be_told_apart_are_one_row() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(unread(short(), &["Claude 7", "Claude 7"]));
+    let text = screen(&spaces).text();
+    assert_eq!(text.matches("Claude 7, 2 of them").count(), 1, "{text}");
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    let second = picked(&spaces);
+    key(&mut spaces, Key::Down);
+    assert_ne!(picked(&spaces), second, "Down goes on past it");
+    spaces.machine_read(unread(short(), &["Claude 7"]));
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Claude 7") && !text.contains("of them"),
+        "{text}"
+    );
+}
+
+/// The list and the picture say the same of a CPU or a memory number that is a part.
+#[test]
+fn a_machine_picture_says_at_least_where_its_list_does() {
+    for (cpu, unknown, partial) in [(1, 0, false), (0, 1, false), (0, 0, true)] {
+        let (_dir, mut spaces) = window(170);
+        let mut busy = short();
+        let harbor = &mut busy.workspaces[1];
+        harbor.partial = partial;
+        let job = &mut harbor.sessions[0].jobs[0].load;
+        job.cpu_unknown = cpu;
+        job.unknown = unknown;
+        spaces.machine_read(busy.clone());
+        spaces.machine_read(busy);
+        for (by, number, part) in [('m', "6.1 GB", unknown > 0), ('c', "31%", cpu > 0)] {
+            key(&mut spaces, Key::Char(by));
+            let text = screen(&spaces).text();
+            let said = format!("Claude 1 · at least {number}");
+            assert_eq!(text.contains(&said), part || partial, "{by}: {text}");
+        }
+    }
+}
+
+#[test]
+fn a_machine_page_drops_old_numbers_when_no_reading_comes() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    key(&mut spaces, Key::Down);
+    let layer = spaces.layer.as_mut().unwrap();
+    layer
+        .machine_page
+        .fail("Nothing has been read for 6 seconds.");
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("This machine can’t be read. Nothing has been"),
+        "{text}"
+    );
+    assert!(!text.contains("GB") && !text.contains("Looking"), "{text}");
+    assert_eq!(picked(&spaces), None);
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Claude 1") && !text.contains("can’t be read"),
+        "{text}"
+    );
+}
