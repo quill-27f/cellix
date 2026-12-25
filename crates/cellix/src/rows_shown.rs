@@ -123,6 +123,11 @@ impl Draws {
         }
     }
 
+    /// Whether the window showed draw `number`, where the person could see it.
+    pub(crate) fn seen(&self, number: u64) -> bool {
+        self.shown_at(number).is_some() && !self.is_covered()
+    }
+
     /// When draw `number` came on the window: with the first draw shown from it on.
     fn shown_at(&self, number: u64) -> Option<Instant> {
         self.shown

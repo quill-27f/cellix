@@ -201,7 +201,9 @@ impl App {
                 suggestions()
             }
             C::RunCell | C::RunAllCells | C::ClearOutputs | C::RestartKernel => notebook,
-            C::InterruptKernel => notebook && path.is_some_and(|p| self.kernels.contains_key(p)),
+            C::InterruptKernel => {
+                notebook && path.is_some_and(|p| self.kernels.get(p).is_some_and(|k| k.ready))
+            }
 
             // Comments and agents.
             C::AddComment | C::AskAgent => path.is_some(),

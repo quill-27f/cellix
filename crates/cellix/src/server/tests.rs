@@ -649,9 +649,16 @@ fn the_last_window_lets_the_workspace_go_with_its_edits_and_their_undo() {
     }
 }
 
-/// The tabs and unsaved edits as the folder's `state.json` holds them.
+/// The unsaved text the folder's `state.json` holds, or none without one. Only that: the record
+/// also has the folder's path, whose random letters can be any a test looks for (#375).
 fn kept_text(root: &Path) -> String {
-    std::fs::read_to_string(crate::hold::folder_of(root).join("state.json")).unwrap_or_default()
+    let Ok(record) = std::fs::read(crate::hold::folder_of(root).join("state.json")) else {
+        return String::new();
+    };
+    let record: serde_json::Value = serde_json::from_slice(&record).unwrap();
+    let unsaved =
+        (record["files"].as_array().unwrap().iter()).filter_map(|f| f["unsaved"].as_str());
+    unsaved.collect::<Vec<_>>().join("\n")
 }
 
 /// A write of the unsaved edits that fails is tried again: until it's on disk the server
@@ -1358,6 +1365,8 @@ fn a_stop_from_desktop_ends_only_what_it_showed() {
         ended |= step(&mut core, &mut desk, &mut held);
     }
     assert!(ended, "what it showed is stopped");
+    let record = crate::hold::folder_of(&root).join("state.json");
+    assert!(record.is_file(), "it kept its tabs");
     assert!(!kept_text(&root).contains("zz"), "{}", kept_text(&root));
 }
 

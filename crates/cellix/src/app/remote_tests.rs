@@ -4070,7 +4070,7 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
 
     // Refused by what the server looks at last, after they went.
     let (dir, mut app) = served();
-    app.discarded = app.unsaved_now();
+    app.discarded = app.shown_unsaved(&[]);
     app.throw_discarded().unwrap();
     assert!(!on_disk(&app).contains("Unsaved words"));
     app.quit_let_go();
@@ -4080,7 +4080,7 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
 
     // Not refused: they're gone, once and for all.
     let (_dir, mut app) = served();
-    app.discarded = app.unsaved_now();
+    app.discarded = app.shown_unsaved(&[]);
     assert!(app.detach_served() == super::LetGo::Done);
     assert!(!on_disk(&app).contains("Unsaved words"));
 }

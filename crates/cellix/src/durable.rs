@@ -265,6 +265,62 @@ pub(crate) fn move_fresh(from: &Path, prefix: &str) -> io::Result<PathBuf> {
     Err(io::Error::other("no name beside it is free"))
 }
 
+/// Keeps `bytes` at `path`, or where anything else is there, whatever it is, beside it under the
+/// next name nothing has (`name-2.ext` and on): never in another's place. A file that holds these
+/// very bytes already is the one. Says where they are, on disk as `write` puts them (#322).
+pub(crate) fn keep_apart(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+    let end = path
+        .extension()
+        .map_or_else(String::new, |e| format!(".{}", e.to_string_lossy()));
+    let mut fresh: Option<PathBuf> = None;
+    let mut kept = Err(io::Error::other("no name beside it is free"));
+    for n in 1..=64u32 {
+        let to = match n {
+            1 => path.to_path_buf(),
+            n => path.with_file_name(format!("{stem}-{n}{end}")),
+        };
+        let holds = || read(&to).is_ok_and(|there| there.as_deref() == Some(bytes));
+        if holds() {
+            kept = Ok(to);
+            break;
+        }
+        if std::fs::symlink_metadata(&to).is_ok() {
+            continue;
+        }
+        let from = match &fresh {
+            Some(from) => from.clone(),
+            None => {
+                let from = fresh_beside(path);
+                write(&from, bytes)?;
+                fresh.insert(from).clone()
+            }
+        };
+        match std::fs::hard_link(&from, &to) {
+            Ok(()) => {
+                kept = Ok(to);
+                break;
+            }
+            // Another process took the name meanwhile, for the same bytes perhaps.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                if holds() {
+                    kept = Ok(to);
+                    break;
+                }
+            }
+            Err(error) => {
+                kept = Err(error);
+                break;
+            }
+        }
+    }
+    if let Some(fresh) = fresh {
+        let _ = std::fs::remove_file(&fresh);
+        sync_folder(own_folder(path, false)?)?;
+    }
+    kept
+}
+
 /// Syncs the folder `path` is in, a folder of its own, so a removal there is on disk.
 pub(crate) fn sync_folder_of(path: &Path) -> io::Result<()> {
     sync_folder(own_folder(path, false)?)
@@ -287,6 +343,31 @@ fn sync_folder(folder: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What's kept apart goes in no other file's place: the same bytes are kept once, and beside
+    /// anything else by that name, a folder or a link to nothing too, under the next (#322).
+    #[test]
+    fn what_is_kept_apart_replaces_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("kept");
+        let at = |name: &str| folder.join(name);
+        let first = keep_apart(&at("results.ipynb"), b"one").unwrap();
+        assert_eq!(first, at("results.ipynb"));
+        assert_eq!(keep_apart(&first, b"one").unwrap(), first);
+        std::fs::write(&first, "the person's").unwrap();
+        std::fs::create_dir(at("results-2.ipynb")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("nowhere", at("results-3.ipynb")).unwrap();
+        #[cfg(not(unix))]
+        std::fs::write(at("results-3.ipynb"), "other").unwrap();
+        for _ in 0..2 {
+            assert_eq!(keep_apart(&first, b"one").unwrap(), at("results-4.ipynb"));
+        }
+        assert_eq!(std::fs::read(&first).unwrap(), b"the person's");
+        assert_eq!(std::fs::read(at("results-4.ipynb")).unwrap(), b"one");
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
+        assert!(!folder.join("nowhere").exists());
+    }
 
     /// A link left where the new file would be is never followed: what it points at stays.
     #[test]

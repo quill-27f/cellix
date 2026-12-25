@@ -23240,5 +23240,299 @@
     "title": "Another agent's news with the session id of one that asks changes nothing, and the one that asked still ends its question (#367)",
     "test": "another_agents_news_with_the_same_session_leaves_the_question",
     "passes": true
+  },
+  {
+    "id": "notebook-stop-confirmed",
+    "milestone": 17,
+    "title": "A stopped kernel is gone before it's said to be (#322)",
+    "test": "a_stopped_kernel_is_gone_before_it_is_said_to_be",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-unsure",
+    "milestone": 17,
+    "title": "A kernel nobody saw end is said to be unsure (#322)",
+    "test": "a_kernel_nobody_saw_end_is_said_to_be_unsure",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-one-bound",
+    "milestone": 17,
+    "title": "Kernels told at once end within one bound (#322)",
+    "test": "kernels_told_at_once_end_within_one_bound",
+    "passes": true
+  },
+  {
+    "id": "notebook-leaving-asks",
+    "milestone": 17,
+    "title": "Closing or quitting asks before it stops a cell (#322)",
+    "test": "leaving_asks_before_it_stops_a_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-jobs-at-kernel",
+    "milestone": 17,
+    "title": "A cell gone from the page still counts as running (#322)",
+    "test": "a_cell_gone_from_the_page_still_counts_as_running",
+    "passes": true
+  },
+  {
+    "id": "notebook-quit-unsaved-result",
+    "milestone": 17,
+    "title": "A result that can't be saved as Cellix quits is asked about (#322)",
+    "test": "a_result_that_cant_be_saved_as_cellix_quits_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "notebook-stopping-cancel",
+    "milestone": 17,
+    "title": "A quit that waits for a kernel can be cancelled (#322)",
+    "test": "a_quit_that_waits_for_a_kernel_can_be_cancelled",
+    "passes": true
+  },
+  {
+    "id": "notebook-unsure-asks",
+    "milestone": 17,
+    "title": "A kernel that may still run isn't replaced unasked (#322)",
+    "test": "a_kernel_that_may_still_run_isnt_replaced_unasked",
+    "passes": true
+  },
+  {
+    "id": "notebook-renamed-result",
+    "milestone": 17,
+    "title": "A result never goes into a file renamed or put there since (#322)",
+    "test": "a_result_never_goes_into_a_file_renamed_or_put_there_since",
+    "passes": true
+  },
+  {
+    "id": "notebook-close-others",
+    "milestone": 17,
+    "title": "Close Others leaves running cells, and an idle kernel stops unasked (#322)",
+    "test": "close_others_leaves_running_cells_and_an_idle_kernel_stops_unasked",
+    "passes": true
+  },
+  {
+    "id": "notebook-one-way-out",
+    "milestone": 17,
+    "title": "Every way out passes the one check (#322)",
+    "test": "every_way_out_passes_the_one_check",
+    "passes": true
+  },
+  {
+    "id": "notebook-close-others-stopping",
+    "milestone": 17,
+    "title": "Close Others waits for a kernel that is stopping (#322)",
+    "test": "close_others_waits_for_a_kernel_that_is_stopping",
+    "passes": true
+  },
+  {
+    "id": "notebook-state-close-result",
+    "milestone": 17,
+    "title": "A state window never drops a result it wasn't told of (#322)",
+    "test": "a_state_window_never_drops_a_result_it_wasnt_told_of",
+    "passes": true
+  },
+  {
+    "id": "notebook-yes-is-bound",
+    "milestone": 17,
+    "title": "A yes to stop cells is only for those it named (#322)",
+    "test": "a_yes_to_stop_cells_is_only_for_those_it_named",
+    "passes": true
+  },
+  {
+    "id": "notebook-save-question-run",
+    "milestone": 17,
+    "title": "A cell started under the save question is asked about (#322)",
+    "test": "a_cell_started_under_the_save_question_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "notebook-quit-with-window",
+    "milestone": 17,
+    "title": "A quit goes with the window that asked (#322)",
+    "test": "a_quit_goes_with_the_window_that_asked",
+    "passes": true
+  },
+  {
+    "id": "notebook-runner-no-word",
+    "milestone": 17,
+    "title": "A runner that ends without a word leaves a warning (#322)",
+    "test": "a_runner_that_ends_without_a_word_leaves_a_warning",
+    "passes": true
+  },
+  {
+    "id": "notebook-start-fails-clean",
+    "milestone": 17,
+    "title": "A start that fails leaves no kernel as it says so (#322)",
+    "test": "a_start_that_fails_leaves_no_kernel_as_it_says_so",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-slow-start",
+    "milestone": 17,
+    "title": "A stop during a slow start leaves no kernel (#322)",
+    "test": "a_stop_during_a_slow_start_leaves_no_kernel",
+    "passes": true
+  },
+  {
+    "id": "notebook-unseen-end-noted",
+    "milestone": 17,
+    "title": "An end nobody saw is noted until it's told (#322)",
+    "test": "an_end_nobody_saw_is_noted_until_its_told",
+    "passes": true
+  },
+  {
+    "id": "notebook-dont-save-is-bound",
+    "milestone": 17,
+    "title": "Don't Save answers for one window, one tab and what it showed (#322)",
+    "test": "dont_save_answers_for_one_window_one_tab_and_what_it_showed",
+    "passes": true
+  },
+  {
+    "id": "notebook-unseen-end-holds",
+    "milestone": 17,
+    "title": "An end nobody saw holds a quit and waits to be shown (#322)",
+    "test": "an_end_nobody_saw_holds_a_quit_and_waits_to_be_shown",
+    "passes": true
+  },
+  {
+    "id": "notebook-server-stop-asks",
+    "milestone": 17,
+    "title": "A server's stop asks about a notebook's cells and its idle kernel (#322)",
+    "test": "server_stop_asks_about_a_notebooks_cells_and_its_idle_kernel",
+    "passes": true
+  },
+  {
+    "id": "notebook-server-stop-keeps-output",
+    "milestone": 17,
+    "title": "A server's stop keeps what a running cell printed (#322)",
+    "test": "server_stop_keeps_what_a_running_cell_printed",
+    "passes": true
+  },
+  {
+    "id": "notebook-results-recovered",
+    "milestone": 17,
+    "title": "A notebook's unsaved results come back with its edits (#322)",
+    "test": "a_notebooks_unsaved_results_come_back_with_its_edits",
+    "passes": true
+  },
+  {
+    "id": "notebook-last-window-asks",
+    "milestone": 17,
+    "title": "The last window asks about a notebook's cells and results (#322)",
+    "test": "the_last_window_asks_about_a_notebooks_cells_and_results",
+    "passes": true
+  },
+  {
+    "id": "notebook-stop-word-lapses",
+    "milestone": 17,
+    "title": "A stop's word lapses once another cell is sent (#322)",
+    "test": "a_stops_word_lapses_once_another_cell_is_sent",
+    "passes": true
+  },
+  {
+    "id": "notebook-desktop-last-window",
+    "milestone": 17,
+    "title": "Desktop's last window asks about a notebook's cells (#322)",
+    "test": "the_last_window_asks_about_a_notebooks_cells",
+    "passes": true
+  },
+  {
+    "id": "notebook-kept-result-own-cell",
+    "milestone": 17,
+    "title": "A kept result goes back only into its own cell (#322)",
+    "test": "a_kept_result_goes_back_only_into_its_own_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-newer-file",
+    "milestone": 17,
+    "title": "A result that comes back never goes over a newer file (#322)",
+    "test": "a_result_that_comes_back_never_goes_over_a_newer_file",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-kept-apart",
+    "milestone": 17,
+    "title": "A result without its cell is kept apart (#322)",
+    "test": "a_result_without_its_cell_is_kept_apart",
+    "passes": true
+  },
+  {
+    "id": "notebook-page-no-notebook",
+    "milestone": 17,
+    "title": "A notebook's page never stands over a file that is no notebook (#322)",
+    "test": "a_notebooks_page_never_stands_over_a_file_that_is_no_notebook",
+    "passes": true
+  },
+  {
+    "id": "notebook-lost-results-said",
+    "milestone": 17,
+    "title": "Results a signalled server couldn't keep are said to be lost (#322)",
+    "test": "results_a_signalled_server_couldnt_keep_are_said_so",
+    "passes": true
+  },
+  {
+    "id": "notebook-apart-replaces-nothing",
+    "milestone": 17,
+    "title": "Results kept apart go in no other file's place (#322)",
+    "test": "what_is_kept_apart_replaces_nothing",
+    "passes": true
+  },
+  {
+    "id": "notebook-apart-said",
+    "milestone": 17,
+    "title": "A result that only went apart isn't said to be back (#322)",
+    "test": "a_result_that_only_went_apart_isnt_said_to_be_back",
+    "passes": true
+  },
+  {
+    "id": "notebook-warning-of-each",
+    "milestone": 17,
+    "title": "A warning shown for one kernel leaves the other's to tell (#322)",
+    "test": "a_warning_shown_for_one_kernel_leaves_the_other_to_tell",
+    "passes": true
+  },
+  {
+    "id": "notebook-warning-narrow",
+    "milestone": 17,
+    "title": "A narrow window says in short that a kernel may still run (#322)",
+    "test": "a_narrow_window_says_a_kernel_may_still_run_in_short",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-after-dont-save",
+    "milestone": 17,
+    "title": "A result that comes after Don't Save is kept (#322)",
+    "test": "a_result_after_dont_save_is_kept",
+    "passes": true
+  },
+  {
+    "id": "notebook-cancelled-quit-keeps",
+    "milestone": 17,
+    "title": "A cancelled quit keeps what Don't Save would have lost (#322)",
+    "test": "a_cancelled_quit_keeps_what_dont_save_would_have_lost",
+    "passes": true
+  },
+  {
+    "id": "notebook-refused-quit-answer",
+    "milestone": 17,
+    "title": "A refused quit's answer isn't the next one's (#322)",
+    "test": "a_refused_quits_answer_is_not_the_next_ones",
+    "passes": true
+  },
+  {
+    "id": "notebook-finished-result-kept",
+    "milestone": 17,
+    "title": "A finished result is kept though the text is as saved (#322)",
+    "test": "a_finished_result_is_kept_though_the_text_is_as_saved",
+    "passes": true
+  },
+  {
+    "id": "notebook-exit-says-each",
+    "milestone": 17,
+    "title": "The exit says every kernel nobody saw end (#322)",
+    "test": "the_exit_says_every_kernel_nobody_saw_end",
+    "passes": true
   }
 ]

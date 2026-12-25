@@ -708,7 +708,9 @@ impl App {
         let Some(over) = self.text_over.take_if(|over| Some(over.text) == text) else {
             return false;
         };
-        self.editors.remove(index);
+        if let Some(cleared) = self.clear_to_close(index) {
+            self.take_tab(cleared);
+        }
         let last = self.editors.len().saturating_sub(1);
         let back = (over.editor).and_then(|o| self.editors.iter().position(|e| e.object == o));
         for pane in &mut self.panes {
