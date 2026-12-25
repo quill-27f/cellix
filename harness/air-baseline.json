@@ -1528,6 +1528,14 @@
     "'•' right of a line": 0,
     "ink at 1280x1184 right of a line": 3
   },
+  "76-notebook-narrow": {
+    "'•' right of a line": 0,
+    "ink at 608x1216 right of a line": 3
+  },
+  "76-notebook-narrow-menu": {
+    "'•' left of a line": 0,
+    "ink at 608x1216 right of a line": 3
+  },
   "77-paper-top": {
     "'D o' right of a line": 3,
     "'QUEUE main' right of a line": 5,

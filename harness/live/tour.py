@@ -297,6 +297,9 @@ EXPECT = {
     "67-transcript-scrolled": "Show Source",
     "74-outline": "OUTLINE",
     "75-data": "Show Source",
+    # The page's heading, "A training run", as the screen's letters begin it.
+    "76-notebook": "A tra",
+    "76-notebook-narrow": "A tra",
     "81-context": "AGENT CONTEXT",
     "81-context-codex": "What Codex would",
     "81-context-hover": "AGENT CONTEXT",
@@ -322,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 693 if CELLS else 709
+SCENES_IN_ALL = 695 if CELLS else 711
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6015,6 +6018,12 @@ with scene_home.tour_root(binary) as made:
     shoot("74-outline", [["click", *OUTLINE], ["wait", 0.8]], WRITING, **light)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
+    narrow = {**light, "size": "80x40"}
+    # Too narrow for the kernel's words beside the bar's buttons: the menu at its end says them,
+    # of which the screen's letters hold all but the last two.
+    shoot("76-notebook-narrow", [], os.path.join(samples, "notebook.ipynb"), **narrow)
+    shoot("76-notebook-narrow-menu", [["click", *ON("…", 0)], ["wait", 0.5]],
+          os.path.join(samples, "notebook.ipynb"), expect="python3, not", **narrow)
     shoot("77-paper-top", [["wait", 1.0]], PAPER, **light)
     paper_sections = [
         ("math", "\\subsection{Equations}"),
