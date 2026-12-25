@@ -31,7 +31,18 @@ fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
         since: Duration::from_secs(since),
         load: load(memory, cpu),
         stops: true,
-        stop: None,
+        stop: Some(Stop::Ends(ends(words))),
+    }
+}
+
+/// What a stop of a made-up job asks to end.
+fn ends(words: &str) -> Ends {
+    let tool = words.split(' ').next().unwrap_or(words).to_string();
+    Ends {
+        offer: 1,
+        compilers_of: Vec::from_iter((tool == "cargo").then(|| tool.clone())),
+        names: vec!["zsh".to_string(), tool],
+        processes: 4,
     }
 }
 
@@ -79,7 +90,7 @@ fn busy(name: &str) -> Busy {
     let test = job(10, "cargo test", 240, 6.1, 31.0);
     // One that may not be stopped from here, as many may not: its row has no Stop.
     let server = Job {
-        stops: false,
+        stop: Some(Stop::Not(Why::Interpreter("node".to_string()))),
         ..job(11, "npm run dev", 7200, 1.1, 0.0)
     };
     let mut harbor = place(

@@ -198,7 +198,8 @@ pub struct Workspaces {
     /// program, as for a commit message.
     pub bar: bool,
     machine: String,
-    job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId)>,
+    /// With what the question offered to end.
+    job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)>,
     /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
     /// run on, and where what's shown is made up.
     watch: Option<crate::machine::Watch>,
@@ -3400,6 +3401,7 @@ impl Workspaces {
             Key::Esc => {
                 layer.machine_page.answer(false);
             }
+            Key::Down => layer.machine_page.say_all(),
             Key::Left | Key::Right | Key::Tab | Key::BackTab if shows => {
                 layer.machine_page.other_answer()
             }
@@ -3416,10 +3418,12 @@ impl Workspaces {
     }
 
     /// The job the person said to stop, for what ends it: its workspace's folder, its
-    /// session's socket and it.
+    /// session's socket, it, and what was offered.
     // Nothing ends jobs yet: the reader's side takes it when it lands.
     #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn take_job_stop(&mut self) -> Option<(PathBuf, PathBuf, crate::machine::ProcId)> {
+    pub(crate) fn take_job_stop(
+        &mut self,
+    ) -> Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)> {
         self.job_stop.take()
     }
 
@@ -3458,6 +3462,11 @@ impl Workspaces {
             LayerHit::KeepRunning => {
                 if let Some(layer) = &mut self.layer {
                     layer.machine_page.answer(false);
+                }
+            }
+            LayerHit::EveryName => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.say_all();
                 }
             }
             // By key or by press, only once it has been seen.

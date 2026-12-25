@@ -782,6 +782,11 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         // By what it shows, not where: a row come to this place is another.
         let id = egui::Id::unique(("monitor-row", format!("{:?}", line.key)));
         let response = ui.interact(row, id, Sense::click());
+        // Desktop stops nothing, and a job says why, or where to, under the pointer.
+        let response = match &line.why {
+            Some(why) => response.on_hover_text(why),
+            None => response,
+        };
         if reveal == Some(n) {
             response.scroll_to_me(None);
         }

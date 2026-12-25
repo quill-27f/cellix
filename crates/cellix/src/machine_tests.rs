@@ -10,7 +10,9 @@ use cellix_render::Grid;
 use super::{Starter, Workspace, Workspaces};
 use crate::above::Tab;
 use crate::app::App;
-use crate::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace as Of};
+use crate::machine::{
+    Busy, Ends, Held, Job, Load, Machine, MemoryIs, ProcId, Stop, Why, Workspace as Of,
+};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -36,7 +38,16 @@ fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
         since: Duration::from_secs(since),
         load: load(memory, cpu),
         stops: true,
-        stop: None,
+        stop: Some(Stop::Ends(ends(&["zsh", "cargo"]))),
+    }
+}
+
+fn ends(names: &[&str]) -> Ends {
+    Ends {
+        offer: 7,
+        names: names.iter().map(|name| name.to_string()).collect(),
+        compilers_of: Vec::new(),
+        processes: names.len(),
     }
 }
 
@@ -789,7 +800,7 @@ fn answer_stop(spaces: &mut Workspaces) {
     key(spaces, Key::Enter);
 }
 
-fn the_test() -> Option<(PathBuf, PathBuf, ProcId)> {
+fn the_test() -> Option<(PathBuf, PathBuf, ProcId, u64)> {
     Some((
         PathBuf::from("/made-up/harbor"),
         PathBuf::from("/made-up/Claude 1.sock"),
@@ -797,6 +808,7 @@ fn the_test() -> Option<(PathBuf, PathBuf, ProcId)> {
             pid: 10,
             started: 1,
         },
+        7,
     ))
 }
 
@@ -809,28 +821,15 @@ fn a_job_is_stopped_only_after_the_question_is_answered_so() {
     for words in [
         "/made-up/harbor",
         "Claude 1 started it",
-        "Claude 1 sees",
+        "Asks zsh and cargo to end: 2 processes now.",
         "Keep Running",
         "Stop the Job",
     ] {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
-    // The last sentence wraps in the box: its own lines, joined, say it whole.
-    let grid = screen(&spaces);
-    let from = "Claude 1 sees";
-    let (x, y) = (0..grid.height())
-        .find_map(|y| {
-            let line = grid.row_text(y);
-            let at = line.find(from)?;
-            Some((line[..at].chars().count(), y))
-        })
-        .unwrap();
-    let of_box = |y| -> String { grid.row_text(y).chars().skip(x).take(58).collect() };
-    let joined = format!("{} {}", of_box(y).trim(), of_box(y + 1).trim());
-    assert_eq!(
-        joined,
-        "Claude 1 sees that it was stopped. Nothing else is stopped."
-    );
+    for gone in ["sees that", "Nothing else"] {
+        assert!(!text.contains(gone), "{text}");
+    }
     // Keep Running has the keyboard: Enter keeps it.
     seen(&mut spaces);
     key(&mut spaces, Key::Enter);
@@ -842,6 +841,74 @@ fn a_job_is_stopped_only_after_the_question_is_answered_so() {
     answer_stop(&mut spaces);
     assert_eq!(spaces.take_job_stop(), the_test());
     assert_eq!(spaces.take_job_stop(), None, "once");
+}
+
+/// The words of the box, whatever line each wrapped to.
+fn said_whole(spaces: &Workspaces) -> String {
+    let grid = screen(spaces);
+    let lines: Vec<String> = (0..grid.height()).map(|y| grid.row_text(y)).collect();
+    let from = (lines.iter())
+        .find_map(|line| line.find("Asks ").map(|at| line[..at].chars().count()))
+        .unwrap_or_else(|| panic!("no question:\n{}", grid.text()));
+    let cut = |line: &String| -> String { line.chars().skip(from).take(58).collect() };
+    let words: Vec<String> = lines.iter().map(cut).collect();
+    words
+        .join(" ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[test]
+fn the_question_names_what_it_asks_to_end_and_gives_back_what_it_offered() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let names = ["zsh", "cargo", "make", "git", "tail", "grep", "sort"];
+    let many = Ends {
+        compilers_of: vec!["cargo".into()],
+        processes: 9,
+        ..ends(&names)
+    };
+    busy.workspaces[1].sessions[0].jobs[0].stop = Some(Stop::Ends(many));
+    spaces.machine_read(busy.clone());
+    ask_about_the_test(&mut spaces);
+    let text = said_whole(&spaces);
+    let first = "Asks zsh, cargo, make, git, tail, 2 more, and cargo’s compilers to end: \
+                 9 processes now.";
+    assert!(text.contains(first), "{text}");
+    assert!(!screen(&spaces).text().contains("grep"));
+    press_last(&mut spaces, "and 2 more");
+    let text = said_whole(&spaces);
+    let all = "Asks zsh, cargo, make, git, tail, grep, sort, and cargo’s compilers to end";
+    assert!(text.contains(all), "{text}");
+    // A later reading offers something else: what goes back is what was asked about.
+    let later = Ends {
+        offer: 8,
+        ..ends(&names)
+    };
+    busy.workspaces[1].sessions[0].jobs[0].stop = Some(Stop::Ends(later));
+    spaces.machine_read(busy);
+    seen(&mut spaces);
+    answer_stop(&mut spaces);
+    assert_eq!(spaces.take_job_stop(), the_test());
+}
+
+#[test]
+fn a_job_with_no_stop_says_why_where_it_is_picked() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let job = &mut busy.workspaces[1].sessions[0].jobs[0];
+    job.stop = Some(Stop::Not(Why::Tests));
+    spaces.machine_read(busy);
+    let why = "Can’t be stopped here: its tests run programs Cellix doesn’t know. Go to its tab.";
+    assert!(
+        !screen(&spaces).text().contains(why),
+        "not till it's picked"
+    );
+    let y = row(&spaces, "cargo test");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains(why) && !text.contains("Stop…"), "{text}");
 }
 
 #[test]

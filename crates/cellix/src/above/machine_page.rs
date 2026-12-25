@@ -493,13 +493,14 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
     let folder = wrapped(&super::tilde(&asked.folder, None), false);
     let body = [
         wrapped(&asked.started(), false),
-        wrapped(&asked.told(), false),
+        wrapped(&asked.asks(), false),
     ]
     .concat();
+    let more = (asked.hidden() > 0).then(|| format!("and {} more", asked.hidden()));
     let (stop, keep) = ("Stop the Job", "Keep Running");
     let buttons = ink.button_width(stop) + ink.button_width(keep) + 1;
     // A row of air above, between the three parts, and below.
-    let needed = (title.len() + folder.len() + body.len() + 5) as u16;
+    let needed = (title.len() + folder.len() + body.len() + 5 + usize::from(more.is_some())) as u16;
     let whole = needed <= area.h && buttons <= inner;
     let lines: Vec<(String, bool)> = if whole {
         let title = title.into_iter().map(|words| (words, true));
@@ -512,7 +513,8 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
         let small = wrapped("Make the window larger to stop this job.", false);
         small.into_iter().map(|words| (words, false)).collect()
     };
-    let high = (lines.len() as u16 + 4).min(area.h);
+    let more = more.filter(|_| whole);
+    let high = (lines.len() as u16 + 4 + u16::from(more.is_some())).min(area.h);
     let x = area.x + area.w.saturating_sub(wide) / 2;
     let top = area.h.saturating_sub(high) / 2;
     if ink.measure.in_cells() {
@@ -530,6 +532,10 @@ pub(super) fn question(ink: &mut Ink, asked: &Asked) {
     for (words, bold) in &lines {
         let color = if *bold { theme.text.fg } else { quiet };
         ink.words((left, r), words, (color, *bold, 100), right);
+        r += 1;
+    }
+    if let Some(label) = &more {
+        ink.button((left, r), label, false, Hit::EveryName);
         r += 1;
     }
     let r = (r + 1).min(top + high.saturating_sub(2));
@@ -591,6 +597,8 @@ fn list(
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
     let mut r = r + 1;
+    // Drawn over the rows once they're all down: the row pointed at, else the one picked.
+    let mut reason: Option<(bool, f32, u16, &str)> = None;
     for line in page.lines() {
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
@@ -605,6 +613,11 @@ fn list(
             &Named::Machine(line.key.clone()),
         );
         let chosen = page.picked.as_ref() == Some(&line.key);
+        if let Some(why) = &line.why
+            && (on || chosen && !reason.is_some_and(|(pointed, ..)| pointed))
+        {
+            reason = Some((on, f32::from(at + 3), r, why));
+        }
         let ground = match () {
             () if chosen => theme.tint,
             () if on => theme.row_hover,
@@ -692,6 +705,9 @@ fn list(
         }
         ink.ground = theme.text.bg;
         r += 1;
+    }
+    if let Some((_, at, r, why)) = reason {
+        tip(ink, (at, r, right), why);
     }
     r
 }

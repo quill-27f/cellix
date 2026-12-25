@@ -451,6 +451,8 @@ pub enum Hit {
     /// The question's two answers.
     KeepRunning,
     StopJob,
+    /// Every name of what the question would end.
+    EveryName,
 }
 
 /// Allow or Deny on a row, with what the row was drawn from: the hash of the request's words

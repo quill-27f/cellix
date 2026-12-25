@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 
 use cellix_render::Icon;
 
-use crate::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
+use crate::machine::{
+    Busy, Ends, Held, Job, Load, Machine, MemoryIs, ProcId, Stop, Why, Workspace,
+};
 
 /// What the small graphs go back.
 pub const HISTORY: Duration = Duration::from_secs(600);
@@ -353,6 +355,10 @@ pub struct Asked {
     pub by: String,
     pub since: u64,
     pub memory: Load,
+    /// What it was said a stop would ask to end.
+    pub ends: Ends,
+    /// Whether every name of that is said, not the first few.
+    pub all: bool,
     /// Whether the keyboard is on Stop, not on Keep Running.
     pub on_stop: bool,
 }
@@ -528,6 +534,7 @@ impl Page {
                 part: place.partial,
                 ended: false,
                 act: None,
+                why: None,
             });
             if !open {
                 continue;
@@ -548,6 +555,7 @@ impl Page {
                     part: false,
                     ended: false,
                     act: Some(Act::GoTo(folder.clone(), held.socket.clone())),
+                    why: None,
                 });
                 rows.extend(held.jobs.iter().map(|job| Line {
                     key: Key::Job(job.id),
@@ -560,7 +568,8 @@ impl Page {
                     load: job.load,
                     part: false,
                     ended: false,
-                    act: job.stops.then_some(Act::AskStop(job.id)),
+                    act: ends_of(job).map(|_| Act::AskStop(job.id)),
+                    why: why_of(job),
                 }));
             }
             // What runs in these couldn't be told: they're named, with no figure of their own.
@@ -591,6 +600,7 @@ impl Page {
                     part: true,
                     ended: false,
                     act: None,
+                    why: None,
                 }
             }));
             let others = [
@@ -619,6 +629,7 @@ impl Page {
                         part: false,
                         ended: false,
                         act: None,
+                        why: None,
                     });
                 }
             }
@@ -641,6 +652,7 @@ impl Page {
             part: false,
             ended: false,
             act: None,
+            why: None,
         });
         rows
     }
@@ -666,8 +678,8 @@ impl Page {
     pub fn ask_stop(&mut self, id: ProcId, serial: u64) {
         self.asking = self
             .find_job(id)
-            .filter(|(.., job)| job.stops)
-            .map(|(w, held, job)| Asked {
+            .and_then(|(w, held, job)| Some((w, held, job, ends_of(job)?.clone())))
+            .map(|(w, held, job, ends)| Asked {
                 id,
                 folder: w.folder.clone(),
                 socket: held.socket.clone(),
@@ -676,6 +688,8 @@ impl Page {
                 by: held.name.clone(),
                 since: job.since.as_secs(),
                 memory: job.load,
+                ends,
+                all: false,
                 on_stop: false,
             });
     }
@@ -687,6 +701,13 @@ impl Page {
         }
     }
 
+    /// Says every name in the question, where it left some out.
+    pub fn say_all(&mut self) {
+        if let Some(asked) = &mut self.asking {
+            asked.all = true;
+        }
+    }
+
     /// Moves the keyboard between the question's buttons.
     pub fn other_answer(&mut self) {
         if let Some(asked) = &mut self.asking {
@@ -695,16 +716,22 @@ impl Page {
     }
 
     /// Takes the question down: the job to stop, where it was answered so and it's still the
-    /// one asked about, in the same session of the same workspace, and may be stopped.
-    pub fn answer(&mut self, stop: bool) -> Option<Result<(PathBuf, PathBuf, ProcId), Refused>> {
+    /// one asked about, in the same session of the same workspace, and may be stopped. With it
+    /// goes what the question offered, never a later reading's: the order refuses another.
+    pub fn answer(
+        &mut self,
+        stop: bool,
+    ) -> Option<Result<(PathBuf, PathBuf, ProcId, u64), Refused>> {
         let asked = self.asking.take()?;
         stop.then(|| match self.find_job(asked.id) {
             None if self.busy.as_ref().is_some_and(incomplete) => Err(Refused::Changed),
             None => Err(Refused::Ended),
             Some((w, held, job))
-                if w.folder == asked.folder && held.socket == asked.socket && job.stops =>
+                if w.folder == asked.folder
+                    && held.socket == asked.socket
+                    && ends_of(job).is_some() =>
             {
-                Ok((asked.folder, asked.socket, asked.id))
+                Ok((asked.folder, asked.socket, asked.id, asked.ends.offer))
             }
             Some(_) => Err(Refused::Changed),
         })
@@ -766,6 +793,8 @@ pub struct Line {
     pub ended: bool,
     /// What its button does, where it has one.
     pub act: Option<Act>,
+    /// Why a job that runs has no Stop, said where it's pointed at or picked.
+    pub why: Option<String>,
 }
 
 pub fn name_of(folder: &Path) -> String {
@@ -1015,13 +1044,67 @@ impl Asked {
         )
     }
 
-    /// Who hears of it.
-    pub fn told(&self) -> String {
-        format!(
-            "{} sees that it was stopped. Nothing else is stopped.",
-            self.by
-        )
+    /// What's asked to end: the files that run, the first few of many, the compilers of the
+    /// builds among them, and how many processes that is now.
+    pub fn asks(&self) -> String {
+        let ends = &self.ends;
+        let hidden = self.hidden();
+        let mut said: Vec<String> = ends.names[..ends.names.len() - hidden].to_vec();
+        if hidden > 0 {
+            said.push(format!("{hidden} more"));
+        }
+        said.extend((ends.compilers_of.iter()).map(|build| format!("{build}’s compilers")));
+        let said = match said.as_slice() {
+            [] => "it".to_string(),
+            [one] => one.clone(),
+            [one, other] => format!("{one} and {other}"),
+            [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+        };
+        let processes = match ends.processes {
+            1 => "1 process".to_string(),
+            many => format!("{many} processes"),
+        };
+        format!("Asks {said} to end: {processes} now.")
     }
+
+    /// How many names the question leaves out till it's asked for them.
+    pub fn hidden(&self) -> usize {
+        match self.all {
+            true => 0,
+            false => self.ends.names.len().saturating_sub(NAMES),
+        }
+    }
+}
+
+/// The most names the question says before "and N more".
+const NAMES: usize = 5;
+
+/// What a stop of `job` would ask to end, where it's offered one.
+fn ends_of(job: &Job) -> Option<&Ends> {
+    match &job.stop {
+        Some(Stop::Ends(ends)) if job.stops => Some(ends),
+        _ => None,
+    }
+}
+
+/// Why `job` has no Stop, where its reading says.
+fn why_of(job: &Job) -> Option<String> {
+    let Some(Stop::Not(why)) = &job.stop else {
+        return None;
+    };
+    Some(match why {
+        Why::Doubt => "Can’t be stopped just now: not all of this machine can be read".into(),
+        Why::Tests => "Can’t be stopped here: its tests run programs Cellix doesn’t know. \
+                       Go to its tab."
+            .into(),
+        Why::Interpreter(name) => format!("Runs in {name}: stop it from its agent’s tab"),
+        Why::Unknown => "Runs a program Cellix doesn’t know: stop it from its agent’s tab".into(),
+        Why::Cellix => "Runs Cellix itself: stop it there".into(),
+        Why::Unconfirmed => "Can’t confirm which session holds it".into(),
+        Why::AgentUnsure => "Its agent can’t be told from its work".into(),
+        Why::System => "This Linux can’t stop one process for sure".into(),
+        Why::Elsewhere => "Stop it from Cellix in the terminal, or from its agent’s tab".into(),
+    })
 }
 
 #[cfg(test)]
