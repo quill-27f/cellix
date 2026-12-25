@@ -4444,6 +4444,41 @@ pub fn hit(
     }
 }
 
+/// The comments whose latest answer has its last words inside `area` with the list scrolled to
+/// `top`. A card's frame and its buttons aren't its words: a short card has none of them.
+pub fn answers_in_view(area: Rect, shown: Shown, top: usize, measure: &dyn Measure) -> Vec<u32> {
+    let width = text_width(area, shown.4, measure);
+    let all = lines(shown, width, measure);
+    let top = top.min(last_of(all.len(), area.h));
+    let seen = top..top + usize::from(area.h);
+    // Each card's last row of its latest answer; one with no words but its verdict's ends there.
+    let mut ends: Vec<(u32, usize)> = Vec::new();
+    let mut answer = None;
+    for (at, line) in all.iter().enumerate() {
+        match line {
+            Line::Answer(id, .., own) => {
+                answer = (!own).then_some(*id);
+                if !own {
+                    ends.retain(|(card, _)| card != id);
+                    ends.push((*id, at));
+                }
+            }
+            Line::Reply(id, _) | Line::Proposed(id, _) | Line::Picture { thread: id, .. }
+                if answer == Some(*id) =>
+            {
+                if let Some(end) = ends.last_mut() {
+                    end.1 = at;
+                }
+            }
+            _ => {}
+        }
+    }
+    (ends.into_iter())
+        .filter(|(_, at)| seen.contains(at))
+        .map(|(id, _)| id)
+        .collect()
+}
+
 pub fn draw(
     grid: &mut Grid,
     area: Rect,

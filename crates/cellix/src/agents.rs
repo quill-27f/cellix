@@ -774,6 +774,11 @@ impl Agents {
         take
     }
 
+    /// What the workers of `session` ask now, the newest last: who, and in what words.
+    pub fn workers_ask(&self, session: &str) -> &[(String, String)] {
+        self.asking.get(session).map_or(&[], Vec::as_slice)
+    }
+
     pub fn update(&mut self, event: AgentEvent) {
         match event.state {
             AgentState::Working | AgentState::NeedsYou => self.finished = None,

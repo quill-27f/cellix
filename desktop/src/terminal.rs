@@ -424,14 +424,21 @@ fn refused_of(summary: &cellix_wire::Summary) -> Option<String> {
 /// What a Go to Tab says where what it opens has gone, as the workspace's own list says it.
 const GONE: &str = "That request is gone: it was answered or withdrawn.";
 
-/// A Summary's waiting items as Desktop's alerts: no more than a hundred, titles without
-/// control characters and cut at 160, ids that stand for the item's key and never show it.
+/// Whether a kind needs the person, by the rule the workspace's own bar and bell go by, not by
+/// what an older Cellix's report says of it (#287).
+fn needs_you(kind: &str) -> bool {
+    cellix_components::want::Want::of_kind(kind).needs_you()
+}
+
+/// A Summary's waiting items as Desktop's alerts: no more than a hundred, requests before news
+/// (`want::listed`), titles without control characters and cut at 160, ids that stand for the
+/// item's key and never show it.
 fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
     use cellix_wire::InboxKind as Kind;
     use std::hash::{Hash, Hasher};
-    let items = &summary.inbox[summary.inbox.len().saturating_sub(100)..];
-    items
-        .iter()
+    let needs = |item: &cellix_wire::InboxItem| needs_you(&format!("{:?}", item.kind));
+    cellix_components::want::listed(&summary.inbox, needs)
+        .into_iter()
         .map(|item| {
             let mut id = std::collections::hash_map::DefaultHasher::new();
             item.key.hash(&mut id);
@@ -447,10 +454,11 @@ fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
                     .filter(|c| !c.is_control())
                     .take(160)
                     .collect(),
-                needs: !matches!(item.kind, Kind::Finished | Kind::TestFailed | Kind::Context),
+                needs: needs_you(&format!("{:?}", item.kind)),
                 kind: format!("{:?}", item.kind),
                 age: item.ago_ms / 1000,
                 key: Some(item.key.clone()),
+                occurrence: item.occurrence,
                 // An ask's detail is the agent's name (`square_asks`, `note_agent`), a plan's
                 // its author's before its file's (`note_plan`); others' say something else.
                 who: matches!(item.kind, Kind::Permission | Kind::Plan | Kind::Question)
@@ -491,7 +499,7 @@ impl Snapshot {
                     self.open_settings = true;
                 } else if byte == b'\\'
                     && let Some(data) = self.partial[PREFIX.len()..].strip_prefix(b"inbox;")
-                    && let Ok(items) = serde_json::from_slice::<Vec<crate::alerts::Item>>(data)
+                    && let Ok(mut items) = serde_json::from_slice::<Vec<crate::alerts::Item>>(data)
                     && items.len() <= 100
                     && items.iter().all(|i| {
                         i.id.len() == 16
@@ -501,6 +509,9 @@ impl Snapshot {
                             && !i.title.chars().any(char::is_control)
                     })
                 {
+                    for item in &mut items {
+                        item.needs = needs_you(&item.kind);
+                    }
                     self.items = items;
                     self.at = Some(std::time::Instant::now());
                 }
@@ -1155,6 +1166,29 @@ impl Terminal {
         self.go_when_live(true);
     }
 
+    /// Dismiss on Desktop's Notifications: its server lets go of what waits under `key`, only
+    /// while it's the `occurrence` shown. A server before 1.34 can't tell which was meant, and
+    /// isn't asked.
+    pub(super) fn dismiss(&mut self, key: &str, occurrence: u64) -> crate::alerts::Dismissed {
+        use crate::alerts::Dismissed;
+        let Some(view) = self.view.as_mut() else {
+            return Dismissed::Failed;
+        };
+        let takes = (view.welcome()).is_some_and(|w| w.minor >= cellix_wire::STOP_CHECKED_SINCE);
+        if !takes || occurrence == 0 {
+            return Dismissed::Unknown;
+        }
+        let command = cellix_wire::WireCommand::DismissShown {
+            key: key.to_owned(),
+            occurrence,
+        };
+        if view.send(&cellix_wire::ClientMsg::Command(command)) {
+            Dismissed::Told
+        } else {
+            Dismissed::Failed
+        }
+    }
+
     /// Lets go of a Go to Tab held for the workspace to be back: the person went to another
     /// tab or pressed another row, so nothing opens under them later.
     pub(super) fn drop_going(&mut self) {
@@ -1701,6 +1735,15 @@ impl Terminal {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub(super) fn visual_view(&mut self) -> Option<&mut crate::cellix_view::CellixView> {
         self.view.as_mut()
+    }
+
+    /// The words its workspace shows, for a test that only looks.
+    #[cfg(all(test, unix, feature = "cli-smoke"))]
+    pub(super) fn shown_text(&self) -> String {
+        (self.view.as_ref())
+            .and_then(|view| view.grid())
+            .map(|grid| grid.text())
+            .unwrap_or_default()
     }
 
     pub(super) fn send(&mut self, data: Vec<u8>) {
@@ -5794,7 +5837,9 @@ fn desktop_reads_quit_compass_and_bounded_alerts_from_the_server_summary() {
     assert!(alerts[0].title.starts_with("Row 5"));
     assert!(!alerts[0].needs);
     assert!(alerts[99].needs);
-    for alert in &alerts {
+    assert_eq!(alerts.iter().filter(|a| a.needs).count(), 1);
+    for (n, alert) in (5..).zip(&alerts) {
+        assert!(alert.title.starts_with(&format!("Row {n}")), "in order");
         assert_eq!(alert.title.chars().count(), 160);
         assert!(!alert.title.chars().any(char::is_control));
         assert_eq!(alert.age, 3);

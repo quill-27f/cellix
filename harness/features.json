@@ -11920,14 +11920,14 @@
   {
     "id": "agent-clash-port",
     "milestone": 15,
-    "title": "With real processes, a port one agent's server holds and another agent's command wants is said on the bar, in the inbox as needing the person, and on both agents' rows, both named with the port, and goes once it's over",
+    "title": "With real processes, a port one agent's server holds and another agent's command wants is said on the bar, in the inbox as news, and on both agents' rows, both named with the port, and goes once it's over",
     "test": "a_port_one_agent_holds_and_another_wants_is_said_with_both_names",
     "passes": true
   },
   {
     "id": "agent-clash-file",
     "milestone": 15,
-    "title": "With real processes, a database file two agents both hold open to write is said with both names and the file",
+    "title": "With real processes, a database file two agents both hold open to write is said on both agents' rows, quietly, and not in the inbox, the bell or the bar (#287)",
     "test": "a_database_two_agents_write_is_said_with_its_name",
     "passes": true
   },
@@ -22213,6 +22213,51 @@
     "milestone": 17,
     "title": "A copy of the comments before is never written with others",
     "test": "a_copy_of_the_comments_before_is_never_written_with_others",
+    "passes": true
+  },
+  {
+    "id": "desktop-dismiss-reaches-the-workspace",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "Dismiss on Desktop's Notifications lets go of the request in the workspace too: its bar, the bell, the row and the card together, and the agent's next ask shows again (#287)",
+    "test": "a_dismiss_in_desktop_leaves_the_workspaces_bar_too",
+    "passes": true
+  },
+  {
+    "id": "desktop-dismiss-claims-what-was-told",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "A Dismiss its server can't take stays and says so, one pressed while the workspace is away shows again if it still stands, and another request under the same key shows (#287)",
+    "test": "a_dismiss_claims_only_what_the_workspaces_server_was_told",
+    "passes": true
+  },
+  {
+    "id": "desktop-kinds-read-the-same",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "Each kind of news or request reads the same on Desktop's row, bell and Notifications page, also once its workspace has been in front (#287)",
+    "test": "each_kind_reads_the_same_on_the_row_the_bell_and_the_page",
+    "passes": true
+  },
+  {
+    "id": "needs-you-one-rule",
+    "milestone": 17,
+    "title": "\"An agent needs you\" is said only where one stands still until the person acts, by one rule for the bar, the bell, the tile and Desktop, for every kind (#287)",
+    "test": "every_kind_needs_the_person_everywhere_or_nowhere",
+    "passes": true
+  },
+  {
+    "id": "reply-read-anywhere",
+    "milestone": 17,
+    "title": "An answer to a comment is news until it's read, in Comments, by opening its card or by answering (#287)",
+    "test": "an_answer_to_a_comment_is_news_until_its_read_anywhere",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-several",
+    "milestone": 17,
+    "title": "An agent that meets others in several places says the first on its row and how many more (#287)",
+    "test": "an_agent_in_several_clashes_says_how_many_more",
     "passes": true
   }
 ]

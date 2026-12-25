@@ -1751,8 +1751,9 @@ same dot at the same size, where a dot half that size stood. What it says is the
 thing any of its tabs says, and the Agents icon's alert and the status bar count the same
 way: a tab asking stood beside a tile that said "done just now" once another agent's news from
 the same process had taken the asking one's place among the agents (`App::needing_you`). What
-waits in a workspace's Inbox and no tab's mark shows, an agent's answer to a comment, gives its
-tile the needs-you dot too, so the bar names where the next step is. A failed test run doesn't:
+waits in a workspace's Inbox and no tab's mark shows, as a plan to review, gives its tile the
+needs-you dot too, so the bar names where the next step is. An answer to a comment doesn't since
+24 December 2026 (#287), nor does a failed test run:
 it's news, listed with finished turns, since the agent that ran it works on and nothing waits on
 the person (11 December 2026, after a workspace said "needs you" for a run in an agent's own
 background that the person could do nothing about). So is what ended with the server on a
@@ -4348,14 +4349,20 @@ side of the same work, by what changed.
 
 ### What a notification wants (#127)
 
-Every notification says at a glance what it wants of the person, one of four, the same in
+**"Needs you" is said only where something stands still until the person acts** (24 December
+2026, #287: "there is no action for me to take for these things"). `Want::needs_you` decides it,
+once, for the bar, the bell, the tile and Desktop: approval and a question do, the rest is news.
+
+Every notification says at a glance what it wants of the person, one of five, the same in
 Desktop, a pixel terminal and the cell tier (`cellix_components::want::Want`, the person's
 pick of three options on 18 December 2026): approval to give (a request for leave, a plan,
-Compass's yes), a question to answer, something that failed (a test run, two agents meeting),
-and something done (a finished turn, a reply, context news). Each has one colour from the
+Compass's yes), a question to answer, something that failed (a test run), something done (a
+finished turn, a reply, context news) and something to know (two agents wanting one port: NOTE,
+in a stronger shade of the news colour, so its pill is no paler than the rest, with the Ports
+icon, `!` on cells and in Desktop). Each has one colour from the
 theme, approval's amber (`Theme::approval`, apart from failure's red) and the accent, the red
 and the green; a verb in a pill of that colour, APPROVE, ANSWER, FAILED, DONE; and a shape of
-its own, a ring round a dot, a question mark, a cross, a tick, so the four differ without
+its own, a ring round a dot, a question mark, a cross, a tick, so they differ without
 colour. A row leads with its pill, every pill as wide as the widest verb's so the titles line
 up, with more than 8 px of air before the shape and after the verb; on cells the pill is the
 shape's character and the verb (`◉ APPROVE`, `? ANSWER`, `✗ FAILED`, `✓ DONE`; a plain
@@ -4395,7 +4402,16 @@ The first two tint the whole row in their colour, amber or red, and a selected r
 edge (the person's pick A on the #171 canvas). Done is news, so it stays calm. A row under
 about twenty characters' room says it short, "Claude 2 needs you". A finished turn counts as
 seen once its workspace has been in front for two seconds, and leaves the line and the bell's
-count together. Connection trouble and its Retry are still said first, and the dot at the right
+count together; an answer to a comment only once it's read, which its server says. Dismiss on a
+card tells the workspace's server, as the × in its own Notifications does (`DismissShown`), so its
+bar, the bell, the row and the card let go together, of that request alone; the agent isn't
+answered, and its next question is a new one: what's let go of is the question, by who asks
+it, a helper or the agent, and its words or its owner's occurrence, until that one asks it no more. A press on a card is on what the card showed as it began,
+so a request come in its place meanwhile is untouched. Where the server can't be told, one from
+before 1.34, what needs the person stays and says so, and news goes from this Desktop alone, which
+the page says ("Dismissed here only"). One that couldn't be sent, or was dismissed while its
+workspace was away and still stands there, shows again, read or unread as it was. Desktop alone had hidden
+them, and the bar went on saying "An agent needs you (3)" (#287). Connection trouble and its Retry are still said first, and the dot at the right
 is the connection's alone: green when connected, otherwise a hollow ring, never amber, as
 amber is for what needs the person. Not yet built: the canvas's "working" line, connection
 trouble moving up after 15 s with the last ask kept ("Offline · Claude 2 asked…"), and the
@@ -4613,14 +4629,16 @@ number, `PORT=3000`, `localhost:3000`, `http.server 8000`). Three things are sai
   (`~/.claude`, `~/.codex`, …) and not the agent program itself, whose logs two of one agent
   share by design ("Claude Code and Codex both write dev.sqlite").
 
-Each is said once, as attention is: on the bar, in the inbox as its own kind (`Kind::Clash`,
-in the warning colour, counted with what needs the person, a notification when Cellix isn't in
+A file is said only on both agents' rows, in the quiet colour, as there's nothing for the person
+to do about it (24 December 2026, #287: three of them had read "An agent needs you (3)"). A port
+is news, said once: on the bar, in the inbox as its own kind (`Kind::Clash`, NOTE in the news
+colour, never counted with what needs the person, a notification when Cellix isn't in
 front, Go to Tab bringing the newcomer's tab forward), with the commands, cut to the program and
 its first words, and what goes wrong under it ("Codex's npm run dev will fail to start or reach
 Claude Code's node: give it another port"), and on each agent's row in the Agents list, under its
 name, in one shape, naming the other ("Wants port 3000, which Claude Code holds", "Holds port
-3000, which Codex wants"; an ask outranks it there). It leaves the inbox once the look no longer
-finds it. Elsewhere than macOS and Linux nothing is looked at.
+3000, which Codex wants"; an ask outranks it there). A row in several says the first, a port
+before a file, "and 1 more". It leaves the inbox once the look no longer finds it. Elsewhere than macOS and Linux nothing is looked at.
 
 The Agents and Comments toolbar icons use the alert colour themselves when attention is due.
 A separate dot above the icon crowded the header rule and covered the robot's antenna. The tab
@@ -4668,10 +4686,12 @@ lock screen.
 What waits for the person, in any workspace, is kept as it happens: an agent asking leave to
 run something, a plan to review, a finished turn, an agent's answer to a comment, a failed test
 run. Each workspace keeps its own list and drops what's dealt with (answered, approved, resolved,
-a passing run, or opened when it only wanted seeing). Notifications, a tab of the layer above
+a passing run, or opened when it only wanted seeing; an answer to a comment also once its
+own last words are in view in Comments in the window in front, or it's answered; opening its
+thread brings them into view and reads nothing by itself). Notifications, a tab of the layer above
 the workspaces (below), behind a bell at the right end of the status bar as in VS Code, lists
-them all, and a press goes to the workspace and opens the thing. Only an agent asking, a plan and
-an answer to a comment stand under NEEDS YOU; a finished turn and a failed test run are listed
+them all, and a press goes to the workspace and opens the thing. Only an agent asking and a plan
+stand under NEEDS YOU, with what Compass has; the rest is news, listed
 under FINISHED, and Clear finished lets both go. A test run is a part of a command (between
 `;`, `&&`, `||`, `|` and new lines) that starts with a test program, past its `VAR=value`
 settings and an `env`, `time` or `exec` (`hook::test_part`): until then any command holding one
@@ -4950,7 +4970,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   one not open here forgets it was open, as a tile's × does. A card of its own at the end opens
   the New Workspace picker. Three cards to a row from 120 columns, two from 70, else one.
 - **All projects**: Compass's (below), moved here whole.
-- **Notifications**: what needs the person (permission, a plan, an answer, and what Compass
+- **Notifications**: what needs the person (permission, a question, a plan, and what Compass
   has in a tracked project, grouped under the project's name, "Open in Compass" and no ×) under
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order
   its newest came. Chips show All, Needs you or Finished with their counts, and "Every workspace
@@ -8182,8 +8202,8 @@ may start a broker. The client emits a ready report after its first frame. Windo
 uses a nonpersistent marker and cannot reattach to a vanished local ConPTY session.
 An independent shell has its own lifetime. Reconnect never replays input.
 
-While embedded, the inbox mirrors the latest hundred entries to Desktop using a
-bounded OSC report. It omits command details and comment bodies. The desktop keeps
+While embedded, the inbox mirrors a hundred entries at most to Desktop, what needs the
+person before any news and the newest of each, using a bounded OSC report. It omits command details and comment bodies. The desktop keeps
 read and dismissed state locally, labels stale sources and coalesces background
 system notifications without putting project content in a system banner. Returning
 to a workspace still requires a separate action to answer a prompt.

@@ -744,6 +744,7 @@ impl App {
             if let Some(i) = shown {
                 if self.dock.active == Some(i) {
                     self.draw_pane_view(grid, (r, screen, screen), record);
+                    self.note_answers_drawn(screen, record);
                 } else {
                     let from = grid.painted_so_far();
                     self.draw_program(

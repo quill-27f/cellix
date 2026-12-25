@@ -95,7 +95,9 @@ fn a_port_one_agent_holds_and_another_wants_is_said_with_both_names() {
         "{}",
         item.detail
     );
-    assert!(item.kind.needs_you(), "it's the person's to sort out");
+    // News: no agent stands still over it until the person acts (24 December 2026).
+    assert!(!item.kind.needs_you(), "nothing waits on the person");
+    assert_eq!(app.needing_you(), 0);
     assert!(screen(&app).text().contains(&item.title), "said on the bar");
     app.run(Command::ListAgents);
     let text = screen(&app).text();
@@ -115,7 +117,9 @@ fn a_port_one_agent_holds_and_another_wants_is_said_with_both_names() {
 }
 
 /// Two agents' programs hold one SQLite file open to write, outside both their folders: said
-/// with both names and the file.
+/// on each one's row with the other's name and the file, quietly, and nowhere else, as there's
+/// nothing for the person to do ("These things are not really waiting for me", 24 December
+/// 2026). Three of them had the bar say "An agent needs you (3)" (#287).
 #[test]
 fn a_database_two_agents_write_is_said_with_its_name() {
     let dir = tempfile::tempdir().unwrap();
@@ -131,11 +135,119 @@ fn a_database_two_agents_write_is_said_with_its_name() {
     );
     agent(&mut app, "Claude Code", "s-claude", &write);
     agent(&mut app, "Codex", "s-codex", &write);
-    let key = format!("clash:file:{}", db.display());
+    app.run(Command::ListAgents);
     wait(&mut app, "the file's clash", |app| {
-        app.inbox.items.iter().any(|w| w.key == key)
+        let text = screen(app).text();
+        text.contains("Writes shop.sqlite, as Codex does")
+            && text.contains("Writes shop.sqlite, as Claude Code does")
     });
-    let item = app.inbox.items.iter().find(|w| w.key == key).unwrap();
-    assert_eq!(item.title, "Claude Code and Codex both write shop.sqlite");
-    assert!(item.detail.contains("shop.sqlite"), "{}", item.detail);
+    assert!(app.inbox.items.is_empty(), "{:?}", app.inbox.items);
+    assert_eq!(app.needing_you(), 0);
+    let bar = screen(&app).row_text(app.size().1 - 1);
+    assert!(
+        !bar.contains("needs you") && !bar.contains("shop.sqlite"),
+        "{bar}"
+    );
+    assert!(app.agent_rows().iter().all(|row| !row.warn), "quietly");
+}
+
+/// An agent that meets others in several places says the first on its row, a port before a
+/// file, and how many more: one line had hidden the third of three (#287).
+#[test]
+fn an_agent_in_several_clashes_says_how_many_more() {
+    use crate::clash::Clash;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 44));
+    let who = |name: &str| (name.to_string(), "python3".to_string());
+    let file = |name: &str| Clash::File {
+        path: dir.path().join(name),
+        first: who("Claude Code"),
+        second: who("Codex"),
+    };
+    app.clashes.now = vec![file("a.db"), file("b.db")];
+    let line = |app: &App, name: &str| app.clash_line(name).unwrap();
+    assert_eq!(
+        line(&app, "Codex"),
+        ("Writes a.db, as Claude Code does and 1 more".into(), false)
+    );
+    app.clashes.now.push(Clash::Wants {
+        port: 3000,
+        holder: who("Claude Code"),
+        wants: who("Codex"),
+    });
+    assert_eq!(
+        line(&app, "Codex"),
+        (
+            "Wants port 3000, which Claude Code holds and 2 more".into(),
+            true
+        )
+    );
+}
+
+/// A port's clash is that port, how the two meet and who they are. Another agent in the place
+/// of one, or both listening now, is a new one in the old one's row, though that was let go of;
+/// the same look again, or the two named the other way round, says nothing (codex-review,
+/// #287: the row went on naming the agent that had left).
+#[test]
+fn a_ports_clash_is_new_when_who_meets_or_how_changes() {
+    use crate::clash::Clash;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (150, 44));
+    let who = |name: &str| (name.to_string(), "python3".to_string());
+    let wants = |holder: &str, wants: &str| Clash::Wants {
+        port: 3000,
+        holder: who(holder),
+        wants: who(wants),
+    };
+    let both = |first: &str, second: &str| Clash::Port {
+        port: 3000,
+        first: who(first),
+        second: who(second),
+    };
+    let row = |app: &App| {
+        let found: Vec<_> = app.inbox.items.iter().collect();
+        assert!(found.len() <= 1, "{found:?}");
+        found.first().map(|w| (w.title.clone(), w.occurrence))
+    };
+    app.take_clashes(vec![wants("Claude Code", "Codex")]);
+    let (title, first) = row(&app).unwrap();
+    assert_eq!(title, "Codex and Claude Code both want port 3000");
+    assert!(
+        !app.take_clashes(vec![wants("Claude Code", "Codex")]),
+        "quiet"
+    );
+    assert_eq!(row(&app).unwrap().1, first);
+    // Now Codex holds it and Claude Code wants it: other words, and another to go to, whether
+    // or not the first was let go of.
+    for let_go in [false, true] {
+        app.take_clashes(vec![wants("Claude Code", "Codex")]);
+        let before = row(&app).unwrap().1;
+        if let_go {
+            app.inbox.dismiss("clash:port:3000");
+        }
+        assert!(app.take_clashes(vec![wants("Codex", "Claude Code")]));
+        let (title, after) = row(&app).unwrap();
+        assert_eq!(title, "Claude Code and Codex both want port 3000");
+        assert_ne!(after, before);
+        let to = &app.inbox.items[0].target;
+        assert!(matches!(to, crate::inbox::Target::Session(name) if name == "Claude Code"));
+    }
+    app.take_clashes(vec![wants("Claude Code", "Codex")]);
+    let first = row(&app).unwrap().1;
+    // Codex went, and Gemini wants it.
+    assert!(app.take_clashes(vec![wants("Claude Code", "Gemini")]));
+    let (title, second) = row(&app).unwrap();
+    assert_eq!(title, "Gemini and Claude Code both want port 3000");
+    assert_ne!(second, first, "unread again");
+    // Let go of, it stays out until it's another.
+    app.inbox.dismiss("clash:port:3000");
+    app.take_clashes(vec![wants("Claude Code", "Gemini")]);
+    assert_eq!(row(&app), None);
+    app.take_clashes(vec![both("Claude Code", "Gemini")]);
+    let (title, third) = row(&app).unwrap();
+    assert_eq!(title, "Claude Code and Gemini both listen on port 3000");
+    app.take_clashes(vec![both("Gemini", "Claude Code")]);
+    assert_eq!(row(&app).unwrap().1, third, "the same two");
+    app.take_clashes(Vec::new());
+    assert_eq!(row(&app), None);
 }

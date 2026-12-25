@@ -2147,8 +2147,8 @@ impl DesktopInbox {
         announce: Option<&[String]>,
     ) -> io::Result<()> {
         use std::hash::{Hash, Hasher};
-        let items = &items[items.len().saturating_sub(100)..];
-        if self.previous.as_deref() == Some(items) {
+        let items = cellix_components::want::listed(items, |item| item.kind.needs_you());
+        if (self.previous.as_ref()).is_some_and(|sent| sent.iter().eq(items.iter().copied())) {
             return Ok(());
         }
         let now = Instant::now();
@@ -2164,7 +2164,7 @@ impl DesktopInbox {
             serde_json::to_string(&rows)?
         )?;
         out.flush()?;
-        self.previous = Some(items.to_vec());
+        self.previous = Some(items.into_iter().cloned().collect());
         Ok(())
     }
 }

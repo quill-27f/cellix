@@ -4233,7 +4233,8 @@ def agent_worktrees(scratch):
 def agent_clashes(scratch):
     """Two agents meeting on a port: a stand-in Claude Code serves on a real port, a stand-in
     Codex starts its dev server on the same one. Cellix's own look names both and the port on
-    the bar, on each one's row in the Agents list, and in Notifications."""
+    the bar, on each one's row in the Agents list, and in Notifications. With CELLIX_TOUR_FILES
+    both write two files instead, which only their rows say, quietly (#287)."""
     import socket
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -4248,7 +4249,10 @@ def agent_clashes(scratch):
     for name, (agent, args, code, said) in stand_ins.items():
         with open(f"{fake}/{name}", "w") as f:
             f.write("#!/bin/sh\n"
-                    f"python3 -c '{code}' {args} &\n"
+                    "if [ -n \"$CELLIX_TOUR_FILES\" ]; then\n"
+                    "  python3 -c 'import sys,time; f=[open(p,\"a\") for p in sys.argv[1:]]; time.sleep(300)' "
+                    "\"$CELLIX_TOUR_FILES/orders.sqlite\" \"$CELLIX_TOUR_FILES/stock.sqlite\" &\n"
+                    f"else python3 -c '{code}' {args} & fi\n"
                     "printf '{\"session_id\":\"cl-%s\",\"cwd\":\"%s\"}' \"$$\" \"$PWD\" | "
                     f"'{binary}' hook {agent}session-start > /dev/null 2>&1\n"
                     f"printf '{said}\\n'\nwait\n")
@@ -4261,6 +4265,17 @@ def agent_clashes(scratch):
           env=env, size="150x44")
     shoot("318-agent-clash-inbox", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
                                     ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+    light = {"env": env, "size": "150x44", "background": "eff1f5"}
+    shoot("317-agent-clash-row-light", [*both, *LIST_AGENTS, ["until", "which Claude Code holds"],
+                                        ["wait", 0.4]], CODE_FILE, **light)
+    shoot("318-agent-clash-inbox-light", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
+                                          ["wait", 0.4]], CODE_FILE, **light)
+    shared = f"{scratch}/clash-files"
+    os.makedirs(shared, exist_ok=True)
+    files = {**env, "CELLIX_TOUR_FILES": shared}
+    quiet = [*both, *LIST_AGENTS, ["until", "as Claude Code does and 1 more"], ["wait", 0.4]]
+    shoot("319-agent-clash-files", quiet, CODE_FILE, env=files, size="150x44")
+    shoot("319-agent-clash-files-light", quiet, CODE_FILE, **{**light, "env": files})
 
 
 def agents_roles(binary, scratch, code_file, note_file):

@@ -1521,6 +1521,16 @@ impl Choice {
     }
 }
 
+/// The inbox's key for an answer to comment `id`.
+fn reply_key(id: u32) -> String {
+    format!("reply:{id}")
+}
+
+/// Whether any answer to a comment is still news here.
+fn threads_waiting(inbox: &crate::inbox::Inbox) -> bool {
+    (inbox.items.iter()).any(|w| w.kind == Waits::Reply)
+}
+
 impl App {
     /// Forgets what this window was shown of its cards and its page's rows: drawn at another
     /// size, what it showed stands elsewhere, so a press waits for a frame shown at the new one
@@ -2816,6 +2826,13 @@ pub struct App {
     agent_program: Option<String>,
     /// Where the agents here meet on a port or a file, and the look for it under way.
     clashes: clashes::Watch,
+    /// Answers to comments whose last words a window in front of the person has shown in
+    /// Comments since the last poll, which lets go of their news (#287): each by its key and
+    /// the occurrence shown, so one come since stays.
+    replies_seen: RefCell<Vec<(String, u64)>>,
+    /// The comment being answered, and the answer that waited on it as Reply was pressed, by
+    /// its occurrence: sending reads that one, and not one come since.
+    answering: Option<(u32, u64)>,
     /// What listens on a port here, for the Ports tab.
     ports: port_list::Watch,
     /// What the person named tabs of the side pane, as the last run left them, until the
@@ -3042,6 +3059,8 @@ impl App {
             #[cfg(test)]
             agent_program: None,
             clashes: clashes::Watch::default(),
+            replies_seen: RefCell::default(),
+            answering: None,
             ports: port_list::Watch::default(),
             #[cfg(test)]
             turn_at: None,
@@ -5428,7 +5447,7 @@ impl App {
             self.say(error);
         }
         let scrolled = self.step_autoscroll(std::time::Instant::now());
-        let clashed = self.poll_clashes() | self.poll_ports();
+        let clashed = self.poll_clashes() | self.poll_ports() | self.read_seen_replies();
         let installed = self.installed.poll();
         let changed =
             self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
@@ -9136,6 +9155,9 @@ impl App {
                     if thread.for_plan {
                         thread.told = Some(thread.replies.len());
                     }
+                }
+                if let Some((_, answer)) = self.answering.take().filter(|(to, _)| *to == id) {
+                    self.read_answer(&reply_key(id), answer);
                 }
             }
             None => {
@@ -18181,7 +18203,7 @@ impl App {
     /// this workspace's inbox, which `square_asks` keeps square with the agents' news and the
     /// tabs' marks; what was heard since it was last made square is counted as it will be
     /// noted. Each had worked its own count out, and beside one another they said 1, 2 and 3
-    /// (to-do 65). An agent's answer to a comment and a plan to review need the person too.
+    /// (to-do 65). A plan to review needs the person too; an answer to a comment is news.
     pub fn needing_you(&self) -> usize {
         // What the next poll would let go isn't counted meanwhile.
         let noted = (self.inbox.items.iter())
@@ -18191,19 +18213,20 @@ impl App {
     }
 
     /// The agents and tabs here asking the person something that the inbox doesn't hold yet,
-    /// as the key their ask goes under, who asks, and what. Normally none, since `note_agent`
-    /// notes an ask as it's heard and a card's ask is noted as the card shows.
-    fn asks_not_noted(&self) -> Vec<(String, String, String)> {
+    /// as the row each gets. Normally none, since `note_agent` notes an ask as it's heard and
+    /// a card's ask is noted as the card shows.
+    /// Each with the worker of the agent that asks it, where one does.
+    fn asks_not_noted(&self) -> Vec<(Option<String>, Waiting)> {
         use cellix_agent::AgentState;
-        let noted = |key: &str| self.inbox.has(key) || self.inbox.let_go.contains(key);
-        let mut asks: Vec<(String, String, String)> = (self.agents.running.iter())
+        let mut asks: Vec<(Option<String>, Waiting)> = (self.agents.running.iter())
             .filter(|a| a.state == AgentState::NeedsYou)
             .filter(|a| a.detail != cellix_agent::hook::PLAN_WAITING)
-            .filter(|a| self.agent_tab(&a.session).is_some())
-            .filter(|a| !noted(&format!("ask:{}", a.session)))
-            .map(|a| {
-                let key = format!("ask:{}", a.session);
-                (key, a.agent.clone(), a.detail.clone())
+            .filter_map(|a| {
+                let tab = self.agent_tab(&a.session)?;
+                if self.inbox.has(&format!("ask:{}", a.session)) {
+                    return None;
+                }
+                self.ask_to_show(self.standing_asks(a, Some(tab)))
             })
             .collect();
         // A tab whose mark says it's asking though no agent's news here is about it: a card
@@ -18211,11 +18234,67 @@ impl App {
         // (A plan's agent asks by its news too, and its ask is the plan's.)
         for (index, session) in self.dock.sessions.iter().enumerate() {
             let key = format!("ask:tab:{}", session.tab_key());
-            if !noted(&key) && self.tab_asks_on_its_own(index, session) {
-                asks.push((key, session.label(), String::new()));
+            let ask = self.ask_row(key, &session.label(), "", None);
+            let noted = self.inbox.has(&ask.key) || self.inbox.was_let_go(None, &ask);
+            if !noted && self.tab_asks_on_its_own(index, session) {
+                asks.push((None, ask));
             }
         }
         asks
+    }
+
+    /// What an agent whose news is `event` asks now, the newest last, each with the worker that
+    /// asks it, or none where it's the agent itself or it isn't said who.
+    fn standing_asks(
+        &self,
+        event: &cellix_agent::AgentEvent,
+        tab: Option<usize>,
+    ) -> Vec<(Option<String>, Waiting)> {
+        let row = |words: &str| {
+            let key = format!("ask:{}", event.session);
+            self.ask_row(key, &event.agent, words, tab)
+        };
+        let workers = self.agents.workers_ask(&event.session);
+        if workers.is_empty() {
+            return vec![(None, row(&event.detail))];
+        }
+        (workers.iter())
+            .filter(|(_, words)| words != cellix_agent::hook::PLAN_WAITING)
+            .map(|(by, words)| (Some(by.clone()), row(words)))
+            .collect()
+    }
+
+    /// Of an agent's `standing` asks, the one its row says: the newest the person hasn't let
+    /// go of.
+    fn ask_to_show(
+        &self,
+        standing: Vec<(Option<String>, Waiting)>,
+    ) -> Option<(Option<String>, Waiting)> {
+        (standing.into_iter().rev())
+            .find(|(by, asked)| !self.inbox.was_let_go(by.as_deref(), asked))
+    }
+
+    /// The row of what `agent` asks in the words `said`, under `key`: one way to word it, so a
+    /// question let go of is known again wherever it's heard. An agent of the Agent Client
+    /// Protocol, in `tab`, counts its ask's changes itself: its row keeps the occurrence its
+    /// tab gave it, renewed at each (#172).
+    fn ask_row(&self, key: String, agent: &str, said: &str, tab: Option<usize>) -> Waiting {
+        let acp = tab.and_then(|i| self.dock.sessions[i].acp.as_ref());
+        let generic = said.is_empty() || said == "Needs your attention";
+        Waiting {
+            occurrence: (acp.and_then(|tab| tab.listed.as_ref()))
+                .map_or(0, |(_, occurrence)| *occurrence),
+            kind: asked_kind(agent, said, acp.is_some()),
+            key,
+            title: if generic {
+                format!("{agent} needs you")
+            } else {
+                said.to_string()
+            },
+            detail: agent.to_string(),
+            since: std::time::Instant::now(),
+            target: WaitTarget::Session(agent.to_string()),
+        }
     }
 
     /// A mark can arrive before an agent's own question, especially on
@@ -18252,46 +18331,21 @@ impl App {
         })
     }
 
-    /// Whether `agent` asks from a tab of the Agent Client Protocol's.
-    fn asks_over_acp(&self, agent: &str) -> bool {
-        (self.agents.running.iter())
-            .filter(|a| a.agent == agent)
-            .filter_map(|a| self.agent_tab(&a.session))
-            .any(|i| self.dock.sessions.get(i).is_some_and(|s| s.acp.is_some()))
-    }
-
     /// Makes the inbox's asks square with who is asking: one for each agent or tab that is,
     /// and none for one that has gone on, ended or closed. The bell, the bar, the tile and the
     /// Agents icon's alert then count one list.
     fn square_asks(&mut self) {
-        for (key, agent, detail) in self.asks_not_noted() {
-            let generic = detail.is_empty() || detail == "Needs your attention";
-            self.inbox.note(Waiting {
-                occurrence: 0,
-                kind: asked_kind(&agent, &detail, self.asks_over_acp(&agent)),
-                key,
-                title: if generic {
-                    format!("{agent} needs you")
-                } else {
-                    detail
-                },
-                detail: agent.clone(),
-                since: std::time::Instant::now(),
-                target: WaitTarget::Session(agent),
-            });
+        for (by, ask) in self.asks_not_noted() {
+            self.inbox.asked_by(&ask.key, by);
+            self.inbox.note(ask);
         }
-        let asking = |key: &str| self.still_asks(key);
         let gone: Vec<String> = (self.inbox.items.iter())
-            .filter(|w| !asking(&w.key))
             .map(|w| w.key.clone())
+            .chain(self.inbox.let_go_keys())
+            .filter(|key| !self.still_asks(key))
             .collect();
-        let let_go = (self.inbox.let_go.iter())
-            .filter(|key| asking(key))
-            .cloned()
-            .collect();
-        self.inbox.let_go = let_go;
         for key in gone {
-            self.inbox.drop_key(&key);
+            self.inbox.ask_over(&key);
         }
     }
 
@@ -18301,11 +18355,8 @@ impl App {
         use crate::dock::TabMark;
         let stopped = self.stopped_count();
         // What waits in the Inbox here and no tab's mark shows is on the tile too, so the bar
-        // names where the next step is: a failed test run, or an agent's answer to a comment.
-        // api-server's tile had no mark while "1 of 14 tests failed" waited (the review of
-        // `next` before 0.11.1, scene 140).
-        // The rule the bell's red is: anything but a finished turn needs the person. It's the
-        // count the bar and the bell say, from the inbox they read.
+        // names where the next step is. It's the count the bar and the bell say, from the inbox
+        // they read, of what an agent stands still for (`Want::needs_you`).
         if self.needing_you() > 0 {
             return TileState::NeedsYou;
         }
@@ -19890,6 +19941,7 @@ impl App {
         }
         let panel = self.dock_panel().unwrap_or(screen);
         self.draw_pane_view(grid, (area, screen, panel), record);
+        self.note_answers_drawn(panel, record);
         // A program's first row is painted the pane's ground from the line down, under what
         // it drew (`inset_program`), which took the line with it: beside the file
         // `draw_sheets` draws it again, and under the file this does, or a column of it was
@@ -20037,6 +20089,25 @@ impl App {
             let edge = Bounds::cells(f32::from(drawer.right()), 0.0, across, f32::from(drawer.h));
             grid.panel(edge, 0, Some(self.view.theme.border), None);
         }
+    }
+
+    /// Notes the answers whose last words this draw of the window has in view on `panel`, where
+    /// Comments is in front with nothing over it. Only a draw the window's to show says so:
+    /// Find draws the list too, into grids nobody sees, to look for a match (#287).
+    fn note_answers_drawn(&self, panel: Rect, record: Record) {
+        let seen = record.is_some()
+            && self.dock.front == Front::Comments
+            && self.window_focused()
+            && self.view.in_front
+            && self.nothing_over();
+        if !seen || !threads_waiting(&self.inbox) {
+            return;
+        }
+        let top = self.dock.tops.of(Front::Comments);
+        let read =
+            self.card_rows(|shown, measure| threads::answers_in_view(panel, shown, top, measure));
+        let news = |id: u32| Some((reply_key(id), self.reply_waiting(id)?));
+        (self.replies_seen.borrow_mut()).extend(read.into_iter().filter_map(news));
     }
 
     /// What's in front of the pane, under its tabs: a list on `panel`, or a session, the
@@ -22809,6 +22880,8 @@ impl App {
                 }
             }
             ThreadHit::Open(id) => {
+                // Whole while it's lit, so its answer can be read there.
+                self.lit_thread = Some(id);
                 // A comment on a PDF opens the page at the place it was made on.
                 let on_pdf = self
                     .threads
@@ -22899,6 +22972,7 @@ impl App {
                 self.dock.focused = false;
             }
             ThreadHit::Reply(id) => {
+                self.answering = self.reply_waiting(id).map(|answer| (id, answer));
                 self.dock.draft = Some(Draft {
                     basis: None,
                     copy: (0, 0),
@@ -24147,7 +24221,7 @@ impl App {
                 // And where the agent that started it can't be reached, that, and how to stop it.
                 let unreached = tab.and_then(Session::unreached_line);
                 let (detail, warn) = match (self.clash_line(plain), unreached) {
-                    (Some(line), _) if urgency != Urgency::NeedsYou => (line, true),
+                    (Some(said), _) if urgency != Urgency::NeedsYou => said,
                     (_, Some(line)) if urgency != Urgency::NeedsYou => (line, true),
                     _ => (event.detail.clone(), false),
                 };
@@ -24590,34 +24664,28 @@ impl App {
         };
         match event.state {
             // A plan comes in its own right, with the plan itself.
-            AgentState::NeedsYou if event.detail == cellix_agent::hook::PLAN_WAITING => {}
-            // Let go of by the person, it stays out until this ask is over.
-            AgentState::NeedsYou if self.inbox.let_go.contains(&asking) => {}
+            // What it asked before is over.
+            AgentState::NeedsYou if event.detail == cellix_agent::hook::PLAN_WAITING => {
+                self.inbox.keep_let_go(&asking, &[]);
+            }
             AgentState::NeedsYou => {
                 self.inbox.drop_key(&done);
-                let generic = event.detail.is_empty() || event.detail == "Needs your attention";
-                let title = if generic {
-                    format!("{} needs you", event.agent)
-                } else {
-                    event.detail.clone()
+                let tab = self.tab_of(event);
+                // A question let go of is over the moment its asker asks it no more, whatever
+                // the others ask: retired before anything is judged, or asked anew it stayed
+                // hidden.
+                let standing = self.standing_asks(event, tab);
+                self.inbox.keep_let_go(&asking, &standing);
+                let Some((by, asked)) = self.ask_to_show(standing) else {
+                    // All let go of by the person: out until one is over.
+                    self.inbox.drop_key(&asking);
+                    return;
                 };
-                let detail = event.agent.clone();
-                let tab = self
-                    .tab_of(event)
-                    .map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
-                let acp = (self.tab_of(event)).is_some_and(|i| self.dock.sessions[i].acp.is_some());
-                let kind = asked_kind(&event.agent, &event.detail, acp);
-                let mut asked = item(kind, asking, title, detail);
-                // An ACP agent's ask counts its own changes: its row keeps the occurrence its
-                // tab gave it, renewed at each (#172).
-                asked.occurrence = (self.tab_of(event))
-                    .and_then(|i| self.dock.sessions[i].acp.as_ref())
-                    .and_then(|tab| tab.listed.as_ref())
-                    .map_or(0, |(_, occurrence)| *occurrence);
-                self.inbox.note_question(asked, tab.as_deref());
+                let tab = tab.map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
+                self.inbox.note_question(asked, tab.as_deref(), by);
             }
             AgentState::Idle if event.detail == "Finished" => {
-                self.inbox.drop_key(&asking);
+                self.inbox.ask_over(&asking);
                 let title = format!("{} finished its turn", event.agent);
                 self.inbox
                     .note(item(Waits::Finished, done, title, String::new()));
@@ -24625,7 +24693,7 @@ impl App {
             // Compacting as its context filled: news that what it summarises away is gone, as
             // its warning said it would be. Asked for with `/compact`, the person knows.
             AgentState::Working if event.detail == cellix_agent::hook::COMPACTING => {
-                self.inbox.drop_key(&asking);
+                self.inbox.ask_over(&asking);
                 self.inbox.drop_key(&done);
                 let title = format!("{} is compacting its context", event.agent);
                 let detail = "Its context filled; what the summary leaves out is gone".to_string();
@@ -24633,10 +24701,10 @@ impl App {
                 self.inbox.note(item(Waits::Context, key, title, detail));
             }
             AgentState::Working => {
-                self.inbox.drop_key(&asking);
+                self.inbox.ask_over(&asking);
                 self.inbox.drop_key(&done);
             }
-            AgentState::Idle | AgentState::Ended => self.inbox.drop_key(&asking),
+            AgentState::Idle | AgentState::Ended => self.inbox.ask_over(&asking),
         }
     }
 
@@ -24814,7 +24882,7 @@ impl App {
         self.inbox.note(Waiting {
             occurrence: 0,
             kind: Waits::Reply,
-            key: format!("reply:{id}"),
+            key: reply_key(id),
             title: format!("{author} answered your comment"),
             detail: format!("on \u{201c}{quote}\u{201d} · {place}"),
             since: std::time::Instant::now(),
@@ -24822,8 +24890,33 @@ impl App {
         });
     }
 
-    /// Opens a comment's file at its words and shows the comments: what a reply in the Inbox
-    /// does, and a to-do made from a comment.
+    /// The answer that waits to be read on comment `id`, by its occurrence.
+    fn reply_waiting(&self, id: u32) -> Option<u64> {
+        let key = reply_key(id);
+        let item = self.inbox.items.iter().find(|w| w.key == key)?;
+        Some(item.occurrence)
+    }
+
+    /// The one place an answer's news goes as read: that answer, `occurrence` of `key`, whose
+    /// own words were shown, or which the person answered. One come since stays, and opening a
+    /// comment reads nothing by itself. Says whether it was there.
+    fn read_answer(&mut self, key: &str, occurrence: u64) -> bool {
+        self.inbox.dismiss_shown(key, occurrence)
+    }
+
+    /// Lets go of the answers the person has had in view in Comments, and says whether any was.
+    fn read_seen_replies(&mut self) -> bool {
+        let seen = std::mem::take(&mut *self.replies_seen.borrow_mut());
+        let mut read = false;
+        for (key, occurrence) in &seen {
+            read |= self.read_answer(key, *occurrence);
+        }
+        read
+    }
+
+    /// Opens a comment's file at its words and shows the comments with its card in view, whole:
+    /// what a reply in the Inbox does, and a to-do made from a comment. Says so where its file
+    /// can't be opened.
     fn open_thread(&mut self, id: u32) {
         if let Some(thread) = self.threads.iter().find(|t| t.id == id) {
             let (file, line, on_pdf) = (
@@ -24831,7 +24924,9 @@ impl App {
                 thread.line,
                 thread.file.to_ascii_lowercase().ends_with(".pdf"),
             );
-            if self.open(&file).is_ok() {
+            if let Err(e) = self.open(&file) {
+                self.say(format!("Could not open {}: {e}", self.relative(&file)));
+            } else {
                 if on_pdf {
                     self.reveal_pdf_thread(id, line);
                 } else {
@@ -24845,6 +24940,16 @@ impl App {
         self.dock.open = true;
         self.dock.show_comments();
         self.dock.focused = false;
+        // A kind picked in the list may leave it out.
+        let kind = (self.threads.iter().find(|t| t.id == id)).map(|t| t.kind.clone());
+        if self
+            .comment_kind
+            .is_some_and(|picked| kind.as_deref() != Some(picked))
+        {
+            self.comment_kind = None;
+        }
+        self.lit_thread = Some(id);
+        self.show_lit_comment(id);
     }
 
     /// A failed run waits until one passes.
@@ -25216,7 +25321,8 @@ impl App {
             // Compass's rows aren't in a workspace's own list, so none is found above.
             WaitTarget::Compass => {}
         }
-        if matches!(item.kind, Waits::Finished | Waits::Reply) {
+        // An answer goes once its words have shown (`read_answer`).
+        if item.kind == Waits::Finished {
             self.inbox.drop_key(&item.key);
         }
     }
@@ -53614,9 +53720,10 @@ chmod +x terminal-browser"#,
         let reply = app.inbox.items.last().unwrap();
         assert_eq!(reply.title, "Claude Code answered your comment");
         assert!(reply.detail.contains("note.md"), "{}", reply.detail);
-        // What waits in the Inbox is on the workspace's tile too, while it waits.
+        // It's news: nothing stands still until the person reads it (the person, 24 December
+        // 2026). The tile and the bar said it needed them until then.
         let marked = |app: &App| matches!(app.tile_state(), TileState::NeedsYou);
-        assert!(marked(&app), "the tile names where the answer is");
+        assert!(!marked(&app), "an answer doesn't say it needs you");
         app.thread_hit(ThreadHit::Resolve(id));
         app.poll();
         assert!(kinds(&app).is_empty(), "{:?}", kinds(&app));
@@ -63655,7 +63762,8 @@ def held():
             app.serve(run(true));
             assert_eq!(bell(&app).0, theme.news(), "still news");
 
-            // An agent's answer to a comment needs the person too.
+            // An agent's answer to a comment is news as well (the person, 24 December 2026; it
+            // needed them until then).
             app.open(&dir.path().join("note.md")).unwrap();
             comment_on(&mut app, "Why first");
             let id = app.threads.iter().find(|t| !t.resolved).unwrap().id;
@@ -63666,9 +63774,17 @@ def held():
                 text: "It saves a read.".into(),
                 found,
             });
-            assert_eq!(bell(&app).0, theme.attention, "a reply");
+            let answered = format!("reply:{id}");
+            assert!(app.inbox.has(&answered), "it waits to be read");
+            assert_eq!(
+                bell(&app),
+                (theme.news(), Some(theme.news())),
+                "a reply is news"
+            );
+            assert!(!dotted(&app), "an answer has no dot");
             app.thread_hit(ThreadHit::Resolve(id));
             app.poll();
+            assert!(!app.inbox.has(&answered));
             assert_eq!(bell(&app).0, theme.news());
 
             // An agent asking: amber, apart from news in either theme.

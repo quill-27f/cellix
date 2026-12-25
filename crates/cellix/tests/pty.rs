@@ -12412,15 +12412,23 @@ fn pty_two_agents_on_one_port_are_named_before_it_fails() {
         screen.send(b"\r");
         screen.wait_for(said);
     }
-    // Said once on the bar, which other news can take over, and kept in Notifications.
-    screen.wait_for("needs you");
+    // Said once on the bar, with both names and the port, which other news can take over, and
+    // kept in Notifications. It's news: no agent waits, so the bar doesn't say one needs the
+    // person (24 December 2026; it did until then).
+    let both = format!("Codex and Claude Code both want port {port}");
+    screen.wait_for(&both);
+    let said = screen.contents();
+    assert!(!said.contains("needs you"), "{said}");
     screen.send(b"\x1b[112;6u");
     screen.wait_for("Type to search");
     screen.send(b"Show Notifications");
     screen.wait_for("Show Notifications");
     std::thread::sleep(Duration::from_millis(200));
     screen.send(b"\r");
-    screen.wait_for(&format!("Codex and Claude Code both want port {port}"));
+    screen.wait_for("will fail to start or reach Claude Code's");
+    screen.wait_for(&both);
+    let said = screen.contents();
+    assert!(!said.contains("An agent needs you"), "{said}");
     drop(screen);
     let _ = std::process::Command::new("pkill")
         .args(["-f", &cache.path().display().to_string()])

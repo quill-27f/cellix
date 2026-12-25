@@ -53,6 +53,17 @@ impl Clash {
         }
     }
 
+    /// Whether `other` is this clash still: the same port or file, met the same way by the same
+    /// two. Where both do the same, whichever is named first; who holds a port and who wants it
+    /// is an order, and swapped it's another clash, with another to go to.
+    pub fn same(&self, other: &Self) -> bool {
+        let (mine, theirs) = (self.agents(), other.agents());
+        let ordered = matches!(self, Clash::Wants { .. });
+        self.key() == other.key()
+            && std::mem::discriminant(self) == std::mem::discriminant(other)
+            && (mine == theirs || (!ordered && mine == (theirs.1, theirs.0)))
+    }
+
     /// The two agents, the one to go to first: the newcomer that wants the port, or the
     /// second to open the file.
     pub fn agents(&self) -> (&str, &str) {
