@@ -16155,6 +16155,7 @@ fn a_press_on_reject_accepts_nothing_as_the_cell_size_changes() {
 /// The bar is drawn by the workspace's server, from its own machine's totals; a press on its
 /// sign asks the window for the Machine tab (#381).
 #[test]
+#[cfg(unix)]
 #[cfg_attr(
     not(debug_assertions),
     ignore = "the made-up machine is a debug build's"
@@ -16168,6 +16169,26 @@ fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
     ];
     let mut screen = Screen::start_with(dir.path(), &["notes.txt"], &env);
     screen.wait_for("Memory short");
+    // `process` only picks the default, and a window that couldn't reach a server holds the
+    // workspace itself and says the same: this folder's server is another process, showing it.
+    let folder = dunce::canonicalize(dir.path()).unwrap();
+    let server = || -> serde_json::Value {
+        let listed = std::process::Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["server", "ls", "--json"])
+            .current_dir(dir.path())
+            .env("HOME", format!("{}/home", test_cache(dir.path())))
+            .env("XDG_CACHE_HOME", test_cache(dir.path()))
+            .output()
+            .unwrap();
+        let servers: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+        let ours = (servers.as_array().into_iter().flatten()).find(|server| {
+            server["folder"].as_str().map(Path::new) == Some(folder.as_path())
+                && server["windows"].as_u64() == Some(1)
+        });
+        ours.cloned().unwrap_or_default()
+    };
+    let window = screen.child.process_id().unwrap();
+    assert_ne!(answered_pid(&server), u64::from(window));
     click_on(&mut screen, "Memory short");
     screen.wait_for("Memory is running short");
 }

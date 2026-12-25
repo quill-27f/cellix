@@ -23033,7 +23033,7 @@
   {
     "id": "machine-tab-memory-short-on-the-wire",
     "milestone": 17,
-    "title": "Memory short is said on the wire to old and new peers alike",
+    "title": "New peers read the memory warning, and an older peer can still read the summary",
     "test": "a_summary_says_memory_is_short_to_old_and_new_peers_alike",
     "passes": true
   },
@@ -23124,7 +23124,7 @@
   {
     "id": "machine-tab-unread",
     "milestone": 17,
-    "title": "Machine drops old numbers when no reading comes",
+    "title": "Machine clears the numbers and the pick on a failure",
     "test": "a_machine_page_drops_old_numbers_when_no_reading_comes",
     "passes": true
   },
