@@ -49,10 +49,6 @@ impl To {
     }
 }
 
-/// How long after a word failed its host may still be heard to say the program ended: a host
-/// that goes says so first, and that's read by a thread of its own.
-const HEARD: Duration = Duration::from_millis(100);
-
 /// What an agent is called where nobody said its name.
 const NAMELESS: &str = "An agent";
 
@@ -63,8 +59,6 @@ struct Word {
     /// The agent's name, where who told it to stop knew.
     name: Option<String>,
     fate: Fate,
-    /// When an end that waits first saw that it failed.
-    failed: Option<Instant>,
 }
 
 /// What this process said to its hosts, whichever workspace's they are: a closed tab takes its
@@ -80,6 +74,8 @@ struct Said {
     /// The hosts whose agents' records a quit kept, marked as what may still run
     /// (`hold::keep_to_quit`).
     kept: Vec<To>,
+    /// The hosts something is still read from, each by how many connections (`reads`).
+    reading: BTreeMap<Host, usize>,
 }
 
 static SAID: Mutex<Said> = Mutex::new(Said {
@@ -87,6 +83,7 @@ static SAID: Mutex<Said> = Mutex::new(Said {
     over: BTreeSet::new(),
     reached: BTreeSet::new(),
     kept: Vec::new(),
+    reading: BTreeMap::new(),
 });
 
 impl Said {
@@ -115,6 +112,39 @@ impl Said {
                 && !reached.contains(&word.to.host())
                 && !(alone && written)
         });
+    }
+}
+
+/// Whether the program of the host at that socket, with that token, was heard to end, on any
+/// connection here. Never known of one from before tokens.
+pub(crate) fn ended((socket, id): &(PathBuf, Option<String>)) -> bool {
+    let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    id.is_some() && (said.over.iter()).any(|(at, whose, _)| at == socket && whose == id)
+}
+
+/// What the host `to` says is read, until this is dropped: once all of it was, or nobody takes it.
+pub struct Reading(Host);
+
+/// The host `to` is read from now on: until that's over it may still say that its program ended,
+/// which an end waits for where the word to stop never arrived. A host that goes says so first,
+/// and on a busy machine it's read late: given a tenth of a second for it, an agent that had
+/// ended was named as what may still run.
+pub fn reads(to: &To) -> Reading {
+    let host = to.host();
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    *said.reading.entry(host.clone()).or_default() += 1;
+    Reading(host)
+}
+
+impl Drop for Reading {
+    fn drop(&mut self) {
+        let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(connections) = said.reading.get_mut(&self.0) {
+            *connections -= 1;
+            if *connections == 0 {
+                said.reading.remove(&self.0);
+            }
+        }
     }
 }
 
@@ -156,14 +186,14 @@ fn say(out: &Outbox, to: To, stop: bool, name: Option<&str>, word: &[u8]) {
             stop,
             name: name.map(str::to_string),
             fate: fate.clone(),
-            failed: None,
         });
     }
     out.follow(word, fate);
 }
 
 /// Waits up to `within`, for all together, until it's known of each word to a host in `folder`
-/// whether it was written. Gives the agents no word to stop reached, by name and with the token
+/// whether it was written, and, where one to stop wasn't, until all its host said is read
+/// (`reads`). Gives the agents no word to stop reached, by name and with the token
 /// of their launch where it has one, and forgets the folder's words: a later end tells only of
 /// its own.
 ///
@@ -187,20 +217,14 @@ fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<(String,
                 over,
                 reached,
                 kept,
+                reading,
             } = &mut *said;
             // Seen once each time, for all that's decided on it, as the thread that writes it
             // takes no lock of this: seen again, one written meanwhile was neither waited for
             // nor known to have arrived, and its agent was named (codex-review on #347).
-            let seen: Vec<_> = (words.iter_mut())
+            let seen: Vec<_> = (words.iter())
                 .filter(|word| ours(&word.to))
-                .map(|word| {
-                    let fate = word.fate.get().copied();
-                    if fate == Some(false) {
-                        word.failed.get_or_insert_with(Instant::now);
-                    }
-                    let word: &Word = word;
-                    (word, fate, word.to.over(over))
-                })
+                .map(|word| (word, word.fate.get().copied(), word.to.over(over)))
                 .collect();
             looked();
             // One told once was told, whatever became of another word to it.
@@ -214,11 +238,9 @@ fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<(String,
             let waits = seen.iter().any(|(word, fate, over)| match fate {
                 None => !settled(word, *over),
                 Some(true) => false,
-                // From when it was seen to fail, which may be long after this began.
+                // Its end may still be read, on any connection to it.
                 Some(false) => {
-                    word.stop
-                        && !settled(word, *over)
-                        && word.failed.is_some_and(|at| at.elapsed() < HEARD)
+                    word.stop && !settled(word, *over) && reading.contains_key(&word.to.host())
                 }
             });
             let waits = waits
@@ -272,6 +294,8 @@ mod tests {
 
     const SHORT: Duration = Duration::from_millis(50);
     const LONG: Duration = Duration::from_secs(30);
+    /// How late a busy machine may read what a host said.
+    const LATE: Duration = Duration::from_millis(300);
 
     /// `finish_by`, giving only the names.
     fn finish_by(folder: &Path, within: Duration, looked: impl Fn()) -> Vec<String> {
@@ -281,6 +305,26 @@ mod tests {
 
     fn finish(folder: &Path, within: Duration) -> Vec<String> {
         finish_by(folder, within, || {})
+    }
+
+    /// What became of the last word to a host in `folder`, once that's known. For what's called
+    /// as an end looks, which holds the lock the words are under.
+    fn last_fate(folder: &Path) -> Fate {
+        let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+        let mut words = said.words.iter().rev();
+        let last = words.find(|word| word.to.socket.parent() == Some(folder));
+        last.unwrap().fate.clone()
+    }
+
+    #[track_caller]
+    fn known(fate: &Fate) -> bool {
+        let start = Instant::now();
+        while fate.get().is_none() {
+            // Said rather than waited for: every other test's words wait on this lock.
+            assert!(start.elapsed() < Duration::from_secs(10), "never written");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        fate.get() == Some(&true)
     }
 
     /// Takes so many writes, then fails each, or holds each until it's let go.
@@ -420,20 +464,10 @@ mod tests {
             }
             let (out, go) = held_after(0);
             stop(&out, to, Some(case), b"k");
-            let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
-            let last = said.words.iter().rev().find_map(|word| {
-                (word.to.socket.parent() == Some(&folder)).then(|| word.fate.clone())
-            });
-            drop(said);
-            let (fate, go) = (last.unwrap(), std::cell::Cell::new(Some(go)));
+            let (fate, go) = (last_fate(&folder), std::cell::Cell::new(Some(go)));
             let left = finish_by(&folder, LONG, || {
                 drop(go.take());
-                let start = Instant::now();
-                while fate.get().is_none() {
-                    // Said rather than waited for: every other test's words wait on this lock.
-                    assert!(start.elapsed() < Duration::from_secs(10), "never written");
-                    std::thread::sleep(Duration::from_millis(1));
-                }
+                assert!(known(&fate));
             });
             assert!(left.is_empty(), "{case}: it arrived, and {left:?} is named");
         }
@@ -475,11 +509,11 @@ mod tests {
         assert!(finish(folder, SHORT).is_empty(), "it was told");
         assert!(began.elapsed() >= SHORT, "not waited for");
         let to = told("ends.sock");
+        let began = Instant::now();
         let ending = std::thread::spawn(move || {
             std::thread::sleep(SHORT);
             to.ended.store(true, Ordering::SeqCst);
         });
-        let began = Instant::now();
         assert!(finish(folder, LONG).is_empty());
         assert!((SHORT..LONG).contains(&began.elapsed()));
         ending.join().unwrap();
@@ -501,14 +535,17 @@ mod tests {
         let began = Instant::now();
         assert!(finish(folder, SHORT).is_empty());
         assert!(began.elapsed() >= SHORT, "not waited for");
-        // The word failed as its host went, whose last word is read a moment after.
+        // The word failed as its host went, whose last word is read long after.
         let to = host(folder, "gone.sock", "b");
+        let reading = reads(&to);
         stop(&fails_after(0), to.clone(), Some("gone"), b"k");
+        assert!(!known(&last_fate(folder)));
         let heard = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            to.ended.store(true, Ordering::SeqCst);
+            std::thread::sleep(LATE);
+            seen(&fails_after(1), to, b"a");
+            drop(reading);
         });
-        assert!(finish(folder, LONG).is_empty());
+        assert!(finish(folder, LONG).is_empty(), "its end was heard");
         heard.join().unwrap();
     }
 
@@ -609,32 +646,74 @@ mod tests {
         assert_eq!(finish(folder, LONG), [NAMELESS]);
     }
 
-    /// A word that fails late still leaves its host a moment to be heard saying its program
-    /// ended, but never past the one deadline (codex-review on #347, 3).
+    /// After a word fails, however late, all its host still says is waited for, on any connection
+    /// to it, and nothing else: read to its end with no word of one, the agent is named at once.
+    /// Never past the one deadline (codex-review on #347, 3).
     #[test]
-    fn a_late_failure_leaves_a_moment_to_hear_the_end_within_the_deadline() {
+    fn a_failed_word_is_waited_on_while_its_host_is_still_read() {
         let folder = Path::new("/nowhere/late");
-        let late = |after: Duration, ends: bool| {
+        let by = |id: &str| host(folder, "its.sock", id);
+        let old = || tokenless(folder, "its.sock");
+        let same = old();
+        for (case, told, read, waited, ends) in [
+            ("ends", by("a"), by("a"), true, true),
+            ("ends unsaid", by("a"), by("a"), true, false),
+            ("old, same connection", same.clone(), same, true, true),
+            ("another's host", by("a"), by("b"), false, false),
+            ("old, another connection", old(), old(), false, false),
+        ] {
             let (out, go) = fails_once_let_go();
-            let to = host(folder, "its.sock", "a");
-            stop(&out, to.clone(), Some("late"), b"k");
-            std::thread::spawn(move || {
-                std::thread::sleep(after);
+            stop(&out, told, Some(case), b"k");
+            let reading = reads(&read);
+            let began = Instant::now();
+            // Where nothing it reads matters, it's read until after the end.
+            let (over, done) = channel::<()>();
+            let reader = std::thread::spawn(move || {
                 drop(go);
-                let failed = Instant::now();
-                if ends {
-                    std::thread::sleep(Duration::from_millis(20));
-                    to.ended.store(true, Ordering::SeqCst);
+                match waited {
+                    true => std::thread::sleep(LATE),
+                    false => {
+                        let _ = done.recv();
+                    }
                 }
-                failed
-            })
-        };
-        let failing = late(HEARD * 3, true);
-        assert!(finish(folder, LONG).is_empty(), "it was heard to end");
-        failing.join().unwrap();
-        let failing = late(Duration::from_millis(30), false);
-        assert_eq!(finish(folder, SHORT), ["late"]);
-        let done = Instant::now();
-        assert!(done < failing.join().unwrap() + HEARD, "past the deadline");
+                if ends {
+                    seen(&fails_after(1), read, b"a");
+                }
+                drop(reading);
+            });
+            let left = finish(folder, LONG);
+            let took = began.elapsed();
+            drop(over);
+            reader.join().unwrap();
+            let named: &[&str] = if ends { &[] } else { &[case] };
+            assert_eq!(left, named, "{case}");
+            assert!(took < LONG, "{case}: waited for what can't come");
+            assert!(!waited || took >= LATE, "{case}: not waited for");
+        }
+        // Two connections to one host: one read to its end with no word of it, the other says it.
+        let (first, other) = (by("two"), by("two"));
+        let (reading, still) = (reads(&first), reads(&other));
+        stop(&fails_after(0), first, Some("two"), b"k");
+        drop(reading);
+        assert!(!known(&last_fate(folder)));
+        // Said only once an end has looked, with the word known to have failed.
+        let (looks, looked) = channel::<()>();
+        let reader = std::thread::spawn(move || {
+            looked.recv().unwrap();
+            seen(&fails_after(1), other, b"a");
+            drop(still);
+        });
+        let left = finish_by(folder, LONG, || {
+            let _ = looks.send(());
+        });
+        assert!(left.is_empty(), "the other still said it");
+        reader.join().unwrap();
+        // Read for good, as from a host that's stuck: the deadline stands.
+        let to = by("a");
+        let _reading = reads(&to);
+        stop(&fails_after(0), to, Some("stuck"), b"k");
+        let began = Instant::now();
+        assert_eq!(finish(folder, SHORT), ["stuck"]);
+        assert!((SHORT..LONG).contains(&began.elapsed()));
     }
 }

@@ -36,10 +36,19 @@ for asked in "$@"; do
     [ "$scene" = "$asked" ] || path=$PATH
     picture=desktop-${asked/+/-}
     capture=EFRAME_SCREENSHOT_TO
-    case "$scene" in browser|browser-*|bar-hover-*|tree-header-hover-*|offer-hover-*) capture=CELLIX_SCENE_CAPTURE ;; esac
+    case "$scene" in browser|browser-*|bar-hover-*|tree-header-hover-*|offer-hover-*|monitor*) capture=CELLIX_SCENE_CAPTURE ;; esac
     old=""
     case "$scene" in offer-*) old=CELLIX_VERSION_FOR_TEST=0.38.0 ;; esac
-    env PATH="$path" ${old:+"$old"} "$capture=/out/$picture.png" timeout 120 \
+    machine=""
+    case "$scene" in
+        monitor-over) machine=CELLIX_SCENE_MACHINE=over ;;
+        # More workspaces than the window holds, for its end.
+        monitor-end) machine=CELLIX_SCENE_MACHINE=many ;;
+        monitor*) machine=CELLIX_SCENE_MACHINE=short ;;
+    esac
+    # The Machine page's CLI is looked for beside Desktop, which is built apart, then on the PATH.
+    [ -z "$machine" ] || path=$PWD/target/debug:$path
+    env PATH="$path" ${old:+"$old"} ${machine:+"$machine"} "$capture=/out/$picture.png" timeout 120 \
         python3 -I harness/live/scene_home.py "$desktop" --visual="$scene" \
         >"/out/$picture.log" 2>&1 || status=1
 done

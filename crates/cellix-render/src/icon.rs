@@ -164,6 +164,8 @@ pub enum Icon {
     MarkDone = 110,
     /// Lucide's plug: what the Ports view is, apart from the browser's globe.
     Ports = 111,
+    /// Lucide's gauge: an arc open at its foot and a needle. The Machine tab.
+    Gauge = 112,
 }
 
 /// One cell of an icon that is `width` by `height` cells.
@@ -1071,6 +1073,15 @@ pub fn inked(icon: Icon, u: f32, v: f32) -> bool {
             .min(path(p, &[(16.0, 7.5), (20.5, 12.0), (16.0, 16.5)]))
             .min(segment(p, (13.6, 5.5), (10.4, 18.5))),
         // A ring open at its top, and a bar down through the gap to its middle.
+        // The arc down to its ends, and the needle from its middle.
+        Icon::Gauge => {
+            let arc = if p.1 <= 18.0 {
+                ring(p, (12.0, 14.0), 9.0)
+            } else {
+                f32::MAX
+            };
+            arc.min(segment(p, (12.0, 14.0), (16.0, 10.0)))
+        }
         Icon::Power => {
             let open = if p.1 >= 6.4 {
                 ring(p, (12.0, 13.0), 9.0)
@@ -1312,6 +1323,7 @@ mod tests {
             Icon::MarkFailed,
             Icon::MarkDone,
             Icon::Ports,
+            Icon::Gauge,
             Icon::HidePane,
             Icon::HidePanel,
             Icon::ShowPane,

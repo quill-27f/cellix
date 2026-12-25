@@ -2771,6 +2771,98 @@ fn the_store_is_made_where_the_cache_isnt_there_yet() {
     );
 }
 
+/// A machine's look at two hosts, where what one's file says it runs is the other's program now:
+/// that one's work isn't known, and the other's stays its own (#381).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn a_look_never_gives_one_host_the_program_of_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut end = EndHeld::new();
+    let mut hosts = Vec::new();
+    let mut folders = Vec::new();
+    for name in ["ours", "theirs"] {
+        let project = root.join(name);
+        std::fs::create_dir(&project).unwrap();
+        let kept = sessions(&root, &format!("{name}-held"));
+        let held = start(&kept, &job(name, "echo up; sleep 600; echo", &project));
+        end.hold(&held);
+        let (seen, _) = attach(&held);
+        read_until(&seen, "up");
+        folders.push((kept, Some(project)));
+        hosts.push(held);
+    }
+    let pid = |held: &Held| {
+        let text = std::fs::read_to_string(held.socket.with_extension("pid")).unwrap();
+        text.trim().parse::<u32>().unwrap()
+    };
+    let look = || {
+        let found = cellix::machine::look(folders.clone(), &root);
+        found.expect("this machine's processes").places
+    };
+    // Another test's cellix that's only just starting says nothing yet, which leaves a doubt.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let places = loop {
+        let places = look();
+        if places.iter().all(|place| place.whole) {
+            break places;
+        }
+        assert!(Instant::now() < deadline, "{places:?}");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert_eq!(places.len(), 2);
+    for (place, held) in places.iter().zip(&hosts) {
+        assert!(place.whole && place.unknown.is_empty(), "{place:?}");
+        assert_eq!(place.sessions.len(), 1, "{place:?}");
+        assert_eq!(place.sessions[0].program.pid, pid(held));
+        assert_eq!(
+            place.sessions[0].host.unwrap().pid,
+            held.peer_pid().unwrap()
+        );
+    }
+
+    let theirs = pid(&hosts[1]);
+    std::fs::write(hosts[0].socket.with_extension("pid"), theirs.to_string()).unwrap();
+    let places = look();
+    let (ours, other) = (&places[0], &places[1]);
+    assert!(ours.sessions.is_empty(), "{ours:?}");
+    assert_eq!(ours.unknown.len(), 1, "{ours:?}");
+    assert_eq!(ours.unknown[0].name, "ours");
+    assert_eq!(
+        ours.unknown[0].host.unwrap().pid,
+        hosts[0].peer_pid().unwrap()
+    );
+    assert_eq!(other.sessions[0].program.pid, theirs);
+    assert!(other.unknown.is_empty(), "{other:?}");
+
+    // One that takes no more connections, as a busy one, is known by what it was started as.
+    let socket = &hosts[0].socket;
+    let aside = socket.with_extension("aside");
+    std::fs::rename(socket, &aside).unwrap();
+    drop(std::os::unix::net::UnixListener::bind(socket).unwrap());
+    let places = look();
+    // Its project was renamed meanwhile: it's in no row, and that's told.
+    let mut renamed = folders.clone();
+    renamed[0].1 = Some(root.join("renamed"));
+    let part = cellix::machine::look(renamed.clone(), &root).unwrap();
+    // The same where its folder can't be read.
+    chmod(&folders[0].0, 0o000);
+    let unread = cellix::machine::look(renamed, &root).unwrap();
+    chmod(&folders[0].0, 0o700);
+    std::fs::rename(&aside, socket).unwrap();
+    for found in [part, unread] {
+        assert!(!found.whole, "{found:?}");
+        assert_eq!(found.places.len(), 1, "{found:?}");
+        assert_eq!(found.places[0].sessions[0].program.pid, theirs);
+    }
+    assert!(places[0].sessions.is_empty(), "{places:?}");
+    assert_eq!(
+        places[0].unknown[0].host.unwrap().pid,
+        hosts[0].peer_pid().unwrap()
+    );
+    assert_eq!(places[1].sessions[0].program.pid, theirs);
+}
+
 // Every test build stands in a home of its own (#166).
 #[cfg(test)]
 #[path = "../../test_env.rs"]

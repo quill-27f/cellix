@@ -344,8 +344,12 @@ struct Snapshot {
     /// What Stop and Quit would end there, by name, and the token naming it, as the last
     /// summary said (wire 1.34, #107).
     stop: Option<(String, Vec<String>)>,
+    /// Those of them a Stop may not reach, as that summary said (wire 1.47, #347).
+    may_run_on: Vec<cellix_wire::MayRunOn>,
     /// Why its server let the last Stop go, as the last summary said (wire 1.34, #107).
     refused: Option<String>,
+    /// Set while memory is short where the workspace runs, as the last summary said (1.47).
+    memory_short: Option<cellix_wire::MemoryShort>,
     /// What a test's quit asked of the workspace: keep, and the token of what it may stop.
     #[cfg(test)]
     asked: Option<(bool, Option<String>)>,
@@ -423,6 +427,8 @@ fn refused_of(summary: &cellix_wire::Summary) -> Option<String> {
 
 /// What a Go to Tab says where what it opens has gone, as the workspace's own list says it.
 const GONE: &str = "That request is gone: it was answered or withdrawn.";
+/// Said where Go to Tab on the Machine page could only open the workspace.
+const UNSEEN: &str = "Its tab couldn't be brought forward from here.";
 
 /// Whether a kind needs the person, by the rule the workspace's own bar and bell go by, not by
 /// what an older Cellix's report says of it (#287).
@@ -628,6 +634,8 @@ pub struct Terminal {
     /// A Go to Tab from Desktop's Notifications, by the key of what it opens, held for the
     /// workspace to be back, with when it was pressed (`go_to_tab`).
     going: Option<(String, std::time::Instant)>,
+    /// The session Go to Tab on the Machine page asked for, till the workspace is live.
+    looking: Option<(String, std::time::Instant)>,
     /// Said once per connection why this machine's console can't carry pages (#179).
     told_pages: bool,
     /// What Restart Workspace Server came to, on the workspace's banner.
@@ -785,6 +793,7 @@ impl Terminal {
             light: false,
             warning: None,
             going: None,
+            looking: None,
             told_pages: false,
             restart: None,
             offered: None,
@@ -827,6 +836,7 @@ impl Terminal {
         self.paste_events.pressed = None;
         self.inbox.state = None;
         self.inbox.stop = None;
+        self.inbox.memory_short = None;
         self.inbox.pointer = Default::default();
         #[cfg(target_os = "macos")]
         let command = if matches!(self.recovery.profile, Profile::Ssh { .. })
@@ -985,6 +995,7 @@ impl Terminal {
         self.recovery.wire = true;
         self.inbox.state = None;
         self.inbox.stop = None;
+        self.inbox.memory_short = None;
         self.inbox.pointer = Default::default();
         self.fresh = false;
         self.paste_events.pressed = None;
@@ -1140,6 +1151,7 @@ impl Terminal {
         self.inbox.partial.clear();
         self.inbox.state = None;
         self.inbox.stop = None;
+        self.inbox.memory_short = None;
         self.inbox.pointer = Default::default();
         self.offered = None;
         self.requested_copy = None;
@@ -1167,8 +1179,40 @@ impl Terminal {
     /// once it's back and a summary since the press says it still waits. Where it doesn't, it
     /// says so, and the workspace is what opened.
     pub(super) fn go_to_tab(&mut self, key: String) {
+        self.looking = None;
         self.going = Some((key, std::time::Instant::now()));
         self.go_when_live(true);
+    }
+
+    /// Brings forward the tab of the agent or terminal `session` names, as Go to Tab on the
+    /// Machine page asks: at once where the workspace is live, else as soon as it is.
+    pub(super) fn look_at(&mut self, session: String) {
+        self.going = None;
+        self.looking = Some((session, std::time::Instant::now()));
+        self.look_when_live();
+    }
+
+    fn look_when_live(&mut self) {
+        let Some((_, asked)) = &self.looking else {
+            return;
+        };
+        // A press long ago moves nothing under the person now.
+        let late = asked.elapsed() > std::time::Duration::from_secs(10);
+        if !late && !self.live() {
+            return;
+        }
+        let Some((session, _)) = self.looking.take() else {
+            return;
+        };
+        // A workspace in a terminal client has no view to send it on.
+        let sent = !late
+            && self.view.as_mut().is_some_and(|view| {
+                let command = cellix_wire::WireCommand::LookAtAgent(session);
+                view.send(&cellix_wire::ClientMsg::Command(command))
+            });
+        if !sent {
+            self.warning = Some(UNSEEN.into());
+        }
     }
 
     /// Dismiss on Desktop's Notifications: its server lets go of what waits under `key`, only
@@ -1198,6 +1242,7 @@ impl Terminal {
     /// tab or pressed another row, so nothing opens under them later.
     pub(super) fn drop_going(&mut self) {
         self.going = None;
+        self.looking = None;
     }
 
     /// Sends the Go to Tab held for the workspace to be back (`go_to_tab`).
@@ -1298,16 +1343,29 @@ impl Terminal {
         self.fresh = true;
         self.inbox.state = Some(client_state_of(summary));
         self.inbox.stop = stop_of(summary);
+        self.inbox.may_run_on.clone_from(&summary.quit.may_run_on);
         self.inbox.refused = refused_of(summary);
+        self.inbox.memory_short = summary.memory_short;
     }
     #[cfg(test)]
     pub(super) fn quit_asked(&self) -> Option<&(bool, Option<String>)> {
         self.inbox.asked.as_ref()
     }
+    /// Set while memory is short on the machine this workspace runs on.
+    pub(super) fn memory_short(&self) -> Option<cellix_wire::MemoryShort> {
+        self.inbox.memory_short
+    }
     /// What Stop and Quit would end in this workspace, and the token a Stop of it carries:
     /// None where its server doesn't say (before 1.34).
     pub(super) fn stop_shown(&self) -> Option<&(String, Vec<String>)> {
         self.inbox.stop.as_ref()
+    }
+    /// Those of `stop_shown` that may run on after it.
+    pub(super) fn may_run_on(&self) -> &[cellix_wire::MayRunOn] {
+        match &self.inbox.stop {
+            Some(_) => &self.inbox.may_run_on,
+            None => &[],
+        }
     }
     /// Why its server let the last Stop go, nothing stopped: None from before 1.34.
     pub(super) fn stop_refused(&self) -> Option<&str> {
@@ -2010,6 +2068,7 @@ impl Terminal {
     }
 
     pub fn tick(&mut self, ctx: &Context) {
+        self.look_when_live();
         self.light = !ctx.global_style().visuals.dark_mode;
         if self.session.is_none() {
             self.recovery.sharing = self.link.active();
@@ -2042,7 +2101,9 @@ impl Terminal {
                 self.inbox.at = Some(std::time::Instant::now());
                 self.inbox.state = Some(client_state_of(&summary));
                 self.inbox.stop = stop_of(&summary);
+                self.inbox.may_run_on.clone_from(&summary.quit.may_run_on);
                 self.inbox.refused = refused_of(&summary);
+                self.inbox.memory_short = summary.memory_short;
             }
             for heard in heard {
                 if let Some(generation) = generation {
@@ -6334,4 +6395,26 @@ fn a_launcher_with_its_own_channel_is_never_taken_for_a_sibling() {
     term.tick(&ctx);
     assert!(term.recovery.sibling);
     drop(other);
+}
+
+/// On one workspace, the newer of a Go to Tab from Notifications and one from the Machine page
+/// is the only one kept, and one that can't be sent is said.
+#[test]
+#[cfg(unix)]
+fn desktop_keeps_only_the_newest_go_to_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Terminal::fake_wire(dir.path());
+    term.fake_away();
+    term.look_at("program:b".into());
+    assert!(term.looking.is_some());
+    term.go_to_tab("a".into());
+    assert!(term.looking.is_none() && term.going.is_some());
+    term.look_at("program:b".into());
+    assert!(term.going.is_none() && term.looking.is_some());
+    // Too late to move anything: said.
+    let long = std::time::Duration::from_secs(11);
+    term.looking.as_mut().unwrap().1 = std::time::Instant::now().checked_sub(long).unwrap();
+    term.look_when_live();
+    assert!(term.looking.is_none());
+    assert_eq!(term.going_and_said().1, Some(UNSEEN));
 }

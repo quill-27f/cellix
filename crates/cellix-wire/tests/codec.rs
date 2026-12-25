@@ -15,7 +15,7 @@ use cellix_wire::{
     StreamOptions, Summary, Tier, TileState, Urgency, ViewFacts, Welcome, WireCommand,
     WorkspaceAsk, armor, frame,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 fn hello() -> Hello {
     Hello {
@@ -201,6 +201,7 @@ fn client_messages() -> Vec<ClientMsg> {
 
 fn summary() -> Summary {
     Summary {
+        memory_short: None,
         announce: Some(vec!["ask:1".into()]),
         title: "api".into(),
         folder: "/home/me/api".into(),
@@ -904,3 +905,36 @@ fn the_fixed_object_ids_are_distinct_and_below_the_documents() {
 #[cfg(test)]
 #[path = "../../test_env.rs"]
 mod test_env;
+
+/// A tab a newer peer has and this one doesn't, as 1.47's Machine to a peer before it, reads
+/// as `Unknown`: the message still reads.
+#[test]
+fn a_tab_from_a_newer_peer_reads_as_unknown() {
+    #[derive(Serialize)]
+    enum Newer {
+        Later,
+    }
+    let bytes = rmp_serde::to_vec_named(&Newer::Later).unwrap();
+    let read: AboveTab = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(read, AboveTab::Unknown);
+}
+
+#[test]
+fn a_summary_says_memory_is_short_to_old_and_new_peers_alike() {
+    use cellix_wire::MemoryShort;
+    // With no word of it, as from a server that has none: not short.
+    let old = summary();
+    let mut said = old.clone();
+    said.memory_short = Some(MemoryShort { free: Some(7) });
+    let read: Summary = rmp_serde::from_slice(&cellix_wire::encode(&old).unwrap()).unwrap();
+    assert_eq!(read.memory_short, None);
+    let read: Summary = rmp_serde::from_slice(&cellix_wire::encode(&said).unwrap()).unwrap();
+    assert_eq!(read, said);
+    // To a client that has no word of it: the rest is read as ever.
+    #[derive(Deserialize)]
+    struct Older {
+        title: String,
+    }
+    let older: Older = rmp_serde::from_slice(&cellix_wire::encode(&said).unwrap()).unwrap();
+    assert_eq!(older.title, said.title);
+}

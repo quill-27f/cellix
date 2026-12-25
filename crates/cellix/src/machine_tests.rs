@@ -1,0 +1,1569 @@
+//! The layer's Machine tab (#381), driven as a person would, with made-up readings of a made-up
+//! machine: read off the drawn grid of the whole window.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
+use cellix_render::Grid;
+
+use super::{Starter, Workspace, Workspaces};
+use crate::above::Tab;
+use crate::app::App;
+use crate::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace as Of};
+
+const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+
+fn gib(size: f64) -> u64 {
+    (size * GIB) as u64
+}
+
+/// A load of `memory` GB and `cpu` percent of ten cores.
+fn load(memory: f64, cpu: f64) -> Load {
+    Load {
+        cpu: Some(cpu / 10.0),
+        memory: Some(gib(memory)),
+        resident: None,
+        unknown: 0,
+        cpu_unknown: 0,
+    }
+}
+
+fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
+    Job {
+        id: ProcId { pid, started: 1 },
+        words: words.to_string(),
+        since: Duration::from_secs(since),
+        load: load(memory, cpu),
+        stops: true,
+    }
+}
+
+fn agent(name: &str, kind: &str, memory: f64, cpu: f64, jobs: Vec<Job>) -> Held {
+    Held {
+        socket: PathBuf::from(format!("/made-up/{name}.sock")),
+        name: name.to_string(),
+        kind: kind.to_string(),
+        load: load(memory, cpu),
+        jobs,
+    }
+}
+
+fn place(name: &str, memory: f64, cpu: f64, sessions: Vec<Held>) -> Of {
+    Of {
+        folder: PathBuf::from("/made-up").join(name),
+        load: load(memory, cpu),
+        sessions,
+        own: Load::default(),
+        folder_other: Load::default(),
+        ..Of::default()
+    }
+}
+
+/// A machine of 32 GB and ten cores that's running short, `harbor`'s test holding the most.
+fn short() -> Busy {
+    let test = job(10, "cargo test", 240, 6.1, 31.0);
+    let server = job(11, "language server", 7200, 1.1, 0.0);
+    let harbor = place(
+        "harbor",
+        11.2,
+        41.0,
+        vec![
+            agent("Claude 1", "claude", 7.6, 33.0, vec![test, server]),
+            agent("Codex 1", "codex", 2.4, 8.0, Vec::new()),
+        ],
+    );
+    Busy {
+        machine: Machine {
+            cores: 10,
+            cpu: Some(6.4),
+            load1: Some(7.1),
+            memory_total: Some(gib(32.0)),
+            memory_free: Some(gib(4.5)),
+            swap_used: Some(gib(3.2)),
+            disk_free: Some(gib(44.0)),
+            short: true,
+        },
+        workspaces: vec![
+            place("kite", 2.1, 3.0, Vec::new()),
+            harbor,
+            place("lantern", 6.4, 14.0, Vec::new()),
+        ],
+        elsewhere: load(6.9, 6.0),
+        ..Busy::default()
+    }
+}
+
+/// The same machine with nothing heavy on it.
+fn calm() -> Busy {
+    let mut busy = short();
+    busy.machine.short = false;
+    busy.machine.cpu = Some(0.9);
+    busy.machine.memory_free = Some(gib(21.0));
+    busy.workspaces = vec![
+        place(
+            "harbor",
+            3.1,
+            5.0,
+            vec![agent("Claude 9", "claude", 1.6, 4.0, Vec::new())],
+        ),
+        place("lantern", 1.8, 2.0, Vec::new()),
+    ];
+    busy
+}
+
+fn window(width: u16) -> (tempfile::TempDir, Workspaces) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("harbor");
+    std::fs::create_dir(&root).unwrap();
+    let start: Starter = Box::new(|root, size| Workspace {
+        space: App::new(root, size).into(),
+        server: None,
+    });
+    let mut spaces = Workspaces::new((width, 44), "dev-box".to_string(), start);
+    spaces.open(root);
+    spaces.handle(Event::Resize(width, 44));
+    spaces.app_mut().run(Command::ShowMachine);
+    spaces.poll();
+    (dir, spaces)
+}
+
+fn screen(spaces: &Workspaces) -> Grid {
+    let (width, height) = spaces.size();
+    let mut grid = Grid::new(width, height, spaces.app().background());
+    spaces.draw(&mut grid);
+    spaces.written();
+    grid
+}
+
+/// The row of the list whose name is `name`, by its line on screen.
+fn row(spaces: &Workspaces, name: &str) -> u16 {
+    let grid = screen(spaces);
+    let heading = (0..grid.height())
+        .find(|y| grid.row_text(*y).trim_start().starts_with("Workspaces  "))
+        .unwrap_or_else(|| panic!("no list in\n{}", grid.text()));
+    (heading + 1..grid.height())
+        .find(|y| grid.row_text(*y).contains(name))
+        .unwrap_or_else(|| panic!("no row {name} in\n{}", grid.text()))
+}
+
+fn mouse(spaces: &mut Workspaces, kind: MouseKind, (x, y): (u16, u16)) {
+    spaces.handle(Event::Mouse(MouseEvent {
+        kind,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+}
+
+fn press(spaces: &mut Workspaces, at: (u16, u16)) {
+    mouse(spaces, MouseKind::Left, at);
+    mouse(spaces, MouseKind::Up, at);
+}
+
+fn key(spaces: &mut Workspaces, key: Key) {
+    spaces.handle(Event::Key(KeyEvent {
+        key,
+        mods: Mods::default(),
+    }));
+}
+
+/// How long what a test waits for may take on a busy machine.
+const LONG: Duration = Duration::from_secs(20);
+
+/// Has `spaces` read what the test sends, told of each time it's asked. One that isn't sent hangs,
+/// for longer than any test waits, and not for ever.
+fn fed(
+    spaces: &mut Workspaces,
+) -> (
+    std::sync::mpsc::Receiver<bool>,
+    std::sync::mpsc::Sender<Busy>,
+) {
+    let (note, noted) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    spaces.watch = Some(crate::machine::Watch::by(move |first| {
+        let _ = note.send(first);
+        wait.recv_timeout(LONG * 3).unwrap_or_default()
+    }));
+    (noted, go)
+}
+
+/// Whether Machine has numbers to show.
+fn has_numbers(spaces: &Workspaces) -> bool {
+    let layer = spaces.layer.as_ref();
+    layer.is_some_and(|layer| layer.machine_page.busy().is_some())
+}
+
+/// Machine is read as it comes up and not before, and a reading that hangs holds up nothing: the
+/// window draws, the page can be shut, and the window can go.
+#[test]
+fn a_reading_that_hangs_holds_up_no_drawing_and_no_closing() {
+    use std::time::Instant;
+
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    assert!(spaces.layer.is_none());
+    let (noted, go) = fed(&mut spaces);
+    // As the window's loop does, and never for as long as the reading hangs.
+    let polled = |spaces: &mut Workspaces| {
+        let began = Instant::now();
+        for _ in 0..50 {
+            spaces.poll();
+            screen(spaces);
+        }
+        assert!(began.elapsed() < LONG, "{:?}", began.elapsed());
+    };
+    polled(&mut spaces);
+    let soon = Duration::from_millis(200);
+    assert!(noted.recv_timeout(soon).is_err(), "read with no page up");
+
+    // One turn of the loop opens it and asks.
+    spaces.app_mut().run(Command::ShowMachine);
+    spaces.poll();
+    assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Machine));
+    assert_eq!(noted.recv_timeout(LONG), Ok(true));
+    polled(&mut spaces);
+    assert!(!has_numbers(&spaces));
+    go.send(short()).unwrap();
+    let began = Instant::now();
+    while !has_numbers(&spaces) {
+        assert!(began.elapsed() < LONG, "{}", screen(&spaces).text());
+        std::thread::sleep(Duration::from_millis(5));
+        spaces.poll();
+    }
+    // The next hangs too, and the page is shut meanwhile.
+    while noted.try_recv() != Ok(false) {
+        assert!(began.elapsed() < LONG, "no second reading");
+        std::thread::sleep(Duration::from_millis(5));
+        spaces.poll();
+    }
+    key(&mut spaces, Key::Esc);
+    polled(&mut spaces);
+    assert!(spaces.layer.is_none());
+    let left = Instant::now();
+    drop(spaces);
+    assert!(left.elapsed() < LONG, "{:?}", left.elapsed());
+}
+
+/// Numbers that nothing renews go after six seconds, with their rows and the question on one, and
+/// the page says it can't be read. The next reading puts it right.
+#[test]
+fn numbers_nobody_renews_go_and_the_page_says_why() {
+    use std::time::Instant;
+
+    let (_dir, mut spaces) = window(170);
+    let (noted, go) = fed(&mut spaces);
+    let start = Instant::now();
+    let shown = |spaces: &mut Workspaces, at: Instant| {
+        let began = Instant::now();
+        while !has_numbers(spaces) {
+            assert!(began.elapsed() < LONG, "{}", screen(spaces).text());
+            std::thread::sleep(Duration::from_millis(5));
+            spaces.poll_watch(at);
+        }
+    };
+    spaces.poll_watch(start);
+    go.send(short()).unwrap();
+    shown(&mut spaces, start);
+    assert!(screen(&spaces).text().contains("lantern"));
+    assert_eq!(noted.recv_timeout(LONG), Ok(true));
+
+    let second = Duration::from_secs(1);
+    spaces.poll_watch(start + second * 2);
+    assert_eq!(noted.recv_timeout(LONG), Ok(false));
+    spaces.poll_watch(start + second * 4);
+    assert!(has_numbers(&spaces), "a slow one");
+    assert!(spaces.poll_watch(start + second * 6), "drawn again");
+    assert!(!has_numbers(&spaces));
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Nothing has been read for 6 seconds"),
+        "{text}"
+    );
+    for old in ["lantern", "cargo test", "Looking at this machine"] {
+        assert!(!text.contains(old), "{old} in\n{text}");
+    }
+    assert!(!spaces.poll_watch(start + second * 7));
+
+    go.send(short()).unwrap();
+    shown(&mut spaces, start + second * 8);
+    let text = screen(&spaces).text();
+    assert!(text.contains("lantern"), "{text}");
+    assert!(!text.contains("Nothing has been read"), "{text}");
+}
+
+/// Right and Left between two turns of the loop leave Machine and open it again: what hung before
+/// doesn't leave it looking for ever, what was asked for before isn't shown as new, and it stands at
+/// its top.
+#[test]
+fn machine_left_and_opened_in_one_turn_starts_anew() {
+    use std::time::Instant;
+
+    let (_dir, mut spaces) = window(170);
+    let away_and_back = |spaces: &mut Workspaces| {
+        spaces.layer.as_mut().unwrap().tops[Tab::Machine.index()] = 9;
+        key(spaces, Key::Right);
+        assert_ne!(spaces.layer.as_ref().unwrap().tab, Tab::Machine);
+        key(spaces, Key::Left);
+        let layer = spaces.layer.as_ref().unwrap();
+        assert_eq!((layer.tab, layer.top()), (Tab::Machine, 0));
+    };
+    let failed = |spaces: &Workspaces| {
+        let layer = spaces.layer.as_ref().unwrap();
+        layer.machine_page.failed().is_some()
+    };
+    let (_noted, _go) = fed(&mut spaces);
+    let (start, second) = (Instant::now(), Duration::from_secs(1));
+    spaces.poll_watch(start);
+    spaces.poll_watch(start + second * 6);
+    assert!(failed(&spaces));
+    away_and_back(&mut spaces);
+    spaces.poll_watch(start + second * 7);
+    assert!(!failed(&spaces), "it's asked again");
+    spaces.poll_watch(start + second * 13);
+    assert!(failed(&spaces), "{}", screen(&spaces).text());
+
+    // One done before the switch and not yet taken.
+    let now = Instant::now();
+    let held = crate::machine::Watch::holding(short(), now, spaces.openings);
+    spaces.watch = Some(held);
+    away_and_back(&mut spaces);
+    spaces.poll_watch(now);
+    assert!(!has_numbers(&spaces), "{}", screen(&spaces).text());
+    // Shut and opened is an opening of its own too.
+    let held = crate::machine::Watch::holding(short(), now, spaces.openings);
+    spaces.watch = Some(held);
+    key(&mut spaces, Key::Esc);
+    spaces.show_tab(Tab::Machine);
+    spaces.poll_watch(now);
+    assert!(!has_numbers(&spaces), "{}", screen(&spaces).text());
+}
+
+/// The last workspace can go in the turn that brings a reading, or that none can be had: there's
+/// nothing left to draw Machine over.
+#[test]
+fn a_reading_that_comes_as_the_last_workspace_goes_is_let_go() {
+    use crate::machine::Watch;
+
+    for reads in [true, false] {
+        let (_dir, mut spaces) = window(170);
+        spaces.watch = Some(if reads {
+            Watch::holding(short(), std::time::Instant::now(), spaces.openings)
+        } else {
+            Watch::without_a_thread()
+        });
+        spaces.app_mut().quit = true;
+        spaces.poll();
+        assert!(spaces.list.is_empty() && spaces.quit, "reads {reads}");
+    }
+}
+
+/// Machine only looks: what Workspaces' cards are of, which asks every project's folder and can put
+/// sessions aside, is read as another tab comes up and while that's there. Till then the tab says no
+/// number of them.
+#[test]
+fn the_machine_tab_never_reads_the_workspaces_cards() {
+    let reads = || super::CARD_READS.with(std::cell::Cell::get);
+    let before = reads();
+    let (_dir, mut spaces) = window(170);
+    // As when the last look is long ago.
+    let polled = |spaces: &mut Workspaces| {
+        spaces.layer.as_mut().unwrap().read_at = None;
+        spaces.poll();
+    };
+    polled(&mut spaces);
+    spaces.machine_read(short());
+    polled(&mut spaces);
+    assert_eq!(reads(), before, "on Machine");
+    let tabs = |spaces: &Workspaces| screen(spaces).row_text(0);
+    assert!(!tabs(&spaces).contains("Workspaces 1"), "{}", tabs(&spaces));
+    spaces.layer.as_mut().unwrap().machine_page.by_cpu = true;
+    spaces.show_tab(Tab::Workspaces);
+    assert_eq!(reads(), before + 1, "as Workspaces comes up");
+    assert!(tabs(&spaces).contains("Workspaces 1"), "{}", tabs(&spaces));
+    polled(&mut spaces);
+    assert_eq!(reads(), before + 2, "while it's there");
+    spaces.show_tab(Tab::Machine);
+    polled(&mut spaces);
+    assert_eq!(reads(), before + 2, "back on Machine");
+    // What it said before isn't how it is now. The order picked stays.
+    assert!(!has_numbers(&spaces), "{}", screen(&spaces).text());
+    assert!(spaces.layer.as_ref().unwrap().machine_page.by_cpu);
+}
+
+#[test]
+fn the_machine_tab_says_what_is_short_and_who_holds_it() {
+    let (_dir, mut spaces) = window(170);
+    assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Machine));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Looking at this machine"), "{text}");
+
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    for words in [
+        "dev-box · 32 GB · 10 cores",
+        "Memory is running short: 4.5 GB free of 32 GB",
+        "The most is held by cargo test in harbor: 6.1 GB",
+        "Memory, by who holds it",
+        "Everything else",
+        "about 6.9 GB",
+        "Free",
+        "Swap 3.2 GB",
+        "Disk 44 GB free",
+        "Load 7.1 on 10 cores",
+        "Claude 1",
+        "cargo test",
+        "· 4 min",
+        "Codex 1",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // The largest first; the one holding the largest job is open, the others shut.
+    let (harbor, lantern, kite) = (
+        row(&spaces, "harbor"),
+        row(&spaces, "lantern"),
+        row(&spaces, "kite"),
+    );
+    assert!(
+        harbor < lantern && lantern < kite,
+        "{harbor} {lantern} {kite}"
+    );
+    let server = row(&spaces, "language server");
+    assert!(harbor < server && server < lantern, "{harbor} {server}");
+}
+
+#[test]
+fn a_calm_machine_says_nothing_heavy_runs_and_opens_nothing() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(calm());
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Nothing heavy is running. 21 GB free of 32 GB."),
+        "{text}"
+    );
+    assert!(!text.contains("The most is held"), "{text}");
+    assert!(text.contains("harbor"), "{text}");
+    // Shut, its agent is named in the picture and has no row.
+    assert_eq!(
+        row(&spaces, "lantern"),
+        row(&spaces, "harbor") + 1,
+        "{text}"
+    );
+}
+
+#[test]
+fn rows_hold_their_order_under_the_pointer_and_while_one_is_picked() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    // Kite grows past lantern.
+    let mut grown = short();
+    grown.workspaces[0].load = load(9.0, 3.0);
+
+    let at = row(&spaces, "lantern");
+    mouse(&mut spaces, MouseKind::Move, (10, at));
+    spaces.machine_read(grown.clone());
+    assert_eq!(row(&spaces, "lantern"), at, "under the pointer");
+    assert!(row(&spaces, "kite") > at);
+    assert!(
+        screen(&spaces).text().contains("9.0 GB"),
+        "its number is new"
+    );
+
+    mouse(&mut spaces, MouseKind::Move, (10, 3));
+    spaces.machine_read(grown.clone());
+    assert!(
+        row(&spaces, "kite") < row(&spaces, "lantern"),
+        "off the list"
+    );
+
+    // A row picked by the keyboard holds it too, until Escape lets it go.
+    key(&mut spaces, Key::Down);
+    spaces.machine_read(short());
+    assert!(row(&spaces, "kite") < row(&spaces, "lantern"), "picked");
+    key(&mut spaces, Key::Esc);
+    assert!(
+        spaces.layer.is_some(),
+        "the first Escape only lets the row go"
+    );
+    spaces.machine_read(short());
+    assert!(row(&spaces, "lantern") < row(&spaces, "kite"));
+    key(&mut spaces, Key::Esc);
+    assert!(spaces.layer.is_none());
+}
+
+#[test]
+fn the_keyboard_walks_the_list_and_opens_a_workspace_and_orders_by_cores() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    // Kite busiest by cores, smallest by memory.
+    busy.workspaces[0].load = load(2.1, 80.0);
+    spaces.machine_read(busy);
+    assert!(row(&spaces, "harbor") < row(&spaces, "kite"));
+
+    // Harbor is the first row, open: Enter shuts it and Enter opens it.
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("language server"));
+    key(&mut spaces, Key::Enter);
+    assert!(screen(&spaces).text().contains("language server"));
+
+    key(&mut spaces, Key::Char('c'));
+    let text = screen(&spaces).text();
+    assert!(text.contains("CPU, by who is using it"), "{text}");
+    assert!(text.contains("Idle"), "{text}");
+    assert!(row(&spaces, "kite") < row(&spaces, "harbor"), "{text}");
+    key(&mut spaces, Key::Char('m'));
+    assert!(row(&spaces, "harbor") < row(&spaces, "kite"));
+}
+
+#[test]
+fn a_press_on_an_area_picks_its_row() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let grid = screen(&spaces);
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("lantern")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap();
+    assert!(y < row(&spaces, "lantern"), "its area, above the list");
+    press(&mut spaces, (x + 1, y));
+    let picked = spaces.layer.as_ref().unwrap().machine_page.picked.clone();
+    assert_eq!(
+        picked,
+        Some(crate::above::machine_page::Key::Place(PathBuf::from(
+            "/made-up/lantern"
+        )))
+    );
+}
+
+#[test]
+fn what_the_system_does_not_say_is_never_nothing() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    busy.machine.swap_used = None;
+    busy.workspaces[0].load = Load {
+        cpu: None,
+        memory: None,
+        resident: None,
+        unknown: 3,
+        cpu_unknown: 3,
+    };
+    busy.workspaces[2].load.unknown = 1;
+    spaces.machine_read(busy.clone());
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let kite = grid.row_text(row(&spaces, "kite"));
+    assert_eq!(kite.matches("not known").count(), 2, "{kite}");
+    let lantern = grid.row_text(row(&spaces, "lantern"));
+    assert!(lantern.contains("at least 6.4 GB"), "{lantern}");
+    assert!(grid.text().contains("Swap not known"), "{}", grid.text());
+}
+
+#[test]
+fn past_six_workspaces_the_small_ones_are_one_area() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = calm();
+    busy.workspaces = (0..14)
+        .map(|n| {
+            let size = 4.0 - f64::from(n) * 0.25;
+            place(&format!("made-up-{n}"), size, 1.0, Vec::new())
+        })
+        .collect();
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("9 more"), "{text}");
+    // The list scrolls to the last of them by the keyboard.
+    for _ in 0..15 {
+        key(&mut spaces, Key::Down);
+    }
+    let text = screen(&spaces).text();
+    assert!(text.contains("made-up-13"), "{text}");
+}
+
+#[test]
+fn at_72_columns_the_page_keeps_its_headline_and_list() {
+    let (_dir, mut spaces) = window(72);
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    for words in [
+        "Memory is running short: 4.5 GB free",
+        "The most is held by cargo test in harbor: 6.1 GB",
+        "Else",
+        "Disk 44 GB free",
+        "cargo test",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Memory, by who holds it"), "{text}");
+}
+
+/// Where `text` is first drawn on a row of the list: its column and row.
+fn in_list(spaces: &Workspaces, text: &str) -> (u16, u16) {
+    let y = row(spaces, text);
+    let line = screen(spaces).row_text(y);
+    let at = line.find(text).unwrap();
+    (line[..at].chars().count() as u16 + 1, y)
+}
+
+fn picked(spaces: &Workspaces) -> Option<crate::above::machine_page::Key> {
+    spaces.layer.as_ref().unwrap().machine_page.picked.clone()
+}
+
+#[test]
+fn nothing_opens_by_itself_under_the_pointer() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(calm());
+    let at = in_list(&spaces, "lantern");
+    mouse(&mut spaces, MouseKind::Move, at);
+    spaces.machine_read(short());
+    assert!(!screen(&spaces).text().contains("language server"));
+    assert_eq!(row(&spaces, "lantern"), at.1);
+    press(&mut spaces, at);
+    let lantern = crate::above::machine_page::Key::Place(PathBuf::from("/made-up/lantern"));
+    assert_eq!(picked(&spaces), Some(lantern));
+}
+
+#[test]
+fn an_ended_job_keeps_its_row_while_the_pointer_is_on_the_list() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let at = in_list(&spaces, "Codex 1");
+    mouse(&mut spaces, MouseKind::Move, at);
+    let mut after = short();
+    after.workspaces[1].sessions[0].jobs.remove(0);
+    spaces.machine_read(after.clone());
+    assert_eq!(row(&spaces, "Codex 1"), at.1);
+    let ended = screen(&spaces).row_text(row(&spaces, "cargo test"));
+    assert!(ended.contains("· ended"), "{ended}");
+    assert!(!ended.contains("Stop"), "{ended}");
+    // Off the list, it goes.
+    mouse(&mut spaces, MouseKind::Move, (10, 3));
+    spaces.machine_read(after);
+    assert!(!screen(&spaces).text().contains("cargo test"));
+}
+
+#[test]
+fn a_press_on_what_was_not_shown_there_does_nothing() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let at = in_list(&spaces, "lantern");
+    // A reading comes and no frame shows it before the press: kite is there now.
+    let mut grown = short();
+    grown.workspaces[0].load = load(9.0, 3.0);
+    spaces.machine_read(grown);
+    press(&mut spaces, at);
+    assert_eq!(picked(&spaces), None);
+}
+
+#[test]
+fn the_scroll_follows_a_list_that_grows_short() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = calm();
+    busy.workspaces = (0..40)
+        .map(|n| place(&format!("made-up-{n}"), 0.1, 1.0, Vec::new()))
+        .collect();
+    spaces.machine_read(busy);
+    for _ in 0..30 {
+        mouse(&mut spaces, MouseKind::ScrollDown, (10, 3));
+    }
+    // Off the list, which a pointer resting on it holds as it is.
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
+    spaces.machine_read(calm());
+    assert!(screen(&spaces).text().contains("Nothing heavy"));
+}
+
+#[test]
+fn space_no_number_accounts_for_belongs_to_nobody() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = calm();
+    busy.machine.memory_total = Some(gib(16.0));
+    busy.machine.memory_free = None;
+    busy.elsewhere.memory = None;
+    busy.workspaces = vec![place("harbor", 4.0, 5.0, Vec::new())];
+    busy.workspaces[0].load.unknown = 2;
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    for words in [
+        "How much memory is free is not known",
+        "at least 4.0 GB",
+        "Not known",
+        "12 GB",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    assert!(!text.contains("Nothing heavy"), "{text}");
+    assert!(!text.contains("about "), "{text}");
+}
+
+#[test]
+fn idle_and_free_each_say_what_they_are() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let over = |spaces: &mut Workspaces, word: &str| {
+        let grid = screen(spaces);
+        let at = (0..grid.height())
+            .find_map(|y| {
+                let line = grid.row_text(y);
+                let at = line.find(word)?;
+                Some((line[..at].chars().count() as u16, y))
+            })
+            .unwrap_or_else(|| panic!("no {word} in\n{}", grid.text()));
+        mouse(spaces, MouseKind::Move, at);
+        screen(spaces).text()
+    };
+    let text = over(&mut spaces, "Free  ");
+    assert!(
+        text.contains("Free: memory available to a new job"),
+        "{text}"
+    );
+    key(&mut spaces, Key::Char('c'));
+    let text = over(&mut spaces, "Idle");
+    assert!(text.contains("Idle: cores with nothing to do"), "{text}");
+    assert!(!text.contains("memory available"), "{text}");
+}
+
+#[test]
+fn a_pointer_resting_where_the_list_will_be_does_not_keep_it_empty() {
+    let (_dir, mut spaces) = window(170);
+    mouse(&mut spaces, MouseKind::Move, (10, 30));
+    spaces.machine_read(short());
+    assert!(row(&spaces, "lantern") > row(&spaces, "harbor"));
+}
+
+#[test]
+fn the_list_stays_put_when_the_cores_become_known() {
+    let (_dir, mut spaces) = window(170);
+    let mut first = short();
+    first.machine.cpu = None;
+    spaces.machine_read(first);
+    key(&mut spaces, Key::Char('c'));
+    let at = in_list(&spaces, "lantern");
+    mouse(&mut spaces, MouseKind::Move, at);
+    spaces.machine_read(short());
+    assert!(screen(&spaces).text().contains("Idle"));
+    assert_eq!(row(&spaces, "lantern"), at.1);
+}
+
+/// Presses `text` where it's last drawn.
+fn press_last(spaces: &mut Workspaces, text: &str) {
+    let grid = screen(spaces);
+    let at = (0..grid.height())
+        .rev()
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find(text)?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no {text} in\n{}", grid.text()));
+    press(spaces, (at.0 + 1, at.1));
+}
+
+/// Draws and has the window show it, as its client does.
+fn seen(spaces: &mut Workspaces) {
+    screen(spaces);
+    spaces.presented();
+}
+
+/// The question about harbor's `cargo test`, asked by its keys.
+fn ask_about_the_test(spaces: &mut Workspaces) {
+    for _ in 0..3 {
+        key(spaces, Key::Down);
+    }
+    key(spaces, Key::Enter);
+    assert!(
+        screen(spaces).text().contains("Stop cargo test in harbor?"),
+        "{}",
+        screen(spaces).text()
+    );
+}
+
+/// Right to Stop, and Enter.
+fn answer_stop(spaces: &mut Workspaces) {
+    key(spaces, Key::Right);
+    key(spaces, Key::Enter);
+}
+
+fn the_test() -> Option<(PathBuf, PathBuf, ProcId)> {
+    Some((
+        PathBuf::from("/made-up/harbor"),
+        PathBuf::from("/made-up/Claude 1.sock"),
+        ProcId {
+            pid: 10,
+            started: 1,
+        },
+    ))
+}
+
+#[test]
+fn a_job_is_stopped_only_after_the_question_is_answered_so() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    ask_about_the_test(&mut spaces);
+    let text = screen(&spaces).text();
+    for words in [
+        "/made-up/harbor",
+        "Claude 1 started it",
+        "Claude 1 sees",
+        "Keep Running",
+        "Stop the Job",
+    ] {
+        assert!(text.contains(words), "{words:?} missing:\n{text}");
+    }
+    // The last sentence wraps in the box: its own lines, joined, say it whole.
+    let grid = screen(&spaces);
+    let from = "Claude 1 sees";
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find(from)?;
+            Some((line[..at].chars().count(), y))
+        })
+        .unwrap();
+    let of_box = |y| -> String { grid.row_text(y).chars().skip(x).take(58).collect() };
+    let joined = format!("{} {}", of_box(y).trim(), of_box(y + 1).trim());
+    assert_eq!(
+        joined,
+        "Claude 1 sees that it was stopped. Nothing else is stopped."
+    );
+    // Keep Running has the keyboard: Enter keeps it.
+    seen(&mut spaces);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+
+    key(&mut spaces, Key::Enter);
+    seen(&mut spaces);
+    answer_stop(&mut spaces);
+    assert_eq!(spaces.take_job_stop(), the_test());
+    assert_eq!(spaces.take_job_stop(), None, "once");
+}
+
+#[test]
+fn stop_takes_no_key_or_press_before_its_question_has_been_seen() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let clock = spaces.app_mut().stop_clock();
+    spaces.app_mut().arm_dialogs();
+    seen(&mut spaces);
+    ask_about_the_test(&mut spaces);
+    // Never presented, however long it's been.
+    clock.advance(crate::app::DIALOG_ARM * 3);
+    answer_stop(&mut spaces);
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None, "not presented");
+
+    seen(&mut spaces);
+    clock.advance(Duration::from_millis(100));
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None, "just come");
+
+    // The window changes size: its time starts again.
+    clock.advance(crate::app::DIALOG_ARM);
+    spaces.resized();
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), None, "moved");
+
+    seen(&mut spaces);
+    clock.advance(crate::app::DIALOG_ARM);
+    press_last(&mut spaces, "Stop the Job");
+    assert_eq!(spaces.take_job_stop(), the_test(), "once it has stood");
+}
+
+#[test]
+fn another_tab_takes_the_question_down() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    ask_about_the_test(&mut spaces);
+    seen(&mut spaces);
+    press_on_tab(&mut spaces, "Notifications");
+    press_on_tab(&mut spaces, "Machine");
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+}
+
+#[test]
+fn a_job_that_ended_while_asked_about_is_not_stopped() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    ask_about_the_test(&mut spaces);
+    // The number is another process's now.
+    let mut after = short();
+    after.workspaces[1].sessions[0].jobs[0].id.started = 2;
+    spaces.machine_read(after);
+    seen(&mut spaces);
+    answer_stop(&mut spaces);
+    assert_eq!(spaces.take_job_stop(), None);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.app().message_for_test(), crate::above::JOB_ENDED);
+}
+
+#[test]
+fn a_job_that_changed_hands_or_stops_no_longer_is_not_stopped() {
+    let moved = |busy: &mut Busy| {
+        let job = busy.workspaces[1].sessions[0].jobs.remove(0);
+        busy.workspaces[1].sessions[1].jobs.push(job);
+    };
+    let held = |busy: &mut Busy| busy.workspaces[1].sessions[0].jobs[0].stops = false;
+    for change in [&moved as &dyn Fn(&mut Busy), &held] {
+        let (_dir, mut spaces) = window(170);
+        spaces.machine_read(short());
+        ask_about_the_test(&mut spaces);
+        let mut after = short();
+        change(&mut after);
+        spaces.machine_read(after);
+        seen(&mut spaces);
+        answer_stop(&mut spaces);
+        assert_eq!(spaces.take_job_stop(), None);
+        assert_eq!(spaces.app().message_for_test(), crate::above::JOB_CHANGED);
+    }
+}
+
+#[test]
+fn the_question_shows_a_long_command_whole_and_offers_no_stop_it_cannot_show() {
+    let long = format!(
+        "cargo test {}the-end-that-differs",
+        "a-long-name-".repeat(8)
+    );
+    for (width, pixels) in [(170, false), (72, false), (170, true)] {
+        let (_dir, mut spaces) = window(width);
+        if pixels {
+            let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+            spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+        }
+        let mut busy = short();
+        busy.workspaces[1].sessions[0].jobs[0].words = long.clone();
+        spaces.machine_read(busy);
+        for _ in 0..3 {
+            key(&mut spaces, Key::Down);
+        }
+        key(&mut spaces, Key::Enter);
+        let text = screen(&spaces).text();
+        for words in ["differs", "/made-up/harbor", "Stop the Job"] {
+            assert!(text.contains(words), "{width} {words:?} missing:\n{text}");
+        }
+    }
+    // A window too short for all of it: no Stop, by no key.
+    let (_dir, mut spaces) = window(170);
+    spaces.handle(Event::Resize(170, 11));
+    spaces.machine_read(short());
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    key(&mut spaces, Key::Enter);
+    seen(&mut spaces);
+    let text = screen(&spaces).text();
+    assert!(text.contains("Make the window larger"), "{text}");
+    assert!(!text.contains("Stop the Job"), "{text}");
+    answer_stop(&mut spaces);
+    assert_eq!(spaces.take_job_stop(), None);
+}
+
+/// Presses a tab of the layer by its name, on the top row.
+fn press_on_tab(spaces: &mut Workspaces, name: &str) {
+    let line = screen(spaces).row_text(0);
+    let at = line
+        .find(name)
+        .unwrap_or_else(|| panic!("no {name}: {line}"));
+    press(spaces, (line[..at].chars().count() as u16 + 1, 0));
+}
+
+/// Another workspace with two terminals, the first kept as the made-up Claude 1's socket
+/// names it and the second in front: the window, the machine whose harbor is that workspace,
+/// and the first tab's place.
+fn two_tabs(width: u16) -> (tempfile::TempDir, Workspaces, Busy, usize) {
+    let (dir, mut spaces) = window(width);
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let at = spaces.open(other.clone());
+    let target = spaces.list[at].space.tab_for("Claude Code", "s1");
+    let second = spaces.list[at].space.tab_for("Codex", "s2");
+    spaces.list[at]
+        .space
+        .keep_tab_as_for_test(target, "Claude 1");
+    assert_eq!(spaces.list[at].space.front_tab_for_test(), Some(second));
+    spaces.switch(0);
+    assert!(spaces.layer.is_some(), "the Machine tab is still up");
+    let mut busy = short();
+    busy.workspaces[1].folder = other;
+    (dir, spaces, busy, target)
+}
+
+#[test]
+fn go_to_tab_leaves_the_layer_for_the_workspace_of_the_session() {
+    for button in ["Go to Tab", "Go to Claude 1"] {
+        let (_dir, mut spaces, busy, target) = two_tabs(170);
+        spaces.machine_read(busy);
+        let grid = screen(&spaces);
+        // The headline's button, or the one on Claude 1's row.
+        let y = match button {
+            "Go to Claude 1" => (0..grid.height())
+                .find(|y| grid.row_text(*y).contains(button))
+                .unwrap(),
+            _ => row(&spaces, "Claude 1"),
+        };
+        let line = grid.row_text(y);
+        let x = line
+            .find(button)
+            .unwrap_or_else(|| panic!("{}", grid.text()));
+        press(&mut spaces, (line[..x].chars().count() as u16 + 1, y));
+        assert!(spaces.layer.is_none(), "{button}");
+        assert_eq!(spaces.active, 1, "{button}");
+        assert_eq!(
+            spaces.list[1].space.front_tab_for_test(),
+            Some(target),
+            "{button}"
+        );
+    }
+}
+
+#[test]
+fn a_press_on_stop_in_a_jobs_row_asks_about_that_job() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let y = row(&spaces, "cargo test");
+    let line = screen(&spaces).row_text(y);
+    let x = line.find("Stop…").unwrap_or_else(|| panic!("{line}"));
+    press(&mut spaces, (line[..x].chars().count() as u16 + 1, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Stop cargo test in harbor?"), "{text}");
+}
+
+#[test]
+fn keep_running_has_the_keyboard_again_once_stop_is_gone() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    ask_about_the_test(&mut spaces);
+    // Stop chosen, then a window too short for it: Enter keeps the job.
+    key(&mut spaces, Key::Right);
+    spaces.handle(Event::Resize(170, 11));
+    seen(&mut spaces);
+    key(&mut spaces, Key::Right);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+
+    // Chosen, gone and back: it isn't chosen any more.
+    spaces.handle(Event::Resize(170, 44));
+    key(&mut spaces, Key::Enter);
+    key(&mut spaces, Key::Right);
+    spaces.handle(Event::Resize(170, 11));
+    spaces.handle(Event::Resize(170, 44));
+    seen(&mut spaces);
+    key(&mut spaces, Key::Enter);
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+    assert_eq!(spaces.take_job_stop(), None);
+
+    // No room for any box: drawn without one, and Esc still takes the question down.
+    key(&mut spaces, Key::Enter);
+    spaces.handle(Event::Resize(2, 44));
+    screen(&spaces);
+    key(&mut spaces, Key::Esc);
+    spaces.handle(Event::Resize(170, 44));
+    assert!(!screen(&spaces).text().contains("Keep Running"));
+}
+
+#[test]
+fn a_job_that_may_not_be_stopped_is_offered_no_stop_by_row_key_or_question() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    for held in busy.workspaces.iter_mut().flat_map(|w| &mut w.sessions) {
+        held.jobs.iter_mut().for_each(|job| job.stops = false);
+    }
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("cargo test"), "{text}");
+    assert!(!text.contains("Stop"), "{text}");
+    // Enter on the job's row asks nothing.
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    key(&mut spaces, Key::Enter);
+    let text = screen(&spaces).text();
+    assert!(!text.contains("Stop"), "{text}");
+    assert!(!text.contains("Keep Running"), "{text}");
+    assert_eq!(spaces.take_job_stop(), None);
+}
+
+#[test]
+fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let words = "programs that ran only a moment";
+    assert!(screen(&spaces).text().contains(words));
+    key(&mut spaces, Key::Char('c'));
+    let grid = screen(&spaces);
+    // By CPU its area is too narrow for its name, and the first "Everything else" on the screen
+    // is the list's row. Its area ends where the free one, "Idle", begins.
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let at = line.find("Idle")?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    mouse(&mut spaces, MouseKind::Move, (x - 5, y));
+    let text = screen(&spaces).text();
+    let tip = format!("Everything else, and {words}");
+    assert!(text.contains(&tip), "{text}");
+}
+
+#[test]
+fn a_narrow_list_says_each_jobs_age_whole() {
+    let (_dir, mut spaces) = window(72);
+    let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+    spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    for age in ["· 4 min", "· 2 h"] {
+        assert!(text.contains(age), "{age:?} missing:\n{text}");
+    }
+}
+
+/// A narrow window that draws pixels, as the tour's.
+fn narrow() -> (tempfile::TempDir, Workspaces) {
+    let (dir, mut spaces) = window(72);
+    let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+    spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+    spaces.machine_read(short());
+    (dir, spaces)
+}
+
+#[test]
+fn a_narrow_list_has_go_to_tab_on_the_row_pointed_at_or_picked_alone() {
+    let (_dir, mut spaces) = narrow();
+    let buttons = |spaces: &Workspaces| screen(spaces).text().matches("Go to Tab").count();
+    assert_eq!(buttons(&spaces), 0);
+    let (y, other) = (row(&spaces, "Claude 1"), row(&spaces, "Codex 1"));
+    // One on the whole screen, on Claude 1's row, and so none on Codex 1's.
+    let on_claude_alone = |spaces: &Workspaces| {
+        let grid = screen(spaces);
+        assert_eq!(buttons(spaces), 1, "{}", grid.text());
+        assert!(grid.row_text(y).contains("Go to Tab"), "{}", grid.text());
+        assert!(
+            !grid.row_text(other).contains("Go to Tab"),
+            "{}",
+            grid.text()
+        );
+    };
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    on_claude_alone(&spaces);
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
+    assert_eq!(buttons(&spaces), 0);
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Down);
+    on_claude_alone(&spaces);
+}
+
+#[test]
+fn a_narrow_page_switches_between_memory_and_cpu_by_the_mouse() {
+    let (_dir, mut spaces) = narrow();
+    // By memory the picture has what's free; by CPU, what's idle.
+    let shows = |spaces: &Workspaces, there: &str, gone: &str| {
+        let text = screen(spaces).text();
+        assert!(text.contains(there) && !text.contains(gone), "{text}");
+    };
+    shows(&spaces, "Free", "Idle");
+    press_the_switch(&mut spaces, "CPU");
+    shows(&spaces, "Idle", "Free");
+    press_the_switch(&mut spaces, "Memory");
+    shows(&spaces, "Free", "Idle");
+}
+
+/// Presses `half` of the switch: the first row with "Memory" and then "CPU" on it.
+fn press_the_switch(spaces: &mut Workspaces, half: &str) {
+    let grid = screen(spaces);
+    let (x, y) = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let memory = line.find("Memory")?;
+            line[memory..].find("CPU")?;
+            let at = line.find(half)?;
+            Some((line[..at].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("no switch in {}", grid.text()));
+    press(spaces, (x, y));
+}
+
+#[test]
+fn the_heaviest_job_says_its_size_in_the_picture() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    assert!(text.contains("Claude 1 · 6.1 GB"), "{text}");
+}
+
+/// The status bar's row of the window's workspace.
+fn foot(spaces: &Workspaces) -> (u16, String) {
+    let grid = screen(spaces);
+    (0..grid.height())
+        .rev()
+        .map(|y| (y, grid.row_text(y)))
+        .find(|(_, line)| line.contains("Memory short"))
+        .unwrap_or((0, String::new()))
+}
+
+#[test]
+fn the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it() {
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    assert!(spaces.layer.is_none());
+    assert_eq!(foot(&spaces).1, "");
+    spaces.app_mut().machine_totals(&short().machine);
+    let (y, line) = foot(&spaces);
+    let x = line
+        .find("Memory short")
+        .unwrap_or_else(|| panic!("{}", screen(&spaces).text()));
+    let x = line[..x].chars().count() as u16 + 1;
+    mouse(&mut spaces, MouseKind::Move, (x, y));
+    let text = screen(&spaces).text();
+    assert!(text.contains("Memory short: 4.5 GB free"), "{text}");
+    assert!(!text.contains("Memory short on "), "this machine: {text}");
+    press(&mut spaces, (x, y));
+    assert!((spaces.layer.as_ref()).is_some_and(|l| l.tab == Tab::Machine));
+
+    spaces.app_mut().machine_totals(&calm().machine);
+    assert_eq!(foot(&spaces).1, "");
+}
+
+#[test]
+fn a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen() {
+    let (_dir, mut spaces, busy, target) = two_tabs(72);
+    let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+    spaces.space_mut().set_measure(std::rc::Rc::new(measure));
+    spaces.machine_read(busy);
+    let y = row(&spaces, "Claude 1");
+    mouse(&mut spaces, MouseKind::Move, (10, y));
+    let line = screen(&spaces).row_text(y);
+    let at = line.find("Go to Tab").unwrap_or_else(|| panic!("{line}"));
+    let x = line[..at].chars().count() as u16 + 1;
+    mouse(&mut spaces, MouseKind::Move, (10, 0));
+    seen(&mut spaces);
+    // No move first: the press itself would bring the button up.
+    press(&mut spaces, (x, y));
+    assert!(spaces.layer.is_some(), "it went nowhere");
+    assert_eq!(
+        picked(&spaces),
+        Some(crate::above::machine_page::Key::Session(PathBuf::from(
+            "/made-up/Claude 1.sock"
+        ))),
+        "it picked the row"
+    );
+    seen(&mut spaces);
+    press(&mut spaces, (x, y));
+    assert!(spaces.layer.is_none(), "shown, it goes");
+    assert_eq!(spaces.active, 1);
+    assert_eq!(spaces.list[1].space.front_tab_for_test(), Some(target));
+}
+
+#[test]
+fn a_very_narrow_row_keeps_its_name_and_goes_by_enter() {
+    for (width, button) in [(40, true), (36, false)] {
+        let (_dir, mut spaces, busy, target) = two_tabs(width);
+        spaces.machine_read(busy);
+        let y = row(&spaces, "Claude 1");
+        key(&mut spaces, Key::Down);
+        key(&mut spaces, Key::Down);
+        let line = screen(&spaces).row_text(y);
+        assert!(line.contains("Claude 1"), "{width}: {line}");
+        assert_eq!(line.contains("Go to Tab"), button, "{width}: {line}");
+        seen(&mut spaces);
+        key(&mut spaces, Key::Enter);
+        assert!(spaces.layer.is_none());
+        assert_eq!(spaces.list[1].space.front_tab_for_test(), Some(target));
+    }
+}
+
+#[test]
+fn the_bar_takes_new_totals_as_a_change_and_the_same_ones_as_none() {
+    let (_dir, mut spaces) = window(170);
+    let app = spaces.app_mut();
+    assert!(app.machine_totals(&short().machine));
+    assert!(!app.machine_totals(&short().machine), "nothing new");
+    assert!(app.machine_totals(&calm().machine));
+}
+
+#[test]
+fn the_headlines_go_to_takes_no_press_after_another_takes_the_lead() {
+    let (_dir, mut spaces, busy, _) = two_tabs(170);
+    spaces.machine_read(busy.clone());
+    let grid = screen(&spaces);
+    let at = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let x = line.find("Go to Claude 1")?;
+            Some((line[..x].chars().count() as u16 + 1, y))
+        })
+        .unwrap();
+    let mut after = busy;
+    let jobs = std::mem::take(&mut after.workspaces[1].sessions[0].jobs);
+    after.workspaces[1].sessions[1].jobs = jobs;
+    // The reading comes and no frame shows it before the press.
+    spaces.machine_read(after);
+    press(&mut spaces, at);
+    assert!(spaces.layer.is_some(), "it went nowhere");
+    assert_eq!(spaces.active, 0);
+}
+
+/// One process measured and one not: every number that leaves it out says so, and a session
+/// whose work isn't known is named with no figure.
+#[test]
+fn a_machine_page_says_at_least_where_a_process_could_not_be_read() {
+    for width in [170, 72] {
+        let (_dir, mut spaces) = window(width);
+        let mut busy = short();
+        let harbor = &mut busy.workspaces[1];
+        harbor.load.unknown = 1;
+        harbor.load.cpu_unknown = 1;
+        harbor.unknown = vec!["Claude 7".to_string()];
+        busy.partial = true;
+        busy.elsewhere = Load::default();
+        spaces.machine_read(busy.clone());
+        spaces.machine_read(busy);
+        let grid = screen(&spaces);
+        let line = |name: &str| grid.row_text(row(&spaces, name));
+        let harbor = line("harbor");
+        assert!(harbor.contains("at least 11.2 GB"), "{width}: {harbor}");
+        assert!(harbor.contains("at least 41%"), "{width}: {harbor}");
+        let claude = line("Claude 7");
+        assert!(claude.contains("partial"), "{width}: {claude}");
+        assert!(!claude.contains("GB"), "{width}: {claude}");
+        let rest = line("Everything else");
+        assert!(rest.contains("not known"), "{width}: {rest}");
+    }
+}
+
+/// harbor as a reading gives it when its hosts couldn't be asked.
+fn unread(mut busy: Busy, names: &[&str]) -> Busy {
+    let harbor = &mut busy.workspaces[1];
+    harbor.sessions.clear();
+    harbor.unknown = names.iter().map(|name| name.to_string()).collect();
+    harbor.partial = true;
+    busy
+}
+
+#[test]
+fn a_machine_row_held_while_it_cannot_be_read_is_not_said_to_have_ended() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    key(&mut spaces, Key::Down);
+    key(&mut spaces, Key::Down);
+    let y = row(&spaces, "Claude 1");
+    spaces.machine_read(unread(short(), &["Claude 1", "Codex 1"]));
+    let grid = screen(&spaces);
+    let line = grid.row_text(y);
+    assert!(line.contains("can’t be read now"), "{line}");
+    assert!(!grid.text().contains("ended"), "{}", grid.text());
+    assert!(
+        !line.contains("7.6 GB") && !line.contains("Go to Tab"),
+        "{line}"
+    );
+    spaces.machine_read(short());
+    let line = screen(&spaces).row_text(y);
+    assert!(
+        line.contains("7.6 GB") && !line.contains("read now"),
+        "{line}"
+    );
+}
+
+#[test]
+fn a_machine_list_says_it_may_be_incomplete_and_what_it_could_read() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    busy.partial = true;
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("may be incomplete"), "{text}");
+    assert!(text.contains("The most that could be read"), "{text}");
+}
+
+/// Opens harbor, where no job is left to open it, and picks its first row.
+fn open_harbor(spaces: &mut Workspaces) {
+    key(spaces, Key::Down);
+    key(spaces, Key::Enter);
+    key(spaces, Key::Down);
+}
+
+fn unknown_row(name: &str) -> Option<crate::above::machine_page::Key> {
+    Some(crate::above::machine_page::Key::Unknown(
+        PathBuf::from("/made-up/harbor"),
+        name.to_string(),
+    ))
+}
+
+#[test]
+fn sessions_of_one_name_that_cannot_be_told_apart_are_one_row() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(unread(short(), &["Claude 7", "Claude 7"]));
+    open_harbor(&mut spaces);
+    let text = screen(&spaces).text();
+    assert_eq!(text.matches("Claude 7, 2 of them").count(), 1, "{text}");
+    assert_eq!(picked(&spaces), unknown_row("Claude 7"));
+    key(&mut spaces, Key::Down);
+    assert_eq!(
+        picked(&spaces),
+        Some(crate::above::machine_page::Key::Place(PathBuf::from(
+            "/made-up/lantern"
+        ))),
+        "Down goes on to the next workspace"
+    );
+    spaces.machine_read(unread(short(), &["Claude 7"]));
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Claude 7") && !text.contains("of them"),
+        "{text}"
+    );
+}
+
+/// The job's row and the picture say the same of a CPU or a memory number that is a part, and
+/// a workspace that is a part makes no part of a job measured whole.
+#[test]
+fn a_machine_picture_says_at_least_where_its_list_does() {
+    for (cpu, unknown, partial) in [(1, 0, false), (0, 1, false), (0, 0, true)] {
+        let (_dir, mut spaces) = window(170);
+        let mut busy = short();
+        let harbor = &mut busy.workspaces[1];
+        harbor.partial = partial;
+        let job = &mut harbor.sessions[0].jobs[0].load;
+        job.cpu_unknown = cpu;
+        job.unknown = unknown;
+        spaces.machine_read(busy.clone());
+        spaces.machine_read(busy);
+        for (by, number, part) in [('m', "6.1 GB", unknown > 0), ('c', "31%", cpu > 0)] {
+            key(&mut spaces, Key::Char(by));
+            let grid = screen(&spaces);
+            let said = format!("Claude 1 · at least {number}");
+            assert_eq!(grid.text().contains(&said), part, "{by}: {}", grid.text());
+            let line = grid.row_text(row(&spaces, "cargo test"));
+            let said = format!("at least {number}");
+            assert_eq!(line.contains(&said), part, "{by}: {line}");
+        }
+    }
+}
+
+#[test]
+fn a_job_with_no_memory_reading_leaves_the_most_unproven() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let load = &mut busy.workspaces[1].sessions[0].jobs[1].load;
+    load.memory = None;
+    load.cpu = None;
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("The most that could be read"), "{text}");
+}
+
+#[test]
+fn a_session_that_becomes_known_is_not_said_to_have_ended() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(unread(short(), &["Claude 1"]));
+    open_harbor(&mut spaces);
+    assert_eq!(picked(&spaces), unknown_row("Claude 1"));
+    let y = row(&spaces, "Claude 1");
+    spaces.machine_read(short());
+    let grid = screen(&spaces);
+    let line = grid.row_text(y);
+    assert!(line.contains("has changed"), "{line}");
+    assert!(!grid.text().contains("ended"), "{}", grid.text());
+    assert!(!line.contains("Go to Tab"), "{line}");
+}
+
+#[test]
+fn a_machine_list_stays_on_its_rows_when_it_may_be_incomplete() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let y = row(&spaces, "Claude 1");
+    let mut part = short();
+    part.partial = true;
+    spaces.machine_read(part.clone());
+    assert_eq!(row(&spaces, "Claude 1"), y);
+    spaces.machine_read(short());
+    assert_eq!(row(&spaces, "Claude 1"), y);
+    // Down to the end of a short window, the row picked is in view.
+    spaces.handle(Event::Resize(170, 18));
+    spaces.machine_read(part);
+    for _ in 0..20 {
+        key(&mut spaces, Key::Down);
+    }
+    let text = screen(&spaces).text();
+    assert!(text.contains("Everything else"), "{text}");
+}
+
+#[test]
+fn a_machine_page_drops_old_numbers_when_no_reading_comes() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    key(&mut spaces, Key::Down);
+    let layer = spaces.layer.as_mut().unwrap();
+    layer
+        .machine_page
+        .fail("Nothing has been read for 6 seconds.");
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("This machine can’t be read. Nothing has been"),
+        "{text}"
+    );
+    assert!(!text.contains("GB") && !text.contains("Looking"), "{text}");
+    assert_eq!(picked(&spaces), None);
+    spaces.machine_read(short());
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Claude 1") && !text.contains("can’t be read"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let harbor = &mut busy.workspaces[1];
+    harbor.load = load(29.0, 41.0);
+    let job = &mut harbor.sessions[0].jobs[0].load;
+    *job = load(23.9, 31.0);
+    job.resident = Some(gib(2.7));
+    busy.elsewhere.memory = None;
+    // As Linux counts it, the reason is another.
+    let linux = busy.clone();
+    busy.memory_is = MemoryIs::Footprint;
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let text = grid.text();
+    let said = "These sizes add up to more than the 27.5 GB in use: they can include compressed or swapped memory.";
+    assert!(text.contains(said), "{text}");
+    let rest = grid.row_text(row(&spaces, "Everything else"));
+    assert!(rest.contains("not known"), "{rest}");
+    let job = grid.row_text(row(&spaces, "cargo test"));
+    assert!(job.contains("2.7 GB of it in memory now"), "{job}");
+    assert!(job.contains("23.9 GB"), "{job}");
+    let most = "23.9 GB, 2.7 GB of it in memory now";
+    assert!(text.contains(most), "{text}");
+    spaces.machine_read(linux);
+    let text = screen(&spaces).text();
+    let said = "These sizes add up to more than the 27.5 GB in use: memory that programs share can be counted more than once.";
+    assert!(text.contains(said), "{text}");
+    assert!(!text.contains("swapped"), "{text}");
+}
+
+#[test]
+fn a_machine_row_that_is_a_part_says_no_exact_amount_in_memory() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let harbor = &mut busy.workspaces[1];
+    harbor.partial = true;
+    harbor.load = load(29.0, 41.0);
+    harbor.load.resident = Some(gib(3.4));
+    harbor.sessions[0].jobs[0].load = load(23.9, 31.0);
+    harbor.sessions[0].jobs[0].load.resident = Some(gib(2.7));
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let place = grid.row_text(row(&spaces, "harbor"));
+    assert!(place.contains("at least 29 GB"), "{place}");
+    assert!(!place.contains("in memory now"), "{place}");
+    let job = grid.row_text(row(&spaces, "cargo test"));
+    assert!(job.contains("2.7 GB of it in memory now"), "{job}");
+}

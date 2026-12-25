@@ -2087,6 +2087,48 @@ fn a_numbered_tabs_key_round_trips_and_is_new_in_1_28() {
     }
 }
 
+/// What may run on after a Stop (1.47) is a field a 1.46 window passes over, still told every name
+/// a Stop is shown for; and a 1.46 server's summary, without it, reads as naming none.
+#[test]
+fn what_may_run_on_reads_across_1_46_and_1_47_both_ways() {
+    use cellix_wire::{MayRunOn, QuitState};
+    #[derive(Serialize, serde::Deserialize, Debug, PartialEq)]
+    struct OldQuit {
+        can_keep: bool,
+        has_jobs: bool,
+        dirty: bool,
+        result: cellix_wire::QuitResult,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        ends: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        stop: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refused: Option<String>,
+    }
+    let new = QuitState {
+        can_keep: true,
+        has_jobs: true,
+        ends: vec!["claude-1".into(), "lead".into()],
+        may_run_on: vec![MayRunOn {
+            name: "lead".into(),
+            starting: true,
+        }],
+        stop: Some("t".into()),
+        ..QuitState::default()
+    };
+    let old: OldQuit = cellix_wire::decode(&cellix_wire::encode(&new).unwrap()).unwrap();
+    assert_eq!(old.ends, ["claude-1", "lead"]);
+    assert_eq!(old.stop.as_deref(), Some("t"));
+    let back: QuitState = cellix_wire::decode(&cellix_wire::encode(&old).unwrap()).unwrap();
+    assert_eq!(
+        back,
+        QuitState {
+            may_run_on: Vec::new(),
+            ..new
+        }
+    );
+}
+
 /// A `Shutdown` from a peer before 1.29 has no `end_unheld`: it reads as not asking to end what
 /// can't move, which the server then stays for. And `Staying` reads as Unknown to a peer that
 /// doesn't know it, though the server never sends it one.

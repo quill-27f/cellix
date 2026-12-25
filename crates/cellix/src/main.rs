@@ -1853,6 +1853,17 @@ fn start() -> ExitCode {
             println!("[]");
             return ExitCode::SUCCESS;
         }
+        // For Desktop's Machine page. An older Cellix refuses the word after the one it knows,
+        // where a word of its own would be a file to open.
+        ["--desktop-sessions", "machine"] => {
+            return match cellix::machine::lines() {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(err) => {
+                    eprintln!("cellix: {err}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
         ["ls"] => return list(),
         ["hook", kind] => return hook("Claude Code", kind),
         ["hook", "--agent", agent, kind] => return hook(agent, kind),

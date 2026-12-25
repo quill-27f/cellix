@@ -116,6 +116,9 @@ pub(super) struct Server {
     /// The server itself said `running` is all a stop ends; from an older one, unknown.
     #[serde(default)]
     pub running_known: Option<bool>,
+    /// Those of `running` a stop may not reach (#347).
+    #[serde(default)]
+    pub may_run_on: Vec<String>,
     /// Names what a stop ends, to stop it only while that's what was shown (`--expect`).
     #[serde(default)]
     pub token: Option<String>,
@@ -196,21 +199,38 @@ impl Server {
             Some(1) => Some("closes its window".to_string()),
             Some(n) => Some(format!("closes its {n} windows")),
         };
-        let stops = match self.running.len() {
-            0 => None,
-            1 => Some(format!("stops {}", self.running[0])),
-            _ if self.running.iter().any(|name| idle(name)) => {
-                Some(format!("stops {}", and_list(&self.running)))
+        // What it may not reach is never promised to end (#347).
+        let mut ends = self.running.clone();
+        for name in &self.may_run_on {
+            if let Some(at) = ends.iter().rposition(|end| end == name) {
+                ends.remove(at);
             }
-            n => Some(format!(
-                "stops all {n} running: {}",
-                and_list(&self.running)
-            )),
+        }
+        let stops = match ends.len() {
+            0 => None,
+            1 => Some(format!("stops {}", ends[0])),
+            _ if ends.iter().any(|name| idle(name)) => Some(format!("stops {}", and_list(&ends))),
+            n => Some(format!("stops all {n} running: {}", and_list(&ends))),
         };
-        match (stops, closes) {
+        let runs_on = (!self.may_run_on.is_empty()).then(|| {
+            let they = if self.may_run_on.len() == 1 {
+                "it hasn't"
+            } else {
+                "they haven't"
+            };
+            format!(
+                "{} may run on: {they} answered yet.",
+                and_list(&self.may_run_on)
+            )
+        });
+        let said = match (stops, closes) {
             (None, None) => None,
             (Some(stops), Some(closes)) => Some(format!("This {stops}, and {closes}.")),
             (Some(one), None) | (None, Some(one)) => Some(format!("This {one}.")),
+        };
+        match (said, runs_on) {
+            (Some(said), Some(runs_on)) => Some(format!("{said} {runs_on}")),
+            (said, runs_on) => said.or(runs_on),
         }
     }
 }
@@ -381,6 +401,7 @@ impl Servers {
             cpu: Some(cpu),
             uptime: Some(7200),
             running_known: Some(true),
+            may_run_on: Vec::new(),
             token: Some(format!("{folder}:{windows}")),
         };
         listing.rows = vec![
@@ -603,6 +624,15 @@ mod tests {
         // recheck of #107, 11).
         assert_eq!(rows[1].token(), None);
         assert_eq!(rows[2].stop_ends(), None, "nothing to lose: no question");
+        let mut unsure = rows[0].clone();
+        unsure.may_run_on = vec!["tests".into()];
+        assert_eq!(
+            unsure.stop_ends().as_deref(),
+            Some(
+                "This stops claude-1, and closes its 2 windows. tests may run on: it hasn't \
+                 answered yet."
+            )
+        );
         assert!(parse(b"cellix: unknown command\n").is_err());
     }
 

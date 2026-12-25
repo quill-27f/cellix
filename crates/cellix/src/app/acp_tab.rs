@@ -109,6 +109,9 @@ impl App {
     /// Starts an agent that speaks the Agent Client Protocol in a tab of the side pane, by
     /// its name and its command line.
     pub(crate) fn start_acp(&mut self, name: &str, command: &str) {
+        if self.acp_refused(name) {
+            return;
+        }
         let root = self.workspace.root().to_path_buf();
         let argv = acp::split_command(command);
         self.dock.open = true;
@@ -122,6 +125,19 @@ impl App {
         let index = self.dock.sessions.len() - 1;
         self.show_started_session(name, index);
         self.poll_acp();
+    }
+
+    /// Whether `name` can't be started as a stop is being decided, or was: said, and nothing
+    /// changed. It runs in this process, so no launch in the ledger asks it (codex-review on #347's
+    /// gate, 9).
+    fn acp_refused(&self, name: &str) -> bool {
+        #[cfg(unix)]
+        if let Err(e) = self.ledger.may_begin() {
+            self.say(crate::hold::start_failed_said(name, &e));
+            return true;
+        }
+        let _ = name;
+        false
     }
 
     /// Takes in what every ACP agent said and did since the last look, answers what it asked
@@ -497,9 +513,14 @@ impl App {
     /// conversation under what the old one said.
     pub(super) fn restart_acp(&mut self, index: usize) {
         let root = self.workspace.root().to_path_buf();
-        let Some(tab) = self.dock.sessions[index].acp.as_mut() else {
+        if self.acp_refused(&self.dock.sessions[index].name) {
+            return;
+        }
+        let session = &mut self.dock.sessions[index];
+        let Some(tab) = session.acp.as_mut() else {
             return;
         };
+        session.restarts += 1;
         let mut entries = std::mem::take(&mut tab.acp.session.entries);
         let command = tab.acp.command.clone();
         tab.acp.stop();

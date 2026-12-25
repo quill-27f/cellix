@@ -167,10 +167,28 @@ fn notes_of(socket: &Path) -> io::Result<Notes> {
     serde_json::from_slice(&bytes).map_err(io::Error::from)
 }
 
+/// What the host at `socket` was told to run, and the process it runs it as. Whether that still
+/// runs, and is that one, isn't said here.
+pub fn held_program(socket: &Path) -> Option<(Job, u32)> {
+    let job = notes_of(socket).ok()?.job;
+    let pid = read_plain(&socket.with_extension("pid"), 32).ok()?;
+    let pid = std::str::from_utf8(&pid).ok()?.trim().parse().ok()?;
+    Some((job, pid))
+}
+
+/// The job of the launch `token` alone, from the notes beside `socket`: none where they're
+/// another's by now.
+pub(crate) fn job_of(socket: &Path, token: Option<&str>) -> Option<Job> {
+    let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST).ok()?;
+    let whose = token_in(&bytes, socket).ok()?;
+    let notes: Notes = serde_json::from_slice(&bytes).ok()?;
+    (whose.as_deref() == token).then_some(notes.job)
+}
+
 /// The token the notes beside `socket` name: none only where they have no token at all, as
 /// notes from before tokens have none. A token that's there but isn't one, `null` among them,
 /// is refused, never taken for none.
-pub(super) fn token_of(socket: &Path) -> io::Result<Option<String>> {
+pub(crate) fn token_of(socket: &Path) -> io::Result<Option<String>> {
     let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST)?;
     token_in(&bytes, socket)
 }
@@ -411,13 +429,16 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
 /// `start`, waiting `wait` for the host to answer. A start whose host may have run its program
 /// says so (`launched`): the job may be running, and is never started again another way.
 pub fn start_within(program: &Path, folder: &Path, job: &Job, wait: Duration) -> io::Result<Held> {
+    start_named_within(program, folder, job, new_names(), wait)
+}
+
+/// The names a start tries, in turn.
+fn new_names() -> impl Iterator<Item = String> {
     let id = std::process::id();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let names = std::iter::once(format!("{id}-{stamp}"))
-        .chain((1..).map(move |n| format!("{id}-{stamp}-{n}")));
-    start_named_within(program, folder, job, names, wait)
+    std::iter::once(format!("{id}-{stamp}")).chain((1..).map(move |n| format!("{id}-{stamp}-{n}")))
 }
 
 /// `start`, at the first of `names` nobody has. A name is taken by making its lock, which only
@@ -447,10 +468,34 @@ pub fn start_named_within(
     names: impl IntoIterator<Item = String>,
     wait: Duration,
 ) -> io::Result<Held> {
+    start_saying(program, folder, job, names, wait, |_, _| Ok(()))
+}
+
+/// `start_within`, telling `spawns` the socket and the token of what it starts just before it does,
+/// so it's known of from its first moment (`ledger`). Refused there, nothing runs.
+pub(crate) fn start_known(
+    program: &Path,
+    folder: &Path,
+    job: &Job,
+    wait: Duration,
+    spawns: impl FnOnce(&Path, &str) -> io::Result<()>,
+) -> io::Result<Held> {
+    start_saying(program, folder, job, new_names(), wait, spawns)
+}
+
+fn start_saying(
+    program: &Path,
+    folder: &Path,
+    job: &Job,
+    names: impl IntoIterator<Item = String>,
+    wait: Duration,
+    spawns: impl FnOnce(&Path, &str) -> io::Result<()>,
+) -> io::Result<Held> {
     ensure_private(folder)?;
     let id = cellix_agent::new_token()?;
     let reservation = reserve(folder, names, &id)?;
     let socket = reservation.socket.clone();
+    let token = id.clone();
     let notes = socket.with_extension("json");
     // The program learns where it's held, so an agent's hooks can leave word of how to
     // resume it beside its socket.
@@ -462,14 +507,16 @@ pub fn start_named_within(
     // Apart from this window, its terminal and the app that runs it, so none of them ending
     // takes the program with it.
     let dir = folder.to_path_buf();
-    let launched = written.and_then(|()| {
-        crate::apart::start_watched(
-            program,
-            &[OsStr::new("session-host"), socket.as_os_str()],
-            &dir,
-            "host",
-        )
-    });
+    let launched = written
+        .and_then(|()| spawns(&socket, &token))
+        .and_then(|()| {
+            crate::apart::start_watched(
+                program,
+                &[OsStr::new("session-host"), socket.as_os_str()],
+                &dir,
+                "host",
+            )
+        });
     match launched {
         Ok((_, started)) => reach(reservation, &started, wait),
         // The launcher may have failed after its program had started, as when the word of
@@ -548,6 +595,12 @@ impl std::fmt::Display for Launched {
 }
 
 impl std::error::Error for Launched {}
+
+/// `error`, of something that failed once a start's program ran: it runs all the same, and is
+/// never to be started again in its place.
+pub(crate) fn ran(error: io::Error) -> io::Error {
+    io::Error::other(Launched(error.to_string()))
+}
 
 /// A start's error of a program that may have run, as `start` gives one.
 #[cfg(test)]
@@ -1227,6 +1280,20 @@ fn no_others(kept: &Path, launch: &str) -> bool {
         Ok(None) => launch.starts_with('-'),
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
+}
+
+/// Whether the host of `launch` at `socket` is known to be gone and its record put aside to be
+/// resumed: a look that held that host's own lock did so (`left_running`), taking the socket and
+/// then the lock away last. That doesn't prove its program ended, only that nothing holds it here
+/// any more. One marked as what may still run isn't that.
+pub(crate) fn left_aside(socket: &Path, launch: &str) -> bool {
+    let Ok(kept) = kept_aside(socket) else {
+        return false;
+    };
+    !something_at(&socket.with_extension(LOCK))
+        && !something_at(socket)
+        && !something_at(&kept.with_extension(super::UNSURE))
+        && token_of(&kept).is_ok_and(|id| id.as_deref() == Some(launch))
 }
 
 /// How the record of an agent a quit told to stop stands.
@@ -1941,7 +2008,10 @@ impl Held {
         let settles = self.settles.clone();
         let (replies, to) = (self.out.clone(), self.to());
         let mut trace = PtyTrace::start(&self.socket, "received");
+        // From before the thread runs until it's read all there is, or nobody takes it.
+        let reading = crate::last_words::reads(&to);
         std::thread::Builder::new().spawn(move || {
+            let reading = reading;
             let mut past = true;
             while let Ok((kind, payload)) = read_frame(&mut stream) {
                 match kind {
@@ -1986,6 +2056,7 @@ impl Held {
                     _ => {}
                 }
             }
+            drop(reading);
             // It ended, or the host went away and took the program with it.
             ended();
         })?;
@@ -4132,6 +4203,43 @@ mod tests {
         let shared = shared.lock().unwrap();
         let left: Vec<u64> = shared.clients.iter().map(|c| c.visit).collect();
         assert_eq!(left, [2], "the one asleep was let go");
+    }
+
+    /// Where the word to stop never got to a host, what it still says is read before its agent is
+    /// named as what may still run, however late that comes; and it's named as soon as the host
+    /// has gone without a word of its program's end.
+    #[test]
+    fn an_end_read_long_after_the_word_to_stop_failed_is_still_heard() {
+        for ends in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let socket = dir.path().join("9-9.sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let (go, told) = std::sync::mpsc::channel::<()>();
+            let host = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream.write_all(&frame(IDENT, b"itstoken")).unwrap();
+                told.recv().unwrap();
+                // It reads nothing that's sent, and speaks late.
+                std::thread::sleep(Duration::from_millis(300));
+                if ends {
+                    stream.write_all(&frame(EXITED, &[])).unwrap();
+                }
+            });
+            let held = Held::connect_as(&socket, Some("itstoken")).unwrap();
+            held.listen(Discards, || {}).unwrap();
+            // Its queue is full, so the word is refused.
+            (held.out.clone())
+                .write_all(&vec![0; crate::outbox::MOST])
+                .unwrap();
+            held.stop("lead");
+            go.send(()).unwrap();
+            let began = Instant::now();
+            let left = crate::last_words::finish(dir.path(), Duration::from_secs(30));
+            assert!(began.elapsed() < Duration::from_secs(30), "ends: {ends}");
+            let left: Vec<String> = left.into_iter().map(|(name, _)| name).collect();
+            assert_eq!(left.is_empty(), ends, "{left:?}");
+            host.join().unwrap();
+        }
     }
 
     /// A quit's mark that can't be read back proves nothing: the notes stay beside the socket,

@@ -46,6 +46,7 @@ impl App {
         let shown = Shown {
             desktop: true,
             cards: &[card],
+            counted: true,
             rows: &self.inbox_listed(),
             compass: &self.compass,
             here: root,
@@ -53,6 +54,8 @@ impl App {
             untracked: untracked.as_slice(),
             now: std::time::Instant::now(),
             said: None,
+            // Desktop has no Machine tab yet.
+            machine_name: "",
         };
         let (w, h) = self.size();
         crate::above::draw(

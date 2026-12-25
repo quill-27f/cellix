@@ -432,9 +432,53 @@ before a read with a button in it is taken: the press can come before the word. 
 at before anything of it is measured, and a grid laid out for another size counts too, so a change
 while the workspaces are opened is one. Only a frame painted since the size was settled, and
 acknowledged, ends it, so one is painted though the size came out equal. The size is what the
-terminal says. Where it says nothing in time it's the window's pixels over its cells, and where
-there are no pixels either, or a multiplexer told it as Cellix started and isn't asked, it stays as
-it was. A second change starts it again. Keys, the wheel and the pointer's passing go on.
+terminal says. Where it has said nothing after 250 ms the window's pixels over its cells are laid
+out by, and where there are no pixels either, or a multiplexer told it as Cellix started and isn't
+asked, it stays as it was. A second change starts it again. Keys, the wheel and the pointer's
+passing go on.
+
+The question (`asked.rs`) is `CSI 16t` with `CSI c` behind it, and nothing waits for it: the loop
+reads the answer with the keys. A size doesn't say which question it answers, but a terminal answers
+in order. In one that said both so as Cellix started, and with no multiplexer between, each size
+with the attributes behind it closes the oldest question that's out, and a change is asked about as
+it's due, whatever is out. Only once all are closed is the window settled; the guess before that is
+shown and can't be pressed. A question that isn't closed within a second, or within 250 ms of its
+size, two sizes in a row, or attributes with no size before them, end that for the window's life, in
+one place: from then on `CSI 16t` is sent alone, one at a time, and each has its whole 250 ms, as
+nothing tells a late answer from the next one's. If the last question then has no size, it's asked
+once more, for no press to go by a guess that can still be put right. So no change costs a press
+more than 1.25 s from when it's due, and that only after an answer was lost. An answer cut after its
+ESC comes as keys, and `Replies` holds those as long as the question is out, puts it together and
+tells it as the fork does. A size said since the last change is kept apart from the questions, so a
+lost answer never has a guess laid over it. The 1.25 s hold where the input is clear and the loop
+goes round: inside a paste or a clipboard's message nothing is asked, so either can put the
+question off for as long as it lasts.
+
+It's asked seldom: once the window's size has changed and held still for 200 ms, and once more
+where an answer took over a second, once in a window's life. The colour is asked as the window
+comes back to the front, one question at a time. Nothing is asked on a clock, nor for a key, the
+wheel, a click or a drag. Those wait for no answer, with one exception: an Esc may be an answer's
+first byte, so while one is out it's held, 250 ms from the question or 100 ms from the Esc if that's
+later, and whatever comes behind it waits with it, for them to come in order. Two things hold
+whatever comes. Nothing is overtaken by what was read after it. And nothing waits past its first
+deadline: with something behind it, that's fixed, and only while there's nothing does each further
+byte of what may be an answer give it another 100 ms. An answer that begins meanwhile changes
+neither. An ESC in the midst of one is a key by its deadline, unless the answer had said all by then
+(a colour with its parts, or a graphics answer's `OK`): then it's the end's, never a key, nothing waits
+behind it, and a `\` right after it within 2 s belongs to it. What was read before an
+Esc doesn't wait for it, and a frame drawn meanwhile isn't taken for one that Esc was pressed on.
+
+One answer can come inside another that was cut, and so can a key or the mouse. Once a colour's or a
+graphics answer's body has begun it's an answer for certain, and nothing that comes inside it ends
+it: another answer is read apart, a sequence that turns out to be typed goes on whole to where the
+keys go, and the mouse goes past at once, so no rest of an answer is typed into the field a click
+has just opened. The crossterm fork says which keys it had held for a report that was none
+(`NO_REPORT`), and gives the second ESC of two read at once as well (`SECOND`), since the first can
+be the end of an answer: Cellix leaves it out where both are one press. An answer whose end is lost
+would have all that's typed, so it has 2 s from its body's first byte, which nothing renews. Then
+only what's there to read already is looked through for its end, as a loop that was busy finds a
+whole answer late; without one all of that is input, in order. The loop, and Desktop's folder
+picker, wake for it.
 
 A size said or guessed can give the window another grid, where Cellix's cells aren't the
 terminal's. The grid is laid out in the step that takes the size, before anything is painted, so
@@ -3586,6 +3630,36 @@ name; where it can't tell, that agent isn't stopped, and is named. A host from b
 can't take the mark away, and the server waits for that agent's end instead, within the time its
 last words have; one from before tokens is joined again by its notes (#360).
 
+What a server starts is known from its first moment (`ledger.rs`, #347): one entry a host, shared by
+the folder's broker and its workspace, from before its program can run until its end is proven, by
+the token its start made and its socket. Connections are made off the loop and handed over, and one
+taker has each; as a workspace opens, all are asked at once, for two seconds together, and one that
+answers later takes the place of its own card. A start that failed though its program may run, and a
+host whose connection went without its end said, are tried again; a tab closed on purpose isn't.
+A stop, from `cellix server stop` or a window's Stop and Quit, shuts the ledger first: nothing starts
+while it's decided. It waits two seconds at most for what was just started to get its tab, off
+nobody's typing; what still has none it goes through without only if that was named to whoever agreed,
+who is told it may run on. After the workspace is on disk, what would end is compared with what was
+agreed to and decided in one step under the ledger's lock. A start let in before looks once more just
+before its spawn, in that same step, so it's either in the stop's look or never runs.
+What a question, Desktop or a listing names and what is agreed to by it come from one look at the
+ledger, and a quit nobody was asked about ends no launch without a tab: it asks.
+One that answers just as a stop is decided gets its tab first and is told to stop. A stop agreed to
+for a window or a command goes with it, and one that waits is over at a Cancel, a Keep Running or
+another quit. What a stop may not reach is named apart wherever a person is asked, never promised to
+end, and that is no part of the token: it changes while the agent stays the same. An agent whose host
+was killed stays named so, as its end isn't proven. One that runs in the server itself, over the Agent
+Client Protocol, starts no more than the others do while a stop is decided, and started again in its
+tab is another to a stop.
+As the system goes down, Desktop asks every workspace to keep, also one with nothing known to run,
+since an agent may have started that it hasn't heard of. Keeping waits for nothing. Only a workspace
+that then says it holds something opens again by itself.
+No connection is made before a workspace is there to read it, as a host holds its program back for
+one that falls behind. One from before tokens is asked once, and never had at a path another took.
+Whatever isn't settled keeps the server alive, but for one: where a host was killed outright and a
+look that held its lock put that very launch's record aside, the server ends as before. That
+doesn't prove its program ended, so a stop still names it.
+
 While
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing
@@ -5079,6 +5153,38 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   one not open here forgets it was open, as a tile's × does. A card of its own at the end opens
   the New Workspace picker. Three cards to a row from 120 columns, two from 70, else one.
 - **All projects**: Compass's (below), moved here whole.
+- **Machine** (#381): how busy this machine is and whose work it is, from readings taken while
+  the page is up. A headline says whether memory is short and which job holds the most; a
+  picture gives the machine's memory, or its cores, an area each to every workspace (past six,
+  the small ones are one "N more"), everything that isn't Cellix's, and what's free, the area of
+  the largest job showing what it's made of; then the totals, and a list of workspaces, their
+  agents and jobs. An area too small for its name says it under the pointer, and a press picks
+  its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
+  greyed, nothing opens by itself and what's new waits, and a press acts only on what the window
+  showed at that place. What the system doesn't say is
+  "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Where
+  what the workspaces are charged with comes to all that's used or more, as compressed and swapped
+  memory can, what isn't Cellix's is not known, the free area keeps its true share while the rest
+  share what's left, and where they pass it a line says these sizes add up to more than what's in use, and what can make them: the two are read apart, so no reason is stated as found. A narrow page says the first half alone. A charge more
+  than twice what's in memory at the moment says that too, on its row and in the headline. Colour
+  says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
+  to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
+  which asks first, naming the job, who started it and what it holds: While memory is short
+  the status bar says so before its icons, whatever is on the screen; a press opens the page.
+  The bar is the workspace's server's to draw, from the totals of the machine it runs on, which
+  over SSH it names; the window reads the whole machine only while the page is up. Desktop's
+  sidebar says so at its foot, from what its workspaces' servers say. Its Machine page, in the
+  sidebar, is of the machine Desktop runs on: the CLI's `--desktop-sessions machine` reads it while the page is
+  up, a line of JSON each two seconds, and ends as its input closes. A press on the sign opens
+  that page. For a workspace on another machine the sign names both and the press goes to the
+  workspace: that machine has no page yet. The state window has no sign yet (#134).
+  Keep Running has the
+  keyboard, and Stop takes no key or press before the window has shown that question, with Stop
+  where it is, as long as other dangerous questions stand; another tab takes it down; where the
+  window has no room for all of its words there is no Stop; and a job that has ended, changed its
+  workspace or session, or can no longer be stopped, is left alone and the status bar says which. Up and Down pick a row, Enter opens or shuts a workspace,
+  goes to a session's tab or asks about a job, m and c draw by memory or cores, and Escape lets
+  the row go before it goes back. Terminal only so far.
 - **Notifications**: what needs the person (permission, a question, a plan, and what Compass
   has in a tracked project, grouped under the project's name, "Open in Compass" and no ×) under
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order
@@ -8264,6 +8370,100 @@ choose where it's written.
 - **What can't be read isn't nothing**: a list that's read, changed and written back
   (`private::rewrite`) is left alone where reading it failed.
 - **Windows** keeps all of it in the person's profile, which is theirs already: nothing here applies.
+
+### Whose work keeps the machine busy (to-do #381)
+
+`crates/cellix/src/machine` joins a reading of every process with what Cellix knows it started, and
+gives what each workspace, agent and job costs. Two rules stand over it.
+
+- **A number is shown only where it was measured.** Processor time is known between two readings of
+  the same process, told by its number and its start, and is each process's own: what one used that
+  started and ended between two readings is in neither. So a job of many short programs, as a build
+  is, is shown too low, and what they used is in the rest of the machine's. What the system doesn't
+  say is counted beside the number, which is then a part; where nothing is known there's no number.
+- **Work is one session's only where that's seen.** The process that answers at a host's socket is
+  the host, as the system says of the connection, and what it runs is its own child in the table of
+  processes. A number in a file beside the socket may be another's by now. Where the two don't
+  agree, where one process answers for two, or where a host is busy and doesn't answer, that session
+  is named as not known, and its work is given to no other. A busy host or server is known by what
+  its own process was started as (`cellix session-host <socket>`), never by the file. One
+  rule says that something has ended (`found::Look::ended`): it wasn't seen, and the look missed
+  nothing. Every process of the table was read, every Cellix process of this user said what it is,
+  and every folder of sessions could be listed. Else it isn't known, and is asked for again at the
+  next reading. Two limits are fine for showing, and are never proof for a stop: Cellix's processes
+  are known by names that begin with `cellix`, and a look for workspaces stands for ten seconds.
+
+Every way a server or a host can be seen, and what's said for it (`machine/seen_tests.rs`, a test a
+row). *A part* means that the page says so, that what isn't Cellix's isn't known, and that it's all
+asked again at the next reading. A process is accounted for only where it's the one that answers:
+any other that says it serves the same folder or socket makes it a part. Whose cache a server has is
+told once for each process in a look (`Caches`), by what it said itself, else by `HOME` and
+`XDG_CACHE_HOME` in its environment; a host's by its socket's path. Links are followed, and where a
+path can't be, it isn't known.
+
+| Seen | A workspace's server | A session's host |
+|---|---|---|
+| Answers, and is in the table | Its cost, with what it started | The session and its cost, where what its notes name is its own child; else named as not known, a part. With nothing under it, the workspace's own |
+| Answers, and is another cache's | Not this workspace's, and no doubt | None is asked: its socket is in no list of ours |
+| Answers, and whose cache it has isn't known | None shown, a part | The same |
+| Answers for two | Neither's, both a part | Both named as not known, a part |
+| Answers, and isn't Cellix's | Its socket is in a folder of this user's alone, so it's taken as the server | Named as not known, a part |
+| Answered, and is gone from a whole table | Ended | Ended |
+| Answered and is gone, and another says it's there | None shown, a part | Named as not known with the other's cost, a part |
+| Answers, and another of this cache, or of one not known, says it's there | The first's cost, a part | The session's cost, and the other named as not known with its own, a part |
+| Answers, and another cache's says it's there | Its cost, and no doubt | Its socket is another path |
+| Another cache's answers, and ours says it's there | None shown, a part | Its socket is another path |
+| Hangs, or who answers isn't said | A part, unless all that say they're there are another cache's | Named as not known, a part |
+| Refuses or has no socket, and says it's there | None shown, a part | Named as not known with its cost, a part |
+| Refuses or has no socket, and only another cache's says so | Not this workspace's, and no doubt | The same |
+| Refuses or has no socket, and none says so in a whole table | Ended | Ended |
+| Not seen, in a table or by a word that has a part missing | A part | Named as not known, a part |
+| Says it's there, and its folder or socket is in no list | A part | A part |
+| The same, of another cache | No doubt | No doubt |
+| The sockets can't be listed | A part | The folder of sessions can't be: a part |
+| Started by a path that leads to this cache by a link | As by the path itself | The same, and what the session started and let go of is its own by either path, where it isn't older than the session |
+| A process whose environment names a session that isn't known | | The workspace's alone, however old it is: never a session's or a job's, and never proof for a stop |
+| Started after the look | Looked for once more, and then a part | The same |
+
+What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't. Nor is its memory where
+ours come to all that's used or more, which they can: macOS charges a process with what it has compressed
+or in swap too, and on Linux what processes share is counted in each. It's never said to be nothing then. A load also has what's in memory at this moment
+(`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
+All hosts and servers are asked side by side, a host given half a second and a server at most two
+halves, one for what it says and one for who it is. Nothing is stopped from here
+yet, and Cellix ends nothing by itself.
+
+The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
+only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as
+the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
+second reading beside one that runs, and a slow one skips those that fell due meanwhile. Where the
+last was done six seconds ago, however late it was taken, or the thread is gone, the numbers go with their rows and what can be done to
+them, and the page says it can't be read; the next reading puts it right, and a thread that's gone is
+started again, one at a time. Each time the page comes up is told from the one before, so a reading asked
+for before it was left isn't shown as new. The page only looks: the list Workspaces' cards are of, which asks every
+project's folder and puts aside what a restart ended, is never read on Machine, whose Workspaces tab has no
+number till another was up. The
+workspaces are looked for anew at once where a program of Cellix's runs that the last look didn't
+know, as a new agent's host, and where one more starts meanwhile
+the page is partial till the next reading. The sign in the bottom bar is the App's, which draws the bar in its
+server or in its own process: it reads the machine's totals alone, every 30 seconds, and no process
+for them (`machine::Gauge`). For the sign, memory runs short, and
+stops doing so, once two readings in a row say. The page says at first what its first reading does,
+and from then on goes by two as well. A reading that doesn't know counts for neither.
+
+Desktop's page is given the same readings by `cellix --desktop-sessions machine`, a program of its own
+that Desktop starts with its own CLI while the page is up. Its first line says the lines' form, and each
+after it is one reading as JSON (`cellix_components::machine`), with what the
+page shows and what its buttons go by, a session's socket and a job's number: no arguments, and what
+isn't known left out. It takes no orders, so nothing can be
+stopped through it, and it ends at once as its input closes, which it does however Desktop goes. It's
+no word of its own because an older Cellix would take that for a file to open; this it refuses.
+
+Of a command line only this is shown: the program's plain name, what it's told to do where that's on
+a list, and the plain name of a script. No option, address or setting. The name of a script, its
+file's or the one npm runs it by, is free text the person chose, and is shown as it is: nothing is
+promised about what they put in one. Of a process's environment `CELLIX_HELD` alone is looked for, and
+of a Cellix server's those two names; nothing of the rest is kept, shown or logged.
 
 ## Desktop host
 

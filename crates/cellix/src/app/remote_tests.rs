@@ -4071,7 +4071,7 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
     // Refused by what the server looks at last, after they went.
     let (dir, mut app) = served();
     app.discarded = app.shown_unsaved(&[]);
-    app.throw_discarded().unwrap();
+    assert!(app.throw_discarded(&|| true).unwrap());
     assert!(!on_disk(&app).contains("Unsaved words"));
     app.quit_let_go();
     assert!(on_disk(&app).contains("Unsaved words"));

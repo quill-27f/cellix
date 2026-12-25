@@ -55,6 +55,8 @@ const ITEM_CHIP: (f32, f32) = FOOT_CHIP;
 pub struct EndItems {
     pub workspaces: Option<(f32, f32)>,
     pub compass: Option<(f32, f32)>,
+    /// The words that say memory is short, the first of the items (#381).
+    pub sign: Option<(f32, f32)>,
     pub bell: Option<(f32, f32)>,
     pub settings: Option<(f32, f32)>,
     pub quit: Option<(f32, f32)>,
@@ -80,6 +82,8 @@ pub struct Ends<'a> {
     /// Compass's chip's width, in columns, where it has one: after the bell, before
     /// Workspaces.
     pub compass: Option<f32>,
+    /// The memory sign's width, in columns, while memory is short (`sign_width`).
+    pub sign: Option<f32>,
 }
 
 /// What each item in the foot is drawn with: the theme, the measure, and whether the foot is
@@ -162,6 +166,62 @@ pub fn bell_dot_end(measure: &dyn Measure, middle: f32) -> f32 {
     middle + icon * 0.6 + 3.0 * px + BELL_DOT * across / 2.0
 }
 
+/// What the bar says while memory is short.
+pub const SIGN: &str = "Memory short";
+
+/// The room at each side of the memory sign, in columns: a whole cell, as its ground shows.
+const SIGN_SIDE: f32 = 1.0;
+
+/// The columns the memory sign's chip has: its mark and words with a cell at each side, or on
+/// the cell tier the mark, a space, the words and a column either side.
+pub fn sign_width(measure: &dyn Measure) -> f32 {
+    match columns(LINE_AIR, measure) {
+        Some(air) => {
+            2.0 * SIGN_SIDE + air + 2.0 * icon_half(measure) + measure.width(SIGN, STATUS_FONT)
+        }
+        None => SIGN.len() as f32 + 4.0,
+    }
+}
+
+/// Draws the memory sign, in the attention colour on its wash: the Machine page's mark and
+/// what's the matter. Gives its chip.
+pub fn draw_sign(
+    grid: &mut Grid,
+    (at, end): (u16, u16),
+    y: u16,
+    (placed, hovered): (Option<(f32, f32)>, bool),
+    (theme, measure, one_row): ItemLook,
+) -> Bounds {
+    let (left, right) = placed.unwrap_or((f32::from(at), f32::from(end)));
+    let (top, bottom) = item_chip(measure, one_row);
+    let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
+    let fill = if hovered {
+        theme.row_hover
+    } else {
+        theme.found
+    };
+    let style = Style {
+        fg: theme.attention,
+        ..theme.status
+    };
+    let Some(air) = columns(LINE_AIR, measure) else {
+        let words = format!("◔ {SIGN}");
+        grid.put_str(at + 1, y, &words, Style { bg: fill, ..style }, end);
+        return chip;
+    };
+    grid.panel(chip, 22, Some(fill), None);
+    let icon = status_icon(measure);
+    let middle = left + SIGN_SIDE + icon_half(measure);
+    let level = y as f32 + (top + bottom) / 2.0;
+    grid.glyph(middle - icon, y, Icon::Gauge, theme.attention, "◔", style);
+    if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
+        *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
+    }
+    let words = middle + icon_half(measure) + air;
+    grid.label_at(words, words.ceil() as u16, y, SIGN, style, end, 90);
+    chip
+}
+
 /// The items placed, where there are pixels; None on the cell tier.
 pub fn place(measure: &dyn Measure, ends: &Ends) -> Option<EndItems> {
     let air = columns(LINE_AIR, measure)?;
@@ -227,11 +287,24 @@ pub fn place(measure: &dyn Measure, ends: &Ends) -> Option<EndItems> {
         end.workspaces = Some((right - icon_chip, right));
         right -= icon_chip + gap - 2.0 * air;
     }
-    let placed = [end.workspaces, end.compass, end.bell, end.settings]
-        .into_iter()
-        .flatten()
-        .next();
-    end.words_end = placed.map_or(right, |(from, _)| from + air - gap);
+    if let Some(chip) = ends.sign {
+        // Its inset is its own, and what follows stands as far from its ink as from any.
+        right = whole(right - (SIGN_SIDE - air));
+        end.sign = Some((right - chip, right));
+        right -= chip + gap - air - SIGN_SIDE;
+    }
+    let placed = [
+        end.sign,
+        end.workspaces,
+        end.compass,
+        end.bell,
+        end.settings,
+    ]
+    .into_iter()
+    .flatten()
+    .next();
+    let inset = if end.sign.is_some() { SIGN_SIDE } else { air };
+    end.words_end = placed.map_or(right, |(from, _)| from + inset - gap);
     Some(end)
 }
 

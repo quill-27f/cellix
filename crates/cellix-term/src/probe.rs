@@ -23,6 +23,10 @@ pub struct Env {
     pub tmux_passthrough: bool,
     /// Cell size in pixels, when the terminal answered. `TIOCGWINSZ` is the fallback.
     pub cell: Option<(usize, usize)>,
+    /// The terminal said its cell's size and, behind it, its device attributes, each whole and in
+    /// time, as it was asked them. Asked both again, it says with the second that the first is over.
+    /// One that said them the other way round, or one of them alone, doesn't.
+    pub cell_closed: bool,
     /// The terminal can report the mouse in pixels (mode 1016).
     pub pixel_mouse: bool,
     /// The terminal sends paste events (mode 5522), so a picture can be pasted. Only with no
@@ -87,6 +91,7 @@ mod tests {
             kitty_graphics,
             tmux_passthrough,
             cell: None,
+            cell_closed: false,
             pixel_mouse: false,
             paste_events: false,
             light: None,

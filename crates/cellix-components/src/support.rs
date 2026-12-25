@@ -204,6 +204,7 @@ impl Client {
             | C::NewTerminal
             | C::ShowComments
             | C::ShowInbox
+            | C::ShowMachine
             | C::ListAgents
             | C::RunCell
             | C::ClearOutputs

@@ -198,6 +198,12 @@ pub struct Workspaces {
     /// program, as for a commit message.
     pub bar: bool,
     machine: String,
+    job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId)>,
+    /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
+    /// run on, and where what's shown is made up.
+    watch: Option<crate::machine::Watch>,
+    /// How often Machine has come up: which opening its readings are for.
+    openings: u64,
     start: Starter,
     /// Whether the terminal says Cellix is the window in front. Without word from it, it is.
     focused: bool,
@@ -227,6 +233,12 @@ pub struct Workspaces {
     layer_rows: std::cell::RefCell<crate::rows_shown::RowsShown<crate::above::Line>>,
     /// Each Allow and Deny the layer last drew.
     answer_drawn: std::cell::RefCell<Vec<AnswerButton>>,
+    /// Where the layer last drew the Stop of its question, and which asking that was; and
+    /// since when the window has shown it there.
+    stop_drawn: std::cell::Cell<Option<(Rect, u64)>>,
+    stop_shown: crate::shown::Shown<(Rect, u64)>,
+    /// Stops asked about so far.
+    asks: u64,
     /// What came of the last row's answer pressed here, where it didn't answer, shown in the
     /// layer while it's up, whichever workspace answered (codex-106 on 6aaa16f3, 6 and 7).
     answer_note: Option<&'static str>,
@@ -241,6 +253,11 @@ pub struct Workspaces {
 const AGENTS_LOOK: std::time::Duration = std::time::Duration::from_secs(3);
 /// How often the layer reads again what's kept on the machine, while it's up.
 const MACHINE_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has read what Workspaces' cards are of.
+    static CARD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 /// Rows a notch of the wheel moves the layer.
 const LAYER_WHEEL: isize = 3;
 
@@ -323,6 +340,9 @@ impl Workspaces {
             switched: false,
             bar: true,
             machine,
+            job_stop: None,
+            watch: None,
+            openings: 0,
             start,
             focused: true,
             says_back: false,
@@ -338,6 +358,9 @@ impl Workspaces {
             folds: std::cell::RefCell::default(),
             layer_rows: std::cell::RefCell::default(),
             answer_drawn: std::cell::RefCell::default(),
+            stop_drawn: std::cell::Cell::default(),
+            stop_shown: Default::default(),
+            asks: 0,
             answer_note: None,
             answer_buttons: Vec::new(),
         }
@@ -362,6 +385,7 @@ impl Workspaces {
         }
         if !focused {
             self.answer_buttons.clear();
+            self.stop_shown.unseen();
         }
         // Back in front, what wasn't told yet can be seen.
         if focused {
@@ -617,12 +641,15 @@ impl Workspaces {
         for (_, shown) in &mut self.answer_buttons {
             shown.reading(at);
         }
+        self.stop_shown.reading(at);
     }
 
     /// Whether a dialog of any workspace is timed now: only then does the loop ask the
     /// terminal its size before input acts (claude-5 on #138, g).
     pub fn timing(&self) -> bool {
-        self.list.iter().any(|w| w.space.timing()) || !self.answer_buttons.is_empty()
+        self.list.iter().any(|w| w.space.timing())
+            || !self.answer_buttons.is_empty()
+            || self.stop_shown.timing()
     }
 
     /// A look for input after the last presentation found none waiting: what that
@@ -638,6 +665,7 @@ impl Workspaces {
         for (_, shown) in &mut self.answer_buttons {
             shown.quiet(now);
         }
+        self.stop_shown.quiet(now);
     }
 
     /// The screen just written shows what the layer last drew: the Allow and Deny it drew
@@ -647,8 +675,10 @@ impl Workspaces {
         let drawn = self.answer_drawn.borrow().clone();
         if self.layer.is_none() || self.choosing || !self.focused {
             self.answer_buttons.clear();
+            self.stop_shown.unseen();
             return;
         }
+        self.stop_shown.presented(self.stop_drawn.get());
         let mut was = std::mem::take(&mut self.answer_buttons);
         for button in drawn {
             let mut shown = (was.iter().position(|(b, _)| *b == button))
@@ -667,6 +697,7 @@ impl Workspaces {
             workspace.space.unseen();
         }
         self.answer_buttons.clear();
+        self.stop_shown.unseen();
     }
 
     /// The window changed with a button down: what's being dragged is let go of, in whichever
@@ -795,6 +826,8 @@ impl Workspaces {
         }
         self.fit();
         self.share_row();
+        // A font or row height may shrink the grid with no resize of the window.
+        self.keep_unless_stop_shows();
     }
 
     /// Gives every app the size it has now. Says whether any changed.
@@ -937,6 +970,7 @@ impl Workspaces {
                 self.size = (width, height);
                 self.fit();
                 self.share_row();
+                self.keep_unless_stop_shows();
             }
             Event::Tick => {
                 for workspace in &mut self.list {
@@ -979,6 +1013,8 @@ impl Workspaces {
         (self.active, self.list.len(), self.choosing).hash(&mut mark);
         if let Some(layer) = &self.layer {
             (layer.tab, layer.machine.len()).hash(&mut mark);
+            let page = &layer.machine_page;
+            (page.readings, page.failed().is_some()).hash(&mut mark);
         }
         for workspace in &self.list {
             workspace.space.tick_mark().hash(&mut mark);
@@ -1052,6 +1088,10 @@ impl Workspaces {
         }
         changed |= self.notify();
         changed |= self.layer.is_some() && self.read_machine(false);
+        #[cfg(debug_assertions)]
+        {
+            changed |= self.stand_in_reading();
+        }
         // What came of a row's answer sent from here, from whichever workspace heard: shown
         // while the layer that pressed it is up, and gone with it.
         let notes: Vec<_> = (self.list.iter_mut())
@@ -1071,6 +1111,9 @@ impl Workspaces {
         // row: fitted only on the next key or tick, a frame drew the tiles' own row over the
         // status bar.
         if !self.list.is_empty() {
+            // After what was asked for is done, so Machine is read as it opens. With the last
+            // workspace gone the window goes too, and there's nothing to draw it over.
+            changed |= self.poll_watch(Instant::now());
             changed |= self.fit();
         }
         changed || count != self.list.len() || active != self.active
@@ -2809,9 +2852,24 @@ impl Workspaces {
         }
         let fresh = self.layer.is_none();
         let layer = self.layer.get_or_insert_with(|| Layer::new(tab));
+        let unread = layer.tab == Tab::Machine && tab != Tab::Machine;
+        if layer.tab != tab {
+            layer.machine_page.answer(false);
+            self.stop_shown.unseen();
+        }
+        if unread {
+            // Its numbers are of now, and nothing reads them while another tab is up.
+            let by_cpu = layer.machine_page.by_cpu;
+            layer.machine_page = Default::default();
+            layer.machine_page.by_cpu = by_cpu;
+            layer.tops[Tab::Machine.index()] = 0;
+        }
+        if tab == Tab::Machine && (fresh || layer.tab != tab) {
+            self.openings += 1;
+        }
         layer.tab = tab;
         layer.choosing = false;
-        if fresh {
+        if fresh || unread {
             self.read_machine(true);
         }
         // All projects shown is looking: what it says since the last look counts from the
@@ -2826,7 +2884,8 @@ impl Workspaces {
     }
 
     /// Reads again what Cellix keeps on this machine, for Workspaces: now, or when it's been
-    /// a while. Says whether it read.
+    /// a while. Says whether it read. Never on Machine, which only looks: this asks every
+    /// project's folder and session, which can hang, and puts aside what a restart ended.
     fn read_machine(&mut self, now: bool) -> bool {
         if self
             .list
@@ -2838,16 +2897,126 @@ impl Workspaces {
         let Some(layer) = &mut self.layer else {
             return false;
         };
+        if layer.tab == Tab::Machine {
+            return false;
+        }
         if !now && layer.read_at.is_some_and(|at| at.elapsed() < MACHINE_LOOK) {
             return false;
         }
         layer.read_at = Some(Instant::now());
+        #[cfg(test)]
+        CARD_READS.with(|reads| reads.set(reads.get() + 1));
         // Tests run on whatever machine they're on, whose own list this is: they say what's
         // there themselves.
         if !cfg!(test) {
             layer.machine = crate::hold::projects_with_activity();
         }
         true
+    }
+
+    /// Has this window read the machine for its Machine page, from now on.
+    pub(crate) fn watch_machine(&mut self) {
+        self.watch = crate::machine::Watch::start();
+    }
+
+    /// Asks for a reading where one is due at `now`, which is only while Machine is up, and shows
+    /// the one that came, or that none does. It waits for none.
+    fn poll_watch(&mut self, now: Instant) -> bool {
+        let open = (self.layer.as_ref())
+            .is_some_and(|layer| layer.tab == Tab::Machine)
+            .then_some(self.openings);
+        let watch = self.watch.as_mut();
+        match watch.and_then(|watch| watch.poll(open, now)) {
+            Some(Ok(busy)) => self.machine_read(busy),
+            Some(Err(why)) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.fail(why);
+                }
+                // A question about a job went with the rows.
+                self.stop_shown.unseen();
+                self.clamp_machine();
+            }
+            None => return false,
+        }
+        true
+    }
+
+    /// A reading of this machine, for Machine while it's up. The list's order stands while
+    /// the pointer is on it.
+    pub fn machine_read(&mut self, busy: crate::machine::Busy) {
+        let now = self.press_clock().0;
+        self.machine_read_at(busy, now);
+    }
+
+    /// The same, for a reading that came at `now`.
+    fn machine_read_at(&mut self, busy: crate::machine::Busy, now: Instant) {
+        if !(self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine) {
+            return;
+        }
+        let laid = self.lay_out_layer(None);
+        if let Some(layer) = &mut self.layer {
+            // The tab's rows stand two under the top, less what's scrolled past.
+            // Scrolled under them, the tabs' two rows are still not the list.
+            let list = (laid.list).map(|row| (row + 2).saturating_sub(layer.top()).max(2));
+            let held = list
+                .zip(layer.hover)
+                .is_some_and(|(list, (_, y))| y >= list);
+            layer.machine_page.take(busy, held, now);
+        }
+        self.clamp_machine();
+    }
+
+    /// Keeps what's scrolled past within the page, which can grow shorter.
+    fn clamp_machine(&mut self) {
+        let laid = self.lay_out_layer(None);
+        let shown = self.layer_area().h.saturating_sub(2);
+        if let Some(layer) = &mut self.layer
+            && layer.tab == Tab::Machine
+        {
+            layer.scroll(0, (laid.rows, shown));
+        }
+    }
+
+    /// The made-up machine the tour names, read once when Machine comes up.
+    #[cfg(debug_assertions)]
+    fn stand_in_reading(&mut self) -> bool {
+        let wanted = (self.layer.as_ref())
+            .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.readings == 0);
+        let Some(name) = std::env::var("CELLIX_SCENE_MACHINE")
+            .ok()
+            .filter(|_| wanted)
+        else {
+            return false;
+        };
+        let now = self.press_clock().0;
+        let readings = crate::machine::scene::readings(&name);
+        // Two seconds apart, the last of them now.
+        let count = readings.len() as u32;
+        for (n, busy) in (1..).zip(readings) {
+            let ago = std::time::Duration::from_secs(2) * (count - n);
+            self.machine_read_at(busy, now.checked_sub(ago).unwrap_or(now));
+        }
+        true
+    }
+
+    /// Picks the row `by` rows on in Machine's list, and scrolls to it.
+    fn pick_on_machine(&mut self, by: isize) {
+        let Some(at) = self.layer.as_mut().and_then(|l| l.machine_page.step(by)) else {
+            return;
+        };
+        let laid = self.lay_out_layer(None);
+        let shown = self.layer_area().h.saturating_sub(2);
+        let Some((layer, list)) = self.layer.as_mut().zip(laid.list) else {
+            return;
+        };
+        // The list's heading is its first row.
+        let row = list + 1 + at as u16;
+        let top = layer.top();
+        if row < top {
+            layer.scroll(row as isize - top as isize, (laid.rows, shown));
+        } else if row >= top + shown {
+            layer.scroll((row + 1 - shown - top) as isize, (laid.rows, shown));
+        }
     }
 
     /// Where the layer stands: the window's work area, over the workspace in front, down to
@@ -2919,12 +3088,14 @@ impl Workspaces {
         let shown = Shown {
             desktop: app.desktop(),
             cards: &cards,
+            counted: layer.read_at.is_some(),
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
             back: &back,
             untracked: &untracked,
             now: Instant::now(),
+            machine_name: &self.machine,
             said: self.answer_note,
         };
         let measure = app.measure();
@@ -2935,10 +3106,27 @@ impl Workspaces {
     fn draw_layer(&self, grid: &mut Grid, record: &crate::rows_shown::Recording) {
         let laid = self.lay_out_layer(Some(grid));
         self.layer_rows.borrow_mut().note(record, laid.lines());
+        self.stop_drawn.set(self.stop_on(&laid));
         // Timed from their presenting, not from here (`present_answer_buttons`).
         *self.answer_drawn.borrow_mut() = (laid.spots.iter())
             .filter_map(|(rect, hit)| self.answer_button(*rect, hit))
             .collect();
+    }
+
+    /// Where `laid` has the question's Stop, and which asking it is.
+    fn stop_on(&self, laid: &crate::above::Laid) -> Option<(Rect, u64)> {
+        let asked = self.layer.as_ref()?.machine_page.asked()?;
+        let (rect, _) = (laid.spots.iter()).find(|(_, hit)| *hit == LayerHit::StopJob)?;
+        Some((*rect, asked.serial))
+    }
+
+    /// Whether the window has shown this question's Stop, where it is now, for as long as a
+    /// button that ends something must stand before it takes a press or a key.
+    fn stop_stood(&self) -> bool {
+        let (now, arm) = self.press_clock();
+        let there = self.stop_on(&self.lay_out_layer(None));
+        (self.stop_shown.seen(now))
+            .is_some_and(|(shown, ms)| Some(shown) == there && u128::from(ms) >= arm.as_millis())
     }
 
     /// The Allow or Deny at `rect`, as the layer's button clock names it.
@@ -3027,7 +3215,7 @@ impl Workspaces {
             }
             MouseKind::Left => {
                 let laid = self.lay_out_layer(None);
-                let hit = (laid.spots.iter())
+                let mut hit = (laid.spots.iter())
                     // What was drawn last is on top: a button on a card is its own.
                     .rev()
                     .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
@@ -3041,6 +3229,29 @@ impl Workspaces {
                         layer.choosing = false;
                     }
                     return;
+                }
+                // A button of Machine's list takes a press only where the window showed it: one
+                // the pointer has only now brought up leaves the press to its row.
+                if matches!(hit, Some(LayerHit::GoTo(..) | LayerHit::AskStop(_))) {
+                    let button = |line: &crate::above::Line| {
+                        line.iter().find_map(|(at, wide, named, _)| match named {
+                            crate::above::Named::MachineAct(key)
+                                if (*at..at + wide).contains(&mouse.x) =>
+                            {
+                                Some(key.clone())
+                            }
+                            _ => None,
+                        })
+                    };
+                    let there = (laid.lines().into_iter())
+                        .find(|(at, _)| *at == mouse.y)
+                        .and_then(|(_, line)| button(&line));
+                    let shown = (self.layer_rows.borrow_mut())
+                        .at(&self.layer_draws.borrow(), mouse.y)
+                        .and_then(|(line, _)| button(line));
+                    if let Some(key) = there.filter(|key| shown.as_ref() != Some(key)) {
+                        hit = Some(LayerHit::Machine(key));
+                    }
                 }
                 // A press on a row acts on the row the window showed there, unchanged, and one
                 // that approves, removes or stops only once it has stood there long enough to
@@ -3108,23 +3319,43 @@ impl Workspaces {
         let plain = !key.mods.ctrl && !key.mods.alt;
         let at = Tab::ALL.iter().position(|t| *t == layer.tab).unwrap_or(0);
         let choosing = layer.choosing;
+        let on_machine = layer.tab == Tab::Machine;
         match key.key {
             Key::Esc if choosing => {
                 if let Some(layer) = &mut self.layer {
                     layer.choosing = false;
                 }
             }
+            _ if self.asked_on_machine() => self.question_key(key),
+            Key::Esc if self.picked_on_machine() => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.picked = None;
+                }
+            }
             Key::Esc => self.layer = None,
             Key::Right | Key::Left | Key::Tab | Key::BackTab if plain && self.space().desktop() => {
             }
-            Key::Right | Key::Tab if plain => self.show_tab(Tab::ALL[(at + 1) % 3]),
-            Key::Left | Key::BackTab if plain => self.show_tab(Tab::ALL[(at + 2) % 3]),
+            Key::Right | Key::Tab if plain => self.show_tab(Tab::ALL[(at + 1) % 4]),
+            Key::Left | Key::BackTab if plain => self.show_tab(Tab::ALL[(at + 3) % 4]),
+            Key::Down if plain && on_machine => self.pick_on_machine(1),
+            Key::Up if plain && on_machine => self.pick_on_machine(-1),
+            Key::Enter if plain && on_machine => {
+                if let Some(hit) = self.layer.as_ref().and_then(|l| l.machine_page.entered()) {
+                    self.use_layer_hit(hit.into());
+                }
+            }
+            Key::Char(by @ ('m' | 'c')) if plain && on_machine => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.order_by(by == 'c');
+                }
+            }
             Key::Down if plain => self.scroll_layer(1),
             Key::Up if plain => self.scroll_layer(-1),
             Key::PageDown if plain => self.scroll_layer(page),
             Key::PageUp if plain => self.scroll_layer(-page),
             _ => match command {
                 Some(Command::ShowInbox) => self.above(Tab::Notifications),
+                Some(Command::ShowMachine) => self.above(Tab::Machine),
                 Some(Command::ShowWorkspaces) => self.above(Tab::Workspaces),
                 Some(Command::CompassAllProjects) => self.above(Tab::Projects),
                 Some(_) => {
@@ -3136,10 +3367,120 @@ impl Workspaces {
         }
     }
 
+    fn picked_on_machine(&self) -> bool {
+        (self.layer.as_ref())
+            .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.picked.is_some())
+    }
+
+    fn asked_on_machine(&self) -> bool {
+        (self.layer.as_ref())
+            .is_some_and(|l| l.tab == Tab::Machine && l.machine_page.asked().is_some())
+    }
+
+    /// Puts the keyboard back on Keep Running where the question has no Stop to show, and says
+    /// whether it has one.
+    fn keep_unless_stop_shows(&mut self) -> bool {
+        if !self.asked_on_machine() {
+            return false;
+        }
+        let shows = self.stop_on(&self.lay_out_layer(None)).is_some();
+        if !shows && let Some(layer) = &mut self.layer {
+            layer.machine_page.keep_answer();
+        }
+        shows
+    }
+
+    /// Keys while a job's stop is asked about: Keep Running has the keyboard at first.
+    fn question_key(&mut self, key: KeyEvent) {
+        let shows = self.keep_unless_stop_shows();
+        let Some(layer) = &mut self.layer else {
+            return;
+        };
+        match key.key {
+            Key::Esc => {
+                layer.machine_page.answer(false);
+            }
+            Key::Left | Key::Right | Key::Tab | Key::BackTab if shows => {
+                layer.machine_page.other_answer()
+            }
+            Key::Enter => {
+                let stop = layer.machine_page.asked().is_some_and(|a| a.on_stop);
+                self.use_layer_hit(if stop {
+                    LayerHit::StopJob
+                } else {
+                    LayerHit::KeepRunning
+                });
+            }
+            _ => {}
+        }
+    }
+
+    /// The job the person said to stop, for what ends it: its workspace's folder, its
+    /// session's socket and it.
+    // Nothing ends jobs yet: the reader's side takes it when it lands.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(crate) fn take_job_stop(&mut self) -> Option<(PathBuf, PathBuf, crate::machine::ProcId)> {
+        self.job_stop.take()
+    }
+
     /// Does what a press on the layer landed on.
     fn use_layer_hit(&mut self, hit: LayerHit) {
         match hit {
             LayerHit::Tab(tab) => self.show_tab(tab),
+            LayerHit::Machine(key) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.press(key);
+                }
+                self.clamp_machine();
+            }
+            LayerHit::GoTo(folder, socket) => {
+                let Some(tab) = socket.file_stem().and_then(|s| s.to_str()) else {
+                    return;
+                };
+                self.layer = None;
+                let at = match self.find(&folder) {
+                    Some(at) => at,
+                    None => self.open(folder),
+                };
+                self.switch(at);
+                // The tab's key, as a program's news names its tab: any tab's, asking or not,
+                // by a message a server already knows.
+                let named = format!("{}{tab}", crate::program::SESSION);
+                self.list[at].space.look_at_agent(&named);
+            }
+            LayerHit::AskStop(id) => {
+                self.asks += 1;
+                self.stop_shown.unseen();
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.ask_stop(id, self.asks);
+                }
+            }
+            LayerHit::KeepRunning => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.answer(false);
+                }
+            }
+            // By key or by press, only once it has been seen.
+            LayerHit::StopJob => {
+                if !self.stop_stood() {
+                    return;
+                }
+                let Some(layer) = &mut self.layer else {
+                    return;
+                };
+                use crate::above::machine_page::Refused;
+                match layer.machine_page.answer(true) {
+                    Some(Ok(job)) => self.job_stop = Some(job),
+                    Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
+                    Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
+                    None => {}
+                }
+            }
+            LayerHit::MachineBy(cpu) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.order_by(cpu);
+                }
+            }
             LayerHit::Back => self.layer = None,
             LayerHit::Open(index) => {
                 let Some(card) = self.cards().into_iter().nth(index) else {
@@ -3299,7 +3640,9 @@ impl Workspaces {
             .flat_map(|(_, line, _)| line.iter())
             .filter_map(|(.., named, _)| match named {
                 crate::above::Named::Note(row) => Some(row.clone()),
-                crate::above::Named::Card(_) => None,
+                crate::above::Named::Card(_)
+                | crate::above::Named::Machine(_)
+                | crate::above::Named::MachineAct(_) => None,
             })
             .collect()
     }
@@ -3388,6 +3731,10 @@ impl Workspaces {
 #[cfg(test)]
 #[path = "above_tests.rs"]
 mod above_tests;
+
+#[cfg(test)]
+#[path = "machine_tests.rs"]
+mod machine_tests;
 
 #[cfg(test)]
 mod tests {
@@ -7155,8 +7502,10 @@ mod tests {
             },
         }];
         let shown = Shown {
+            machine_name: "dev-box",
             desktop: false,
             cards: &[],
+            counted: true,
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
@@ -7247,8 +7596,10 @@ mod tests {
             ),
         ];
         let shown = Shown {
+            machine_name: "dev-box",
             desktop: false,
             cards: &[],
+            counted: true,
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
@@ -7348,8 +7699,10 @@ mod tests {
             ),
         ];
         let shown = Shown {
+            machine_name: "dev-box",
             desktop: false,
             cards: &[],
+            counted: true,
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
@@ -7418,8 +7771,10 @@ mod tests {
         let area = Rect::new(0, 0, 40, 30);
         let drawn = |said| {
             let shown = Shown {
+                machine_name: "dev-box",
                 desktop: false,
                 cards: &[],
+                counted: true,
                 rows: &rows,
                 compass: app.compass(),
                 here: app.root(),

@@ -1065,6 +1065,17 @@ crowded window, To-dos opens as a drawer over the file, as every sidebar view do
 
 ![To-dos, with a parent's children, an item under way, and the done folded away](docs/images/todos.png)
 
+## What your computer is busy with
+
+**View: Show Machine** opens Machine, the tab beside Workspaces, All projects and Notifications,
+and Desktop has it in its sidebar. It says whether memory is running short and which job holds the most, and shows the machine's memory or CPU
+by workspace, agent and job, with everything else and what's free. **Go to Tab** opens the agent.
+It reads the machine while it's open and only shows: it ends nothing. When memory runs short, the
+bottom bar says **Memory short**, and a press on it opens Machine. On another machine's workspace
+you get that sign, without the page.
+
+![Machine: memory by workspace, agent and job, with a test run holding the most](docs/images/machine.png)
+
 ## Where your projects stand
 
 Compass keeps all your projects in one place: where each stands, what changed and why, and what

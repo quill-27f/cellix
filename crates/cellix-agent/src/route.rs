@@ -132,6 +132,10 @@ pub struct ServerFacts {
     /// looked for there (#285). None from a server before it said, or a path that isn't text.
     #[serde(default)]
     pub kept: Option<String>,
+    /// Those of `running` a stop may not reach, by name: started, with no tab, still starting or
+    /// not answering (#347). No part of what the token names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_run_on: Vec<String>,
 }
 
 /// What a server would end if stopped, as it last counted: by name, to be said, and by
@@ -140,6 +144,8 @@ pub struct ServerFacts {
 pub struct StopSet {
     pub running: Vec<String>,
     pub members: Vec<String>,
+    /// `ServerFacts::may_run_on`.
+    pub may_run_on: Vec<String>,
 }
 
 /// What names a server's stop set, for `cellix server ls` and the server itself: the same
@@ -402,6 +408,10 @@ fn facts_in(state: &State, views: Showing, set: Option<StopSet>) -> ServerFacts 
         started: state.started,
         desktop: desktop.len() + views.desktop,
         terminal: terminal.len() + views.terminal,
+        may_run_on: set
+            .as_ref()
+            .map(|set| set.may_run_on.clone())
+            .unwrap_or_default(),
         running: set.map(|set| set.running),
         members,
         kept: None,
@@ -1061,14 +1071,27 @@ pub fn held_at(socket: &Path) -> bool {
     let Ok(file) = std::fs::OpenOptions::new().read(true).open(&path) else {
         return false;
     };
-    // SAFETY: flock on a descriptor this owns; a shared lock taken here goes with the file.
-    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 }
+    // SAFETY: flock on a descriptor this owns.
+    let held = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB) != 0 };
+    // Unlocked outright, as `Lock` is: a server that starts now tries once.
+    // SAFETY: as above.
+    unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_UN) };
+    held
 }
 
-/// Held while this process is a folder's broker, so two started at once can't both be.
+/// Held while this process is a folder's broker, so two started at once can't both be. Unlocked as
+/// it's let go of: closed alone, it stays locked while a process being started here has it open
+/// still, as a server's last launch may, and the next server took the folder for served and ended.
 #[cfg(unix)]
 struct Lock {
-    _file: std::fs::File,
+    file: std::fs::File,
+}
+
+#[cfg(unix)]
+impl Drop for Lock {
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
 }
 
 #[cfg(unix)]
@@ -1083,7 +1106,7 @@ impl Lock {
             .open(path)?;
         // SAFETY: flock on a descriptor this owns; released when the file closes.
         let taken = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0;
-        Ok(taken.then_some(Self { _file: file }))
+        Ok(taken.then_some(Self { file }))
     }
 
     /// `take`, waiting up to `most` for the process that holds it to let go: the system hands
@@ -1127,7 +1150,7 @@ impl Lock {
         };
         let _ = std::fs::remove_file(&marker);
         if taken {
-            return Ok(Some(Self { _file: file }));
+            return Ok(Some(Self { file }));
         }
         // Still waited on: closed now, its number could be another file's by the time the
         // wait ends. It's let go with the process, which ends as this returns.
@@ -1894,6 +1917,23 @@ mod tests {
         }
     }
 
+    /// A folder's lock is free as soon as its server lets it go, though a process being started
+    /// then still has it open: the next server, which tries once, took the folder for served.
+    #[test]
+    fn a_folders_lock_is_free_once_let_go_though_a_child_has_it_open() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let path = dir.path().join("s.broker");
+        let lock = Lock::take(&path).unwrap().unwrap();
+        // The same open file, as a child has it between its fork and its exec.
+        let _childs = lock.file.try_clone().unwrap();
+        assert!(
+            Lock::take(&path).unwrap().is_none(),
+            "SET-UP: it isn't held"
+        );
+        drop(lock);
+        assert!(Lock::take(&path).unwrap().is_some(), "it's still held");
+    }
+
     /// An answer is read whole where the server closed as soon as it had said it, however long it
     /// is: on macOS a healthy server's facts were taken for none.
     #[test]
@@ -1907,6 +1947,41 @@ mod tests {
             let read = line_by(&mut asker, deadline, 16 * 1024);
             assert_eq!(read.map(|line| line.len()), Some(size), "of {size} bytes");
         }
+    }
+
+    /// A server's facts read across 0.41.5 and this both ways: what may run on is passed over by a
+    /// command from before it, and is nobody where a server from before it doesn't say.
+    #[test]
+    fn what_may_run_on_reads_across_versions_both_ways() {
+        #[derive(Serialize, Deserialize)]
+        struct Before {
+            pid: u32,
+            version: String,
+            started: u64,
+            desktop: usize,
+            terminal: usize,
+            running: Option<Vec<String>>,
+            members: Option<Vec<String>>,
+            kept: Option<String>,
+        }
+        let new = ServerFacts {
+            pid: 7,
+            version: "0.41.6".into(),
+            started: 1,
+            desktop: 0,
+            terminal: 1,
+            running: Some(vec!["claude-1".into(), "lead".into()]),
+            members: Some(vec!["s1".into(), "l2".into()]),
+            kept: None,
+            may_run_on: vec!["lead".into()],
+        };
+        let old: Before = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(old.running, new.running);
+        assert_eq!(old.members, new.members);
+        let back: ServerFacts =
+            serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert!(back.may_run_on.is_empty());
+        assert_eq!(back.running, new.running);
     }
 
     /// A look at a server is over by its deadline whatever the peer sends: one that trickled a
@@ -1938,6 +2013,7 @@ mod tests {
             running: Some(vec!["Terminal".into()]),
             members: Some(vec!["s1".into()]),
             kept: Some("/a/b".into()),
+            may_run_on: Vec::new(),
         };
         let line = serde_json::to_string(&now).unwrap();
         assert!(line.contains("/a/b"), "{line}");

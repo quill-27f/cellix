@@ -1,6 +1,8 @@
 //! `cellix server`: the workspace servers on this machine, and restarting or stopping them, as
 //! after an update the server of a workspace still runs the old program (#116).
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub const HELP: &str = "\
@@ -84,6 +86,9 @@ pub struct Server {
     /// Whether `running` is all stopping it ends, as the server itself said: if not, only
     /// the jobs under a host could be seen (Codex on #107, 12).
     pub running_known: bool,
+    /// Those of `running` a stop may not reach: still starting, or not answering.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub may_run_on: Vec<String>,
     /// Names what stopping it would end: the server, each of its windows and each of what
     /// runs. A stop given it ends nothing that wasn't listed (`stop --expect`). Empty where
     /// the server didn't say, which can't be stopped by what it was listed as.
@@ -378,6 +383,9 @@ fn server_at(folder: PathBuf, runtime: String) -> Server {
         pid,
         windows,
         running_known,
+        may_run_on: (facts.iter())
+            .flat_map(|f| f.may_run_on.iter().map(|n| crate::hold::shown(n)))
+            .collect(),
         uptime: facts.as_ref().map(|f| now.saturating_sub(f.started)),
         running: running.map(|names| names.iter().map(|n| crate::hold::shown(n)).collect()),
         memory_kb,
@@ -718,7 +726,15 @@ fn table(servers: &[Server]) -> String {
                 s.windows.map_or_else(unknown, |w| w.to_string()),
                 match (s.running.as_deref(), s.running_known) {
                     (Some([]), true) => "none".into(),
-                    (Some(names), true) => names.join(", "),
+                    (Some(_), true) => {
+                        let (ends, unsure) = told_of(s);
+                        let unsure = unsure.iter().map(|n| format!("{n} (not answering yet)"));
+                        ends.into_iter()
+                            .map(String::from)
+                            .chain(unsure)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    }
                     (None | Some([]), _) => "unknown".into(),
                     (Some(names), false) => format!("{}, perhaps more", names.join(", ")),
                 },
@@ -1590,16 +1606,41 @@ fn stop_ends(server: &Server) -> Option<String> {
         1 => Some("closes the 1 window showing it".to_string()),
         many => Some(format!("closes the {many} windows showing it")),
     };
+    let (ends, unsure) = told_of(server);
+    let ends = (!ends.is_empty()).then(|| format!("ends what runs in it: {}", ends.join(", ")));
+    let unsure = (!unsure.is_empty()).then(|| {
+        let they = if unsure.len() == 1 {
+            "it hasn't"
+        } else {
+            "they haven't"
+        };
+        format!(
+            "may leave {} running, as {they} answered yet",
+            unsure.join(", ")
+        )
+    });
+    let mut said: Vec<String> = [ends, closes, unsure].into_iter().flatten().collect();
+    let last = said.pop()?;
+    Some(if said.is_empty() {
+        last
+    } else {
+        format!("{}, and {last}", said.join(", "))
+    })
+}
+
+/// What runs in `server`: what a stop ends, and what it may not reach. One of two of a name is
+/// taken for the other, which reads the same.
+#[cfg(unix)]
+fn told_of(server: &Server) -> (Vec<&str>, Vec<&str>) {
     let running = server.running.as_deref().unwrap_or_default();
-    match (running.is_empty(), closes) {
-        (true, None) => None,
-        (true, Some(closes)) => Some(closes),
-        (false, None) => Some(format!("ends what runs in it: {}", running.join(", "))),
-        (false, Some(closes)) => Some(format!(
-            "ends what runs in it: {}, and {closes}",
-            running.join(", ")
-        )),
+    let mut ends: Vec<&str> = running.iter().map(String::as_str).collect();
+    let unsure: Vec<&str> = server.may_run_on.iter().map(String::as_str).collect();
+    for name in &unsure {
+        if let Some(at) = ends.iter().rposition(|end| end == name) {
+            ends.remove(at);
+        }
     }
+    (ends, unsure)
 }
 
 /// Ends the server and what runs in it, once confirmed where agents or jobs run: only what
@@ -1976,6 +2017,7 @@ mod tests {
             windows: Some(windows),
             running: Some(running.iter().map(|r| r.to_string()).collect()),
             running_known: true,
+            may_run_on: Vec::new(),
             token: "t".into(),
             memory_kb: None,
             cpu: None,
@@ -1990,6 +2032,39 @@ mod tests {
             "{asked}"
         );
         assert_eq!(stop_ends(&server(&[], 0)), None, "nothing ends");
+    }
+
+    /// One a stop may not reach is listed, and never promised to end (#347).
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_never_promises_the_end_of_what_does_not_answer() {
+        let server = Server {
+            folder: "/home/dev/orchard".into(),
+            runtime: "r".into(),
+            version: None,
+            pid: Some(7),
+            windows: Some(0),
+            running: Some(vec!["claude-1".into(), "lead".into()]),
+            running_known: true,
+            may_run_on: vec!["lead".into()],
+            token: "t".into(),
+            memory_kb: None,
+            cpu: None,
+            uptime: None,
+            kept: Kept::Here,
+        };
+        assert_eq!(
+            stop_ends(&server).as_deref(),
+            Some(
+                "ends what runs in it: claude-1, and may leave lead running, as it hasn't \
+                 answered yet"
+            )
+        );
+        let said = table(&[server]);
+        assert!(
+            said.contains("claude-1, lead (not answering yet)"),
+            "{said}"
+        );
     }
 
     /// A project marked as a workspace, with a host in its sessions folder that answers as one
@@ -2137,6 +2212,7 @@ mod tests {
             terminal: 0,
             running: None,
             members: None,
+            may_run_on: Vec::new(),
             kept: kept.map(|k| k.display().to_string()),
         };
         let of = |at: Option<&Path>| Kept::of(&socket, Some(&kept), Some(&facts(at)));
@@ -2238,6 +2314,7 @@ mod tests {
             windows: None,
             running: None,
             running_known: false,
+            may_run_on: Vec::new(),
             token: String::new(),
             memory_kb: None,
             cpu: None,

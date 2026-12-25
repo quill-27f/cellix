@@ -232,6 +232,8 @@ pub enum AboveTab {
     Workspaces,
     Projects,
     Notifications,
+    /// Came with 1.47. An older peer reads it as `Unknown`, and keeps the page it has.
+    Machine,
     #[serde(other)]
     Unknown,
 }
@@ -257,6 +259,14 @@ pub enum QuitResult {
     Unknown,
 }
 
+/// An agent that was started and has no tab: a Stop goes through without it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MayRunOn {
+    pub name: String,
+    /// It's still starting; else it doesn't answer.
+    pub starting: bool,
+}
+
 /// What Desktop's quit reads: today's `ClientState`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QuitState {
@@ -272,6 +282,10 @@ pub struct QuitState {
     /// (`WireCommand::StopShown`), so nothing else is ended. None from before 1.34 (#107).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ends: Vec<String>,
+    /// Those of `ends` a Stop may not reach, so nobody is promised their end: not part of what
+    /// `stop` names, as it changes with an agent that's the same (1.47, #347).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_run_on: Vec<MayRunOn>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop: Option<String>,
     /// Why the last Stop this window chose was let go, nothing stopped: its dialog comes back
@@ -312,6 +326,18 @@ pub struct Summary {
     /// The other windows attached to the workspace, without this one (1.25, #108).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Elsewhere>,
+    /// Set while memory is short on the machine the workspace runs on; absent from an older
+    /// server, and None, is not short. (1.47)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_short: Option<MemoryShort>,
+}
+
+/// Memory that is short. (1.47)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryShort {
+    /// The bytes free, where the system says.
+    #[serde(default)]
+    pub free: Option<u64>,
 }
 
 /// Another window attached to the same workspace: its view, what kind of client it is and

@@ -410,6 +410,11 @@ fn cause(
              harness records {agent} as its lead, so work you assign reaches it."
         );
     }
+    if why.contains("so nothing was started") {
+        return format!(
+            "The workspace was being stopped, so {agent} wasn't started. Wait a moment, {again}"
+        );
+    }
     if why.contains("harness paused") {
         return format!("The harness is paused. Resume it under Work above, {again}");
     }
@@ -1206,9 +1211,78 @@ mod tests {
                 search_path: "/usr/bin".into(),
             },
         };
-        let refused = crate::broker::open_lead_for_test(&root, prepared).unwrap_err();
+        let refused =
+            crate::broker::open_lead_for_test(&root, Default::default(), prepared).unwrap_err();
         assert!(refused.to_string().contains("must be UTF-8"), "{refused}");
         assert_eq!(state(&root, &revision), State::Blocked);
+    }
+
+    /// A lead refused because the workspace is being stopped ran nothing, so its revision can be
+    /// opened again at once: refused before it's marked as opening, or at its spawn, once a stop
+    /// was decided meanwhile (codex-review on #347's gate, 2).
+    #[test]
+    fn a_lead_refused_as_the_workspace_stops_can_be_opened_again() {
+        for decided_at_spawn in [false, true] {
+            let (_home, _dir, root) = super::super::folders::tests::approved();
+            let revision = History::read(&root).unwrap().head().unwrap().to_string();
+            let token = "a".repeat(64);
+            update(&root, |record| {
+                record.schema_version = record.schema_version.max(8);
+                record.lead_starts.insert(
+                    revision.clone(),
+                    Receipt {
+                        provider: Cli::Claude,
+                        token_hash: digest(&token),
+                        state: State::Checking,
+                        attempt: 1,
+                        boot: boot_id(),
+                        held: None,
+                        host_directory: None,
+                        pid: None,
+                        issue: None,
+                    },
+                );
+                Ok(true)
+            })
+            .unwrap();
+            let state = |root: &Path, revision: &str| {
+                History::read(root).unwrap().lead_starts[revision].state
+            };
+            let ledger = crate::ledger::Ledger::default();
+            if decided_at_spawn {
+                let (ledger, root, revision) = (ledger.clone(), root.clone(), revision.clone());
+                crate::ledger::BEFORE_SPAWN.with(|then| {
+                    *then.borrow_mut() = Some(Box::new(move || {
+                        assert_eq!(state(&root, &revision), State::Opening);
+                        ledger.ends();
+                    }));
+                });
+            } else {
+                assert!(ledger.shut(1));
+            }
+            let prepared = Prepared {
+                revision: revision.clone(),
+                token,
+                cli: Cli::Claude,
+                program: crate::harness_discovery::NativeProgram {
+                    executable: "/nowhere/claude".into(),
+                    search_path: "/usr/bin".into(),
+                },
+            };
+            let refused = crate::broker::open_lead_for_test(&root, ledger.clone(), prepared);
+            let refused = refused.unwrap_err().to_string();
+            assert!(refused.contains("nothing was started"), "{refused}");
+            assert_eq!(
+                state(&root, &revision),
+                State::Blocked,
+                "{decided_at_spawn}"
+            );
+            assert!(ledger.is_empty(), "it's named as one that may run");
+            // Asked again, it goes as far as looking for the broker, which this folder has none of.
+            let again = request(&root, &revision, Cli::Claude, false).unwrap_err();
+            let again = again.to_string();
+            assert!(again.contains("broker is unavailable"), "{again}");
+        }
     }
 
     /// Each way a start fails is said as its cause and the next step: the variable that's set

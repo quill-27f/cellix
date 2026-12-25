@@ -679,6 +679,9 @@ impl App {
     pub(crate) fn let_go(&mut self) {
         self.view.detach = true;
         self.view.leaving = true;
+        if self.quit_by == Some(self.views.current) {
+            self.retire_quit();
+        }
         // A quit it asked for ends with it (claude-desk's second look at batch 14's fix 3).
         if self.stop_by == Some(self.views.current) {
             self.stop_by = None;
@@ -716,7 +719,7 @@ impl App {
             return LetGo::NotServed;
         }
         self.save_results();
-        let runs = !self.dock.busy().is_empty() || self.cells_run() || self.results_refused();
+        let runs = self.stop_asks() || self.cells_run() || self.results_refused();
         if !self.keep_running && (self.stop_confirmed || runs) {
             return LetGo::NotServed;
         }
@@ -724,7 +727,7 @@ impl App {
         // unsaved files, as it would with no server to keep them (Codex on #107, 1), and
         // with none it stays, stopping nothing (its fourth look, 2).
         // What Don't Save threw away goes from there last, once all else is.
-        if self.secure_said().is_err() || self.throw_discarded_said().is_err() {
+        if self.secure_said().is_err() || self.throw_discarded_said(&|| true).is_err() {
             return LetGo::Unkept;
         }
         self.keep_running = false;
@@ -749,6 +752,9 @@ impl App {
         }
         if self.views.sizing == view {
             self.views.sizing = self.views.current;
+        }
+        if self.quit_by == Some(view) {
+            self.retire_quit();
         }
         // A quit it asked for and left pending ends with it (claude-desk's second look at
         // batch 14's fix 3, 4).
@@ -1136,6 +1142,7 @@ impl App {
                 cellix_wire::AboveTab::Workspaces => Some(crate::above::Tab::Workspaces),
                 cellix_wire::AboveTab::Projects => Some(crate::above::Tab::Projects),
                 cellix_wire::AboveTab::Notifications => Some(crate::above::Tab::Notifications),
+                cellix_wire::AboveTab::Machine => Some(crate::above::Tab::Machine),
                 cellix_wire::AboveTab::Unknown => None,
             }));
             app.view.workspaces = usize::from(chrome.workspaces.max(1));
@@ -1227,8 +1234,11 @@ impl App {
                 }
             })
             .collect();
-        let (can_keep, has_jobs, dirty) = self.desktop_work();
-        let (ends, stop) = self.stop_shown();
+        // One look for all of it, or Desktop's question named what its token doesn't.
+        let listed = self.stop_listed();
+        let (can_keep, has_jobs, dirty) = self.desktop_work_of(&listed);
+        let may_run_on = listed.may_run_on();
+        let (ends, stop) = self.stop_shown_of(listed);
         cellix_wire::Summary {
             announce: None,
             folder: root.display().to_string(),
@@ -1248,6 +1258,7 @@ impl App {
                 dirty,
                 result: cellix_wire::QuitResult::Idle,
                 ends,
+                may_run_on,
                 stop: Some(stop),
                 refused: self.stop_refused().map(String::from),
             },
@@ -1257,6 +1268,7 @@ impl App {
             version: env!("CARGO_PKG_VERSION").to_string(),
             title,
             others: self.view.others.clone(),
+            memory_short: (self.memory_short).map(|free| cellix_wire::MemoryShort { free }),
         }
     }
 

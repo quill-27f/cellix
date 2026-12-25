@@ -265,6 +265,7 @@ impl App {
             // The rest open, show, toggle or start something whatever is in view.
             // The layer above the workspaces is the window's, which Claude Code's pane isn't.
             C::ShowInbox | C::ShowWorkspaces | C::CompassAllProjects => !self.view.in_pane,
+            C::ShowMachine => !self.view.in_pane && !self.view.desktop,
             _ => true,
         }
     }

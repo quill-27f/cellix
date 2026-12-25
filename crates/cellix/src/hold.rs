@@ -17,8 +17,12 @@ mod host;
 pub(crate) use host::Locked;
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
+pub(crate) use host::ran;
 #[cfg(unix)]
-pub(crate) use host::{Again, connect_within as reach_host, seen_ended, stop_again};
+pub(crate) use host::{
+    Again, connect_within as reach_host, job_of, left_aside, own_store, seen_ended, start_known,
+    stop_again, token_of,
+};
 pub use host::{
     Held, Keys, Moving, bring_back, claim_move, keep_to_move, keep_to_resume, keep_unsure,
     launched, left_running, mark_moving, serve, start, start_within, stopped, unmark_moving,
@@ -26,7 +30,8 @@ pub use host::{
 };
 #[cfg(unix)]
 pub use host::{
-    Look, UNREAD, left_by_earlier, look_running, said_earlier, start_named, start_named_within,
+    Look, UNREAD, held_program, left_by_earlier, look_running, said_earlier, start_named,
+    start_named_within,
 };
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab
@@ -512,6 +517,39 @@ impl Stopped {
     }
 }
 
+/// What's said where `name` couldn't be started, with `error`: "could not" only where nothing ran.
+/// One whose program may run is said to, or whoever reads it starts it a second time, just before
+/// its tab comes by itself (codex-review on #347's ledger).
+pub(crate) fn start_failed(name: &str, error: &std::io::Error) -> String {
+    if !launched(error) {
+        return format!("could not start {name}: {error}");
+    }
+    let error = error.to_string();
+    let why = error.split(". Its program may be running").next();
+    format!(
+        "{name} may be running, but Cellix couldn't connect to it ({}). Don't start it again: it \
+         shows here by itself once it answers",
+        why.unwrap_or_default()
+    )
+}
+
+/// `start_failed`, as a sentence of its own.
+pub(crate) fn start_failed_said(name: &str, error: &std::io::Error) -> String {
+    let said = start_failed(name, error);
+    match said.strip_prefix("could") {
+        Some(rest) if !launched(error) => format!("Could{rest}"),
+        _ => said,
+    }
+}
+
+#[cfg(unix)]
+impl Stopped {
+    /// Whether it's the record of the launch whose host says `token`, by its own notes.
+    pub(crate) fn is_of(&self, token: Option<&str>) -> bool {
+        token.is_some() && host::token_of(&self.notes).is_ok_and(|id| id.as_deref() == token)
+    }
+}
+
 /// What a host is told to run, kept beside its socket.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Job {
@@ -913,7 +951,6 @@ pub fn mark_project(project: &Path) {
 
 /// A name from another process or its notes, as a command prints it: one with a control
 /// character in it could write anything to the person's terminal, and isn't printed.
-#[cfg(unix)]
 pub fn shown(name: &str) -> String {
     if name.chars().any(char::is_control) {
         return "one whose name can't be shown".into();
@@ -1177,6 +1214,10 @@ mod host {
 
     pub fn left_running(_folder: &Path) -> Vec<(String, PathBuf)> {
         Vec::new()
+    }
+
+    pub(crate) fn ran(error: io::Error) -> io::Error {
+        error
     }
 
     pub fn launched(_error: &io::Error) -> bool {
