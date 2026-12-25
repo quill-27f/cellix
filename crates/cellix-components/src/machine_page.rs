@@ -93,13 +93,14 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
         most: found.as_ref().map(|(at, _, job)| {
             format!(
                 "{} is held by {} in {}: {}",
-                match incomplete(busy) {
+                // Any job with no whole number for its memory might be the larger one.
+                match incomplete(busy) || unmeasured(busy) {
                     true => "The most that could be read",
                     false => "The most",
                 },
                 job.words,
                 name_of(folder(*at)),
-                memory_said(job.load, busy.workspaces[*at].partial),
+                memory_said(job.load, false),
             )
         }),
         holder: found
@@ -162,6 +163,12 @@ pub const INCOMPLETE: &str = "The list may be incomplete: some work couldn’t b
 pub fn incomplete(busy: &Busy) -> bool {
     let part = |w: &Workspace| w.partial || !w.unknown.is_empty();
     busy.partial || busy.workspaces.iter().any(part)
+}
+
+fn unmeasured(busy: &Busy) -> bool {
+    let sessions = busy.workspaces.iter().flat_map(|w| &w.sessions);
+    let mut jobs = sessions.flat_map(|s| &s.jobs);
+    jobs.any(|job| job.load.memory.is_none() || job.load.unknown > 0)
 }
 
 fn at_least(said: String, part: bool) -> String {
@@ -343,11 +350,17 @@ impl Page {
                 let of = busy.workspaces.iter().find(|w| w.folder == line.folder);
                 busy.partial || of.is_some_and(|w| w.partial || !w.unknown.is_empty())
             });
+            // Nor is a session that becomes known proof that one of the unknown has ended.
+            let unknown = matches!(line.key, Key::Unknown(..));
             line.act = None;
-            line.ended = !unsure;
-            line.unsure = unsure;
-            if unsure {
-                line.note = "can’t be read now".to_string();
+            line.ended = !unsure && !unknown;
+            line.unsure = !line.ended;
+            if line.unsure {
+                line.note = match unsure {
+                    true => "can’t be read now",
+                    false => "has changed",
+                }
+                .to_string();
             }
         }
     }
@@ -889,8 +902,8 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
         if let Some(job) = job {
             let v = value(job.load);
             let amount = match by_cpu {
-                true => cpu_said(job.load, machine.cores, w.partial).unwrap_or_default(),
-                false => memory_said(job.load, w.partial),
+                true => cpu_said(job.load, machine.cores, false).unwrap_or_default(),
+                false => memory_said(job.load, false),
             };
             let note = format!("{} · {amount}", held.name);
             push(&mut parts, &job.words, &note, v, machine.short && !by_cpu);

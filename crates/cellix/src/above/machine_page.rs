@@ -91,6 +91,10 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     }
     r += chart_rows(narrow) + 1;
     r = figures(ink, (x, r, right), page, busy, narrow);
+    // In the air over the list, which starts on the same row whether this is said or not.
+    if model::incomplete(busy) {
+        ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
+    }
     r += 1;
     let list = r;
     (self::list(ink, (x, r, right), page, busy, narrow), list)
@@ -572,10 +576,6 @@ fn list(
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
     let mut r = r + 1;
-    if model::incomplete(busy) {
-        ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
-        r += 1;
-    }
     for line in page.lines() {
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;

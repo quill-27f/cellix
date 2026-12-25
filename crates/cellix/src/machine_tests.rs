@@ -1312,7 +1312,8 @@ fn sessions_of_one_name_that_cannot_be_told_apart_are_one_row() {
     );
 }
 
-/// The list and the picture say the same of a CPU or a memory number that is a part.
+/// The job's row and the picture say the same of a CPU or a memory number that is a part, and
+/// a workspace that is a part makes no part of a job measured whole.
 #[test]
 fn a_machine_picture_says_at_least_where_its_list_does() {
     for (cpu, unknown, partial) in [(1, 0, false), (0, 1, false), (0, 0, true)] {
@@ -1327,11 +1328,63 @@ fn a_machine_picture_says_at_least_where_its_list_does() {
         spaces.machine_read(busy);
         for (by, number, part) in [('m', "6.1 GB", unknown > 0), ('c', "31%", cpu > 0)] {
             key(&mut spaces, Key::Char(by));
-            let text = screen(&spaces).text();
+            let grid = screen(&spaces);
             let said = format!("Claude 1 · at least {number}");
-            assert_eq!(text.contains(&said), part || partial, "{by}: {text}");
+            assert_eq!(grid.text().contains(&said), part, "{by}: {}", grid.text());
+            let line = grid.row_text(row(&spaces, "cargo test"));
+            let said = format!("at least {number}");
+            assert_eq!(line.contains(&said), part, "{by}: {line}");
         }
     }
+}
+
+#[test]
+fn a_job_with_no_memory_reading_leaves_the_most_unproven() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let load = &mut busy.workspaces[1].sessions[0].jobs[1].load;
+    load.memory = None;
+    load.cpu = None;
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("The most that could be read"), "{text}");
+}
+
+#[test]
+fn a_session_that_becomes_known_is_not_said_to_have_ended() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(unread(short(), &["Claude 1"]));
+    for _ in 0..2 {
+        key(&mut spaces, Key::Down);
+    }
+    let y = row(&spaces, "Claude 1");
+    spaces.machine_read(short());
+    let grid = screen(&spaces);
+    let line = grid.row_text(y);
+    assert!(line.contains("has changed"), "{line}");
+    assert!(!grid.text().contains("ended"), "{}", grid.text());
+    assert!(!line.contains("Go to Tab"), "{line}");
+}
+
+#[test]
+fn a_machine_list_stays_on_its_rows_when_it_may_be_incomplete() {
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(short());
+    let y = row(&spaces, "Claude 1");
+    let mut part = short();
+    part.partial = true;
+    spaces.machine_read(part.clone());
+    assert_eq!(row(&spaces, "Claude 1"), y);
+    spaces.machine_read(short());
+    assert_eq!(row(&spaces, "Claude 1"), y);
+    // Down to the end of a short window, the row picked is in view.
+    spaces.handle(Event::Resize(170, 18));
+    spaces.machine_read(part);
+    for _ in 0..20 {
+        key(&mut spaces, Key::Down);
+    }
+    let text = screen(&spaces).text();
+    assert!(text.contains("Everything else"), "{text}");
 }
 
 #[test]

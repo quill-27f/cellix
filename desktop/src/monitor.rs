@@ -379,9 +379,9 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     }
     figures(ui, &monitor.readings, &busy, narrow);
     let reveal = monitor.reveal.take();
-    if model::incomplete(&busy) {
-        ui.colored_label(weak, model::INCOMPLETE);
-    }
+    // Its line is kept when there's nothing to say, so the rows under it stay where they are.
+    let lacks = model::incomplete(&busy);
+    ui.colored_label(weak, if lacks { model::INCOMPLETE } else { " " });
     let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
     monitor.over_list = ui.rect_contains_pointer(list.response.rect);
     act.or(list.inner)

@@ -23127,5 +23127,26 @@
     "title": "Machine drops old numbers when no reading comes",
     "test": "a_machine_page_drops_old_numbers_when_no_reading_comes",
     "passes": false
+  },
+  {
+    "id": "machine-tab-most-unproven",
+    "milestone": 17,
+    "title": "A job with no memory reading leaves the most unproven",
+    "test": "a_job_with_no_memory_reading_leaves_the_most_unproven",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-now-known",
+    "milestone": 17,
+    "title": "A session that becomes known is not said to have ended",
+    "test": "a_session_that_becomes_known_is_not_said_to_have_ended",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-fixed-rows",
+    "milestone": 17,
+    "title": "The Machine list keeps its rows when it may be incomplete",
+    "test": "a_machine_list_stays_on_its_rows_when_it_may_be_incomplete",
+    "passes": false
   }
 ]
