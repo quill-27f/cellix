@@ -463,6 +463,56 @@ fn a_name_alone_makes_nothing_an_unplaced_hosts() {
     }
 }
 
+/// One that couldn't be read for one reading is still the one it was: what's known of it is kept
+/// till it has ended, or its number is another's.
+#[test]
+fn one_unread_for_a_reading_is_remembered_and_its_numbers_next_is_not() {
+    let named = "/s/b.sock";
+    let told = Told {
+        held: HashMap::from([(50, named), (51, named)]),
+        ..Told::default()
+    };
+    let mut given = places();
+    given[1].sessions = vec![session("b", "claude", id(60, 5), id(62, 6))];
+    let over = [proc(60, 1, 5, "cellix"), proc(62, 60, 6, "claude")];
+    let look = |ties: &mut Ties, more: &[Proc], unread: &[u32], whole: bool| {
+        let procs: Vec<Proc> = over.iter().chain(more).cloned().collect();
+        let mut now = reading(Instant::now(), &table(&procs));
+        now.unread = unread.iter().copied().collect();
+        now.whole = whole;
+        whose(&now, &given, &[], ties, &told).whose
+    };
+    let its = Whose::Session(1, 0);
+    let first = [
+        proc(50, 1, 2, "make"),
+        proc(51, 50, 8, "cargo"),
+        proc(70, 62, 7, "node"),
+    ];
+    // Then 50 has ended, and what was under the session has left it.
+    let back = [proc(51, 1, 8, "cargo"), proc(70, 1, 7, "node")];
+    for (unread, whole) in [(&[51, 70][..], true), (&[51, 70], false), (&[], false)] {
+        let ties = &mut Ties::default();
+        let whose = look(ties, &first, &[], true);
+        assert_eq!(whose[&id(51, 8)], Whose::Elsewhere);
+        assert_eq!(whose[&id(70, 7)], its);
+        look(ties, &[], unread, whole);
+        let whose = look(ties, &back, &[], true);
+        assert_eq!(whose[&id(51, 8)], Whose::Elsewhere, "of one from before");
+        assert_eq!(whose[&id(70, 7)], its, "seen under it");
+        // Others with their numbers are nothing of them.
+        let next = [proc(51, 1, 9, "cargo"), proc(70, 1, 9, "Finder")];
+        let whose = look(ties, &next, &[], true);
+        assert_eq!(whose[&id(51, 9)], its, "by its own name and age");
+        assert_eq!(whose[&id(70, 9)], Whose::Elsewhere);
+    }
+    // One that a whole reading doesn't have has ended.
+    let ties = &mut Ties::default();
+    look(ties, &first, &[], true);
+    look(ties, &[], &[], true);
+    assert!(ties.seen.keys().all(|id| id.pid != 70));
+    assert!(ties.said.is_empty());
+}
+
 /// What a session that doesn't answer is named by is that session's again once it answers.
 #[test]
 fn a_name_is_asked_anew_once_its_session_is_known() {

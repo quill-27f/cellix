@@ -24233,6 +24233,13 @@
     "passes": false
   },
   {
+    "id": "machine-read-unread-once",
+    "milestone": 17,
+    "title": "What's known of a process is kept while a reading can't read it, and not for the next with its number",
+    "test": "one_unread_for_a_reading_is_remembered_and_its_numbers_next_is_not",
+    "passes": false
+  },
+  {
     "id": "machine-read-name-anew",
     "milestone": 17,
     "title": "What names a silent session is that session's once it answers",

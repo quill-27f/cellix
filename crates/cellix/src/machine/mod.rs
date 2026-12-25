@@ -106,6 +106,15 @@ impl Reading {
         self.procs.get(&id.pid).filter(|p| p.id == id)
     }
 
+    /// Whether the process `id` may run still: it does, or this reading couldn't read it, or not
+    /// all. One whose number is another's now has ended.
+    fn may_run(&self, id: ProcId) -> bool {
+        match self.procs.get(&id.pid) {
+            Some(p) => p.id == id,
+            None => self.unread.contains(&id.pid) || !self.whole,
+        }
+    }
+
     /// What started `proc`, while that runs: a process that started after it only has the number.
     fn parent(&self, proc: &Proc) -> Option<&Proc> {
         let parent = self.procs.get(&proc.parent)?;
@@ -331,9 +340,10 @@ pub fn whose(
     clues: &dyn Clues,
 ) -> Owners {
     let roots = roots(reading, places, strays);
-    ties.seen.retain(|id, _| reading.get(*id).is_some());
-    ties.named.retain(|id, _| reading.get(*id).is_some());
-    ties.said.retain(|id, _| reading.get(*id).is_some());
+    // One that only couldn't be read this time is the same one at the next.
+    ties.seen.retain(|id, _| reading.may_run(*id));
+    ties.named.retain(|id, _| reading.may_run(*id));
+    ties.said.retain(|id, _| reading.may_run(*id));
     let mut found = Owners::default();
     // Each is asked once, so what's said of one is the same wherever it's looked at.
     let procs = reading.procs.values();
