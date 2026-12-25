@@ -774,6 +774,11 @@ impl Agents {
         take
     }
 
+    /// What the workers of `session` ask now, the newest last: who, and in what words.
+    pub fn workers_ask(&self, session: &str) -> &[(String, String)] {
+        self.asking.get(session).map_or(&[], Vec::as_slice)
+    }
+
     pub fn update(&mut self, event: AgentEvent) {
         match event.state {
             AgentState::Working | AgentState::NeedsYou => self.finished = None,
@@ -1309,11 +1314,17 @@ impl Agents {
                         } else {
                             dim
                         };
+                        let font = Font {
+                            size: DETAIL_SIZE,
+                            ..Font::default()
+                        };
+                        let room = f32::from(area.right()) - at;
+                        let met = crate::clash::fit(&shown.detail, room, font, measure);
                         grid.label_at(
                             at,
                             x,
                             y + 1,
-                            &shown.detail,
+                            met.as_deref().unwrap_or(&shown.detail),
                             style,
                             area.right(),
                             DETAIL_SIZE,

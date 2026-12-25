@@ -84,7 +84,7 @@ a GUI IDE to see what happened in the terminal.
 - **Above your workspaces.** What spans them opens over all of them, not inside one: Workspaces,
   a card for every workspace on the machine, running or stopped, with what each agent is doing;
   All projects; and Notifications, what needs you first and finished turns after, each under its
-  workspace. The bell is yellow for news and red when something needs you. A press on anything
+  workspace. The bell has the accent colour for news and is amber when something needs you. A press on anything
   goes to its workspace.
 - **Documents are pages, not markup.** Markdown and LaTeX open typeset, with math, diagrams,
   citations, Track Changes and offline spelling, while the file stays plain text for git. Table
@@ -859,7 +859,11 @@ a remote doc a posted reply is the doc's, so it keeps Validate and Polish is for
 A comment action that loses something can be taken back: dismissing a suggestion, Resolve, Reopen,
 Delete, Edit, Use This and Keep Mine. A notice at the top of Comments and on the bar names what
 happened, with **Undo**, and Ctrl+Z undoes the last of them, newest first, until you go back to the
-document, whose Ctrl+Z is its own.
+document, whose Ctrl+Z is its own. An answer or a comment that came since stays.
+
+If another program changed `.cellix/threads.json` while yours changed too, or it can't be read, Cellix leaves it and asks
+which comments to keep, yours or theirs. Until you answer, yours are in `.cellix/threads.mine-1.json`, or the next
+free number, and the ones you don't keep stay in a file of their own.
 
 **Ask** is for a question rather than a comment: a word you don't know, what a formula means, why a
 line is there. Ask on a selection (Alt+A), with **Explain**, **Define** and **Simplify** for the usual
@@ -925,7 +929,7 @@ Claude's prompt.
 
 When an agent needs you, Cellix says so once and drops it when you've answered: an agent asking, a
 question or a permission dialog in Claude Code from the moment it shows, and until the agent or
-helper that asked goes on, whatever its other helpers finish meanwhile; a plan to review, or a reply to your comment. A finished turn and a failed test run are news, not needs you: the agent works on. The bell at the right
+helper that asked goes on, whatever its other helpers finish meanwhile; or a plan to review. A finished turn, a failed test run, an answer to your comment and a port two agents want are news, not needs you: nothing stands still until you act. The bell at the right
 of the status bar opens **Notifications** above your workspaces, with every workspace's: what
 needs you first, then finished turns and failed runs, each under its workspace, with chips to show only one kind
 or one workspace's, and **Clear finished**. A press on one goes to its workspace and opens it: an

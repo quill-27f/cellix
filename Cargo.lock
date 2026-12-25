@@ -839,7 +839,7 @@ dependencies = [
 
 [[package]]
 name = "cellix"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "alacritty_terminal",
  "base64 0.22.1",
@@ -880,7 +880,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-agent"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "cellix-review",
  "cellix-wire",
@@ -896,7 +896,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-components"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "cellix-core",
  "cellix-input",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-core"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "ignore",
  "regex",
@@ -929,7 +929,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-crossterm"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "base64 0.22.1",
  "bitflags 2.13.2",
@@ -953,7 +953,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-doc"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "adobe-cmap-parser",
  "base64 0.22.1",
@@ -976,11 +976,11 @@ dependencies = [
 
 [[package]]
 name = "cellix-input"
-version = "0.41.3"
+version = "0.41.4"
 
 [[package]]
 name = "cellix-lang"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "serde_json",
  "tempfile",
@@ -1021,7 +1021,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-render"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "compact_str",
  "cosmic-text",
@@ -1034,7 +1034,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-review"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "cellix-wire",
  "libc",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-term"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "base64 0.22.1",
  "cellix-components",
@@ -1060,7 +1060,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-wire"
-version = "0.41.3"
+version = "0.41.4"
 dependencies = [
  "base64 0.22.1",
  "cellix-input",

@@ -145,8 +145,8 @@ impl App {
             self.say(format!("{machine} isn't a machine Cellix knows"));
             return;
         };
-        let edited = self.plan_as_approved();
-        let text = (edited.clone())
+        let plan = self.plan_sent();
+        let text = (plan.edited.clone())
             .or_else(|| std::fs::read_to_string(&path).ok())
             .unwrap_or_default();
         let program = self.plan_program();
@@ -162,18 +162,9 @@ impl App {
             let sent = link.send(&header, &[]);
             Box::new(move |app: &mut App| match sent {
                 Ok(answer) => {
-                    let note = format!(
-                        "Approved, and sent to {there}, where {name} carries it out. Don't make \
-                         these changes here: stop, and say the plan went to {there}."
-                    );
-                    app.finish_plan_as(Decision::Elsewhere(note), Some(edited));
+                    let said = app.plan_went_elsewhere(plan, &there, &name, &answer.notes);
                     let away = handoff::away_of(&link, program, &answer);
                     app.open_away_tab(&name, away);
-                    let mut said = format!("{name} is carrying out the plan on {there}");
-                    for note in &answer.notes {
-                        said.push_str(". ");
-                        said.push_str(note.trim_end_matches('.'));
-                    }
                     app.say(said);
                 }
                 Err(why) => app.say(format!("{why} The plan still waits here.")),

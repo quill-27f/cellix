@@ -293,6 +293,19 @@ impl Doc {
         None
     }
 
+    /// How the document's own lines end, by the first one held, which is its first wherever the
+    /// top is held: `\r\n` or `\n`, and `\n` where none is.
+    pub fn line_end(&self) -> &'static str {
+        let first = (self.held.iter()).find_map(|held| {
+            let text = &held.chunk.text;
+            break_ends(text).next().map(|end| &text[..end])
+        });
+        match first {
+            Some(line) if line.ends_with("\r\n") => "\r\n",
+            _ => "\n",
+        }
+    }
+
     /// The parts of `want` not held.
     pub fn missing(&self, want: Lines) -> Vec<Lines> {
         let want = Lines::new(want.start, want.end.min(self.head.lines));

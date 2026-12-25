@@ -1738,7 +1738,9 @@ impl<K: Copy> View<K> {
                     } else {
                         quiet
                     };
-                    grid.label(body.x + 2, y, &self.end_words(), style, body.right());
+                    // As far from the edge as from the start, and with a "…" where it's cut.
+                    let end = f32::from(body.right().saturating_sub(2));
+                    self.list_words(grid, (body.x + 2, y, end), &self.end_words(), style);
                     continue;
                 }
                 Stacked::Header(hunk) => {
@@ -2290,6 +2292,38 @@ impl<K: Copy> View<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the row after the last change says ends with a "…" where the pane is too narrow for
+    /// it, clear of the edge: it was cut through a word (#333).
+    #[test]
+    fn reviews_last_words_end_with_an_ellipsis_where_theyre_cut() {
+        let colour = |theme: &Theme, _: u8| theme.accent;
+        let mut view = View::new(PathBuf::from("/nowhere"), colour, |_, _| String::new());
+        let side = Side {
+            number: 1,
+            text: "one".to_string(),
+            changed: Vec::new(),
+            moved: false,
+        };
+        view.diff.rows = vec![Row::Line {
+            left: Some(side.clone()),
+            right: Some(side),
+            kind: RowKind::Same,
+        }];
+        let theme = Theme::default();
+        let shown = |w: u16| {
+            let mut grid = Grid::new(w, 6, theme.sidebar);
+            view.draw_cards(&mut grid, Rect::new(0, 0, w, 6), &theme, &[]);
+            let rows: Vec<String> = (0..6).map(|y| grid.row_text(y)).collect();
+            let row = rows.iter().find(|row| row.contains("That's every"));
+            row.unwrap_or_else(|| panic!("{rows:?}")).clone()
+        };
+        let whole = view.end_words();
+        assert!(shown(120).contains(&whole));
+        let cut = shown(50);
+        assert!(cut.trim_end().ends_with('…'), "{cut}");
+        assert!(cut.trim_end().chars().count() <= 48, "{cut}");
+    }
 
     /// A client draws Review from what it was given, with no repository: an agent's proposed
     /// change to a file shows the file, its lines and the buttons that answer it, and a press

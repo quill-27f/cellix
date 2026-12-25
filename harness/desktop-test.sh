@@ -17,8 +17,13 @@ if [[ -z ${XDG_CACHE_HOME:-} || $XDG_CACHE_HOME != "${TMPDIR:-}" ]]; then
     export XDG_CACHE_HOME=$own TMPDIR=$own CELLIX_GUARD_OWN=$own
 fi
 cargo fmt --manifest-path desktop/Cargo.toml --all --check
+# Each step says its name first: the Linux check reads the log by them, and wants of each its own
+# proof that it ran (harness/linux/check-inner.sh).
+echo "== desktop: clippy"
 cargo clippy --manifest-path desktop/Cargo.toml --locked --all-targets --features cli-smoke -- -D warnings
+echo "== desktop: test"
 cargo test --manifest-path desktop/Cargo.toml --locked --features cli-smoke
 # Compiled once without cli-smoke too, as Windows and a plain `cargo test` build them: a test
 # that calls a helper only cli-smoke builds breaks there, and nothing else would say so.
+echo "== desktop: without cli-smoke"
 cargo test --manifest-path desktop/Cargo.toml --locked --no-run

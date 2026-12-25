@@ -127,6 +127,11 @@ pub struct ServerFacts {
     /// from a server before it said.
     #[serde(default)]
     pub members: Option<Vec<String>>,
+    /// The folder it keeps its sessions in, in its own cache, which a command run where
+    /// `XDG_CACHE_HOME` or `HOME` is another can't work out: what a stop leaves running is
+    /// looked for there (#285). None from a server before it said, or a path that isn't text.
+    #[serde(default)]
+    pub kept: Option<String>,
 }
 
 /// What a server would end if stopped, as it last counted: by name, to be said, and by
@@ -211,6 +216,8 @@ pub struct Desk {
     pub showing: Arc<Mutex<Showing>>,
     /// What the server would end if stopped, as it last counted (`ServerFacts::running`).
     pub jobs: Arc<Mutex<Option<StopSet>>>,
+    /// Where it keeps its sessions (`ServerFacts::kept`).
+    pub kept: Option<String>,
     /// Set by the server when it ends of its own accord, as on `Shutdown`: the route ends with
     /// it, whoever is attached.
     pub stop: Arc<std::sync::atomic::AtomicBool>,
@@ -397,6 +404,7 @@ fn facts_in(state: &State, views: Showing, set: Option<StopSet>) -> ServerFacts 
         terminal: terminal.len() + views.terminal,
         running: set.map(|set| set.running),
         members,
+        kept: None,
     }
 }
 
@@ -807,9 +815,10 @@ fn request(
         let set =
             (desk.as_ref()).and_then(|desk| desk.jobs.lock().ok().and_then(|jobs| jobs.clone()));
         let views = views();
-        let facts = (state.lock())
+        let mut facts = (state.lock())
             .map(|state| facts_in(&state, views, set))
             .map_err(|_| io::Error::other("poisoned"))?;
+        facts.kept = desk.as_ref().and_then(|desk| desk.kept.clone());
         return writeln!(out, "{}", serde_json::to_string(&facts)?);
     }
     if line == WINDOWS {
@@ -1038,8 +1047,14 @@ fn attached(
 /// Asked without taking the lock away from one about to.
 #[cfg(unix)]
 pub fn held(root: &Path) -> bool {
+    held_at(&crate::socket_path(root))
+}
+
+/// `held`, of the server at `socket`.
+#[cfg(unix)]
+pub fn held_at(socket: &Path) -> bool {
     use std::os::unix::io::AsRawFd;
-    let path = crate::socket_path(root).with_extension("broker");
+    let path = socket.with_extension("broker");
     if !in_private(&path) {
         return false;
     }
@@ -1553,6 +1568,61 @@ pub fn server_facts(root: &Path) -> Option<ServerFacts> {
     server_facts_at(&crate::socket_path(root), Duration::from_secs(2))
 }
 
+/// A folder's socket, as `every_server` found it.
+#[cfg(unix)]
+pub struct Found {
+    pub socket: std::path::PathBuf,
+    /// What its server says of itself: None where it didn't in a moment.
+    pub facts: Option<ServerFacts>,
+    /// What connecting came to, where it said nothing: whether that's no server's, or one's that
+    /// takes no more connections, is for the asker to tell.
+    pub connected: io::Result<Option<u32>>,
+}
+
+/// Each folder's socket in this user's sockets folder, whatever cache its server keeps its
+/// sessions in. What a socket is named by doesn't say its project. They're asked side by side.
+#[cfg(unix)]
+pub fn every_server() -> io::Result<Vec<Found>> {
+    const WAIT: Duration = Duration::from_millis(500);
+    let entries = match std::fs::read_dir(crate::sockets_folder()) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Vec::new()),
+        entries => entries?,
+    };
+    let sockets = entries
+        .collect::<io::Result<Vec<_>>>()?
+        .into_iter()
+        .map(|entry| entry.path())
+        // A folder's own, never its browser's (`<hash>.browser.sock`).
+        .filter(|path| path.extension().is_some_and(|e| e == "sock"))
+        .filter(|path| {
+            (path.file_stem().and_then(|s| s.to_str()))
+                .is_some_and(|s| s.len() == 16 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        });
+    let asked: Vec<_> = sockets
+        .map(|socket| {
+            thread::spawn(move || {
+                let facts = server_facts_at(&socket, WAIT);
+                let connected = match &facts {
+                    Some(facts) => Ok(Some(facts.pid)),
+                    None => socket_peer(&socket, WAIT),
+                };
+                Found {
+                    socket,
+                    facts,
+                    connected,
+                }
+            })
+        })
+        .collect();
+    (asked.into_iter())
+        .map(|asked| {
+            asked
+                .join()
+                .map_err(|_| io::Error::other("a look at a socket failed"))
+        })
+        .collect()
+}
+
 /// `server_facts`, of the server at `socket`, given `wait` in all.
 #[cfg(unix)]
 fn server_facts_at(socket: &Path, wait: Duration) -> Option<ServerFacts> {
@@ -1663,14 +1733,23 @@ pub fn running_runtime(root: &Path) -> Option<String> {
 /// ls` takes, can wait for a busy one.
 #[cfg(unix)]
 pub fn running_runtime_within(root: &Path, wait: Duration) -> Option<String> {
+    runtime_at(&crate::socket_path(root), wait).map(|(runtime, _)| runtime)
+}
+
+/// `running_runtime_within`, with the process that said it, where the system says: the other end
+/// of the very connection it was said on.
+#[cfg(unix)]
+pub fn runtime_and_peer(root: &Path, wait: Duration) -> Option<(String, Option<u32>)> {
     runtime_at(&crate::socket_path(root), wait)
 }
 
-/// `running_runtime_within`, of the server at `socket`.
+/// `runtime_and_peer`, of the server at `socket`.
 #[cfg(unix)]
-fn runtime_at(socket: &Path, wait: Duration) -> Option<String> {
+fn runtime_at(socket: &Path, wait: Duration) -> Option<(String, Option<u32>)> {
     let deadline = Instant::now() + wait;
     let mut stream = connect_within(socket, wait).ok()?;
+    // Asked now: once it has answered and closed its end, macOS no longer says whose that was.
+    let peer = stream_peer(&stream);
     stream.set_write_timeout(Some(wait)).ok()?;
     let message = serde_json::to_string(&Attach {
         protocol: PROTOCOL,
@@ -1690,7 +1769,7 @@ fn runtime_at(socket: &Path, wait: Duration) -> Option<String> {
         && id.len() == 32
         && id.bytes().all(|c| c.is_ascii_hexdigit())
         && id.bytes().any(|c| c != b'0'))
-    .then_some(id)
+    .then_some((id, peer))
 }
 
 /// A window's connection to its broker, with what reads it: kept, as it may have read past the
@@ -1761,6 +1840,43 @@ mod tests {
     /// A look at a server is over by its deadline whatever the peer sends: one that trickled a
     /// byte at a time, each inside the wait, held the look for as long as it went on, and the
     /// restart that looked with it never asked or said anything (restart review, 7).
+    /// The folder a server keeps its sessions in is an addition an older reader passes over, and
+    /// a server that doesn't say it is read as one that didn't: this is `ServerFacts` as 0.41.1
+    /// has it (#285).
+    #[test]
+    fn a_facts_reader_from_0_41_1_passes_over_the_sessions_folder() {
+        #[derive(Debug, PartialEq, Serialize, Deserialize)]
+        struct Then {
+            pid: u32,
+            version: String,
+            started: u64,
+            desktop: usize,
+            terminal: usize,
+            #[serde(default)]
+            running: Option<Vec<String>>,
+            #[serde(default)]
+            members: Option<Vec<String>>,
+        }
+        let now = ServerFacts {
+            pid: 7,
+            version: "0.41.3".into(),
+            started: 1,
+            desktop: 2,
+            terminal: 3,
+            running: Some(vec!["Terminal".into()]),
+            members: Some(vec!["s1".into()]),
+            kept: Some("/a/b".into()),
+        };
+        let line = serde_json::to_string(&now).unwrap();
+        assert!(line.contains("/a/b"), "{line}");
+        let then: Then = serde_json::from_str(&line).unwrap();
+        assert_eq!(then.running, now.running);
+        assert_eq!(then.members, now.members);
+        let line = serde_json::to_string(&then).unwrap();
+        let read: ServerFacts = serde_json::from_str(&line).unwrap();
+        assert_eq!(read, ServerFacts { kept: None, ..now });
+    }
+
     #[test]
     fn a_look_at_a_server_ends_by_its_deadline_whatever_it_trickles() {
         let dir = tempfile::tempdir().unwrap();

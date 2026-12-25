@@ -107,17 +107,11 @@ impl App {
             let Some(reply) = thread.replies.get(n).filter(|r| r.author == YOU) else {
                 return false;
             };
-            let posted = reply.remote.as_ref().is_some_and(|r| {
-                !matches!(
-                    r.state,
-                    cellix_review::threads::Sent::Draft
-                        | cellix_review::threads::Sent::Failed { .. }
-                )
-            });
+            let posted = reply.remote.as_ref().is_some_and(|r| r.fixed());
             return !thread.resolved && !(job == Job::Polish && posted);
         }
         let yours = thread.author.is_empty() && thread.suggested_by.is_empty();
-        let posted = thread.remote.is_some() && !thread.unposted();
+        let posted = thread.remote.as_ref().is_some_and(|r| r.fixed());
         yours && !thread.resolved && !(job == Job::Polish && posted)
     }
 
@@ -338,6 +332,9 @@ impl App {
     /// an edited comment then, and what waits to go with the review changes with it. A remote
     /// draft is still a draft.
     pub(super) fn use_polish(&mut self, id: u32, reply: Option<usize>) {
+        if self.words_fixed(id, reply).is_some() {
+            return;
+        }
         if let Some(n) = reply {
             return self.use_polish_reply(id, n);
         }
@@ -377,6 +374,12 @@ impl App {
 
     /// Leaves the comment as it is, and Polish's words go.
     pub(super) fn keep_mine(&mut self, id: u32, reply: Option<usize>) {
+        self.drop_polish(id, reply);
+        self.save_threads();
+    }
+
+    /// Lets Polish's words for a comment, or a reply, go, and a run that would bring more.
+    pub(super) fn drop_polish(&mut self, id: u32, reply: Option<usize>) {
         self.checks.polish.remove(&(id, reply));
         self.checks
             .running
@@ -391,7 +394,6 @@ impl App {
                 }
             }
         }
-        self.save_threads();
     }
 
     /// What every run on a comment going away leaves: nothing.
@@ -399,6 +401,15 @@ impl App {
         self.checks.running.retain(|r| r.thread != id);
         self.checks.validate.retain(|(of, _), _| *of != id);
         self.checks.polish.retain(|(of, _), _| *of != id);
+    }
+
+    /// The comment's own words or what was said of them changing under a run on them, or a note
+    /// on one: both go. Its replies' stay.
+    pub(super) fn forget_comment_checks(&mut self, id: u32) {
+        let own = (id, None);
+        self.checks.running.retain(|r| (r.thread, r.reply) != own);
+        self.checks.validate.remove(&own);
+        self.checks.polish.remove(&own);
     }
 
     /// A reply going away: runs and notes on the comment's replies are by their places, which

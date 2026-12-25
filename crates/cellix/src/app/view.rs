@@ -212,11 +212,18 @@ pub struct View {
     >,
     /// The proposed change this window showed in Review, by its number, as its one row (#267).
     pub(super) change_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<super::Version>>,
+    /// Which set of comments (`App::threads_set`) each draw was of.
+    pub(super) comments_drawn: std::cell::RefCell<crate::rows_shown::RowsShown<u64>>,
     /// The buttons on that change's title, as this window showed them, by the change.
     pub(super) title_rows:
         std::cell::RefCell<crate::rows_shown::RowsShown<super::Version, crate::review::HunkButton>>,
     /// Review as the draw going on drew it, until all that stands over it is drawn too.
     pub(super) review_drawn: std::cell::RefCell<Option<super::ReviewDrawn>>,
+    /// Comments as the draw going on drew it, with the answers still to be read whose last
+    /// words it has in view, by the row they end on.
+    pub(super) answers_drawn: std::cell::RefCell<Option<(super::ReviewDrawn, super::AnswerRows)>>,
+    /// Those answers as this window showed them (#287).
+    pub(super) answers_shown: std::cell::RefCell<crate::rows_shown::RowsShown<(u32, u64)>>,
     /// What was typed of why to reject an agent's change, when its text changed under the
     /// question, with that change's asking: every way to reject it asks again with the words.
     pub(super) reject_draft: Option<(u64, String)>,
@@ -428,9 +435,12 @@ impl View {
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
             change_drawn: std::cell::RefCell::default(),
+            comments_drawn: std::cell::RefCell::default(),
             title_rows: std::cell::RefCell::default(),
             presented: None,
             review_drawn: std::cell::RefCell::default(),
+            answers_drawn: std::cell::RefCell::default(),
+            answers_shown: std::cell::RefCell::default(),
             reject_draft: None,
             hunks_covered: std::cell::RefCell::default(),
             change_covered: std::cell::Cell::new(false),
@@ -693,7 +703,8 @@ impl App {
         // The edits are let go of only once they're on disk: otherwise the window asks about
         // unsaved files, as it would with no server to keep them (Codex on #107, 1), and
         // with none it stays, stopping nothing (its fourth look, 2).
-        if self.secure_said().is_err() {
+        // What Don't Save threw away goes from there last, once all else is.
+        if self.secure_said().is_err() || self.throw_discarded_said().is_err() {
             return LetGo::Unkept;
         }
         self.keep_running = false;
@@ -727,6 +738,33 @@ impl App {
             self.views.programs_by = None;
         }
         self.views.program_copies.retain(|(by, ..)| *by != view);
+    }
+
+    /// Whether a menu is open in any window.
+    pub(super) fn menu_open(&self) -> bool {
+        let mut views = self.views.parked_views().chain([&self.view]);
+        views.any(|view| matches!(view.overlay, Overlay::Menu(_)))
+    }
+
+    /// Closes the menu open in any window, as what it was opened on is no longer there.
+    pub(super) fn close_menus(&mut self) {
+        let parked = self.views.parked.iter_mut().map(|(_, view)| view);
+        for view in parked.chain([&mut self.view]) {
+            if matches!(view.overlay, Overlay::Menu(_)) {
+                view.overlay = Overlay::None;
+            }
+        }
+    }
+
+    /// Lets go a prompt written for the agent and not yet taken, in any window.
+    pub(super) fn drop_outgoing(&mut self) -> bool {
+        let parked = self.views.parked.iter_mut().map(|(_, view)| view);
+        let mut any = false;
+        // Every window's, not only up to the first that has one.
+        for view in parked.chain([&mut self.view]) {
+            any |= view.outgoing_prompt.take().is_some();
+        }
+        any
     }
 
     /// The windows' views, of which `is` says yes.
@@ -825,13 +863,13 @@ impl App {
         self.update_settings_client();
         self.dock.open = self.view.dock_open;
         self.dock.focused = self.view.dock_focused;
-        self.dock.docked = self.docked();
         self.agents.docked = self.docked();
         let measure = self.view.measure.clone();
         let same = (self.dock.measure.as_ref()).is_some_and(|m| Rc::ptr_eq(m, &measure));
         if !same {
             self.set_measure(measure);
         }
+        self.measure_header();
         self.apply_theme();
     }
 

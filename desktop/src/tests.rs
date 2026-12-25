@@ -3653,7 +3653,7 @@ impl Served {
     /// Every folder served under `home`, the server running with `home` as its home.
     pub(crate) fn under(cli: &std::path::Path, home: &std::path::Path) -> Served {
         // A guest's console keeps its servers' sessions in its own home's cache, not the
-        // test's: a stop looks there, as `cellix server stop` stops only what it lists.
+        // test's: a stop runs as they did, and what they left is looked for there.
         let mut served = Served::new(cli, &[])
             .env("HOME", home)
             .env("XDG_CACHE_HOME", home.join(".cache"));

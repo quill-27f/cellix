@@ -513,6 +513,30 @@ fn a_card_that_waits_on_you_says_so_in_the_amber() {
     assert_eq!(grid.cell(x, y).style.fg, attention, "{}", grid.text());
 }
 
+/// A card cuts the file's name where an agent's line says it meets another in several places,
+/// never how many more there are: one file was all it seemed (#287). The words alone are read,
+/// which are all a window attached to a workspace's server has.
+#[test]
+fn a_card_never_cuts_how_many_more_an_agent_meets() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    spaces.list[1].space.tab_for("Claude Code", "s1");
+    let file = "orders-".repeat(20);
+    let mut works = asking(&format!("Writes {file}.sqlite, as Codex does and 1 more"));
+    let Request::Agent(event) = &mut works else {
+        panic!("an agent's event");
+    };
+    event.state = AgentState::Working;
+    spaces.list[1].space.serve(works);
+    spaces.poll();
+    spaces.app_mut().run(Command::ShowWorkspaces);
+    spaces.poll();
+    let text = screen(&spaces).text();
+    assert!(text.contains("Writes ord"), "{text}");
+    assert!(text.contains("…, as Codex does and 1 more"), "{text}");
+}
+
 /// Workspaces has a card for each one Cellix keeps here, open or not: its name, folder,
 /// agents and what each is doing, whether Compass tracks it, and its buttons. Open goes
 /// there and puts the layer away; a folder that isn't open here opens; Resume resumes; Stop

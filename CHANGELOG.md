@@ -2,6 +2,51 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.4] - 2026-12-25
+
+Before you update:
+- **Restart running workspace servers after the update**, or the old version goes on running in them.
+
+### Fixed
+- **Undo in Comments keeps what came in since.** It takes back only the last comment action. An answer that arrived meanwhile stays, and so does a comment written after it.
+- **Cellix checks for outside changes before it saves your comments.** If the comments file was changed elsewhere and yours changed too, or the file can't be read, Cellix leaves it alone and asks which to keep. Meanwhile it puts yours in a file of their own, `.cellix/threads.mine-1.json` or the next free number, and shows you the name once they're there. After a crash or a logout, it tells you of that file the next time you open the project.
+- **A plan's comments go to the agent that sent the plan, as you left them.** One you edited, resolved or deleted before you answered could still go out as it was, and one could go to another agent that you wrote to first.
+- **A comment or reply can't be edited while it's being posted** to a remote document. It could be shown as posted with words the document never got.
+- **"An agent needs you" counts only agents that wait for you.** An answer to a comment, a port two agents want and a file two agents write are said, but no longer counted. Logs, locks and a tool's own database that several agents write aren't mentioned at all where they're outside the project or git ignores them. Dismiss in Desktop now reaches the bar at the bottom of the workspace too.
+- **An agent's next question isn't hidden** when you dismissed the one before it with ×.
+- **An agent's suggestion that is only a picture's name** is shown word for word instead of empty.
+- **Desktop no longer refuses the first click for a resize it saw before it drew anything.** Right after a workspace opened, a click could be answered with "It moved as you pressed".
+- **The side pane's header in a narrow window.** Where the pane has the window's top row, its tabs are on the left and its icons on the right, with one button to hide it. The icons go where there's no room for them; that button stays.
+- **Keys, clicks and pastes that arrive in pieces**, as over a slow connection, no longer hold the window still.
+- **Delete with several cursors no longer ends Cellix** when one stands at the very end of the file, and it takes the character at every cursor.
+- **Enter between brackets leaves the cursor on the new line**, also where the selected text ended at the opening bracket. There it stood past the end of the file, and the next key could end Cellix. With several cursors, each stays.
+- **Pasted lines end as the file's own lines do.** Some terminals, VS Code's among them, send a carriage return for each line's end, and Cellix saved it as it came.
+- **`cellix server stop` works from a shell with another data folder**, and `--all` leaves the servers that report another data folder alone and names them. It says why a server can't be stopped, and says so where it can't tell what runs.
+- **The notebook toolbar in a narrow pane.** The kernel's status no longer covers the buttons. Where there's no room for it, it's in the … menu.
+- **A notebook's messages name a cell by its first line** and say what to do next.
+- **A comment's … button in a very narrow panel** no longer lies over Send to Agent.
+
+### Known
+- **Save a notebook and let all its cells finish before you close its last window.** Don't rely on Cellix saving a cell's results by itself until all cells have finished and the notebook has no unsaved edits: a crash, or closing the last window before that, can lose them. After closing the tab, the running cell and the ones waiting still run, and what they print is lost. Quit and Restart Kernel don't stop a cell properly either: it can run on for a while or be cut off.
+- **An agent can run on after you stop its workspace**, if you stop it within a moment of the agent's start or while the agent isn't taking input. Open the same workspace again: if the agent is still running, close its tab to stop it. If there's no such tab, make sure that its process has ended before you resume it from the list of stopped agents, as Resume could start it a second time.
+- **In a script, wait until `cellix server ls` names an agent before you stop its server.** If the stop exits 6, that folder's server wasn't stopped: what it would end changed since it was listed, or couldn't be checked. List it again, look at it, and use the new `--expect`. "left running" says what ran at that moment, whatever the exit code.
+- **If keys and clicks stop doing anything, type c.** A notice from the terminal that the system changed between light and dark, left on by another program, can make Cellix wait for one. What was typed before it is lost.
+- **Where a reply may have been posted**, look in the document before you press Retry.
+- On a disk that can't lock files, as some network drives, Cellix keeps your unsaved comments in their own file but doesn't tell you of it the next time you open the project. Look for `threads.mine-` files in `.cellix`.
+- Enter adds a plain line end in a file with Windows line ends, and a paste over a selection with Track Changes can split one. Check such a file before you commit it.
+- The tab row goes by where the tabs are as your press arrives. If one closes in that moment, you can hit its neighbour.
+- A first click right after Cellix starts can still be refused: in a terminal if its size changed as Cellix started, in Desktop if you resize the window at that moment. Click again.
+- If a notebook's kernel itself dies, its cell goes on showing as running. Use Restart Kernel.
+- A change made to a file in the very moment a chat agent writes it can still be lost. So can one that another program makes to the comments file in the very moment Cellix saves it.
+- Where Cellix can't write the file of its own for your unsaved comments either, as on a full disk, it says so, and a crash can lose them.
+- Undo From Here takes back work begun while its question is open. Redo brings it back.
+- If you type a reason to reject the same change in two windows at once and the change goes away, only the last one reaches your clipboard.
+- Going back to a point can write a filtered file's filtered text, where a `.gitattributes` that git ignores, or one above a workspace in a subfolder, was removed since. The point to redo has the file as it was.
+- In a workspace that is a folder inside a larger repository, Commit also takes what's staged outside that folder, without showing it. Look at `git status` first.
+- An approved plan can differ from what the agent goes on with, if the plan file changes while you read it. A plan you edit and save before you approve may not reach the agent: don't save it first.
+- What you type in the first moment after coming back to Cellix's window can be lost, for up to a quarter of a second, or a second in tmux; longest where the terminal is slow to answer or doesn't. If you switch away again in that same moment, Cellix can miss it, and a request that came while you were away may take your first press on return. Look before you press.
+- `cellix server stop --all` can still stop a server of 0.41.3 or earlier that belongs to another data folder, as that server can't say which it is. Name the folder instead.
+
 ## [0.41.3] - 2026-12-25
 
 Before you update:

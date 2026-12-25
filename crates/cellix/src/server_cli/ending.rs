@@ -299,6 +299,7 @@ pub(super) fn listener(
     wait: Duration,
 ) -> Result<Option<Ident>, String> {
     use std::io::ErrorKind;
+    let look = Path::new(LOOK);
     let pid = match cellix_agent::route::listener_pid(folder, wait) {
         Ok(pid) => pid,
         Err(e) if e.kind() == ErrorKind::NotFound => None,
@@ -306,7 +307,7 @@ pub(super) fn listener(
         Err(e) if e.kind() == ErrorKind::PermissionDenied => return Err(e.to_string()),
         Err(e) => {
             let socket = cellix_agent::socket_path(folder);
-            match holding(&socket)?[..] {
+            match holding(&socket, look)?[..] {
                 [pid] => Some(pid),
                 [] if e.kind() == ErrorKind::TimedOut => return Err(e.to_string()),
                 // Refused, with nothing holding it: a socket left from a server that ended.
@@ -315,35 +316,96 @@ pub(super) fn listener(
             }
         }
     };
-    Ok(pid.and_then(|pid| procs.ident(pid)))
+    let Some(pid) = pid else {
+        return Ok(None);
+    };
+    match procs.ident(pid) {
+        Some(ident) => Ok(Some(ident)),
+        None if procs.alive(pid) == Some(false) => Ok(None),
+        // Known to listen, though not all that tells it from another: never taken for none.
+        None => Err(format!(
+            "process {pid} listens on its socket, and can't be looked at"
+        )),
+    }
 }
 
-/// The processes holding the Unix socket at `socket` open: what listens on it.
+/// Where the system says which processes hold which sockets.
 #[cfg(target_os = "macos")]
-fn holding(socket: &Path) -> Result<Vec<u32>, String> {
-    let listed = std::process::Command::new("/usr/sbin/lsof")
-        .arg("-t")
-        .arg(socket)
+pub(super) const LOOK: &str = "/usr/sbin/lsof";
+#[cfg(target_os = "linux")]
+pub(super) const LOOK: &str = "/proc/net/unix";
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+pub(super) const LOOK: &str = "";
+
+/// Whether any process holds the socket at `socket`, asked of `look`: whichever it is, and though
+/// nothing more could be told of it. Why, where that couldn't be looked up: never no one, as a
+/// look that failed was taken for (codex-review on #285).
+#[cfg(target_os = "macos")]
+pub(super) fn holds(socket: &Path, look: &Path) -> Result<bool, String> {
+    holding(socket, look).map(|found| !found.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+pub(super) fn holds(socket: &Path, look: &Path) -> Result<bool, String> {
+    let sockets = std::fs::read_to_string(look).map_err(|e| unlooked(&e))?;
+    Ok(!listening(&sockets, socket).is_empty())
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+pub(super) fn holds(_socket: &Path, _look: &Path) -> Result<bool, String> {
+    Err(unlooked(&"this system doesn't say"))
+}
+
+fn unlooked(why: &dyn std::fmt::Display) -> String {
+    format!("what holds its socket couldn't be looked up ({why})")
+}
+
+/// The processes holding the Unix socket at `socket` open: what listens on it. All of this user's
+/// sockets are listed and compared as files, since `lsof` asked for one path finds only a socket
+/// bound by that spelling: `/private/tmp` for one bound in `/tmp` found none, though it listened.
+#[cfg(target_os = "macos")]
+fn holding(socket: &Path, look: &Path) -> Result<Vec<u32>, String> {
+    use std::os::unix::fs::MetadataExt as _;
+    let file = |path: &Path| std::fs::symlink_metadata(path).map(|m| (m.dev(), m.ino()));
+    let wanted = match file(socket) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        wanted => wanted.map_err(|e| unlooked(&e))?,
+    };
+    // SAFETY: getuid only reads this process's user.
+    let me = unsafe { libc::getuid() }.to_string();
+    let listed = std::process::Command::new(look)
+        .args(["-w", "-n", "-P", "-a", "-U", "-u", &me, "-F", "pn"])
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output();
-    Ok(listed
-        .map(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .filter_map(|l| l.trim().parse().ok())
-                .collect()
-        })
-        .unwrap_or_default())
+        .output()
+        .map_err(|e| unlooked(&e))?;
+    // One that failed may have listed a part, whose one holder isn't known to be the only one
+    // (codex-review on #285). All well, it exits 0, held or not: 500 times of 500 here. A user
+    // always has some socket open, so an empty list says nothing either.
+    if !listed.status.success() || listed.stdout.is_empty() {
+        return Err(unlooked(&"the system's list of sockets couldn't be read"));
+    }
+    let mut found = Vec::new();
+    let mut pid = None;
+    for line in String::from_utf8_lossy(&listed.stdout).lines() {
+        if let Some(number) = line.strip_prefix('p') {
+            pid = number.parse().ok();
+        } else if let (Some(name), Some(pid)) = (line.strip_prefix('n'), pid) {
+            let name = Path::new(name);
+            let same = name == socket
+                || name.is_absolute() && file(name).is_ok_and(|other| other == wanted);
+            if same && !found.contains(&pid) {
+                found.push(pid);
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// The processes holding the listening socket at `socket`: its inode, from the system's list
 /// of sockets, then the processes of this user's with a descriptor on it.
 #[cfg(target_os = "linux")]
-fn holding(socket: &Path) -> Result<Vec<u32>, String> {
-    let Ok(sockets) = std::fs::read_to_string("/proc/net/unix") else {
-        return Ok(Vec::new());
-    };
+fn holding(socket: &Path, look: &Path) -> Result<Vec<u32>, String> {
+    let sockets = std::fs::read_to_string(look).map_err(|e| unlooked(&e))?;
     let inode = match listening(&sockets, socket)[..] {
         [] => return Ok(Vec::new()),
         [ref inode] => inode.clone(),
@@ -367,7 +429,7 @@ fn holding(socket: &Path) -> Result<Vec<u32>, String> {
 }
 
 #[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
-fn holding(_socket: &Path) -> Result<Vec<u32>, String> {
+fn holding(_socket: &Path, _look: &Path) -> Result<Vec<u32>, String> {
     Ok(Vec::new())
 }
 

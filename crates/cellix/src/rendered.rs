@@ -737,21 +737,99 @@ impl Fit {
     }
 }
 
-/// Reads an image and sets it to fit the page, keeping its shape.
-fn load_image(path: &Path, cell: (u32, u32), fit: Fit) -> Option<Figure> {
+/// The most a picture's file may hold, as it's opened, to be read small, in bytes.
+const THUMBNAIL_MOST: u64 = 64 << 20;
+
+/// The file at `path` to read, where it's a regular one. Opened without waiting and looked at
+/// once it's open: a pipe called `plot.png` that a comment named held up the workspace till
+/// something wrote to it.
+pub(crate) fn open_regular(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    let file = options.open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(std::io::Error::other("it isn't a regular file"));
+    }
+    Ok(file)
+}
+
+/// A picture's file as it's read.
+pub(crate) struct PictureFile(std::fs::File);
+
+#[cfg(test)]
+thread_local! {
+    /// How many bytes of pictures' files were read here.
+    static PICTURE_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+impl std::io::Read for PictureFile {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = std::io::Read::read(&mut self.0, into)?;
+        #[cfg(test)]
+        PICTURE_BYTES.with(|bytes| bytes.set(bytes.get() + read as u64));
+        Ok(read)
+    }
+}
+
+impl std::io::Seek for PictureFile {
+    fn seek(&mut self, to: std::io::SeekFrom) -> std::io::Result<u64> {
+        std::io::Seek::seek(&mut self.0, to)
+    }
+}
+
+/// All of the regular file at `path`, of at most `most` bytes.
+pub(crate) fn read_regular(path: &Path, most: u64) -> std::io::Result<Vec<u8>> {
+    use std::io::Read;
+    let large = || std::io::Error::other("the file is too large");
+    let file = open_regular(path)?;
+    if file.metadata()?.len() > most {
+        return Err(large());
+    }
+    let mut bytes = Vec::new();
+    // It may grow as it's read.
+    let file = PictureFile(file);
+    file.take(most.saturating_add(1)).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(large());
+    }
+    Ok(bytes)
+}
+
+/// The image at `path`, of at most `most` bytes as it's opened, to decode by the kind its name
+/// says. One that grows while it's decoded isn't stopped at that. It's read
+/// off the file as it's decoded: a page may name any file as its picture, and one that isn't
+/// one goes at its name or its first bytes, however large. The decoder's own limit on what a
+/// picture may take in memory stands, as `with_format` sets it.
+pub(crate) fn image_at(
+    path: &Path,
+    most: u64,
+) -> Result<image::ImageReader<std::io::BufReader<PictureFile>>, String> {
+    let format = image::ImageFormat::from_path(path).map_err(|e| e.to_string())?;
+    let file = open_regular(path).map_err(|e| e.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > most {
+        return Err("the file is too large".to_string());
+    }
+    let file = std::io::BufReader::new(PictureFile(file));
+    Ok(image::ImageReader::with_format(file, format))
+}
+
+/// Reads an image of at most `most` bytes and sets it to fit the page, keeping its shape.
+fn load_image(path: &Path, cell: (u32, u32), fit: Fit, most: u64) -> Option<Figure> {
     let wanted = (fit.cells() * cell.0 as f32) as u32;
     if path.extension().is_some_and(|e| e == "svg") {
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = String::from_utf8(read_regular(path, most).ok()?).ok()?;
         let raster = cellix_doc::diagram::rasterize(&text, device_scale(cell), wanted).ok()?;
         return Some(sized(figure_of_raster(raster, (path, wanted), cell), fit));
     }
     let image = if path.extension().is_some_and(|e| e == "pdf") {
-        let document = cellix_doc::pdf::Document::open(std::fs::read(path).ok()?).ok()?;
+        let document = cellix_doc::pdf::Document::open(read_regular(path, most).ok()?).ok()?;
         let page = document.render(0, wanted)?;
         let pixels = page.rgba.as_ref().clone();
         image::RgbaImage::from_raw(page.width, page.height, pixels)?
     } else {
-        image::open(path).ok()?.to_rgba8()
+        image_at(path, most).ok()?.decode().ok()?.to_rgba8()
     };
     let image = if image.width() > wanted {
         let height = image.height() * wanted / image.width();
@@ -785,7 +863,7 @@ pub(crate) fn thumbnail(
     cell: (u32, u32),
     (columns, rows): (f32, f32),
 ) -> Option<Figure> {
-    let figure = load_image(path, cell, Fit::AtMost(columns))?;
+    let figure = load_image(path, cell, Fit::AtMost(columns), THUMBNAIL_MOST)?;
     let tall = ((rows * cell.1 as f32) as u32).max(1);
     let (width, height) = (figure.bitmap.width, figure.bitmap.height);
     if height <= tall {
@@ -2137,7 +2215,7 @@ impl Context<'_> {
                 })
                 .find(|path| path.is_file())
         })?;
-        let make = || load_image(&path, cell, fit);
+        let make = || load_image(&path, cell, fit, u64::MAX);
         let figure = match self.extras.library {
             Some(library) => library
                 .borrow_mut()
@@ -3601,6 +3679,88 @@ pub fn hidden_prefix(line: &str) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Only a regular file is read for a picture, at once and up to a size: a pipe by a
+    /// picture's name, or a link to one, is none, whatever kind of picture it's named as
+    /// (codex-review, #287).
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_named_as_a_picture_is_never_waited_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let small = |path: PathBuf| {
+            let (tell, told) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let _ = tell.send(thumbnail(&path, (10, 20), (20.0, 6.0)).is_some());
+            });
+            told.recv_timeout(std::time::Duration::from_secs(20))
+                .expect("it waited")
+        };
+        for name in ["plot.png", "plot.svg", "plot.pdf"] {
+            let path = std::ffi::CString::new(at(name).to_str().unwrap()).unwrap();
+            // SAFETY: a NUL-terminated path this owns.
+            assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+            assert!(!small(at(name)), "{name}");
+        }
+        // Opened in the pane it's refused too, where its thread waited for good.
+        let (tell, told) = std::sync::mpsc::channel();
+        let pipe = at("plot.png");
+        std::thread::spawn(move || {
+            let page = crate::pdfview::image_page(&pipe, 100).map(|_| ());
+            let _ = tell.send((page, crate::pdfview::image_size(&pipe)));
+        });
+        let refused = "it isn't a regular file".to_string();
+        let said = told.recv_timeout(std::time::Duration::from_secs(20));
+        assert_eq!(said.unwrap(), (Err(refused.clone()), Err(refused)));
+        std::os::unix::fs::symlink(at("plot.png"), at("link.png")).unwrap();
+        assert!(!small(at("link.png")));
+        std::fs::create_dir(at("folder.png")).unwrap();
+        assert!(!small(at("folder.png")));
+        let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 30, 30, 255]));
+        image.save(at("real.png")).unwrap();
+        assert!(small(at("real.png")));
+        assert_eq!(crate::pdfview::image_size(&at("real.png")), Ok((8, 8)));
+        let page = crate::pdfview::image_page(&at("real.png"), 100).unwrap();
+        assert_eq!((page.width, page.height), (8, 8));
+        std::os::unix::fs::symlink(at("real.png"), at("to-real.png")).unwrap();
+        assert!(small(at("to-real.png")), "a link to a file is that file");
+        // Still a whole picture at its start, but too large to read.
+        let grown = std::fs::OpenOptions::new().write(true).open(at("real.png"));
+        grown.unwrap().set_len(THUMBNAIL_MOST + 1).unwrap();
+        assert!(!small(at("real.png")));
+        // On a page there's no such limit, as there was none.
+        let on_page = |name| load_image(&at(name), (10, 20), Fit::AtMost(20.0), u64::MAX);
+        assert!(on_page("real.png").is_some());
+        std::fs::copy(at("to-real.png"), at("data.bin")).unwrap();
+        assert!(on_page("data.bin").is_none(), "no picture's name");
+    }
+
+    /// A page may name any file as its picture. One that isn't one is refused by its name or its
+    /// first bytes, not read whole first: a large one took the workspace's memory
+    /// (codex-review, #287).
+    #[test]
+    fn a_large_file_that_is_no_picture_is_hardly_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+        let image = image::RgbaImage::from_pixel(8, 8, image::Rgba([200, 30, 30, 255]));
+        image.save(at("real.png")).unwrap();
+        let real = std::fs::read(at("real.png")).unwrap();
+        // A picture's first bytes with nothing after them, in files that hold no more on disk.
+        for name in ["data.bin", "cut.png"] {
+            std::fs::write(at(name), &real[..40]).unwrap();
+            let file = std::fs::OpenOptions::new().write(true).open(at(name));
+            file.unwrap().set_len(256 << 20).unwrap();
+        }
+        let read = |name| {
+            PICTURE_BYTES.with(|bytes| bytes.set(0));
+            let shown = load_image(&at(name), (10, 20), Fit::AtMost(20.0), u64::MAX).is_some();
+            (shown, PICTURE_BYTES.with(std::cell::Cell::get))
+        };
+        assert_eq!(read("data.bin"), (false, 0), "its name says no picture");
+        let (shown, bytes) = read("cut.png");
+        assert!(!shown && bytes < 1 << 20, "{bytes} bytes read");
+        assert_eq!(read("real.png"), (true, real.len() as u64));
+    }
 
     /// Every extension a state window takes for a page's is one a frame opens as a page.
     #[test]

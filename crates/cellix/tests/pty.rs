@@ -1843,6 +1843,11 @@ fn a_slow_paste_and_keys_that_look_unfinished_come_as_before() {
         assert!(Instant::now() < deadline, "not saved whole");
         std::thread::sleep(Duration::from_millis(20));
     }
+    // Given up on, its end is dropped, and what's typed right after it isn't.
+    screen.send(b"\x1b[<35;40;15M\x1b[");
+    late();
+    screen.send(b"A five");
+    screen.wait_for("caf\u{e9}! five");
     screen.send(b"\x06"); // Ctrl+F
     screen.wait_for("Find");
     let asked = Instant::now();
@@ -1905,6 +1910,280 @@ fn only_a_late_press_is_dropped_of_all_that_comes_late() {
     let _ = screen.wait_end();
 }
 
+/// The first bytes of a paste, or of a press, leave the window going until the rest comes: it
+/// takes a resize meanwhile, and gives up on a press by itself (to-do #313).
+#[test]
+#[cfg(unix)]
+fn part_of_a_paste_or_a_press_leaves_the_window_going() {
+    let dir = project();
+    std::fs::write(dir.path().join("typed.txt"), "").unwrap();
+    let mut screen = Screen::start(dir.path(), &["typed.txt"]);
+    screen.wait_for("Ln 1");
+    screen.send(b"\x1b[200~one ");
+    std::thread::sleep(Duration::from_millis(300));
+    // Its last row, which says this, goes with the rows cut off, until it's drawn again.
+    screen.resize((100, 24));
+    screen.wait_for("Ln 1");
+    screen.send(b"two\x1b[201~");
+    screen.wait_for("one two");
+    press_as_a_change_is_written(Some(Cut::LateAlone));
+}
+
+/// A stop with part of a paste read: the window isn't held in a read, sees the stop, and keeps
+/// what it has to, here a waiting file's comment. Held there, it was ended by the stop's watch
+/// two seconds on, and the comment was lost (to-do #313).
+#[test]
+#[cfg(unix)]
+fn a_stop_in_the_midst_of_a_paste_keeps_a_waited_files_comment() {
+    let dir = project();
+    let cache = tempfile::tempdir().unwrap();
+    let plan = dir.path().join("plan.md");
+    std::fs::write(&plan, "# Plan\nstep\n").unwrap();
+    let env = [("XDG_CACHE_HOME", cache.path())];
+    let mut screen = Screen::start_with(dir.path(), &["--wait", "plan.md"], &env);
+    screen.wait_for("step");
+    screen.send(b"\x1bc"); // Alt+C on line 1
+    screen.wait_for("Comment on line 1");
+    screen.send(b"nice\r");
+    screen.wait_for("\u{25c6}");
+    screen.send(b"\x1b[200~one ");
+    std::thread::sleep(READ);
+    // Still this test's child, not waited for, so the number is still its own.
+    assert!(screen.child.try_wait().unwrap().is_none());
+    screen.signal(libc::SIGTERM);
+    screen.wait_exit();
+    let text = std::fs::read_to_string(&plan).unwrap();
+    assert!(text.ends_with("- Line 1: nice\n"), "lost: {text:?}");
+}
+
+/// Within the time an Esc is held for what follows it, with some to spare.
+#[cfg(unix)]
+const ESC_SOON: Duration = Duration::from_millis(40);
+
+/// A page to type on, whose input's cuts are proven by its trace.
+#[cfg(unix)]
+struct CutInput {
+    dir: tempfile::TempDir,
+    home: tempfile::TempDir,
+    screen: Screen,
+}
+
+#[cfg(unix)]
+impl CutInput {
+    fn start() -> Self {
+        let dir = project();
+        std::fs::write(dir.path().join("typed.txt"), "").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let trace = home.path().join("trace.txt");
+        let env = [("CELLIX_INPUT_TRACE", trace.as_path())];
+        let mut screen = Screen::start_with(dir.path(), &["typed.txt"], &env);
+        screen.wait_for("Ln 1");
+        Self { dir, home, screen }
+    }
+
+    /// The trace from `from` on.
+    fn since(&self, from: usize) -> String {
+        let all = std::fs::read_to_string(self.home.path().join("trace.txt"));
+        all.unwrap_or_default()[from..].to_owned()
+    }
+
+    /// What the window read from `from` on, in order.
+    fn read(&self, from: usize) -> Vec<String> {
+        (self.since(from).lines())
+            .filter_map(|line| line.split_once(" window read "))
+            .filter(|(_, what)| !what.starts_with("gives "))
+            .map(|(_, what)| what.to_owned())
+            .collect()
+    }
+
+    /// Saves the page, whose text has to be `text`, but for the last line's end.
+    fn has(&mut self, text: &str, what: &str) {
+        self.screen.send(b"\x13"); // Ctrl+S
+        let path = self.dir.path().join("typed.txt");
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let saved = std::fs::read_to_string(&path).unwrap();
+            if saved.trim_end_matches('\n') == text {
+                return;
+            }
+            let shown = self.screen.contents();
+            let late = Instant::now() >= deadline;
+            assert!(!late, "{what}: {saved:?}, not {text:?}\n{shown}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// An empty page again, and all that was sent read.
+    fn clear(&mut self) {
+        let from = self.since(0).len();
+        self.screen.send(b"\x01\x7f"); // Ctrl+A, Backspace
+        let deadline = Instant::now() + WAIT;
+        while !(self.read(from).iter()).any(|what| what.starts_with("key Backspace")) {
+            assert!(
+                Instant::now() < deadline,
+                "never cleared: {}",
+                self.since(from)
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        self.has("", "cleared");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    /// Sends `parts`, each so many milliseconds after the one before, on an empty page. The window
+    /// has to read `read` and nothing else, and the page to hold `text`. A try shows that only
+    /// where a read ended at each cut, with so many bytes begun, by the trace, and where those that
+    /// should come within an Esc's time did; another is made where it doesn't.
+    fn gives(&mut self, parts: &[(&[u8], u64, usize)], read: &[&str], text: &str) {
+        let what = format!("{parts:?}");
+        for _ in 0..20 {
+            self.clear();
+            let from = self.since(0).len();
+            let mut in_time = true;
+            for (part, after, _) in parts {
+                let waited = Instant::now();
+                let after = Duration::from_millis(*after);
+                // The guard's jobs run where a sleep this short may be three times as long, and
+                // the Esc's time is up: so it's waited out awake.
+                while after < ESC_SOON && waited.elapsed() < after {
+                    std::hint::spin_loop();
+                }
+                std::thread::sleep(after.saturating_sub(waited.elapsed()));
+                self.screen.send(part);
+                in_time &= after >= ESC_SOON || waited.elapsed() < ESC_SOON;
+            }
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while self.read(from).len() < read.len() && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            // Anything more would come by now, an Esc that was held too.
+            std::thread::sleep(Duration::from_millis(200));
+            let trace = self.since(from);
+            let mut rest = trace.as_str();
+            let cut = parts.iter().filter(|(_, _, begun)| *begun > 0).all(|part| {
+                let mark = format!("window waits {} bytes into an input", part.2);
+                let found = rest.split_once(&mark);
+                rest = found.map_or("", |(_, after)| after);
+                found.is_some()
+            });
+            if !in_time || !cut {
+                continue;
+            }
+            assert_eq!(self.read(from), read, "{what}:\n{trace}");
+            self.has(text, &what);
+            return;
+        }
+        panic!("never cut there: {what}\n{}", self.since(0));
+    }
+
+    fn end(mut self) {
+        self.screen.close();
+        let _ = self.screen.wait_end();
+    }
+}
+
+/// A read that ends right after a sequence's Esc, or a person's Esc and that one, takes nothing
+/// from it: the window's going behind another is heard, and a paste is one paste, with no letter
+/// typed of either. An Esc that's a key stays one, whatever comes right after it (to-do #313,
+/// codex-review on 3f6bc3482, 3, and 045f2a8fd, 1). Each cut byte by byte is the fork's own test,
+/// `a_sequence_cut_anywhere_is_whole`; here the window's loop is what holds them.
+#[test]
+#[cfg(unix)]
+fn a_sequence_cut_after_its_esc_is_whole() {
+    let mut input = CutInput::start();
+    let (esc, char) = ("key Esc Press", "key char Press");
+    let paste = b"[200~one\rtwo\x1b[201~";
+    let (one, two): (&[u8], &[u8]) = (b"\x1b", b"\x1b\x1b");
+    input.gives(&[(one, 0, 1), (b"[O", 15, 0)], &["focus lost"], "");
+    input.gives(
+        &[(one, 0, 1), (paste, 15, 0)],
+        &["paste of 7 chars"],
+        "one\ntwo",
+    );
+    input.gives(&[(two, 0, 1), (b"[O", 15, 0)], &[esc, "focus lost"], "");
+    input.gives(
+        &[(two, 0, 1), (paste, 15, 0)],
+        &[esc, "paste of 7 chars"],
+        "one\ntwo",
+    );
+    // Keys, in their order: a letter, a `[`, which the page closes as one typed, and nothing.
+    input.gives(&[(one, 0, 1), (b"j", 15, 0)], &[esc, char], "j");
+    input.gives(&[(two, 0, 1), (b"j", 15, 0)], &[esc, char], "j");
+    let e = "\u{e9}".as_bytes();
+    let three = [(one, 0, 1), (&b"["[..], 15, 2), (e, 15, 0)];
+    input.gives(&three, &[esc, char, char], "[\u{e9}]");
+    input.gives(&[(one, 0, 1), (b"[", 15, 2)], &[esc, char], "[]");
+    input.gives(&[(one, 0, 1)], &[esc], "");
+    input.gives(&[(two, 0, 1)], &[esc], "");
+    input.end();
+}
+
+/// Cut after its Esc and once more, longer than an Esc is held: from where it can only be a paste
+/// or the mouse's, and from a paste's first digit, it's what it would be had the Esc come with it.
+/// Given back as keys, a paste was typed with its Enters, which sends a prompt. A release comes
+/// however late, so no drag is left hanging (to-do #313, codex-review on 562894922, 2).
+#[test]
+#[cfg(unix)]
+fn a_sequence_cut_twice_is_no_typing() {
+    let mut input = CutInput::start();
+    let esc = &b"\x1b"[..];
+    let paste = b"\x1b[200~one\rtwo\x1b[201~";
+    // A paste has no limit; a press has a second.
+    for (cut, after) in [(3, 100), (5, 100), (5, 1300)] {
+        let parts = [
+            (esc, 0, 1),
+            (&paste[1..cut], 15, cut),
+            (&paste[cut..], after, 0),
+        ];
+        input.gives(&parts, &["paste of 7 chars"], "one\ntwo");
+    }
+    // Anything but the rest of it is its own, and what there was were keys.
+    let (key, char) = ("key Esc Press", "key char Press");
+    let parts = [(esc, 0, 1), (&b"[2"[..], 15, 3), (&b"a"[..], 200, 0)];
+    input.gives(&parts, &[key, char, char, char], "[2a]");
+    let parts = [(esc, 0, 1), (&b"[200"[..], 15, 5), (&b"\x1b[O"[..], 15, 0)];
+    let read = [key, char, char, char, char, "focus lost"];
+    input.gives(&parts, &read, "[200]");
+    let down = b"\x1b[<0;60;10M";
+    let parts = [(esc, 0, 1), (&down[1..8], 15, 8), (&down[8..], 100, 0)];
+    input.gives(&parts, &["mouse Down(Left)"], "");
+    let up = b"\x1b[<0;60;10m";
+    let parts = [(esc, 0, 1), (&up[1..10], 15, 10), (&up[10..], 1300, 0)];
+    input.gives(&parts, &["mouse Up(Left)"], "");
+    input.end();
+}
+
+/// Esc by itself, in a window where nothing else goes on, is a key within its own short time, and
+/// a `[` that comes 150 ms after it is typed. The loop slept on the wait it had worked out before
+/// it read the Esc, to the caret's next blink, and a `[` till then still joined it (to-do #313,
+/// codex-review on 562894922, 1). A busy machine may be late with it twice in ten.
+#[test]
+#[cfg(unix)]
+fn an_esc_alone_is_a_key_at_once_in_an_idle_window() {
+    let mut input = CutInput::start();
+    let mut late = Vec::new();
+    for round in 0..10 {
+        input.clear();
+        // Each at another moment of the blink.
+        std::thread::sleep(Duration::from_millis(700 + round * 53));
+        let from = input.since(0).len();
+        input.screen.send(b"\x1b");
+        std::thread::sleep(Duration::from_millis(150));
+        let alone = input.read(from) == ["key Esc Press"];
+        if !alone {
+            late.push(input.since(from));
+        }
+        input.screen.send(b"[O");
+        std::thread::sleep(READ);
+        if alone {
+            input.has("[O]", "after an Esc's time");
+        }
+    }
+    let times = late.len();
+    assert!(times <= 2, "late {times} times: {}", late.join("\n--\n"));
+    input.end();
+}
+
 /// Where a press is cut in two.
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1917,6 +2196,8 @@ enum Cut {
     AfterEsc,
     /// As the first, and the rest comes more than a second later, after a resize.
     Late,
+    /// The same with no move before it.
+    LateAlone,
 }
 
 /// Waits till Cellix stands in a write to a terminal that isn't reading: no more room for a
@@ -1951,6 +2232,7 @@ fn stuck_in_a_write(screen: &Screen) {
 
 #[cfg(unix)]
 fn press_as_a_change_is_written(cut: Option<Cut>) {
+    let late = matches!(cut, Some(Cut::Late | Cut::LateAlone));
     use tungstenite::Message;
     let dir = project();
     let home = dir.path().join("agents-home");
@@ -2042,7 +2324,7 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
     );
     drop(shut);
     screen.wait_for("SECOND_9");
-    if cut == Some(Cut::Late) {
+    if late {
         // The window gives up on it with nothing more coming in, and acknowledges what it shows.
         let deadline = Instant::now() + WAIT;
         while !(traced().split_once("gives up on"))
@@ -2061,7 +2343,7 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
         std::thread::sleep(Duration::from_millis(200));
     }
     let mut rest = rest;
-    if cut == Some(Cut::Late) {
+    if late {
         // Its end alone gives nothing, and the window goes on without waiting for more.
         let (end, release) = rest.split_at(1);
         screen.send(end.as_bytes());
@@ -2096,7 +2378,7 @@ fn press_as_a_change_is_written(cut: Option<Cut>) {
     }
     let shown = screen.contents();
     let refused = shown.contains("was replaced");
-    assert_eq!(refused, cut != Some(Cut::Late), "{shown}\n{}", traced());
+    assert_eq!(refused, !late, "{shown}\n{}", traced());
     let press = press_on_accept(&screen);
     screen.send(press.as_bytes());
     let answered = second(WAIT).unwrap_or_else(|| panic!("no answer:\n{}", screen.contents()));
@@ -12412,15 +12694,23 @@ fn pty_two_agents_on_one_port_are_named_before_it_fails() {
         screen.send(b"\r");
         screen.wait_for(said);
     }
-    // Said once on the bar, which other news can take over, and kept in Notifications.
-    screen.wait_for("needs you");
+    // Said once on the bar, with both names and the port, which other news can take over, and
+    // kept in Notifications. It's news: no agent waits, so the bar doesn't say one needs the
+    // person (24 December 2026; it did until then).
+    let both = format!("Codex and Claude Code both want port {port}");
+    screen.wait_for(&both);
+    let said = screen.contents();
+    assert!(!said.contains("needs you"), "{said}");
     screen.send(b"\x1b[112;6u");
     screen.wait_for("Type to search");
     screen.send(b"Show Notifications");
     screen.wait_for("Show Notifications");
     std::thread::sleep(Duration::from_millis(200));
     screen.send(b"\r");
-    screen.wait_for(&format!("Codex and Claude Code both want port {port}"));
+    screen.wait_for("will fail to start or reach Claude Code's");
+    screen.wait_for(&both);
+    let said = screen.contents();
+    assert!(!said.contains("An agent needs you"), "{said}");
     drop(screen);
     let _ = std::process::Command::new("pkill")
         .args(["-f", &cache.path().display().to_string()])
@@ -14196,6 +14486,79 @@ impl PixelWindow {
         }
     }
 
+    /// The same as Desktop starts it, in a terminal that answers nothing, which says it's 100 by
+    /// 32 as Cellix first looks and 126 by 33 before its loop does: the size is set as the first
+    /// question comes, whose answer Cellix then waits for in vain.
+    fn start_in_desktop(dir: &Path, home: &Path, cache: &Path, args: &[&str]) -> Self {
+        let config = home.join(".config");
+        std::fs::create_dir_all(config.join("cellix")).unwrap();
+        let settings = r#"{"interface_size":100}"#;
+        std::fs::write(config.join("cellix/settings.json"), settings).unwrap();
+        let text = home.join("screen.txt");
+        let trace = home.join("trace.txt");
+        for old in [&text, &trace] {
+            let _ = std::fs::remove_file(old);
+        }
+        let env = [
+            ("HOME", home),
+            ("XDG_CONFIG_HOME", config.as_path()),
+            ("XDG_CACHE_HOME", cache),
+            ("CLAUDE_CONFIG_DIR", Path::new("")),
+            ("CELLIX_SCREEN_TEXT", text.as_path()),
+            ("CELLIX_INPUT_TRACE", trace.as_path()),
+            ("CELLIX_DESKTOP_PIXELS", Path::new("1")),
+        ];
+        let answers = Answers::default();
+        let said = (Colour::default(), answers.clone());
+        let screen = Screen::start_at(dir, args, &env, said, (100, 32));
+        let window = Self {
+            screen,
+            text,
+            cell: (16, 36),
+            answers,
+            fence: 0,
+        };
+        let deadline = Instant::now() + WAIT;
+        let asked = || {
+            let all = window.screen.all.lock().unwrap();
+            all.windows(5).any(|said| said == b"\x1b[16t")
+        };
+        while !asked() {
+            assert!(Instant::now() < deadline, "never asked anything");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        window.window_is((126, 33), (16, 36));
+        window
+    }
+
+    /// How its first frame was acknowledged, as its trace has it, once there is one: None where
+    /// the size came too early or too late for the loop to find it changed before that.
+    fn opens(&self) -> Option<String> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let trace = self.traced();
+            if let Some(at) = trace.find("window presented frame")
+                && let Some(end) = trace[at..].find('\n')
+            {
+                let before = trace[..at].contains("window changed: no press is taken");
+                return before.then(|| trace[at..at + end].to_owned());
+            }
+            assert!(Instant::now() < deadline, "no frame:\n{trace}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// What it has taken of the presses sent since its trace was `before` long, once it has
+    /// taken `count`: how many it refused.
+    fn refused(&self, before: usize, count: usize) -> usize {
+        self.wait("the press never came", |w| {
+            let trace = &w.traced()[before..];
+            trace.matches("window takes mouse Up(Left)").count() >= count
+        });
+        let trace = &self.traced()[before..];
+        trace.matches("window drops a press: moved").count()
+    }
+
     fn sidecar(&self, kind: &str) -> String {
         std::fs::read_to_string(self.text.with_extension(kind)).unwrap_or_default()
     }
@@ -14616,6 +14979,123 @@ fn as_the_cell_changes(
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The first press on Desktop's first frame counts, though Desktop set the window's size after
+/// Cellix had first looked at it: that was over before there was a frame, and one that looked
+/// finished refused the press (to-do #341: 3 of 72 starts on Linux, and GitHub's runs). In the
+/// window that Desktop starts on a folder and in one it attaches to that folder's workspace, both
+/// of which hold their page themselves: Desktop has no window here that shows a server's frames.
+/// A press made before that frame was acknowledged is refused as ever, and so is one that comes
+/// with a new size, or the word of one with the same numbers.
+#[test]
+#[cfg(unix)]
+fn the_first_press_on_desktops_first_frame_counts() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let files = ["first.txt", "second.txt"];
+    for file in files {
+        std::fs::write(root.join(file), format!("{file} is open")).unwrap();
+    }
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let start =
+        |home: &Path, args: &[&str]| PixelWindow::start_in_desktop(&root, home, cache.path(), args);
+    // Until the size came between Cellix's first look and its loop's.
+    let opened = |home: &Path, args: &[&str]| {
+        for _ in 0..5 {
+            let window = start(home, args);
+            match window.opens() {
+                Some(first) => return (window, first),
+                None => eprintln!("{args:?}: the size came at another time"),
+            }
+        }
+        panic!("{args:?}: never in time");
+    };
+    let runtime = |window: &mut PixelWindow| {
+        let ready = b"777;cellix;1;ready;";
+        wait_written(&mut window.screen, ready);
+        let all = window.screen.all.lock().unwrap();
+        let at = all.windows(ready.len()).position(|w| w == ready).unwrap() + ready.len();
+        String::from_utf8(all[at..at + 32].to_vec()).unwrap()
+    };
+    let place = |window: &PixelWindow, file: &str| {
+        let (x, y) = *window.places(file).first().expect("the file's row");
+        (x + 2.0, y)
+    };
+    let counts = |args: &[&str], home: &Path, file: &str| {
+        let (mut window, first) = opened(home, args);
+        assert!(!first.contains("after the keys"), "{args:?}: {first}");
+        let words = format!("{file} is open");
+        assert!(!window.says(&words), "{args:?}: open before any press");
+        let (x, y) = place(&window, file);
+        let before = window.traced().len();
+        window.screen.send(&window.press(x, y));
+        let refused = window.refused(before, 1);
+        assert_eq!(refused, 0, "{args:?}: {first}\n{}", window.traced());
+        window.wait("the file never opened", |w| w.says(&words));
+
+        // The word of a new size, and a new size: a press once it's seen, and before it's settled.
+        for told in [true, false] {
+            let refused = (0..5).any(|n| {
+                std::thread::sleep(Duration::from_millis(600));
+                let before = window.traced().len();
+                if told {
+                    window.screen.signal(libc::SIGWINCH);
+                } else {
+                    window.window_is((120 + n, 33), window.cell);
+                }
+                window.wait("the change was never seen", |w| {
+                    w.traced()[before..].contains("window changed: no press is taken")
+                });
+                window.screen.send(&window.press(x, y));
+                window.refused(before, 1);
+                let trace = &window.traced()[before..];
+                let verdict = verdict_on_one(trace);
+                assert_ne!(verdict, Verdict::Wrong, "{args:?}, told {told}:\n{trace}");
+                if verdict == Verdict::Again {
+                    eprintln!("{args:?}, told {told}: the press came late");
+                }
+                verdict == Verdict::Refused
+            });
+            assert!(refused, "{args:?}, told {told}: no press before it settled");
+        }
+        (window, (x, y))
+    };
+    let desktop = ["--desktop", "dark", "."];
+    let (mut window, at) = counts(&desktop, home.path(), files[0]);
+    let id = runtime(&mut window);
+    // The first stays open, as a broker with nothing running ends with its last window. The
+    // second has a home of its own, where its trace and its screen's text are.
+    let other = tempfile::tempdir().unwrap();
+    let attach = ["--desktop-attach", id.as_str(), "dark", "."];
+    let (mut second, _) = counts(&attach, other.path(), files[1]);
+    assert_eq!(runtime(&mut second), id, "another workspace");
+    for mut window in [second, window] {
+        window.screen.close();
+        let _ = window.screen.wait_end();
+    }
+
+    // And where a press waits already as the first frame is written.
+    let early = (0..5).any(|_| {
+        let mut window = start(home.path(), &desktop);
+        window.wait("its loop never saw the size", |w| {
+            let trace = w.traced();
+            trace.contains("window changed: no press") || trace.contains("window presented")
+        });
+        window.screen.send(&window.press(at.0, at.1));
+        let first = window
+            .opens()
+            .filter(|first| first.contains("after the keys"));
+        let Some(first) = first else {
+            eprintln!("the press came at another time");
+            return false;
+        };
+        assert_eq!(window.refused(0, 1), 1, "{first}\n{}", window.traced());
+        true
+    });
+    assert!(early, "no press was ever waiting");
+}
+
 /// A quit, a press and a cell's new size in one read end Cellix as a quit does: the press, which
 /// that size leaves out, asked a workspace to say so with the last one gone, and Cellix panicked
 /// (codex-review on 670a4bbf9, 1).
@@ -14996,6 +15476,27 @@ fn verdict(how: Resized, trace: &str) -> Verdict {
     }
 }
 
+/// The same of one press, sent once the trace's first change was seen. Dropped before the last
+/// change ahead of it was settled, it's refused as it's to be. Dropped after that, or let through
+/// once a frame since was acknowledged, it came late: again. Any other let through is a fault,
+/// never a late one (codex-review on 41543bfda).
+#[cfg(unix)]
+fn verdict_on_one(trace: &str) -> Verdict {
+    match Taken::each(trace)[..] {
+        [Taken::Dropped] => {
+            let ahead = trace.split("window takes mouse Down(Left)").next();
+            let last = ahead.and_then(|ahead| ahead.rsplit("window changed: no press").next());
+            if last.is_some_and(|since| since.contains("window knows its cells again")) {
+                Verdict::Again
+            } else {
+                Verdict::Refused
+            }
+        }
+        [Taken::Settled] => Verdict::Again,
+        _ => Verdict::Wrong,
+    }
+}
+
 /// What became of a press sent with its cell's new size behind it. The loop stops reading after
 /// 4 ms to draw, so on a busy machine a read ends between the two.
 #[cfg(unix)]
@@ -15132,6 +15633,25 @@ fn a_press_let_through_is_placed_by_the_trace() {
         let text = trace.concat();
         assert_eq!(verdict(Resized::Told, &text), told, "{trace:?}");
         assert_eq!(verdict(Resized::Signal, &text), signal, "{trace:?}");
+    }
+    // One press, sent once a change was seen.
+    for (trace, one) in [
+        (vec![changed, down, drop], Refused),
+        (vec![changed, known, changed, down, drop], Refused),
+        (vec![changed, down], Wrong),
+        // Changed again since it was settled: by the numbers, then by the signal's own word.
+        (vec![changed, known, changed, down], Wrong),
+        (vec![changed, known, acked, changed, down], Wrong),
+        // Its size known isn't enough, nor a frame that waited for what was read after it.
+        (vec![changed, known, down], Wrong),
+        (vec![changed, known, waits, down], Wrong),
+        // Late, whether it was dropped or rightly let through.
+        (vec![changed, known, down, drop], Again),
+        (vec![changed, known, waits, down, drop], Again),
+        (vec![changed, known, acked, down], Again),
+        (vec![changed], Wrong),
+    ] {
+        assert_eq!(verdict_on_one(&trace.concat()), one, "{trace:?}");
     }
 }
 

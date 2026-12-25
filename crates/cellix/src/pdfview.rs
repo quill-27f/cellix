@@ -158,9 +158,19 @@ fn modified(path: &Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
+/// How wide and tall the image at `path` is, in pixels.
+pub(crate) fn image_size(path: &Path) -> Result<(u32, u32), String> {
+    crate::rendered::image_at(path, u64::MAX)?
+        .into_dimensions()
+        .map_err(|e| e.to_string())
+}
+
 /// An image as a page, no wider than `width` pixels.
-fn image_page(path: &Path, width: u32) -> Result<Page, String> {
-    let image = image::open(path).map_err(|e| e.to_string())?.to_rgba8();
+pub(crate) fn image_page(path: &Path, width: u32) -> Result<Page, String> {
+    let image = crate::rendered::image_at(path, u64::MAX)?
+        .decode()
+        .map_err(|e| e.to_string())?;
+    let image = image.to_rgba8();
     let image = if image.width() > width {
         let height = image.height() * width / image.width();
         image::imageops::thumbnail(&image, width, height.max(1))
@@ -276,7 +286,7 @@ impl PdfView {
                 };
                 return;
             }
-            let opened = std::fs::read(&path)
+            let opened = crate::rendered::read_regular(&path, u64::MAX)
                 .map_err(|e| e.to_string())
                 .and_then(Document::open);
             let document = match opened {
@@ -337,16 +347,16 @@ impl PdfView {
         if self.is_image() {
             self.requests = None;
             std::thread::spawn(move || {
-                let update = match image::image_dimensions(&path) {
+                let update = match image_size(&path) {
                     Ok((w, h)) => Update::Sizes(vec![(w as f32, h as f32)]),
-                    Err(error) => Update::Failed(error.to_string()),
+                    Err(error) => Update::Failed(error),
                 };
                 let _ = sender.send(update);
             });
             return;
         }
         std::thread::spawn(move || {
-            let opened = std::fs::read(&path)
+            let opened = crate::rendered::read_regular(&path, u64::MAX)
                 .map_err(|e| e.to_string())
                 .and_then(Document::open);
             let document = match opened {

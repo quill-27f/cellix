@@ -1,7 +1,7 @@
 //! What a notification wants from the person, at a glance (#127, the person's pick of the
 //! options, C): approval to give, a question to answer, something that failed, something
-//! done. Each has one colour from the theme, one verb in a pill, and a shape of its own, so the
-//! four differ without colour too; the same in Desktop, a pixel terminal and the cell tier.
+//! done, something to know. Each has one colour, one verb in a pill, and a shape of its own, so
+//! they differ without colour too; the same in Desktop, a pixel terminal and the cell tier.
 use cellix_render::{Icon, Rgb};
 
 use crate::theme::Theme;
@@ -12,17 +12,33 @@ pub enum Want {
     Question,
     Failed,
     Done,
+    /// Something to know, which holds nobody up: two agents want one port.
+    Notice,
 }
 
 impl Want {
-    pub const ALL: [Want; 4] = [Self::Approval, Self::Question, Self::Failed, Self::Done];
+    pub const ALL: [Want; 5] = [
+        Self::Approval,
+        Self::Question,
+        Self::Failed,
+        Self::Done,
+        Self::Notice,
+    ];
+
+    /// Whether it needs the person, or is news: something stands still until they act. The one
+    /// place that's decided, for the workspace's bar and bell and for Desktop's alike: each had
+    /// a list of its own, and the bar counted what Desktop's row called done (#287).
+    pub fn needs_you(self) -> bool {
+        matches!(self, Self::Approval | Self::Question)
+    }
 
     /// What a notification's kind wants, by the kind's name on the wire (`InboxKind`'s,
     /// as Desktop holds it). One it doesn't know is news, as done.
     pub fn of_kind(name: &str) -> Self {
         match name {
             "Permission" | "permission" | "Plan" | "plan" => Self::Approval,
-            "Question" | "question" | "Compass" | "compass" | "Clash" | "clash" => Self::Question,
+            "Question" | "question" | "Compass" | "compass" => Self::Question,
+            "Clash" | "clash" => Self::Notice,
             "TestFailed" | "test_failed" => Self::Failed,
             _ => Self::Done,
         }
@@ -39,6 +55,10 @@ impl Want {
             Self::Failed if !theme.is_light() => Rgb(0xEC, 0x5F, 0x6B),
             Self::Failed => theme.deleted(),
             Self::Done => theme.inserted(),
+            // The news colour's hue, as strong as the others: the accent itself was a pale
+            // lavender as a pill's fill (#287).
+            Self::Notice if !theme.is_light() => Rgb(0x9D, 0x78, 0xF2),
+            Self::Notice => Rgb(0x5E, 0x2B, 0xB5),
         }
     }
 
@@ -49,6 +69,7 @@ impl Want {
             Self::Question => "ANSWER",
             Self::Failed => "FAILED",
             Self::Done => "DONE",
+            Self::Notice => "NOTE",
         }
     }
 
@@ -59,6 +80,7 @@ impl Want {
             Self::Question => "Question",
             Self::Failed => "Failed",
             Self::Done => "Done",
+            Self::Notice => "Note",
         }
     }
 
@@ -70,6 +92,7 @@ impl Want {
             Self::Question => Icon::Question,
             Self::Failed => Icon::CircleX,
             Self::Done => Icon::CircleCheck,
+            Self::Notice => Icon::Ports,
         }
     }
 
@@ -80,6 +103,8 @@ impl Want {
             Self::Question => Icon::MarkQuestion,
             Self::Failed => Icon::MarkFailed,
             Self::Done => Icon::MarkDone,
+            // No tab wears it.
+            Self::Notice => Icon::Ports,
         }
     }
 
@@ -91,6 +116,7 @@ impl Want {
             Self::Question => "?",
             Self::Failed => "✗",
             Self::Done => "✓",
+            Self::Notice => "!",
         }
     }
 
@@ -105,6 +131,33 @@ impl Want {
             text
         }
     }
+}
+
+/// The most of what waits that a workspace's list is sent and shown with, in all.
+pub const LISTED: usize = 100;
+
+/// Of `items`, oldest first, the `LISTED` that are listed, in the order they came: what `needs`
+/// the person before any news, and the newest news in the room that leaves. A hundred finished
+/// turns had pushed an ask off the list, which read as answered while its workspace went on
+/// counting it (#287). Of more asks than `LISTED`, the newest are listed, with no news; the
+/// workspace's own bar still counts them all.
+pub fn listed<T>(items: &[T], needs: impl Fn(&T) -> bool) -> Vec<&T> {
+    let asks = items.iter().filter(|item| needs(item)).count();
+    let news = items.len() - asks;
+    let mut asks_over = asks.saturating_sub(LISTED);
+    let mut news_over = news.saturating_sub(LISTED.saturating_sub(asks));
+    (items.iter())
+        .filter(|item| {
+            let over = if needs(item) {
+                &mut asks_over
+            } else {
+                &mut news_over
+            };
+            let kept = *over == 0;
+            *over -= usize::from(!kept);
+            kept
+        })
+        .collect()
 }
 
 /// One thing that waits in a workspace, as its Notifications have it: what `line` reads.
@@ -143,7 +196,7 @@ pub struct Line {
 pub fn line(waiting: &[Waiting]) -> Option<Line> {
     let wants = |w: &Waiting| Want::of_kind(w.kind);
     let mut asking: Vec<&Waiting> = (waiting.iter())
-        .filter(|w| w.current && matches!(wants(w), Want::Approval | Want::Question))
+        .filter(|w| w.current && wants(w).needs_you())
         .collect();
     asking.sort_by_key(|w| std::cmp::Reverse(w.age));
     if let Some(first) = asking.first() {
@@ -176,8 +229,16 @@ pub fn line(waiting: &[Waiting]) -> Option<Line> {
         });
     }
     let done = (waiting.iter())
-        .filter(|w| !w.seen && wants(w) == Want::Done)
+        .filter(|w| !w.seen && matches!(wants(w), Want::Done | Want::Notice))
         .min_by_key(|w| w.age)?;
+    if wants(done) == Want::Notice {
+        return Some(Line {
+            want: Want::Notice,
+            long: done.title.to_string(),
+            short: "Note".to_string(),
+            tint: false,
+        });
+    }
     Some(Line {
         want: Want::Done,
         long: format!("{} · {}", done.title, ago(done.age)),
@@ -262,7 +323,7 @@ mod tests {
         }
     }
 
-    /// The four pills are as strong as one another (#154): FAILED's red was #DC8C95 on the dark
+    /// The pills are as strong as one another (#154): FAILED's red was #DC8C95 on the dark
     /// sheet, paler than the amber and the green beside it. Each fill's saturation is within
     /// a quarter of the strongest's, and a red is at least half saturated.
     #[test]
@@ -294,13 +355,35 @@ mod tests {
         assert_eq!(Want::of_kind("Plan"), Want::Approval);
         assert_eq!(Want::of_kind("Question"), Want::Question);
         assert_eq!(Want::of_kind("TestFailed"), Want::Failed);
-        // Nothing has failed when two agents will clash, and a Compass decision is for the
-        // person to answer, not to approve: both are for them to decide, so ANSWER.
-        assert_eq!(Want::of_kind("Clash"), Want::Question);
+        // Nothing has failed when two agents will clash, and no agent waits on the person over
+        // it: it's to know (the person, 2026-12-24, #287). A Compass decision is for them to
+        // answer, not to approve, so ANSWER.
+        assert_eq!(Want::of_kind("Clash"), Want::Notice);
         assert_eq!(Want::of_kind("Compass"), Want::Question);
         assert_eq!(Want::of_kind("Finished"), Want::Done);
         assert_eq!(Want::of_kind("Reply"), Want::Done);
         assert_eq!(Want::of_kind("Unknown"), Want::Done);
+    }
+
+    #[test]
+    fn news_never_pushes_out_what_needs_the_person() {
+        let asks = |item: &(&str, usize)| item.0 == "ask";
+        let mut items = vec![("ask", 0)];
+        items.extend((1..=LISTED + 20).map(|n| ("news", n)));
+        let few = listed(&items, asks);
+        assert_eq!(few.len(), LISTED, "a hundred in all");
+        assert_eq!(*few[0], ("ask", 0));
+        assert_eq!(*few[1], ("news", 22), "the newest news, in its order");
+        assert_eq!(*few[LISTED - 1], ("news", LISTED + 20));
+        // More asks than are listed: the newest of them, and no news.
+        items.extend((0..LISTED + 5).map(|n| ("ask", 1000 + n)));
+        let many = listed(&items, asks);
+        assert_eq!(many.len(), LISTED);
+        assert!(many.iter().all(|item| asks(item)), "no news among them");
+        assert_eq!(*many[0], ("ask", 1005));
+        assert_eq!(*many[LISTED - 1], ("ask", 1000 + LISTED + 4));
+        // Few enough, all are.
+        assert_eq!(listed(&items[..LISTED], asks).len(), LISTED);
     }
 
     fn waiting<'a>(kind: &'a str, title: &'a str, who: Option<&'a str>, age: u64) -> Waiting<'a> {

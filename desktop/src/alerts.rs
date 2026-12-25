@@ -1,5 +1,6 @@
-//! The desktop inbox receives snapshots, never commands. Reading a notification
-//! here cannot approve, dismiss, or otherwise act on a remote agent's request.
+//! The desktop inbox receives snapshots, never commands. Reading a notification here cannot
+//! approve or otherwise act on a remote agent's request. Dismiss lets go of its notification
+//! in the workspace too, as the × there does, and answers nothing.
 use super::{
     Bookmark, Desktop, Kind,
     chrome::{Icon, draw},
@@ -11,6 +12,8 @@ use std::time::{Duration, Instant};
 const HISTORY: usize = 64;
 /// The button of a row that still waits, which opens its workspace at the tab it waits in.
 pub(crate) const GO_TO_TAB: &str = "Go to Tab";
+/// The button of an answer to a comment, as the terminal's Notifications has it.
+const OPEN_THREAD: &str = "Open Thread";
 const GAP: Duration = Duration::from_secs(5);
 /// How long a workspace is in front before its finished news counts as seen (#171).
 const SEEN: Duration = Duration::from_secs(2);
@@ -35,7 +38,35 @@ pub struct Item {
     /// ask. A workspace's line in the sidebar names it (#171).
     #[serde(skip)]
     pub who: Option<String>,
+    /// Which time its server noted it, as `key` comes: what a Dismiss names, so it lets go of
+    /// this request alone. 0 where it isn't known.
+    #[serde(skip)]
+    pub occurrence: u64,
 }
+
+/// How long a dismissed request may still be in what its server says before it's shown again:
+/// what the server sent before it heard the Dismiss can still be on its way.
+const LETTING_GO: Duration = Duration::from_secs(3);
+
+/// Whether a workspace's server took a Dismiss: only then is the request gone everywhere.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Dismissed {
+    /// Its server was told.
+    Told,
+    /// The workspace is away; what still stands shows again once it's back.
+    Away,
+    /// Its server is too old to take one from here.
+    Unknown,
+    /// It couldn't be sent.
+    Failed,
+}
+
+/// What a card says where its server is too old to take the Dismiss.
+const NOT_DISMISSED: &str = "Not dismissed: dismiss it in the workspace's own Notifications.";
+/// What a card says where the Dismiss couldn't be sent.
+const NOT_SENT: &str = "Not dismissed: the workspace couldn't be told. Try again.";
+/// What the page says of news let go of where its workspace can't be told.
+const HERE_ONLY: &str = "Dismissed here only";
 
 struct Row {
     item: Item,
@@ -44,6 +75,16 @@ struct Row {
     read: bool,
     dismissed: bool,
     pending: bool,
+    /// When its server was told of the Dismiss; None where Desktop alone hides it.
+    told: Option<Instant>,
+    /// Dismissed while its workspace was away, or cut off since its server was told.
+    away: bool,
+    /// Dismissed on this Desktop alone, since its server can't be told.
+    here_only: bool,
+    /// Whether it was read before its Dismiss, which it is again if it comes back.
+    was_read: bool,
+    /// Why a Dismiss pressed on it wasn't taken.
+    refused: Option<&'static str>,
 }
 
 impl Row {
@@ -59,8 +100,67 @@ impl Row {
     }
 
     fn dismiss(&mut self) {
+        self.was_read = self.read;
         self.mark_read();
         self.dismissed = true;
+        self.refused = None;
+    }
+
+    /// Dismiss was pressed, and `came` of it at `now`. What still waits is hidden only where
+    /// its server lets go of it too, or can't be asked until it's back: the workspace's bar
+    /// went on counting three that Desktop alone had let go of (#287). News alone may go from
+    /// this Desktop where its server can't be told, and the page says so.
+    fn dismiss_pressed(&mut self, came: Dismissed, now: Instant) {
+        if self.current {
+            self.refused = match came {
+                Dismissed::Failed => Some(NOT_SENT),
+                Dismissed::Unknown if self.item.needs => Some(NOT_DISMISSED),
+                _ => None,
+            };
+            if self.refused.is_some() {
+                return;
+            }
+        }
+        self.dismiss();
+        self.told = (came == Dismissed::Told).then_some(now);
+        self.away = came == Dismissed::Away;
+        self.here_only = self.current && came == Dismissed::Unknown;
+    }
+
+    /// The Dismiss never reached its server, or something else waits under its key: it shows
+    /// again, `read` or not.
+    fn come_back(&mut self, read: bool) {
+        (self.read, self.dismissed, self.refused) = (read, false, None);
+        (self.told, self.away, self.here_only) = (None, false, false);
+    }
+
+    /// Its server, at `at`, says `item` waits under this row's key.
+    fn heard(&mut self, item: &Item, at: Instant) {
+        let counted = item.occurrence != 0 && self.item.occurrence != 0;
+        // Which question it is: by its occurrence where the server says it both times, else by
+        // its kind and words.
+        let other = if counted {
+            item.occurrence != self.item.occurrence
+        } else {
+            (&item.kind, &item.title) != (&self.item.kind, &self.item.title)
+        };
+        // A server too old to say which time it was noted: younger than it would be by now,
+        // it was noted again.
+        let again = self.here_only && item.age + 2 < self.age(at);
+        if again || other {
+            // Another request under the same key, as when an agent asks again at once.
+            let said = item.title != self.item.title;
+            self.come_back(false);
+            self.pending = said && item.age <= 30 && item.announce != Some(false);
+        } else if self.dismissed
+            && (self.away || self.told.is_some_and(|told| at > told + LETTING_GO))
+        {
+            // It still stands there, so it does here: the Dismiss never reached its server.
+            self.come_back(self.was_read);
+        }
+        self.item = item.clone();
+        self.received = at;
+        self.current = true;
     }
 }
 
@@ -77,6 +177,7 @@ impl Source {
         if !self.live {
             for row in &mut self.rows {
                 row.pending = false;
+                row.away |= row.told.take().is_some();
             }
             return;
         }
@@ -98,9 +199,7 @@ impl Source {
             if let Some(row) = self.rows.iter_mut().find(|r| r.item.id == item.id) {
                 // A heartbeat or transport replacement must not reannounce a
                 // request the person has already read or dismissed.
-                row.item = item.clone();
-                row.received = at;
-                row.current = true;
+                row.heard(item, at);
             } else {
                 self.rows.push(Row {
                     item: item.clone(),
@@ -111,6 +210,11 @@ impl Source {
                     // Old requests stay visible on first attach without
                     // generating a fresh burst of operating-system alerts.
                     pending: item.age <= 30 && item.announce != Some(false),
+                    told: None,
+                    away: false,
+                    here_only: false,
+                    was_read: false,
+                    refused: None,
                 });
             }
         }
@@ -147,6 +251,16 @@ pub(super) struct Center {
     front: Option<(Bookmark, Instant)>,
     last_sent: Option<Instant>,
     worker: Option<std::thread::JoinHandle<()>>,
+    /// The workspace whose news was last let go of here alone, which the page says until the
+    /// next press on a card.
+    here_only: Option<String>,
+}
+
+/// What a press on a card's Dismiss was on, as it was shown when it began.
+struct Pressed {
+    entry: Bookmark,
+    id: String,
+    occurrence: u64,
 }
 
 impl Center {
@@ -157,6 +271,23 @@ impl Center {
         self.preview = true;
         // One of each that a notification wants of the person (#127): leave to give and a
         // question to answer, in this Mac's workspace; a failed run; a finished turn.
+        // The page's scenes have the news that once counted as needing the person too: an answer to
+        // a comment and a port two agents want (#287).
+        let news = [
+            ("Finished", "Claude Code finished its turn", 720, false),
+            (
+                "Reply",
+                "Codex answered your comment on refunds.rs:42",
+                780,
+                false,
+            ),
+            (
+                "Clash",
+                "Claude Code and Codex both want port 3000",
+                840,
+                false,
+            ),
+        ];
         let groups: [&[(&str, &str, u64, bool)]; 3] = [
             &[
                 (
@@ -178,7 +309,7 @@ impl Center {
                 300,
                 false,
             )],
-            &[("Finished", "Claude Code finished its turn", 720, false)],
+            if done_seen { &news } else { &news[..1] },
         ];
         for (at, rows) in groups.into_iter().enumerate() {
             let items: Vec<Item> = (rows.iter().enumerate())
@@ -190,6 +321,7 @@ impl Center {
                     needs: *needs,
                     age: *age,
                     key: None,
+                    occurrence: 0,
                     // The agent an ask names first, as a hook's detail has it.
                     who: (text.split_once(" asks").map(|(who, _)| who.to_owned()))
                         .filter(|_| *needs),
@@ -198,7 +330,11 @@ impl Center {
             self.sync(&entries[at], &items, Some(Instant::now()), true);
         }
         if done_seen {
-            self.sources[2].rows[0].mark_read();
+            for row in &mut self.sources[2].rows {
+                if row.item.kind == "Finished" {
+                    row.mark_read();
+                }
+            }
         }
     }
 
@@ -263,7 +399,12 @@ impl Center {
             return;
         }
         use cellix_components::want::Want;
-        let done = |row: &Row| Want::of_kind(&row.item.kind) == Want::Done;
+        // An answer to a comment is read when its comment is, which its server says: being
+        // in front of its workspace doesn't show it (claude-1, #287).
+        let done = |row: &Row| {
+            matches!(Want::of_kind(&row.item.kind), Want::Done | Want::Notice)
+                && !matches!(row.item.kind.as_str(), "Reply" | "reply")
+        };
         for source in (self.sources.iter_mut()).filter(|s| s.live && s.entry.same_target(front)) {
             for row in (source.rows.iter_mut()).filter(|r| !r.read && done(r)) {
                 row.mark_read();
@@ -454,8 +595,8 @@ fn want_pill(ui: &mut Ui, kind: &str) -> egui::Response {
     response
 }
 
-/// A kind's shape, so the four differ without colour: a ring round a dot, a question mark, a
-/// cross, a tick.
+/// A kind's shape, so they differ without colour: a ring round a dot, a question mark, a
+/// cross, a tick, an exclamation mark.
 pub(crate) fn shape(
     p: &egui::Painter,
     at: egui::Pos2,
@@ -471,12 +612,12 @@ pub(crate) fn shape(
             p.circle_stroke(at, r - 0.8, Stroke::new((r / 3.2).max(1.4), ink));
             p.circle_filled(at, r * 0.34, ink);
         }
-        Want::Question => {
+        Want::Question | Want::Notice => {
             p.circle_filled(at, r, ink);
             p.text(
                 at,
                 egui::Align2::CENTER_CENTER,
-                "?",
+                if want == Want::Notice { "!" } else { "?" },
                 egui::FontId::proportional(r * 1.5),
                 ground,
             );
@@ -563,6 +704,31 @@ impl Desktop {
         }
     }
 
+    /// Dismiss on a card: its workspace's server lets go of the request as it does for the ×
+    /// in its own Notifications, so its bar, the bell, the row and the card go together (#287).
+    /// The agent isn't answered, and its tab keeps its mark while it asks.
+    /// Only what was `pressed` goes: another request come in its place stays, unread.
+    fn dismiss_row(&mut self, pressed: &Pressed) {
+        let Some(row) = (self.alerts.sources.iter_mut())
+            .find(|s| s.entry.same_target(&pressed.entry))
+            .and_then(|s| {
+                (s.rows.iter_mut())
+                    .find(|r| r.item.id == pressed.id && r.item.occurrence == pressed.occurrence)
+            })
+        else {
+            return;
+        };
+        let tab = (self.tabs.iter_mut()).find(|t| t.entry.same_target(&pressed.entry));
+        let came = match (tab, &row.item.key) {
+            _ if !row.current => Dismissed::Unknown,
+            (Some(tab), _) if tab.disconnected || !tab.client.live() => Dismissed::Away,
+            (Some(tab), Some(key)) => tab.client.dismiss(key, pressed.occurrence),
+            _ => Dismissed::Unknown,
+        };
+        row.dismiss_pressed(came, Instant::now());
+        self.alerts.here_only = row.here_only.then(|| pressed.entry.name.clone());
+    }
+
     pub(super) fn alert_count(&self) -> usize {
         self.alerts.unread()
     }
@@ -622,6 +788,11 @@ impl Desktop {
             _ => format!("All machines  ·  {live} connected workspaces"),
         };
         ui.weak(sub);
+        if let Some(name) = &self.alerts.here_only {
+            ui.weak(format!(
+                "{HERE_ONLY}: {name}'s own Notifications still have it."
+            ));
+        }
         ui.add_space(10.);
         ui.separator();
         let now = Instant::now();
@@ -672,6 +843,7 @@ impl Desktop {
         rows.sort_by_key(|(group, elapsed, _, _)| (*group, *elapsed));
         let mut section = None;
         let mut jump = None;
+        let mut dismissed = None;
         for (group, elapsed, entry, row) in rows {
             if section != Some(group) {
                 section = Some(group);
@@ -686,6 +858,11 @@ impl Desktop {
                     &entry.directory,
                     &entry.name,
                     row.item.id.clone(),
+                    // A press is on what the card showed as it began: another request in its
+                    // place has buttons of its own, so letting go there presses nothing.
+                    row.item.occurrence,
+                    (row.item.occurrence == 0)
+                        .then(|| (row.item.kind.clone(), row.item.title.clone())),
                 ),
                 |ui| {
                     let unread = !row.read && group < 2;
@@ -760,7 +937,9 @@ impl Desktop {
                                 // What still waits, by its key, opens where it waits, as Go to
                                 // Tab does in the terminal; the rest opens its workspace.
                                 let key = row.item.key.clone().filter(|_| row.current);
-                                let word = if key.is_some() {
+                                let word = if key.is_some() && row.item.kind == "Reply" {
+                                    OPEN_THREAD
+                                } else if key.is_some() {
                                     GO_TO_TAB
                                 } else {
                                     "Open workspace"
@@ -769,7 +948,12 @@ impl Desktop {
                                     .fill(accent.gamma_multiply(0.12))
                                     .corner_radius(pill);
                                 if ui.add(open).clicked() {
-                                    row.mark_read();
+                                    // Opening an answer's thread doesn't read it: its words
+                                    // showing there do, which its server says. It may be
+                                    // away, or the comment's file gone.
+                                    if row.item.kind != "Reply" {
+                                        row.mark_read();
+                                    }
                                     jump = Some((entry.clone(), key));
                                 }
                                 if !row.read
@@ -780,12 +964,23 @@ impl Desktop {
                                     row.mark_read();
                                 }
                                 if ui.add(Button::new("Dismiss").corner_radius(pill)).clicked() {
-                                    row.dismiss();
+                                    dismissed = Some(Pressed {
+                                        entry: entry.clone(),
+                                        id: row.item.id.clone(),
+                                        occurrence: row.item.occurrence,
+                                    });
                                 }
                             });
+                            if let Some(why) = row.refused {
+                                ui.add_space(3.);
+                                ui.label(RichText::new(why).size(12.).color(amber));
+                            }
                         });
                 },
             );
+        }
+        if let Some(pressed) = dismissed {
+            self.dismiss_row(&pressed);
         }
         if let Some((entry, key)) = jump
             && let Some(index) = self.tabs.iter().position(|t| t.entry.same_target(&entry))
@@ -851,6 +1046,7 @@ mod tests {
             age: 0,
             key: None,
             who: None,
+            occurrence: 0,
         }
     }
 
@@ -1264,13 +1460,24 @@ mod tests {
         ctx: &Context,
         inbox: Vec<cellix_wire::InboxItem>,
     ) -> std::os::unix::net::UnixStream {
+        serve_from(term, ctx, cellix_wire::MINOR, inbox)
+    }
+
+    /// `serve_items`, by a server of wire `minor`.
+    #[cfg(unix)]
+    fn serve_from(
+        term: &mut crate::terminal::Terminal,
+        ctx: &Context,
+        minor: u16,
+        inbox: Vec<cellix_wire::InboxItem>,
+    ) -> std::os::unix::net::UnixStream {
         use crate::cellix_view::fake;
         use cellix_wire::{ServerMsg, Summary};
         use std::io::Write;
         let mut server = term.fake_link();
         let before = term.alerts_at();
         let said = [
-            fake::welcome(&"a".repeat(32)),
+            fake::welcome_at(&"a".repeat(32), minor),
             fake::frame(&fake::grid("code"), 1),
             ServerMsg::Summary(Summary {
                 inbox,
@@ -1306,7 +1513,28 @@ mod tests {
     /// Presses the button that says `label` on the card of the workspace `named`, as the
     /// pointer does: the first such button under its name.
     #[cfg(unix)]
-    fn press(app: &mut Desktop, ctx: &Context, (named, label): (&str, &str)) {
+    fn press(app: &mut Desktop, ctx: &Context, button: (&str, &str)) {
+        let pos = button_at(app, ctx, button);
+        for pressed in [true, false] {
+            paint(app, ctx, pointer(pos, pressed));
+        }
+    }
+
+    /// The pointer at `pos`, pressing or letting go.
+    #[cfg(unix)]
+    fn pointer(pos: Pos2, pressed: bool) -> Vec<Event> {
+        let button = Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        vec![Event::PointerMoved(pos), button]
+    }
+
+    /// Where that button is.
+    #[cfg(unix)]
+    fn button_at(app: &mut Desktop, ctx: &Context, (named, label): (&str, &str)) -> Pos2 {
         let rows = paint(app, ctx, vec![]);
         let Some(&(_, card)) = rows.iter().find(|(s, _)| s == named) else {
             panic!("no card of {named} in {rows:?}")
@@ -1315,15 +1543,7 @@ mod tests {
         let Some(&(_, pos)) = below.min_by(|a, b| a.1.y.total_cmp(&b.1.y)) else {
             panic!("no {label} under {named} in {rows:?}")
         };
-        for pressed in [true, false] {
-            let at = |pressed| Event::PointerButton {
-                pos,
-                button: PointerButton::Primary,
-                pressed,
-                modifiers: Modifiers::NONE,
-            };
-            paint(app, ctx, vec![Event::PointerMoved(pos), at(pressed)]);
-        }
+        pos
     }
 
     /// A row of what still waits, from a workspace's server, opens where it waits: Go to Tab
@@ -1643,5 +1863,473 @@ mod tests {
             (0, 0),
             "{tints:?}"
         );
+    }
+
+    /// Dismiss on a card lets go of the request in its workspace too: the bar, the bell, the
+    /// row and the card go together, and the agent's next ask shows again in all of them. The
+    /// bar had gone on saying "An agent needs you (3)" over three that Desktop alone hid (the
+    /// person's photo, #287). The real server, an agent's stand-in, and Desktop's own reading.
+    #[test]
+    #[cfg(unix)]
+    #[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+    fn a_dismiss_in_desktop_leaves_the_workspaces_bar_too() {
+        #[cfg(feature = "cli-smoke")]
+        dismissed_for_real();
+    }
+
+    #[cfg(all(unix, feature = "cli-smoke"))]
+    fn dismissed_for_real() {
+        use cellix_wire::{ClientMsg, Input, Key, Mods};
+        let _serial = crate::quit::SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        let (project, bin) = (home.join("project"), home.join("bin"));
+        std::fs::create_dir(&project).unwrap();
+        std::fs::create_dir(&bin).unwrap();
+        let cli = crate::tests::repo_cli();
+        let _served = crate::tests::Served::new(&cli, &[&project])
+            .env("HOME", &home)
+            .env("TMPDIR", &home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("XDG_CACHE_HOME", home.join("cache"));
+        // Says what the test puts in `say`: that it asks, or that it works again.
+        crate::bootstrap::tests::executable(
+            &bin,
+            "codex",
+            r#"
+echo "agent-ready"
+while [ -d "$HOME" ] && [ ! -e "$HOME/done" ]; do
+  if [ -e "$HOME/say" ]; then cat "$HOME/say"; rm -f "$HOME/say"; fi
+  sleep 0.05
+done"#,
+        );
+        crate::bootstrap::tests::executable(
+            &bin,
+            "cellix",
+            &format!(
+                r#"
+export HOME='{home}' PATH='{home}/bin:/usr/bin:/bin' TMPDIR='{home}'
+export XDG_CONFIG_HOME="$HOME/.config" XDG_CACHE_HOME="$HOME/cache" CELLIX_SHELL_PATH=read CELLIX_APART=session
+exec '{cli}' "$@""#,
+                home = home.display(),
+                cli = cli.display()
+            ),
+        );
+        crate::TEST_CLI.with(|cli| *cli.borrow_mut() = Some(bin.join("cellix")));
+        let ctx = Context::default();
+        let mut app = Desktop::load(home.join("desktop.json"), &ctx).unwrap();
+        app.library.notify = false;
+        app.open(
+            Bookmark {
+                name: "orchard".into(),
+                space: app.space.clone(),
+                directory: project.display().to_string(),
+                ..Default::default()
+            },
+            None,
+        );
+        fn text(app: &Desktop) -> String {
+            app.tabs[0].client.shown_text()
+        }
+        let until = |app: &mut Desktop, what: &str, met: &dyn Fn(&Desktop) -> bool| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                app.tabs[0].client.tick(&ctx);
+                app.notify(&ctx);
+                if app.tabs[0].client.live() && met(app) {
+                    return;
+                }
+                assert!(
+                    Instant::now() < end,
+                    "never {what}: bell {}, line {:?}\n{}\n{}",
+                    app.alert_count(),
+                    app.alerts.line(&app.tabs[0].entry),
+                    text(app),
+                    app.tabs[0].client.diagnostics()
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let said = |words: &'static str| move |app: &Desktop| text(app).contains(words);
+        let key = |app: &mut Desktop, key, (ctrl, shift)| {
+            let input = Input::Key {
+                key,
+                mods: Mods {
+                    ctrl,
+                    shift,
+                    ..Default::default()
+                },
+                repeat: false,
+            };
+            let view = app.tabs[0].client.visual_view().unwrap();
+            assert!(view.send(&ClientMsg::Input(input)));
+        };
+        until(&mut app, "live", &|app| {
+            app.tabs[0].client.client_state().is_some() && !text(app).is_empty()
+        });
+        key(&mut app, Key::Char('p'), (true, true));
+        until(&mut app, "the palette", &said("Type to search"));
+        let view = app.tabs[0].client.visual_view().unwrap();
+        assert!(view.send(&ClientMsg::Input(Input::Text("Open Codex".into()))));
+        until(&mut app, "the command", &said("Open Codex"));
+        key(&mut app, Key::Enter, (false, false));
+        until(&mut app, "the agent", &said("agent-ready"));
+        // Back to the file: the foot says how while the agent has the keyboard, once, in the
+        // place of the words that one needs you.
+        key(&mut app, Key::Char('`'), (true, false));
+        until(&mut app, "back at the file", &|app| {
+            !text(app).contains("back to the file")
+        });
+        let say = |state: &str| {
+            let words = format!("\x1b]7501;state={state}:app=codex\x07");
+            std::fs::write(home.join("saying"), words).unwrap();
+            std::fs::rename(home.join("saying"), home.join("say")).unwrap();
+        };
+        let asks = |app: &Desktop| {
+            text(app).contains("An agent needs you (1)")
+                && app.alert_count() == 1
+                && app.alerts.line(&app.tabs[0].entry).is_some()
+        };
+        let quiet = |app: &Desktop| {
+            !text(app).contains("needs you")
+                && app.alert_count() == 0
+                && app.alerts.line(&app.tabs[0].entry).is_none()
+        };
+        for answered_first in [false, true] {
+            app.page = crate::Page::Notifications;
+            say("blocked");
+            until(&mut app, "asking everywhere", &asks);
+            press(&mut app, &ctx, ("orchard", "Dismiss"));
+            if answered_first {
+                // Answered at once after the Dismiss.
+                say("working");
+            }
+            until(&mut app, "let go of everywhere", &quiet);
+            // It stays let go of while the agent asks on: past what a late summary may hold.
+            let end = Instant::now() + LETTING_GO + Duration::from_millis(300);
+            while Instant::now() < end {
+                until(&mut app, "still let go of", &quiet);
+            }
+            if !answered_first {
+                say("working");
+                until(&mut app, "heard", &|_| !home.join("say").exists());
+                std::thread::sleep(Duration::from_millis(500));
+            }
+        }
+        // And a new ask from the same agent is one.
+        say("blocked");
+        until(&mut app, "asking again", &asks);
+        std::fs::write(home.join("done"), "").unwrap();
+        app.tabs[0].client.disconnect();
+        crate::TEST_CLI.with(|cli| *cli.borrow_mut() = None);
+    }
+
+    /// Dismiss names the request and which time it was noted, so nothing come since goes with
+    /// it. One its server can't take, as from before 1.34, stays, and its card says so; one
+    /// pressed while the workspace is away shows again if it still stands once it's back; and
+    /// another request under the same key shows though the first was let go of (#287).
+    #[test]
+    #[cfg(unix)]
+    fn a_dismiss_claims_only_what_the_workspaces_server_was_told() {
+        use cellix_wire::{InboxKind, WireCommand};
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        app.page = crate::Page::Notifications;
+        let ask = |occurrence: u64, title: &str| cellix_wire::InboxItem {
+            occurrence,
+            ..waits(InboxKind::Permission, "ask:1", title, "Claude", 5)
+        };
+        let publish = "Claude asks to run cargo publish";
+        let told = |occurrence| WireCommand::DismissShown {
+            key: "ask:1".into(),
+            occurrence,
+        };
+        let mut server = serve_items(&mut app.tabs[0].client, &ctx, vec![ask(7, publish)]);
+        app.notify(&ctx);
+        assert_eq!(app.alert_count(), 1);
+        press(&mut app, &ctx, ("orchard", "Dismiss"));
+        assert_eq!(commands(&mut server), [told(7)]);
+        assert_eq!(app.alert_count(), 0);
+        // The agent asks something else at once, under the same key.
+        app.tabs[0].client.fake_away();
+        let other = ask(8, "Claude asks to run rm -rf target");
+        let mut server = serve_items(&mut app.tabs[0].client, &ctx, vec![other]);
+        app.notify(&ctx);
+        assert_eq!(app.alert_count(), 1, "another request");
+        // Dismissed while it's away, and still asked once it's back.
+        app.tabs[0].client.fake_away();
+        app.notify(&ctx);
+        press(&mut app, &ctx, ("orchard", "Dismiss"));
+        assert!(commands(&mut server).is_empty());
+        let cards = |app: &mut Desktop| {
+            let rows = paint(app, &ctx, vec![]);
+            rows.into_iter().map(|w| w.0).collect::<Vec<String>>()
+        };
+        assert!(!cards(&mut app).iter().any(|w| w == "Dismiss"));
+        let other = ask(8, "Claude asks to run rm -rf target");
+        let _server = serve_items(&mut app.tabs[0].client, &ctx, vec![other]);
+        app.notify(&ctx);
+        assert!(
+            cards(&mut app).iter().any(|w| w.contains("rm -rf target")),
+            "it still stands there"
+        );
+        assert!(app.alerts.line(&app.tabs[0].entry).is_some());
+        assert_eq!(app.alert_count(), 1, "unread, as it was");
+        // One read before its Dismiss comes back read.
+        app.alerts.sources[0].rows[0].mark_read();
+        app.tabs[0].client.fake_away();
+        app.notify(&ctx);
+        press(&mut app, &ctx, ("orchard", "Dismiss"));
+        let other = ask(8, "Claude asks to run rm -rf target");
+        let _server = serve_items(&mut app.tabs[0].client, &ctx, vec![other]);
+        app.notify(&ctx);
+        assert!(cards(&mut app).iter().any(|w| w.contains("rm -rf target")));
+        assert_eq!(app.alert_count(), 0, "read, as it was");
+        // A server from before 1.34 isn't asked, and the card says it still stands.
+        let old = cellix_wire::STOP_CHECKED_SINCE - 1;
+        let mut server = serve_from(&mut app.tabs[1].client, &ctx, old, vec![ask(0, publish)]);
+        app.notify(&ctx);
+        press(&mut app, &ctx, ("docs", "Dismiss"));
+        assert!(commands(&mut server).is_empty());
+        let words = cards(&mut app);
+        assert!(words.iter().any(|w| w == NOT_DISMISSED), "{words:?}");
+        assert!(words.iter().any(|w| w == publish), "{words:?}");
+        assert!(app.alerts.line(&app.tabs[1].entry).is_some());
+        assert_eq!(app.alert_count(), 1, "still unread");
+    }
+
+    /// News from a server too old to be told goes from this Desktop alone, which the page says,
+    /// and the next under its key shows; where the server could take the Dismiss and it
+    /// couldn't be sent, whatever it was stays as it was, and says why (#287).
+    #[test]
+    #[cfg(unix)]
+    fn news_dismissed_here_alone_says_so_and_a_failed_dismiss_changes_nothing() {
+        use cellix_wire::InboxKind;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        app.page = crate::Page::Notifications;
+        let old = cellix_wire::STOP_CHECKED_SINCE - 1;
+        let answer = "Codex answered your comment";
+        for kind in [InboxKind::Reply, InboxKind::TestFailed] {
+            app.alerts = Center::default();
+            let item = |ago| waits(kind, "one", answer, "", ago);
+            app.tabs[0].client.fake_away();
+            let mut server = serve_from(&mut app.tabs[0].client, &ctx, old, vec![item(60)]);
+            app.notify(&ctx);
+            assert_eq!(app.alert_count(), 1, "{kind:?}");
+            press(&mut app, &ctx, ("orchard", "Dismiss"));
+            assert!(commands(&mut server).is_empty());
+            let words = paint(&mut app, &ctx, vec![]);
+            let says =
+                |words: &[(String, Pos2)], what: &str| words.iter().any(|w| w.0.contains(what));
+            assert!(says(&words, HERE_ONLY), "{words:?}");
+            assert!(!says(&words, answer), "{words:?}");
+            assert_eq!(app.alert_count(), 0, "{kind:?}");
+            // It says the same again, and then another comes.
+            for (ago, count) in [(61, 0), (0, 1)] {
+                app.tabs[0].client.fake_away();
+                let _server = serve_from(&mut app.tabs[0].client, &ctx, old, vec![item(ago)]);
+                app.notify(&ctx);
+                assert_eq!(app.alert_count(), count, "{kind:?} from {ago} s ago");
+            }
+        }
+        for kind in [
+            InboxKind::Reply,
+            InboxKind::TestFailed,
+            InboxKind::Permission,
+        ] {
+            for read in [false, true] {
+                app.alerts = Center::default();
+                app.tabs[0].client.fake_away();
+                let item = waits(kind, "one", answer, "", 5);
+                let _server = serve_items(&mut app.tabs[0].client, &ctx, vec![item]);
+                app.notify(&ctx);
+                let row = &mut app.alerts.sources[0].rows[0];
+                if read {
+                    row.mark_read();
+                }
+                row.dismiss_pressed(Dismissed::Failed, Instant::now());
+                assert_eq!(app.alert_count(), usize::from(!read), "{kind:?}");
+                let words = paint(&mut app, &ctx, vec![]);
+                assert!(words.iter().any(|w| w.0 == answer), "{words:?}");
+                assert!(words.iter().any(|w| w.0 == NOT_SENT), "{words:?}");
+            }
+        }
+    }
+
+    /// A server that doesn't say which time it noted a request, from before 1.34: another
+    /// question under the same key is told by its kind and words, and is unread, with no word
+    /// of a Dismiss the last one had; the same one said again is quiet, and stays the same as
+    /// the server comes to say its occurrence. And a hundred of news never push out the one
+    /// request that needs the person (codex-review, #287).
+    #[test]
+    fn another_question_from_an_old_server_inherits_nothing() {
+        let lab = bookmark("");
+        let start = Instant::now();
+        let ask = |title: &str, occurrence: u64| Item {
+            title: title.into(),
+            occurrence,
+            ..item("a", true)
+        };
+        let mut center = Center::default();
+        let mut at = start;
+        let mut hear = |center: &mut Center, item: Item| {
+            at += Duration::from_secs(1);
+            center.sync(&lab, &[item], Some(at), true);
+        };
+        hear(&mut center, ask("Codex asks to run cargo publish", 0));
+        let row = &mut center.sources[0].rows[0];
+        row.mark_read();
+        row.dismiss_pressed(Dismissed::Unknown, start);
+        assert_eq!(row.refused, Some(NOT_DISMISSED));
+        // The same, and then the same with its occurrence known.
+        for occurrence in [0, 7] {
+            hear(
+                &mut center,
+                ask("Codex asks to run cargo publish", occurrence),
+            );
+            assert_eq!(center.unread(), 0, "{occurrence}");
+            assert!(center.sources[0].rows[0].refused.is_some());
+        }
+        hear(&mut center, ask("Codex asks to run cargo publish", 0));
+        hear(&mut center, ask("Codex asks to run rm -r target", 0));
+        assert_eq!(center.unread(), 1, "another question");
+        assert_eq!(center.sources[0].rows[0].refused, None);
+        assert_eq!(center.sources[0].rows.len(), 1);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hundred_of_news_leave_the_request_that_waits() {
+        use cellix_wire::InboxKind;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        let asks = "Claude asks to run cargo publish";
+        let mut inbox = vec![waits(InboxKind::Permission, "ask:1", asks, "Claude", 900)];
+        inbox.extend((0..100).map(|n| {
+            let key = format!("done:{n}");
+            waits(InboxKind::Finished, &key, "Codex finished its turn", "", 5)
+        }));
+        let _server = serve_items(&mut app.tabs[0].client, &ctx, inbox);
+        app.notify(&ctx);
+        assert_eq!(
+            app.alert_count(),
+            100,
+            "a hundred in all, the request first"
+        );
+        let rows = &app.alerts.sources[0].rows;
+        assert!(rows.iter().any(|r| r.item.title == asks && r.current));
+        let line = app.alerts.line(&app.tabs[0].entry).unwrap();
+        assert_eq!(line.want, cellix_components::want::Want::Approval);
+    }
+
+    /// A press on a card is on what it showed as the button went down: another request come in
+    /// its place before it's let go is neither dismissed, read nor opened, though it stands on
+    /// the same spot under the same key (codex-review, #287).
+    #[test]
+    #[cfg(unix)]
+    fn a_press_on_a_card_never_lands_on_what_came_since() {
+        use crate::cellix_view::fake;
+        use cellix_wire::{InboxKind, ServerMsg, Summary};
+        use std::io::Write;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        let ask = |occurrence: u64, title: &str| cellix_wire::InboxItem {
+            occurrence,
+            ..waits(InboxKind::Permission, "ask:1", title, "Claude", 5)
+        };
+        let next = "Claude asks to run rm -rf target";
+        for label in ["Dismiss", "Mark read", GO_TO_TAB] {
+            app.alerts = Center::default();
+            app.page = crate::Page::Notifications;
+            app.tabs[0].client.fake_away();
+            let first = ask(7, "Claude asks to run cargo publish");
+            let mut server = serve_items(&mut app.tabs[0].client, &ctx, vec![first]);
+            app.notify(&ctx);
+            let pos = button_at(&mut app, &ctx, ("orchard", label));
+            paint(&mut app, &ctx, pointer(pos, true));
+            // The agent asks something else while the button is down.
+            let before = app.tabs[0].client.alerts_at();
+            let summary = ServerMsg::Summary(Summary {
+                inbox: vec![ask(8, next)],
+                ..Summary::default()
+            });
+            server.write_all(&fake::bytes(&[summary])).unwrap();
+            let until = Instant::now() + Duration::from_secs(10);
+            while app.tabs[0].client.alerts_at() == before {
+                app.tabs[0].client.tick(&ctx);
+                assert!(Instant::now() < until, "{label}: never heard");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            app.notify(&ctx);
+            assert_eq!(
+                button_at(&mut app, &ctx, ("orchard", label)),
+                pos,
+                "{label}"
+            );
+            let words = paint(&mut app, &ctx, pointer(pos, false));
+            assert!(words.iter().any(|w| w.0 == next), "{label}: {words:?}");
+            assert!(commands(&mut server).is_empty(), "{label}");
+            assert_eq!(app.alert_count(), 1, "{label}: unread");
+            assert!(app.page == crate::Page::Notifications, "{label}");
+            // Pressed anew, it's the one shown.
+            if label == "Dismiss" {
+                press(&mut app, &ctx, ("orchard", label));
+                let told = cellix_wire::WireCommand::DismissShown {
+                    key: "ask:1".into(),
+                    occurrence: 8,
+                };
+                assert_eq!(commands(&mut server), [told]);
+            }
+        }
+    }
+
+    /// Every kind a workspace's summary can hold, two seconds and more in front of the person:
+    /// the row's line stays only for what an agent stands still for, or a run that failed; the
+    /// bell keeps what still waits on the person and an answer they haven't read; and the page
+    /// has it under Needs you only where it does (#287).
+    #[test]
+    #[cfg(unix)]
+    fn each_kind_reads_the_same_on_the_row_the_bell_and_the_page() {
+        use cellix_wire::InboxKind as Wire;
+        let ctx = Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = two_workspaces(dir.path(), &ctx);
+        // The kind, whether it needs the person, whether its line and its count outlast being
+        // seen in front.
+        let kinds = [
+            (Wire::Permission, true, true, 1),
+            (Wire::Question, true, true, 1),
+            (Wire::Plan, true, true, 1),
+            (Wire::Reply, false, true, 1),
+            (Wire::Finished, false, false, 0),
+            (Wire::TestFailed, false, true, 1),
+            (Wire::Context, false, false, 0),
+            (Wire::Clash, false, false, 0),
+        ];
+        for (kind, needs, line, count) in kinds {
+            app.tabs[0].client.fake_away();
+            app.alerts = Center::default();
+            let item = waits(kind, "one", "Something happened", "", 5);
+            let _server = serve_items(&mut app.tabs[0].client, &ctx, vec![item]);
+            let entry = app.tabs[0].entry.clone();
+            app.notify(&ctx);
+            assert_eq!(app.alert_count(), 1, "{kind:?}");
+            assert!(app.alerts.line(&entry).is_some(), "{kind:?}");
+            let now = Instant::now();
+            app.alerts.in_front(Some(&entry), now);
+            app.alerts.in_front(Some(&entry), now + SEEN);
+            assert_eq!(app.alert_count(), count, "{kind:?}");
+            assert_eq!(app.alerts.line(&entry).is_some(), line, "{kind:?}");
+            app.page = crate::Page::Notifications;
+            let words = paint(&mut app, &ctx, vec![]);
+            assert_eq!(words.iter().any(|w| w.0 == "Needs you"), needs, "{kind:?}");
+        }
     }
 }

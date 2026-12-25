@@ -1751,8 +1751,9 @@ same dot at the same size, where a dot half that size stood. What it says is the
 thing any of its tabs says, and the Agents icon's alert and the status bar count the same
 way: a tab asking stood beside a tile that said "done just now" once another agent's news from
 the same process had taken the asking one's place among the agents (`App::needing_you`). What
-waits in a workspace's Inbox and no tab's mark shows, an agent's answer to a comment, gives its
-tile the needs-you dot too, so the bar names where the next step is. A failed test run doesn't:
+waits in a workspace's Inbox and no tab's mark shows, as a plan to review, gives its tile the
+needs-you dot too, so the bar names where the next step is. An answer to a comment doesn't since
+24 December 2026 (#287), nor does a failed test run:
 it's news, listed with finished turns, since the agent that ran it works on and nothing waits on
 the person (11 December 2026, after a workspace said "needs you" for a run in an agent's own
 background that the person could do nothing about). So is what ended with the server on a
@@ -2940,6 +2941,20 @@ them only where every tab behind has room for a letter and the "…"; with less,
 the state stand side by side in its middle, on every tab behind alike: letters didn't tell
 Comments from Codex, and the marks do. Where there are pictures the Agents tab has the mark its icon at the
 top right has, and is cut short as an agent's tab is, its mark kept.
+Where the pane has the window's top row its header is the same at every width: the tabs from
+the pane's left inset, the + and the button that maximizes, then the five icons and the button
+that hides the pane at the right end, on the row's own colour. That's the pane maximized, or in
+a window with no room beside it and too short to stand it under the file. It's the same with
+Side pane on Left, since a pane with the window to itself has no side. Under 80 columns only the
+room shrinks, and it goes in this order: the tabs behind are cut, then stand at their marks, and
+the maximize button and the +
+give way as above, then the tab in front stands alone with its chevron; the icons stay until one tab
+hasn't 14 columns beside them, in a window under 31, where the five go together and the button
+that hides the pane stays: nothing that takes the five takes it. Under a file, under 80 columns, the five lead the pane's own header,
+as in VS Code's panel, and the top right keeps one icon that shows or hides the pane. That
+header was used maximized too up to 0.41.3, where the icons led the row in a dark box and the
+corner's icon was drawn over the hide button (the person's Desktop, two workspaces side by
+side, 2026-12-24). The icons' ground is the tab row's, never read off the cell beside them.
 The page's menu folds formatting and inserting into Format › and Insert ›, and the agents
 panel gives each agent one row under two lines of how-to. At every width a page keeps a
 cell for a comment's ◆ and one for a change's bar, and a long page scrolls past its end
@@ -3318,10 +3333,46 @@ a server whose welcome says it checks one (wire 1.34), and only its `Bye` says i
 took it and said nothing more is never reported stopped. Never a dead end, though: a server that
 can't count what it would end (one no window has opened yet, one in a window's own process) is
 stopped with whatever runs in it on the person's word, `--yes` or a yes to the CLI's question,
-by a one-time key the CLI leaves in the folder's own cache, which a window or an agent through
-the socket can't name; the server says what it ended before its goodbye (`Ended`, 1.34) and the
-CLI repeats it. A server from before 1.34, which can't check a token, is asked naming none on
-the same word, and without it the CLI says to add `--yes`. A step-down that keeps sessions refuses,
+by a one-time key the CLI leaves beside the folder's socket (and in its own cache folder, where
+Cellix up to 0.41.1 looks). With `--yes` that covers everything, also what couldn't be listed, and
+the CLI says so; only `--expect=TOKEN` never ends what wasn't listed. What was agreed to is never dropped:
+a server too old to check an expectation, one given or one shown and answered with a yes, isn't
+stopped, as another server runs there now than the one that listed it. The unchecked way for such
+a server stays only for a yes to whatever runs: `--yes` without `--expect`, or a yes to a question
+that said it couldn't list. The key is proof that
+something running as this user asked, not that a person did. Its gate is write access to the
+sockets folder: a client with the socket alone can't name one, but a process of this user's that
+can write there can, also one sandboxed away from `~/.cache`, which before 0.41.4 was the gate. It
+names the server it's for and when it was made, is good for one try within a minute, and is read
+only from a plain file that's this user's alone, in a folder that is. The CLI and the server share
+the socket, not always a cache: `XDG_CACHE_HOME` or `HOME` can differ between them (#285). So the
+CLI asks the server itself what a stop would end and where it keeps its sessions
+(`ServerFacts::kept`), and looks there for what runs on: reading, and connecting to each host's
+socket, on which it sends nothing. Only a real folder that's this user's and closed to others is
+looked in, or printed; else, as for a server from before 0.41.4, what it left couldn't be seen from
+here, and what runs in it is unknown, never none. What's said to run on after a stop comes from
+the look after it alone, with hosts told apart by their sockets, not their names. Whose cache a
+server is in is its own word alone, compared by what the folder is, not how it's spelled: a project
+marker only says where to ask. `server ls` and both `--all` take this command's cache's servers,
+and those its markers lead to that don't say; the rest are left out and named on standard error, or
+counted where they don't say their folder. A project is named only where that server's socket is
+the project's. `server ls FOLDER` asks that folder's. Options end at `--`, for each command alike.
+A server that answers and, asked twice, doesn't say whose it is may be another cache's: both `--all`
+leave it out. One that's there and doesn't answer is named, and `--all` isn't done then (exit 5, or 1
+where it couldn't be told). Only a socket that's gone, or refuses with no process holding it, is no
+server's: any process the system names as holding it counts, and a look that fails says it can't be
+told. macOS refuses a full queue as it does a dead socket, so all of the user's sockets are listed
+and compared as files, as `lsof` asked for a path finds only one bound by that spelling. The server a
+stop or a restart is about is chosen once, by its runtime and the process at the other end of the
+connection that said it, read as that's made. It says its runtime again in its welcome on the very
+connection that asks it to end; one of another major, which says none, has to be that process.
+Another there, or none, is asked nothing and never ended in its place. A server the list never asked,
+as the sessions folder is reached through a link or its project moved, is said to be that, and to be
+asked by its name only where that still names it. A folder's name is shown to a person with its control characters
+replaced, so a line break in it makes no line of its own; JSON holds it as it is.
+The server says
+what it ended before its goodbye (`Ended`, 1.34) and the CLI repeats it. A server from before 1.34, which can't check a token, is asked naming none
+only on that yes to whatever runs, and is otherwise left running, to be asked about again. A step-down that keeps sessions refuses,
 naming them, while something runs in the server itself, which would end with it; Restart says
 the refusal's reason, and only a server that doesn't answer is ended by force. Desktop offers
 Stop only on a row with a token, and its second press holds only while the token is the same,
@@ -4348,14 +4399,20 @@ side of the same work, by what changed.
 
 ### What a notification wants (#127)
 
-Every notification says at a glance what it wants of the person, one of four, the same in
+**"Needs you" is said only where something stands still until the person acts** (24 December
+2026, #287: "there is no action for me to take for these things"). `Want::needs_you` decides it,
+once, for the bar, the bell, the tile and Desktop: approval and a question do, the rest is news.
+
+Every notification says at a glance what it wants of the person, one of five, the same in
 Desktop, a pixel terminal and the cell tier (`cellix_components::want::Want`, the person's
 pick of three options on 18 December 2026): approval to give (a request for leave, a plan,
-Compass's yes), a question to answer, something that failed (a test run, two agents meeting),
-and something done (a finished turn, a reply, context news). Each has one colour from the
+Compass's yes), a question to answer, something that failed (a test run), something done (a
+finished turn, a reply, context news) and something to know (two agents wanting one port: NOTE,
+in a stronger shade of the news colour, so its pill is no paler than the rest, with the Ports
+icon, `!` on cells and in Desktop). Each has one colour from the
 theme, approval's amber (`Theme::approval`, apart from failure's red) and the accent, the red
 and the green; a verb in a pill of that colour, APPROVE, ANSWER, FAILED, DONE; and a shape of
-its own, a ring round a dot, a question mark, a cross, a tick, so the four differ without
+its own, a ring round a dot, a question mark, a cross, a tick, so they differ without
 colour. A row leads with its pill, every pill as wide as the widest verb's so the titles line
 up, with more than 8 px of air before the shape and after the verb; on cells the pill is the
 shape's character and the verb (`◉ APPROVE`, `? ANSWER`, `✗ FAILED`, `✓ DONE`; a plain
@@ -4395,7 +4452,16 @@ The first two tint the whole row in their colour, amber or red, and a selected r
 edge (the person's pick A on the #171 canvas). Done is news, so it stays calm. A row under
 about twenty characters' room says it short, "Claude 2 needs you". A finished turn counts as
 seen once its workspace has been in front for two seconds, and leaves the line and the bell's
-count together. Connection trouble and its Retry are still said first, and the dot at the right
+count together; an answer to a comment only once it's read, which its server says. Dismiss on a
+card tells the workspace's server, as the × in its own Notifications does (`DismissShown`), so its
+bar, the bell, the row and the card let go together, of that request alone; the agent isn't
+answered, and its next question is a new one: what's let go of is the question, by who asks
+it, a helper or the agent, and its words or its owner's occurrence, until that one asks it no more. A press on a card is on what the card showed as it began,
+so a request come in its place meanwhile is untouched. Where the server can't be told, one from
+before 1.34, what needs the person stays and says so, and news goes from this Desktop alone, which
+the page says ("Dismissed here only"). One that couldn't be sent, or was dismissed while its
+workspace was away and still stands there, shows again, read or unread as it was. Desktop alone had hidden
+them, and the bar went on saying "An agent needs you (3)" (#287). Connection trouble and its Retry are still said first, and the dot at the right
 is the connection's alone: green when connected, otherwise a hollow ring, never amber, as
 amber is for what needs the person. Not yet built: the canvas's "working" line, connection
 trouble moving up after 15 s with the last ask kept ("Offline · Claude 2 asked…"), and the
@@ -4609,18 +4675,34 @@ number, `PORT=3000`, `localhost:3000`, `http.server 8000`). Three things are sai
 - one's command names a port the other's process holds ("Codex and Claude Code both want
   port 3000", both named first, where a full bar cuts the rest), before its server fails or
   talks to the other's;
-- two tabs' processes have one file open to write, outside the agents' own settings and logs
-  (`~/.claude`, `~/.codex`, …) and not the agent program itself, whose logs two of one agent
-  share by design ("Claude Code and Codex both write dev.sqlite").
+- two tabs' processes have one file open to write, and not the agent program itself, whose logs
+  two of one agent share by design ("Claude Code and Codex both write dev.sqlite").
 
-Each is said once, as attention is: on the bar, in the inbox as its own kind (`Kind::Clash`,
-in the warning colour, counted with what needs the person, a notification when Cellix isn't in
+Some files are written together by design (`clash::Around::said`, #287). Whether a file is
+the project's comes first: its repository's checkout or a worktree, whole, though the workspace
+is a folder in it. There a file is said, unless git ignores it and its name ends as what a
+running program leaves does: a log, turned over too, a `.pid`, a database's journal, cargo's
+`.package-cache` and `.cargo-lock`, or a `.lock` that isn't a package manager's list of versions,
+as `Cargo.lock` is; or unless git ignores it and it's a database (`*.db`, `*.sqlite`,
+`*.sqlite3`) every writer of which is one tool, as there's nothing for the person to do about it.
+Outside the project those names are let pass, though not a database's, and so is a tool's own
+state, where every writer is that one tool and the file is where tools keep it: the agents' own folders, `~/.cargo`, `~/.npm`,
+`~/.cache`, macOS's Caches, Application Support and Logs, XDG's, or `~/.<the tool's name>`;
+never `~/.config` or `~/.ssh`. One tool is one program file, by its path; an agent's own is itself
+in any version and any of the layouts its installers use, each named in full (`clash::AGENTS`), as
+an update leaves two running at once. One unlike pair among the writers keeps it. Where git can't say
+which folders are the project's, the file is said.
+
+A file is said only on both agents' rows, in the quiet colour, as there's nothing for the person
+to do about it (24 December 2026, #287: three of them had read "An agent needs you (3)"). A port
+is news, said once: on the bar, in the inbox as its own kind (`Kind::Clash`, NOTE in the news
+colour, never counted with what needs the person, a notification when Cellix isn't in
 front, Go to Tab bringing the newcomer's tab forward), with the commands, cut to the program and
 its first words, and what goes wrong under it ("Codex's npm run dev will fail to start or reach
 Claude Code's node: give it another port"), and on each agent's row in the Agents list, under its
 name, in one shape, naming the other ("Wants port 3000, which Claude Code holds", "Holds port
-3000, which Codex wants"; an ask outranks it there). It leaves the inbox once the look no longer
-finds it. Elsewhere than macOS and Linux nothing is looked at.
+3000, which Codex wants"; an ask outranks it there). A row in several says the first, a port
+before a file, "and 1 more". It leaves the inbox once the look no longer finds it. Elsewhere than macOS and Linux nothing is looked at.
 
 The Agents and Comments toolbar icons use the alert colour themselves when attention is due.
 A separate dot above the icon crowded the header rule and covered the robot's antenna. The tab
@@ -4668,10 +4750,17 @@ lock screen.
 What waits for the person, in any workspace, is kept as it happens: an agent asking leave to
 run something, a plan to review, a finished turn, an agent's answer to a comment, a failed test
 run. Each workspace keeps its own list and drops what's dealt with (answered, approved, resolved,
-a passing run, or opened when it only wanted seeing). Notifications, a tab of the layer above
+a passing run, or opened when it only wanted seeing; an answer to a comment also once its
+own last words, or its picture where it's nothing else (not its name before it's been looked for, which
+is done as the answer comes and never by a draw; nor its author's name alone),
+have been in view in Comments,
+uncovered, in a frame the window in front has shown, or it's answered; another answer on the
+same comment never reads it, and deleting it settles it; opening its thread brings it into view
+and reads nothing by itself. Inside Claude Code's side pane only an answer or a dismissal reads
+one: Cellix is drawn there while the pane is put away too, and isn't told whether it's in view). Notifications, a tab of the layer above
 the workspaces (below), behind a bell at the right end of the status bar as in VS Code, lists
-them all, and a press goes to the workspace and opens the thing. Only an agent asking, a plan and
-an answer to a comment stand under NEEDS YOU; a finished turn and a failed test run are listed
+them all, and a press goes to the workspace and opens the thing. Only an agent asking and a plan
+stand under NEEDS YOU, with what Compass has; the rest is news, listed
 under FINISHED, and Clear finished lets both go. A test run is a part of a command (between
 `;`, `&&`, `||`, `|` and new lines) that starts with a test program, past its `VAR=value`
 settings and an `env`, `time` or `exec` (`hook::test_part`): until then any command holding one
@@ -4950,7 +5039,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   one not open here forgets it was open, as a tile's × does. A card of its own at the end opens
   the New Workspace picker. Three cards to a row from 120 columns, two from 70, else one.
 - **All projects**: Compass's (below), moved here whole.
-- **Notifications**: what needs the person (permission, a plan, an answer, and what Compass
+- **Notifications**: what needs the person (permission, a question, a plan, and what Compass
   has in a tracked project, grouped under the project's name, "Open in Compass" and no ×) under
   NEEDS YOU, finished turns under FINISHED, each grouped under its workspace's name in the order
   its newest came. Chips show All, Needs you or Finished with their counts, and "Every workspace
@@ -6241,7 +6330,7 @@ them again, decoded for the new one. The server refuses a root that isn't a trac
 | `cellix-doc` | Typeset math, PDF pages, HTML and LaTeX export, table editing |
 | `cellix-review` | Plans, diffs, comments, threads |
 | `cellix-agent` | Socket, hooks, IDE server |
-| `cellix-crossterm` | crossterm 0.29.0 with one fix and one question added, carried until upstream has them (below) |
+| `cellix-crossterm` | crossterm 0.29.0 with three fixes and two questions added, carried until upstream has them (below) |
 | `cellix` | Binary and app views |
 
 **We carry a fork of crossterm.** `cellix-crossterm` is crossterm 0.29.0 under another name;
@@ -6254,12 +6343,20 @@ while the loop spun on a stdin its own `poll()` saw readable. Now every token of
 taken before an event is returned. It's a crate of the workspace rather than a `[patch]`,
 because crates.io installs ignore `[patch]` and are one of the ways Cellix is installed, and it
 is published with the other crates at Cellix's version. Linux already reads through crossterm's
-`use-dev-tty` source, which polls and has no edge to lose. Its second is a question to both Unix
-sources, `event::partial`: whether part of a sequence has been read, of which `poll` says
+`use-dev-tty` source, which polls and has no edge to lose. Its second is to both Unix sources: with part of a
+sequence read they read again, and a terminal blocks, so the whole window stood still until the
+rest came, in a slow paste too. They ask first whether anything is there, and a terminal that has
+closed isn't read again in the same poll. And an Esc that ends a read is held for 50 ms, as the
+first byte of what a `[` goes on with: given at once, a focus change, a press or a paste cut there
+came as Esc and typed text. Any other byte, or none, leaves it the key. Once what joined it can
+only be the mouse's (`[<`), or begins a paste (`[2` to `[200~`), it has no such time: a paste's
+text would be typed, with its Enters. Till `[200~` is whole, only the rest of it goes on with it
+once the 50 ms are over, and an Esc never does: then it was keys, and what came is its own. Of ESC ESC the first is given at once and the second held so. Its third is a question
+to both, `event::partial`: whether part of a sequence has been read, of which `poll` says
 nothing. A frame isn't acknowledged while a key or a press has begun and not ended, for a second
 at most; a key pressed or a button going down that ends later is dropped by the parser
 (`event::expire_partial`), as nobody can say which screen it was for; anything else comes, such as
-the word that the window went behind another. A paste, or a letter of several bytes, is neither waited for nor dropped. When crossterm has both,
+the word that the window went behind another. A paste, or a letter of several bytes, is neither waited for nor dropped. When crossterm has them,
 `cellix` goes back to it and the crate is deleted.
 
 ## Clients draw the workspace (#115)
@@ -8182,8 +8279,8 @@ may start a broker. The client emits a ready report after its first frame. Windo
 uses a nonpersistent marker and cannot reattach to a vanished local ConPTY session.
 An independent shell has its own lifetime. Reconnect never replays input.
 
-While embedded, the inbox mirrors the latest hundred entries to Desktop using a
-bounded OSC report. It omits command details and comment bodies. The desktop keeps
+While embedded, the inbox mirrors a hundred entries at most to Desktop, what needs the
+person before any news and the newest of each, using a bounded OSC report. It omits command details and comment bodies. The desktop keeps
 read and dismissed state locally, labels stale sources and coalesces background
 system notifications without putting project content in a system banner. Returning
 to a workspace still requires a separate action to answer a prompt.

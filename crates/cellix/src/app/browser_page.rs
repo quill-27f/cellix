@@ -43,6 +43,7 @@ impl App {
             text,
             line: 1,
             removed: false,
+            thread: None,
         };
         if let Some(session) = self.dock.agent_mut() {
             let name = session.name.clone();

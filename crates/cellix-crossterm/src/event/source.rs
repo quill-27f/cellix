@@ -27,6 +27,17 @@ pub(crate) trait EventSource: Sync + Send {
         None
     }
     fn expire_partial(&mut self) {}
+    // cellix-crossterm: what `event::lone_esc` asks.
+    fn lone_esc(&self) -> Option<std::time::Instant> {
+        None
+    }
+    // And `event::begun`.
+    fn begun(&self) -> usize {
+        0
+    }
+    // For a test: an Esc's time is up now.
+    #[cfg(test)]
+    fn end_hold(&mut self) {}
 
     /// Returns a `Waker` allowing to wake/force the `try_read` method to return `Ok(None)`.
     #[cfg(feature = "event-stream")]

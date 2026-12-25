@@ -22,7 +22,12 @@ pub(crate) struct Raised {
     /// The button the question started at as it was asked: a window that gets it later
     /// starts there, not where another window's arrows have moved the pick since.
     pub start: usize,
+    /// The set of comments it was asked over (`App::threads_set`).
+    pub comments: u64,
 }
+
+/// Before the words of a question asked again.
+pub(super) const AGAIN: &str = "This changed since you were asked. ";
 
 impl App {
     /// Every unsaved file, at its revision.
@@ -43,6 +48,7 @@ impl App {
             dirty: self.unsaved_now(),
             reasked: false,
             start: self.asking.as_ref().map_or(0, |c| c.selected),
+            comments: self.threads_set,
         });
         self.question_seen.borrow_mut().clear();
         self.question_drawn.borrow_mut().clear();
@@ -122,6 +128,15 @@ impl App {
         {
             return Err(TOO_SMALL_TO_SAY.into());
         }
+        // A file it opens is for whoever answers, to stay in front of them.
+        if let Some(confirm) = self.asking.as_ref()
+            && matches!(confirm.buttons[index].1, Choice::OpenLeftComments)
+        {
+            self.asking = None;
+            self.raised = None;
+            self.choose(Choice::OpenLeftComments);
+            return Ok(());
+        }
         let Some(raised) = self.raised.clone() else {
             // Asked before questions had askers (nothing does now): as it always was.
             let confirm = self.asking.take().expect("counted above");
@@ -140,6 +155,26 @@ impl App {
         if matches!(choice, Choice::Cancel | Choice::ShowText(_)) {
             self.asking = None;
             self.raised = None;
+            self.choose(choice);
+            return Ok(());
+        }
+        if raised.comments != self.threads_set
+            && matches!(
+                choice,
+                Choice::DeleteComment(_) | Choice::DeleteReply(..) | Choice::PostAll
+            )
+        {
+            self.asking = None;
+            self.raised = None;
+            return Err("The comments were changed elsewhere since you were asked".into());
+        }
+        // Only about the comments and the file it was asked of, looked at again now.
+        if let Choice::SaveMine(asked) | Choice::TakeTheirs(asked) = &choice {
+            self.asking = None;
+            self.raised = None;
+            if !self.whose_still(asked) {
+                return self.ask_whose_again();
+            }
             self.choose(choice);
             return Ok(());
         }
@@ -175,14 +210,7 @@ impl App {
                     // Where it started when first asked, not where the pick has moved since.
                     again.start = raised.start;
                 }
-                // In words of its own, so it doesn't read as the question already answered;
-                // once, though it's asked again and again (Codex's batch 8 review, 1).
-                const AGAIN: &str = "This changed since you were asked. ";
-                if let Some(confirm) = app.asking.as_mut()
-                    && !confirm.detail.starts_with(AGAIN)
-                {
-                    confirm.detail = format!("{AGAIN}{}", confirm.detail);
-                }
+                app.say_asked_again();
                 Err("The files changed since this was asked: asked again".into())
             } else {
                 app.asking = None;
@@ -191,6 +219,37 @@ impl App {
                 Ok(())
             }
         })
+    }
+
+    /// In words of its own, so it doesn't read as the question already answered; once, though
+    /// it's asked again and again (Codex's batch 8 review, 1).
+    fn say_asked_again(&mut self) {
+        if let Some(confirm) = self.asking.as_mut()
+            && !confirm.detail.starts_with(AGAIN)
+        {
+            confirm.detail = format!("{AGAIN}{}", confirm.detail);
+        }
+    }
+
+    /// Whose comments are kept, asked afresh about what's there now, nothing having been moved.
+    /// Where they were saved meanwhile there's nothing left to ask.
+    pub(super) fn ask_whose_again(&mut self) -> Result<(), String> {
+        // Asked at a quit, that quit is over: the answer is about the comments.
+        self.cancel_desktop_quit();
+        self.discard_agreed.clear();
+        if self.threads_unsaved.borrow().is_none() {
+            self.say("Your comments were saved meanwhile. Nothing was changed");
+            return Ok(());
+        }
+        if self.ask_whose_comments() {
+            if let Some(again) = self.raised.as_mut() {
+                again.reasked = true;
+            }
+            self.say_asked_again();
+        } else {
+            self.say_done("");
+        }
+        Err("The comments changed since this was asked: asked again".into())
     }
 
     /// Runs `f` with editor `index` in this view's focused pane for that moment, as a window

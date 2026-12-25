@@ -114,6 +114,15 @@ impl<A: Choice> Item<A> {
         }
     }
 
+    /// A row that only says something, in its own letters: nothing to pick.
+    pub fn words_only(label: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            heading: false,
+            noted: true,
+            ..Self::heading(label)
+        }
+    }
+
     /// A heading over the rows after it.
     pub fn heading(label: impl Into<Cow<'static, str>>) -> Self {
         Self {

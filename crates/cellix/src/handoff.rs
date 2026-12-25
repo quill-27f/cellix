@@ -813,7 +813,7 @@ pub struct Link {
 }
 
 /// Puts `text` in single quotes for a POSIX shell.
-fn quote(text: &str) -> String {
+pub(crate) fn quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 

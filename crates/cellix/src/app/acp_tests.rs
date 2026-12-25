@@ -1128,6 +1128,58 @@ fn the_add_agent_dialog_offers_an_acp_agent() {
     );
 }
 
+/// A chat agent's box takes a pasted line as every box does, however the terminal ended it.
+#[test]
+#[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
+fn a_line_pasted_into_a_chat_agents_box_ends_as_one() {
+    #[cfg(unix)]
+    for pasted in ["one\rtwo", "one\r\ntwo", "one\ntwo"] {
+        let (_dir, mut app) = project();
+        let index = start(&mut app);
+        type_in(&mut app, "x");
+        app.handle(Event::Paste(pasted.into()));
+        let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+        assert_eq!(tab.input.text(), "xone\ntwo", "{pasted:?}");
+    }
+}
+
+/// A file dragged onto a chat agent's tab is named there letter for letter, a carriage return
+/// in its name too: it's no line pasted.
+#[test]
+#[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
+fn a_file_dragged_onto_a_chat_agent_keeps_its_name() {
+    #[cfg(unix)]
+    {
+        let (_dir, mut app) = project();
+        let index = start(&mut app);
+        let path = app.workspace.root().join("a\rb.png");
+        std::fs::write(&path, "picture").unwrap();
+        let (x, y) = (0..app.view.size.1)
+            .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
+            .find(|(x, y)| app.context_target(*x, *y) == Some(index))
+            .expect("somewhere the agent takes a file");
+        app.view.file_drag = Some(super::context_drop::FileDrag { path, moved: true });
+        app.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::Up,
+            x,
+            y,
+            fine_x: f32::from(x) + 0.5,
+            fine_y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        }));
+        let tab = app.dock.sessions[index].acp.as_mut().unwrap();
+        assert_eq!(tab.input.text(), "@a\rb.png ");
+        // Copied in a file manager and pasted into the box, too.
+        tab.input.clear();
+        let path = app.workspace.root().join("a\rb.png").display().to_string();
+        app.paste_copied_files(vec![path.clone()]);
+        let tab = app.dock.sessions[index].acp.as_ref().unwrap();
+        let escaped = cellix_term::clipboard::shell_escaped(&path);
+        assert!(escaped.contains("a\rb.png"), "{escaped:?}");
+        assert_eq!(tab.input.text(), escaped);
+    }
+}
+
 #[test]
 #[cfg_attr(not(unix), ignore = "the test adapter requires Python on Unix")]
 fn a_browser_comment_reaches_the_agent_without_submitting_the_persons_draft() {

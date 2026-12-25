@@ -178,7 +178,8 @@ fn placed(button: &Button, x: u16) -> Placed {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bar {
     Page(Dialect),
-    Notebook,
+    /// With the cells its kernel's words want at the far end, at their longest.
+    Notebook(u16),
     /// The one inside a Markdown box, as a to-do's description has: a note's tools, less
     /// the review's own (Comment and Track Changes), and nothing to export.
     Description,
@@ -191,7 +192,7 @@ fn reviews(tool: Tool) -> bool {
 
 /// The tools for a kind of document. A paper cites where a note has tasks.
 fn buttons(bar: Bar) -> impl Iterator<Item = &'static Button> {
-    let list: &'static [Button] = if bar == Bar::Notebook {
+    let list: &'static [Button] = if matches!(bar, Bar::Notebook(_)) {
         &NOTEBOOK_BUTTONS
     } else {
         &BUTTONS
@@ -205,6 +206,31 @@ fn buttons(bar: Bar) -> impl Iterator<Item = &'static Button> {
                 button
             }
         })
+}
+
+/// Where a notebook's words about its kernel end, from the row's right: two cells before Export.
+pub const KERNEL_WORDS_END: u16 = WIDTH + 3;
+
+/// Cells between the last button and those words, 8 px and more at any size of type.
+const KERNEL_WORDS_AIR: u16 = 2;
+
+/// Whether `row` has room for a notebook's words about its kernel beside every button. They give
+/// way before any button does, and then lead the menu at the end.
+pub fn kernel_words_fit(row: Rect, bar: Bar) -> bool {
+    let Bar::Notebook(words) = bar else {
+        return false;
+    };
+    let all = buttons(bar).map(|b| WIDTH + if b.gap { GAP } else { 0 });
+    let parts = [
+        1,
+        STYLES_WIDTH,
+        GAP,
+        KERNEL_WORDS_AIR,
+        words,
+        KERNEL_WORDS_END,
+    ];
+    let wanted: usize = parts.into_iter().chain(all).map(usize::from).sum();
+    wanted <= usize::from(row.w)
 }
 
 /// The buttons that fit in `row`, styles first and Export at the far end.
@@ -238,7 +264,18 @@ pub fn layout(row: Rect, bar: Bar) -> Vec<Placed> {
     let left: Vec<&Button> = buttons(bar)
         .filter(|b| !out.iter().any(|p| p.tool == b.tool))
         .collect();
+    // Without room for its kernel's words, a notebook's menu says them. The one left over, its
+    // Comment, keeps its place on the bar then, and the button before it goes in the menu.
+    let says = matches!(bar, Bar::Notebook(_)) && !kernel_words_fit(row, bar);
     match left.as_slice() {
+        [one] if says => {
+            if let Some(gives) = out.pop() {
+                end = gives.x + GAP + WIDTH;
+                out.push(placed(one, gives.x + GAP));
+            }
+            out.push(placed(&MORE, end));
+        }
+        _ if says => out.push(placed(&MORE, end + GAP)),
         [] => {}
         [one] => out.push(placed(one, end + GAP)),
         _ => out.push(placed(&MORE, end + GAP)),
@@ -499,7 +536,7 @@ mod tests {
             &mut grid,
             row,
             ("", &[], false),
-            Bar::Notebook,
+            Bar::Notebook(25),
             None,
             &theme,
         );
@@ -509,6 +546,47 @@ mod tests {
             .filter(|p| matches!(p, Paint::Hairline { .. }));
         let gaps = NOTEBOOK_BUTTONS.iter().filter(|b| b.gap).count();
         assert_eq!(lines.count(), gaps);
+    }
+
+    /// At any width a notebook's words about its kernel stand clear of the buttons, or give way
+    /// to a menu that says them, before any button does (#332).
+    #[test]
+    fn a_notebooks_kernel_words_never_reach_its_buttons() {
+        let words = 25;
+        let bar = Bar::Notebook(words);
+        let mut fitted = false;
+        let mut kept = 0;
+        for w in MIN_WIDTH + WIDTH + 2..140 {
+            let row = Rect::new(10, 1, w, 1);
+            let shown = layout(row, bar);
+            let more = shown.iter().any(|b| b.tool == Tool::More);
+            let fits = kernel_words_fit(row, bar);
+            assert_eq!(more, !fits, "{w}");
+            assert!(fits || !fitted, "{w}: it comes and goes");
+            fitted = fits;
+            for pair in shown.windows(2) {
+                assert!(pair[0].x + pair[0].width <= pair[1].x, "{w}: {pair:?}");
+            }
+            // Comment alone was never in the menu: it had the menu's place, and keeps one.
+            let hidden = overflow(row, bar);
+            assert_ne!(hidden, [("Comment", Tool::Comment)], "{w}");
+            if hidden == [("Table", Tool::Table)] {
+                kept += 1;
+                assert!(shown.iter().any(|b| b.tool == Tool::Comment), "{w}");
+            }
+            let ends = shown[shown.len() - 2];
+            assert!(ends.x + ends.width <= shown[shown.len() - 1].x, "{w}");
+            if fits {
+                assert!(hidden.is_empty(), "{w}");
+                let last = &shown[shown.len() - 2];
+                let begins = row.right() - KERNEL_WORDS_END - words;
+                assert!(last.x + last.width + 2 <= begins, "{w}: {last:?}");
+            }
+        }
+        assert!(fitted, "a wide bar has them");
+        assert!(kept > 0, "Table goes in the menu for Comment");
+        let row = Rect::new(0, 1, u16::MAX, 1);
+        assert!(!kernel_words_fit(row, Bar::Notebook(u16::MAX)));
     }
 
     #[test]

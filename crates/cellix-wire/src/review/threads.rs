@@ -2,6 +2,9 @@
 //! line, the agent and the writer answer under it. cellix-review keeps them in the project and
 //! re-exports these.
 
+use std::hash::{Hash, Hasher};
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use serde::{Deserialize, Serialize};
 
 /// Who the person at the keyboard is, in a thread.
@@ -21,8 +24,25 @@ pub fn addressed(what: &str) -> String {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+/// Which reply it is, while Cellix runs: no other has it, nor will after it's deleted. Made
+/// new with each reply, one read from a file or a doc too, and kept by its clones, so what's
+/// bound to a reply goes by this, never by its place or its words, which another may have.
+/// It isn't written anywhere: after a reload nothing is bound to a reply yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ReplyId(u64);
+
+impl Default for ReplyId {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
+    }
+}
+
+/// Two replies are equal when what they say and where they stand is, whichever they are.
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct Reply {
+    #[serde(skip)]
+    pub id: ReplyId,
     pub author: String,
     pub text: String,
     /// When it was written, in seconds since 1970; nothing for one kept before Cellix said.
@@ -41,9 +61,34 @@ pub struct Reply {
 }
 
 impl Reply {
+    /// All that's compared and hashed: everything but which reply it is.
+    #[allow(clippy::type_complexity)]
+    fn said(
+        &self,
+    ) -> (
+        &str,
+        &str,
+        u64,
+        &Option<Remote>,
+        &Option<Validation>,
+        &Option<Polished>,
+    ) {
+        let Self {
+            id: _,
+            author,
+            text,
+            at,
+            remote,
+            validation,
+            polished,
+        } = self;
+        (author, text, *at, remote, validation, polished)
+    }
+
     /// A reply written now.
     pub fn new(author: impl Into<String>, text: impl Into<String>) -> Self {
         Self {
+            id: ReplyId::default(),
             author: author.into(),
             text: text.into(),
             at: now(),
@@ -51,6 +96,20 @@ impl Reply {
             validation: None,
             polished: None,
         }
+    }
+}
+
+impl PartialEq for Reply {
+    fn eq(&self, other: &Self) -> bool {
+        self.said() == other.said()
+    }
+}
+
+impl Eq for Reply {}
+
+impl Hash for Reply {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.said().hash(state);
     }
 }
 
@@ -63,6 +122,11 @@ pub struct Remote {
     pub id: String,
     #[serde(default)]
     pub state: Sent,
+    /// It was being posted by a Cellix that isn't this one now, or by this one before it was
+    /// closed: whether the doc has it can't be known here. Never in the file, where it stays
+    /// posting, as another Cellix may be at it still.
+    #[serde(skip)]
+    pub doubted: bool,
 }
 
 impl Remote {
@@ -76,7 +140,18 @@ impl Remote {
         Self {
             id: id.into(),
             state: Sent::Posted { at },
+            doubted: false,
         }
+    }
+
+    /// On its way to the doc now, sent from here.
+    pub fn posting(&self) -> bool {
+        self.state == Sent::Posting && !self.doubted
+    }
+
+    /// The doc has it, or is being sent it from here: it isn't posted again.
+    pub fn fixed(&self) -> bool {
+        self.posting() || matches!(self.state, Sent::Posted { .. })
     }
 
     /// Not on the doc yet: a draft, or one whose post failed, which is still a draft.
@@ -196,6 +271,12 @@ pub struct Thread {
     /// How many replies it had when an agent was last told of it.
     #[serde(default)]
     pub told: Option<usize>,
+    /// It's on a plan, for the agent that asked, until the plan's answer takes it along: it
+    /// waits for no other, whatever is replied. Only a press on its own Send gives it to one.
+    /// `told` counts the person's replies meanwhile, so a Cellix from before this field, which
+    /// leaves it out, gives it to none either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_plan: bool,
     /// Someone pressed Ask Agent, and no agent has it yet.
     #[serde(default)]
     pub asked: bool,
@@ -318,7 +399,13 @@ impl Thread {
         self.remote.is_none()
             && !self.resolved
             && self.told != Some(self.replies.len())
+            && !self.for_plan
             && last.is_none_or(|r| r.author == YOU)
+    }
+
+    /// Whether an agent was told of all that's on it, and not only kept from it (`for_plan`).
+    pub fn all_told(&self) -> bool {
+        !self.for_plan && self.told == Some(self.replies.len())
     }
 
     /// The agent that says it did what the comment asks, while that's the last word on it and

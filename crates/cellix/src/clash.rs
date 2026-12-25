@@ -8,6 +8,7 @@
 //!
 //! On macOS `lsof` says what a process has open; on Linux `/proc` does. `ps` gives the tree.
 
+use cellix_render::{Font, Measure};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -51,6 +52,17 @@ impl Clash {
             Clash::Port { port, .. } | Clash::Wants { port, .. } => format!("clash:port:{port}"),
             Clash::File { path, .. } => format!("clash:file:{}", path.display()),
         }
+    }
+
+    /// Whether `other` is this clash still: the same port or file, met the same way by the same
+    /// two. Where both do the same, whichever is named first; who holds a port and who wants it
+    /// is an order, and swapped it's another clash, with another to go to.
+    pub fn same(&self, other: &Self) -> bool {
+        let (mine, theirs) = (self.agents(), other.agents());
+        let ordered = matches!(self, Clash::Wants { .. });
+        self.key() == other.key()
+            && std::mem::discriminant(self) == std::mem::discriminant(other)
+            && (mine == theirs || (!ordered && mine == (theirs.1, theirs.0)))
     }
 
     /// The two agents, the one to go to first: the newcomer that wants the port, or the
@@ -129,6 +141,48 @@ impl Clash {
     }
 }
 
+/// An agent's line that says it meets another (`line_for`, and how many more there are) as it
+/// fits in `room`: the file's name is cut first, then whom it's shared with goes, and how many
+/// more there are is never cut, or one file is all it seems. None for any other words. Read
+/// from the words, which are all a window attached to a workspace is sent.
+pub fn fit(line: &str, room: f32, font: Font, measure: &dyn Measure) -> Option<String> {
+    let counted = line.strip_suffix(" more").and_then(|said| {
+        let (said, count) = said.rsplit_once(" and ")?;
+        (count.parse::<usize>().ok()).map(|_| line.split_at(said.len()))
+    });
+    let (said, more) = counted.unwrap_or((line, ""));
+    let (does, who) = if said.ends_with(" does") {
+        said.split_at(said.rfind(", as ")?)
+    } else if said.ends_with(" wants") || said.ends_with(" holds") {
+        said.split_at(said.rfind(", which ")?)
+    } else {
+        return None;
+    };
+    // A port is said whole; what's written is a file, whose name may be any length.
+    let (does, file) = match does.find("Writes ") {
+        Some(at) => does.split_at(at + "Writes ".len()),
+        None => (does, ""),
+    };
+    let fits = |said: &String| measure.width(said, font) <= room;
+    let cut = |who: &str| {
+        let ends = (file.char_indices().rev().map(|(at, _)| at)).take_while(|at| *at > 0);
+        ends.map(|at| format!("{does}{}…{who}{more}", file[..at].trim_end()))
+            .find(fits)
+    };
+    let least = || {
+        let left = (room - measure.width(more, font)).max(0.0);
+        let does = crate::context::elide_in(does.trim_end(), left, font, measure);
+        format!("{does}{more}")
+    };
+    Some(
+        (Some(line.to_string()).filter(fits))
+            .or_else(|| cut(who))
+            .or_else(|| Some(format!("{does}{file}{more}")).filter(fits))
+            .or_else(|| cut(""))
+            .unwrap_or_else(least),
+    )
+}
+
 fn file_name(path: &Path) -> String {
     path.file_name().map_or_else(
         || path.display().to_string(),
@@ -181,8 +235,8 @@ pub enum Open {
 pub type Processes = HashMap<u32, (u32, String)>;
 
 /// Looks now: each tab's tree, what it listens on and writes, and the ports its commands
-/// name; and where two tabs meet.
-pub fn look(tabs: &[Tab]) -> Vec<Clash> {
+/// name; and where two tabs meet. `root` is the project's folder.
+pub fn look(tabs: &[Tab], root: &Path) -> Vec<Clash> {
     if tabs.len() < 2 {
         return Vec::new();
     }
@@ -190,7 +244,284 @@ pub fn look(tabs: &[Tab]) -> Vec<Clash> {
     let trees: Vec<Vec<u32>> = tabs.iter().map(|t| tree(&processes, t.pid)).collect();
     let all: Vec<u32> = trees.iter().flatten().copied().collect();
     let open = open_by(&all);
-    clashes(tabs, &trees, &processes, &open)
+    let home = std::env::var_os("HOME").map(|home| real(home.into()));
+    let around = Around {
+        states: home.as_deref().map(state_places).unwrap_or_default(),
+        home,
+        project: &|| project_folders(root),
+        ignored: &cellix_review::ignored,
+        runs: &crate::hold::program_of,
+    };
+    clashes(tabs, &trees, &processes, &open, &around)
+}
+
+/// What a look at files goes by besides the processes.
+pub struct Around<'a> {
+    pub home: Option<PathBuf>,
+    /// Where tools keep their own state (`state_places`).
+    pub states: Vec<PathBuf>,
+    /// The project's folders, its worktrees' too; none when that can't be told.
+    pub project: &'a dyn Fn() -> Option<Vec<PathBuf>>,
+    /// Those of some files that git ignores, asked once in the project's folder that holds them.
+    pub ignored: &'a dyn Fn(&Path, &[PathBuf]) -> Vec<PathBuf>,
+    /// The program file a process runs, where the system says.
+    pub runs: &'a dyn Fn(u32) -> Option<PathBuf>,
+}
+
+/// Whether a file agents write together is said.
+enum Said {
+    Yes,
+    No,
+    /// Unless git ignores it, by this folder of the project.
+    UnlessIgnored(PathBuf),
+}
+
+impl Around<'_> {
+    /// Whether `path`, which agents write together, is said, or is no clash by design (#287).
+    /// Whether it's the project's comes first: there only what a running program leaves is let
+    /// pass, by its name, or a database the one `tool` writes, and only where git ignores it.
+    /// Outside, that is too, and so is a tool's own state where tools keep it, written by the
+    /// one `tool` alone. Where it can't be told which folders are the project's, it's said.
+    fn said<'f>(
+        &self,
+        path: &Path,
+        tool: Option<&str>,
+        folders: impl FnOnce() -> Option<&'f [PathBuf]>,
+    ) -> Said {
+        let runtime = runtime(path);
+        let own = tool.is_some_and(|tool| self.tools_own(path, tool));
+        let kept = tool.is_some() && database(path);
+        if !(runtime || own || kept) {
+            return Said::Yes;
+        }
+        let Some(folders) = folders() else {
+            return Said::Yes;
+        };
+        // A worktree can be in the project's own folder: the nearest holds it.
+        let holds = (folders.iter())
+            .filter(|folder| path.starts_with(folder))
+            .max_by_key(|folder| folder.components().count());
+        match holds {
+            Some(folder) if runtime || kept => Said::UnlessIgnored(folder.clone()),
+            Some(_) => Said::Yes,
+            None if runtime || own => Said::No,
+            None => Said::Yes,
+        }
+    }
+
+    /// Whether it's where `tool` keeps its own state: one of the known places, or the folder
+    /// of its own name in the home folder. The person's settings are never.
+    fn tools_own(&self, path: &Path, tool: &str) -> bool {
+        let settings = |home: &PathBuf| {
+            [".config", ".ssh"]
+                .iter()
+                .any(|name| path.starts_with(home.join(name)))
+        };
+        let named =
+            |home: &PathBuf| !tool.is_empty() && path.starts_with(home.join(format!(".{tool}")));
+        !self.home.as_ref().is_some_and(settings)
+            && (self.states.iter().any(|place| path.starts_with(place))
+                || self.home.as_ref().is_some_and(named))
+    }
+}
+
+/// The path as `lsof` and `/proc` name it.
+fn real(path: PathBuf) -> PathBuf {
+    dunce::canonicalize(&path).unwrap_or(path)
+}
+
+/// Where tools keep their own state under `home`: the agents' folders, the package managers'
+/// caches, the system's places for it, and where XDG's variables say.
+fn state_places(home: &Path) -> Vec<PathBuf> {
+    let known = [
+        ".claude",
+        ".claude.json",
+        ".codex",
+        ".gemini",
+        ".cursor",
+        ".kiro",
+        ".copilot",
+        ".cargo",
+        ".npm",
+        ".cache",
+        ".local/share",
+        ".local/state",
+        "Library/Caches",
+        "Library/Application Support",
+        "Library/Logs",
+    ];
+    let said = ["XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"];
+    let said = (said.iter())
+        .filter_map(|name| std::env::var_os(name).map(PathBuf::from))
+        .filter(|place| place.is_absolute() && !home.starts_with(place));
+    (known.iter().map(|name| home.join(name)))
+        .chain(said)
+        .map(real)
+        .collect()
+}
+
+/// The folders of the project `root` is in, as `lsof` and `/proc` name them: its repository's
+/// checkout and worktrees whole, though `root` is a folder in one, or `root` alone outside a
+/// repository. None when git can't say.
+fn project_folders(root: &Path) -> Option<Vec<PathBuf>> {
+    let root = real(root.to_path_buf());
+    let none = |folder: &Path| {
+        let there = std::fs::symlink_metadata(folder.join(".git"));
+        there.is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+    };
+    if root.ancestors().all(none) {
+        return Some(vec![root]);
+    }
+    #[cfg(unix)]
+    let listed = cellix_review::registered_checkouts(&root);
+    #[cfg(not(unix))]
+    let listed: Option<Vec<PathBuf>> = None;
+    let mut folders: Vec<PathBuf> = listed?.into_iter().map(real).collect();
+    // A folder in a checkout listed is that checkout's: as one of its own, git would be asked
+    // twice about one checkout.
+    if !folders.iter().any(|folder| root.starts_with(folder)) {
+        folders.push(root);
+    }
+    Some(folders)
+}
+
+/// Where the agents' own installers put their programs with a version in the path, each named
+/// in full from its last fixed folder to the program itself. `<version>` is `2.1.3` alone;
+/// `<slot>` may have a build or a platform after it, `2.1.3@<hash>.<n>` or
+/// `0.50.0-aarch64-apple-darwin`. Npm's packages have no version in their path.
+const AGENTS: [(&str, &str); 10] = [
+    ("claude", ".local/share/claude/versions/<version>"),
+    (
+        "claude",
+        ".local/share/claude/versions/bundles/<slot>/claude.app/Contents/MacOS/claude",
+    ),
+    ("claude", "Caskroom/claude-code/<version>/claude"),
+    (
+        "codex",
+        ".codex/packages/standalone/releases/<slot>/bin/codex",
+    ),
+    (
+        "codex",
+        ".codex/packages/app-server-daemon/releases/<slot>/bin/codex",
+    ),
+    ("codex", "Caskroom/codex/<version>/codex"),
+    (
+        "codex",
+        "Caskroom/codex/<version>/codex-aarch64-apple-darwin",
+    ),
+    (
+        "codex",
+        "Caskroom/codex/<version>/codex-x86_64-apple-darwin",
+    ),
+    ("codex", "Cellar/codex/<version>/bin/codex"),
+    ("gemini", "Cellar/gemini-cli/<version>/bin/gemini"),
+];
+
+/// Which program a file is, and what it's called. It's the file's own path: two of one name in
+/// two places are two programs. Only an agent's own, in one of the `AGENTS` layouts, is the
+/// same one in any version and any of its layouts, as an update leaves two running at once.
+fn program(file: &Path) -> (PathBuf, String) {
+    let text = file.to_string_lossy();
+    // Linux says so of one an update has since taken away; elsewhere that's its name.
+    let gone = text
+        .strip_suffix(" (deleted)")
+        .filter(|_| cfg!(target_os = "linux"));
+    let parts: Vec<&str> = gone.unwrap_or(&text).split('/').collect();
+    let laid = |layout: &str| {
+        let layout: Vec<&str> = layout.split('/').collect();
+        parts.len() > layout.len()
+            && (parts[parts.len() - layout.len()..].iter().zip(layout)).all(|(part, named)| {
+                match named {
+                    "<version>" => version(part),
+                    "<slot>" => slot(part),
+                    named => *part == named,
+                }
+            })
+    };
+    match AGENTS.iter().find(|(_, layout)| laid(layout)) {
+        // No path of a file's own, which is whole.
+        Some((agent, _)) => (PathBuf::from(agent), agent.to_string()),
+        None => (file.to_path_buf(), file_name(file).to_ascii_lowercase()),
+    }
+}
+
+/// Whether it's a version, digits and dots alone: `2.1.3`.
+fn version(part: &str) -> bool {
+    let numbers: Vec<&str> = part.split('.').collect();
+    let number = |n: &&str| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    numbers.len() == 3 && numbers.iter().all(number)
+}
+
+/// Whether it's a version as an agent's own installer names its folder: alone, with its build
+/// (`2.1.3@<hash>.<n>`), or with the platform (`0.50.0-aarch64-apple-darwin`).
+fn slot(part: &str) -> bool {
+    let hex = |w: &str| !w.is_empty() && w.bytes().all(|b| b.is_ascii_hexdigit());
+    let platforms = [
+        "aarch64-apple-darwin",
+        "x86_64-apple-darwin",
+        "aarch64-unknown-linux-musl",
+        "x86_64-unknown-linux-musl",
+        "aarch64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu",
+    ];
+    if let Some((number, build)) = part.split_once('@') {
+        return version(number) && build.split_once('.').is_some_and(|(a, b)| hex(a) && hex(b));
+    }
+    match part.split_once('-') {
+        Some((number, platform)) => version(number) && platforms.contains(&platform),
+        None => version(part),
+    }
+}
+
+/// Whether a file is a database by its name's end.
+fn database(path: &Path) -> bool {
+    let name = file_name(path).to_ascii_lowercase();
+    [".db", ".sqlite", ".sqlite3"]
+        .iter()
+        .any(|end| name.ends_with(end))
+}
+
+/// Whether a file is one a running program leaves beside its work, by its name's end: a log,
+/// turned over too (`x.log.1`, `x.log.2026-12-24`), a process id, a database's journal, cargo's
+/// locks on its cache and a build folder, or a lock that isn't a package manager's list of versions, which is source.
+fn runtime(path: &Path) -> bool {
+    let name = file_name(path).to_ascii_lowercase();
+    let turned = name.split_once(".log.").is_some_and(|(_, rest)| {
+        let rest = rest.strip_suffix(".gz").unwrap_or(rest);
+        rest.starts_with(|c: char| c.is_ascii_digit())
+            && (rest.chars()).all(|c| c.is_ascii_digit() || matches!(c, '-' | '_' | '.'))
+    });
+    let versions = [
+        "cargo.lock",
+        "yarn.lock",
+        "poetry.lock",
+        "uv.lock",
+        "gemfile.lock",
+        "flake.lock",
+        "pipfile.lock",
+        "pdm.lock",
+        "pixi.lock",
+        "composer.lock",
+        "bun.lock",
+        "deno.lock",
+        "mix.lock",
+        "rebar.lock",
+        "pubspec.lock",
+        "podfile.lock",
+        "shard.lock",
+        "chart.lock",
+        "buf.lock",
+        "mise.lock",
+        "devenv.lock",
+        "conan.lock",
+        "paket.lock",
+    ];
+    let ends = [".log", ".pid", "-wal", "-shm", "-journal"];
+    turned
+        || ends.iter().any(|end| name.ends_with(end))
+        || name == ".package-cache"
+        || name == ".cargo-lock"
+        || (name.ends_with(".lock") && !versions.contains(&name.as_str()))
 }
 
 /// Where two tabs meet, from what each one's tree has open and its commands say.
@@ -199,6 +530,7 @@ pub fn clashes(
     trees: &[Vec<u32>],
     processes: &Processes,
     open: &HashMap<u32, Vec<Open>>,
+    around: &Around,
 ) -> Vec<Clash> {
     let command = |pid: u32| {
         processes
@@ -215,7 +547,7 @@ pub fn clashes(
             for item in open.get(pid).into_iter().flatten() {
                 match item {
                     Open::Listen(port) => ports.entry(*port).or_default().push((index, *pid)),
-                    Open::Write(path) if *pid != tabs[index].pid && !ordinary(path) => {
+                    Open::Write(path) if *pid != tabs[index].pid && !device(path) => {
                         files.entry(path.clone()).or_default().push((index, *pid))
                     }
                     Open::Write(_) => {}
@@ -260,11 +592,44 @@ pub fn clashes(
             }
         }
     }
+    // Asked of git once a look, and only where a file may be let pass.
+    let project = std::cell::OnceCell::new();
+    let mut met = Vec::new();
+    let mut asked: BTreeMap<PathBuf, Vec<PathBuf>> = BTreeMap::new();
     for (path, writers) in files {
-        let Some(&first) = writers.first() else {
-            continue;
+        let mut pairs = (writers.iter().enumerate())
+            .flat_map(|(at, one)| writers[at + 1..].iter().map(move |two| (*one, *two)))
+            .filter(|(one, two)| one.0 != two.0);
+        // Two running different programs, whichever writers they are, before two of one tool.
+        // One whose program can't be told is unlike any other.
+        let runs = |pid: u32| (around.runs)(pid).map(|file| program(&file));
+        let unlike = |(one, two): &((usize, u32), (usize, u32))| {
+            let one = runs(one.1);
+            one.is_none() || one != runs(two.1)
         };
-        if let Some(&second) = writers.iter().find(|w| w.0 != first.0) {
+        let (pair, tool) = match pairs.clone().find(unlike) {
+            Some(pair) => (pair, None),
+            None => match pairs.next() {
+                Some(pair) => (pair, runs(pair.0.1).map(|(_, tool)| tool)),
+                None => continue,
+            },
+        };
+        let folders = || project.get_or_init(|| (around.project)()).as_deref();
+        match around.said(&path, tool.as_deref(), folders) {
+            Said::Yes => {}
+            Said::No => continue,
+            Said::UnlessIgnored(folder) => {
+                asked.entry(folder).or_default().push(path.clone());
+            }
+        }
+        met.push((path, pair));
+    }
+    // One git for each of the project's folders, whatever the number of files.
+    let ignored: HashSet<PathBuf> = (asked.iter())
+        .flat_map(|(folder, paths)| (around.ignored)(folder, paths))
+        .collect();
+    for (path, (first, second)) in met {
+        if !ignored.contains(&path) {
             found.push(Clash::File {
                 path,
                 first: named(first),
@@ -275,29 +640,11 @@ pub fn clashes(
     found
 }
 
-/// Files that are open to write in every program and meet by design: terminals, the null
-/// device, and the agents' own settings and logs under the home folder.
-fn ordinary(path: &Path) -> bool {
-    let text = path.to_string_lossy();
-    if text.starts_with("/dev/") || text.starts_with("/proc/") || text.starts_with("/sys/") {
-        return true;
-    }
-    let Some(home) = std::env::var_os("HOME").map(PathBuf::from) else {
-        return false;
-    };
-    let own = [
-        ".claude",
-        ".claude.json",
-        ".codex",
-        ".gemini",
-        ".cursor",
-        ".kiro",
-        ".copilot",
-    ];
-    path.strip_prefix(&home)
-        .ok()
-        .and_then(|rest| rest.components().next())
-        .is_some_and(|first| own.iter().any(|o| first.as_os_str() == *o))
+/// Files that are open to write in every program: terminals, the null device.
+fn device(path: &Path) -> bool {
+    ["/dev", "/proc", "/sys"]
+        .iter()
+        .any(|at| path.starts_with(at))
 }
 
 /// The ports a command line names for itself: `--port 3000`, `--port=3000`, `-p 3000`,
@@ -610,6 +957,493 @@ mod tests {
         assert!(!found.contains_key(&5552), "connected, not listening");
     }
 
+    /// Whether two agents are said to clash on `path`, where the first's processes run `one` and
+    /// the second's `two`, program files each ("" where it can't be told), and all write it.
+    /// The project is ~/shop and its worktree ~/shop-fix, or can't be told; git ignores what's
+    /// under a `target`.
+    fn said(path: &str, one: &[&str], two: &[&str], told: bool) -> bool {
+        let home = PathBuf::from("/home/ana");
+        let tab = |name: &str, pid| Tab {
+            name: name.into(),
+            pid,
+        };
+        let tabs = [tab("Claude Code", 100), tab("Codex", 200)];
+        let mut processes = Processes::new();
+        let mut trees = Vec::new();
+        let mut open = HashMap::new();
+        let mut files = HashMap::new();
+        for (tab, commands) in tabs.iter().zip([one, two]) {
+            processes.insert(tab.pid, (1, tab.name.clone()));
+            let mut tree = vec![tab.pid];
+            for (pid, command) in (tab.pid + 1..).zip(commands) {
+                processes.insert(pid, (tab.pid, command.to_string()));
+                open.insert(pid, vec![Open::Write(path.into())]);
+                files.insert(pid, PathBuf::from(command));
+                tree.push(pid);
+            }
+            trees.push(tree);
+        }
+        let around = Around {
+            states: state_places(&home),
+            home: Some(home),
+            project: &|| told.then(|| vec!["/home/ana/shop".into(), "/home/ana/shop-fix".into()]),
+            ignored: &|folder, paths| {
+                let target = folder.join("target");
+                (paths
+                    .iter()
+                    .filter(|path| path.starts_with(&target))
+                    .cloned())
+                .collect()
+            },
+            runs: &|pid| files.get(&pid).filter(|f| f.is_absolute()).cloned(),
+        };
+        let found = clashes(&tabs, &trees, &processes, &open, &around);
+        assert!(
+            found.iter().all(|c| matches!(c, Clash::File { .. })),
+            "{found:?}"
+        );
+        !found.is_empty()
+    }
+
+    /// Whether a file is the project's comes first: there everything is said but what a
+    /// running program leaves and git ignores. Outside, that and a tool's own state in the
+    /// places tools keep it, written by that tool alone, is by design (#287).
+    #[test]
+    fn a_tools_own_state_logs_and_locks_are_no_clash() {
+        let memo = ["/opt/bin/memo-mcp"];
+        let is_said = |path: &str| said(path, &memo, &memo, true);
+        for path in [
+            // The project's own, by whatever name: versions, source, a log git keeps.
+            "/home/ana/shop/Cargo.lock",
+            "/home/ana/shop/target/Cargo.lock",
+            "/home/ana/shop-fix/yarn.lock",
+            "/home/ana/shop/poetry.lock",
+            "/home/ana/shop/src/audit.log.ts",
+            "/home/ana/shop/target/audit.log.ts",
+            "/home/ana/shop/.package-cache.json",
+            "/home/ana/shop/dev.log",
+            "/home/ana/shop/dev.log.1",
+            "/home/ana/shop/build.lock",
+            "/home/ana/shop/dev.sqlite",
+            "/home/ana/shop-fix/dev.sqlite",
+            "/home/ana/shop/debug/.cargo-lock",
+            // Outside it, what's nobody's state: settings, a shared database.
+            "/home/ana/.config/nvim/init.lua",
+            "/home/ana/.ssh/config",
+            "/home/ana/.other/state.db",
+            "/home/ana/notes/state.db",
+            "/srv/shared/dev.sqlite",
+            "/srv/shared/Cargo.lock",
+        ] {
+            assert!(is_said(path), "{path}");
+        }
+        for path in [
+            "/home/ana/shop/target/dev.log",
+            "/home/ana/shop/target/dev.log.2026-12-24",
+            "/home/ana/shop/target/build.lock",
+            "/home/ana/shop/target/dev.sqlite-wal",
+            "/home/ana/shop/target/debug/.cargo-lock",
+            // One tool's database that git ignores: nothing for the person to do.
+            "/home/ana/shop/target/state.db",
+            "/home/ana/shop-fix/target/dev.sqlite",
+            "/home/ana/shop/target/dev.sqlite3",
+            "/home/ana/shop-fix/target/server.pid",
+            "/home/ana/.cargo/.package-cache",
+            "/home/ana/logs/claude.log.2026-12-24",
+            "/srv/shared/dev.log",
+            "/home/ana/.memo-mcp/state.db",
+            "/home/ana/.cache/memo/state.db",
+            "/home/ana/.codex/state.db",
+            "/home/ana/Library/Application Support/memo/state.db",
+            "/dev/null",
+        ] {
+            assert!(!is_said(path), "{path}");
+        }
+        // A database git ignores, written by two programs, is said; one it doesn't is above.
+        let ignored = "/home/ana/shop/target/state.db";
+        assert!(said(ignored, &memo, &["/usr/bin/sqlite3"], true));
+        // Two tools in one tool's place.
+        let state = "/home/ana/.cache/memo/state.db";
+        assert!(said(state, &memo, &["/usr/bin/sqlite3"], true));
+    }
+
+    /// The same program is the same file: two of one name are two, and one that can't be told
+    /// is unlike any. An agent's own is itself in any version, where it's installed.
+    #[test]
+    fn a_program_is_known_by_its_file_and_an_agents_in_any_version() {
+        let state = "/home/ana/shop/target/state.db";
+        let (import, report) = ("/opt/import/bin/server", "/opt/report/bin/server");
+        assert!(said(state, &[import], &[report], true));
+        assert!(!said(state, &[import], &[import], true));
+        assert!(said(state, &[""], &[""], true), "neither can be told");
+        assert!(said(state, &[import], &[""], true));
+        let claude = |version: &str| format!("/home/ana/.local/share/claude/versions/{version}");
+        let (old, new) = (claude("2.1.3"), claude("2.2.0"));
+        assert!(!said(state, &[&old], &[&new], true));
+        assert!(!said("/home/ana/.claude/state.db", &[&old], &[&new], true));
+        let codex = |version: &str| format!("/opt/homebrew/Caskroom/codex/{version}/codex");
+        assert!(!said(state, &[&codex("0.50.0")], &[&codex("0.51.0")], true));
+        assert!(said(state, &[&old], &[&codex("0.50.0")], true));
+        let gemini = |version: &str| format!("/usr/local/Cellar/gemini-cli/{version}/bin/gemini");
+        assert!(!said(
+            state,
+            &[&gemini("0.9.0")],
+            &[&gemini("0.10.0")],
+            true
+        ));
+        // As the agents' own installers lay them out on a Mac, two versions after an update.
+        let bundle = |slot: &str, file: &str| {
+            format!("/home/ana/.local/share/claude/versions/bundles/{slot}/{file}")
+        };
+        let app = "claude.app/Contents/MacOS/claude";
+        let (old, new) = (
+            "2.1.358@2e91923ba1d1.7160785e",
+            "2.1.359@0b1a708c5d2f.71612aa0",
+        );
+        assert!(!said(
+            state,
+            &[&bundle(old, app)],
+            &[&bundle(new, app)],
+            true
+        ));
+        let beside = "claude.app/Contents/MacOS/import";
+        assert!(said(
+            state,
+            &[&bundle(old, beside)],
+            &[&bundle(new, beside)],
+            true
+        ));
+        assert!(said(
+            state,
+            &[&bundle("1.import", app)],
+            &[&bundle("2.report", app)],
+            true
+        ));
+        let release = |slot: &str, file: &str| {
+            format!("/home/ana/.codex/packages/standalone/releases/{slot}/bin/{file}")
+        };
+        let (old, new) = (
+            "0.180.0-aarch64-apple-darwin",
+            "0.181.0-aarch64-apple-darwin",
+        );
+        assert!(!said(
+            state,
+            &[&release(old, "codex")],
+            &[&release(new, "codex")],
+            true
+        ));
+        assert!(said(
+            state,
+            &[&release(old, "import")],
+            &[&release(new, "import")],
+            true
+        ));
+        let (one, two) = ("0.180.0-import", "0.181.0-report");
+        assert!(said(
+            state,
+            &[&release(one, "codex")],
+            &[&release(two, "codex")],
+            true
+        ));
+        // Its background server's package, and Claude Code's plain file, are other layouts of
+        // the same tools; on Linux an update has taken the old one away.
+        let daemon = release(old, "codex").replace("standalone", "app-server-daemon");
+        assert!(!said(state, &[&release(new, "codex")], &[&daemon], true));
+        let plain = "/home/ana/.local/share/claude/versions/2.1.357";
+        let bundled = bundle("2.1.358@2e91923ba1d1.7160785e", app);
+        assert!(!said(state, &[plain], &[&bundled], true));
+        let gone = format!("{plain} (deleted)");
+        let linux = cfg!(target_os = "linux");
+        assert_eq!(said(state, &[&gone], &[&bundled], true), !linux);
+        assert!(
+            said(state, &[&bundled], &[&daemon], true),
+            "two agents' tools"
+        );
+        let other = release(old, "codex").replace("standalone", "other");
+        assert!(said(state, &[&release(old, "codex")], &[&other], true));
+        // Those slots are a version there alone.
+        let elsewhere = |slot: &str| format!("/opt/homebrew/Caskroom/codex/{slot}/codex");
+        assert!(said(state, &[&elsewhere(old)], &[&elsewhere(new)], true));
+        // Only the version's own place is left out, and only where an installer puts it.
+        for (one, two) in [
+            (
+                "/opt/codex/1.import/bin/server",
+                "/opt/codex/2.report/bin/server",
+            ),
+            ("/opt/codex/1.0/bin/server", "/opt/codex/2.0/bin/server"),
+            ("/opt/claude/1.0.0/claude", "/opt/claude/2.0.0/claude"),
+            ("/srv/claude/versions/2.1.3", "/srv/claude/versions/2.2.0"),
+            (
+                "/opt/homebrew/Caskroom/codex/1.import/codex",
+                "/opt/homebrew/Caskroom/codex/2.report/codex",
+            ),
+            (
+                "/opt/homebrew/Caskroom/codex/0.50.0/codex",
+                "/opt/homebrew/Caskroom/codex/0.51.0/import",
+            ),
+            (
+                "/opt/homebrew/Caskroom/codex/0.50.0/1.0/codex",
+                "/opt/homebrew/Caskroom/codex/0.50.0/2.0/codex",
+            ),
+            (
+                "/home/ana/claude/versions/2.1.3",
+                "/home/bo/claude/versions/2.1.3",
+            ),
+        ] {
+            assert!(said(state, &[one], &[two], true), "{one} and {two}");
+        }
+        // Not every program in a folder of that name is the agent.
+        let beside = ["/opt/codex/bin/import", "/opt/codex/bin/report"];
+        assert!(said(state, &beside[..1], &beside[1..], true));
+    }
+
+    /// Git can't say which folders are the project's: nothing is taken to be outside it.
+    #[test]
+    fn a_file_is_said_when_the_projects_folders_cant_be_told() {
+        let memo = ["/opt/bin/memo-mcp"];
+        for path in [
+            "/home/ana/shop/dev.sqlite",
+            "/home/ana/shop/target/state.db",
+            "/home/ana/.memo-mcp/state.db",
+            "/home/ana/shop-fix/dev.log",
+        ] {
+            assert!(said(path, &memo, &memo, false), "{path}");
+        }
+    }
+
+    /// One pair of different programs among all the writers keeps the clash, in any order.
+    #[test]
+    fn one_unlike_writer_keeps_a_clash_whatever_the_order() {
+        let state = "/home/ana/.memo-mcp/state.db";
+        let (memo, sqlite) = ("/opt/bin/memo-mcp", "/usr/bin/sqlite3");
+        assert!(!said(state, &[memo], &[memo], true));
+        assert!(!said(state, &[memo, memo], &[memo], true));
+        assert!(said(state, &[memo, sqlite], &[memo], true));
+        assert!(said(state, &[sqlite, memo], &[memo], true));
+        assert!(said(state, &[memo], &[memo, sqlite], true));
+        assert!(said(state, &[memo], &[sqlite, memo], true));
+        // Two programs of one agent's alone are nobody's clash.
+        assert!(!said(state, &[memo, sqlite], &[], true));
+    }
+
+    /// The project's folders by a real git: from a folder in it, its whole checkout and its
+    /// worktrees, and what it ignores; the folder alone where there's no repository, and
+    /// nothing where git fails.
+    #[cfg(unix)]
+    #[test]
+    fn the_projects_folders_are_its_repositorys() {
+        let dir = tempfile::tempdir().unwrap();
+        let top = dunce::canonicalize(dir.path()).unwrap();
+        let shop = top.join("shop");
+        let ui = shop.join("ui");
+        std::fs::create_dir_all(&ui).unwrap();
+        assert_eq!(project_folders(&ui), Some(vec![ui.clone()]));
+        let git = |args: &[&str]| {
+            let who = ["-c", "user.name=A", "-c", "user.email=a@example.com"];
+            let ran = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&shop)
+                .args(who)
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+        };
+        std::fs::write(shop.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(shop.join("kept.log"), "").unwrap();
+        git(&["init", "-q", "-b", "main"]);
+        git(&["add", "-f", "."]);
+        git(&["commit", "-q", "-m", "first"]);
+        git(&["worktree", "add", "-q", "../shop-fix"]);
+        let folders = project_folders(&ui).unwrap();
+        assert_eq!(folders, [shop.clone(), top.join("shop-fix")]);
+        let ignored = |path: PathBuf| !cellix_review::ignored(&shop, &[path]).is_empty();
+        assert!(ignored(shop.join("dev.log")));
+        assert!(!ignored(shop.join("kept.log")), "tracked");
+        assert!(!ignored(shop.join("dev.sqlite")));
+        // One git answers for as many as there are, past what an argument list holds, each by
+        // its own name.
+        let many: Vec<PathBuf> = (0..30_000)
+            .map(|n| {
+                shop.join(format!(
+                    "d{n}/a [name] long enough to fill the arguments.log"
+                ))
+            })
+            .chain([shop.join("two\nlines.log"), shop.join("page.rs")])
+            .collect();
+        assert_eq!(cellix_review::ignored(&shop, &many), many[..30_001]);
+        // One tool's database by a real git: said untracked and tracked, quiet ignored.
+        let tab = |name: &str, pid| Tab {
+            name: name.into(),
+            pid,
+        };
+        let tabs = [tab("Claude Code", 10), tab("Codex", 20)];
+        let trees = [vec![10, 11], vec![20, 21]];
+        let is_said = |path: &Path, other: &str| {
+            let processes = Processes::new();
+            let write = || vec![Open::Write(path.to_path_buf())];
+            let around = Around {
+                home: None,
+                states: Vec::new(),
+                project: &|| project_folders(&ui),
+                ignored: &cellix_review::ignored,
+                runs: &|pid| Some(if pid == 11 { "/opt/memo-mcp" } else { other }.into()),
+            };
+            let open: HashMap<u32, Vec<Open>> = [(11, write()), (21, write())].into();
+            !clashes(&tabs, &trees, &processes, &open, &around).is_empty()
+        };
+        std::fs::write(shop.join(".gitignore"), "*.log\n*.db\n").unwrap();
+        std::fs::write(shop.join("kept.db"), "").unwrap();
+        git(&["add", "-f", "kept.db"]);
+        assert!(
+            is_said(&shop.join("dev.sqlite"), "/opt/memo-mcp"),
+            "untracked"
+        );
+        assert!(is_said(&shop.join("kept.db"), "/opt/memo-mcp"), "tracked");
+        assert!(!is_said(&shop.join("state.db"), "/opt/memo-mcp"), "ignored");
+        assert!(
+            is_said(&shop.join("state.db"), "/usr/bin/sqlite3"),
+            "by two programs"
+        );
+        // A name that isn't UTF-8 is asked of by its own bytes: as text it's another file's,
+        // in a folder that's ignored. Only Linux's disk can hold one, to be tracked there.
+        use std::os::unix::ffi::OsStrExt;
+        let odd = shop.join(std::ffi::OsStr::from_bytes(b"bad\xff"));
+        std::fs::write(shop.join(".gitignore"), "*.db\nbad\u{fffd}/\n").unwrap();
+        assert!(!is_said(
+            &shop.join("bad\u{fffd}/dev.sqlite"),
+            "/opt/memo-mcp"
+        ));
+        assert!(
+            is_said(&odd.join("dev.sqlite"), "/opt/memo-mcp"),
+            "its own name"
+        );
+        #[cfg(target_os = "linux")]
+        {
+            std::fs::create_dir(&odd).unwrap();
+            std::fs::write(odd.join("state.db"), "").unwrap();
+            assert!(!is_said(&odd.join("state.db"), "/opt/memo-mcp"), "ignored");
+            git(&["add", "-f", "bad*"]);
+            assert!(is_said(&odd.join("state.db"), "/opt/memo-mcp"), "tracked");
+        }
+        std::fs::remove_dir_all(shop.join(".git")).unwrap();
+        std::fs::write(shop.join(".git"), "no repository\n").unwrap();
+        assert_eq!(project_folders(&ui), None);
+        assert!(!ignored(shop.join("dev.log")));
+    }
+
+    /// What's tracked is what the file's own checkout has in its index, though Cellix was
+    /// started with another's in its environment, as from a git hook (codex-review, #287). In a
+    /// process of its own, as the environment is the whole process's. And one git answers for
+    /// the whole checkout with a folder of it open.
+    #[cfg(unix)]
+    #[test]
+    fn a_tools_own_checkout_says_whats_tracked_whatever_index_is_set() {
+        const CHILD: &str = "CELLIX_TEST_ANOTHER_INDEX";
+        let git = |folder: &Path, args: &[&str]| {
+            let ran = std::process::Command::new("git")
+                .env_remove("GIT_INDEX_FILE")
+                .arg("-C")
+                .arg(folder)
+                .args(["-c", "user.name=A", "-c", "user.email=a@example.com"])
+                .args(args)
+                .output()
+                .unwrap();
+            assert!(ran.status.success(), "{args:?}: {ran:?}");
+        };
+        let Some(top) = std::env::var_os(CHILD).map(PathBuf::from) else {
+            let dir = tempfile::tempdir().unwrap();
+            let top = dunce::canonicalize(dir.path()).unwrap();
+            for name in ["one", "two"] {
+                let folder = top.join(name);
+                std::fs::create_dir_all(folder.join("ui")).unwrap();
+                std::fs::write(folder.join(".gitignore"), "*.log\n").unwrap();
+                std::fs::write(folder.join("kept.log"), "").unwrap();
+                git(&folder, &["init", "-q", "-b", "main"]);
+                git(&folder, &["add", ".gitignore"]);
+            }
+            git(&top.join("two"), &["add", "-f", "kept.log"]);
+            let test = std::thread::current();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", test.name().unwrap()])
+                .env(CHILD, &top)
+                .env("GIT_INDEX_FILE", top.join("one/.git/index"))
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&output.stdout);
+            assert!(
+                output.status.success() && said.contains("1 passed"),
+                "{said}"
+            );
+            return;
+        };
+        assert!(std::env::var_os("GIT_INDEX_FILE").is_some(), "the other's");
+        let two = top.join("two");
+        let tab = |name: &str, pid| Tab {
+            name: name.into(),
+            pid,
+        };
+        let tabs = [tab("Claude Code", 10), tab("Codex", 20)];
+        let trees = [vec![10, 11], vec![20, 21]];
+        let names = ["kept.log", "dev.log", "ui/dev.log"];
+        let write = || -> Vec<Open> {
+            let files = names.iter().map(|name| two.join(name));
+            files.map(Open::Write).collect()
+        };
+        let open: HashMap<u32, Vec<Open>> = [(11, write()), (21, write())].into();
+        let calls = std::cell::Cell::new(0);
+        let around = Around {
+            home: None,
+            states: Vec::new(),
+            project: &|| project_folders(&two.join("ui")),
+            ignored: &|folder, paths| {
+                calls.set(calls.get() + 1);
+                cellix_review::ignored(folder, paths)
+            },
+            runs: &|_| None,
+        };
+        let found = clashes(&tabs, &trees, &Processes::new(), &open, &around);
+        let said: Vec<_> = found.iter().map(Clash::key).collect();
+        let kept = two.join("kept.log");
+        assert_eq!(said, [format!("clash:file:{}", kept.display())]);
+        assert_eq!(calls.get(), 1);
+    }
+
+    /// Git is asked once for each of the project's folders, for all of its files that two write.
+    #[test]
+    fn git_is_asked_once_for_all_the_files_of_a_folder() {
+        let tab = |name: &str, pid| Tab {
+            name: name.into(),
+            pid,
+        };
+        let tabs = [tab("Claude Code", 10), tab("Codex", 20)];
+        let trees = [vec![10, 11], vec![20, 21]];
+        let paths = ["/shop/a.log", "/shop/b.log", "/shop/c.rs", "/fix/a.log"];
+        let write = || -> Vec<Open> { paths.iter().map(|path| Open::Write(path.into())).collect() };
+        let open: HashMap<u32, Vec<Open>> = [(11, write()), (21, write())].into();
+        let calls = std::cell::RefCell::new(Vec::new());
+        let around = Around {
+            home: None,
+            states: Vec::new(),
+            project: &|| Some(vec!["/shop".into(), "/fix".into()]),
+            ignored: &|folder, paths| {
+                (calls.borrow_mut()).push((folder.to_path_buf(), paths.to_vec()));
+                vec!["/shop/a.log".into()]
+            },
+            runs: &|_| None,
+        };
+        let found = clashes(&tabs, &trees, &Processes::new(), &open, &around);
+        let said: Vec<_> = found.iter().map(Clash::key).collect();
+        let files = ["/fix/a.log", "/shop/b.log", "/shop/c.rs"];
+        assert_eq!(said, files.map(|path| format!("clash:file:{path}")));
+        let of = |paths: &[&str]| paths.iter().map(PathBuf::from).collect::<Vec<_>>();
+        let asked = vec![
+            ("/fix".into(), of(&["/fix/a.log"])),
+            ("/shop".into(), of(&["/shop/a.log", "/shop/b.log"])),
+        ];
+        assert_eq!(calls.into_inner(), asked);
+    }
+
     /// Two tabs whose trees meet: one listens on a port the other's command names, and both
     /// write one file; an agent's own program writing its own logs is nothing.
     #[test]
@@ -642,7 +1476,14 @@ mod tests {
         ]
         .into_iter()
         .collect();
-        let found = clashes(&tabs, &trees, &processes, &open);
+        let around = Around {
+            home: None,
+            states: Vec::new(),
+            project: &|| None,
+            ignored: &|_, _| Vec::new(),
+            runs: &|_| None,
+        };
+        let found = clashes(&tabs, &trees, &processes, &open, &around);
         assert_eq!(found.len(), 2, "{found:?}");
         assert_eq!(
             found[0].title(),

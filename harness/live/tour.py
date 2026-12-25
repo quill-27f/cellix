@@ -297,6 +297,9 @@ EXPECT = {
     "67-transcript-scrolled": "Show Source",
     "74-outline": "OUTLINE",
     "75-data": "Show Source",
+    # The page's heading, "A training run", as the screen's letters begin it.
+    "76-notebook": "A tra",
+    "76-notebook-narrow": "A tra",
     "81-context": "AGENT CONTEXT",
     "81-context-codex": "What Codex would",
     "81-context-hover": "AGENT CONTEXT",
@@ -322,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 693 if CELLS else 709
+SCENES_IN_ALL = 818 if CELLS else 842
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -4230,10 +4233,43 @@ def agent_worktrees(scratch):
           cwd=fresh(7), env=env, size="150x44", background="eff1f5")
 
 
+def bar_counts(scratch):
+    """The bar's "An agent needs you", with none, one and three of this workspace's agents
+    asking: each a stand-in that tells of its own tab by Cellix's real hook (#287). The one
+    that doesn't ask has finished its turn, which the bar doesn't count."""
+    tools = f"{scratch}/asks-bin"
+    os.makedirs(tools, exist_ok=True)
+    said = "printf '{\"session_id\":\"ask-%s\",\"cwd\":\"%s\"%s}' \"$$\" \"$PWD\""
+    with open(f"{tools}/claude", "w") as f:
+        f.write("#!/bin/sh\n"
+                f"{said} '' | '{binary}' hook session-start > /dev/null 2>&1\n"
+                "if [ -n \"$CELLIX_TOUR_ASKS\" ]; then\n"
+                f"  {said} ',\"tool_name\":\"Bash\",\"tool_input\":{{\"command\":\"cargo publish\"}}' | "
+                f"'{binary}' hook asks > /dev/null 2>&1 &\n"
+                f"else {said} '' | '{binary}' hook stop > /dev/null 2>&1 & fi\n"
+                "printf 'claude (stand-in)\\n'\nexec sleep 600\n")
+    os.chmod(f"{tools}/claude", 0o755)
+    one = [*command("Open Claude Code"), ["until", "stand-in"], ["wait", 1.5]]
+    # Asking, the pane's first line says what, over the stand-in's own.
+    ask = [*command("Open Claude Code"), ["until-painted", "is asking to run"], ["wait", 1.5]]
+    # A press in the file, as what the pane's keys do stands in the bar's place till then.
+    file = [["click", *ON("A bounded queue")], ["wait", 0.6]]
+    path = {"PATH": f"{tools}:{os.environ['PATH']}"}
+    asks = {**path, "CELLIX_TOUR_ASKS": "1"}
+    for look, light in [("", {}), ("-light", {"background": "eff1f5"})]:
+        shoot(f"148-bar-none-needs-you{look}", [*one, *file], CODE_FILE, env=path, size="150x44", **light)
+        shoot(f"148-bar-one-needs-you{look}", [*ask, *file, ["until-painted", "An agent needs you (1)"]],
+              CODE_FILE, env=asks, size="150x44", **light)
+        shoot(f"148-bar-three-need-you{look}", [*ask, *ask, *ask, *file, ["until-painted", "An agent needs you (3)"]],
+              CODE_FILE, env=asks, size="150x44", **light)
+
+
 def agent_clashes(scratch):
     """Two agents meeting on a port: a stand-in Claude Code serves on a real port, a stand-in
     Codex starts its dev server on the same one. Cellix's own look names both and the port on
-    the bar, on each one's row in the Agents list, and in Notifications."""
+    the bar, on each one's row in the Agents list, and in Notifications. With CELLIX_TOUR_FILES
+    both write two files instead, which only their rows say, quietly (#287); with
+    CELLIX_TOUR_LOG one file, a log in the project that git doesn't ignore."""
     import socket
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -4248,7 +4284,13 @@ def agent_clashes(scratch):
     for name, (agent, args, code, said) in stand_ins.items():
         with open(f"{fake}/{name}", "w") as f:
             f.write("#!/bin/sh\n"
-                    f"python3 -c '{code}' {args} &\n"
+                    "if [ -n \"$CELLIX_TOUR_LOG\" ]; then\n"
+                    "  python3 -c 'import sys,time; f=open(sys.argv[1],\"a\"); time.sleep(300)' "
+                    "\"$CELLIX_TOUR_LOG\" &\n"
+                    "elif [ -n \"$CELLIX_TOUR_FILES\" ]; then\n"
+                    "  python3 -c 'import sys,time; f=[open(p,\"a\") for p in sys.argv[1:]]; time.sleep(300)' "
+                    "\"$CELLIX_TOUR_FILES/orders.sqlite\" \"$CELLIX_TOUR_FILES/stock.sqlite\" &\n"
+                    f"else python3 -c '{code}' {args} & fi\n"
                     "printf '{\"session_id\":\"cl-%s\",\"cwd\":\"%s\"}' \"$$\" \"$PWD\" | "
                     f"'{binary}' hook {agent}session-start > /dev/null 2>&1\n"
                     f"printf '{said}\\n'\nwait\n")
@@ -4261,6 +4303,25 @@ def agent_clashes(scratch):
           env=env, size="150x44")
     shoot("318-agent-clash-inbox", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
                                     ["wait", 0.4]], CODE_FILE, env=env, size="150x44")
+    light = {"env": env, "size": "150x44", "background": "eff1f5"}
+    shoot("317-agent-clash-row-light", [*both, *LIST_AGENTS, ["until", "which Claude Code holds"],
+                                        ["wait", 0.4]], CODE_FILE, **light)
+    shoot("318-agent-clash-inbox-light", [*both, *SHOW_NOTIFICATIONS, ["until", "both want port"],
+                                          ["wait", 0.4]], CODE_FILE, **light)
+    shared = f"{scratch}/clash-files"
+    os.makedirs(shared, exist_ok=True)
+    files = {**env, "CELLIX_TOUR_FILES": shared}
+    # Painted: the row is whole for the person, while the cells under it lose its last letter.
+    quiet = [*both, *LIST_AGENTS, ["until-painted", "and 1 more"], ["wait", 0.4]]
+    shoot("319-agent-clash-files", quiet, CODE_FILE, env=files, size="150x44")
+    shoot("319-agent-clash-files-light", quiet, CODE_FILE, **{**light, "env": files})
+    for name, look in [("320-agent-clash-log", {}), ("320-agent-clash-log-light", {"background": "eff1f5"})]:
+        root = f"{scratch}/{name}"
+        if not os.environ.get("TOUR_LIST"):
+            project(root)
+        log = [*both, *LIST_AGENTS, ["until", "Writes claude.log, as"], ["wait", 0.4]]
+        shoot(name, log, CODE_FILE, cwd=root, env={**env, "CELLIX_TOUR_LOG": f"{root}/claude.log"},
+              size="150x44", **look)
 
 
 def agents_roles(binary, scratch, code_file, note_file):
@@ -5070,6 +5131,7 @@ with scene_home.tour_root(binary) as made:
     # button's ring, seen on white too (#190).
     shoot("14-worktree-remove-ask-light", remove_ask, "README.md", cwd=shop, background="eff1f5")
     agent_worktrees(scratch)
+    bar_counts(scratch)
     agent_clashes(scratch)
     agents_roles(binary, scratch, CODE_FILE, NOTE_FILE)
     shoot("15-settings-appearance", settings, CODE_FILE)
@@ -6015,6 +6077,12 @@ with scene_home.tour_root(binary) as made:
     shoot("74-outline", [["click", *OUTLINE], ["wait", 0.8]], WRITING, **light)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
+    narrow = {**light, "size": "80x40"}
+    # Too narrow for the kernel's words beside the bar's buttons: the menu at its end says them,
+    # of which the screen's letters hold all but the last two.
+    shoot("76-notebook-narrow", [], os.path.join(samples, "notebook.ipynb"), **narrow)
+    shoot("76-notebook-narrow-menu", [["click", *ON("…", 0)], ["wait", 0.5]],
+          os.path.join(samples, "notebook.ipynb"), expect="python3, not", **narrow)
     shoot("77-paper-top", [["wait", 1.0]], PAPER, **light)
     paper_sections = [
         ("math", "\\subsection{Equations}"),

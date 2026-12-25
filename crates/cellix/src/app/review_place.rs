@@ -14,7 +14,7 @@ use std::sync::Weak;
 use std::sync::mpsc::Sender;
 
 use cellix_agent::ide::IdeCall;
-use cellix_render::{Grid, Rect};
+use cellix_render::{Bounds, Grid, Rect, UNIT};
 use serde_json::Value;
 
 use crate::review::Review;
@@ -91,6 +91,30 @@ impl ReviewDrawn {
             .collect();
         let mark = grid.mark_paint();
         Self { area, cells, mark }
+    }
+
+    /// Whether nothing in `grid`, the draw being done, lies over any part of `place`, a picture
+    /// of it: no other word or ground in its cells, and no paint over it.
+    pub(super) fn is_clear(&self, grid: &Grid, place: Bounds) -> bool {
+        let (left, top) = (place.x, place.y);
+        let (right, bottom) = (left + place.w, top + place.h);
+        let inside = (left + 1, top + 1, right - 1, bottom - 1);
+        if (grid.paint_since(self.mark).iter()).any(|paint| paint.inks_in(inside)) {
+            return false;
+        }
+        let meets = |cell: u16, from: i32, to: i32| {
+            let at = i32::from(cell) * UNIT;
+            at < to && at + UNIT > from
+        };
+        let area = self.area;
+        (area.y..area.bottom())
+            .flat_map(|y| (area.x..area.right()).map(move |x| (x, y)))
+            .zip(&self.cells)
+            .filter(|((x, y), _)| meets(*x, left, right) && meets(*y, top, bottom))
+            .all(|((x, y), was)| {
+                let now = grid.cell(x, y);
+                now.symbol == was.symbol && now.style.bg == was.style.bg
+            })
     }
 
     /// The rows under something in `grid`, the draw being done: another word in their cells, or

@@ -187,7 +187,8 @@ Usage: cellix [--wait] [files]
   cellix serve FOLDER       The folder's workspace server, as clients start it
 
   cellix ls                 What's running in Cellix on this machine, by folder
-  cellix server ls [--json] Each workspace server: folder, version, process, windows,
+  cellix server ls [FOLDER] [--json]
+                            Each workspace server, or FOLDER's: folder, version, process, windows,
                             agents, memory, CPU and uptime
   cellix server restart [FOLDER | --all] [--force]
                             Starts the server again from the installed Cellix, keeping
@@ -669,7 +670,8 @@ fn comment_link(
     let known = cellix_review::threads::load(root)
         .unwrap_or_default()
         .into_iter()
-        .any(|thread| thread.id == comment && thread.file == file);
+        // A plan's comments aren't said to be there until its answer has gone out with them.
+        .any(|thread| thread.id == comment && thread.file == file && !thread.for_plan);
     if !known {
         return Err(format!("no comment {comment} on {file:?}"));
     }

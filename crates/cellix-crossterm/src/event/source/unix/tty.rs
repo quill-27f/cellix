@@ -44,6 +44,8 @@ pub(crate) struct UnixInternalEventSource {
     tty_buffer: [u8; TTY_BUFFER_SIZE],
     tty: FileDesc<'static>,
     winch_signal_receiver: UnixStream,
+    // cellix-crossterm: its registration, taken back as this is dropped.
+    winch: signal_hook::SigId,
     #[cfg(feature = "event-stream")]
     wake_pipe: WakePipe,
 }
@@ -61,19 +63,17 @@ impl UnixInternalEventSource {
     }
 
     pub(crate) fn from_file_descriptor(input_fd: FileDesc<'static>) -> io::Result<Self> {
+        let (winch_signal_receiver, sender) = nonblocking_unix_pair()?;
+        #[cfg(feature = "libc")]
+        let winch = pipe::register(libc::SIGWINCH, sender)?;
+        #[cfg(not(feature = "libc"))]
+        let winch = pipe::register(rustix::process::Signal::WINCH.as_raw(), sender)?;
         Ok(UnixInternalEventSource {
             parser: Parser::default(),
             tty_buffer: [0u8; TTY_BUFFER_SIZE],
             tty: input_fd,
-            winch_signal_receiver: {
-                let (receiver, sender) = nonblocking_unix_pair()?;
-                // Unregistering is unnecessary because EventSource is a singleton
-                #[cfg(feature = "libc")]
-                pipe::register(libc::SIGWINCH, sender)?;
-                #[cfg(not(feature = "libc"))]
-                pipe::register(rustix::process::Signal::WINCH.as_raw(), sender)?;
-                receiver
-            },
+            winch_signal_receiver,
+            winch,
             #[cfg(feature = "event-stream")]
             wake_pipe: WakePipe::new()?,
         })
@@ -95,6 +95,13 @@ fn read_complete(fd: &FileDesc, buf: &mut [u8]) -> io::Result<usize> {
                 _ => return Err(e),
             },
         }
+    }
+}
+
+// cellix-crossterm: a program has one source, but a test one after another.
+impl Drop for UnixInternalEventSource {
+    fn drop(&mut self) {
+        signal_hook::low_level::unregister(self.winch);
     }
 }
 
@@ -128,7 +135,8 @@ impl EventSource for UnixInternalEventSource {
             if let Some(event) = self.parser.next() {
                 return Ok(Some(event));
             }
-            match poll(&mut fds, timeout.leftover()) {
+            // cellix-crossterm: no longer than an Esc is held.
+            match poll(&mut fds, self.parser.wait(timeout.leftover())) {
                 Err(filedescriptor::Error::Poll(e)) | Err(filedescriptor::Error::Io(e)) => {
                     match e.kind() {
                         // retry on EINTR
@@ -144,6 +152,12 @@ impl EventSource for UnixInternalEventSource {
                 }
                 Ok(_) => (),
             };
+            // cellix-crossterm: an Esc's time is up with nothing behind it.
+            if fds[0].revents & POLLIN == 0 {
+                if let Some(event) = self.parser.release_esc() {
+                    return Ok(Some(event));
+                }
+            }
             if fds[0].revents & POLLIN != 0 {
                 loop {
                     let read_count = read_complete(&self.tty, &mut self.tty_buffer)?;
@@ -161,7 +175,8 @@ impl EventSource for UnixInternalEventSource {
                     // cellix-crossterm: nor after one dropped, which gives no event: a terminal
                     // that blocks would hold the program in the next read.
                     let dropped = self.parser.dropped && read_count < TTY_BUFFER_SIZE;
-                    if read_count == 0 || dropped {
+                    // Nor with nothing there: part of a sequence held it so until the rest came.
+                    if read_count == 0 || dropped || !self.tty.has_more() {
                         break;
                     }
                 }
@@ -214,6 +229,24 @@ impl EventSource for UnixInternalEventSource {
         self.parser.expire_partial();
     }
 
+    // cellix-crossterm
+    fn lone_esc(&self) -> Option<std::time::Instant> {
+        self.parser.lone_esc()
+    }
+
+    // cellix-crossterm
+    fn begun(&self) -> usize {
+        self.parser.buffer.len()
+    }
+
+    // cellix-crossterm
+    #[cfg(test)]
+    fn end_hold(&mut self) {
+        let now = std::time::Instant::now();
+        self.parser.held = self.parser.held.map(|_| now);
+        self.parser.opening = self.parser.opening.map(|_| now);
+    }
+
     #[cfg(feature = "event-stream")]
     fn waker(&self) -> Waker {
         self.wake_pipe.waker.clone()
@@ -235,6 +268,18 @@ struct Parser {
     expired: bool,
     // cellix-crossterm: whether the last bytes taken ended one that was dropped.
     dropped: bool,
+    // cellix-crossterm: until when an Esc that ended a read may be a sequence's start, and whether
+    // a `[` read later has joined it.
+    held: Option<std::time::Instant>,
+    joined: bool,
+    // cellix-crossterm: whether that Esc is the second of ESC ESC, whose key has been given.
+    second: bool,
+    // cellix-crossterm: until when what may be a paste's opening, joined so, may be another
+    // sequence's start as well.
+    opening: Option<std::time::Instant>,
+    // cellix-crossterm: whether the read that Esc ended was a full one, so what follows was most
+    // likely sent with it.
+    full: bool,
 }
 
 impl Default for Parser {
@@ -260,7 +305,21 @@ impl Default for Parser {
             began: None,
             expired: false,
             dropped: false,
+            held: None,
+            joined: false,
+            second: false,
+            opening: None,
+            full: false,
         }
+    }
+}
+
+#[cfg(test)]
+impl UnixInternalEventSource {
+    // cellix-crossterm: what the parser makes of one read, a full one or not.
+    pub(super) fn slice(&mut self, read: &[u8], full: bool) -> Vec<InternalEvent> {
+        self.parser.advance(read, full);
+        self.parser.internal_events.drain(..).collect()
     }
 }
 
@@ -277,14 +336,112 @@ impl Parser {
         self.expired = self.partial().is_some();
     }
 
+    // cellix-crossterm: until when an Esc that ended a read is held, with what has joined it.
+    fn lone_esc(&self) -> Option<std::time::Instant> {
+        self.held
+    }
+
+    // cellix-crossterm: how long to wait for input, for what's held to be given in time.
+    fn wait(&self, left: Option<std::time::Duration>) -> Option<std::time::Duration> {
+        let held = self
+            .held
+            .map(|until| until.saturating_duration_since(std::time::Instant::now()));
+        match (held, left) {
+            (Some(held), Some(left)) => Some(held.min(left)),
+            (held, left) => held.or(left),
+        }
+    }
+
+    // cellix-crossterm: nothing was there to read. What was held for its time was keys.
+    fn release_esc(&mut self) -> Option<InternalEvent> {
+        self.held
+            .filter(|until| *until <= std::time::Instant::now())?;
+        self.give_back();
+        self.next()
+    }
+
+    // cellix-crossterm: what began with an Esc of its own read is no sequence: it's the key Esc,
+    // and each byte after it what it is by itself, as if none had been held.
+    fn give_back(&mut self) {
+        let rest = self.buffer.split_off(1);
+        self.buffer.clear();
+        if !std::mem::take(&mut self.second) {
+            self.internal_events.push_back(super::esc());
+        }
+        self.held = None;
+        self.opening = None;
+        self.joined = false;
+        self.expired = false;
+        for byte in rest {
+            self.buffer.push(byte);
+            match parse_event(&self.buffer, true) {
+                Ok(None) => {}
+                Ok(Some(event)) => {
+                    self.internal_events.push_back(event);
+                    self.buffer.clear();
+                }
+                Err(_) => self.buffer.clear(),
+            }
+        }
+        self.began = (!self.buffer.is_empty()).then(std::time::Instant::now);
+    }
+
     fn advance(&mut self, buffer: &[u8], more: bool) {
+        // cellix-crossterm: only `[` goes on with an Esc read before. A letter typed right after
+        // it is no Alt+letter, and another sequence, as of a mouse that moved, is its own.
+        // Where a full read ended there, a reply that follows was most likely sent with it.
+        let full = std::mem::take(&mut self.full);
+        if self.held.take().is_some() && self.buffer == b"\x1B" {
+            match buffer.first() {
+                Some(b'[') => self.joined = true,
+                Some(b']' | b'_') if full => {}
+                _ => self.give_back(),
+            }
+        }
+        // cellix-crossterm: a paste's opening cut for longer than an Esc is held goes on only as
+        // that. Anything else is no part of it: what there was were keys, and this is its own.
+        let late = self
+            .opening
+            .take()
+            .map_or(false, |until| until <= std::time::Instant::now());
+        if late {
+            let missing = &b"\x1B[200~"[self.buffer.len()..];
+            let both = missing.len().min(buffer.len());
+            if missing[..both] != buffer[..both] {
+                self.give_back();
+            }
+        }
         // cellix-crossterm: whether what's unfinished after this began in it.
         let mut fresh = self.buffer.is_empty();
         self.dropped = false;
         for (idx, byte) in buffer.iter().enumerate() {
-            let more = idx + 1 < buffer.len() || more;
+            let next = idx + 1 < buffer.len();
+            let more = next || more;
 
+            // cellix-crossterm: nor does an Esc go on with it, however soon.
+            if self.joined && *byte == b'\x1B' {
+                self.give_back();
+                fresh = true;
+            }
             self.buffer.push(*byte);
+            // cellix-crossterm
+            if self.buffer == b"\x1B\x1B" && next {
+                continue;
+            }
+            let pair = self.buffer.len() == 2;
+            if super::second_esc(&mut self.buffer) {
+                if !self.expired {
+                    self.internal_events.push_back(super::esc());
+                } else {
+                    self.dropped = true;
+                }
+                self.expired = false;
+                fresh = true;
+                // With a third right behind it, that one is a key of its own.
+                self.second = pair;
+            }
+            // cellix-crossterm: an Esc that ends the read is held (`lone_esc`).
+            let more = more || self.buffer == b"\x1B";
 
             match parse_event(&self.buffer, more) {
                 Ok(Some(ie)) => {
@@ -295,6 +452,8 @@ impl Parser {
                         self.dropped = true;
                     }
                     self.expired = false;
+                    self.joined = false;
+                    self.second = false;
                     fresh = true;
                     self.buffer.clear();
                 }
@@ -307,15 +466,37 @@ impl Parser {
                     // Clear the buffer and continue with another sequence.
                     self.expired = false;
                     fresh = true;
-                    self.buffer.clear();
+                    // cellix-crossterm: Esc and `[` were typed, and then this.
+                    if self.joined {
+                        self.give_back();
+                    } else {
+                        self.second = false;
+                        self.buffer.clear();
+                    }
                 }
             }
+            // cellix-crossterm: a paste, or the mouse's, is nothing typed: it's as if it had come
+            // with its Esc, however long the rest takes.
+            self.joined &= !self.buffer.is_empty()
+                && !self.buffer.starts_with(b"\x1B[200~")
+                && !self.buffer.starts_with(b"\x1B[<");
         }
         // cellix-crossterm
         if self.buffer.is_empty() {
             self.began = None;
         } else if fresh {
             self.began = Some(std::time::Instant::now());
+        }
+        // cellix-crossterm: the start of a paste's opening waits for the rest of it as well, as its
+        // text would be typed, with its Enters.
+        let opening = self.buffer.len() > 2 && b"\x1B[200~".starts_with(&self.buffer);
+        let until = std::time::Instant::now() + super::ESC_FOR;
+        if self.joined && opening {
+            let now = std::time::Instant::now();
+            self.opening = Some(if late { now } else { until });
+        } else if self.joined || self.buffer == b"\x1B" {
+            self.held = Some(until);
+            self.full = more && self.buffer == b"\x1B";
         }
     }
 }

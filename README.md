@@ -36,7 +36,7 @@ Run `cellix` in your project folder or `cellix src/main.rs` to open a file.
 1. Choose **Start an Agent** and pick an installed agent. Use **Ctrl+J** to open a terminal.
 2. Open a file while the agent works. Select a line to leave a comment, then
    [review the edits](GUIDE.md#review-what-it-did) one hunk at a time, keeping or discarding each (Undo brings a discarded one back). Keep never stages past a git filter that hides a secret. A comment's card sends it to your agent in one press;
-   Validate and Polish, under its ⋯, work on your comments and replies, and Ctrl+Z takes back a comment action.
+   Validate and Polish, under its ⋯, work on your comments and replies, and Ctrl+Z takes back a comment action and keeps the answers that came since.
    Undo Turn takes back one agent turn in the worktree you're in, names the files first, and keeps what came after.
    A change an agent proposes is answered only as you see it, and waits if you open something else.
    A chat agent can't write over a file it has read only in part.
@@ -97,6 +97,8 @@ running for the next one. Quitting the last window keeps your unsaved edits and 
 **Stop and Quit**, offered where agents run, ends the workspace. After an update, `cellix server restart` (or **Server: Restart Workspace
 Server** in the palette) moves a folder to the new Cellix and keeps its agents and unsaved edits;
 `cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
+`cellix server stop` ends a folder's server and asks first; with `--yes` it ends everything in it,
+also where that can't be listed, and with `--expect=TOKEN` only what `ls --json` listed. In a script, wait until `ls` names an agent before you stop its server.
 The state route, where a window draws from the workspace's data, is opt-in in 0.41 with
 `CELLIX_STATE=on`.
 

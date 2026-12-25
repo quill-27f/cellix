@@ -789,7 +789,7 @@ pub struct Look {
     pub running: Vec<(String, PathBuf)>,
     /// What's there and didn't answer, by name where its notes say: a host that's busy, or
     /// one that ended. Left as it is.
-    pub silent: Vec<String>,
+    pub silent: Vec<(String, PathBuf)>,
     /// Whether the folder could be read whole: false where it isn't this user's own all the
     /// way down, or couldn't be listed, so what runs there can't all be told.
     pub whole: bool,
@@ -825,13 +825,14 @@ pub fn look_running(folder: &Path) -> Look {
         if std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_symlink()) {
             continue;
         }
-        let named = notes_of(&path).map(|notes| notes.job.name);
+        let named = notes_of(&path).map(|notes| super::shown(&notes.job.name));
         if answers(&path) {
             look.running
                 .push((named.unwrap_or_else(|_| UNREAD.to_string()), path));
         } else {
             let file = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-            look.silent.push(named.ok().or(file).unwrap_or_default());
+            look.silent
+                .push((named.ok().or(file).unwrap_or_default(), path));
         }
     }
     look.running.sort();
@@ -2179,7 +2180,7 @@ fn answers(path: &Path) -> bool {
 
 /// A connection to the socket at `path`, made within `wait` or given up: a connect to a full
 /// queue waits for good on Linux, and says it would on a socket that doesn't wait.
-fn connect_within(path: &Path, wait: Duration) -> io::Result<UnixStream> {
+pub(crate) fn connect_within(path: &Path, wait: Duration) -> io::Result<UnixStream> {
     let (address, length) = socket_address(path)?;
     let fd = new_socket()?;
     set_blocking(fd.as_raw_fd(), false)?;

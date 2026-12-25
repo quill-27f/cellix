@@ -383,9 +383,18 @@ pub fn read_file(path: &Path) -> io::Result<Proposal> {
     parse(&read_bytes(path)?).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-pub(crate) fn open_regular(path: &Path) -> io::Result<std::fs::File> {
-    let mut options = OpenOptions::new();
-    options.read(true);
+/// Opens a file to read, only if it's a regular one: never waiting, as opening a pipe does, nor
+/// following a link, and looked at on the open file.
+pub fn open_regular(path: &Path) -> io::Result<std::fs::File> {
+    open_regular_as(path, OpenOptions::new().read(true))
+}
+
+/// `open_regular`, to add to its end too.
+pub(crate) fn open_regular_to_add(path: &Path) -> io::Result<std::fs::File> {
+    open_regular_as(path, OpenOptions::new().read(true).append(true))
+}
+
+fn open_regular_as(path: &Path, options: &mut OpenOptions) -> io::Result<std::fs::File> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;

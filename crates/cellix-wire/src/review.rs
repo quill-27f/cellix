@@ -38,9 +38,21 @@ pub struct Comment {
     /// On a line the change took out, so `line` counts in the version before it.
     #[serde(default)]
     pub removed: bool,
+    /// The number of the comment beside its file that this waits for, by which what's done
+    /// there finds it, whatever else says the same. Cellix's own: an agent isn't given it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<u32>,
 }
 
 impl Comment {
+    /// As an agent is given it.
+    pub fn for_agent(&self) -> Self {
+        Self {
+            thread: None,
+            ..self.clone()
+        }
+    }
+
     /// How an agent reads it, on one line.
     pub fn message(&self) -> String {
         let place = if self.removed {

@@ -614,46 +614,59 @@ pub fn step_down_saying(root: &Path) -> Ending {
     shutdown(root, true, None)
 }
 
-/// `step_down`, of the server that is process `pid`: asked only on a connection whose other end
-/// is that process. A socket bound again by another server since is left alone.
-pub fn step_down_of(root: &Path, pid: u32) -> Ending {
-    shutdown_at(
+/// The server a stop or a restart is for: what names it (its runtime), and its process, where it
+/// said. It says the first again on the connection that asks it to end, before it's asked.
+pub type Chosen<'a> = (&'a str, Option<u32>);
+
+/// `step_down`, of the server that is process `pid`, and answers as `runtime` where that's known:
+/// asked only on a connection whose other end is that process. A socket bound again by another
+/// server since is left alone.
+pub fn step_down_of(root: &Path, pid: u32, runtime: Option<&str>) -> Ending {
+    step_down_as(root, (true, false), pid, runtime)
+}
+
+fn step_down_as(root: &Path, how: (bool, bool), pid: u32, runtime: Option<&str>) -> Ending {
+    shutdown_checked(
         &cellix_agent::socket_path(root),
-        (true, false),
+        how,
         Some(pid),
         GO,
+        None,
+        false,
+        runtime.map(|runtime| (runtime, Some(pid))),
     )
 }
 
 /// `step_down_of`, ending what can't be kept, as the person said to once told what it is.
-pub fn step_down_ending_of(root: &Path, pid: u32) -> Ending {
-    shutdown_at(
-        &cellix_agent::socket_path(root),
-        (true, true),
-        Some(pid),
-        GO,
-    )
+pub fn step_down_ending_of(root: &Path, pid: u32, runtime: Option<&str>) -> Ending {
+    step_down_as(root, (true, true), pid, runtime)
 }
 
-/// Asks `root`'s server to end, and what runs in it, and waits for it to go: `cellix server
-/// stop`. With `expect`, only while what it would end is what was listed under that token.
-pub fn stop(root: &Path, expect: Option<&str>) -> Ending {
-    shutdown(root, false, expect)
+/// Asks `root`'s server to end, if it's still the one `chosen`, and what runs in it, and waits
+/// for it to go: `cellix server stop`. Only while what it would end is what was listed under the
+/// token `expect`.
+pub fn stop(root: &Path, expect: &str, chosen: Chosen) -> Ending {
+    stop_as(root, expect, chosen, false)
 }
 
-/// `stop`, where the person agreed to stop whatever runs: a server from before it could check
-/// what it would end is asked as such a server is, naming nothing, rather than refused; one
-/// that can is asked by `expect`, its listed token or a stop of whatever runs (claude-1 on
-/// batch 13's Linux check: "Restart it, then stop it" can't be the only way out).
-pub fn stop_agreed(root: &Path, expect: &str) -> Ending {
+fn stop_as(root: &Path, expect: &str, chosen: Chosen, agreed: bool) -> Ending {
     shutdown_checked(
         &cellix_agent::socket_path(root),
         (false, false),
         None,
         GO,
         Some(expect),
-        true,
+        agreed,
+        Some(chosen),
     )
+}
+
+/// `stop`, where the person agreed to stop whatever runs: a server from before it could check
+/// what it would end is asked as such a server is, naming nothing, rather than refused; one
+/// that can is asked by `expect`, its listed token or a stop of whatever runs (claude-1 on
+/// batch 13's Linux check: "Restart it, then stop it" can't be the only way out).
+pub fn stop_agreed(root: &Path, expect: &str, chosen: Chosen) -> Ending {
+    stop_as(root, expect, chosen, true)
 }
 
 /// What came of asking a server to end.
@@ -672,7 +685,8 @@ pub enum Ending {
     /// It took the request and said nothing more in time, or its connection closed without
     /// its goodbye: never taken for gone (Codex's recheck of #107, 14).
     Unanswered,
-    /// Another process than the one meant listens on the socket now: nothing was asked of it.
+    /// Another server than the one meant answers on the socket now, or it can't be told to be
+    /// that one: nothing was asked of it.
     Elsewhere,
     /// It stays, as these would end with it, in the person's words (1.29): asked to keep its
     /// sessions, it can't keep them.
@@ -694,6 +708,7 @@ fn shutdown(root: &Path, keep_sessions: bool, expect: Option<&str>) -> Ending {
         GO,
         expect,
         false,
+        None,
     )
 }
 
@@ -710,16 +725,26 @@ const ASK: Duration = Duration::from_secs(5);
 /// connect to a hung server whose backlog is full waits for good, and restart waited with it.
 /// Once it heard, it has `go` in all to go: a server that keeps talking, or falls silent with
 /// the connection open, hasn't gone.
+#[cfg(test)]
 fn shutdown_at(
     socket: &Path,
     (keep_sessions, end_unheld): (bool, bool),
     meant: Option<u32>,
     go: Duration,
 ) -> Ending {
-    shutdown_checked(socket, (keep_sessions, end_unheld), meant, go, None, false)
+    shutdown_checked(
+        socket,
+        (keep_sessions, end_unheld),
+        meant,
+        go,
+        None,
+        false,
+        None,
+    )
 }
 
-/// `shutdown_at`, and with `expect`, only while what it would end is what was listed under
+/// `shutdown_at`, of the server `chosen`, where one is: it names itself in its welcome on this
+/// very connection, and another is asked nothing (codex-review on #285). With `expect`, only while what it would end is what was listed under
 /// that token, asked only of a server that checks it (Codex's recheck of #107, 11); one that
 /// can't is asked naming nothing only where the person `agreed` to whatever runs. Gone only
 /// once it says goodbye, or, from a server before goodbyes, closes the connection.
@@ -730,6 +755,7 @@ fn shutdown_checked(
     go: Duration,
     expect: Option<&str>,
     agreed: bool,
+    chosen: Option<Chosen>,
 ) -> Ending {
     let Ok(mut writer) = cellix_agent::route::connect_within(socket, ASK) else {
         return Ending::NotTaken;
@@ -773,8 +799,22 @@ fn shutdown_checked(
     let minor = match cellix_wire::read(&mut reader) {
         Ok(cellix_wire::Incoming::Msg(payload)) => match cellix_wire::decode::<ServerMsg>(&payload)
         {
-            Ok(ServerMsg::Welcome(welcome)) => welcome.minor,
-            Ok(ServerMsg::Refused(refused)) => refused.minor,
+            Ok(ServerMsg::Welcome(welcome)) => {
+                if chosen.is_some_and(|(runtime, _)| runtime != welcome.runtime) {
+                    return Ending::Elsewhere;
+                }
+                welcome.minor
+            }
+            // One of another major doesn't say its runtime: its process tells it.
+            Ok(ServerMsg::Refused(refused)) => {
+                let same = |pid: Option<u32>| {
+                    pid.is_some() && pid == cellix_agent::route::stream_peer(&writer)
+                };
+                if chosen.is_some_and(|(_, pid)| !same(pid)) {
+                    return Ending::Elsewhere;
+                }
+                refused.minor
+            }
             _ => return Ending::NotTaken,
         },
         _ => return Ending::NotTaken,
@@ -782,11 +822,14 @@ fn shutdown_checked(
     let checked = minor >= cellix_wire::STOP_CHECKED_SINCE;
     let expect = match expect {
         Some(_) if !checked && agreed => None,
+        // What names an expectation came from a server that checks one, as each that lists a
+        // token does: this is another, and what was agreed to is never dropped for it
+        // (codex-review on #285, 3).
         Some(_) if !checked => {
             return Ending::Stays {
-                changed: false,
-                why: "its Cellix is older than this one and can't check what it would end. \
-                      Add --yes to stop it and whatever runs in it"
+                changed: true,
+                why: "another server runs there now, too old to check what you agreed to. Ask \
+                      again"
                     .into(),
             };
         }
@@ -993,11 +1036,16 @@ mod tests {
                 super::GO,
                 Some("listed"),
                 false,
+                None,
             );
             let stop = heard.recv().unwrap();
             if minor < STOP_CHECKED_SINCE {
                 assert!(!stop, "a server that can't check it isn't asked");
-                assert!(matches!(ending, super::Ending::Stays { .. }), "{ending:?}");
+                assert!(
+                    matches!(&ending, super::Ending::Stays { changed: true, why }
+                        if why.contains("too old to check")),
+                    "{ending:?}"
+                );
             } else {
                 assert!(stop);
                 assert_eq!(ending, super::Ending::Unanswered);

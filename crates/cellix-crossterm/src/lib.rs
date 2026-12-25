@@ -261,3 +261,8 @@ pub(crate) mod macros;
 
 #[cfg(all(windows, not(feature = "windows")))]
 compile_error!("Compiling on Windows with \"windows\" feature disabled. Feature \"windows\" should only be disabled when project will never be compiled on Windows.");
+
+// cellix-crossterm: every test build stands in a home of its own (Cellix's #166).
+#[cfg(test)]
+#[path = "../../test_env.rs"]
+mod test_env;

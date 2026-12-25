@@ -62,6 +62,23 @@ class Parity(unittest.TestCase):
         self.assertTrue(any("whole into test.log" in p
                             for p in ci_parity.problems(ci, read("harness/x"))))
 
+    def test_the_linux_check_here_runs_desktops_script_after_building_the_cli(self):
+        inner = read("harness/linux/check-inner.sh")
+        self.assertEqual(ci_parity.linux_problems(inner), [])
+        build = f"check cli {ci_parity.BUILD}\n"
+        self.assertIn(build, inner)
+        self.assertTrue(any("first" in p
+                            for p in ci_parity.linux_problems(inner.replace(build, ""))))
+
+    @unittest.skipUnless(subprocess.run(["git", "cat-file", "-e", "d5e09742b^{commit}"], cwd=ROOT,
+                                        capture_output=True).returncode == 0,
+                         "0.41.3's commit isn't in this clone")
+    def test_0413s_linux_check_is_caught(self):
+        said = "\n".join(ci_parity.linux_problems(
+            at("d5e09742b", "harness/linux/check-inner.sh")))
+        self.assertIn("doesn't run `bash harness/desktop-test.sh`", said)
+        self.assertIn("by a command of its own", said)
+
 
 if __name__ == "__main__":
     unittest.main()

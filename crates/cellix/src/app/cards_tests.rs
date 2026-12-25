@@ -1065,8 +1065,9 @@ fn every_card_keeps_one_inset_on_every_side() {
     near(first - left, inset, "the first button from the card's left");
     let lowest = resolve.iter().map(|c| c.3).fold(0.0, f32::max);
     near(foot - lowest, inset, "the card's foot under its buttons");
-    // The other card: its "⋯", where Edit and Delete are, ends 24 px from its right: its
-    // dots, which take the middle 16 of the 24 its square is drawn to.
+    // The other card: its "⋯", where Edit and Delete are, ends 24 px from its right by the box
+    // it stands in, as every other button does, with its dots in the box's middle. They were
+    // what ended there, from when it had no box (#333).
     let (_, which_y, _) = run(&grid, "Which ones?");
     let (_, right, ..) = card_round(&app, &grid, which_y);
     let more = grid
@@ -1082,8 +1083,24 @@ fn every_card_keeps_one_inset_on_every_side() {
         })
         .min_by_key(|b| b.y)
         .expect("the card's ⋯");
-    let dots = px(more.x + more.w) - px(more.w) * 4.0 / 24.0;
-    near(right - dots, inset, "the ⋯ from the card's right");
+    let (dots, middle) = (more.x + more.w / 2, more.y + more.h / 2);
+    let mut held = grid.paint.iter().filter_map(|p| match p {
+        // Its own box, less than a row tall, whatever the card's fill is.
+        Paint::Panel {
+            bounds: b,
+            fill: Some(_),
+            ..
+        } if b.h < UNIT
+            && (b.x..b.x + b.w).contains(&dots)
+            && (b.y..b.y + b.h).contains(&middle) =>
+        {
+            Some((px(b.x), px(b.x + b.w)))
+        }
+        _ => None,
+    });
+    let held = held.next_back().expect("the box round the ⋯");
+    near(right - held.1, inset, "the ⋯'s box from the card's right");
+    near(px(dots), (held.0 + held.1) / 2.0, "the dots in its middle");
 
     // The box a comment is written in stands on the card's columns.
     app.thread_hit(crate::threads::Hit::Reply(id));
@@ -1260,6 +1277,35 @@ fn the_line_over_an_answer_has_16_px_either_side() {
         "{} px from the answer to its box",
         boxed - foot
     );
+}
+
+/// A rewrite stands in its box word for word, though its words name a picture of the project
+/// or an emoji: the name was taken out as a picture's, and the box was empty.
+#[test]
+fn a_rewrite_that_names_a_picture_shows_the_name() {
+    let (dir, mut app) = page("The model improves on the baseline.\n");
+    let image = image::RgbaImage::from_pixel(40, 20, image::Rgba([200, 30, 30, 255]));
+    image.save(dir.path().join("plot.png")).unwrap();
+    comment(&mut app, "improves", "By how much?");
+    let id = app.threads[0].id;
+    let pictures = |grid: &Grid| {
+        let is = |p: &&Paint| matches!(p, Paint::Image { .. });
+        grid.paint.iter().filter(is).count()
+    };
+    // As an answer, the picture stands in the place of its name.
+    answer(&mut app, id, "plot.png");
+    show_comments(&mut app);
+    airy(&mut app);
+    app.handle(Event::Tick);
+    assert_eq!(pictures(&painted(&mut app)), 1);
+    app.threads[0].replies.clear();
+    answer(&mut app, id, "Rewrite: plot.png");
+    let grid = painted(&mut app);
+    assert_eq!(pictures(&grid), 0);
+    run(&grid, "plot.png");
+    app.threads[0].replies.clear();
+    answer(&mut app, id, "Rewrite: :smile:");
+    run(&painted(&mut app), ":smile:");
 }
 
 /// An agent's rewrite stands in a box 16 px round its words, the box on the card's columns and

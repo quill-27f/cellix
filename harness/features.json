@@ -11920,14 +11920,14 @@
   {
     "id": "agent-clash-port",
     "milestone": 15,
-    "title": "With real processes, a port one agent's server holds and another agent's command wants is said on the bar, in the inbox as needing the person, and on both agents' rows, both named with the port, and goes once it's over",
+    "title": "With real processes, a port one agent's server holds and another agent's command wants is said on the bar, in the inbox as news, and on both agents' rows, both named with the port, and goes once it's over",
     "test": "a_port_one_agent_holds_and_another_wants_is_said_with_both_names",
     "passes": true
   },
   {
     "id": "agent-clash-file",
     "milestone": 15,
-    "title": "With real processes, a database file two agents both hold open to write is said with both names and the file",
+    "title": "With real processes, a database file two agents both hold open to write is said on both agents' rows, quietly, and not in the inbox, the bell or the bar (#287)",
     "test": "a_database_two_agents_write_is_said_with_its_name",
     "passes": true
   },
@@ -21618,6 +21618,1199 @@
     "milestone": 17,
     "title": "A result that comes as its tab closes is asked about (#304)",
     "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-keeps-answers",
+    "milestone": 17,
+    "title": "Undoing a comment's Edit or Resolve keeps every answer that came since, in the file too",
+    "test": "undoing_a_comment_action_keeps_the_answers_that_came_since",
+    "passes": true
+  },
+  {
+    "id": "reply-undo-keeps-answers",
+    "milestone": 17,
+    "title": "A deleted reply comes back in its place before the answers that came since",
+    "test": "undoing_a_deleted_reply_keeps_the_answers_that_came_since",
+    "passes": true
+  },
+  {
+    "id": "comment-delete-undo-beside",
+    "milestone": 17,
+    "title": "A deleted comment comes back beside one made since",
+    "test": "undoing_a_deleted_comment_keeps_the_comment_made_since",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-settled",
+    "milestone": 17,
+    "title": "Undo leaves a comment as someone else resolved or reopened it since, and says so",
+    "test": "undo_leaves_what_someone_else_resolved_or_reopened_since",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-posted",
+    "milestone": 17,
+    "title": "Undo leaves the words of a comment posted since",
+    "test": "undo_leaves_the_words_a_doc_has_since",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-note-once",
+    "milestone": 17,
+    "title": "Undo doesn't put a note an agent took among the waiting ones again",
+    "test": "undo_doesnt_tell_an_agent_twice_of_a_comment_it_took",
+    "passes": true
+  },
+  {
+    "id": "comment-note-own",
+    "milestone": 17,
+    "title": "Edit, Resolve, Delete and Undo change their own comment's waiting note, though another says the same",
+    "test": "each_comments_note_is_its_own_though_another_says_the_same",
+    "passes": true
+  },
+  {
+    "id": "comment-note-taken-meanwhile",
+    "milestone": 17,
+    "title": "A note an agent takes during an action doesn't come back with Undo",
+    "test": "a_note_an_agent_takes_during_an_action_doesnt_come_back",
+    "passes": true
+  },
+  {
+    "id": "comment-notes-next-run",
+    "milestone": 17,
+    "title": "Notes kept for the next run, an older Cellix's too, find their comments",
+    "test": "notes_kept_for_the_next_run_find_their_comments",
+    "passes": true
+  },
+  {
+    "id": "reply-post-own-id",
+    "milestone": 17,
+    "title": "A posted reply gets its own doc id wherever it stands by then",
+    "test": "a_posted_reply_gets_its_own_doc_id_wherever_it_stands",
+    "passes": true
+  },
+  {
+    "id": "posting-not-deleted",
+    "milestone": 17,
+    "title": "What's being posted can't be deleted",
+    "test": "what_is_being_posted_isnt_deleted",
+    "passes": true
+  },
+  {
+    "id": "replies-alike-apart",
+    "milestone": 17,
+    "title": "Two replies alike are told apart by Undo, and the comments file is as before",
+    "test": "two_replies_alike_are_told_apart_by_undo",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-named",
+    "milestone": 17,
+    "title": "Undo in Comments is named by its button, and by a key only where that reaches it",
+    "test": "undo_is_named_by_the_button_and_by_a_key_only_where_it_reaches",
+    "passes": true
+  },
+  {
+    "id": "remote-reply-delete-said",
+    "milestone": 17,
+    "title": "Deleting a reply the doc has says a Sync can bring it back",
+    "test": "deleting_a_reply_the_doc_has_says_a_sync_can_bring_it_back",
+    "passes": true
+  },
+  {
+    "id": "comment-undo-save-again",
+    "milestone": 17,
+    "title": "An Undo whose comments can't be saved says so, and they're saved once they can be",
+    "test": "an_undo_that_cant_be_saved_is_said_and_saved_once_it_can_be",
+    "passes": true
+  },
+  {
+    "id": "comment-note-proven",
+    "milestone": 17,
+    "title": "A note that may be another comment's is left alone",
+    "test": "a_note_that_may_be_anothers_is_left_alone",
+    "passes": true
+  },
+  {
+    "id": "comment-note-moved",
+    "milestone": 17,
+    "title": "A moved comment's note is still its own after a restart",
+    "test": "a_moved_comments_note_is_still_its_own_after_a_restart",
+    "passes": true
+  },
+  {
+    "id": "comment-note-none",
+    "milestone": 17,
+    "title": "A note tied to no comment stays so at the next start",
+    "test": "a_note_tied_to_none_stays_so_when_one_comment_alike_is_left",
+    "passes": true
+  },
+  {
+    "id": "quit-anyway-asked-of",
+    "milestone": 17,
+    "title": "Quit Anyway answers for the comments it was asked of, and tries the save again",
+    "test": "quit_anyway_answers_for_the_comments_it_was_asked_of",
+    "passes": true
+  },
+  {
+    "id": "comments-not-over-others",
+    "milestone": 17,
+    "title": "Comments are never written over a file another program wrote or that can't be read",
+    "test": "comments_are_never_written_over_a_file_that_is_anothers",
+    "passes": true
+  },
+  {
+    "id": "comments-save-known",
+    "milestone": 17,
+    "title": "A save of the comments goes over only what was read or written last",
+    "test": "a_save_goes_over_only_what_was_read_or_written_last",
+    "passes": true
+  },
+  {
+    "id": "quit-edits-kept",
+    "milestone": 17,
+    "title": "Edits not saved at a quit that doesn't happen are kept",
+    "test": "edits_not_saved_at_a_quit_that_doesnt_happen_are_kept",
+    "passes": true
+  },
+  {
+    "id": "comment-number-once",
+    "milestone": 17,
+    "title": "A deleted comment's number is never given again",
+    "test": "a_deleted_comments_number_is_never_given_again",
+    "passes": true
+  },
+  {
+    "id": "comments-file-regular",
+    "milestone": 17,
+    "title": "A pipe or a link in the comments file's place is never read or replaced",
+    "test": "a_pipe_or_a_link_in_the_comments_place_is_never_read_or_replaced",
+    "passes": true
+  },
+  {
+    "id": "ignore-file-bytes",
+    "milestone": 17,
+    "title": "A person's .cellix/.gitignore keeps every byte",
+    "test": "a_persons_ignore_file_keeps_every_byte",
+    "passes": true
+  },
+  {
+    "id": "served-quit-edits-last",
+    "milestone": 17,
+    "title": "A served quit refused after Don't Save leaves the edits on disk",
+    "test": "a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk",
+    "passes": true
+  },
+  {
+    "id": "comments-another-set",
+    "milestone": 17,
+    "title": "Comments changed elsewhere are taken in, as another set",
+    "test": "comments_changed_elsewhere_are_taken_in_as_another_set",
+    "passes": true
+  },
+  {
+    "id": "comments-set-note",
+    "milestone": 17,
+    "title": "A note stays its comment's where the other set has it",
+    "test": "a_note_stays_its_comments_where_the_other_set_has_it",
+    "passes": true
+  },
+  {
+    "id": "comments-set-question",
+    "milestone": 17,
+    "title": "A question about a comment is never answered on another set's",
+    "test": "a_question_about_a_comment_is_never_answered_on_another_sets",
+    "passes": true
+  },
+  {
+    "id": "comments-set-draft",
+    "milestone": 17,
+    "title": "Words being written outlast a change of the comments",
+    "test": "words_being_written_outlast_a_change_of_the_comments",
+    "passes": true
+  },
+  {
+    "id": "comments-set-post",
+    "milestone": 17,
+    "title": "A post's end is never written on another set's comment",
+    "test": "a_posts_end_is_its_own_comments_in_whatever_set",
+    "passes": true
+  },
+  {
+    "id": "comments-whose",
+    "milestone": 17,
+    "title": "Whose comments are kept is the person's choice, and none are lost",
+    "test": "whose_comments_are_kept_is_the_persons_choice_and_none_are_lost",
+    "passes": true
+  },
+  {
+    "id": "comments-copy-aside",
+    "milestone": 17,
+    "title": "A copy of the comments put aside keeps its words under its own name",
+    "test": "a_copy_put_aside_keeps_its_words_under_a_name_of_its_own",
+    "passes": true
+  },
+  {
+    "id": "comments-press-shown-set",
+    "milestone": 17,
+    "title": "A press on a card waits until its set of comments is shown",
+    "test": "a_press_on_a_card_waits_until_its_set_is_shown",
+    "passes": true
+  },
+  {
+    "id": "comments-whose-again",
+    "milestone": 17,
+    "title": "Whose comments are kept is asked again once either side changed",
+    "test": "whose_comments_is_asked_again_once_either_side_changed",
+    "passes": true
+  },
+  {
+    "id": "comments-whose-settled",
+    "milestone": 17,
+    "title": "Whose comments are kept isn't asked once they are saved",
+    "test": "whose_comments_isnt_asked_any_more_once_they_are_saved",
+    "passes": true
+  },
+  {
+    "id": "comments-folder-stays",
+    "milestone": 17,
+    "title": "A folder in the comments file's place is never moved",
+    "test": "a_folder_in_the_comments_place_is_never_moved",
+    "passes": true
+  },
+  {
+    "id": "comments-stale-prompt",
+    "milestone": 17,
+    "title": "Nothing written of the comments before is sent after they changed",
+    "test": "nothing_written_of_the_comments_before_is_sent_after_they_changed",
+    "passes": true
+  },
+  {
+    "id": "comments-others-post",
+    "milestone": 17,
+    "title": "A post of another Cellix is neither failed nor left posting",
+    "test": "a_post_of_another_cellix_is_neither_failed_nor_left_posting",
+    "passes": true
+  },
+  {
+    "id": "comments-draft-parent-gone",
+    "milestone": 17,
+    "title": "Words written on a comment that went stay in the box",
+    "test": "words_written_on_a_comment_that_went_stay_in_the_box",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-asked",
+    "milestone": 17,
+    "title": "Only the comments file asked about is put aside",
+    "test": "only_the_comments_file_asked_about_is_put_aside",
+    "passes": true
+  },
+  {
+    "id": "comments-copy-there",
+    "milestone": 17,
+    "title": "A copy of the comments counts only once it's there",
+    "test": "a_copy_of_the_comments_counts_only_once_its_there",
+    "passes": true
+  },
+  {
+    "id": "reply-post-own-parent",
+    "milestone": 17,
+    "title": "A reply's post ends on no other reply or parent",
+    "test": "a_replys_post_ends_on_no_other_reply_or_parent",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-no-replace",
+    "milestone": 17,
+    "title": "Putting the comments file aside writes over nothing",
+    "test": "putting_the_comments_file_aside_writes_over_nothing",
+    "passes": true
+  },
+  {
+    "id": "take-theirs-copy-gone",
+    "milestone": 17,
+    "title": "Take Theirs changes nothing once the copy of one's own is gone",
+    "test": "take_theirs_changes_nothing_once_the_copy_is_gone",
+    "passes": true
+  },
+  {
+    "id": "plan-answer-comments-now",
+    "milestone": 17,
+    "title": "A plan's answer has its comments as they are when it goes, wherever the plan is held",
+    "test": "a_plans_answer_has_its_comments_as_they_are_now",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-own",
+    "milestone": 17,
+    "title": "A plan's comments aren't mixed with those of a file of its name",
+    "test": "a_plans_comments_arent_mixed_with_those_of_a_file_of_its_name",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-kept",
+    "milestone": 17,
+    "title": "A plan's comments are kept when it's sent again, and stay on it, told to no one, when it closes unanswered",
+    "test": "a_plans_comments_outlive_its_asking_agent",
+    "passes": true
+  },
+  {
+    "id": "resolve-addressed-notes",
+    "milestone": 17,
+    "title": "Resolve Addressed takes the waiting notes out, and its Undo puts them back",
+    "test": "resolve_addressed_takes_their_notes_out_too",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-no-other-agent",
+    "milestone": 17,
+    "title": "A plan's comments go to no other agent, replied to or not, now or after a restart",
+    "test": "a_plans_comments_go_to_no_other_agent_by_any_way",
+    "passes": true
+  },
+  {
+    "id": "plan-comment-number",
+    "milestone": 17,
+    "title": "A plan's answer never has a later comment's words, nor another set's",
+    "test": "a_plans_answer_never_has_a_later_comments_words",
+    "passes": true
+  },
+  {
+    "id": "plan-other-agent-same-path",
+    "milestone": 17,
+    "title": "Another agent's request for the same plan gets none of what was said before",
+    "test": "another_agents_request_for_the_same_plan_has_no_notes_of_the_first",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-older",
+    "milestone": 17,
+    "title": "A plan's comments stay kept from other agents through an older Cellix",
+    "test": "a_plans_comments_stay_kept_through_an_older_cellix",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-listed",
+    "milestone": 17,
+    "title": "A plan's comments are listed to agents only once its answer has them",
+    "test": "a_plans_comments_are_listed_once_its_answer_has_them",
+    "passes": true
+  },
+  {
+    "id": "plan-comment-typed-request",
+    "milestone": 17,
+    "title": "A comment being typed goes only to the plan request it was begun on",
+    "test": "a_comment_being_typed_goes_only_to_the_request_it_was_begun_on",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-bulk-checks",
+    "milestone": 17,
+    "title": "Bulk checks leave a plan's comments out",
+    "test": "bulk_checks_leave_a_plans_comments_out",
+    "passes": true
+  },
+  {
+    "id": "plan-comment-after-elsewhere",
+    "milestone": 17,
+    "title": "A comment said after a plan went elsewhere stays for its card",
+    "test": "a_comment_said_after_a_plan_went_elsewhere_stays_for_its_card",
+    "passes": true
+  },
+  {
+    "id": "plan-suggestion-kept",
+    "milestone": 17,
+    "title": "A suggestion kept on a plan goes with its answer",
+    "test": "a_suggestion_kept_on_a_plan_goes_with_its_answer",
+    "passes": true
+  },
+  {
+    "id": "plan-approve-settles-told",
+    "milestone": 17,
+    "title": "Approving a plan resolves what an answer before took and says how many",
+    "test": "approve_settles_what_an_answer_before_took_and_says_how_many",
+    "passes": true
+  },
+  {
+    "id": "plan-elsewhere-changed-comment",
+    "milestone": 17,
+    "title": "A comment changed while a plan goes elsewhere isn't settled by it",
+    "test": "a_comment_changed_while_a_plan_goes_elsewhere_isnt_settled_by_it",
+    "passes": true
+  },
+  {
+    "id": "plan-approve-leaves-untaken",
+    "milestone": 17,
+    "title": "Approve leaves open what no answer took",
+    "test": "approve_leaves_open_what_no_answer_took",
+    "passes": true
+  },
+  {
+    "id": "plan-approve-says-where",
+    "milestone": 17,
+    "title": "Approve says where its comments are and that they couldn't be saved",
+    "test": "approve_says_where_its_comments_are_and_that_they_couldnt_be_saved",
+    "passes": true
+  },
+  {
+    "id": "waiting-review-as-now",
+    "milestone": 17,
+    "title": "What waits for an agent goes as the comments are then",
+    "test": "what_waits_for_an_agent_goes_as_the_comments_are_then",
+    "passes": true
+  },
+  {
+    "id": "posting-not-edited",
+    "milestone": 17,
+    "title": "Words being posted to a doc aren't changed, and an edit refused stays in its box",
+    "test": "words_being_posted_arent_changed",
+    "passes": true
+  },
+  {
+    "id": "posted-words-not-changed",
+    "milestone": 17,
+    "title": "Words the doc has aren't changed here, and what was typed goes as a new reply",
+    "test": "words_the_doc_has_arent_changed",
+    "passes": true
+  },
+  {
+    "id": "comments-kept-aside",
+    "milestone": 17,
+    "title": "Comments that can't be saved are kept in a file of their own at once",
+    "test": "comments_that_cant_be_saved_are_kept_in_a_file_of_their_own_at_once",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-outlives",
+    "milestone": 17,
+    "title": "A comment that can't be saved outlives its server, killed or asked to end",
+    "test": "a_comment_that_cant_be_saved_outlives_its_server",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-ours",
+    "milestone": 17,
+    "title": "The copy of unsaved comments is written over only while it's ours",
+    "test": "a_copy_of_unsaved_comments_is_written_over_only_while_its_ours",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-goes",
+    "milestone": 17,
+    "title": "The copy goes only once its words are all saved",
+    "test": "a_copy_goes_only_once_its_words_are_all_saved",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-answered",
+    "milestone": 17,
+    "title": "An answer leaves no second copy and nothing to tell",
+    "test": "an_answer_leaves_no_second_copy_and_nothing_to_tell",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-none",
+    "milestone": 17,
+    "title": "With no copy to be had, that's said and the server stays",
+    "test": "comments_with_no_copy_to_be_had_are_said_and_stayed_for",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-told",
+    "milestone": 17,
+    "title": "The next open tells of comments left in a file until the person acts",
+    "test": "comments_left_in_a_file_are_told_of_until_the_person_acts",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-left",
+    "milestone": 17,
+    "title": "A copy left behind is told of until it's acted on, and neither half alone is",
+    "test": "a_copy_left_behind_is_told_of_until_its_acted_on",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-lock",
+    "milestone": 17,
+    "title": "A marker whose lock can't be told is a living program's",
+    "test": "a_marker_whose_lock_cant_be_told_is_a_living_programs",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-git",
+    "milestone": 17,
+    "title": "The copy and its marker are no change to git",
+    "test": "a_copy_of_unsaved_comments_is_no_change_to_git",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-pair",
+    "milestone": 17,
+    "title": "The copy counts only with its marker and once on disk",
+    "test": "a_copy_counts_only_with_its_marker_and_once_synced",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-quit",
+    "milestone": 17,
+    "title": "A quit tries the copy again before it loses the comments",
+    "test": "a_quit_tries_the_copy_again_before_it_loses_the_comments",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-named",
+    "milestone": 17,
+    "title": "The copy's name on the screen is the one there is",
+    "test": "the_copys_name_on_the_screen_is_the_one_there_is",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-open",
+    "milestone": 17,
+    "title": "Comments left in a file open in front of who answers",
+    "test": "comments_left_in_a_file_open_in_front_of_who_answers",
+    "passes": true
+  },
+  {
+    "id": "comments-save-staged",
+    "milestone": 17,
+    "title": "What another program saves while a save is written is never written over",
+    "test": "a_save_that_came_while_one_was_written_is_never_written_over",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-sync",
+    "milestone": 17,
+    "title": "A copy whose sync failed stays and is tried again",
+    "test": "a_copy_whose_sync_failed_stays_and_is_tried_again",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-unsure",
+    "milestone": 17,
+    "title": "A disk that can't sync confirms nothing",
+    "test": "a_disk_that_cant_sync_confirms_nothing",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-retire",
+    "milestone": 17,
+    "title": "The copy isn't taken away before the comments file is on disk",
+    "test": "a_copy_isnt_taken_away_before_the_comments_file_is_on_disk",
+    "passes": true
+  },
+  {
+    "id": "comments-whose-kind",
+    "milestone": 17,
+    "title": "A question about the comments never outlives its reason",
+    "test": "a_question_about_the_comments_never_outlives_its_reason",
+    "passes": true
+  },
+  {
+    "id": "comments-aside-theirs",
+    "milestone": 17,
+    "title": "A copy of the comments before is never written with others",
+    "test": "a_copy_of_the_comments_before_is_never_written_with_others",
+    "passes": true
+  },
+  {
+    "id": "desktop-dismiss-reaches-the-workspace",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "Dismiss on Desktop's Notifications lets go of the request in the workspace too: its bar, the bell, the row and the card together, and the agent's next ask shows again (#287)",
+    "test": "a_dismiss_in_desktop_leaves_the_workspaces_bar_too",
+    "passes": true
+  },
+  {
+    "id": "desktop-dismiss-claims-what-was-told",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "A Dismiss its server can't take stays and says so, one pressed while the workspace is away shows again if it still stands, and another request under the same key shows (#287)",
+    "test": "a_dismiss_claims_only_what_the_workspaces_server_was_told",
+    "passes": true
+  },
+  {
+    "id": "desktop-kinds-read-the-same",
+    "milestone": 17,
+    "where": "desktop",
+    "title": "Each kind of news or request reads the same on Desktop's row, bell and Notifications page, also once its workspace has been in front (#287)",
+    "test": "each_kind_reads_the_same_on_the_row_the_bell_and_the_page",
+    "passes": true
+  },
+  {
+    "id": "needs-you-one-rule",
+    "milestone": 17,
+    "title": "\"An agent needs you\" is said only where one stands still until the person acts, by one rule for the bar, the bell, the tile and Desktop, for every kind (#287)",
+    "test": "every_kind_needs_the_person_everywhere_or_nowhere",
+    "passes": true
+  },
+  {
+    "id": "reply-read-anywhere",
+    "milestone": 17,
+    "title": "An answer to a comment is news until it's read, in Comments, by opening its card or by answering (#287)",
+    "test": "an_answer_to_a_comment_is_news_until_its_read_anywhere",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-several",
+    "milestone": 17,
+    "title": "An agent that meets others in several places says the first on its row and how many more (#287)",
+    "test": "an_agent_in_several_clashes_says_how_many_more",
+    "passes": true
+  },
+  {
+    "id": "agent-clash-tools-own",
+    "milestone": 17,
+    "title": "A tool's own state where tools keep it is no clash, nor is a log or a lock outside the project or ignored in it; any other file of the project is (#287)",
+    "test": "a_tools_own_state_logs_and_locks_are_no_clash",
+    "passes": true
+  },
+  {
+    "id": "reply-read-once-shown",
+    "milestone": 17,
+    "title": "An answer to a comment is read once the window has shown a frame with its last words, not as one is drawn (#287)",
+    "test": "an_answer_is_read_once_the_window_has_shown_it_not_as_its_drawn",
+    "passes": true
+  },
+  {
+    "id": "comments-reloaded-leave-no-news",
+    "milestone": 17,
+    "title": "Comments taken in from a changed file leave no news of the set before: an answer that waited goes, and neither a frame of the old set shown only now nor a reply begun on it reads or settles an answer in the new one (#287)",
+    "test": "another_set_of_comments_leaves_no_news_of_the_one_before",
+    "passes": true
+  },
+  {
+    "id": "comments-kept-named",
+    "milestone": 17,
+    "title": "The pane names the file unsaved comments are kept in",
+    "test": "the_pane_names_the_file_unsaved_comments_are_kept_in",
+    "passes": true
+  },
+  {
+    "id": "comments-left-stays",
+    "milestone": 17,
+    "title": "The question of comments left in a file says the file stays",
+    "test": "the_question_of_comments_left_says_the_file_stays",
+    "passes": true
+  },
+  {
+    "id": "server-stop-another-cache",
+    "milestone": 17,
+    "title": "cellix server stop run where XDG_CACHE_HOME isn't what it was where the server started asks the server itself: the question names what it ends, --yes stops it, what an earlier Cellix left there is said to run on, and server ls names the server and with the folder lists it (#285)",
+    "test": "server_stop_from_another_cache_folder_names_what_it_ends_and_stops_it",
+    "passes": true
+  },
+  {
+    "id": "server-stop-another-cache-uncounted",
+    "milestone": 17,
+    "title": "The same of a server that can't count what it would end: the person's word reaches it by a key beside the socket the two share, and what it left running is said to be unseen, never nothing (#285)",
+    "test": "server_stop_from_another_cache_folder_takes_the_persons_word_for_one_that_cant_count",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unopened-survivor",
+    "milestone": 17,
+    "title": "A stop from another cache of a server no window has opened says what an earlier Cellix left running there (#285)",
+    "test": "server_stop_from_another_cache_folder_says_what_runs_on_where_no_window_opened",
+    "passes": true
+  },
+  {
+    "id": "server-stop-older-server-needs",
+    "milestone": 17,
+    "title": "A server up to 0.41.1 that refuses a stop from another cache is said to need its own cache folder, never the --yes that was given, and nothing of the key is left (#285)",
+    "test": "server_stop_refused_by_an_older_server_says_what_it_needs",
+    "passes": true
+  },
+  {
+    "id": "server-stop-key-once",
+    "milestone": 17,
+    "title": "A stop's key names one stop: taken or withdrawn it's gone from each place it was left, and another stop's key stays (#285)",
+    "test": "a_stops_key_is_gone_from_each_place_once_taken_or_withdrawn",
+    "passes": true
+  },
+  {
+    "id": "server-stop-key-private",
+    "milestone": 17,
+    "title": "A stop's key is refused where others can read it, through a link, for another server or after a minute (#285)",
+    "test": "a_stops_key_that_isnt_private_new_and_this_servers_is_refused",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unanswered",
+    "milestone": 17,
+    "title": "A stop that was heard and never answered says it isn't known whether it stopped, and how to ask that folder's server (#285)",
+    "test": "a_stop_never_answered_says_how_to_ask_that_folder",
+    "passes": true
+  },
+  {
+    "id": "server-facts-older-reader",
+    "milestone": 17,
+    "title": "0.41.1's reader of a server's facts passes over the sessions folder they now say (#285)",
+    "test": "a_facts_reader_from_0_41_1_passes_over_the_sessions_folder",
+    "passes": true
+  },
+  {
+    "id": "server-all-by-its-own-word",
+    "milestone": 17,
+    "title": "server ls and both --all take a server as this cache's by its own word, not by a marker that leads to its socket, and name what they leave out (#285)",
+    "test": "server_all_leaves_out_another_caches_server_though_a_marker_leads_to_it",
+    "passes": true
+  },
+  {
+    "id": "server-stop-agreed-kept",
+    "milestone": 17,
+    "title": "What was given or shown to stop is never dropped for an older server that took the listed one's place: it isn't stopped (#285)",
+    "test": "server_stop_never_drops_what_was_agreed_to_for_an_older_server",
+    "passes": true
+  },
+  {
+    "id": "server-stop-after-look",
+    "milestone": 17,
+    "title": "What a stop says runs on is what runs after it (#285)",
+    "test": "server_stop_says_only_what_still_runs_after_it",
+    "passes": true
+  },
+  {
+    "id": "server-stop-two-of-one-name",
+    "milestone": 17,
+    "title": "A stop tells two hosts of one name apart by their process (#285)",
+    "test": "a_stop_tells_two_of_one_name_apart",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unanswered-key",
+    "milestone": 17,
+    "title": "A stop never answered leaves no key behind (#285)",
+    "test": "server_stop_never_answered_leaves_no_key",
+    "passes": true
+  },
+  {
+    "id": "server-ls-counts-unsaid",
+    "milestone": 17,
+    "title": "server ls counts a server that doesn't say its folder, and lists what runs as unknown where it can't be known (#285)",
+    "test": "server_ls_counts_a_server_that_doesnt_say_its_folder",
+    "passes": true
+  },
+  {
+    "id": "server-options-end",
+    "milestone": 17,
+    "title": "A folder after -- named like an option is that folder, and --expect twice stops nothing (#285)",
+    "test": "server_stop_of_a_folder_named_like_an_option_leaves_the_current_one",
+    "passes": true
+  },
+  {
+    "id": "server-options-parsed",
+    "milestone": 17,
+    "title": "ls, stop and restart parse their options alike (#285)",
+    "test": "a_server_commands_options_end_at_two_dashes",
+    "passes": true
+  },
+  {
+    "id": "server-kept-folder-private",
+    "milestone": 17,
+    "title": "A folder a server names is looked in only where it's a private one of this user's (#285)",
+    "test": "only_a_private_folder_of_yours_is_looked_in_for_a_server",
+    "passes": true
+  },
+  {
+    "id": "server-names-printed",
+    "milestone": 17,
+    "title": "A server can't name another project or write to the terminal through server ls (#285)",
+    "test": "a_server_cant_name_another_project_or_write_to_the_terminal",
+    "passes": true
+  },
+  {
+    "id": "server-unknown-older-desktop",
+    "milestone": 17,
+    "title": "Desktop of 0.41.1 reads a list where a server's jobs aren't known (#285)",
+    "test": "a_desktop_from_0_41_1_reads_a_server_whose_jobs_arent_known",
+    "passes": true
+  },
+  {
+    "id": "server-stop-late-not-none",
+    "milestone": 17,
+    "title": "cellix server stop never says no server runs where something listens on the folder's socket and doesn't answer in time, also with no lock on the folder (#285)",
+    "test": "server_stop_never_says_none_runs_where_something_listens",
+    "passes": true
+  },
+  {
+    "id": "server-all-unheard",
+    "milestone": 17,
+    "title": "cellix server stop and restart --all leave out a server that didn't say whose cache it's in, and say so (#285)",
+    "test": "server_all_leaves_out_a_server_that_missed_saying_whose_it_is",
+    "passes": true
+  },
+  {
+    "id": "server-all-same-server",
+    "milestone": 17,
+    "title": "cellix server stop and restart --all end the server they found, and never one that took its place since (#285)",
+    "test": "server_all_never_ends_one_that_took_the_place_of_the_one_it_found",
+    "passes": true
+  },
+  {
+    "id": "server-all-names-silent",
+    "milestone": 17,
+    "title": "cellix server stop and restart --all name a server that didn't answer and aren't done, alone, beside others and with --json (#285)",
+    "test": "server_all_says_a_server_that_didnt_answer",
+    "passes": true
+  },
+  {
+    "id": "server-stop-full-host",
+    "milestone": 17,
+    "title": "A stop that's done tells hosts of one name apart without waiting on one that takes no connection (#285)",
+    "test": "a_stop_tells_hosts_apart_that_take_no_connection",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unclear",
+    "milestone": 17,
+    "title": "A folder's full or unclear socket is never said to have no server (#285)",
+    "test": "only_a_socket_nothing_holds_is_no_servers",
+    "passes": true
+  },
+  {
+    "id": "server-folder-one-line",
+    "milestone": 17,
+    "title": "A folder with a line break in its name is shown on one line by cellix server, and whole in its JSON (#285)",
+    "test": "server_shows_a_folder_with_a_line_break_on_one_line",
+    "passes": true
+  },
+  {
+    "id": "server-stop-one-connection",
+    "milestone": 17,
+    "title": "cellix server stop and restart never end another process that took the folder after their first look (#285)",
+    "test": "server_stop_never_ends_another_process_that_took_the_folder_after_the_first_look",
+    "passes": true
+  },
+  {
+    "id": "server-all-why-unlisted",
+    "milestone": 17,
+    "title": "cellix server stop --all says why a server can't be listed, and how to ask it only where its folder's name still leads there (#285)",
+    "test": "server_all_says_why_a_server_cant_be_listed",
+    "passes": true
+  },
+  {
+    "id": "server-ls-counts-full",
+    "milestone": 17,
+    "title": "cellix server ls counts a server of another cache folder that takes no connection (#285)",
+    "test": "server_ls_counts_a_server_of_another_cache_that_takes_no_connection",
+    "passes": true
+  },
+  {
+    "id": "server-restart-one-line",
+    "milestone": 17,
+    "title": "What a restart asks is one line, whatever would end is called (#285)",
+    "test": "server_restart_asks_on_one_line_whatever_would_end_is_called",
+    "passes": true
+  },
+  {
+    "id": "server-advice-by-name",
+    "milestone": 17,
+    "title": "cellix server says how to ask another cache folder's server by name only while its folder is there (#285)",
+    "test": "server_all_names_another_caches_server_only_while_its_folder_is_there",
+    "passes": true
+  },
+  {
+    "id": "half-a-sequence-holds-nothing",
+    "milestone": 17,
+    "title": "The first bytes of a key, a press or a paste don't stop the window until the rest comes",
+    "test": "part_of_a_paste_or_a_press_leaves_the_window_going",
+    "passes": true
+  },
+  {
+    "id": "a-stop-in-a-paste-keeps-the-comment",
+    "milestone": 17,
+    "title": "A stop in the midst of a paste keeps a waited file's comment",
+    "test": "a_stop_in_the_midst_of_a_paste_keeps_a_waited_files_comment",
+    "passes": true
+  },
+  {
+    "id": "a-sequence-cut-after-its-esc",
+    "milestone": 17,
+    "title": "A focus change, a press or a paste cut right after its first byte is still that, and an Esc typed is still a key",
+    "test": "a_sequence_cut_after_its_esc_is_whole",
+    "passes": true
+  },
+  {
+    "id": "a-sequence-cut-twice",
+    "milestone": 17,
+    "title": "A paste or a press cut twice is still that, and no text of it is typed",
+    "test": "a_sequence_cut_twice_is_no_typing",
+    "passes": true
+  },
+  {
+    "id": "an-esc-alone-at-once",
+    "milestone": 17,
+    "title": "Esc alone in an idle window is a key at once, and a [ typed after it is a key",
+    "test": "an_esc_alone_is_a_key_at_once_in_an_idle_window",
+    "passes": true
+  },
+  {
+    "id": "a-sequence-cut-anywhere",
+    "milestone": 17,
+    "title": "A sequence cut at any byte, after an Esc or two, is given whole, and what's typed as fast is keys",
+    "test": "a_sequence_cut_anywhere_is_whole",
+    "passes": true
+  },
+  {
+    "id": "a-closed-terminal-ends-the-read",
+    "milestone": 17,
+    "title": "A terminal that has closed ends a read of the input source",
+    "test": "a_terminal_that_closed_ends_the_read",
+    "passes": true
+  },
+  {
+    "id": "esc-esc-before-a-sequence",
+    "milestone": 17,
+    "title": "Esc pressed twice is one Esc, and one right before a sequence leaves it whole",
+    "test": "an_esc_before_a_sequence_is_an_esc",
+    "passes": true
+  },
+  {
+    "id": "a-pastes-opening-is-nothing-else",
+    "milestone": 17,
+    "title": "What may be a paste's opening, cut for long, goes on only as that, and else is the keys typed",
+    "test": "a_pastes_opening_goes_on_as_nothing_else",
+    "passes": true
+  },
+  {
+    "id": "a-full-read-that-ends-in-an-esc",
+    "milestone": 17,
+    "title": "An Esc, or two, that end a read which fills the buffer are held as after a short one",
+    "test": "a_full_read_that_ends_in_an_esc_holds_it",
+    "passes": true
+  },
+  {
+    "id": "the-terminal-behind-a-pipe",
+    "milestone": 17,
+    "title": "With a pipe on standard input, the terminal says rightly whether there's something to read, and an Esc alone holds nothing up",
+    "test": "the_terminal_behind_a_pipe_says_when_it_has_something",
+    "passes": true
+  },
+  {
+    "id": "pasted-line-ends",
+    "milestone": 17,
+    "title": "Pasted lines are saved with the file's own line ends, whichever way the terminal sends them",
+    "test": "a_pasted_line_ends_as_the_files_own_do",
+    "passes": true
+  },
+  {
+    "id": "pasted-line-into-a-box",
+    "milestone": 17,
+    "title": "A box of one line takes a paste's first line however that line ends, and a longer box each line",
+    "test": "a_box_takes_a_pasted_line_whichever_way_it_ends",
+    "passes": true
+  },
+  {
+    "id": "pasted-search-as-it-came",
+    "milestone": 17,
+    "title": "A line end pasted into Find or the project's Search is looked for, and written in its place, as it came",
+    "test": "a_pasted_line_end_is_looked_for_and_replaced_as_it_came",
+    "passes": true
+  },
+  {
+    "id": "pasted-pictures-name",
+    "milestone": 17,
+    "title": "A pasted picture is the one its path names, letter for letter",
+    "test": "a_pasted_pictures_name_is_taken_letter_for_letter",
+    "passes": true
+  },
+  {
+    "id": "pasted-line-ends-in-a-state-window",
+    "milestone": 17,
+    "title": "What's pasted or put straight into the state window's file ends its lines as the file does",
+    "test": "a_line_put_in_a_state_window_ends_as_the_files_own_do",
+    "passes": true
+  },
+  {
+    "id": "first-press-on-desktops-first-frame",
+    "milestone": 17,
+    "title": "The first press on Desktop's first frame counts, though its window was sized as Cellix started",
+    "test": "the_first_press_on_desktops_first_frame_counts",
+    "passes": true
+  },
+  {
+    "id": "delete-at-several-carets",
+    "milestone": 17,
+    "title": "Delete at several carets takes what each stood by, also at the end of the file",
+    "test": "deleting_at_several_carets_takes_what_each_stood_by",
+    "passes": true
+  },
+  {
+    "id": "enter-at-several-carets",
+    "milestone": 17,
+    "title": "Enter leaves each caret on its own new line, over a selection and between several pairs of brackets",
+    "test": "enter_leaves_each_caret_where_its_own_line_begins",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-words-clear",
+    "milestone": 17,
+    "title": "A notebook's kernel words never reach its buttons (#332)",
+    "test": "a_notebooks_kernel_words_never_reach_its_buttons",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-words-menu",
+    "milestone": 17,
+    "title": "A narrow notebook's menu says what its kernel is doing (#332)",
+    "test": "a_narrow_notebooks_menu_says_what_its_kernel_is_doing",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-words-room",
+    "milestone": 17,
+    "title": "A notebook's kernel words keep to the room kept for them (#332)",
+    "test": "a_notebooks_kernel_words_keep_to_the_room_kept_for_them",
+    "passes": true
+  },
+  {
+    "id": "notebook-hundred-queued",
+    "milestone": 17,
+    "title": "A hundred queued cells leave the bar's buttons clear (#332)",
+    "test": "a_hundred_queued_cells_leave_the_bars_buttons_clear",
+    "passes": true
+  },
+  {
+    "id": "notebook-cell-names",
+    "milestone": 17,
+    "title": "A message names a cell by its first line (#333)",
+    "test": "a_message_names_a_cell_by_its_first_line",
+    "passes": true
+  },
+  {
+    "id": "review-last-words-cut",
+    "milestone": 17,
+    "title": "Review's last words end with an ellipsis where they're cut (#333)",
+    "test": "reviews_last_words_end_with_an_ellipsis_where_theyre_cut",
+    "passes": true
+  },
+  {
+    "id": "notebook-edited-cell-named",
+    "milestone": 17,
+    "title": "An edited cell held back names the code that ran (#333)",
+    "test": "an_edited_cell_held_back_names_the_code_that_ran",
+    "passes": true
+  },
+  {
+    "id": "notebook-lost-results-counted",
+    "milestone": 17,
+    "title": "Two lost results of the same code are two (#333)",
+    "test": "two_lost_results_of_the_same_code_are_two",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-all-says",
+    "milestone": 17,
+    "title": "Run All says what it held back and how many it queued (#333)",
+    "test": "run_all_says_what_it_held_back_and_how_many_it_queued",
+    "passes": true
+  },
+  {
+    "id": "notebook-not-queued",
+    "milestone": 17,
+    "title": "A cell the kernel didn't take isn't said to be queued (#333)",
+    "test": "a_cell_the_kernel_didnt_take_isnt_said_to_be_queued",
+    "passes": true
+  },
+  {
+    "id": "comment-menu-box-edge",
+    "milestone": 17,
+    "title": "The box that opens a card's menu ends with the card (#333)",
+    "test": "the_box_that_opens_a_cards_menu_ends_with_the_card",
+    "passes": true
+  },
+  {
+    "id": "comment-menu-never-sends",
+    "milestone": 17,
+    "title": "A press on a comment card's menu opens it, however narrow the panel (#333)",
+    "test": "a_press_on_a_cards_menu_never_sends_the_comment",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-header",
+    "milestone": 17,
+    "title": "A pane whose header is the window's top row keeps its tabs at the left and its icons and one hide button at the right end, each drawn once on the row's colour, at every width (#289)",
+    "test": "a_pane_on_the_top_row_keeps_its_icons_at_the_right_end_at_every_width",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-header-cells",
+    "milestone": 17,
+    "title": "On cells a narrow pane on the window's top row has the same header, on one ground (#289)",
+    "test": "on_cells_a_pane_on_the_top_row_has_one_ground_and_its_icons_at_the_right",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-press",
+    "milestone": 17,
+    "title": "The one control at the end of a narrow top-row pane hides it, and its icons bring their views as tabs (#289)",
+    "test": "a_press_at_the_end_of_a_top_row_pane_hides_it_and_its_icons_work",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-short",
+    "milestone": 17,
+    "title": "A window too narrow and too short to stack the pane gives it the top row's header too (#289)",
+    "test": "a_short_window_gives_the_pane_the_top_row_and_its_icons_the_right_end",
+    "passes": true
+  },
+  {
+    "id": "pane-docked-under-once",
+    "milestone": 17,
+    "title": "A docked pane under the file draws each icon once, on its row's own ground (#289)",
+    "test": "a_docked_pane_under_the_file_draws_each_icon_once_on_its_rows_ground",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-least",
+    "milestone": 17,
+    "title": "Under 31 columns the five icons of a top-row pane go together, and the button that hides it stays (#289)",
+    "test": "under_31_columns_the_five_icons_go_together_and_the_hide_button_stays",
+    "passes": true
+  },
+  {
+    "id": "pane-full-width-either-side",
+    "milestone": 17,
+    "title": "A pane with a short docked window to itself has the same header, icons and hide button with Side pane on Left as on Right (#289)",
+    "test": "a_short_docked_windows_pane_has_the_same_header_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "pane-full-width-past-80",
+    "milestone": 17,
+    "title": "So it is in a short window past 80 columns, where Left had neither icons nor a hide button (#289)",
+    "test": "a_short_window_past_80_columns_has_the_same_header_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "pane-narrow-hide-either-side",
+    "milestone": 17,
+    "title": "A maximized pane too narrow for the five icons keeps the button that hides it, on either side and both tiers (#289)",
+    "test": "a_maximized_pane_too_narrow_for_the_five_can_be_hidden_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "pane-left-narrow-file-hide",
+    "milestone": 17,
+    "title": "A pane at the left beside a file too narrow for the five icons can still be hidden from the corner (#289)",
+    "test": "a_left_pane_beside_a_narrow_file_can_still_be_hidden",
+    "passes": true
+  },
+  {
+    "id": "pane-header-per-window",
+    "milestone": 17,
+    "title": "A press in one window is read by that window's own pane header, though another window was drawn last (#289)",
+    "test": "a_press_is_read_by_its_own_windows_header_after_another_was_drawn",
+    "passes": true
+  },
+  {
+    "id": "pane-header-own-count",
+    "milestone": 17,
+    "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
+    "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
     "passes": true
   }
 ]

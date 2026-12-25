@@ -1535,6 +1535,1335 @@ fn server_stop_of_a_server_that_cant_count_takes_the_persons_word() {
     assert_eq!(client.detach(), 0);
 }
 
+/// `cellix server` with `args` for the place's folder, run where the cache is `cache`, as from
+/// a shell set up otherwise than the one the server started in.
+fn server_from(place: &Place, cache: &Path, args: &[&str]) -> std::process::Output {
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    (place.cellix().env("XDG_CACHE_HOME", cache))
+        .arg("server")
+        .args(args)
+        .arg("--")
+        .arg(folder)
+        .stdin(Stdio::null())
+        .output()
+        .unwrap()
+}
+
+/// A host an earlier Cellix left in the place's sessions folder, by the name `name`: its notes
+/// have no token, so only the person closing its tab stops it.
+fn left_by_an_earlier_cellix(place: &Place, name: &str) {
+    let folder = place.state().parent().unwrap().to_path_buf();
+    if !folder.exists() {
+        use std::os::unix::fs::DirBuilderExt as _;
+        (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+            .create(&folder)
+            .unwrap();
+    }
+    let notes = format!(
+        r#"{{"name":"{name}","argv":["sh"],"env":[],"folder":"/","size":[80,24],"pixels":[0,0],"member":null}}"#
+    );
+    std::fs::write(folder.join("9-9.json"), notes).unwrap();
+    let host = std::os::unix::net::UnixListener::bind(folder.join("9-9.sock")).unwrap();
+    std::thread::spawn(move || {
+        let mut held = Vec::new();
+        for mut stream in host.incoming().flatten() {
+            // A prompt, and that the shell waits at it, as one from before tokens says.
+            let mut frames = vec![b'o', 0, 0, 0, 7];
+            frames.extend(b"$ ready");
+            frames.extend([b'p', 0, 0, 0, 1, 1]);
+            let _ = stream.write_all(&frames);
+            held.push(stream);
+        }
+    });
+}
+
+/// Nothing of a stop's key is left in either cache or beside the sockets.
+fn no_key_is_left(place: &Place) {
+    let left: Vec<PathBuf> = files_under(&place.tmp)
+        .into_iter()
+        .filter(|file| file.to_string_lossy().contains("stop-whatever"))
+        .collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
+/// Every file under `folder`, no link followed. What can't be read fails the test, but for what
+/// went as it looked: a server ending takes its own away.
+fn files_under(folder: &Path) -> Vec<PathBuf> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    let entries = match std::fs::read_dir(folder) {
+        Err(e) if gone(&e) => return Vec::new(),
+        entries => entries.unwrap_or_else(|e| panic!("{}: {e}", folder.display())),
+    };
+    let mut found = Vec::new();
+    for entry in entries {
+        let entry = entry.unwrap_or_else(|e| panic!("{}: {e}", folder.display()));
+        match entry.file_type() {
+            Ok(kind) if kind.is_dir() => found.extend(files_under(&entry.path())),
+            Err(e) if !gone(&e) => panic!("{}: {e}", entry.path().display()),
+            _ => found.push(entry.path()),
+        }
+    }
+    found
+}
+
+/// `server stop` run where `XDG_CACHE_HOME` isn't what it was where the server started, as from
+/// a shell set up otherwise: the two share the folder's socket and not their cache. The server
+/// is asked itself what stopping it would end, never looked for among this cache's folders, so
+/// the question names it and `--yes` stops it. It was refused as if `--yes` hadn't been given,
+/// and ran on (GitHub's Desktop check on Linux, 0.41.1). What an earlier Cellix left running is
+/// looked for where the server keeps its sessions, and said to run on; and `ls` says the server
+/// is there, as it isn't in its list, and with the folder lists it.
+#[test]
+fn server_stop_from_another_cache_folder_names_what_it_ends_and_stops_it() {
+    let place = Place::new();
+    let other = place.tmp.join("other");
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    client.send(&ClientMsg::Command(WireCommand::StartAgent("shell".into())));
+    client.wait_for("Terminal");
+    // Its count is told a tick after what it starts.
+    wait_until("the server never counted its terminal", || {
+        server_ls(&place)[0]["running"] == serde_json::json!(["Terminal"])
+    });
+    left_by_an_earlier_cellix(&place, "Left behind");
+
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let all = (place.cellix().env("XDG_CACHE_HOME", &other))
+        .args(["server", "ls"])
+        .output()
+        .unwrap();
+    let said = String::from_utf8_lossy(&all.stdout).to_string();
+    assert!(
+        said.contains(&folder) && said.contains("another cache") && said.contains("server ls --"),
+        "{said}"
+    );
+    // Where the caches are the same, nothing is said of any other.
+    let same = String::from_utf8_lossy(&server(&place, &["ls"]).stdout).to_string();
+    assert!(!same.contains("another cache"), "{same}");
+    let one = server_from(&place, &other, &["ls", "--json"]);
+    let listed: Vec<serde_json::Value> = serde_json::from_slice(&one.stdout).unwrap();
+    assert_eq!(listed.len(), 1, "{listed:?}");
+    assert_eq!(listed[0]["running"], serde_json::json!(["Terminal"]));
+
+    let asked = server_from(&place, &other, &["stop"]);
+    assert!(!asked.status.success(), "{asked:?}");
+    let said = String::from_utf8_lossy(&asked.stderr);
+    assert!(
+        said.contains("--yes") && said.contains("Terminal"),
+        "{said}"
+    );
+    let stopped = server_from(&place, &other, &["stop", "--yes"]);
+    if !stopped.status.success() {
+        // Whatever came of it, the server doesn't outlive the test.
+        let _ = server(&place, &["stop", "--yes", "--", &folder]);
+    }
+    assert!(stopped.status.success(), "{stopped:?}");
+    let said = String::from_utf8_lossy(&stopped.stdout);
+    assert!(
+        said.contains("Left behind runs on") && said.contains("closing its tab"),
+        "{said}"
+    );
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+    no_key_is_left(&place);
+    // Asked by its folder, one that's gone is said to be.
+    wait_until("the stopped server still answered", || {
+        server_from(&place, &other, &["ls"]).status.code() == Some(3)
+    });
+}
+
+/// The same of a server that can't count what it would end: the key the command leaves for the
+/// person's word is beside the socket the two share, so the server finds it, though this command
+/// can't write its own cache folder, which only an older server needs. It's said that what runs
+/// couldn't be listed, and never that nothing did where that can't be known.
+#[test]
+fn server_stop_from_another_cache_folder_takes_the_persons_word_for_one_that_cant_count() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = Place::new();
+    let other = place.tmp.join("other");
+    std::fs::create_dir(&other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let before = [("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST", "1")];
+    let mut client = Client::attach(&place, &[], &before, cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    client.send(&ClientMsg::Command(WireCommand::StartAgent("shell".into())));
+    client.wait_for("Terminal");
+    let stopped = server_from(&place, &other, &["stop", "--yes"]);
+    if !stopped.status.success() {
+        let _ = server_from(&place, &place.cache(), &["stop", "--yes"]);
+    }
+    assert!(stopped.status.success(), "{stopped:?}");
+    let said = String::from_utf8_lossy(&stopped.stdout);
+    assert!(
+        said.contains("couldn't be seen from here") && !said.contains("nothing running"),
+        "{said}"
+    );
+    let warned = String::from_utf8_lossy(&stopped.stderr);
+    assert!(warned.contains("couldn't list what runs"), "{warned}");
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+    no_key_is_left(&place);
+}
+
+/// A server no window has opened yet can't count, but says where it keeps its sessions: what an
+/// earlier Cellix left there is said to run on, never "nothing running" (codex-review, #285).
+#[test]
+fn server_stop_from_another_cache_folder_says_what_runs_on_where_no_window_opened() {
+    let place = Place::new();
+    let other = place.tmp.join("other");
+    left_by_an_earlier_cellix(&place, "Left behind");
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let mut serve = (place.cellix().arg("serve").arg(&folder))
+        .stdin(Stdio::null())
+        .spawn()
+        .unwrap();
+    wait_until("the server never answered", || {
+        server_from(&place, &other, &["ls"]).status.success()
+    });
+    let stopped = server_from(&place, &other, &["stop", "--yes"]);
+    if !stopped.status.success() {
+        let _ = serve.kill();
+    }
+    let _ = wait_exit(&mut serve);
+    assert!(stopped.status.success(), "{stopped:?}");
+    let said = String::from_utf8_lossy(&stopped.stdout);
+    assert!(
+        said.contains("Left behind runs on") && !said.contains("nothing running"),
+        "{said}"
+    );
+    no_key_is_left(&place);
+}
+
+/// A server that answers as one does, standing for another version, or one that changes between
+/// two of a command's connections: what it says of itself, its wire's minor, and whether it
+/// goes when told to. Its two runtimes tell it from the one that takes its place, where `acts` has
+/// one do. What it was told to end by is sent to the test, with whether a stop's key
+/// lay beside its socket then. It holds the folder as a server does, so where a busy machine has
+/// it answer too late, that's what is said, not that none runs (`asked_in_time`).
+fn stand_in(
+    place: &Place,
+    facts: Option<serde_json::Value>,
+    minor: u16,
+    goes: bool,
+) -> Receiver<(Option<String>, bool)> {
+    stand_in_that(place, facts, minor, goes, Acts::default())
+}
+
+/// How a stand-in differs from a server that answers each time as itself.
+#[derive(Clone, Copy, Default)]
+struct Acts {
+    /// How many times it's asked its facts before it says them.
+    misses: usize,
+    /// After how many attaches another answers in its place, and is there when one is told to end.
+    replaced: Option<usize>,
+    /// After how many attaches it answers none.
+    silent: Option<usize>,
+    /// At which attach another process's socket takes the place of its own (`AnotherProcess`).
+    gives_way: Option<usize>,
+    /// Whether it's of another major: it refuses the hello, and says no runtime.
+    refuses: bool,
+    /// Whether it stays when told to step down, for a conversation with a line break in its name.
+    stays: bool,
+}
+
+fn stand_in_that(
+    place: &Place,
+    facts: Option<serde_json::Value>,
+    minor: u16,
+    goes: bool,
+    acts: Acts,
+) -> Receiver<(Option<String>, bool)> {
+    use std::os::fd::AsRawFd as _;
+    use std::os::unix::fs::DirBuilderExt as _;
+    let socket = place.socket();
+    (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+        .create(socket.parent().unwrap())
+        .unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let lock = std::fs::File::create(socket.with_extension("broker")).unwrap();
+    // SAFETY: flock on a descriptor this owns; the lock goes with the file.
+    let locked = unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+    assert_eq!(locked, 0, "{}", std::io::Error::last_os_error());
+    let (told, heard) = channel();
+    std::thread::spawn(move || {
+        let _lock = lock;
+        let told = move |expect, key| {
+            let _ = told.send((expect, key));
+        };
+        stand(&listener, &socket, facts, minor, goes, acts, told);
+    });
+    heard
+}
+
+/// Answers on `listener`, bound at `socket`, as a stand-in does, saying to `told` what it's told
+/// to end by.
+fn stand(
+    listener: &std::os::unix::net::UnixListener,
+    socket: &Path,
+    facts: Option<serde_json::Value>,
+    minor: u16,
+    goes: bool,
+    acts: Acts,
+    told: impl Fn(Option<String>, bool),
+) {
+    use std::io::BufRead as _;
+    let (mut attaches, mut asked) = (0, 0);
+    for mut stream in listener.incoming().flatten() {
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut line = String::new();
+        let _ = reader.read_line(&mut line);
+        let line = line.trim();
+        if line.starts_with(cellix_agent::route::ATTACH) {
+            attaches += 1;
+            if acts.silent.is_some_and(|after| attaches > after) {
+                continue;
+            }
+            if acts.gives_way == Some(attaches) {
+                std::fs::rename(socket.with_extension("next"), socket).unwrap();
+            }
+            let replaced = acts.replaced.is_some_and(|after| attaches > after);
+            let welcome = serde_json::json!({
+                "attached": true,
+                "protocol": cellix_agent::route::PROTOCOL,
+                "version": "0.41.1",
+                "runtime": if replaced { ANOTHER } else { ONE },
+                "took": false,
+            });
+            let _ = writeln!(stream, "{welcome}");
+        } else if line == cellix_agent::route::SERVER {
+            asked += 1;
+            if asked > acts.misses
+                && let Some(facts) = &facts
+            {
+                let _ = writeln!(stream, "{facts}");
+            }
+        } else if line == cellix_wire::GREETING {
+            let _hello = cellix_wire::read(&mut reader);
+            let refused = ServerMsg::Refused(cellix_wire::Refused {
+                reason: cellix_wire::RefuseReason::TooOld,
+                major: cellix_wire::MAJOR + 1,
+                minor,
+                version: "0.0.0".into(),
+            });
+            let welcome = ServerMsg::Welcome(cellix_wire::Welcome {
+                major: cellix_wire::MAJOR,
+                minor,
+                version: "0.0.0".into(),
+                runtime: if acts.replaced.is_some() {
+                    ANOTHER
+                } else {
+                    ONE
+                }
+                .into(),
+                view: 1,
+                folder: "/".into(),
+            });
+            let answer = if acts.refuses { refused } else { welcome };
+            let _ = cellix_wire::write(&mut stream, &answer, false);
+            if let Ok(cellix_wire::Incoming::Msg(payload)) = cellix_wire::read(&mut reader)
+                && let Ok(ClientMsg::Shutdown { expect, .. }) =
+                    cellix_wire::decode::<ClientMsg>(&payload)
+            {
+                let key = socket.with_extension("stop-whatever").exists();
+                told(expect, key);
+                if acts.stays {
+                    let staying = ServerMsg::Staying {
+                        ending: vec![SPLIT.into()],
+                    };
+                    let _ = cellix_wire::write(&mut stream, &staying, false);
+                } else if goes {
+                    let bye = ServerMsg::Bye {
+                        reason: cellix_wire::ByeReason::Shutdown,
+                    };
+                    let _ = cellix_wire::write(&mut stream, &bye, false);
+                }
+            }
+        }
+    }
+}
+
+/// What an agent's conversation is called whose folder has a line break in its name.
+const SPLIT: &str = "Codex's conversation in one\nStopped two";
+
+/// Another process, with a number of its own, that listens beside the place's socket until it's
+/// given that one's place. It stands in for a server of another major from before stops were
+/// checked, which says its facts, not whose cache it's in, and takes any stop.
+struct AnotherProcess(Child, PathBuf);
+
+const STANDS_AT: &str = "CELLIX_ANOTHER_STANDS_AT_FOR_TEST";
+
+impl AnotherProcess {
+    fn beside(place: &Place) -> Self {
+        use std::os::unix::fs::DirBuilderExt as _;
+        let socket = place.socket();
+        (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+            .create(socket.parent().unwrap())
+            .unwrap();
+        let child = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "another_process_stands_in_when_told_where"])
+            .env(STANDS_AT, socket.with_extension("next"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let another = AnotherProcess(child, socket.with_extension("told"));
+        wait_until("another process never listened", || {
+            socket.with_extension("ready").exists()
+        });
+        another
+    }
+
+    fn was_told(&self) -> bool {
+        self.1.exists()
+    }
+}
+
+impl Drop for AnotherProcess {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// `AnotherProcess`'s own: nothing where no test started it.
+#[test]
+fn another_process_stands_in_when_told_where() {
+    let Some(at) = std::env::var_os(STANDS_AT).map(PathBuf::from) else {
+        return;
+    };
+    let listener = std::os::unix::net::UnixListener::bind(&at).unwrap();
+    std::fs::write(at.with_extension("ready"), "").unwrap();
+    let acts = Acts {
+        refuses: true,
+        ..Acts::default()
+    };
+    let older = cellix_wire::STOP_CHECKED_SINCE - 1;
+    let facts = Some(facts_of(&[], None));
+    let told = at.with_extension("told");
+    stand(&listener, &at, facts, older, true, acts, |_, _| {
+        std::fs::write(&told, "").unwrap();
+    });
+}
+
+const ONE: &str = "0123456789abcdef0123456789abcdef";
+const ANOTHER: &str = "fedcba9876543210fedcba9876543210";
+
+/// The place's folder, as a command names it.
+fn named(place: &Place) -> String {
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    folder.to_str().unwrap().to_string()
+}
+
+/// The place's folder as this cache names it: what `--all` finds its server by.
+fn marked(place: &Place) {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let folder = place.state().parent().unwrap().to_path_buf();
+    (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+        .create(&folder)
+        .unwrap();
+    let root = dunce::canonicalize(&place.root).unwrap();
+    std::fs::write(folder.join("project"), root.to_str().unwrap()).unwrap();
+}
+
+/// Whether a command said that the server that holds the folder didn't answer in time.
+fn late(said: &str) -> bool {
+    said.contains("holds the folder and didn't answer within")
+}
+
+/// Whether a command said of `folder`'s server, in the words for that and nothing else, that it
+/// didn't answer in time, and did nothing: what a busy machine may be asked again for. Whatever
+/// else came of it, silence above all, is what a test is there to see (codex-review on #285).
+fn timed_out(folder: &str, code: Option<i32>, stdout: &str, stderr: &str) -> bool {
+    let named = |said: &str| {
+        said.contains(&format!(
+            "the server for {folder} holds the folder and didn't answer within 2 s"
+        )) || said.contains(&format!(
+            "left out: {folder}: its server is there but didn't answer within 2 s"
+        ))
+    };
+    let one = |said: &str| said.lines().count() == 1;
+    if code != Some(5) {
+        return false;
+    }
+    if stdout.is_empty() {
+        return one(stderr) && named(stderr);
+    }
+    let said: Option<serde_json::Value> = serde_json::from_str(stdout).ok();
+    stderr.is_empty()
+        && one(stdout)
+        && said.is_some_and(|said| said["code"] == 5 && said["said"].as_str().is_some_and(named))
+}
+
+/// Runs `ask` anew where the server of the folder it names only answered too late, four times at
+/// most.
+fn unless_timed_out<T>(
+    mut ask: impl FnMut() -> (String, std::process::Output, T),
+) -> (String, Option<i32>, String, String, T) {
+    let mut tries = 0;
+    loop {
+        let (folder, out, kept) = ask();
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_string();
+        let (code, stdout, stderr) = (out.status.code(), text(&out.stdout), text(&out.stderr));
+        tries += 1;
+        if tries == 4 || !timed_out(&folder, code, &stdout, &stderr) {
+            return (folder, code, stdout, stderr, kept);
+        }
+    }
+}
+
+/// Only a named timeout of the very folder, with its exit code and nothing done, is asked again:
+/// never a silent success, the fault the tests of `--all` guard against (codex-review on #285).
+#[test]
+fn only_a_named_timeout_is_asked_again() {
+    let left =
+        "cellix server stop: left out: /p: its server is there but didn't answer within 2 s\n";
+    let held = "the server for /p holds the folder and didn't answer within 2 s: it may be busy";
+    let json = |code: u8| format!("{}\n", serde_json::json!({"code": code, "said": held}));
+    assert!(timed_out("/p", Some(5), "", left));
+    assert!(timed_out(
+        "/p",
+        Some(5),
+        "",
+        &format!("cellix server: {held}\n")
+    ));
+    assert!(timed_out("/p", Some(5), &json(5), ""));
+    let unsaid = "cellix server stop: left out: /p: its server didn't answer when asked where it \
+                  keeps its sessions\n";
+    for (folder, code, stdout, stderr) in [
+        ("/p", 0, "", ""),
+        ("/p", 5, "", ""),
+        ("/p", 0, "", left),
+        ("/p", 1, "", left),
+        ("/other", 5, "", left),
+        ("/p", 5, "", unsaid),
+        ("/p", 5, "Stopped /q\n", left),
+        ("/p", 5, &json(0), ""),
+        ("/p", 5, &json(5), left),
+    ] {
+        assert!(
+            !timed_out(folder, Some(code), stdout, stderr),
+            "{folder} {code} {stdout} {stderr}"
+        );
+    }
+}
+
+/// `server_from` of the place's own cache, asked again where the stand-in answered too late, and
+/// for no other reason: four times at most.
+fn asked_in_time(place: &Place, args: &[&str]) -> std::process::Output {
+    let ask = || server_from(place, &place.cache(), args);
+    let mut out = ask();
+    for _ in 0..3 {
+        if !late(&String::from_utf8_lossy(&out.stderr)) {
+            break;
+        }
+        out = ask();
+    }
+    out
+}
+
+/// What a server says of itself, as 0.41.1's does, with the sessions folder a later one adds.
+fn facts_of(running: &[&str], kept: Option<&Path>) -> serde_json::Value {
+    let mut facts = serde_json::json!({
+        "pid": std::process::id(),
+        "version": "0.41.1",
+        "started": 1,
+        "desktop": 0,
+        "terminal": 0,
+        "running": running,
+        "members": ["one"],
+    });
+    if let Some(kept) = kept {
+        facts["kept"] = serde_json::json!(kept);
+    }
+    facts
+}
+
+/// `cellix server stop` for the place's folder in a terminal, answering its question with a yes
+/// once `meanwhile` is done.
+fn stop_answering_yes(place: &Place, meanwhile: impl FnOnce()) -> (Option<i32>, String) {
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let (code, _, after) = stop_asked(place, &folder, meanwhile);
+    (code, after)
+}
+
+/// `stop_answering_yes` for `folder`, with the question it asked.
+fn stop_asked(
+    place: &Place,
+    folder: &Path,
+    meanwhile: impl FnOnce(),
+) -> (Option<i32>, String, String) {
+    asked_and_told(place, "stop", folder, "y", meanwhile)
+}
+
+/// `cellix server verb` for `folder` in a terminal, its question answered with `answer`.
+fn asked_and_told(
+    place: &Place,
+    verb: &str,
+    folder: &Path,
+    answer: &str,
+    meanwhile: impl FnOnce(),
+) -> (Option<i32>, String, String) {
+    use std::os::fd::FromRawFd as _;
+    let (mut ours, mut theirs) = (0, 0);
+    // SAFETY: both are written by the call, and the rest asks for the defaults.
+    let made = unsafe {
+        libc::openpty(
+            &mut ours,
+            &mut theirs,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    assert_eq!(made, 0, "{}", std::io::Error::last_os_error());
+    // SAFETY: just opened, and owned by nothing else.
+    let (mut ours, theirs) = unsafe {
+        (
+            std::fs::File::from_raw_fd(ours),
+            std::fs::File::from_raw_fd(theirs),
+        )
+    };
+    let mut tries = 0;
+    let (child, mut stderr, question) = loop {
+        let mut child = (place.cellix().args(["server", verb, "--"]).arg(folder))
+            .stdin(theirs.try_clone().unwrap())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let mut said = Vec::new();
+        let mut byte = [0];
+        while !said.ends_with(b"[y/N] ") && stderr.read(&mut byte).unwrap() == 1 {
+            said.push(byte[0]);
+        }
+        if said.ends_with(b"[y/N] ") {
+            break (child, stderr, String::from_utf8_lossy(&said).to_string());
+        }
+        // Only an answer that came too late is asked for again, as `asked_in_time` does.
+        child.wait().unwrap();
+        tries += 1;
+        let said = String::from_utf8_lossy(&said);
+        assert!(late(&said) && tries < 4, "never asked: {said}");
+    };
+    meanwhile();
+    ours.write_all(format!("{answer}\n").as_bytes()).unwrap();
+    let mut after = String::new();
+    stderr.read_to_string(&mut after).unwrap();
+    let out = child.wait_with_output().unwrap();
+    after.push_str(&String::from_utf8_lossy(&out.stdout));
+    (out.status.code(), question, after)
+}
+
+/// What was listed is never dropped for a server too old to check it that has taken the place of
+/// the one that listed it, neither with `--expect --yes` nor after a yes to the list: it isn't
+/// even asked. Only `--yes` by itself, the word for whatever runs, stops such a one
+/// (codex-review on #285, 3; so in 0.41.1).
+#[test]
+fn server_stop_never_drops_what_was_agreed_to_for_an_older_server() {
+    let place = Place::new();
+    let older = cellix_wire::STOP_CHECKED_SINCE - 1;
+    let heard = stand_in(&place, Some(facts_of(&["Terminal"], None)), older, true);
+    let listed = asked_in_time(&place, &["ls", "--json"]);
+    let listed: Vec<serde_json::Value> = serde_json::from_slice(&listed.stdout).unwrap();
+    let expect = format!("--expect={}", listed[0]["token"].as_str().unwrap());
+    let out = asked_in_time(&place, &["stop", "--yes", &expect]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(6), "{said}");
+    assert!(
+        said.contains("too old to check what you agreed to"),
+        "{said}"
+    );
+    let (code, said) = stop_answering_yes(&place, || {});
+    assert_eq!(code, Some(6), "{said}");
+    assert!(
+        said.contains("too old to check what you agreed to"),
+        "{said}"
+    );
+    assert!(heard.try_recv().is_err(), "it was told to end");
+    let out = asked_in_time(&place, &["stop", "--yes"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(heard.recv_timeout(WAIT).unwrap(), (None, false));
+}
+
+/// What's said to run on is what runs on: a host an earlier Cellix left that ends while the
+/// question stands isn't said to (codex-review on #285, 5).
+#[test]
+fn server_stop_says_only_what_still_runs_after_it() {
+    let place = Place::new();
+    left_by_an_earlier_cellix(&place, "Left behind");
+    let kept = place.state().parent().unwrap().to_path_buf();
+    let facts = facts_of(&["Terminal"], Some(&kept));
+    let _heard = stand_in(&place, Some(facts), cellix_wire::MINOR, true);
+    let (code, said) = stop_answering_yes(&place, || {});
+    assert_eq!(code, Some(0), "{said}");
+    assert!(said.contains("Left behind runs on"), "{said}");
+    let (code, said) = stop_answering_yes(&place, || {
+        std::fs::remove_file(kept.join("9-9.sock")).unwrap();
+        std::fs::remove_file(kept.join("9-9.json")).unwrap();
+    });
+    assert_eq!(code, Some(0), "{said}");
+    assert!(!said.contains("Left behind"), "{said}");
+}
+
+/// Fills the queue of `listener`, at `socket`: the connections in it, which it never takes.
+fn fill(
+    listener: &std::os::unix::net::UnixListener,
+    socket: &Path,
+) -> Vec<std::os::unix::net::UnixStream> {
+    use std::os::fd::AsRawFd as _;
+    // SAFETY: listen on a socket this owns, for a shorter queue.
+    assert_eq!(unsafe { libc::listen(listener.as_raw_fd(), 1) }, 0);
+    let wait = Duration::from_millis(200);
+    let queued: Vec<_> =
+        std::iter::from_fn(|| cellix_agent::route::connect_within(socket, wait).ok())
+            .take(64)
+            .collect();
+    assert!(queued.len() < 64, "its queue never filled");
+    queued
+}
+
+/// A listener at `socket`, with no lock on the folder, whose queue is full.
+fn full(
+    socket: &Path,
+) -> (
+    std::os::unix::net::UnixListener,
+    Vec<std::os::unix::net::UnixStream>,
+) {
+    use std::os::unix::fs::DirBuilderExt as _;
+    (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+        .create(socket.parent().unwrap())
+        .unwrap();
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    let queued = fill(&listener, socket);
+    (listener, queued)
+}
+
+/// A server that doesn't answer in time is never said not to run, though it holds no lock on the
+/// folder, as where a cleaner of old files took that: it's said not to have answered. Once it has
+/// gone, its socket left behind, none runs (claude-1 on #285).
+#[test]
+fn server_stop_never_says_none_runs_where_something_listens() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let place = Place::new();
+    let socket = place.socket();
+    (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+        .create(socket.parent().unwrap())
+        .unwrap();
+    let silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let stop = || {
+        let out = server_from(&place, &place.cache(), &["stop", "--yes"]);
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        (out.status.code(), said)
+    };
+    let (code, said) = stop();
+    assert_eq!(code, Some(5), "{said}");
+    assert!(
+        said.contains("didn't answer") && !said.contains("no workspace server runs"),
+        "{said}"
+    );
+    // Nor of one whose queue is full: a connection to it waits on Linux, and is refused on macOS
+    // as by a socket left behind (codex-review on #285, second reading, 5).
+    let queued = fill(&silent, &socket);
+    let (code, said) = stop();
+    assert_eq!(code, Some(5), "{said}");
+    assert!(!said.contains("no workspace server runs"), "{said}");
+    drop((silent, queued));
+    assert!(socket.exists(), "a server that was killed leaves it");
+    let (code, said) = stop();
+    assert_eq!(code, Some(3), "{said}");
+    assert!(said.contains("no workspace server runs"), "{said}");
+}
+
+/// A stop that's heard and never answered leaves no key behind, and says it isn't known whether
+/// the server stopped (the safety review on #285).
+#[test]
+fn server_stop_never_answered_leaves_no_key() {
+    let place = Place::new();
+    let heard = stand_in(&place, None, cellix_wire::MINOR, false);
+    let out = asked_in_time(&place, &["stop", "--yes"]);
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(5), "{said}");
+    assert!(
+        said.contains("isn't known") && said.contains("server ls --"),
+        "{said}"
+    );
+    let (expect, key) = heard.recv_timeout(WAIT).unwrap();
+    assert!(expect.unwrap().starts_with(cellix_wire::STOP_WHATEVER));
+    assert!(key, "the key wasn't there while it was asked");
+    no_key_is_left(&place);
+}
+
+/// A server of 0.41.1 alone in another cache is counted, as it doesn't say its folder: the list
+/// never says none runs on the machine (codex-review on #285, 6). Asked by its folder, one that
+/// can't say what runs is listed as unknown, not as running nothing.
+#[test]
+fn server_ls_counts_a_server_that_doesnt_say_its_folder() {
+    let place = Place::new();
+    let mut facts = facts_of(&[], None);
+    facts["running"] = serde_json::Value::Null;
+    let _heard = stand_in(&place, Some(facts), cellix_wire::MINOR, false);
+    let said = String::from_utf8_lossy(&server(&place, &["ls"]).stdout).to_string();
+    assert!(said.contains("1 more runs, of an earlier Cellix"), "{said}");
+    assert!(!said.contains("on this machine"), "{said}");
+    let json = server(&place, &["ls", "--json"]);
+    assert_eq!(String::from_utf8_lossy(&json.stdout).trim(), "[]");
+    let said = String::from_utf8_lossy(&json.stderr);
+    assert!(said.contains("1 more runs, of an earlier Cellix"), "{said}");
+    // The host is this cache's, and the server never said it's its own.
+    left_by_an_earlier_cellix(&place, "Left behind");
+    let one = server_from(&place, &place.cache(), &["ls"]);
+    let said = String::from_utf8_lossy(&one.stdout);
+    assert!(said.contains("unknown"), "{said}");
+    assert!(
+        !said.contains("Left behind") && !said.contains("none"),
+        "{said}"
+    );
+}
+
+/// A folder opened once from this cache and since from another keeps its marker here, which
+/// still leads to its socket. Its server says whose it is: the list and both `--all` leave it
+/// out and name it, also with nothing left to act on, while this cache's own is stopped, however
+/// the cache's path is spelled (codex-review on #285, 1; 0.41.1's `stop --all` stopped it).
+#[test]
+fn server_all_leaves_out_another_caches_server_though_a_marker_leads_to_it() {
+    let place = Place::new();
+    let other = place.tmp.join("other");
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.display().to_string();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let stopped = server(&place, &["stop", "--yes", "--", &folder]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+    wait_until("the first server stayed", || !place.socket().exists());
+
+    let env = [("XDG_CACHE_HOME", other.to_str().unwrap())];
+    let mut theirs = Client::attach(&place, &[], &env, cellix_wire::MAJOR);
+    theirs.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let own = place.root.parent().unwrap().join("own");
+    std::fs::create_dir(&own).unwrap();
+    let mut ours = Client::attach_in(&place, &own, &[], &[], cellix_wire::MAJOR);
+    ours.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = || {
+        let out = server_from(&place, &other, &["ls", "--json"]);
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        rows[0]["pid"].as_u64().unwrap()
+    };
+    let before = pid();
+    let names_it = |out: &std::process::Output, how: &str| {
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(said.contains(how) && said.contains(&folder), "{out:?}");
+    };
+
+    let spelled = place.tmp.join("other/../cache");
+    for cache in [place.cache(), spelled] {
+        let out = (place.cellix().env("XDG_CACHE_HOME", &cache))
+            .args(["server", "ls", "--json"])
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(rows.len(), 1, "{cache:?}: {out:?}");
+        assert_eq!(rows[0]["folder"], own.display().to_string());
+        names_it(&out, "not listed");
+    }
+    let out = server(&place, &["stop", "--all", "--yes", "--json"]);
+    assert!(out.status.success(), "{out:?}");
+    assert!(
+        !String::from_utf8_lossy(&out.stdout).contains(&folder),
+        "{out:?}"
+    );
+    names_it(&out, "left out");
+    ours.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(ours.detach(), 0);
+    wait_until("this cache's own server stayed", || {
+        server_ls(&place).is_empty()
+    });
+    names_it(
+        &server(&place, &["stop", "--all", "--yes", "--json"]),
+        "left out",
+    );
+    names_it(&server(&place, &["restart", "--all", "--json"]), "left out");
+    let out = server(&place, &["stop", "--all", "--yes"]);
+    assert!(
+        String::from_utf8_lossy(&out.stdout).contains(&folder),
+        "{out:?}"
+    );
+    assert_eq!(
+        pid(),
+        before,
+        "the other cache's server was stopped or restarted"
+    );
+
+    let stopped = server_from(&place, &other, &["stop", "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    theirs.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(theirs.detach(), 0);
+}
+
+/// A server of another cache that misses saying so once is asked again, and left out; one that
+/// never says is left out too, and named, with an exit code that isn't done: `--all` listed it for
+/// having answered at all, and stopped it (codex-review on #285, second reading, 1).
+#[test]
+fn server_all_leaves_out_a_server_that_missed_saying_whose_it_is() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    for (misses, verb) in [(1, "stop"), (99, "stop"), (99, "restart")] {
+        let (folder, code, stdout, said, _place) = unless_timed_out(|| {
+            let place = Place::new();
+            marked(&place);
+            let theirs = place.tmp.join("other/cellix/sessions/1");
+            (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+                .create(&theirs)
+                .unwrap();
+            let facts = Some(facts_of(&[], Some(&theirs)));
+            let acts = Acts {
+                misses,
+                ..Acts::default()
+            };
+            let heard = stand_in_that(&place, facts, cellix_wire::MINOR, true, acts);
+            let args: &[&str] = match verb {
+                "stop" => &["stop", "--all", "--yes", "--json"],
+                _ => &["restart", "--all", "--json"],
+            };
+            let out = server(&place, args);
+            assert!(heard.try_recv().is_err(), "it was told to end: {out:?}");
+            (named(&place), out, place)
+        });
+        assert!(
+            said.contains(&folder) && said.contains("left out"),
+            "{said}"
+        );
+        assert_eq!(stdout, "", "{said}");
+        let unsaid = said.contains("didn't answer when asked where it keeps its sessions");
+        assert_eq!(unsaid, misses > 1, "{said}");
+        assert_eq!(code, Some(if misses == 1 { 0 } else { 5 }), "{said}");
+    }
+}
+
+/// `--all` ends the server it found and no other: one that takes the folder at any moment after,
+/// up to the connection that asks it to end, is asked nothing, and one that no longer answers
+/// isn't ended for it, by a stop or a restart, `--force` too (codex-review on #285, second
+/// reading, 2).
+#[test]
+fn server_all_never_ends_one_that_took_the_place_of_the_one_it_found() {
+    let commands: [&[&str]; 2] = [
+        &["stop", "--all", "--yes", "--json"],
+        &["restart", "--all", "--force", "--anyway", "--json"],
+    ];
+    let run = |args: &[&str], acts: Acts| {
+        let place = Place::new();
+        marked(&place);
+        let kept = place.state().parent().unwrap().to_path_buf();
+        let facts = Some(facts_of(&[], Some(&kept)));
+        let heard = stand_in_that(&place, facts, cellix_wire::MINOR, true, acts);
+        let out = server(&place, args);
+        assert!(
+            heard.try_recv().is_err(),
+            "{args:?} told it to end: {out:?}"
+        );
+        (named(&place), out, place)
+    };
+    for args in commands {
+        for after in 1..=3 {
+            let acts = Acts {
+                replaced: Some(after),
+                ..Acts::default()
+            };
+            let (_, code, stdout, stderr, _place) = unless_timed_out(|| run(args, acts));
+            let said = stdout + &stderr;
+            assert_eq!(code, Some(1), "{args:?} after {after}: {said}");
+            assert!(
+                said.contains("left alone: another has taken its place"),
+                "{args:?} after {after}: {said}"
+            );
+        }
+        let acts = Acts {
+            silent: Some(1),
+            ..Acts::default()
+        };
+        let (folder, out, _place) = run(args, acts);
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(5), "{args:?}: {out:?}");
+        assert!(
+            said.contains(&folder) && said.contains("didn't answer"),
+            "{args:?}: {out:?}"
+        );
+    }
+}
+
+/// The process of the server a stop or a restart is for is the one at the other end of the
+/// connection that said its runtime. Another process that takes the folder right after, says its
+/// own facts and, being of another major, no runtime, passed for it by its own number, and with
+/// `--yes` was told to end: it's told nothing (codex-review on #285, third reading, 1).
+#[test]
+fn server_stop_never_ends_another_process_that_took_the_folder_after_the_first_look() {
+    let one: [(&[&str], usize); 2] = [
+        (&["stop", "--yes", "--json"], 1),
+        (&["restart", "--force", "--anyway", "--json"], 1),
+    ];
+    let all: [(&[&str], usize); 2] = [
+        (&["stop", "--all", "--yes", "--json"], 2),
+        (&["restart", "--all", "--force", "--anyway", "--json"], 2),
+    ];
+    for (args, attach) in one.into_iter().chain(all) {
+        let (_, code, stdout, stderr, _place) = unless_timed_out(|| {
+            let place = Place::new();
+            marked(&place);
+            let another = AnotherProcess::beside(&place);
+            let kept = place.state().parent().unwrap().to_path_buf();
+            let facts = Some(facts_of(&[], Some(&kept)));
+            let acts = Acts {
+                gives_way: Some(attach),
+                ..Acts::default()
+            };
+            let heard = stand_in_that(&place, facts, cellix_wire::MINOR, true, acts);
+            let out = server(&place, args);
+            assert!(!another.was_told(), "{args:?} told another to end: {out:?}");
+            assert!(
+                heard.try_recv().is_err(),
+                "{args:?} told it to end: {out:?}"
+            );
+            (named(&place), out, place)
+        });
+        let said = stdout + &stderr;
+        assert_eq!(code, Some(1), "{args:?}: {said}");
+        assert!(
+            said.contains("left alone: another has taken its place"),
+            "{args:?}: {said}"
+        );
+    }
+}
+
+/// What becomes of a place's project while its server stays.
+type Moves = fn(&Place);
+const GONE: Moves = |place| std::fs::rename(&place.root, place.tmp.join("moved")).unwrap();
+const A_LINK: Moves = |place| {
+    GONE(place);
+    std::os::unix::fs::symlink(place.tmp.join("moved"), &place.root).unwrap();
+};
+
+/// The same of another cache's server, which this cache has no marker for: its process and why
+/// it's left out are always said, and how to ask it by name only while the project is there. As a
+/// link stood in its place, the command given asked another workspace (codex-review on #285, the
+/// other route to 6).
+#[test]
+fn server_all_names_another_caches_server_only_while_its_folder_is_there() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let stays: Moves = |_| {};
+    for (how, moves, by_name) in [
+        ("there", stays, true),
+        ("gone", GONE, false),
+        ("a link", A_LINK, false),
+    ] {
+        for args in [&["ls", "--json"][..], &["stop", "--all", "--yes", "--json"]] {
+            let mut tries = 0;
+            loop {
+                let place = Place::new();
+                let folder = named(&place);
+                let theirs = place.tmp.join("other/cellix/sessions/1");
+                (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+                    .create(&theirs)
+                    .unwrap();
+                std::fs::write(theirs.join("project"), &folder).unwrap();
+                let facts = Some(facts_of(&[], Some(&theirs)));
+                let heard = stand_in(&place, facts, cellix_wire::MINOR, true);
+                moves(&place);
+                let out = (place.cellix().current_dir(&place.tmp).arg("server"))
+                    .args(args)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap();
+                assert!(heard.try_recv().is_err(), "{how}: told to end: {out:?}");
+                assert!(out.status.success(), "{how}: {out:?}");
+                let said = String::from_utf8_lossy(&out.stderr).to_string();
+                assert_eq!(said.lines().count(), 1, "{how}: {said}");
+                tries += 1;
+                // Only one counted as not having answered, by those words, is looked at again.
+                if tries < 4 && said.contains("1 more runs, and didn't answer when asked") {
+                    continue;
+                }
+                let process = format!("{folder}: its server (process {})", std::process::id());
+                assert!(said.contains(&process), "{how}: {said}");
+                assert!(said.contains("another cache folder"), "{how}: {said}");
+                let asks = format!("`cellix server ls -- '{folder}'` asks it");
+                assert_eq!(said.contains(&asks), by_name, "{how}: {said}");
+                assert_eq!(said.contains("server ls --"), by_name, "{how}: {said}");
+                let gone = said.contains("isn't at that path any more");
+                assert_eq!(gone, !by_name, "{how}: {said}");
+                break;
+            }
+        }
+    }
+}
+
+/// A server no list asked, as this cache's sessions folder is reached through a link, or its
+/// project moved, isn't said to have missed answering: it's said why it can't be listed, `--all`
+/// isn't done, and it's only said to be asked by its name where that still names it, not once the
+/// folder is gone from there or a link stands in its place (codex-review on #285, third reading,
+/// 6).
+#[test]
+fn server_all_says_why_a_server_cant_be_listed() {
+    use std::os::unix::fs::symlink;
+    let linked: Moves = |place| {
+        let store = place.cache().join("cellix/sessions");
+        std::fs::rename(&store, place.tmp.join("store")).unwrap();
+        symlink(place.tmp.join("store"), &store).unwrap();
+    };
+    for (how, moves, by_name) in [
+        ("linked", linked, true),
+        ("gone", GONE, false),
+        ("a link", A_LINK, false),
+    ] {
+        let mut tries = 0;
+        loop {
+            let place = Place::new();
+            marked(&place);
+            let folder = named(&place);
+            let kept = place.state().parent().unwrap().to_path_buf();
+            let facts = Some(facts_of(&[], Some(&kept)));
+            let heard = stand_in(&place, facts, cellix_wire::MINOR, true);
+            moves(&place);
+            let out = (place.cellix().current_dir(&place.tmp))
+                .args(["server", "stop", "--all", "--yes", "--json"])
+                .stdin(Stdio::null())
+                .output()
+                .unwrap();
+            assert!(heard.try_recv().is_err(), "{how}: told to end: {out:?}");
+            let said = String::from_utf8_lossy(&out.stderr).to_string();
+            assert_eq!(out.status.code(), Some(1), "{how}: {out:?}");
+            assert_eq!(out.stdout, b"", "{how}: {out:?}");
+            assert!(said.contains(&folder), "{how}: {said}");
+            assert!(said.contains("and can't be listed, as"), "{how}: {said}");
+            assert_eq!(said.contains("asks it"), by_name, "{how}: {said}");
+            tries += 1;
+            // Its exit code is this, and why it isn't listed said, also where it answered late.
+            if !said.contains("didn't answer within") {
+                break;
+            }
+            assert!(tries < 4, "{how}: {said}");
+        }
+    }
+}
+
+/// A server of another cache whose queue is full is counted by a list from this one: it was left
+/// out unsaid, and the list said none ran. A socket left behind by one that was killed isn't
+/// counted (codex-review on #285, third reading, 4).
+#[test]
+fn server_ls_counts_a_server_of_another_cache_that_takes_no_connection() {
+    let place = Place::new();
+    let (listener, queued) = full(&place.socket());
+    let other = place.tmp.join("other");
+    let ls = |args: &[&str]| {
+        let out = (place.cellix().env("XDG_CACHE_HOME", &other))
+            .args(["server", "ls"])
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_string();
+        (text(&out.stdout), text(&out.stderr))
+    };
+    let counted = "1 more runs, and didn't answer when asked its folder";
+    let (said, _) = ls(&[]);
+    assert!(said.contains(counted), "{said}");
+    let (rows, said) = ls(&["--json"]);
+    assert_eq!(rows.trim(), "[]");
+    assert!(said.contains(counted), "{said}");
+    drop((listener, queued));
+    assert!(
+        place.socket().exists(),
+        "a server that was killed leaves it"
+    );
+    let (said, _) = ls(&[]);
+    assert!(!said.contains("more"), "{said}");
+    assert_eq!(ls(&["--json"]), ("[]\n".into(), String::new()));
+}
+
+/// The question a restart asks holds what a server says would end, which may be named for a
+/// folder with a line break in its name: it's one line, and JSON holds the name as it is
+/// (codex-review on #285, third reading, 3).
+#[test]
+fn server_restart_asks_on_one_line_whatever_would_end_is_called() {
+    let place = Place::new();
+    let acts = Acts {
+        stays: true,
+        ..Acts::default()
+    };
+    let facts = Some(facts_of(&[], None));
+    let heard = stand_in_that(&place, facts, cellix_wire::MINOR, false, acts);
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let (code, question, after) = asked_and_told(&place, "restart", &folder, "n", || {});
+    let shown = SPLIT.replace('\n', "\u{fffd}");
+    assert_eq!(question.lines().count(), 1, "{question}");
+    assert!(question.contains(&shown), "{question}");
+    assert_eq!(code, Some(6), "{after}");
+    let json = serde_json::json!({ "ending": [SPLIT] }).to_string();
+    assert!(after.contains(&json) && after.contains(&shown), "{after}");
+    assert!(heard.try_recv().is_ok() && heard.try_recv().is_err());
+}
+
+/// A server that's there and doesn't answer is never passed over in silence: `--all` names it and
+/// isn't done, alone and beside one it stops, and with --json too. A socket left by one that was
+/// killed is no server (codex-review on #285, second reading, 3).
+#[test]
+fn server_all_says_a_server_that_didnt_answer() {
+    use std::os::unix::fs::DirBuilderExt as _;
+    let place = Place::new();
+    marked(&place);
+    let socket = place.socket();
+    (std::fs::DirBuilder::new().recursive(true).mode(0o700))
+        .create(socket.parent().unwrap())
+        .unwrap();
+    let silent = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.to_str().unwrap();
+    let named = |args: &[&str]| {
+        let out = server(&place, args);
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert_eq!(out.status.code(), Some(5), "{args:?}: {out:?}");
+        assert!(
+            said.contains(folder) && said.contains("didn't answer"),
+            "{args:?}: {said}"
+        );
+        String::from_utf8_lossy(&out.stdout).to_string()
+    };
+    assert_eq!(named(&["stop", "--all", "--yes", "--json"]), "");
+    assert_eq!(named(&["restart", "--all", "--json"]), "");
+    let own = place.root.parent().unwrap().join("own");
+    std::fs::create_dir(&own).unwrap();
+    let mut ours = Client::attach_in(&place, &own, &[], &[], cellix_wire::MAJOR);
+    ours.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let stopped = named(&["stop", "--all", "--yes"]);
+    assert!(
+        stopped.contains("Stopped") && stopped.contains("own"),
+        "{stopped}"
+    );
+    ours.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(ours.detach(), 0);
+    drop(silent);
+    wait_until("the one it stopped stayed", || server_ls(&place).is_empty());
+    let out = server(&place, &["stop", "--all", "--yes", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+}
+
+/// A folder's name with a line break in it is shown on one line wherever a person reads it, the
+/// list, the question and what's said beside JSON, so it can't pass for a row or an answer of its
+/// own; JSON holds it as it is (codex-review on #285, second reading, 6).
+#[test]
+fn server_shows_a_folder_with_a_line_break_on_one_line() {
+    let place = Place::new();
+    let folder = dunce::canonicalize(&place.root).unwrap();
+    let folder = folder.join("one\nStopped two");
+    std::fs::create_dir(&folder).unwrap();
+    let mut client = Client::attach_in(&place, &folder, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let named = folder.to_str().unwrap();
+    let in_time = |args: &[&str]| {
+        let mut out = server(&place, args);
+        for _ in 0..3 {
+            if !late(&String::from_utf8_lossy(&out.stderr)) {
+                break;
+            }
+            out = server(&place, args);
+        }
+        let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).to_string();
+        (out.status.code(), text(&out.stdout), text(&out.stderr))
+    };
+    let whole = "one\u{fffd}Stopped two";
+    let (code, table, _) = in_time(&["ls", "--", named]);
+    assert_eq!((code, table.lines().count()), (Some(0), 2), "{table}");
+    assert!(table.contains(whole), "{table}");
+    let (_, json, _) = in_time(&["ls", "--json", "--", named]);
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    assert_eq!(rows[0]["folder"], named);
+    let (code, _, said) = in_time(&["stop", "--", named]);
+    assert_eq!((code, said.lines().count()), (Some(4), 1), "{said}");
+    // What isn't listed is said, and passed over by --all, which isn't done then.
+    let (_, _, said) = in_time(&["ls", "--json"]);
+    assert_eq!(said.lines().count(), 1, "{said}");
+    assert!(said.contains(whole), "{said}");
+    let (code, _, said) = in_time(&["stop", "--all", "--yes", "--json"]);
+    assert_ne!(code, Some(0), "{said}");
+    assert!(said.contains(whole) && said.lines().count() == 1, "{said}");
+    let (code, question, after) = stop_asked(&place, &folder, || {});
+    assert_eq!(question.lines().count(), 1, "{question}");
+    assert!(question.contains(whole), "{question}");
+    assert_eq!(code, Some(0), "{after}");
+    assert!(after.contains(whole), "{after}");
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+}
+
+/// A folder named like an option, after `--`, is that folder, with and without a real one before
+/// it: `stop -- --expect=notes` stopped the server of the folder it was run in (codex-review on
+/// #285, 4). `--expect` twice stops nothing.
+#[test]
+fn server_stop_of_a_folder_named_like_an_option_leaves_the_current_one() {
+    let place = Place::new();
+    std::fs::create_dir(place.root.join("--expect=notes")).unwrap();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let pid = server_pid(&place);
+    for args in [
+        &["stop", "--yes", "--", "--expect=notes"][..],
+        &["stop", "--yes", "--expect=token", "--", "--expect=notes"],
+    ] {
+        let out = server(&place, args);
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(3), "{said}");
+        assert!(said.contains("/--expect=notes"), "{said}");
+    }
+    let twice = server(&place, &["stop", "--yes", "--expect=a", "--expect=b"]);
+    assert_eq!(twice.status.code(), Some(2), "{twice:?}");
+    assert_eq!(server_pid(&place), pid);
+    let stopped = server(&place, &["stop", "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+}
+
+/// A server up to 0.41.1 looks for the key in its own cache folder alone. From another it still
+/// refuses, and the command says what it needs, never to add the `--yes` that was given, and why
+/// the key couldn't be left, where it couldn't; nothing of the key is left. From its own cache
+/// it's stopped, as it was before.
+#[test]
+fn server_stop_refused_by_an_older_server_says_what_it_needs() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let place = Place::new();
+    let other = place.tmp.join("other");
+    let before = [
+        ("CELLIX_ROUTE_BEFORE_FACTS_FOR_TEST", "1"),
+        ("CELLIX_STOP_KEY_IN_CACHE_ONLY_FOR_TEST", "1"),
+    ];
+    let mut client = Client::attach(&place, &[], &before, cellix_wire::MAJOR);
+    client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+    let refused = || {
+        let out = server_from(&place, &other, &["stop", "--yes"]);
+        assert!(!out.status.success(), "{out:?}");
+        let said = String::from_utf8_lossy(&out.stderr).to_string();
+        assert!(
+            said.contains("XDG_CACHE_HOME") && !said.contains("--yes"),
+            "{said}"
+        );
+        no_key_is_left(&place);
+        said
+    };
+    let said = refused();
+    assert!(said.contains("not where that server looks"), "{said}");
+    std::fs::remove_dir_all(&other).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let said = refused();
+    assert!(said.contains("couldn't be left in"), "{said}");
+    let stopped = server_from(&place, &place.cache(), &["stop", "--yes"]);
+    assert!(stopped.status.success(), "{stopped:?}");
+    client.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+    assert_eq!(client.detach(), 0);
+}
+
 /// A window of an older Cellix starts that Cellix's server again as it reconnects: with nothing
 /// kept running, whichever got there first chose the version, and Desktop's offer of its newer
 /// Cellix came straight back after its restart (#109 review). With `--start`, this Cellix's
@@ -2814,6 +4143,81 @@ fn a_signal_ends_a_server_running_an_acp_agent_and_keeps_its_edits() {
     });
     again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
     assert_eq!(again.detach(), 0);
+}
+
+/// A comment that can't be saved is on disk in a file of its own before its question is up: a
+/// server killed outright then loses no byte of it, and one signal ends one that isn't. The next
+/// open says where the comment is.
+#[test]
+#[cfg(unix)]
+fn a_comment_that_cant_be_saved_outlives_its_server() {
+    for signal in [libc::SIGKILL, libc::SIGTERM] {
+        let place = Place::new();
+        let folder = place.root.join(".cellix");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("threads.json"), "{ nope").unwrap();
+        let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+        client.wait_heard(|m| matches!(m, ServerMsg::Welcome(_)));
+        let pid = server_pid(&place) as u32;
+        let ours = place.root.display().to_string();
+        let server = signal::Kept::new(pid, &ours);
+        let path = place.root.join("notes.txt").display().to_string();
+        client.send(&ClientMsg::Command(WireCommand::OpenFile(path)));
+        client.wait_for("one");
+        client.send(&ClientMsg::Input(Input::Key {
+            key: Key::Char('c'),
+            mods: Mods {
+                alt: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        }));
+        client.wait_for("Enter sends");
+        let words = "Ünsaved \u{201c}words\u{201d} of mine";
+        for c in words.chars() {
+            client.key(c);
+        }
+        client.send(&ClientMsg::Input(Input::Key {
+            key: Key::Enter,
+            mods: Mods::default(),
+            repeat: false,
+        }));
+        client.wait_for("Put the comments file aside?");
+        assert!(server.signal(signal), "{server:?} ended before its signal");
+        let signalled = Instant::now();
+        while alive(pid) && signalled.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let gone = !alive(pid);
+        if !gone {
+            server.signal(libc::SIGKILL);
+        }
+        assert!(gone, "still there 5 s after signal {signal}");
+        drop(client);
+        let kept = std::fs::read(folder.join("threads.mine-1.json")).unwrap();
+        let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+        assert_eq!(kept.as_array().unwrap().len(), 1);
+        assert_eq!(kept[0]["text"], words);
+        let there = std::fs::read_to_string(folder.join("threads.json")).unwrap();
+        assert_eq!(there, "{ nope");
+
+        let mut again = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+        again.wait_for("Open your comments from last time?");
+        assert!(folder.join("threads.mine-1.open").exists());
+        std::thread::sleep(READ);
+        press_button(&mut again, "Don't Ask Again");
+        wait_until("the marker outlived its answer", || {
+            !folder.join("threads.mine-1.open").exists()
+        });
+        assert!(folder.join("threads.mine-1.json").exists());
+        again.send(&ClientMsg::Shutdown {
+            keep_sessions: true,
+            end_unheld: false,
+            expect: None,
+        });
+        again.wait_heard(|m| matches!(m, ServerMsg::Bye { .. }));
+        assert_eq!(again.detach(), 0);
+    }
 }
 
 /// How long a test reads a card before it presses one of its buttons, as a person does: a

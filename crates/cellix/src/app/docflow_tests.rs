@@ -341,6 +341,53 @@ fn check_my_review_hands_each_comment_over_once() {
     assert_eq!(take_threads(&mut app), "[]", "nothing for the hook to add");
 }
 
+/// What waited for an agent to start, or for the mod to take it, is let go once the comments
+/// became another set: it has the old words, and the numbers of comments that are others now.
+/// It's said, and the agent that then gets ready is sent nothing (codex-review).
+#[test]
+fn nothing_written_of_the_comments_before_is_sent_after_they_changed() {
+    for way in ["review", "ask", "inside"] {
+        let (dir, mut app) = page("The cache goes first.\n");
+        comment(&mut app, "cache", "Why first?");
+        app.tick();
+        let id = app.threads[0].id;
+        app.view.in_pane = way == "inside";
+        if way == "ask" {
+            app.thread_hit(crate::threads::Hit::Ask(id));
+        } else {
+            app.run(Command::CheckReview);
+        }
+        let kept = dir.path().join(".cellix/threads.json");
+        let mut theirs = cellix_review::threads::load(dir.path()).unwrap();
+        theirs[0].text = "Another set's".to_string();
+        theirs[0].at += 1000;
+        // As one an agent was told of, so only what waited could send anything.
+        theirs[0].told = Some(0);
+        fs::write(&kept, serde_json::to_string(&theirs).unwrap()).unwrap();
+        app.tick();
+        assert_eq!(app.threads[0].text, "Another set's", "{way}");
+        let said = app.message.borrow().to_string();
+        assert_eq!(said, "The comments changed. Ask again.", "{way}");
+        if way == "inside" {
+            assert_eq!(app.take_outgoing_prompt(), None);
+            continue;
+        }
+
+        stand_in(&mut app, "Claude Code", "heard.txt");
+        let quiet = Duration::from_millis(1200);
+        let deadline = Instant::now() + PATIENCE;
+        while !app.dock.agent_mut().is_some_and(|s| s.settled(quiet)) {
+            assert!(Instant::now() < deadline, "{way}: never ready");
+            app.poll();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        app.poll();
+        app.dock.agent_mut().unwrap().send_line("The end");
+        let heard = heard(&mut app, &dir.path().join("heard.txt"), "The end");
+        assert_eq!(heard.trim(), "The end", "{way}");
+    }
+}
+
 /// A waiting card says how it reaches the agent, for each way there is: the hooks of
 /// Claude Code, Codex and Gemini CLI hand comments over with a prompt, other agents' don't,
 /// and with none here it waits for one.

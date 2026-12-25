@@ -3482,8 +3482,8 @@ pub struct Dock {
     pub icons_air: Cell<u16>,
     /// Whether the tabs start flush, under the file's, with no line beside them.
     pub tabs_flush: Cell<bool>,
-    /// Whether the pane stands at the window's left (Settings' Side pane), beside the file or
-    /// maximized, where the button that hides it stands at the top right, not in its row.
+    /// Whether the pane is kept at the window's left (Settings' Side pane) and isn't under the
+    /// file, where the button that hides it stands at the top right, not in its row.
     pub on_left: Cell<bool>,
 
     /// Rows the pane was dragged to, standing under the file.
@@ -3496,9 +3496,9 @@ pub struct Dock {
     pub under: bool,
     /// The order of the views' tabs, once one has been dragged.
     pub view_order: Vec<Front>,
-    /// Docked, icons at the start of the row stand for the comments and the agents, so
-    /// those have no tabs of their own.
-    pub docked: bool,
+    /// Icons at the start of the row stand for the comments and the agents, as in a docked
+    /// pane under the file, so those have no tabs of their own.
+    pub icons_lead: Cell<bool>,
     /// Agents whose tabs closed as they ended, for the status bar to say.
     pub ended: Vec<String>,
     /// How the interface's text is measured, so a tab can be as wide as its name. Without
@@ -3846,7 +3846,7 @@ impl Dock {
     /// The views with a tab just now, in order, each with its name and width.
     fn views(&self) -> Vec<(Front, &'static str, u16)> {
         let mut views = Vec::new();
-        let tabbed = !self.docked;
+        let tabbed = !self.icons_lead.get();
         if tabbed && (self.comments_tab || self.front == Front::Comments) {
             views.push((Front::Comments, "Comments", self.comments_width()));
         }

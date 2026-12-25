@@ -2,7 +2,7 @@ cellix-crossterm is crossterm 0.29.0 (https://github.com/crossterm-rs/crossterm,
 LICENSE), published under another name so that every way of installing Cellix, crates.io
 included, has the changes below. The library is still named `crossterm`.
 
-What changed, and only this, in two parts. Each change is marked "cellix-crossterm".
+What changed, and only this, in three parts. Each change is marked "cellix-crossterm".
 
 The first is in src/event/source/unix/mio.rs, the input source on macOS and the other Unix
 systems without the use-dev-tty feature.
@@ -13,11 +13,37 @@ systems without the use-dev-tty feature.
   on macOS), so a token left in the batch isn't reported again until more input comes: keys
   typed just after a window was resized waited until the next key was typed. Now a Resize is
   queued with the parsed keys, in the order the tokens came, and the first is returned after
-  the batch. The tty is read as upstream reads it.
+  the batch.
 
-The second is a question to both Unix sources, src/event/source/unix/mio.rs and tty.rs, through
-src/event/source.rs, source/unix.rs, read.rs and event.rs. It changes nothing of what they read or give unless
-it's used.
+The second is in both Unix sources, mio.rs and tty.rs there, with FileDesc::has_more in
+src/terminal/sys/file_descriptor.rs.
+
+- After a read that gives no whole event, the tty is read again only if something is there.
+  Upstream reads until the read would block, but a terminal's descriptor blocks unless something
+  made it not to: with part of a sequence read, as over a slow link, poll waited in that read
+  until the rest came, however short its timeout.
+- A terminal that has closed, or gives an error, isn't read again in the same poll. In mio.rs that
+  went on for ever: such a read gives nothing at once, each time.
+
+- An Esc that ends a read is held for 50 ms, and with a `[` next it begins that sequence. Upstream
+  gives it as a key at once, so a sequence cut right after its first byte came as Esc and typed
+  text: the word that the window went behind another, a press, a paste. With anything else next, or
+  nothing, it's the key, and what follows is read by itself, as upstream has it. So it is where a
+  `[` joined it and what came then is no sequence, or didn't come within 50 ms: Esc and `[` typed
+  fast are two keys. From `[<`, the mouse's, or `[2`, `[20` and `[200`, a paste's, there's no such
+  time: it's as if the Esc had come with them. But a paste's, once the 50 ms are over, goes on only
+  with the rest of `[200~`, and never with an Esc: else it was keys. Of ESC ESC the first is given
+  at once, and the second begins what comes next, if `[`, `]` or `_` does, and else was the same
+  key, as upstream has it. event::begun says how many bytes have been read of what hasn't ended.
+  event::lone_esc says until when one is held, for a program that waits for input by other means
+  than poll.
+- Where poll doesn't know the descriptor, as /dev/tty on macOS, select is asked whether there's
+  something to read, and where neither can tell, it isn't read.
+- tty.rs takes back its registration for SIGWINCH as it's dropped.
+
+The third is a question to both Unix sources, src/event/source/unix/mio.rs and tty.rs, through
+src/event/source.rs, source/unix.rs, read.rs and event.rs. It changes nothing of what they read or
+give unless it's used.
 
 - event::partial says since when part of a sequence has been read and its end hasn't. poll says
   nothing of one, so a program that asks whether a press came before what it has just drawn was
@@ -28,8 +54,9 @@ it's used.
   event, as upstream.
 
 What else differs from crossterm's package: its examples, CHANGELOG and docs are left out, with
-the dev-dependencies only the examples used. Its own tests and doc tests aren't run
-(Cargo.toml says `test = false` and `doctest = false`), though Clippy checks they build. Its
-warnings and Clippy's are allowed, so its code stays as it was.
+the dev-dependencies only the examples used. Its doc tests aren't run
+(`doctest = false` in Cargo.toml). Its own tests are, and those of `CSI ... u` keys look
+for the mark that Cellix's KeyEventState::CSI_U puts on them. Its warnings and Clippy's are
+allowed, so its code stays as it was.
 
-Cellix carries this fork until crossterm has both, then goes back to crossterm.
+Cellix carries this fork until crossterm has them, then goes back to crossterm.

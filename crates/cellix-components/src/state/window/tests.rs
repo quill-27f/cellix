@@ -1,7 +1,7 @@
 //! The window against a replica fed by hand, standing for the server.
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Head, Object, Shell, Snapshot, Start, Tab, VERSION, Watch,
+    Change, Chunk, Delta, Head, Object, Shell, Snapshot, Start, Tab, VERSION, Watch, break_ends,
 };
 
 use super::pane::MOST_AHEAD;
@@ -24,7 +24,8 @@ struct Fixture {
 fn head(text: &str, revision: u64) -> Head {
     Head {
         revision,
-        lines: text.split('\n').count() as u32,
+        // As the server counts them: a lone carriage return ends one too.
+        lines: break_ends(text).count() as u32 + 1,
         bytes: text.len() as u64,
     }
 }
@@ -67,11 +68,15 @@ fn fixture_named(text: &str, path: &str) -> Fixture {
                     id: A,
                     head: head(text, 1),
                     generation: 0,
-                    chunks: vec![Chunk {
-                        first: 0,
-                        start: 0,
-                        text: text.into(),
-                    }],
+                    // None of an empty file, as the server sends it.
+                    chunks: (!text.is_empty())
+                        .then(|| Chunk {
+                            first: 0,
+                            start: 0,
+                            text: text.into(),
+                        })
+                        .into_iter()
+                        .collect(),
                 },
             ],
             through: 0,
@@ -1128,6 +1133,46 @@ fn only_the_question_on_the_screen_is_answered() {
         [(51, Action::Answer(1))],
         "shown: n answers"
     );
+}
+
+/// What's pasted here goes to the file with the file's own line ends, whichever way each came,
+/// as a frame window's paste does; and so does text that comes straight in, as Desktop's does.
+/// The caret stands after it.
+#[test]
+fn a_line_put_in_a_state_window_ends_as_the_files_own_do() {
+    let files = [
+        ("a\nb\n", "\n"),
+        ("a\r\nb\n", "\r\n"),
+        ("a\nb\r\n", "\n"),
+        ("a\rb\r\n", "\n"),
+        ("a", "\n"),
+        ("", "\n"),
+    ];
+    for (text, end) in files {
+        for lines in ["one\rtwo\r", "one\r\ntwo\r\n", "one\ntwo\n"] {
+            for pasted in [true, false] {
+                let mut f = fixture(text);
+                f.draw();
+                if pasted {
+                    let out = f.window.paste(&mut f.replica, lines, &CellMeasure);
+                    f.take(out);
+                } else {
+                    f.input(Input::Text(lines.into()));
+                }
+                f.input(Input::Text("x".into()));
+                let edits: Vec<_> = (f.acts().iter())
+                    .filter_map(|act| match &act.action {
+                        Action::Edit { at, insert, .. } => Some((*at, insert.clone())),
+                        _ => None,
+                    })
+                    .collect();
+                let whole = format!("one{end}two{end}");
+                let after = whole.len() as u64;
+                let what = format!("{lines:?} into {text:?}, pasted: {pasted}");
+                assert_eq!(edits, [(0, whole), (after, "x".to_string())], "{what}");
+            }
+        }
+    }
 }
 
 /// To a server of 1.35 an answer says how long its question had stood on the screen as the

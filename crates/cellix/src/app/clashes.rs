@@ -1,7 +1,8 @@
 //! Agents meeting on a port or a file (`crate::clash`): looked for every few seconds while two
-//! or more tabs of the pane run, off the main thread; each said once as it's found, on the bar
-//! and in the inbox (a notification when the window isn't in front), both agents named, and
-//! on each one's row in the Agents list; taken away once it's over.
+//! or more tabs of the pane run, off the main thread; each said on both agents' rows in the
+//! Agents list, naming the other, while it lasts. A port is news too, said once as it's found,
+//! on the bar and in the inbox (a notification when the window isn't in front): one of them can
+//! be given another. A file isn't, as there's nothing for the person to do (#287).
 
 use super::*;
 use crate::clash::{self, Clash, Tab};
@@ -59,8 +60,9 @@ impl App {
             let tabs = self.clash_tabs();
             if tabs.len() >= 2 {
                 let (sender, receiver) = crate::wake::channel();
+                let root = self.workspace.root().to_path_buf();
                 std::thread::spawn(move || {
-                    let _ = sender.send(clash::look(&tabs));
+                    let _ = sender.send(clash::look(&tabs, &root));
                 });
                 self.clashes.looking = Some(receiver);
             } else if !self.clashes.now.is_empty() {
@@ -77,7 +79,7 @@ impl App {
     }
 
     /// Says what's new of `found` and takes away what's over.
-    fn take_clashes(&mut self, found: Vec<Clash>) -> bool {
+    pub(super) fn take_clashes(&mut self, found: Vec<Clash>) -> bool {
         let keys: Vec<String> = found.iter().map(Clash::key).collect();
         let gone: Vec<String> = (self.clashes.now.iter())
             .map(Clash::key)
@@ -88,7 +90,13 @@ impl App {
             self.inbox.drop_key(key);
         }
         for clash in &found {
-            if self.clashes.now.iter().any(|c| c.key() == clash.key()) {
+            // Another agent on the same port, or the same two meeting otherwise, is another
+            // clash: it takes the old one's place, though that was let go of.
+            if self.clashes.now.iter().any(|c| c.same(clash)) {
+                continue;
+            }
+            changed = true;
+            if matches!(clash, Clash::File { .. }) {
                 continue;
             }
             self.inbox.note(Waiting {
@@ -101,18 +109,26 @@ impl App {
                 target: WaitTarget::Session(clash.agents().0.to_string()),
             });
             self.say(clash.title());
-            changed = true;
         }
         self.clashes.now = found;
         changed
     }
 
-    /// What an agent's row says of where it meets another, if it does.
-    pub(super) fn clash_line(&self, agent: &str) -> Option<String> {
-        let clash = (self.clashes.now.iter()).find(|c| {
-            let (one, other) = c.agents();
-            one == agent || other == agent
-        })?;
-        Some(clash.line_for(agent))
+    /// What an agent's row says of where it meets others, if it does: the first, a port before
+    /// a file, and how many more there are; and whether it's a warning, which a port is.
+    pub(super) fn clash_line(&self, agent: &str) -> Option<(String, bool)> {
+        let mut met: Vec<&Clash> = (self.clashes.now.iter())
+            .filter(|c| {
+                let (one, other) = c.agents();
+                one == agent || other == agent
+            })
+            .collect();
+        met.sort_by_key(|c| matches!(c, Clash::File { .. }));
+        let first = met.first()?;
+        let line = match met.len() - 1 {
+            0 => first.line_for(agent),
+            more => format!("{} and {more} more", first.line_for(agent)),
+        };
+        Some((line, !matches!(first, Clash::File { .. })))
     }
 }

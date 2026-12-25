@@ -1735,9 +1735,11 @@ fn draw_card(ink: &mut Ink, (left, r, w, h): (u16, u16, u16, u16), card: &Card, 
         } else {
             quiet
         };
+        let room = f32::from(inner).max(words_at) - words_at;
+        let met = crate::clash::fit(&agent.words, room, font(NOTE, false), ink.measure);
         ink.words_at(
             (words_at, words_at.ceil() as u16, at),
-            &agent.words,
+            met.as_deref().unwrap_or(&agent.words),
             (said_color, false, NOTE),
             inner,
         );
@@ -2406,7 +2408,7 @@ fn empty(ink: &mut Ink, (x, right): (u16, u16)) -> u16 {
             Kind::TestFailed => "A test run fails",
             Kind::Finished => "An agent finishes its turn",
             Kind::Context => "An agent's context nears compaction",
-            Kind::Clash => "Two agents meet on a port or a file",
+            Kind::Clash => "Two agents want the same port",
             Kind::Compass => "A tracked project has a decision for you in Compass",
         };
         if let Some(y) = ink.y(r)

@@ -31,8 +31,8 @@ pub enum Kind {
     /// agent's note of a change of plan to confirm, a catch-up's notes to review. It isn't in
     /// any workspace's own list: every list of what waits gets it from Compass (`listed`).
     Compass,
-    /// Two agents meet on a port or a file: one listens where the other wants to, or both
-    /// write one database or cache. Said before it shows as a strange failure.
+    /// Two agents meet on a port: one listens where the other wants to. Said before it shows
+    /// as a strange failure.
     Clash,
     /// An agent asks the person a question to answer, not leave to do something: Claude
     /// Code's AskUserQuestion (#127).
@@ -45,9 +45,9 @@ impl Kind {
         use cellix_components::want::Want;
         match self {
             Self::Permission | Self::Plan => Want::Approval,
-            // A decision, or two agents that will clash and one must move: the person's to
-            // answer, and nothing has failed yet.
-            Self::Question | Self::Compass | Self::Clash => Want::Question,
+            // A decision is the person's to answer.
+            Self::Question | Self::Compass => Want::Question,
+            Self::Clash => Want::Notice,
             Self::TestFailed => Want::Failed,
             Self::Finished | Self::Reply | Self::Context => Want::Done,
         }
@@ -63,13 +63,14 @@ impl Kind {
         self.want().colour(theme)
     }
 
-    /// Whether it waits on the person. An agent asking, a plan to review and an answer to their
-    /// comment each hold something up until they look. A finished turn is news they can take
-    /// when they like, and so is a failed test run: the agent that ran it works on, and nothing
-    /// waits on the person (the person, 11 December 2026: a failed run in an agent's own
-    /// background said "needs you" with nothing for them to do).
+    /// Whether it waits on the person: something stands still until they act. An agent asking
+    /// and a plan to review do; so does what Compass has, a decision only they can take, which
+    /// no agent waits on and is never in a workspace's own list, so the bar's "An agent needs
+    /// you" never counts it. The rest is news they can take when they like: a finished turn, a
+    /// failed test run (the person, 11 December 2026), an answer to their comment and a port two
+    /// agents want (24 December: "there is no action for me to take for these things").
     pub fn needs_you(self) -> bool {
-        !matches!(self, Self::Finished | Self::TestFailed | Self::Context)
+        self.want().needs_you()
     }
 
     /// What a press on its row does, said on the button the row shows under the pointer.
@@ -141,18 +142,92 @@ pub fn occurrence() -> u64 {
 pub struct Inbox {
     pub items: Vec<Waiting>,
     fresh: Vec<Waiting>,
-    /// Asks the person let go of with the row's ×, while their agent still asks: kept out
-    /// until it stops asking, so the list made square with the agents doesn't bring them back.
-    pub let_go: std::collections::HashSet<String>,
+    /// Asks the person let go of with the row's ×, by their key, while their agent still asks:
+    /// kept out until it stops asking, so the list made square with the agents doesn't bring
+    /// them back. Each is the question itself: another one under the same key is new.
+    let_go: std::collections::HashMap<String, Vec<LetGo>>,
+    /// Which of its agent's workers asks what waits under a key, where it's one of them.
+    askers: std::collections::HashMap<String, String>,
+}
+
+/// A question the person let go of: who asked it, a worker of the agent or the agent itself,
+/// which time it was noted, and its words. Its owner's occurrence names it where that owner
+/// counts its changes itself (#172).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LetGo {
+    by: Option<String>,
+    occurrence: u64,
+    kind: Kind,
+    title: String,
+    detail: String,
+}
+
+impl LetGo {
+    /// Whether it's `item`, asked by `by`: by its occurrence where its owner counts its
+    /// changes, else by its words.
+    fn is(&self, by: Option<&str>, item: &Waiting) -> bool {
+        self.by.as_deref() == by
+            && if item.occurrence == 0 {
+                (self.kind, &self.title, &self.detail) == (item.kind, &item.title, &item.detail)
+            } else {
+                self.occurrence == item.occurrence
+            }
+    }
 }
 
 impl Inbox {
     /// Lets go of what's under `key` at the person's word.
     pub fn dismiss(&mut self, key: &str) {
-        if key.starts_with("ask:") && self.has(key) {
-            self.let_go.insert(key.to_string());
+        if key.starts_with("ask:")
+            && let Some(item) = self.items.iter().find(|w| w.key == key)
+        {
+            let asked = LetGo {
+                by: self.askers.get(key).cloned(),
+                occurrence: item.occurrence,
+                kind: item.kind,
+                title: item.title.clone(),
+                detail: item.detail.clone(),
+            };
+            self.let_go.entry(key.to_string()).or_default().push(asked);
         }
         self.drop_key(key);
+    }
+
+    /// Whether `item`, asked by `by`, is a question the person let go of, said again while it
+    /// stands. Two workers asking the same words are two questions.
+    pub fn was_let_go(&self, by: Option<&str>, item: &Waiting) -> bool {
+        (self.let_go.get(&item.key).into_iter().flatten()).any(|asked| asked.is(by, item))
+    }
+
+    /// Of the questions let go of under `key`, keeps those still asked, which `standing` has
+    /// with who asks each. Once over, the same one asked again is new.
+    pub fn keep_let_go(&mut self, key: &str, standing: &[(Option<String>, Waiting)]) {
+        if let Some(asked) = self.let_go.get_mut(key) {
+            asked.retain(|asked| (standing.iter()).any(|(by, item)| asked.is(by.as_deref(), item)));
+            if asked.is_empty() {
+                self.let_go.remove(key);
+            }
+        }
+    }
+
+    /// Says who asks what waits under `key`: a worker of its agent, or the agent itself.
+    pub fn asked_by(&mut self, key: &str, by: Option<String>) {
+        match by {
+            Some(by) => self.askers.insert(key.to_string(), by),
+            None => self.askers.remove(key),
+        };
+    }
+
+    /// The keys questions were let go of under.
+    pub fn let_go_keys(&self) -> Vec<String> {
+        self.let_go.keys().cloned().collect()
+    }
+
+    /// What asked under `key` asks no more.
+    pub fn ask_over(&mut self, key: &str) {
+        self.drop_key(key);
+        self.let_go.remove(key);
+        self.askers.remove(key);
     }
 
     /// Adds `item`, in place of anything with its key, as news to tell.
@@ -169,8 +244,12 @@ impl Inbox {
     }
 
     /// Repeated hooks and the details of a reattached tab's waiting mark
-    /// are still the same question. Refresh a queued notice in place.
-    pub fn note_question(&mut self, mut item: Waiting, tab: Option<&str>) {
+    /// are still the same question. Refresh a queued notice in place. The same words from
+    /// another asker, `by`, are another question.
+    pub fn note_question(&mut self, mut item: Waiting, tab: Option<&str>, by: Option<String>) {
+        let asked_before = self.askers.get(&item.key).cloned();
+        let same_asker = asked_before == by;
+        self.asked_by(&item.key, by);
         if let Some(prior) = self
             .items
             .iter_mut()
@@ -178,8 +257,10 @@ impl Inbox {
         {
             item.since = prior.since;
             // The same question asked again is the one shown; said otherwise, it's another.
-            let same =
-                (prior.kind, &prior.title, &prior.detail) == (item.kind, &item.title, &item.detail);
+            // So a Dismiss on its way for the one shown can't land on another worker's.
+            let same = same_asker
+                && (prior.kind, &prior.title, &prior.detail)
+                    == (item.kind, &item.title, &item.detail);
             // An owner that counts its request's changes itself gives the occurrence, which
             // stands whatever the words (#172).
             item.occurrence = if item.occurrence != 0 {

@@ -165,6 +165,8 @@ pub enum Hit {
     DismissValidation(u32, Option<usize>),
     /// From the top of the pane: puts back what the last action there changed.
     Undo,
+    /// Whose comments are kept, where the file isn't as Cellix last had it.
+    ChooseComments,
     /// Opens the doc a comment is on, in the browser.
     OpenInDoc(u32),
     /// From the top of the pane: Validate or Polish every comment of the reviewer's that has
@@ -205,6 +207,8 @@ const LOCAL_BUTTONS: [&str; 2] = [REPLY, RESOLVE];
 const LOCAL_MENU: [&str; 3] = [VALIDATE, POLISH, COPY];
 /// The filled button's words with no agent here to name: a press offers to start one.
 const SEND_ANY: &str = "Send to Agent";
+/// What it says on a card too narrow for that beside its "⋯".
+const SEND_SHORT: &str = "Send";
 const DRAFT_BUTTONS: [&str; 6] = [POST, VALIDATE, POLISH, COPY, ASK, REPLY];
 const FAILED_BUTTONS: [&str; 6] = [RETRY, VALIDATE, POLISH, COPY, ASK, REPLY];
 const POSTING_BUTTONS: [&str; 1] = [COPY];
@@ -219,16 +223,22 @@ const POLISH_ALL: &str = "Polish All";
 const POST_ALL: &str = "Post All Drafts";
 const STOP: &str = "Stop";
 const UNDO: &str = "Undo";
+/// Asks whose comments are kept, where their file isn't Cellix's to write.
+const CHOOSE: &str = "Choose\u{2026}";
+/// The one there's only one answer to, which asks first.
+const SAVE_MINE: &str = "Save Mine\u{2026}";
 
 fn yours(thread: &Thread) -> bool {
     thread.author.is_empty() && thread.suggested_by.is_empty()
 }
 
 /// Whether Validate All takes a comment: the reviewer's own, open, with nothing from Validate
-/// for its words as they are.
+/// for its words as they are. Not one set aside for a plan's agent: only its own card's
+/// Validate shows it to another.
 pub fn wants_validation(thread: &Thread) -> bool {
     yours(thread)
         && !thread.resolved
+        && !thread.for_plan
         && thread
             .validation
             .as_ref()
@@ -241,6 +251,7 @@ pub fn wants_polish(thread: &Thread) -> bool {
     let posted = thread.remote.is_some() && !thread.unposted();
     yours(thread)
         && !thread.resolved
+        && !thread.for_plan
         && !posted
         && thread.polished.as_ref().is_none_or(|p| p.on != thread.text)
 }
@@ -311,6 +322,8 @@ fn posting_of(thread: &Thread) -> Option<PostState> {
     }
     Some(match remote.state {
         Sent::Draft => PostState::Draft,
+        // Whether it got there isn't known: posted again, or not, by the person.
+        Sent::Posting if remote.doubted => PostState::Failed,
         Sent::Posting => PostState::Posting,
         Sent::Failed { .. } => PostState::Failed,
         Sent::Posted { .. } => PostState::Posted,
@@ -323,6 +336,8 @@ fn reply_posting(reply: &Reply) -> Option<PostState> {
     let remote = reply.remote.as_ref().filter(|_| reply.author == YOU)?;
     Some(match remote.state {
         Sent::Draft => PostState::Draft,
+        // Whether it got there isn't known: posted again, or not, by the person.
+        Sent::Posting if remote.doubted => PostState::Failed,
         Sent::Posting => PostState::Posting,
         Sent::Failed { .. } => PostState::Failed,
         Sent::Posted { .. } => PostState::Posted,
@@ -445,7 +460,17 @@ pub fn send_words(agent: &str) -> &'static str {
 
 /// Whether a button is a card's Send.
 fn is_send(label: &str) -> bool {
-    label.starts_with("Send to ")
+    label == SEND_SHORT || label.starts_with("Send to ")
+}
+
+/// What the button that sends says in `room` columns where `label` is too wide for them, the
+/// most of it that fits. None for another button, and with room for none.
+fn send_in(label: &str, room: f32, measure: &dyn Measure) -> Option<&'static str> {
+    [SEND_ANY, SEND_SHORT].into_iter().find(|less| {
+        is_send(label)
+            && less.len() < label.len()
+            && chip_cells(less, measure).chars().count() as f32 <= room
+    })
 }
 
 /// The chips of a card's buttons, in their order.
@@ -531,7 +556,15 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
     let mut more = Vec::new();
     let mut used = 0.0;
     for label in deck_chips(deck) {
-        let wide = chip_cells(label, measure).chars().count() as f32;
+        let mut label = label;
+        let mut wide = chip_cells(label, measure).chars().count() as f32;
+        // A long agent's name ran past the card's edge.
+        if wide > width
+            && let Some(less) = send_in(label, width, measure)
+        {
+            label = less;
+            wide = chip_cells(label, measure).chars().count() as f32;
+        }
         match rows.last_mut() {
             _ if !more.is_empty() => more.push(label),
             Some(row) if used + gap + wide <= width + 1.0 => {
@@ -599,11 +632,18 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
     // The "⋯", with room for it made on the last row by what it then holds.
     let mut last = rows.pop().unwrap_or_default();
     let mut used = chips(&last);
-    while used + plain(&[MORE]) > room + gap && last.len() > 1 {
-        if let Some(label) = last.pop() {
-            more.insert(0, label);
-            used -= chip_cells(label, measure).chars().count() as f32 + gap;
+    // Its box and a column before it are kept free first: a chip that reached into them took
+    // its press, and sent the comment (#333).
+    let most = room + 1.0 - plain(&[MORE]);
+    while used > most {
+        let Some(label) = last.pop() else { break };
+        used -= chips(&[label]);
+        // The one that sends says less before it goes in the menu.
+        if let Some(less) = send_in(label, most - used - gap, measure) {
+            last.push(less);
+            break;
         }
+        more.insert(0, label);
     }
     rows.push(last);
     more.extend(ends.iter().copied());
@@ -612,6 +652,14 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
         ends: vec![MORE],
         more,
     }
+}
+
+/// Whether a card's `label` is a button in a box though it's a plain mark elsewhere. The
+/// reviewer's card keeps five actions behind its "⋯", so it's a quiet button in the words'
+/// colour, as Reply is: as plain dots it was the faintest thing on the card (the ui-expert,
+/// 14 December).
+fn is_boxed(label: &str, deck: Deck) -> bool {
+    label == MORE && matches!(deck, Deck::Local(..))
 }
 
 /// A button as its label, its padded cells and the column it starts at.
@@ -636,7 +684,8 @@ fn deck_rows(
     if rows.is_empty() {
         rows.push(Vec::new());
     }
-    let (ends, nudge) = edits(area, &laid.ends, view, measure);
+    let boxed = is_boxed(MORE, deck) && laid.ends == [MORE];
+    let (ends, nudge) = edits(area, (&laid.ends, boxed), view, measure);
     if let Some(last) = rows.last_mut() {
         last.extend(ends);
     }
@@ -813,6 +862,8 @@ enum Line {
     /// narrow pane breaks it into: the button that shows the resolved comments comes next,
     /// or their cards.
     EmptyHint(String),
+    /// What to do about comments that aren't saved, in the colour of what went wrong.
+    Unsaved(String),
     /// How many suggestions the document holds, which of them the caret is in, and whether
     /// Accept All, Reject All and Next fit beside the words; when they don't they come next.
     Suggestions(usize, Option<usize>, bool),
@@ -843,8 +894,9 @@ enum Line {
     /// Resolve and Not Done, on a comment an agent says it addressed.
     Addressed(u32),
     /// Accept Rewrite, Apply as Suggestion and Not This, under a rewrite still to be decided:
-    /// which row of them, as many as a narrow card breaks them into.
-    Rewrite(u32, usize),
+    /// which row of them, as many as a narrow card breaks them into, and whether its file takes
+    /// suggestions, as a notebook doesn't yet.
+    Rewrite(u32, usize, bool),
     /// What a comment is about, and what became of those words in a plan's next version.
     Quote(u32, String, Words),
     /// A row of how those words changed since: each word or space, with whether it went (-1),
@@ -920,6 +972,8 @@ enum Line {
     BulkRun(String, bool),
     /// At the very top: what the last action did, and Undo.
     Undone(String),
+    /// Over that, while the comments' file isn't theirs to write: what's asked, and its button.
+    Choose(&'static str, &'static str),
     Gap,
 }
 
@@ -940,6 +994,20 @@ enum Words {
     Failed,
 }
 
+/// Why a comment or a reply isn't known to be on its doc, as its card says it: a post that
+/// failed, or one whose end nobody here can know.
+fn unposted_why(remote: Option<&cellix_wire::review::threads::Remote>) -> Option<String> {
+    use cellix_wire::review::threads::Sent;
+    let remote = remote?;
+    match &remote.state {
+        Sent::Failed { why } => Some(format!("Couldn't post it: {why}")),
+        Sent::Posting if remote.doubted => {
+            Some("May have been posted. Check the document before you retry.".to_string())
+        }
+        _ => None,
+    }
+}
+
 /// What a remote comment's pill says of where it stands, by the time `now`.
 fn remote_pill(thread: &Thread, now: u64) -> Option<(String, Words)> {
     use cellix_wire::review::threads::Sent;
@@ -949,6 +1017,7 @@ fn remote_pill(thread: &Thread, now: u64) -> Option<(String, Words)> {
         .filter(|_| thread.author.is_empty())?;
     Some(match &remote.state {
         Sent::Draft => ("Draft, not posted yet".to_string(), Words::Unposted),
+        Sent::Posting if remote.doubted => ("May have been posted".to_string(), Words::Failed),
         Sent::Posting => ("Posting\u{2026}".to_string(), Words::Unposted),
         Sent::Failed { .. } => ("Not posted".to_string(), Words::Failed),
         Sent::Posted { at } => {
@@ -1012,7 +1081,7 @@ fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Opti
     let unsent = view.unsent.is_some_and(|unsent| unsent.has(*id));
     if waiting && (thread.waiting() || unsent) {
         said.push("Not sent yet".to_string());
-    } else if waiting && thread.told == Some(thread.replies.len()) {
+    } else if waiting && thread.all_told() {
         said.push(format!("Waiting for {agent}\u{2026}"));
     }
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
@@ -1659,39 +1728,61 @@ pub fn picture_spans(text: &str) -> Vec<(usize, usize)> {
 /// between colons as its emoji, where the screen draws emoji, since an agent's answer may
 /// spell one out; and a picture's name taken out, where the picture itself is shown.
 fn shown<'t>(text: &'t str, view: View) -> (Cow<'t, str>, Vec<String>) {
-    let words = if view.quick.is_some() {
-        crate::emoji::expand(text)
-    } else {
-        Cow::Borrowed(text)
+    let drawn = |words: Cow<'t, str>| match words {
+        words if view.quick.is_none() => words,
+        Cow::Borrowed(words) => crate::emoji::expand(words),
+        Cow::Owned(words) => Cow::Owned(crate::emoji::expand(&words).into_owned()),
     };
-    let Some(pictures) = view.pictures else {
-        return (words, Vec::new());
+    // By the words as they're written, as `pictures_named` has them looked for.
+    let named = |pictures: &Pictures| -> Vec<(usize, usize)> {
+        let spans = picture_spans(text).into_iter();
+        spans
+            .filter(|(start, end)| pictures.contains_key(&text[*start..*end]))
+            .collect()
     };
-    let spans: Vec<(usize, usize)> = picture_spans(&words)
-        .into_iter()
-        .filter(|(start, end)| pictures.contains_key(&words[*start..*end]))
-        .collect();
+    let spans = view.pictures.map(named).unwrap_or_default();
     if spans.is_empty() {
-        return (words, Vec::new());
+        return (drawn(Cow::Borrowed(text)), Vec::new());
     }
     let names = spans
         .iter()
-        .map(|(start, end)| words[*start..*end].to_string())
+        .map(|(start, end)| text[*start..*end].to_string())
         .collect();
     let mut left = String::new();
     let mut from = 0;
     for (start, end) in spans {
-        left.push_str(&words[from..start]);
+        left.push_str(&text[from..start]);
         // The space after it goes with it, or the one before where it ends a line.
         from = end;
-        if words[end..].starts_with(' ') {
+        if text[end..].starts_with(' ') {
             from += 1;
         } else if left.ends_with(' ') {
             left.pop();
         }
     }
-    left.push_str(&words[from..]);
-    (Cow::Owned(left.trim().to_string()), names)
+    left.push_str(&text[from..]);
+    (drawn(Cow::Owned(left.trim().to_string())), names)
+}
+
+/// The pictures `reply` names, as its card would show them: in what it says once its verdict is
+/// taken off, and none in a rewrite, which is shown in its own words (`answer_shown`).
+pub fn pictures_named(reply: &Reply) -> Vec<String> {
+    if rewrite(&reply.text).is_some() {
+        return Vec::new();
+    }
+    let body = reply_parts(reply).2;
+    (picture_spans(&body).into_iter())
+        .map(|(start, end)| body[start..end].to_string())
+        .collect()
+}
+
+/// `body`, what `reply` says, as `shown` has it; a rewrite word for word, as it would be put
+/// in: `plot.png` proposed was taken out as a picture's name, and the box stood empty.
+fn answer_shown<'t>(reply: &Reply, body: &'t str, view: View) -> (Cow<'t, str>, Vec<String>) {
+    if rewrite(&reply.text).is_some() {
+        return (Cow::Borrowed(body), Vec::new());
+    }
+    shown(body, view)
 }
 
 /// An answer as its card shows it: its verdict's word if it gives one, who wrote it, and
@@ -1726,7 +1817,7 @@ fn shown_parts(thread: &Thread, view: View) -> Vec<(String, Vec<String>)> {
     let mut parts = vec![own(shown(&thread.text, view))];
     for reply in &thread.replies {
         let (_, _, body) = reply_parts(reply);
-        parts.push(own(shown(&body, view)));
+        parts.push(own(answer_shown(reply, &body, view)));
     }
     parts
 }
@@ -1902,6 +1993,17 @@ impl Unsent {
     }
 }
 
+/// The key that undoes the last thing done to a comment, while it would reach the comments;
+/// empty while it wouldn't. The app says it each time the pane is shown.
+#[derive(Debug, Default)]
+pub struct UndoKey(RefCell<String>);
+
+impl UndoKey {
+    pub fn set(&self, key: Option<String>) {
+        *self.0.borrow_mut() = key.unwrap_or_default();
+    }
+}
+
 /// How the pane shows what it lists: whether each file's stand under a heading, the comment
 /// lit because its text was pressed in the document, and the order they're in.
 #[derive(Clone, Copy, Debug)]
@@ -1949,7 +2051,12 @@ pub struct View<'a> {
     /// started of how many, and whether Stop is still to press.
     pub bulk: Option<(&'static str, usize, usize, bool)>,
     /// What the last action that can be undone did, while Undo is offered.
-    pub undo: Option<&'a str>,
+    pub undo: Option<(&'a str, &'a UndoKey)>,
+    /// The comments couldn't be written to their file, and are only here till they are.
+    pub unsaved: Option<Unsaved>,
+    /// The number of the file of their own that has them all meanwhile
+    /// (`.cellix/threads.mine-N.json`); none where there's no such file.
+    pub kept: Option<u32>,
     /// What lays out and draws a card's Markdown, as this client has it (`markdown`): the
     /// page's layout in the terminal and on the frame route, words as written without it.
     pub markdown: &'a dyn Markdown,
@@ -2014,7 +2121,10 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
         .hash(&mut hasher);
     view.suggestions.hash(&mut hasher);
     view.bulk.hash(&mut hasher);
-    view.undo.hash(&mut hasher);
+    view.undo
+        .map(|(said, key)| (said, key.0.borrow().clone()))
+        .hash(&mut hasher);
+    (view.unsaved, view.kept).hash(&mut hasher);
     // Validate's and Polish's, by comment, in order: a map has none.
     for pending in [view.validate, view.polish] {
         let mut by: Vec<(&(u32, Option<usize>), &Pending)> =
@@ -2162,6 +2272,8 @@ impl Default for View<'_> {
             polish: None,
             bulk: None,
             undo: None,
+            unsaved: None,
+            kept: None,
             markdown: &Plain,
         }
     }
@@ -2354,11 +2466,12 @@ fn parts_of(all: &[Line]) -> Vec<Option<(u32, usize)>> {
 /// The words a part of a card was laid out from, whole: a comment's own, or an answer's.
 fn part_words(threads: &[&Thread], (id, part): (u32, usize), view: View) -> Option<String> {
     let thread = threads.iter().find(|t| t.id == id)?;
-    let words = match part {
-        0 => thread.text.clone(),
-        n => reply_parts(thread.replies.get(n - 1)?).2,
-    };
-    Some(shown(&words, view).0.into_owned())
+    if part == 0 {
+        return Some(shown(&thread.text, view).0.into_owned());
+    }
+    let reply = thread.replies.get(part - 1)?;
+    let body = reply_parts(reply).2;
+    Some(answer_shown(reply, &body, view).0.into_owned())
 }
 
 /// Where each of a part's rows starts in the words it was laid out from, in bytes: a row is a
@@ -2610,7 +2723,7 @@ pub fn card_at(area: Rect, shown: Shown, top: usize, y: u16, measure: &dyn Measu
         | Line::Proposed(id, _)
         | Line::Choices(id)
         | Line::Addressed(id)
-        | Line::Rewrite(id, _)
+        | Line::Rewrite(id, ..)
         | Line::Deck(id, ..)
         | Line::Reopen(id)
         | Line::BoxHead(id, ..)
@@ -3160,6 +3273,40 @@ pub fn place_of(thread: &Thread) -> String {
     }
 }
 
+/// Why the comments aren't in their file, which stands over the list while it's so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Unsaved {
+    /// It can't be written now, and is tried again.
+    Trying,
+    /// Another program wrote it since: the person says whose are kept.
+    Changed,
+    /// What's there can't be read: the person says whether it's put aside.
+    Unread,
+    /// A folder or a link is there, which only the person moves.
+    InTheWay,
+}
+
+impl Unsaved {
+    /// What to do first, then why: in the pane, the status line and the question alike.
+    pub fn said(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Trying => ("Your comments aren't saved yet.", "Cellix keeps trying"),
+            Self::Changed => (
+                "Choose whose comments to keep: yours aren't saved.",
+                "Another program changed the comments file.",
+            ),
+            Self::Unread => (
+                "Press Save Mine in Comments: yours aren't saved.",
+                "The comments file can't be read.",
+            ),
+            Self::InTheWay => (
+                "Move .cellix/threads.json away: your comments aren't saved.",
+                "It isn't a file.",
+            ),
+        }
+    }
+}
+
 fn lay_out(
     (threads, draft, agent, resolved, view): Shown,
     width: f32,
@@ -3167,10 +3314,6 @@ fn lay_out(
 ) -> Vec<Line> {
     let grouped = view.grouped;
     let mut out = vec![Line::Gap];
-    if let Some(said) = view.undo {
-        out.push(Line::Undone(said.to_string()));
-        out.push(Line::Gap);
-    }
     // How wide the list's head is: from a card's left edge to its right.
     let head_width = width + 2.0 * crate::measures::card_inset(measure);
     // A hint under the head is set small, and wraps where small words reach its end: measured
@@ -3180,6 +3323,34 @@ fn lay_out(
     } else {
         head_width * 100.0 / f32::from(SMALL)
     };
+    if let Some(unsaved) = view.unsaved {
+        let (first, why) = unsaved.said();
+        let first = wrap(first, hint_width, measure);
+        out.extend(first.into_iter().map(Line::Unsaved));
+        let dot = if why.ends_with('.') { "" } else { "." };
+        // Not saved reads as lost, where nothing says they're on disk all the same.
+        let kept = match (unsaved, view.kept) {
+            (Unsaved::Trying, _) | (_, None) => String::new(),
+            (_, Some(n)) => format!(" Yours are kept in .cellix/threads.mine-{n}.json."),
+        };
+        let why = wrap(&format!("{why}{dot}{kept}"), hint_width, measure);
+        out.extend(why.into_iter().map(Line::EmptyHint));
+        match unsaved {
+            Unsaved::Trying | Unsaved::InTheWay => {}
+            Unsaved::Changed => out.push(Line::Choose("Keep yours or theirs?", CHOOSE)),
+            Unsaved::Unread => {
+                out.push(Line::Choose("Keep the old file and save yours?", SAVE_MINE));
+            }
+        }
+        out.push(Line::Gap);
+    }
+    if let Some((said, key)) = view.undo {
+        out.push(Line::Undone(match key.0.borrow().as_str() {
+            "" => said.to_string(),
+            key => format!("{said} ({key})"),
+        }));
+        out.push(Line::Gap);
+    }
     // The document's suggestions come before its comments, as Google Docs and Overleaf keep
     // the two together, with what settles them all.
     if let Some((count, at)) = view.suggestions.filter(|(count, _)| *count > 0) {
@@ -3424,11 +3595,7 @@ fn lay_out(
         // Where a post failed, why, in the agent's words or a sign-in's, in the error's
         // colour, across the card as small words go. The pill and the bar say a post is under
         // way, so the card doesn't say it a third time.
-        if let Some(cellix_wire::review::threads::Sent::Failed { why }) =
-            thread.remote.as_ref().map(|r| &r.state)
-            && !short
-        {
-            let said = format!("Couldn't post it: {why}");
+        if let Some(said) = unposted_why(thread.remote.as_ref()).filter(|_| !short) {
             let room = small_width(width, measure);
             out.extend(wrap(&said, room, measure).into_iter().map(Line::Failure));
         }
@@ -3457,12 +3624,15 @@ fn lay_out(
             let author = match sent {
                 Some(PostState::Draft) => format!("{author} \u{b7} Draft"),
                 Some(PostState::Posting) => format!("{author} \u{b7} Posting\u{2026}"),
+                Some(PostState::Failed) if reply.remote.as_ref().is_some_and(|r| r.doubted) => {
+                    format!("{author} \u{b7} May have been posted")
+                }
                 Some(PostState::Failed) => format!("{author} \u{b7} Not posted"),
                 Some(PostState::Posted) if reply.author == YOU => format!("{author} \u{b7} Posted"),
                 _ => author,
             };
             out.push(Line::Answer(id, word, author, n, reply.author == YOU));
-            let (words, pictures) = shown(&body, view);
+            let (words, pictures) = answer_shown(reply, &body, view);
             // Being changed: what's written stands in its place, in the same box a reply is
             // written in; Save and Cancel take the card's buttons' place, as a comment's do.
             let changing =
@@ -3490,10 +3660,7 @@ fn lay_out(
             }
             picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             // Not on the doc yet: why a post failed, and the buttons that post it or copy it.
-            if let Some(cellix_wire::review::threads::Sent::Failed { why }) =
-                reply.remote.as_ref().map(|r| &r.state)
-            {
-                let said = format!("Couldn't post it: {why}");
+            if let Some(said) = unposted_why(reply.remote.as_ref()) {
                 out.extend(
                     wrap(&said, small_width(width, measure), measure)
                         .into_iter()
@@ -3535,21 +3702,23 @@ fn lay_out(
             && !thread.resolved
             && thread.waiting_answer()
             && !(thread.waiting() || unsent)
-            && thread.told == Some(thread.replies.len());
+            && thread.all_told();
         if waiting && (thread.waiting() || unsent) {
             // Asked of an agent outside the pane, it goes with that one's next prompt.
             let goes = if thread.asked { Goes::Later } else { view.goes };
             let note = wrap(&goes_note(goes, agent), width, measure);
             out.extend(note.into_iter().map(Line::Status));
-        } else if waiting && thread.told == Some(thread.replies.len()) && !agent.is_empty() {
+        } else if waiting && thread.all_told() && !agent.is_empty() {
             out.push(Line::Status(format!("Waiting for {agent}…")));
         }
         if let Some(reply) = draft.filter(|d| d.thread == Some(id) && !d.editing) {
             draft_lines(reply, view, width, measure, &mut out);
         }
         if deciding {
-            let rows = rewrite_rows(width, measure).len();
-            out.extend((0..rows).map(|row| Line::Rewrite(id, row)));
+            // Its marks would stand in the code of a cell, which runs (#311, #333).
+            let suggests = !thread.file.ends_with(".ipynb");
+            let rows = rewrite_rows(width, suggests, measure).len();
+            out.extend((0..rows).map(|row| Line::Rewrite(id, row, suggests)));
         }
         // While it's answered or changed its own buttons give way to the two that send
         // what's being written or drop it: one thing is being done to it at a time.
@@ -3736,11 +3905,15 @@ fn resolved_button(area: Rect, count: usize, shown: bool, measure: &dyn Measure)
 
 /// The buttons under a rewrite, a row at a time, flowing left to right: as many on a row
 /// as fit a card `width` wide, the rest on the next. Accept Rewrite, the filled one, stands
-/// first. Kept alone on a narrow card's first row, it had 400 px free beside it.
-fn rewrite_rows(width: f32, measure: &dyn Measure) -> Vec<Vec<&'static str>> {
+/// first. Kept alone on a narrow card's first row, it had 400 px free beside it. Apply as
+/// Suggestion is among them only where the file `suggests`.
+fn rewrite_rows(width: f32, suggests: bool, measure: &dyn Measure) -> Vec<Vec<&'static str>> {
     let mut rows: Vec<Vec<&'static str>> = Vec::new();
     let mut used = 0.0;
     for label in REWRITE {
+        if label == APPLY_REWRITE && !suggests {
+            continue;
+        }
         let wide = button_cells(label, measure).chars().count() as f32;
         let gap = f32::from(BUTTON_GAP);
         match rows.last_mut() {
@@ -3784,14 +3957,14 @@ fn reply_edits(
     let labels: &[&'static str] = if own { &EDITS } else { &EDITS[1..] };
     let a = across(area, view, measure);
     let said = a.text + measure.width(author, small()) + f32::from(BUTTON_GAP);
-    let (placed, nudge) = edits(area, labels, view, measure);
+    let (placed, nudge) = edits(area, (labels, false), view, measure);
     let fits = placed
         .first()
         .is_some_and(|(_, _, x)| f32::from(*x) >= said);
     if fits {
         (placed, nudge)
     } else {
-        edits(area, &[MORE], view, measure)
+        edits(area, (&[MORE], false), view, measure)
     }
 }
 
@@ -3840,16 +4013,21 @@ fn icon_columns(tall: f32, measure: &dyn Measure) -> f32 {
 
 /// Edit and Delete, or the "⋯", as (label, cells, start column), ending at the card's right,
 /// so they stand apart from what answers the comment; and how far right of their cells
-/// they're painted, so what the last shows ends on the card's right column, `CARD_INSET` in.
+/// they're painted, so what the last shows ends on the card's right column, `CARD_INSET` in:
+/// its words or dots, or its box where it's `boxed`.
 fn edits(
     area: Rect,
-    labels: &[&'static str],
+    (labels, boxed): (&[&'static str], bool),
     view: View,
     measure: &dyn Measure,
 ) -> (Vec<(&'static str, String, u16)>, f32) {
     let last = labels.last().copied().unwrap_or_default();
-    let slack =
-        (plain_cells(last, measure).chars().count() as f32 - plain_shown(last, measure)) / 2.0;
+    let slack = match boxed {
+        true => 0.0,
+        false => {
+            (plain_cells(last, measure).chars().count() as f32 - plain_shown(last, measure)) / 2.0
+        }
+    };
     let (mut end, nudge) = cell_of(across(area, view, measure).end + slack);
     let mut placed = Vec::new();
     for label in labels.iter().rev() {
@@ -4121,8 +4299,10 @@ pub fn hit(
                 _ => Some(Hit::Dismiss(*id)),
             }
         }
-        Line::Rewrite(id, row) => {
-            let labels = rewrite_rows(width, measure).into_iter().nth(*row)?;
+        Line::Rewrite(id, row, suggests) => {
+            let labels = rewrite_rows(width, *suggests, measure)
+                .into_iter()
+                .nth(*row)?;
             let pressed = row_of(area, &labels, measure)
                 .into_iter()
                 .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
@@ -4168,6 +4348,10 @@ pub fn hit(
         Line::Undone(_) => {
             let (cells, at) = end_button(UNDO, area, view, measure);
             (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::Undo)
+        }
+        Line::Choose(_, button) => {
+            let (cells, at) = end_button(button, area, view, measure);
+            (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::ChooseComments)
         }
         Line::Deliver(count) => {
             let (cells, at) = deliver_button(area, (*count, shown.2), view, measure);
@@ -4342,6 +4526,127 @@ pub fn hit(
     }
 }
 
+/// Where an agent's answer on a card ends, on the screen.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AnswerEnd {
+    /// Its comment, and which of the comment's replies it is.
+    pub thread: u32,
+    pub reply: usize,
+    /// The row its last words are on, or its picture's foot.
+    pub row: u16,
+    /// An answer that's only a picture: where that stands, as much as is in the pane.
+    pub picture: Option<Bounds>,
+}
+
+/// The list as it was drawn: its rows and which was at the pane's top. What's asked of a draw is
+/// asked of these: laid out again, the list may be another by then, as a notice at its top
+/// goes with time.
+pub struct Drawn {
+    rows: Rc<Vec<Line>>,
+    top: usize,
+}
+
+impl Drawn {
+    /// The agents' answers that end inside `area`, where the list was drawn: with their last
+    /// words, not a blank row or a picture after them; with their picture where they're nothing
+    /// else; with their verdict where there's no more, on its chip or, for Addressed, on the pill
+    /// at the card's top. Who wrote it isn't what it says, nor are a card's frame and its buttons:
+    /// an answer that shows nothing ends nowhere, and a short card has none.
+    pub fn answers(&self, area: Rect, shown: Shown, measure: &dyn Measure) -> Vec<AnswerEnd> {
+        let (threads, view) = (shown.0, shown.4);
+        let (all, top) = (&self.rows, self.top);
+        let seen = top..top + usize::from(area.h);
+        /// An answer, by its comment and number.
+        struct End<'a> {
+            thread: u32,
+            reply: usize,
+            /// The row it ends on, if any.
+            at: Option<usize>,
+            /// Whether that row has words.
+            worded: bool,
+            /// The picture that starts there, where it has none.
+            picture: Option<&'a str>,
+        }
+        let mut ends: Vec<End> = Vec::new();
+        let mut open = false;
+        // The pill that says a comment's last answer is that it was addressed, which that answer's
+        // own chip leaves out.
+        let mut pill = None;
+        for (at, line) in all.iter().enumerate() {
+            match line {
+                Line::Header(id, _, _, Some((_, Words::Addressed)))
+                | Line::Pill(id, _, Words::Addressed) => pill = Some((*id, at)),
+                _ => {}
+            }
+            if let Line::Answer(id, word, _, n, own) = line {
+                open = !own;
+                if open {
+                    let last = (threads.iter()).any(|t| t.id == *id && t.replies.len() == n + 1);
+                    let said = pill.filter(|(of, _)| last && of == id);
+                    ends.push(End {
+                        thread: *id,
+                        reply: *n,
+                        at: word.as_ref().map(|_| at).or(said.map(|(_, at)| at)),
+                        worded: false,
+                        picture: None,
+                    });
+                }
+                continue;
+            }
+            let Some(end) = ends.last_mut().filter(|_| open) else {
+                continue;
+            };
+            match line {
+                Line::Reply(id, text) | Line::Proposed(id, text)
+                    if *id == end.thread && !text.trim().is_empty() =>
+                {
+                    (end.at, end.worded) = (Some(at), true);
+                }
+                Line::Picture {
+                    thread,
+                    name,
+                    row: 0,
+                    ..
+                } if *thread == end.thread && !end.worded => {
+                    (end.at, end.picture) = (Some(at), Some(name.as_str()));
+                }
+                _ => {}
+            }
+        }
+        let row_of = |at: usize| area.y + (at - top) as u16;
+        (ends.into_iter())
+            .filter_map(|end| {
+                let (thread, reply, at) = (end.thread, end.reply, end.at?);
+                let figure = (end.picture)
+                    .filter(|_| !end.worded)
+                    .and_then(|name| view.pictures?.get(name));
+                let Some(figure) = figure else {
+                    return seen.contains(&at).then(|| AnswerEnd {
+                        thread,
+                        reply,
+                        row: row_of(at),
+                        picture: None,
+                    });
+                };
+                // Its rows have air under it: it ends where it's painted to.
+                let (left, (wide, tall)) = picture_place(area, (thread, view), figure, measure);
+                let foot = at + ((PICTURE_DROP + tall).ceil() as usize).saturating_sub(1);
+                if !seen.contains(&foot) {
+                    return None;
+                }
+                let from = f32::from(area.y) + at as f32 - top as f32 + PICTURE_DROP;
+                let cut = from.max(f32::from(area.y));
+                Some(AnswerEnd {
+                    thread,
+                    reply,
+                    row: row_of(foot),
+                    picture: Some(Bounds::cells(left, cut, wide, from + tall - cut)),
+                })
+            })
+            .collect()
+    }
+}
+
 pub fn draw(
     grid: &mut Grid,
     area: Rect,
@@ -4349,7 +4654,7 @@ pub fn draw(
     top: usize,
     hover: Option<(u16, u16)>,
     (measure, theme): (&dyn Measure, &Theme),
-) {
+) -> Drawn {
     grid.fill(area, theme.sidebar);
     // A card is painted whole, and one half out of the pane would land on the bar under it.
     let begun = grid.painted_so_far();
@@ -4880,6 +5185,13 @@ pub fn draw(
                 };
                 grid.label(side, y, none, dim, right);
             }
+            Line::Unsaved(said) => {
+                let style = Style {
+                    fg: theme.error,
+                    ..dim
+                };
+                grid.label_at(side as f32, side, y, said, style, right, SMALL);
+            }
             Line::EmptyHint(hint) => {
                 grid.label_at(side as f32, side, y, hint, dim, right, SMALL);
             }
@@ -5403,13 +5715,17 @@ pub fn draw(
                     grid.nudge_since(from, head_end(area, view).1);
                 }
             }
-            Line::Undone(said) => {
+            Line::Undone(_) | Line::Choose(..) => {
                 // What was done and the key that undoes it, small, with Undo at the row's end.
+                let (said, button) = match line {
+                    Line::Choose(said, button) => (*said, *button),
+                    Line::Undone(said) => (said.as_str(), UNDO),
+                    _ => unreachable!("matched above"),
+                };
                 let start = head(area);
-                let (cells, x) = end_button(UNDO, area, view, measure);
-                let said = format!("{said} (Ctrl+Z)");
+                let (cells, x) = end_button(button, area, view, measure);
                 let room = x.saturating_sub(1).min(right);
-                grid.label_at(f32::from(start), start, y, &said, body, room, SMALL);
+                grid.label_at(f32::from(start), start, y, said, body, room, SMALL);
                 let from = grid.painted_so_far();
                 let width = cells.chars().count() as u16;
                 let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
@@ -5421,7 +5737,7 @@ pub fn draw(
                     fg: theme.text.fg,
                     ..body
                 };
-                grid.button(x, y, &cells, UNDO, fill, style);
+                grid.button(x, y, &cells, button, fill, style);
                 grid.nudge_since(from, head_end(area, view).1);
             }
             Line::Deliver(count) => {
@@ -5498,8 +5814,10 @@ pub fn draw(
                     }
                 }
             }
-            Line::Rewrite(_, row) => {
-                let labels = rewrite_rows(width, measure).into_iter().nth(*row);
+            Line::Rewrite(_, row, suggests) => {
+                let labels = rewrite_rows(width, *suggests, measure)
+                    .into_iter()
+                    .nth(*row);
                 for (label, cells, x) in row_of(area, &labels.unwrap_or_default(), measure) {
                     let width = cells.chars().count() as u16;
                     let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
@@ -5668,10 +5986,7 @@ pub fn draw(
                         && index == 0
                         && (matches!(label, POST | RETRY)
                             || (is_send(label) && matches!(deck, Deck::Local(_, true))));
-                    // The reviewer's card keeps five actions behind its "⋯", so it's a quiet
-                    // button in the words' colour, as Reply is: as plain dots it was the
-                    // faintest thing on the card (the ui-expert, 14 December).
-                    let boxed = label == MORE && matches!(deck, Deck::Local(..));
+                    let boxed = is_boxed(label, *deck);
                     let plain =
                         !boxed && (EDITS.contains(&label) || label == MORE || label == OPEN_IN_DOC);
                     let fill = match (main, on_it, plain) {
@@ -5822,6 +6137,7 @@ pub fn draw(
     let thumb_x = (a.right + f32::from(area.right())) / 2.0;
     draw_thumb(grid, area, (all.len(), top), thumb_x, (measure, theme));
     grid.keep_to_rows(begun, area.y, area.bottom());
+    Drawn { rows: all, top }
 }
 
 #[cfg(test)]
@@ -5928,6 +6244,134 @@ mod tests {
         assert!(!plain.contains("BOLD"), "{plain}");
     }
 
+    /// The "⋯" on the reviewer's card is a box, and the box ends on the card's right column with
+    /// the line and the words over it: placed as plain dots are, by its dots, it stood 9 px
+    /// past them (#333).
+    #[test]
+    fn the_box_that_opens_a_cards_menu_ends_with_the_card() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        for measure in measures {
+            for width in 16..100 {
+                let area = Rect::new(7, 0, width, 40);
+                let end = across(area, View::default(), measure).end;
+                let deck = Deck::Local("Send to Agent", true);
+                let (rows, nudge) = deck_rows(area, (deck, false), View::default(), measure);
+                let (label, cells, x) = rows.last().unwrap().last().unwrap();
+                assert_eq!(*label, MORE);
+                let at = f32::from(*x + cells.chars().count() as u16) + nudge;
+                assert!((at - end).abs() < 0.01, "{width}: {at} for {end}");
+            }
+        }
+    }
+
+    /// No two of a card's buttons share a column, however narrow the panel and long the
+    /// agent's name, and a press on the "⋯" where it's painted opens the menu. In a panel of
+    /// 28 columns the button that sends reached under it, and took the press (#333).
+    #[test]
+    fn a_press_on_a_cards_menu_never_sends_the_comment() {
+        let thread: Thread =
+            serde_json::from_str(r#"{"id":1,"file":"a.md","line":1,"quote":"","text":"open"}"#)
+                .unwrap();
+        let threads = [&thread];
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let agents = ["", "Pi", "Claude Code", "An agent with a very long name"];
+        for measure in measures {
+            for (agent, compact, lit) in agents.iter().flat_map(|agent| {
+                [
+                    (true, None),
+                    (true, Some(1)),
+                    (false, None),
+                    (false, Some(1)),
+                ]
+                .map(|(compact, lit)| (agent, compact, lit))
+            }) {
+                for width in 16..100 {
+                    let view = View {
+                        compact,
+                        lit,
+                        ..View::default()
+                    };
+                    let shown: Shown = (&threads, None, agent, (0, false), view);
+                    let area = Rect::new(0, 0, width, 40);
+                    let what = format!("{width} columns, {agent:?}, {compact}, {lit:?}");
+                    let deck = Deck::Local(send_words(agent), true);
+                    let (rows, _) = deck_rows(area, (deck, is_short(1, None, view)), view, measure);
+                    for row in &rows {
+                        for two in row.windows(2) {
+                            let end = two[0].2 + two[0].1.chars().count() as u16;
+                            assert!(end < two[1].2, "{what}: {row:?}");
+                        }
+                    }
+                    // One button sends, on the card wherever "Send" fits beside the "⋯", and
+                    // in its menu where it doesn't.
+                    let a = across(area, view, measure);
+                    let columns = |cells: &str| cells.chars().count() as f32;
+                    let on_card: Vec<_> = rows
+                        .iter()
+                        .flatten()
+                        .filter(|(label, ..)| is_send(label))
+                        .collect();
+                    let menu = more_of(area, shown, 1, measure);
+                    let in_menu = menu.iter().filter(|(label, _)| is_send(label));
+                    let hits: Vec<Hit> = on_card
+                        .iter()
+                        .map(|(label, ..)| deck_hit(label, 1))
+                        .chain(in_menu.map(|(_, hit)| *hit))
+                        .collect();
+                    assert_eq!(hits, [Hit::Ask(1)], "{what}: {rows:?}, {menu:?}");
+                    let least = columns(&chip_cells(SEND_SHORT, measure))
+                        + 1.0
+                        + columns(&plain_cells(MORE, measure));
+                    if least <= a.end - a.text {
+                        assert_eq!(on_card.len(), 1, "{what}: it fits: {rows:?}");
+                    }
+                    for (_, cells, _) in on_card {
+                        let end = a.text + columns(cells);
+                        assert!(end <= a.end + 0.01, "{what}: past the card: {rows:?}");
+                    }
+                    // The pointer is on the card, as it is for a press: a short one's buttons
+                    // stand only then.
+                    let on = lines(shown, text_width(area, view, measure), measure)
+                        .iter()
+                        .position(|line| matches!(line, Line::Header(..)))
+                        .map(|row| (3, row as u16));
+                    let mut grid = Grid::new(width, 40, Style::default());
+                    let look = (measure, &Theme::default());
+                    draw(&mut grid, area, shown, 0, on, look);
+                    let (x, y) = if measure.in_cells() {
+                        (0..40)
+                            .flat_map(|y| (0..width).map(move |x| (x, y)))
+                            .filter(|(x, y)| grid.cell(*x, *y).symbol == MORE)
+                            .map(|(x, y)| (x, f32::from(y) + 0.5))
+                            .next_back()
+                    } else {
+                        grid.paint.iter().rev().find_map(|paint| match paint {
+                            Paint::Icon {
+                                bounds: b,
+                                icon: Icon::More,
+                                ..
+                            } => {
+                                let unit = cellix_render::UNIT;
+                                let y = (b.y + b.h / 2) as f32 / unit as f32;
+                                Some((((b.x + b.w / 2) / unit) as u16, y))
+                            }
+                            _ => None,
+                        })
+                    }
+                    .unwrap_or_else(|| panic!("{what}: no ⋯ painted"));
+                    let press = (x, y as u16, y);
+                    assert_eq!(
+                        hit(area, shown, 0, press, measure),
+                        Some(Hit::More(1)),
+                        "{what}"
+                    );
+                }
+            }
+        }
+    }
+
     /// A rewrite's three buttons share a row where they fit; on a narrower card they flow
     /// left to right, as many on a row as fit, Accept Rewrite first: it stood alone on a
     /// narrow card's first row with 400 px free beside it.
@@ -5936,19 +6380,24 @@ mod tests {
         let pixels = cellix_render::FontMeasure::new(17, 37);
         let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
         for measure in measures {
-            assert_eq!(rewrite_rows(200.0, measure), vec![REWRITE.to_vec()]);
+            assert_eq!(rewrite_rows(200.0, true, measure), vec![REWRITE.to_vec()]);
+            assert_eq!(
+                rewrite_rows(200.0, false, measure),
+                vec![vec![ACCEPT_REWRITE, "Not This"]],
+                "a notebook takes no suggestions"
+            );
             let one = |label: &str| button_cells(label, measure).chars().count() as f32;
             let gap = f32::from(BUTTON_GAP);
             // Where Accept Rewrite and Apply as Suggestion fit together, they share the first
             // row, which kept Accept Rewrite alone before.
             let two = one(ACCEPT_REWRITE) + gap + one(APPLY_REWRITE);
             assert_eq!(
-                rewrite_rows(two, measure),
+                rewrite_rows(two, true, measure),
                 vec![vec![ACCEPT_REWRITE, APPLY_REWRITE], vec!["Not This"]]
             );
             // At every width, in order, and each row takes the next button where it fits.
             for width in 10..200 {
-                let rows = rewrite_rows(width as f32, measure);
+                let rows = rewrite_rows(width as f32, true, measure);
                 assert_eq!(rows.concat(), REWRITE.to_vec(), "{width}: in order");
                 for pair in rows.windows(2) {
                     let used: f32 = pair[0].iter().map(|l| one(l) + gap).sum::<f32>() - gap;

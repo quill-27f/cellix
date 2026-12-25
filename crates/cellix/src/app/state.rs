@@ -350,7 +350,7 @@ impl App {
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
         {
-            self.plan = None;
+            self.let_plan_go();
         }
         let last = self.editors.len().saturating_sub(1);
         for pane in &mut self.panes {

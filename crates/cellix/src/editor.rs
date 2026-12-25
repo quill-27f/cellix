@@ -3534,38 +3534,41 @@ impl Editor {
     }
 
     /// Keeps the line's indent, adds a level after an opening bracket, and puts a closing
-    /// bracket on a line of its own.
+    /// bracket on a line of its own: at each caret by what stands around it, once what's selected
+    /// there has gone.
     fn newline(&mut self) {
-        let head = self.selections.primary().head;
         let rope = self.buffer.rope();
-        let line = rope.line(rope.char_to_line(head));
-        let indent: String = line
-            .chars()
-            .take_while(|c| matches!(c, ' ' | '\t'))
+        let texts: Vec<(String, usize)> = (self.selections.iter())
+            .map(|s| {
+                let line = rope.line(rope.char_to_line(s.start()));
+                let indent: String = line
+                    .chars()
+                    .take_while(|c| matches!(c, ' ' | '\t'))
+                    .collect();
+                let before = s.start().checked_sub(1).and_then(|at| self.char_at(at));
+                let after = self.char_at(s.end());
+                let opens = matches!(before, Some('{' | '(' | '['));
+                let closes = matches!(
+                    (before, after),
+                    (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
+                );
+                let unit = if opens {
+                    self.indentation.unit()
+                } else {
+                    String::new()
+                };
+                let inner = format!("\n{indent}{unit}");
+                let caret = inner.chars().count();
+                let closing = if closes {
+                    format!("\n{indent}")
+                } else {
+                    String::new()
+                };
+                (inner + &closing, caret)
+            })
             .collect();
-        let before = head.checked_sub(1).and_then(|at| self.char_at(at));
-        let after = self.char_at(head);
-        let opens = matches!(before, Some('{' | '(' | '['));
-        let closes = matches!(
-            (before, after),
-            (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
-        );
-        let unit = if opens {
-            self.indentation.unit()
-        } else {
-            String::new()
-        };
-        let inner = format!("{indent}{unit}");
-        let text = if closes {
-            format!("\n{inner}\n{indent}")
-        } else {
-            format!("\n{inner}")
-        };
-        self.buffer.type_text(&mut self.selections, &text);
-        if closes {
-            let at = head + 1 + inner.chars().count();
-            self.selections.set_single(Selection::cursor(at));
-        }
+        self.buffer
+            .replace_each_placing(&mut self.selections, &texts);
     }
 
     /// Types a character, closing brackets and quotes, wrapping a selection in them, and
@@ -4245,7 +4248,7 @@ impl Editor {
         let why = self.save().err()?;
         self.buffer.unsave();
         Some(format!(
-            "The results in {} aren't saved: {why}",
+            "The results in {} aren't saved: {why}. Save to try again",
             self.title()
         ))
     }
@@ -4607,9 +4610,16 @@ impl Editor {
         }
     }
 
-    /// Pastes as a suggestion.
-    pub fn tracked_paste(&mut self, text: &str) {
-        self.tracked_type(text);
+    /// Puts what's pasted, whose lines end in `\n`, at the caret or over what's selected, each
+    /// line ending as the file's own do; as a suggestion if changes are being tracked.
+    pub fn paste(&mut self, text: &str) {
+        let end = cellix_core::line_end::of(self.buffer.rope());
+        let text = cellix_core::line_end::ending(text, end);
+        if self.tracking && self.rendered {
+            self.tracked_type(&text);
+        } else {
+            self.buffer.replace(&mut self.selections, &text);
+        }
     }
 
     /// Adds text as a suggestion, joining the one the caret is at the end of.

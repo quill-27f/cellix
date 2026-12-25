@@ -807,8 +807,8 @@ pub fn write(root: &Path, slug: &str, read: &Fetched, meta: &Meta) -> io::Result
 /// has its words, its being resolved and its replies brought up to date, and new replies added
 /// by theirs; one not here comes in under its author's name. The reviewer's drafts are left as
 /// they are. Then every thread on the doc is found again by its quote, and one whose words
-/// have gone says so. Gives how many came in.
-pub fn merge(threads: &mut Vec<Thread>, file: &str, read: &Fetched) -> usize {
+/// have gone says so. A new one's number is `next` or higher. Gives how many came in.
+pub fn merge(threads: &mut Vec<Thread>, file: &str, read: &Fetched, next: u32) -> usize {
     let mut added = 0;
     for comment in &read.comments {
         let known = threads
@@ -840,7 +840,7 @@ pub fn merge(threads: &mut Vec<Thread>, file: &str, read: &Fetched) -> usize {
             }
             None => {
                 added += 1;
-                let id = next_id(threads);
+                let id = next_id(threads).max(next);
                 threads.push(Thread {
                     id,
                     file: file.to_string(),
@@ -1029,7 +1029,7 @@ mod tests {
               {"id":"c1","author":"Priya","quote":"Alpha","text":"Why alpha?","replies":[]}]}"#,
         );
         let mut threads = Vec::new();
-        assert_eq!(merge(&mut threads, &file, &first), 1);
+        assert_eq!(merge(&mut threads, &file, &first, 1), 1);
         threads.push(Thread {
             id: 9,
             file: file.clone(),
@@ -1045,8 +1045,8 @@ mod tests {
                "resolved":true,"replies":[{"id":"r1","author":"Sam","text":"Because."}]},
               {"id":"c2","author":"Sam","quote":"beta","text":"And beta?"}]}"#,
         );
-        assert_eq!(merge(&mut threads, &file, &second), 1);
-        assert_eq!(merge(&mut threads, &file, &second), 0, "nothing twice");
+        assert_eq!(merge(&mut threads, &file, &second, 1), 1);
+        assert_eq!(merge(&mut threads, &file, &second, 1), 0, "nothing twice");
         let c1 = threads.iter().find(|t| t.author == "Priya").unwrap();
         assert_eq!(c1.text, "Why alpha, really?");
         assert!(c1.resolved);

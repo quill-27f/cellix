@@ -15,7 +15,7 @@ pub(super) struct FileDrag {
 impl App {
     /// The session a pointer at (`x`, `y`) would give a dragged file to: an agent's tab, or the
     /// screen of the agent in front.
-    fn context_target(&self, x: u16, y: u16) -> Option<usize> {
+    pub(super) fn context_target(&self, x: u16, y: u16) -> Option<usize> {
         let area = self.dock_area().filter(|_| self.dock.open)?;
         let index = if y == area.y {
             match self.dock.hit(self.title_of(area), x) {

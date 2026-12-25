@@ -786,8 +786,18 @@ impl Buffer {
         let mut edits = Vec::new();
         let mut placed = Vec::new();
         let mut shift = 0isize;
-        for (i, s) in before.iter().enumerate() {
-            let (start, end) = range(s, &self.rope);
+        // Every range is of the text as it is, before any of them changes it. Where two take the
+        // same, the first does.
+        let mut taken = 0;
+        let ranges: Vec<_> = (before.iter())
+            .map(|s| {
+                let (start, end) = range(s, &self.rope);
+                let start = start.max(taken);
+                taken = end.max(start);
+                (start, taken)
+            })
+            .collect();
+        for (i, (start, end)) in ranges.into_iter().enumerate() {
             let at = (start as isize + shift) as usize;
             let removed: String = self.rope.slice(at..at + (end - start)).to_string();
             let inserted = text(i);
@@ -857,6 +867,25 @@ impl Buffer {
             |s, _| (s.start(), s.end()),
             |i| texts[i].clone(),
         );
+    }
+
+    /// The same, with each caret so many characters into its own text, also when it's done again
+    /// after an undo.
+    pub fn replace_each_placing(&mut self, selections: &mut Selections, texts: &[(String, usize)]) {
+        if self.read_only {
+            return;
+        }
+        let mut shift = 0isize;
+        let mut placed = Vec::new();
+        for (s, (text, caret)) in selections.iter().zip(texts) {
+            let start = (s.start() as isize + shift) as usize;
+            placed.push(Selection::cursor(start + caret));
+            shift += text.chars().count() as isize - (s.end() - s.start()) as isize;
+        }
+        let texts: Vec<String> = texts.iter().map(|(text, _)| text.clone()).collect();
+        self.replace_each(selections, &texts);
+        selections.replace_all(placed);
+        self.undo.last_mut().expect("just pushed").after = selections.clone();
     }
 
     pub fn delete_backward(&mut self, selections: &mut Selections) {
@@ -1321,6 +1350,47 @@ mod tests {
         assert_eq!(b.text(), "kept");
         assert!(!b.is_dirty());
         assert!(!b.undo(&mut s));
+    }
+
+    /// Delete and Backspace at several carets take what each stands by in the text as it was: at
+    /// its very end too, where Delete, reckoned on the text the carets before it had shortened,
+    /// ended Cellix.
+    #[test]
+    fn deleting_at_several_carets_takes_what_each_stood_by() {
+        let carets = |places: &[usize]| {
+            let mut all = Selections::single(Selection::cursor(places[0]));
+            for at in &places[1..] {
+                all.add(Selection::cursor(*at));
+            }
+            all
+        };
+        for (text, places, forward, left, after) in [
+            ("ab", &[0, 2][..], true, "b", &[0, 1][..]),
+            ("ab", &[0, 1], true, "", &[0]),
+            ("a\nb", &[1, 3], true, "ab", &[1, 2]),
+            ("abcd", &[0, 2, 4], true, "bd", &[0, 1, 2]),
+            ("ab", &[1, 2], false, "", &[0]),
+            ("abcd", &[0, 2, 4], false, "ac", &[0, 1, 2]),
+        ] {
+            let mut b = Buffer::from_text(text);
+            let mut s = carets(places);
+            if forward {
+                b.delete_forward(&mut s);
+            } else {
+                b.delete_backward(&mut s);
+            }
+            let what = format!("{text:?} at {places:?}, forward: {forward}");
+            assert_eq!(b.text(), left, "{what}");
+            assert_eq!(s, carets(after), "{what}");
+            assert!(b.undo(&mut s));
+            assert_eq!(
+                (b.text(), &s),
+                (text.to_string(), &carets(places)),
+                "{what}"
+            );
+            assert!(b.redo(&mut s));
+            assert_eq!((b.text(), &s), (left.to_string(), &carets(after)), "{what}");
+        }
     }
 
     #[test]

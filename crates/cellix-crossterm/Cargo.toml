@@ -1,11 +1,11 @@
 [package]
-# crossterm 0.29.0 with one fix to its macOS input source, and a question to its Unix ones:
-# whether part of a sequence has been read (`event::partial`). Published with Cellix so every
-# install path has both. NOTICE says what changed and why.
+# crossterm 0.29.0 with a fix to its macOS input source, one to both Unix ones, and a question
+# to those: whether part of a sequence has been read (`event::partial`). Published with Cellix
+# so every install path has them. NOTICE says what changed and why.
 name = "cellix-crossterm"
 version.workspace = true
 authors = ["T. Post", "Cellix"]
-description = "crossterm 0.29.0 with a fix to its kqueue input source, carried for Cellix"
+description = "crossterm 0.29.0 with fixes to its Unix input sources, carried for Cellix"
 repository.workspace = true
 license = "MIT"
 keywords = ["event", "color", "cli", "input", "terminal"]
@@ -17,8 +17,7 @@ categories = ["command-line-interface", "command-line-utilities"]
 [lib]
 name = "crossterm"
 path = "src/lib.rs"
-# crossterm's own tests and doc examples belong upstream, and want its dev-dependencies.
-test = false
+# The doc examples belong upstream. Its own tests run: its parser has code of Cellix's now.
 doctest = false
 
 # crossterm's code is kept as upstream wrote it, so the fork's diff stays the fix alone.
@@ -84,12 +83,11 @@ filedescriptor = { version = "0.8", optional = true }
 # compatibility.
 libc = { version = "0.2", default-features = false, optional = true }
 mio = { version = "1.0", features = ["os-poll"], optional = true }
-rustix = { version = "1", default-features = false, features = ["std", "stdio", "termios"] }
+rustix = { version = "1", default-features = false, features = ["std", "stdio", "termios", "event"] }
 signal-hook = { version = "0.3.17", optional = true }
 signal-hook-mio = { version = "0.2.4", features = ["support-v1_0"], optional = true }
 
-# What crossterm's own tests need to build under `--all-targets`; its examples' async runtimes
-# are left out with the examples.
+# What crossterm's own tests need; its examples' async runtimes are left out with the examples.
 [dev-dependencies]
 serde_json = "1.0"
 serial_test = "3.0.0"

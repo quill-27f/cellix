@@ -10,7 +10,20 @@ use std::collections::HashMap;
 use super::*;
 use crate::ask::{self, Cli, News};
 use crate::remote::{self as doc, Meta};
-use cellix_review::threads::{Remote, Sent};
+use cellix_review::threads::{Remote, ReplyId, Sent};
+
+/// Said of what can't be changed or deleted while it's on its way to the doc.
+const BEING_POSTED: &str = "It's being posted: wait a moment";
+/// Said of words the doc has, which a change here would only hide.
+const POSTED_AS_IT_WAS: &str = "The doc has it as it was, so it can't be changed here. Send what \
+                                you'd add as a new reply";
+
+/// Why words can't be changed here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Fixed {
+    Posting,
+    Posted,
+}
 
 /// Who reads and posts: Claude Code, whose `--allowedTools` limits a run to one MCP server.
 /// Codex and Gemini CLI would each need their own way to allow one server's tools only.
@@ -32,10 +45,13 @@ pub(super) struct Reading {
     pub said: String,
 }
 
-/// A post under way: the comment, and the reply by its place where it's one of those.
+/// A post under way: of a comment, or of one reply on it.
 pub(super) struct Posting {
     pub thread: u32,
-    pub reply: Option<usize>,
+    /// The set of comments it's one of (`App::threads_set`).
+    pub set: u64,
+    /// The reply on it that's posted, by its own number; none for the comment itself.
+    pub reply: Option<ReplyId>,
     pub running: ask::Running,
     pub said: String,
 }
@@ -56,31 +72,86 @@ pub(super) struct Remotes {
 }
 
 impl App {
-    /// Takes in the docs this project has read, and says of a post that was under way when
-    /// Cellix last closed that it may or may not have reached the doc.
+    /// Takes in the docs this project has read. A post under way when Cellix last closed, or in
+    /// another one now, may or may not have reached its doc.
     pub(super) fn load_remote_docs(&mut self) {
         let root = self.workspace.root().to_path_buf();
         self.remote.docs = doc::load_all(&root).into_iter().collect();
-        let mut unfinished = false;
-        let settle = |remote: &mut Option<Remote>, unfinished: &mut bool| {
-            if let Some(remote) = remote.as_mut().filter(|r| r.state == Sent::Posting) {
-                remote.state = Sent::Failed {
-                    why: "Cellix closed before the doc answered. Look in the doc before you \
-                          retry, so it isn't posted twice."
-                        .to_string(),
-                };
-                *unfinished = true;
+        self.doubt_posts();
+    }
+
+    /// What's posting in the comments with no post of this Cellix's behind it: another may be
+    /// at it still, or have closed, so it's neither failed nor left as posting for good.
+    fn doubt_posts(&mut self) {
+        let set = self.threads_set;
+        let (posts, threads) = (&self.remote.posts, &mut self.threads);
+        for thread in threads {
+            let id = thread.id;
+            let ours = |reply: Option<ReplyId>| {
+                (posts.iter()).any(|p| p.set == set && p.thread == id && p.reply == reply)
+            };
+            let replies = (thread.replies.iter_mut()).map(|r| (Some(r.id), &mut r.remote));
+            for (reply, remote) in replies.chain([(None, &mut thread.remote)]) {
+                if let Some(remote) = remote.as_mut().filter(|r| r.state == Sent::Posting) {
+                    remote.doubted = !ours(reply);
+                }
             }
+        }
+    }
+
+    /// This Cellix's posts under way go on with their comments in the set taken in, where that
+    /// has the very same: by its number, time, place and words, and a reply by its own under the
+    /// same comment of the doc's. Alike ones, in either set, can't be told apart. One it hasn't
+    /// is only said as it ends (`end_post`). The rest that's posting there isn't ours.
+    pub(super) fn follow_posts(&mut self, ours: &[cellix_review::Thread]) {
+        let on = |t: &cellix_review::Thread| {
+            let words = (t.quote.clone(), t.text.clone(), t.author.clone());
+            (t.at, t.file.clone(), words)
         };
-        for thread in &mut self.threads {
-            settle(&mut thread.remote, &mut unfinished);
-            for reply in &mut thread.replies {
-                settle(&mut reply.remote, &mut unfinished);
+        let alike = |set: &[cellix_review::Thread], its: &cellix_review::Thread| {
+            set.iter().filter(|t| on(t) == on(its)).count()
+        };
+        let set = self.threads_set;
+        for post in self.remote.posts.iter_mut().filter(|p| p.set + 1 == set) {
+            let Some(was) = ours.iter().find(|t| t.id == post.thread) else {
+                continue;
+            };
+            let theirs = alike(&self.threads, was);
+            let Some(now) = self.threads.iter_mut().find(|t| t.id == post.thread) else {
+                continue;
+            };
+            if on(was) != on(now) || alike(ours, was) != 1 || theirs != 1 {
+                continue;
             }
+            let (reply, remote) = match post.reply {
+                None => (None, now.remote.as_mut()),
+                Some(id) => {
+                    let Some(sent) = was.replies.iter().find(|r| r.id == id) else {
+                        continue;
+                    };
+                    // It was sent under the doc's comment of this id.
+                    let under = |t: &cellix_review::Thread| t.remote.as_ref().map(|r| r.id.clone());
+                    let same = |r: &cellix_review::threads::Reply| {
+                        (&r.author, &r.text, r.at) == (&sent.author, &sent.text, sent.at)
+                    };
+                    let one = was.replies.iter().filter(|r| same(r)).count() == 1
+                        && now.replies.iter().filter(|r| same(r)).count() == 1;
+                    if !one || under(was) != under(now) {
+                        continue;
+                    }
+                    let Some(reply) = now.replies.iter_mut().find(|r| same(r)) else {
+                        continue;
+                    };
+                    (Some(reply.id), reply.remote.as_mut())
+                }
+            };
+            let Some(remote) = remote.filter(|r| !matches!(r.state, Sent::Posted { .. })) else {
+                continue;
+            };
+            remote.state = Sent::Posting;
+            (post.set, post.reply) = (set, reply);
         }
-        if unfinished {
-            self.save_threads();
-        }
+        self.doubt_posts();
     }
 
     /// What a remote doc is, where `path` is one.
@@ -349,12 +420,12 @@ impl App {
         let mut ended = Vec::new();
         for (index, post) in self.remote.posts.iter_mut().enumerate() {
             if let Some(result) = drain(&post.running, &mut post.said, READER) {
-                ended.push((index, post.thread, post.reply, result));
+                ended.push((index, post.thread, post.set, post.reply, result));
             }
         }
-        for (index, thread, reply, result) in ended.into_iter().rev() {
+        for (index, thread, set, reply, result) in ended.into_iter().rev() {
             self.remote.posts.remove(index);
-            self.finish_post(thread, reply, result);
+            self.end_post((thread, set), reply, result);
             changed = true;
         }
         changed
@@ -371,7 +442,20 @@ impl App {
         };
         let root = self.workspace.root().to_path_buf();
         let file = doc::doc_file(&reading.slug);
-        let added = doc::merge(&mut self.threads, &file, &read);
+        let next = self.next_thread_id();
+        let added = doc::merge(&mut self.threads, &file, &read, next);
+        // Whether the doc's own comments are resolved is as it says.
+        let doc_said: Vec<u32> = self
+            .threads
+            .iter()
+            .filter(|t| t.file == file)
+            .filter(|t| {
+                let id = t.remote.as_ref().map(|r| &r.id);
+                id.is_some_and(|id| read.comments.iter().any(|c| c.id == *id))
+            })
+            .map(|t| t.id)
+            .collect();
+        self.comment_undo.settled(&doc_said);
         let others = self
             .threads
             .iter()
@@ -408,7 +492,7 @@ impl App {
                 1 => "Synced: 1 new comment".to_string(),
                 n => format!("Synced: {n} new comments"),
             };
-            self.say(news);
+            self.say_done(news);
         } else {
             self.open_remote(&reading.slug);
             self.say(format!("Read {} with {}", read.title, READER.name()));
@@ -427,7 +511,7 @@ impl App {
         let Some(meta) = self.remote.docs.get(&slug).cloned() else {
             return;
         };
-        let (state, prompt) = match reply {
+        let (fixed, prompt) = match reply {
             None => {
                 let Some(remote) = thread.remote.as_ref().filter(|_| thread.author.is_empty())
                 else {
@@ -501,7 +585,7 @@ impl App {
                     copy,
                     &meta.version,
                 );
-                (remote.state.clone(), prompt)
+                (remote.fixed(), prompt)
             }
             Some(n) => {
                 let Some((answer, remote)) = thread
@@ -523,10 +607,10 @@ impl App {
                     return;
                 };
                 let prompt = doc::reply_prompt(&meta.server, &meta.link, &on, &answer.text);
-                (remote.state.clone(), prompt)
+                (remote.fixed(), prompt)
             }
         };
-        if matches!(state, Sent::Posting | Sent::Posted { .. }) {
+        if fixed {
             return;
         }
         if self.remote_program().is_none() {
@@ -541,7 +625,8 @@ impl App {
         self.set_remote_state(id, reply, Sent::Posting);
         self.remote.posts.push(Posting {
             thread: id,
-            reply,
+            set: self.threads_set,
+            reply: reply.and_then(|n| thread.replies.get(n)).map(|r| r.id),
             running,
             said: String::new(),
         });
@@ -557,41 +642,142 @@ impl App {
         };
         if let Some(remote) = remote {
             remote.state = state;
+            remote.doubted = false;
         }
         self.threads_seen = None;
         self.save_threads();
     }
 
+    /// Where a comment, or the reply of this number on it, stands with its doc.
+    fn remote_of(&mut self, id: u32, reply: Option<ReplyId>) -> Option<&mut Remote> {
+        let thread = self.threads.iter_mut().find(|t| t.id == id)?;
+        match reply {
+            None => thread.remote.as_mut(),
+            Some(id) => (thread.replies.iter_mut().find(|r| r.id == id))?
+                .remote
+                .as_mut(),
+        }
+    }
+
+    /// Whether deleting this comment, or this reply on it, would take away what's being posted
+    /// right now, whose end then has nowhere to go: refused, saying so.
+    pub(super) fn keeps_posting(&mut self, id: u32, reply: Option<usize>) -> bool {
+        let posting = |remote: &Option<Remote>| remote.as_ref().is_some_and(Remote::posting);
+        let kept = self
+            .threads
+            .iter()
+            .find(|t| t.id == id)
+            .is_some_and(|t| match reply {
+                None => posting(&t.remote) || t.replies.iter().any(|r| posting(&r.remote)),
+                Some(n) => t.replies.get(n).is_some_and(|r| posting(&r.remote)),
+            });
+        if kept {
+            self.say(BEING_POSTED);
+        }
+        kept
+    }
+
+    /// Whether this comment's own words, or this reply's, are the doc's or on their way there:
+    /// changed, they'd be marked as posted though the doc has the ones before. Refused, saying
+    /// so.
+    pub(super) fn words_fixed(&mut self, id: u32, reply: Option<usize>) -> Option<Fixed> {
+        let thread = self.threads.iter().find(|t| t.id == id)?;
+        let remote = match reply {
+            None => thread.remote.as_ref(),
+            Some(n) => thread.replies.get(n)?.remote.as_ref(),
+        }?;
+        let (fixed, why) = match remote.state {
+            // Not known to be there, so it's still a draft's.
+            Sent::Posting if remote.doubted => return None,
+            Sent::Posting => (Fixed::Posting, BEING_POSTED),
+            Sent::Posted { .. } => (Fixed::Posted, POSTED_AS_IT_WAS),
+            _ => return None,
+        };
+        self.say(why);
+        Some(fixed)
+    }
+
+    /// A draft that changes words the doc has or is getting isn't saved, and stays in its box.
+    /// Where the doc has them, it's a new reply from then on, for Enter to send. Gives the draft
+    /// back where it can be saved.
+    pub(super) fn draft_unless_fixed(&mut self, mut draft: Draft) -> Option<Draft> {
+        let (Some(id), true) = (draft.thread, draft.editing) else {
+            return Some(draft);
+        };
+        match self.words_fixed(id, draft.reply) {
+            None => return Some(draft),
+            Some(Fixed::Posting) => {}
+            Some(Fixed::Posted) => {
+                draft.editing = false;
+                draft.reply = None;
+                draft.kind.clear();
+            }
+        }
+        self.dock.draft = Some(draft);
+        None
+    }
+
+    /// `finish_post`, for a comment of the set it was posted from alone: once the comments were
+    /// taken in from elsewhere, its number may be another's, so it's only said.
+    pub(super) fn end_post(
+        &mut self,
+        (id, set): (u32, u64),
+        reply: Option<ReplyId>,
+        result: Result<String, String>,
+    ) {
+        if set == self.threads_set {
+            return self.finish_post(id, reply, result);
+        }
+        let what = if reply.is_some() { "reply" } else { "comment" };
+        match result.and_then(|answer| doc::posted_id(&answer)) {
+            Ok(_) => self.say(format!(
+                "Posted your {what} to the doc. The comments here were changed elsewhere \
+                 meanwhile: Sync shows it"
+            )),
+            Err(why) => self.say(format!(
+                "Couldn't post your {what}: {}",
+                doc::failure_words(&why)
+            )),
+        }
+    }
+
     /// A post's end: the doc's id kept and the card saying Posted, or the draft kept as it
     /// was, saying why it didn't go.
-    fn finish_post(&mut self, id: u32, reply: Option<usize>, result: Result<String, String>) {
+    pub(super) fn finish_post(
+        &mut self,
+        id: u32,
+        reply: Option<ReplyId>,
+        result: Result<String, String>,
+    ) {
         match result.and_then(|answer| doc::posted_id(&answer)) {
             Ok(posted) => {
                 let now = cellix_review::threads::now();
-                if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-                    let remote = match reply {
-                        None => thread.remote.as_mut(),
-                        Some(n) => thread.replies.get_mut(n).and_then(|r| r.remote.as_mut()),
-                    };
-                    if let Some(remote) = remote {
-                        *remote = Remote::posted(posted, now);
-                    }
+                if let Some(remote) = self.remote_of(id, reply) {
+                    *remote = Remote::posted(posted, now);
                 }
                 // Polish's words were for a draft, which a posted comment isn't.
-                if reply.is_none() {
-                    self.checks.polish.remove(&(id, None));
-                    if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
-                        thread.polished = None;
-                    }
+                let thread = self.threads.iter().find(|t| t.id == id);
+                let at = reply.map(|reply| {
+                    let replies = thread.map_or(&[][..], |t| &t.replies);
+                    replies.iter().position(|r| r.id == reply)
+                });
+                match at {
+                    None => self.drop_polish(id, None),
+                    Some(Some(n)) => self.drop_polish(id, Some(n)),
+                    Some(None) => {}
                 }
                 self.threads_seen = None;
                 self.save_threads();
                 let what = if reply.is_some() { "reply" } else { "comment" };
-                self.say(format!("Posted your {what} to the doc"));
+                self.say_done(format!("Posted your {what} to the doc"));
             }
             Err(why) => {
                 let why = doc::failure_words(&why);
-                self.set_remote_state(id, reply, Sent::Failed { why });
+                if let Some(remote) = self.remote_of(id, reply) {
+                    remote.state = Sent::Failed { why };
+                }
+                self.threads_seen = None;
+                self.save_threads();
                 self.say("Couldn't post it. The card says why");
             }
         }
@@ -869,6 +1055,7 @@ impl App {
             .map(|t| t.id)
             .collect();
         self.threads.retain(|t| t.file != file);
+        self.comment_undo.forget(&file);
         for id in ids {
             self.remote.posts.retain(|p| p.thread != id);
             self.forget_checks(id);

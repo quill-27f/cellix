@@ -13,6 +13,8 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(unix)]
 mod host;
+#[cfg(unix)]
+pub(crate) use host::connect_within as reach_host;
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
 pub use host::{
@@ -802,6 +804,24 @@ pub fn mark_project(project: &Path) {
     }
 }
 
+/// A name from another process or its notes, as a command prints it: one with a control
+/// character in it could write anything to the person's terminal, and isn't printed.
+#[cfg(unix)]
+pub fn shown(name: &str) -> String {
+    if name.chars().any(char::is_control) {
+        return "one whose name can't be shown".into();
+    }
+    name.into()
+}
+
+/// The project a sessions folder says it's for, in whatever cache that is: read as the marker
+/// `mark_project` leaves, never through a link. It's that folder's word, to be checked.
+#[cfg(unix)]
+pub fn project_of(folder: &Path) -> Option<String> {
+    let named = host::read_plain(&folder.join(PROJECT), 16384).ok()?;
+    String::from_utf8(named).ok()
+}
+
 /// The file in a sessions folder that names its project.
 const PROJECT: &str = "project";
 /// Beside it from when the project is opened as a workspace until it's closed from its tile,
@@ -958,6 +978,25 @@ pub fn sessions_folders() -> std::io::Result<Vec<(PathBuf, Option<PathBuf>)>> {
     Ok(found)
 }
 
+/// Whether `folder`, a project's in the store, is where the store's projects are looked for: this
+/// user's own all the way from the cache, through no link.
+#[cfg(unix)]
+pub fn stored(folder: &Path) -> bool {
+    own_folder(&sessions_base()) && own_folder(folder)
+}
+
+/// Whether a marked project can be listed: a real folder, by its own path, with a name that's
+/// shown on one line.
+#[cfg(unix)]
+pub fn listable(project: &Path) -> bool {
+    project.is_absolute()
+        && !project.to_string_lossy().chars().any(char::is_control)
+        && project.is_dir()
+        && project
+            .canonicalize()
+            .is_ok_and(|p| p.as_os_str() == project.as_os_str())
+}
+
 /// `desktop_sessions`, giving each server `wait` to answer.
 #[cfg(unix)]
 pub fn sessions_answering(wait: std::time::Duration) -> std::io::Result<Vec<(String, String)>> {
@@ -971,12 +1010,7 @@ pub fn sessions_answering(wait: std::time::Duration) -> std::io::Result<Vec<(Str
     let mut found = Vec::new();
     for (_, path) in marked_projects() {
         let project = Path::new(&path);
-        if project.is_absolute()
-            && !path.chars().any(char::is_control)
-            && project.is_dir()
-            && project
-                .canonicalize()
-                .is_ok_and(|p| p.as_os_str() == project.as_os_str())
+        if listable(project)
             && let Some(runtime) = cellix_agent::route::running_runtime_within(project, wait)
         {
             found.push((path, runtime));

@@ -1,7 +1,8 @@
 //! Drawing runs on every frame, on the loop that reads keys: a file read or a process started
 //! there is a stall the person feels, and grows with their project. This reads the drawing code
 //! (every `fn draw…` and `fn paint…`, with comments, strings and tests blanked out) and fails
-//! on any call that reaches the disk or another process. What drawing needs from those is
+//! on any call that reaches the disk or another process, in it or in a function it calls on
+//! `self`, however far down. What drawing needs from those is
 //! fetched beside the loop and kept, as the tree and git are.
 
 use std::path::{Path, PathBuf};
@@ -159,10 +160,29 @@ fn without_tests(text: &str) -> &str {
     text
 }
 
-/// Each `fn draw…` and `fn paint…` in `text`, as its name, first line and body.
-fn drawing(text: &str) -> Vec<(String, usize, String)> {
+/// Whether a function of this name draws.
+fn draws(name: &str) -> bool {
+    name.starts_with("draw") || name.starts_with("paint")
+}
+
+/// The functions `body` calls on `self`, by name.
+fn called(body: &str) -> Vec<&str> {
+    let word = |c: char| c.is_alphanumeric() || c == '_';
+    (body.match_indices("self"))
+        .filter(|(at, _)| !body[..*at].ends_with(word))
+        .filter_map(|(at, _)| {
+            let rest = body[at + 4..].trim_start().strip_prefix('.')?.trim_start();
+            let end = rest.find(|c: char| !word(c))?;
+            rest[end..].starts_with('(').then_some(&rest[..end])
+        })
+        .collect()
+}
+
+/// Each function in `text`, as its name, first line and body.
+fn functions(text: &str) -> Vec<(String, usize, String)> {
     let mut found = Vec::new();
     let mut from = 0;
+    let (mut counted, mut line) = (0, 1);
     while let Some(at) = text[from..].find("fn ") {
         let start = from + at;
         from = start + 3;
@@ -178,9 +198,6 @@ fn drawing(text: &str) -> Vec<(String, usize, String)> {
             .chars()
             .take_while(|c| c.is_alphanumeric() || *c == '_')
             .collect();
-        if !(name.starts_with("draw") || name.starts_with("paint")) {
-            continue;
-        }
         // The body: from the first brace after the signature to the one that closes it. A
         // `;` first is a declaration in a trait, with no body; one inside brackets, as in
         // `[u8; 4]`, is part of a type.
@@ -212,7 +229,8 @@ fn drawing(text: &str) -> Vec<(String, usize, String)> {
                 _ => {}
             }
         }
-        let line = text[..start].lines().count() + 1;
+        line += text[counted..start].matches('\n').count();
+        counted = start;
         found.push((name, line, rest[..end].to_string()));
     }
     found
@@ -226,30 +244,65 @@ fn drawing_never_reaches_the_disk_or_another_process() {
         sources(&root.join(name).join("src"), &mut files);
     }
     files.sort();
-    let mut bad = Vec::new();
-    let mut checked = 0;
+    // Every function, by its file and name; a test's own file has none that drawing calls.
+    let mut all = Vec::new();
     for file in &files {
         let text = std::fs::read_to_string(file).unwrap();
         let code = blanked(without_tests(&text));
-        for (name, line, body) in drawing(&code) {
-            checked += 1;
-            for (call, reaches) in FORBIDDEN {
-                if body.contains(call) {
-                    let shown = file
-                        .strip_prefix(&root)
-                        .unwrap_or(file)
-                        .display()
-                        .to_string();
-                    bad.push(format!(
-                        "{shown}:{line} fn {name} calls {call}, which reaches {reaches}"
-                    ));
-                }
+        let test = (file.file_stem()).is_some_and(|name| name.to_string_lossy().contains("tests"));
+        for (name, line, body) in functions(&code) {
+            if draws(&name) || !test {
+                all.push((file, name, line, body));
+            }
+        }
+    }
+    let mut by_name: std::collections::HashMap<&str, Vec<usize>> = Default::default();
+    for (at, (_, name, ..)) in all.iter().enumerate() {
+        by_name.entry(name).or_default().push(at);
+    }
+    // From each that draws to what it calls: the one of that name in its own file, or the only
+    // one there is. A name with more is another type's as likely as not.
+    let mut ways: Vec<(usize, String)> = (all.iter().enumerate())
+        .filter(|(_, (_, name, ..))| draws(name))
+        .map(|(at, (_, name, ..))| (at, name.clone()))
+        .collect();
+    let mut met: std::collections::HashSet<usize> = ways.iter().map(|(at, _)| *at).collect();
+    let checked = ways.len();
+    let mut bad = Vec::new();
+    let mut next = 0;
+    while let Some((at, way)) = ways.get(next).cloned() {
+        next += 1;
+        let (file, _, line, body) = &all[at];
+        for (call, reaches) in FORBIDDEN {
+            if body.contains(call) {
+                let shown = file.strip_prefix(&root).unwrap_or(file).display();
+                bad.push(format!(
+                    "{shown}:{line} {way} calls {call}, which reaches {reaches}"
+                ));
+            }
+        }
+        for name in called(body) {
+            let named = by_name.get(name).map_or(&[][..], Vec::as_slice);
+            let here: Vec<usize> = (named.iter().copied())
+                .filter(|other| all[*other].0 == *file)
+                .collect();
+            let one = match (here.as_slice(), named) {
+                ([one], _) | ([], [one]) => *one,
+                _ => continue,
+            };
+            if met.insert(one) {
+                ways.push((one, format!("{way} > {name}")));
             }
         }
     }
     assert!(
         checked > 120,
         "only {checked} drawing functions found: the scan is broken"
+    );
+    assert!(
+        met.len() > checked * 2,
+        "only {} functions reached from them: the scan is broken",
+        met.len()
     );
     assert!(
         bad.is_empty(),
@@ -277,11 +330,22 @@ fn layout() { std::fs::read("b"); }
 mod tests { fn draw_test() { std::fs::read("c"); } }
 "##;
     let code = blanked(without_tests(text));
-    let found = drawing(&code);
+    let found = functions(&code);
     let names: Vec<&str> = found.iter().map(|(n, ..)| n.as_str()).collect();
-    assert_eq!(names, ["draw_one", "paint_two"]);
+    assert_eq!(names, ["draw_one", "paint_two", "layout"]);
+    let lines: Vec<usize> = found.iter().map(|(_, line, _)| *line).collect();
+    assert_eq!(lines, [3, 9, 12]);
+    assert!(draws(names[0]) && draws(names[1]) && !draws(names[2]));
     assert!(!found[0].2.contains("fs::") && !found[0].2.contains("Command::new"));
     assert!(found[1].2.contains("std::fs"));
+}
+
+/// What a body calls on `self` is followed, over a line's end too; a field, another value's
+/// call and a name that only ends in `self` aren't.
+#[test]
+fn the_scan_follows_what_is_called_on_self() {
+    let body = "{ self.one(1); self\n    .two(); self.three.four(); it.five(); myself.six(); }";
+    assert_eq!(called(body), ["one", "two"]);
 }
 
 // Every test build stands in a home of its own (#166).

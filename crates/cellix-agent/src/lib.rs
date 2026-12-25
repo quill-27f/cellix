@@ -316,7 +316,8 @@ fn answer(line: &str, comments: &SharedComments, requests: &Sender<Request>) -> 
     let mut parts = line.trim().splitn(2, ' ');
     let list = |clear: bool| -> io::Result<String> {
         let mut shared = comments.lock().map_err(|_| io::Error::other("poisoned"))?;
-        let json = serde_json::to_string(&*shared)?;
+        let given: Vec<Comment> = shared.iter().map(Comment::for_agent).collect();
+        let json = serde_json::to_string(&given)?;
         if clear {
             shared.clear();
         }
