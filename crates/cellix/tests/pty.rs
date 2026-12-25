@@ -11594,46 +11594,82 @@ fn a_desktop_quit_refused_as_the_windows_elsewhere_went_unchecked_is_quit_again(
     wait_written(&mut screen, b"\x1b]777;cellix;1;ready;");
     // Both tries of the first look come too late; the second look is answered.
     std::fs::write(&late, "2").unwrap();
-    assert_eq!(desktop_quit(&mut screen, b"\x1b[113;8u"), 2);
+    let quit = b"\x1b[113;8u";
+    assert!(
+        desktop_quit_refused(&mut screen, quit),
+        "the first quit wasn't refused:\n{}",
+        screen.story()
+    );
+    let left = std::fs::read_to_string(&late).unwrap();
+    assert_eq!(
+        left.trim(),
+        "0",
+        "the late answers weren't the first quit's"
+    );
+    // None is made late from here, but the machine can be late by itself, as GitHub's Mac was
+    // once: a quit refused for that, and said to be, is given once more (#325).
+    desktop_quit_within(&mut screen, quit, 2);
 }
 
 /// Desktop's quit, `key`, given as a person gives it, and Cellix required to end with 0. A quit
 /// refused because the windows showing the workspace elsewhere couldn't be checked, as where a
-/// loaded machine's broker doesn't answer in time, is given again, a few times at most, where
-/// the screen says exactly that; one refused for any other reason fails. Gives how many quits
-/// it took.
+/// loaded machine's broker doesn't answer in time, is given again, three in all at most, where
+/// the screen says exactly that; one refused for any other reason fails.
 #[cfg(unix)]
-fn desktop_quit(screen: &mut Screen, key: &[u8]) -> usize {
-    const UNCHECKED: &str =
-        "The other windows showing this workspace couldn't be checked: nothing was stopped";
-    const REFUSED: &[u8] = b"\"quit_result\":\"cancelled\"";
-    for given in 1..=3 {
-        let from = screen.all.lock().unwrap().len();
-        screen.send(key);
-        let deadline = Instant::now() + WAIT;
-        loop {
-            if screen.child.try_wait().unwrap().is_some() {
-                screen.wait_exit();
-                return given;
-            }
-            let refused =
-                (screen.all.lock().unwrap()[from..].windows(REFUSED.len())).any(|w| w == REFUSED);
-            if refused {
-                break;
-            }
-            if Instant::now() > deadline {
-                let story = screen.story();
-                panic!(
-                    "cellix neither quit nor refused:\n{}\n{story}",
-                    screen.contents()
-                );
-            }
-            std::thread::sleep(Duration::from_millis(20));
+fn desktop_quit(screen: &mut Screen, key: &[u8]) {
+    desktop_quit_within(screen, key, 3);
+}
+
+/// `desktop_quit`, in `most` quits at most.
+#[cfg(unix)]
+fn desktop_quit_within(screen: &mut Screen, key: &[u8], most: usize) {
+    for _ in 0..most {
+        if !desktop_quit_refused(screen, key) {
+            return;
         }
-        screen.wait_for(UNCHECKED);
     }
     let story = screen.story();
     panic!("cellix refused every quit:\n{}\n{story}", screen.contents());
+}
+
+/// One of `desktop_quit`'s quits: whether it was refused as the windows elsewhere couldn't be
+/// checked, or Cellix ended with 0. The notice of a quit refused before is taken away first, so
+/// the one the screen must show is this quit's own: Desktop's quit isn't a key to the workspace,
+/// so the old notice stayed through it, and stood for a refusal that said nothing.
+#[cfg(unix)]
+fn desktop_quit_refused(screen: &mut Screen, key: &[u8]) -> bool {
+    const UNCHECKED: &str =
+        "The other windows showing this workspace couldn't be checked: nothing was stopped";
+    const REFUSED: &[u8] = b"\"quit_result\":\"cancelled\"";
+    if screen.contents().contains(UNCHECKED) {
+        // Any key to the workspace takes it away: the left arrow, which changes nothing here.
+        screen.send(b"\x1b[D");
+        screen.wait_gone(UNCHECKED);
+    }
+    let from = screen.all.lock().unwrap().len();
+    screen.send(key);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if screen.child.try_wait().unwrap().is_some() {
+            screen.wait_exit();
+            return false;
+        }
+        let refused =
+            (screen.all.lock().unwrap()[from..].windows(REFUSED.len())).any(|w| w == REFUSED);
+        if refused {
+            break;
+        }
+        if Instant::now() > deadline {
+            let story = screen.story();
+            panic!(
+                "cellix neither quit nor refused:\n{}\n{story}",
+                screen.contents()
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    screen.wait_for(UNCHECKED);
+    true
 }
 
 #[test]

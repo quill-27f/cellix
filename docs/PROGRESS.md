@@ -9562,3 +9562,11 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - A paste is neither waited for nor dropped, however slow, nor is a letter whose own bytes come apart. Esc is a key at once. The first letter after Alt+[ ends a sequence, as it always has; what changes is that after a second it's dropped where it had been read as an arrow or another key.
 - A press cut after its very first byte is Esc and then letters, as before, and accepts nothing.
 - Still there, and long before this: with nothing whole beside them, the first bytes of a sequence, or of a paste, hold the window in a read until the rest comes. That's to-do #313.
+
+## 2026-12-25 · A quit refused once more for a late machine isn't a failed test (#325, claude-stop)
+
+- GitHub's Mac check of 0.41.2 failed one PTY test of 164: `a_desktop_quit_refused_as_the_windows_elsewhere_went_unchecked_is_quit_again` took three quits, not two.
+- By the code, a quit looks at the other windows twice, as it's agreed to and again before it ends. It's refused with that notice only where one look was told and the other wasn't, each look asking twice and giving each 300 ms. The two answers the test makes late are both the first quit's. So a second refusal needs a look the machine itself was over 600 ms late for, and refusing then is right. The log keeps no story of the run, so this is what the code allows, not what was seen.
+- The test still requires the first quit to be refused, now also that the two forced late answers were used up by it, and then an end with 0, in three quits in all as before. A second refusal is allowed only for the same reason.
+- Stricter than before: the notice of the last refusal stayed on screen through the next quit, so a refusal that said nothing passed for one that said this. It's taken away before each quit is given again.
+- Left as it is: where the machine is also late for the first quit's second look, both looks saw nothing, the quit rightly goes through, and the test fails. Only a longer stall right then does that.
