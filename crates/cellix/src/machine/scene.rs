@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{Busy, Ends, Held, Job, Load, Machine, MemoryIs, ProcId, Stop, Why, Workspace};
+use super::{
+    BoxKind, Busy, Ends, Held, Job, LinuxBox, Load, Machine, MemoryIs, ProcId, Stop, Unplaced, Why,
+    Workspace,
+};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -196,6 +199,30 @@ fn busy(name: &str) -> Busy {
             claude.jobs[0].load.resident = Some(gib(2.7));
             busy.elsewhere.memory = None;
             busy.memory_is = MemoryIs::Footprint;
+        }
+        // All of the machine (#390): a Linux box large enough to say its name and one that
+        // isn't, sessions in no workspace, and programs whose memory wasn't read.
+        "whole" => {
+            let linux = |pid, kind, memory, cpu| LinuxBox {
+                id: ProcId { pid, started: 1 },
+                kind,
+                tie: None,
+                load: load(memory, cpu),
+            };
+            busy.boxes = vec![
+                linux(40, BoxKind::Vitrine, 5.1, 4.0),
+                linux(41, BoxKind::OrbStack, 0.3, 0.0),
+            ];
+            busy.unplaced = Some(Unplaced {
+                sessions: 2,
+                processes: 7,
+                load: load(0.4, 0.0),
+                ..Unplaced::default()
+            });
+            busy.elsewhere = Load {
+                unknown: 198,
+                ..load(1.1, 6.0)
+            };
         }
         "unknown" => {
             busy.machine.swap_used = None;

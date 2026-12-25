@@ -1168,6 +1168,15 @@ def workspaces(scratch):
     shoot("381-machine-narrow", [*command("Show Machine"), ["until", "Disk"], ["wait", 0.8]],
           CODE_FILE, size="72x44", **machine("short"))
     shoot("381-machine-calm", seen, CODE_FILE, size="160x44", **machine("calm"))
+    # A Linux box, sessions in no workspace and memory that wasn't read (#390).
+    whole = [*command("Show Machine"), ["until", "not placed"], ["wait", 0.8]]
+    shoot("390-machine-whole", whole, CODE_FILE, size="160x48", **machine("whole"))
+    shoot("390-machine-whole-light", whole, CODE_FILE, size="160x48", background="eff1f5",
+          **machine("whole"))
+    shoot("390-machine-whole-narrow", [*command("Show Machine"), ["until", "Disk"], ["wait", 0.8]],
+          CODE_FILE, size="72x44", **machine("whole"))
+    shoot("390-machine-whole-cpu", [*whole, ["keys", "c"], ["until", "Idle"], ["wait", 0.6]],
+          CODE_FILE, size="160x48", **machine("whole"))
     # So many workspaces that the last row, "Everything else", is under the fold.
     shoot("381-machine-many", [*command("Show Machine"), ["until", "atlas"], ["wait", 0.8]],
           CODE_FILE, size="160x48", **machine("many"))
