@@ -10197,3 +10197,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - Left as it is: a host lets a viewer go that's over 4 MB behind and has read nothing for two seconds. Where Cellix keeps falling behind so, "can't be reached" comes and goes, and is true each time.
 - On the Mac, at 35506dc89: fmt and Clippy clean, the whole lib suite, 3089 passed and 7 ignored, and 18 of the server's PTY tests. Four breaks, one each, turned their own test red 10 times of 10.
 - **Not run:** Linux, Windows, Desktop again, the other suites and `harness/x verify`.
+
+## 2026-12-25 · A test of a save as the terminal goes waits for its key read (claude-stop)
+
+- `a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_terminal_went` was red once on Linux on the join of 0.41.6: "KEPT hello" never appeared. The test was at fault, and no letter was lost.
+- A turn of the window's loop reads the keys, runs the tick, then draws. The test held the lock Cellix saves under, typed, and waited for the words on the screen. Where the tick was due as the keys were read, its save waited for that lock before the words were drawn.
+- Forced on Linux, with Cellix paused past a tick, on 0.41.5 and on the join: the window stood still for the 4 s the lock was held, 10 times of 10 on each, and the words came within 46 ms of its being let go. With no lock, 200 starts on each, typed at once or within the first second, lost no letter. So #314 didn't bring it in.
+- The test types one letter now, which can't be read in parts, and waits for it to be read, by the input trace. It fails if the edit was kept with the lock held, which would prove nothing. Five letters were read in two parts once in 5 forced runs on the Mac.
+- Green 10 of 10 on the Mac and on Linux; with that moment forced, 20 of 20 on the Mac and 10 of 10 on Linux. The old test is red with it forced. Where a stop doesn't wait for a save under way, the new one is red 3 of 3.
+- Known: the window stands still for as long as another process holds the folder's `state.lock`, in 0.41.5 too. That's to-do #405, for the next release.

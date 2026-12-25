@@ -3598,7 +3598,12 @@ fn a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_termi
     let cache = tempfile::tempdir().unwrap();
     // The window holds the workspace itself, as with --wait or no server.
     let local = Path::new("local");
-    let env = [("XDG_CACHE_HOME", cache.path()), ("CELLIX_SERVER", local)];
+    let trace = cache.path().join("trace.txt");
+    let env = [
+        ("XDG_CACHE_HOME", cache.path()),
+        ("CELLIX_SERVER", local),
+        ("CELLIX_INPUT_TRACE", trace.as_path()),
+    ];
     let mut screen = Screen::start_with(dir.path(), &["hello.txt"], &env);
     screen.wait_for("hello from a file");
     // Where it keeps its tabs and edits, written twice a second.
@@ -3627,20 +3632,40 @@ fn a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_termi
         unsafe { libc::flock(std::os::fd::AsRawFd::as_raw_fd(&lock), libc::LOCK_EX) },
         0
     );
-    screen.send(b"KEPT ");
-    screen.wait_for("KEPT hello");
+    // One letter, which can't be read in parts: the save that waits has the whole edit, and
+    // nothing read after it is left behind the lock.
+    screen.send(b"K");
+    // Read, and not drawn: where the tick is due as it's read, the save comes before the frame,
+    // and waits for the lock this test holds. Waited for on the screen, it never came.
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let said = std::fs::read_to_string(&trace).unwrap_or_default();
+        // A capital is `shift+char` there.
+        if (said.lines())
+            .any(|line| line.contains("window read key") && line.ends_with("char Press"))
+        {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let story = screen.story();
+            panic!("Cellix never read the key:\n{said}\n{story}");
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
     std::thread::sleep(Duration::from_millis(1500));
     screen.close();
     // Past the watch's two seconds, then the save goes through.
     std::thread::sleep(Duration::from_millis(3000));
+    let before = std::fs::read_to_string(&kept).unwrap_or_default();
+    assert!(
+        !before.contains("Khello"),
+        "the edit was kept with the lock held: this proves nothing"
+    );
     drop(lock);
     screen.wait_exit();
     drop(screen);
     let state = std::fs::read_to_string(&kept).unwrap_or_default();
-    assert!(
-        state.contains("KEPT hello"),
-        "the edit wasn't kept: {state}"
-    );
+    assert!(state.contains("Khello"), "the edit wasn't kept: {state}");
     let on_disk = std::fs::read_to_string(dir.path().join("hello.txt")).unwrap();
     assert_eq!(on_disk, "hello from a file\n", "the file itself was saved");
 }
