@@ -10301,7 +10301,7 @@ argument". An attach that was taken by a server that then went was said to have 
 
 ## 2026-12-25 · Machine leaves nothing out (#390's first commit; claude-count and claude-icons)
 
-- The person's picture showed no word of the workspaces in Vitrine, and pieces with no name. Now every process has one owner. Linux boxes, sessions in no workspace and everything else each have a row and an area, and Desktop lists each open workspace that the reading lacks, one here on this machine too, with why.
+- The person's picture showed no word of the workspaces in Vitrine, and pieces with no name. Now every process has one owner. Linux boxes, sessions in no workspace and everything else each have a row, and a piece of the picture where an amount was measured, and Desktop lists each open workspace that the reading lacks, one here on this machine too, with why.
 - The memory of everything else is added up from its own processes; its CPU is still what's left of the machine's. Before, its memory was what's in use less Cellix's, and not known where Cellix's charges passed that. The rule "charges over the whole leave the rest not known" went with it: its test is replaced by `the_rest_is_known_whatever_the_workspaces_come_to`.
 - The row for everything else says "not Cellix's" alone, as the board has it. That its CPU holds programs that ran only a moment is said where its area is pointed at.
 - In the picture, two or more pieces too small for their names stand as one "N more", and what's free keeps its true share. A single small one stays as it is, and a fold can still have no room for its words: the rows are all in the list. What's zero or not known has no piece.
