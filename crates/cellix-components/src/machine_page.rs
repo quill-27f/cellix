@@ -428,7 +428,6 @@ impl Page {
             return;
         }
         self.away = away;
-        self.readings += 1;
         if !(held || self.picked.is_some()) {
             self.relist();
         }
@@ -737,7 +736,16 @@ impl Page {
         // whose box has gone from the reading is here too, and never missing.
         let here = |id: ProcId| busy.boxes.iter().any(|one| one.id == id);
         let outside = (self.away.iter()).filter(|away| !away.within.is_some_and(here));
-        rows.extend(outside.map(|a| away_line(a, 0, format!("on {}", a.machine))));
+        rows.extend(outside.map(|a| {
+            away_line(
+                a,
+                0,
+                match &a.machine {
+                    Some(machine) => format!("on {machine}"),
+                    None => String::new(),
+                },
+            )
+        }));
         rows
     }
 
@@ -1429,7 +1437,7 @@ mod tests {
         let away = |name: &str, within| Away {
             key: name.to_string(),
             name: name.to_string(),
-            machine: "lab".to_string(),
+            machine: Some("lab".to_string()),
             within,
             why: crate::machine::Untold::NotRead,
         };
@@ -1482,7 +1490,7 @@ mod tests {
         let atlas = Away {
             key: "atlas".to_string(),
             name: "atlas".to_string(),
-            machine: "lab".to_string(),
+            machine: Some("lab".to_string()),
             within: None,
             why: crate::machine::Untold::NotRead,
         };

@@ -170,8 +170,8 @@ pub enum MemoryIs {
     Rss,
 }
 
-/// What's Cellix's, or may be, and is in no workspace that's known: never said to be anybody
-/// else's.
+/// What's in no workspace that's known, and isn't known to be somebody else's: Cellix's, and what
+/// may be anybody's.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Unplaced {
     /// The hosts of sessions among them, and the servers, without what they run.
@@ -179,6 +179,8 @@ pub struct Unplaced {
     pub servers: usize,
     /// How many processes that is in all.
     pub processes: usize,
+    /// Those of them that nothing says are Cellix's: what started them couldn't be read.
+    pub untold: usize,
     pub load: Load,
 }
 
@@ -204,15 +206,15 @@ pub struct LinuxBox {
     pub load: Load,
 }
 
-/// A workspace open in this window that's on another machine, which no reading of this one has.
-/// It's in no sum here.
+/// A workspace open in this window that the reading of this machine doesn't have: one on another
+/// machine, or one here that isn't found just now. It's in no sum here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Away {
     /// What tells it from the others, as a name or a machine's label doesn't. Never shown.
     pub key: String,
     pub name: String,
-    /// The machine, as the person named it.
-    pub machine: String,
+    /// The machine, as the person named it. None is this one.
+    pub machine: Option<String>,
     /// The box here it's proven to be in.
     pub within: Option<ProcId>,
     pub why: Untold,
@@ -223,6 +225,8 @@ pub struct Away {
 pub enum Untold {
     NotRead,
     NotConnected,
+    /// It's on this machine, and the reading doesn't list it.
+    NotListed,
 }
 
 impl Untold {
@@ -230,6 +234,7 @@ impl Untold {
         match self {
             Self::NotRead => "This page doesn’t read its numbers yet.",
             Self::NotConnected => "Not connected.",
+            Self::NotListed => "This reading has nothing of it.",
         }
     }
 }
@@ -368,6 +373,7 @@ mod tests {
                 sessions: 20,
                 servers: 1,
                 processes: 41,
+                untold: 2,
                 load: load(0.75, 9),
             }),
             boxes: vec![LinuxBox {

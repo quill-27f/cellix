@@ -335,9 +335,15 @@ impl Clues for Asked {
         let start = start(proc.id.pid)?;
         let path = start.get(4..)?.split(|byte| *byte == 0).next()?;
         let (args, _) = arguments(&start)?;
+        let program = crate::hold::program_of(proc.id.pid)?;
+        // Asked after both, so they are this very process's and no other's with its number.
+        // SAFETY: it only reads this process's user.
+        if still(proc.id) != Still::Runs(unsafe { libc::geteuid() }) {
+            return None;
+        }
         boxed(&Marks {
             started: std::ffi::OsStr::from_bytes(path).as_ref(),
-            program: &crate::hold::program_of(proc.id.pid)?,
+            program: &program,
             first: std::str::from_utf8(args.get(1)?).ok()?,
             home: &PathBuf::from(std::env::var_os("HOME")?),
         })

@@ -24219,6 +24219,13 @@
     "passes": false
   },
   {
+    "id": "machine-read-left-by-a-host",
+    "milestone": 17,
+    "title": "What a host started stays its workspace's after the host has gone",
+    "test": "what_a_host_left_stays_its_workspaces_across_readings",
+    "passes": false
+  },
+  {
     "id": "machine-read-rest-doesnt-fit",
     "milestone": 17,
     "title": "Processor time left over that doesn't fit is not known, never 0",

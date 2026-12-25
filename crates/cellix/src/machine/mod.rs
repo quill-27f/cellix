@@ -259,6 +259,13 @@ enum Tie {
         /// at the same socket later. None, its server's.
         session: Option<(PathBuf, ProcId)>,
     },
+    /// The unknown session's at `socket`, by the host that was over it where one was: no word of
+    /// what that session runs, only of whose workspace the work is.
+    Unknown {
+        folder: PathBuf,
+        socket: PathBuf,
+        root: Option<ProcId>,
+    },
     /// This one's, while it was in no workspace.
     Stray(ProcId),
 }
@@ -305,15 +312,24 @@ pub fn whose(
     ties.seen.retain(|id, _| reading.get(*id).is_some());
     ties.named.retain(|id, _| reading.get(*id).is_some());
     let mut found = Owners::default();
-    let boxed = reading.procs.values();
-    found.boxes = boxed
+    // Each is asked once, so what's said of one is the same wherever it's looked at.
+    let procs = reading.procs.values();
+    let boxed: HashMap<ProcId, Boxed> = procs
         .filter_map(|p| Some((p.id, clues.boxed(p)?)))
-        // One under another is that one's.
-        .filter(|(id, _)| {
-            let over = reading.get(*id).map(|p| reading.above(p).skip(1));
-            !over.into_iter().flatten().any(|p| clues.boxed(p).is_some())
-        })
         .collect();
+    // One under another is that one's.
+    let outer = |id: &ProcId| {
+        let over = reading.get(*id).map(|p| reading.above(p).skip(1));
+        !over
+            .into_iter()
+            .flatten()
+            .any(|p| boxed.contains_key(&p.id))
+    };
+    let outer: Vec<_> = (boxed.iter())
+        .filter(|(id, _)| outer(id))
+        .map(|(id, info)| (*id, info.clone()))
+        .collect();
+    found.boxes = outer;
     found.boxes.sort_by_key(|(id, _)| (id.started, id.pid));
     let mut left = Vec::new();
     for proc in reading.procs.values() {
@@ -340,8 +356,12 @@ pub fn whose(
         let Some(tie) = seen.cloned() else {
             return true;
         };
-        found.whose.insert(proc.id, tied(places, &roots, &tie));
-        ties.seen.insert(proc.id, tie);
+        let (whose, root) = tied(places, &roots, &tie);
+        // While what was over it runs, it's remembered as what that has become known to be: a
+        // workspace's from then on, also once that has gone.
+        let now = root.and_then(|root| self::tie(places, root, whose));
+        found.whose.insert(proc.id, whose);
+        ties.seen.insert(proc.id, now.unwrap_or(tie));
         false
     });
     for proc in &left {
@@ -361,8 +381,28 @@ pub fn whose(
                     .is_some_and(|n| n.as_deref() == Some(socket))
             };
             let oldest = line.filter(says).last()?;
-            let stray = || strays.iter().any(|stray| stray.serves(socket));
-            session_named(places, socket, oldest.id).or_else(|| stray().then_some(Whose::Unplaced))
+            let stray = || strays.iter().find(|stray| stray.serves(socket));
+            let named = session_named(places, socket, oldest.id);
+            // Kept as what's seen under one is: the session it names can go before it does.
+            let (whose, tie) = match named {
+                Some(Whose::Unknown(Some(at))) => {
+                    let tie = Tie::Unknown {
+                        folder: places[at].folder.clone(),
+                        socket: socket.to_path_buf(),
+                        root: None,
+                    };
+                    (Whose::Unknown(Some(at)), Some(tie))
+                }
+                Some(whose) => (whose, tie(places, oldest.id, whose)),
+                None => {
+                    let stray = stray()?;
+                    (Whose::Unplaced, Some(Tie::Stray(stray.id)))
+                }
+            };
+            if let Some(tie) = tie {
+                ties.seen.insert(proc.id, tie);
+            }
+            Some(whose)
         });
         let whose = named.unwrap_or_else(|| {
             let folder = clues.folder(proc.id);
@@ -422,7 +462,16 @@ fn tie(places: &[Place], root: ProcId, whose: Whose) -> Option<Tie> {
         }
         Whose::Server(at) => (at, None),
         Whose::Unplaced => return Some(Tie::Stray(root)),
-        Whose::Folder(_) | Whose::Unknown(_) | Whose::Box(_) | Whose::Elsewhere => return None,
+        Whose::Unknown(Some(at)) => {
+            let mut unknown = places[at].unknown.iter();
+            let unknown = unknown.find(|unknown| unknown.host == Some(root))?;
+            return Some(Tie::Unknown {
+                folder: places[at].folder.clone(),
+                socket: unknown.socket.clone(),
+                root: Some(root),
+            });
+        }
+        Whose::Folder(_) | Whose::Unknown(None) | Whose::Box(_) | Whose::Elsewhere => return None,
     };
     Some(Tie::Place {
         folder: places[at].folder.clone(),
@@ -431,28 +480,50 @@ fn tie(places: &[Place], root: ProcId, whose: Whose) -> Option<Tie> {
 }
 
 /// Whose `tie` makes a process now: its workspace's own where its session has ended since, and in
-/// no workspace where that's gone from the list, but never somebody else's.
-fn tied(places: &[Place], roots: &HashMap<ProcId, Whose>, tie: &Tie) -> Whose {
-    let (folder, session) = match tie {
-        Tie::Place { folder, session } => (folder, session.as_ref()),
-        // It may have been given a workspace since.
-        Tie::Stray(root) => return roots.get(root).copied().unwrap_or(Whose::Unplaced),
+/// no workspace where that's gone from the list, but never somebody else's. With what was over it,
+/// where that runs still and says so.
+fn tied(places: &[Place], roots: &HashMap<ProcId, Whose>, tie: &Tie) -> (Whose, Option<ProcId>) {
+    let root = match tie {
+        Tie::Place { .. } => None,
+        Tie::Unknown { root, .. } => *root,
+        Tie::Stray(root) => Some(*root),
     };
-    let Some(at) = places.iter().position(|p| p.folder == *folder) else {
+    // It may have become known since, or been given a workspace.
+    if let Some((root, whose)) = root.and_then(|root| Some((root, *roots.get(&root)?))) {
+        return (whose, Some(root));
+    }
+    let (folder, session, at) = match tie {
+        Tie::Place { folder, session } => (folder, session.as_ref(), None),
+        Tie::Unknown { folder, socket, .. } => (folder, None, Some(socket)),
+        Tie::Stray(_) => return (Whose::Unplaced, None),
+    };
+    (placed(places, folder, session, at), None)
+}
+
+/// Whose what's tied to the workspace in `folder` is now, by the session it was under, or by the
+/// socket of one that wasn't known.
+fn placed(
+    places: &[Place],
+    folder: &Path,
+    session: Option<&(PathBuf, ProcId)>,
+    socket: Option<&PathBuf>,
+) -> Whose {
+    let Some(at) = places.iter().position(|p| p.folder == folder) else {
         return Whose::Unplaced;
     };
     let known = session.and_then(|(socket, program)| {
         let mut sessions = places[at].sessions.iter();
         sessions.position(|s| s.socket == *socket && s.program == *program)
     });
-    let unknown = |(socket, _): &(PathBuf, ProcId)| {
+    let socket = socket.or(session.map(|(socket, _)| socket));
+    let unknown = |socket: &PathBuf| {
         let mut unknown = places[at].unknown.iter();
-        unknown.any(|u| u.socket == *socket)
+        unknown.any(|u| u.socket == *socket || u.linked.as_ref() == Some(socket))
     };
     match known {
         Some(n) => Whose::Session(at, n),
         // It may be the one that can't be told now.
-        None if session.is_some_and(unknown) => Whose::Unknown(Some(at)),
+        None if socket.is_some_and(unknown) => Whose::Unknown(Some(at)),
         None => Whose::Server(at),
     }
 }
@@ -707,7 +778,8 @@ pub fn busy(
     let missing = |place: &Place| !place.whole || !place.unknown.is_empty();
     let nobodys = whose.whose.values().any(|w| *w == Whose::Unknown(None));
     let partial = !found.whole || !now.whole || nobodys || places.iter().any(missing);
-    let gap = found.gap || !now.whole;
+    // One that couldn't be read may be anybody's, and it's in no row.
+    let gap = found.gap || !now.whole || !now.unread.is_empty();
     let of = |wanted: &dyn Fn(Whose) -> bool| -> Vec<&Proc> {
         let procs = now.procs.values();
         let is = |p: &&Proc| whose.whose.get(&p.id).is_some_and(|w| wanted(*w));
@@ -723,10 +795,10 @@ pub fn busy(
         .boxes
         .iter()
         .enumerate()
-        .map(|(at, (id, of))| LinuxBox {
+        .map(|(at, (id, info))| LinuxBox {
             id: *id,
-            kind: of.kind,
-            tie: of.tie.clone(),
+            kind: info.kind,
+            tie: info.tie.clone(),
             load: load(spent, of(&|w| w == Whose::Box(at))),
         });
     let rest = load(spent, of(&|w| w == Whose::Elsewhere));
@@ -739,6 +811,9 @@ pub fn busy(
             sessions: strays(&|is| matches!(is, StrayIs::Host { .. })),
             servers: strays(&|is| *is == StrayIs::Server),
             processes: unplaced.len(),
+            untold: (unplaced.iter())
+                .filter(|p| whose.is(p, Whose::Unknown(None)))
+                .count(),
             load: load(spent, unplaced),
         }),
         boxes: boxes.collect(),

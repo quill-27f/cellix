@@ -320,15 +320,10 @@ impl Desktop {
         }
     }
 
-    /// Brings forward the open workspace on another machine that the page knows by `key`.
+    /// Brings forward the open workspace that the page knows by `key`.
     fn go_to_away(&mut self, key: &str) {
-        let at = self.tabs.iter().position(|tab| {
-            // With no box to be in, nothing is asked of anything.
-            let open = std::iter::once((&tab.entry, "", true));
-            let ids = &mut crate::away::Ids::default();
-            let away = crate::away::away(open, &Busy::default(), ids, crate::away::ask, || ());
-            away.iter().any(|one| one.key == key)
-        });
+        let mut tabs = self.tabs.iter();
+        let at = tabs.position(|tab| crate::away::key(&tab.entry) == key);
         if let Some(at) = at {
             self.select(at);
         }
@@ -348,10 +343,11 @@ impl Desktop {
         }
         // The workspaces open here that run elsewhere: no reading of this machine has them.
         if let Some(busy) = self.monitor.readings.busy() {
-            let open = self.tabs.iter().map(|tab| {
-                let machine = self.library.machine_label(&tab.entry);
-                let linked = !tab.disconnected && tab.client.live();
-                (&tab.entry, machine, linked)
+            let open = self.tabs.iter().map(|tab| crate::away::Open {
+                entry: &tab.entry,
+                machine: self.library.machine_label(&tab.entry),
+                linked: !tab.disconnected && tab.client.live(),
+                folder: tab.client.connected_folder(),
             });
             let ctx = ui.ctx().clone();
             let wake = move || ctx.request_repaint();

@@ -279,7 +279,7 @@ fn strays(places: &[Place], look: &Look) -> Vec<Stray> {
         })
         .collect();
     let hosts = says.hosts.iter().flat_map(|(socket, ids)| {
-        ids.iter().map(|id| Stray {
+        ids.iter().map(move |id| Stray {
             id: *id,
             is: StrayIs::Host {
                 socket: socket.clone(),

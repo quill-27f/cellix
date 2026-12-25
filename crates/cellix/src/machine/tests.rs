@@ -322,6 +322,78 @@ fn every_process_is_in_one_sum() {
     assert_eq!(rows, [shop, vec![40], vec![], vec![20, 21, 70], vec![1]]);
 }
 
+/// What a host started stays its workspace's after the host has gone, also where what the host
+/// ran was never known, and also where the host was given its workspace only later. None of that
+/// says it's a session's, and another process with the host's number says nothing.
+#[test]
+fn what_a_host_left_stays_its_workspaces_across_readings() {
+    let told = Told::default();
+    let silent = |host| Unknown {
+        socket: "/s/a.sock".into(),
+        name: "a".into(),
+        host,
+        linked: None,
+    };
+    let shop = |unknown: Vec<Unknown>| {
+        let mut places = places();
+        places[0].unknown = unknown;
+        places
+    };
+    let owner = |procs: &[Proc], places: &[Place], strays: &[Stray], ties: &mut Ties| {
+        let now = reading(Instant::now(), &table(procs));
+        whose(&now, places, strays, ties, &told).whose[&id(61, 6)]
+    };
+    let with = [proc(60, 1, 5, "cellix"), proc(61, 60, 6, "node")];
+    let left = [proc(61, 1, 6, "node")];
+    let reused = [proc(60, 1, 9, "Finder"), proc(61, 1, 6, "node")];
+
+    // Under a host that doesn't answer, which then goes, and whose number another gets.
+    let ties = &mut Ties::default();
+    let known = shop(vec![silent(Some(id(60, 5)))]);
+    assert_eq!(owner(&with, &known, &[], ties), Whose::Unknown(Some(0)));
+    let still = shop(vec![silent(None)]);
+    assert_eq!(owner(&left, &still, &[], ties), Whose::Unknown(Some(0)));
+    for procs in [&left[..], &reused] {
+        assert_eq!(owner(procs, &places(), &[], ties), Whose::Server(0));
+    }
+    assert_eq!(owner(&left, &places()[1..], &[], ties), Whose::Unplaced);
+
+    // Under one in no workspace, which it leaves; then that one is given its workspace, and goes.
+    let ties = &mut Ties::default();
+    let stray = Stray {
+        id: id(60, 5),
+        is: StrayIs::Server,
+    };
+    let alone = [proc(60, 1, 5, "cellix"), proc(61, 1, 6, "node")];
+    let strays = &[stray][..];
+    assert_eq!(owner(&with, &places(), strays, ties), Whose::Unplaced);
+    assert_eq!(owner(&alone, &places(), strays, ties), Whose::Unplaced);
+    let mut given = places();
+    given[1].sessions = vec![session("b", "claude", id(60, 5), id(62, 6))];
+    assert_eq!(owner(&alone, &given, &[], ties), Whose::Session(1, 0));
+    for procs in [&left[..], &reused] {
+        assert_eq!(owner(procs, &places(), &[], ties), Whose::Server(1));
+    }
+    // Never given one, it stays in none.
+    let ties = &mut Ties::default();
+    assert_eq!(owner(&with, &places(), strays, ties), Whose::Unplaced);
+    assert_eq!(owner(&reused, &places(), &[], ties), Whose::Unplaced);
+
+    // Known by its environment alone, it's kept as well.
+    let named = Told {
+        held: HashMap::from([(61, "/s/claude-1.sock")]),
+        ..Told::default()
+    };
+    let ties = &mut Ties::default();
+    let now = reading(Instant::now(), &table(&left));
+    let first = whose(&now, &places(), &[], ties, &named).whose;
+    assert_eq!(first[&id(61, 6)], CLAUDE);
+    let mut ended = places();
+    ended[0].sessions.remove(0);
+    let then = whose(&now, &ended, &[], ties, &named).whose;
+    assert_eq!(then[&id(61, 6)], Whose::Server(0));
+}
+
 /// The rest's processor time is what's left of the machine's: where the two don't fit it isn't
 /// known, and never none.
 #[test]
@@ -1182,6 +1254,8 @@ fn what_an_unread_process_started_isnt_put_down_to_the_rest() {
     assert!(seen.partial);
     let nobodys = seen.unplaced.expect("a row of its own");
     assert_eq!((nobodys.sessions, nobodys.processes), (0, 2));
+    assert_eq!(nobodys.untold, 2, "nothing says they're Cellix's");
+    assert!(seen.gap, "the one that couldn't be read is in no row");
 }
 
 /// What was seen under a session is the unknown one's while that can't be told, by its socket.
