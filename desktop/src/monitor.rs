@@ -553,7 +553,8 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
     let hover = visuals.widgets.hovered.weak_bg_fill;
     let picked = visuals.selection.bg_fill.gamma_multiply(0.35);
     let first = page.readings < 2;
-    let (act_wide, cpu_wide) = (104., 72.);
+    let act_wide = 104.;
+    let cpu_wide = width(ui, "at least 100%", 13.) + 16.;
     let memory_wide = width(ui, "at least 99.9 GB", 13.) + 16.;
     let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
     let cpu_right = head.right() - act_wide;
@@ -603,7 +604,11 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
             ui.painter()
                 .add(egui::Shape::line(points, Stroke::new(1.4, weak)));
         }
-        let quiet = line.ended || matches!(line.key, Row::Own(_) | Row::Folder(_) | Row::Elsewhere);
+        let quiet = line.ended
+            || matches!(
+                line.key,
+                Row::Own(_) | Row::Folder(_) | Row::Unknown(..) | Row::Elsewhere
+            );
         let ink = if quiet { weak } else { text };
         // Its button stands after the figures; a path that lost bytes names nothing to open.
         let go = line.act.clone().filter(|act| match act {

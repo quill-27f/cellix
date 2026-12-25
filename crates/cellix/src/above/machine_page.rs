@@ -540,6 +540,14 @@ fn list(
     let needed = x + 2 + 3 + LEAST_NAME;
     let show_cpu = !narrow || right.saturating_sub(act + cpu + memory) >= needed;
     let show_memory = !narrow || show_cpu || right.saturating_sub(act + memory) >= needed;
+    // A part is said longer: its column is as wide as the widest one on the list.
+    let cores = busy.machine.cores;
+    let first = page.readings < 2;
+    let widest = (page.lines().iter())
+        .map(|line| cells(line, cores, first).1)
+        .map(|said| ink.measure.width(&said, font(100, false)).ceil() as u16)
+        .max();
+    let cpu = cpu.max(widest.unwrap_or(0) + 2);
     let cpu = if show_cpu { cpu } else { 0 };
     let memory = if show_memory { memory } else { 0 };
     let cpu_at = right.saturating_sub(act);
@@ -553,8 +561,6 @@ fn list(
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
     let mut r = r + 1;
-    let cores = busy.machine.cores;
-    let first = page.readings < 2;
     for line in page.lines() {
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
@@ -602,7 +608,7 @@ fn list(
         let strong = line.depth == 0 && line.key != Key::Elsewhere;
         let color = match line.key {
             _ if line.ended => quiet,
-            Key::Own(_) | Key::Folder(_) | Key::Elsewhere => quiet,
+            Key::Own(_) | Key::Folder(_) | Key::Unknown(..) | Key::Elsewhere => quiet,
             _ => theme.text.fg,
         };
         // Narrow, its button stands before the figures, and the name gives it the room.

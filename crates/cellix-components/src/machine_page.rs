@@ -148,18 +148,27 @@ pub fn figures(
     said
 }
 
-/// A row's memory and CPU, as said. `first`, before there are two readings to tell CPU by.
+/// A row's memory and CPU, as said. `first`, before there are two readings to tell CPU by. A
+/// number that leaves something out is "at least".
 pub fn cells(line: &Line, cores: u32, first: bool) -> (String, String) {
-    let memory = match line.key {
-        _ if line.ended => String::new(),
-        Key::Elsewhere if line.load.memory.is_some() => {
-            format!("about {}", size(line.load.memory.unwrap_or(0)))
-        }
-        _ => memory_of(line.load),
+    if line.ended {
+        return (String::new(), String::new());
+    }
+    if matches!(line.key, Key::Unknown(..)) {
+        return ("partial".to_string(), String::new());
+    }
+    let at_least = |said: String, part: bool| match part {
+        true => format!("at least {said}"),
+        false => said,
     };
-    let cpu = match line.load.cpu {
-        _ if line.ended => String::new(),
-        Some(cpu) => percent(cpu, cores),
+    let load = line.load;
+    let memory = match load.memory {
+        Some(bytes) if line.key == Key::Elsewhere => format!("about {}", size(bytes)),
+        Some(bytes) => at_least(size(bytes), line.part || load.unknown > 0),
+        None => "not known".to_string(),
+    };
+    let cpu = match load.cpu {
+        Some(cpu) => at_least(percent(cpu, cores), line.part || load.cpu_unknown > 0),
         None if first => "…".to_string(),
         None => "not known".to_string(),
     };
@@ -174,6 +183,8 @@ pub enum Key {
     Job(ProcId),
     Own(PathBuf),
     Folder(PathBuf),
+    /// A session whose work couldn't be told, by its workspace and name.
+    Unknown(PathBuf, String),
     Elsewhere,
 }
 
@@ -359,6 +370,7 @@ impl Page {
                     false => (Icon::ChevronRight, "▸"),
                 },
                 load: place.load,
+                part: place.partial,
                 ended: false,
                 act: None,
             });
@@ -376,6 +388,7 @@ impl Page {
                         _ => (Icon::Agents, "◇"),
                     },
                     load: held.load,
+                    part: false,
                     ended: false,
                     act: Some(Act::GoTo(folder.clone(), held.socket.clone())),
                 });
@@ -386,10 +399,23 @@ impl Page {
                     note: lasted(job.since.as_secs()),
                     icon: (Icon::Terminal, "$"),
                     load: job.load,
+                    part: false,
                     ended: false,
                     act: job.stops.then_some(Act::AskStop(job.id)),
                 }));
             }
+            // What runs in these couldn't be told: they're named, with no figure of their own.
+            rows.extend(place.unknown.iter().map(|name| Line {
+                key: Key::Unknown(folder.clone(), name.clone()),
+                depth: 1,
+                name: name.clone(),
+                note: "its work isn’t known".to_string(),
+                icon: (Icon::Agents, "◇"),
+                load: Load::default(),
+                part: true,
+                ended: false,
+                act: None,
+            }));
             let others = [
                 (
                     Key::Own(folder.clone()),
@@ -411,6 +437,7 @@ impl Page {
                         note: String::new(),
                         icon: (Icon::More, "…"),
                         load,
+                        part: false,
                         ended: false,
                         act: None,
                     });
@@ -430,6 +457,7 @@ impl Page {
             note: note.to_string(),
             icon: (Icon::More, "…"),
             load: busy.elsewhere,
+            part: false,
             ended: false,
             act: None,
         });
@@ -546,6 +574,8 @@ pub struct Line {
     pub note: String,
     pub icon: (Icon, &'static str),
     pub load: Load,
+    /// All that's said of it may be a part.
+    pub part: bool,
     /// What it stood for has ended while the rows were held.
     pub ended: bool,
     /// What its button does, where it has one.
@@ -630,6 +660,15 @@ pub struct Part {
     pub hot: bool,
 }
 
+/// Whether what's said of a workspace's memory, or its CPU, leaves something out.
+fn is_part(w: &Workspace, by_cpu: bool) -> bool {
+    let left = match by_cpu {
+        true => w.load.cpu_unknown,
+        false => w.load.unknown,
+    };
+    w.partial || left > 0
+}
+
 /// The picture's areas, by memory or by cores, and what they are of; none where the machine
 /// doesn't say the whole.
 pub fn areas(page: &Page, busy: &Busy, narrow: bool) -> Option<(f64, Vec<Area>)> {
@@ -662,7 +701,7 @@ pub fn areas(page: &Page, busy: &Busy, narrow: bool) -> Option<(f64, Vec<Area>)>
         Area {
             name: name_of(&w.folder),
             value,
-            said: part(said(value), w.load.unknown > 0),
+            said: part(said(value), is_part(w, by_cpu)),
             key: Some(Key::Place(w.folder.clone())),
             look: Look::Workspace,
             parts,
@@ -683,7 +722,7 @@ pub fn areas(page: &Page, busy: &Busy, narrow: bool) -> Option<(f64, Vec<Area>)>
             value: rest,
             said: part(
                 said(rest),
-                drawn[apart..].iter().any(|(w, _)| w.load.unknown > 0),
+                drawn[apart..].iter().any(|(w, _)| is_part(w, by_cpu)),
             ),
             key: None,
             look: Look::Workspace,

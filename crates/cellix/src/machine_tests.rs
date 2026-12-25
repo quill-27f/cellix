@@ -1117,3 +1117,31 @@ fn the_headlines_go_to_takes_no_press_after_another_takes_the_lead() {
     assert!(spaces.layer.is_some(), "it went nowhere");
     assert_eq!(spaces.active, 0);
 }
+
+/// One process measured and one not: every number that leaves it out says so, and a session
+/// whose work isn't known is named with no figure.
+#[test]
+fn a_machine_page_says_at_least_where_a_process_could_not_be_read() {
+    for width in [170, 72] {
+        let (_dir, mut spaces) = window(width);
+        let mut busy = short();
+        let harbor = &mut busy.workspaces[1];
+        harbor.load.unknown = 1;
+        harbor.load.cpu_unknown = 1;
+        harbor.unknown = vec!["Claude 7".to_string()];
+        busy.partial = true;
+        busy.elsewhere = Load::default();
+        spaces.machine_read(busy.clone());
+        spaces.machine_read(busy);
+        let grid = screen(&spaces);
+        let line = |name: &str| grid.row_text(row(&spaces, name));
+        let harbor = line("harbor");
+        assert!(harbor.contains("at least 11.2 GB"), "{width}: {harbor}");
+        assert!(harbor.contains("at least 41%"), "{width}: {harbor}");
+        let claude = line("Claude 7");
+        assert!(claude.contains("partial"), "{width}: {claude}");
+        assert!(!claude.contains("GB"), "{width}: {claude}");
+        let rest = line("Everything else");
+        assert!(rest.contains("not known"), "{width}: {rest}");
+    }
+}

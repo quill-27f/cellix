@@ -23085,5 +23085,12 @@
     "title": "The headline's Go to takes no press once the lead changed",
     "test": "the_headlines_go_to_takes_no_press_after_another_takes_the_lead",
     "passes": false
+  },
+  {
+    "id": "machine-tab-partial",
+    "milestone": 17,
+    "title": "Machine says at least where something could not be read",
+    "test": "a_machine_page_says_at_least_where_a_process_could_not_be_read",
+    "passes": false
   }
 ]
