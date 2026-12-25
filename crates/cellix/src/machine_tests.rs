@@ -819,3 +819,25 @@ fn keep_running_has_the_keyboard_again_once_stop_is_gone() {
     spaces.handle(Event::Resize(170, 44));
     assert!(!screen(&spaces).text().contains("Keep Running"));
 }
+
+#[test]
+fn a_job_that_may_not_be_stopped_is_offered_no_stop_by_row_key_or_question() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    for held in busy.workspaces.iter_mut().flat_map(|w| &mut w.sessions) {
+        held.jobs.iter_mut().for_each(|job| job.stops = false);
+    }
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    assert!(text.contains("cargo test"), "{text}");
+    assert!(!text.contains("Stop"), "{text}");
+    // Enter on the job's row asks nothing.
+    for _ in 0..3 {
+        key(&mut spaces, Key::Down);
+    }
+    key(&mut spaces, Key::Enter);
+    let text = screen(&spaces).text();
+    assert!(!text.contains("Stop"), "{text}");
+    assert!(!text.contains("Keep Running"), "{text}");
+    assert_eq!(spaces.take_job_stop(), None);
+}

@@ -22952,5 +22952,12 @@
     "title": "With no Stop to show, the keyboard is back on Keep Running",
     "test": "keep_running_has_the_keyboard_again_once_stop_is_gone",
     "passes": false
+  },
+  {
+    "id": "machine-tab-no-stop-where-it-may-not",
+    "milestone": 17,
+    "title": "A job that may not be stopped is offered no Stop by row, key or question",
+    "test": "a_job_that_may_not_be_stopped_is_offered_no_stop_by_row_key_or_question",
+    "passes": false
   }
 ]
