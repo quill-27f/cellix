@@ -4,10 +4,11 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[cfg(test)]
 mod tests;
+mod words;
 
 /// One process, told from any that has its number after it: when it started is in the units of
 /// `hold::started_of`, which only compare on one machine since it started.
@@ -32,6 +33,8 @@ pub struct Proc {
     pub parent: u32,
     /// Its program's own name, as the system keeps it, which may be cut short.
     pub name: String,
+    /// How long it had run by this reading.
+    pub age: Duration,
     /// None where the system doesn't say, as macOS of another user's: unknown, never nothing.
     pub cost: Option<Cost>,
 }
@@ -108,6 +111,8 @@ pub trait Clues {
     fn held(&self, id: ProcId) -> Option<PathBuf>;
     /// The folder it's in now.
     fn folder(&self, id: ProcId) -> Option<PathBuf>;
+    /// What it was started with, its program first: read for `words` alone, and kept nowhere.
+    fn args(&self, id: ProcId) -> Vec<String>;
 }
 
 /// Whom a process was seen to be under, kept for when what started it ends before it does.
@@ -299,8 +304,9 @@ fn load<'a>(
 pub struct Job {
     /// What a stop is tied to.
     pub id: ProcId,
-    /// The process whose command says what it is: a shell's own says nothing.
-    pub says: ProcId,
+    /// What it runs, in words that give away nothing it was given (`words`).
+    pub words: String,
+    pub since: Duration,
     pub load: Load,
     /// Whether it may be offered to be stopped (`to_stop`).
     pub stops: bool,
@@ -311,6 +317,7 @@ pub struct Job {
 pub struct Held {
     pub socket: PathBuf,
     pub name: String,
+    pub kind: String,
     pub load: Load,
     pub jobs: Vec<Job>,
 }
@@ -319,6 +326,8 @@ pub struct Held {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     pub folder: PathBuf,
+    /// All of it: its sessions, its own and the other in its folder.
+    pub load: Load,
     pub sessions: Vec<Held>,
     /// Its server's own, and what's left of sessions that have ended.
     pub own: Load,
@@ -326,42 +335,142 @@ pub struct Workspace {
     pub folder_other: Load,
 }
 
+/// The machine as a whole. None is what the system doesn't say.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Machine {
+    pub cores: u32,
+    /// In cores kept busy, since the reading before.
+    pub cpu: Option<f64>,
+    pub load1: Option<f64>,
+    pub memory_total: Option<u64>,
+    /// What a new job can have.
+    pub memory_free: Option<u64>,
+    pub swap_used: Option<u64>,
+    pub disk_free: Option<u64>,
+    /// Memory is running short (`short`).
+    pub short: bool,
+}
+
+/// How hard the system says it's pressed for memory, as macOS does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pressure {
+    Normal,
+    Warned,
+    Critical,
+}
+
+/// Whether memory is running short, the one rule for all that says so: a tenth or less is left,
+/// or the system says it's critical, or it warns with a fifth or less left. A warning alone
+/// isn't enough: macOS gives one with a third of the memory free.
+pub fn short(free: Option<u64>, total: Option<u64>, pressure: Option<Pressure>) -> bool {
+    let left = |part: u64| {
+        (free.zip(total)).is_some_and(|(free, total)| free.saturating_mul(part) <= total)
+    };
+    match pressure {
+        Some(Pressure::Critical) => true,
+        Some(Pressure::Warned) => left(5),
+        Some(Pressure::Normal) | None => left(10),
+    }
+}
+
+/// What a process's memory is a count of, which differs by system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum MemoryIs {
+    /// What macOS charges it with, compressed memory too.
+    Footprint,
+    /// Its own and its part of what's shared.
+    Pss,
+    /// All it has in memory, what's shared counted in each.
+    #[default]
+    Rss,
+}
+
+/// How busy the machine is and whose work it is.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Busy {
+    pub machine: Machine,
+    pub memory_is: MemoryIs,
+    pub workspaces: Vec<Workspace>,
+    /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
+    /// what processes share doesn't add up.
+    pub elsewhere: Load,
+}
+
+/// Everything at `now`, with what was used since `before`.
+pub fn busy(
+    machine: Machine,
+    memory_is: MemoryIs,
+    (before, now): (Option<&Reading>, &Reading),
+    places: &[Place],
+    ties: &mut Ties,
+    clues: &dyn Clues,
+) -> Busy {
+    let whose = whose(now, places, ties, clues);
+    let ours = now.procs.values().filter(|p| {
+        let whose = whose.get(&p.id);
+        whose.is_some_and(|whose| *whose != Whose::Elsewhere)
+    });
+    let ours = load(before, now, ours);
+    let used = machine.memory_total.zip(machine.memory_free);
+    let used = used.map(|(total, free)| total.saturating_sub(free));
+    Busy {
+        machine,
+        memory_is,
+        workspaces: workspaces(before, now, places, &whose, clues),
+        elsewhere: Load {
+            // The two are read a moment apart, so ours can come out over the whole.
+            cpu: (machine.cpu.zip(ours.cpu)).map(|(all, ours)| (all - ours).max(0.0)),
+            memory: (used.zip(ours.memory)).map(|(all, ours)| all.saturating_sub(ours)),
+            unknown: 0,
+        },
+    }
+}
+
 /// Every workspace's cost at `now`, and since `before`, with whose each process is.
-pub fn workspaces(
+fn workspaces(
     before: Option<&Reading>,
     now: &Reading,
     places: &[Place],
     whose: &HashMap<ProcId, Whose>,
+    clues: &dyn Clues,
 ) -> Vec<Workspace> {
-    let of = |wanted: Whose| {
+    let of = |wanted: &dyn Fn(Whose) -> bool| {
         let procs = now.procs.values();
-        load(
-            before,
-            now,
-            procs.filter(move |p| whose.get(&p.id) == Some(&wanted)),
-        )
+        let wanted = procs.filter(|p| whose.get(&p.id).is_some_and(|w| wanted(*w)));
+        load(before, now, wanted)
     };
     let children = children(now);
+    let roots = roots(now, places);
+    let held = |at: usize, n: usize, session: &Session| Held {
+        socket: session.socket.clone(),
+        name: session.name.clone(),
+        kind: session.kind.clone(),
+        load: of(&|w| w == Whose::Session(at, n)),
+        jobs: (tops(now, places, whose, (at, n), &children).into_iter())
+            .map(|top| {
+                let (says, args) = says(top, &children, clues);
+                Job {
+                    id: top.id,
+                    words: words::of(&says.name, &args),
+                    since: top.age,
+                    load: load(before, now, under(top, &children)),
+                    stops: ends(now, session, top, &children, &roots).is_some(),
+                }
+            })
+            .collect(),
+    };
     (places.iter().enumerate())
         .map(|(at, place)| Workspace {
             folder: place.folder.clone(),
+            load: of(&|w| match w {
+                Whose::Session(of, _) | Whose::Server(of) | Whose::Folder(of) => of == at,
+                Whose::Elsewhere => false,
+            }),
             sessions: (place.sessions.iter().enumerate())
-                .map(|(n, session)| Held {
-                    socket: session.socket.clone(),
-                    name: session.name.clone(),
-                    load: of(Whose::Session(at, n)),
-                    jobs: (tops(now, places, whose, (at, n), &children).into_iter())
-                        .map(|top| Job {
-                            id: top.id,
-                            says: says(top, &children).id,
-                            load: load(before, now, under(top, &children)),
-                            stops: to_stop(now, places, whose, top.id).is_some(),
-                        })
-                        .collect(),
-                })
+                .map(|(n, session)| held(at, n, session))
                 .collect(),
-            own: of(Whose::Server(at)),
-            folder_other: of(Whose::Folder(at)),
+            own: of(&|w| w == Whose::Server(at)),
+            folder_other: of(&|w| w == Whose::Folder(at)),
         })
         .collect()
 }
@@ -398,7 +507,7 @@ fn under<'a>(top: &'a Proc, children: &Children<'a>) -> Vec<&'a Proc> {
 
 /// The processes that are the session itself, from its host down to the agent: an agent may run
 /// under a shell, or an interpreter that starts its real program, and stopping any of these
-/// would end it.
+/// would end it. The last is the agent only where it has its name.
 fn itself<'a>(now: &'a Reading, session: &Session, children: &Children<'a>) -> Vec<&'a Proc> {
     let mut line: Vec<&Proc> = (session.host.into_iter().chain([session.program]))
         .filter_map(|id| now.get(id))
@@ -411,7 +520,9 @@ fn itself<'a>(now: &'a Reading, session: &Session, children: &Children<'a>) -> V
     while at.name != session.kind && (is_shell(&at.name) || starts_agents(&at.name)) {
         let own = children.get(&at.id).map_or(&[][..], Vec::as_slice);
         let Some(next) = own.iter().find(|p| {
-            under(p, children).iter().any(|p| p.name == session.kind)
+            // A table that says two started each other would go round for ever.
+            line.iter().all(|l| l.id != p.id)
+                && under(p, children).iter().any(|p| p.name == session.kind)
         }) else {
             break;
         };
@@ -436,47 +547,81 @@ fn tops<'a>(
     let mut tops: Vec<&Proc> = (now.procs.values())
         .filter(|p| whose.get(&p.id) == Some(&mine) && !is_line(p))
         .filter(|p| {
-            now.parent(p).is_none_or(|parent| {
-                is_line(parent) || whose.get(&parent.id) != Some(&mine)
-            })
+            now.parent(p)
+                .is_none_or(|parent| is_line(parent) || whose.get(&parent.id) != Some(&mine))
         })
         .collect();
     tops.sort_by_key(|p| (p.id.started, p.id.pid));
     tops
 }
 
-/// The process under `top` whose command says what it does: through shells, the first thing each
-/// started.
-fn says<'a>(top: &'a Proc, children: &Children<'a>) -> &'a Proc {
+/// The process under `top` whose command says what it does, and that command: through shells
+/// that were given one to run, the first thing each started. One that runs a script says so.
+fn says<'a>(top: &'a Proc, children: &Children<'a>, clues: &dyn Clues) -> (&'a Proc, Vec<String>) {
     let mut at = top;
+    let mut args = clues.args(top.id);
     let mut seen = HashSet::from([top.id]);
     while is_shell(&at.name)
+        && args.get(1).is_none_or(|first| first.starts_with('-'))
         && let Some(next) = children.get(&at.id).and_then(|own| own.first())
         && seen.insert(next.id)
     {
         at = next;
+        args = clues.args(next.id);
     }
-    at
+    (at, args)
 }
 
-/// What a stop of the job `id` ends, by the reading it's given: all under it. None where it's no
-/// longer that process or no job of a session's, or where a server, a host or a program Cellix
-/// holds is under it: that's ended by its own stop, which asks and saves.
+/// What a stop of the job `id` of the session at `socket`, in the workspace `folder`, ends by
+/// the reading it's given: all under it. To be asked again of a new reading right before
+/// anything is ended. None where it's no longer that process or no job of that session, or
+/// where it may not be offered (`ends`).
 pub fn to_stop(
     now: &Reading,
     places: &[Place],
     whose: &HashMap<ProcId, Whose>,
+    (folder, socket): (&Path, &Path),
     id: ProcId,
 ) -> Option<Vec<ProcId>> {
-    let Some(Whose::Session(at, n)) = whose.get(&id).copied() else {
-        return None;
-    };
+    let at = places.iter().position(|p| p.folder == folder)?;
+    let n = (places[at].sessions.iter()).position(|s| s.socket == socket)?;
     let children = children(now);
-    let top = (tops(now, places, whose, (at, n), &children).into_iter()).find(|p| p.id == id)?;
-    let ends: Vec<ProcId> = under(top, &children).iter().map(|p| p.id).collect();
-    let roots = roots(now, places);
-    (!ends.iter().any(|id| roots.contains_key(id))).then_some(ends)
+    let mut tops = tops(now, places, whose, (at, n), &children).into_iter();
+    let top = tops.find(|p| p.id == id)?;
+    let session = &places[at].sessions[n];
+    ends(now, session, top, &children, &roots(now, places))
 }
+
+/// All that ends with the job `top` of `session`. None, where any doubt is left that no agent
+/// ends with it:
+///
+/// - a server, a host or a program Cellix holds is under it, which has a stop of its own that
+///   asks and saves;
+/// - the session's agent wasn't found by its name, so this may be it;
+/// - the session is a shell or a command, and an agent runs in it, as typed at its prompt.
+fn ends<'a>(
+    now: &'a Reading,
+    session: &Session,
+    top: &'a Proc,
+    children: &Children<'a>,
+    roots: &HashMap<ProcId, Whose>,
+) -> Option<Vec<ProcId>> {
+    let all = under(top, children);
+    if all.iter().any(|p| roots.contains_key(&p.id)) {
+        return None;
+    }
+    let safe = if session.kind == COMMAND {
+        let agent = |p: &&Proc| crate::agents::named_by_command(&p.name).is_some();
+        !all.iter().any(agent)
+    } else {
+        let line = itself(now, session, children);
+        line.last().is_some_and(|p| p.name == session.kind)
+    };
+    safe.then(|| all.iter().map(|p| p.id).collect())
+}
+
+/// The kind of a session that holds no agent.
+const COMMAND: &str = "command";
 
 /// Whether a program of this name is a shell, a login one's name begun with `-`.
 fn is_shell(name: &str) -> bool {
