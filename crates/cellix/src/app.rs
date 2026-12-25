@@ -157,11 +157,14 @@ const MARK_INK: f32 = tabs::MARK_INK;
 /// How far down the row the count of changed files starts, at its icon's top right corner.
 const VIEW_BADGE: f32 = 0.02;
 const ACTIVITY_WIDTH_CELLS: u16 = 4;
+/// The size of the words about a notebook's kernel, on its bar.
+const KERNEL_WORDS_SIZE: u8 = 90;
+/// The most characters of a kernel's name they show, and of cells they count.
+const KERNEL_NAME: usize = 24;
+const KERNEL_CELLS: usize = 99;
 /// The buttons that stand by a selection, and the one on a picture.
 const COMMENT_WIDTH: u16 = 10;
 const RUN_WIDTH: u16 = 6;
-/// Columns kept clear of the end of a notebook's bar, for its export button.
-const KERNEL_STATUS_END: u16 = 6;
 /// The row the Comment button stands on over a PDF, clear of its zoom buttons.
 const VIEW_COMMENT_ROW: u16 = 2;
 const ASK_WIDTH: u16 = 6;
@@ -1015,6 +1018,38 @@ fn dropped_words(name: &str, cells: &[usize]) -> String {
     };
     let numbers = numbers.join(", ");
     format!("{words} {numbers} {were} dropped: {name} changed there since it ran")
+}
+
+/// What the kernel called `name` is doing with `runs` cells. A long name is cut, and more than
+/// `KERNEL_CELLS` cells are said to be so, since the bar keeps room for these words at their
+/// longest (`kernel_words_width`).
+fn kernel_words(name: &str, started: bool, runs: usize) -> String {
+    let mut shown: String = name.chars().take(KERNEL_NAME).collect();
+    if name.chars().nth(KERNEL_NAME).is_some() {
+        shown.pop();
+        shown.push('…');
+    }
+    match runs {
+        0 if started => format!("{shown}, idle"),
+        0 => format!("{shown}, not started"),
+        1 => format!("{shown}, running"),
+        many if many > KERNEL_CELLS => format!("{shown}, running {KERNEL_CELLS}+ cells"),
+        many => format!("{shown}, running {many} cells"),
+    }
+}
+
+/// The cells those words take at their longest, as letters in cells and as they're painted.
+fn kernel_words_width(name: &str, measure: &dyn Measure) -> u16 {
+    let font = Font {
+        size: KERNEL_WORDS_SIZE,
+        ..Font::default()
+    };
+    let widest = [(true, 0), (false, 0), (true, 1), (true, KERNEL_CELLS + 1)]
+        .map(|(started, runs)| kernel_words(name, started, runs))
+        .iter()
+        .map(|words| measure.width(words, font).max(words.chars().count() as f32))
+        .fold(0.0, f32::max);
+    widest.ceil() as u16
 }
 
 /// Asked before a change is turned down: Enter turns it down, Esc keeps it.
@@ -31882,14 +31917,14 @@ impl App {
                 self.view.hover,
                 &self.view.theme,
             );
-            if bar == Bar::Notebook {
+            if toolbar::kernel_words_fit(row, bar) {
                 let status = self.kernel_status();
-                let right = row.right().saturating_sub(KERNEL_STATUS_END);
+                let right = row.right().saturating_sub(toolbar::KERNEL_WORDS_END);
                 let quiet = Style {
                     fg: self.view.theme.status.fg,
                     ..self.view.theme.breadcrumb
                 };
-                grid.label_right(right, row.y, &status, quiet, 90);
+                grid.label_right(right, row.y, &status, quiet, KERNEL_WORDS_SIZE);
             }
             return;
         }
@@ -32000,14 +32035,11 @@ impl App {
     }
 
     fn page_bar(&self) -> Bar {
-        let notebook = self
-            .editors
-            .get(self.active())
-            .is_some_and(|e| e.notebook.is_some());
-        if notebook {
-            Bar::Notebook
-        } else {
-            Bar::Page(self.page_dialect())
+        let editor = self.editors.get(self.active());
+        match editor.and_then(|e| e.notebook.as_ref()) {
+            // As wide as its kernel's words get, so the bar stays as it is while cells run.
+            Some(book) => Bar::Notebook(kernel_words_width(&book.kernel(), &*self.measure())),
+            None => Bar::Page(self.page_dialect()),
         }
     }
 
@@ -32022,13 +32054,7 @@ impl App {
         let started = self
             .active_file()
             .is_some_and(|f| self.kernels.contains_key(&f));
-        let name = book.kernel();
-        match (started, book.runs()) {
-            (_, 0) if started => format!("{name}, idle"),
-            (_, 0) => format!("{name}, not started"),
-            (_, 1) => format!("{name}, running"),
-            (_, many) => format!("{name}, running {many} cells"),
-        }
+        kernel_words(&book.kernel(), started, book.runs())
     }
 
     fn page_dialect(&self) -> Dialect {
@@ -33259,10 +33285,17 @@ impl App {
             }
             Tool::More => {
                 let row = self.toolbar_row().unwrap_or_default();
-                let items = toolbar::overflow(row, self.page_bar())
+                let bar = self.page_bar();
+                let mut items: Vec<MenuItem> = toolbar::overflow(row, bar)
                     .into_iter()
                     .map(|(name, tool)| MenuItem::new(name, MenuAction::Tool(tool)))
                     .collect();
+                if matches!(bar, Bar::Notebook(_)) && !toolbar::kernel_words_fit(row, bar) {
+                    if let Some(first) = items.first_mut() {
+                        first.rule = true;
+                    }
+                    items.insert(0, MenuItem::words_only(self.kernel_status()));
+                }
                 self.show_menu(below, items);
             }
         }
@@ -56281,10 +56314,10 @@ def held():
     fn a_notebook_has_its_own_bar_that_says_what_the_kernel_is_doing() {
         let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
         app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
-        assert_eq!(app.page_bar(), Bar::Notebook);
+        assert!(matches!(app.page_bar(), Bar::Notebook(_)));
         assert!(screen(&app).text().contains("python3, not started"));
         let row = app.toolbar_row().unwrap();
-        let button = toolbar::layout(row, Bar::Notebook)
+        let button = toolbar::layout(row, app.page_bar())
             .into_iter()
             .find(|b| b.name == "Run All Cells")
             .unwrap();
@@ -56293,6 +56326,130 @@ def held():
         // The first cell's output comes before the kernel says it's done, and the second
         // cell after that, so the bar is waited for as the output is.
         cell_ran(&mut app, "python3, idle");
+    }
+
+    /// The room kept for the kernel's words holds them whatever it does: a hundred cells and
+    /// more are said as 99+, and a very long name is cut. Three digits took half the gap to the
+    /// buttons, five stood on one, and such a name ended Cellix as it was drawn (#332).
+    #[test]
+    fn a_notebooks_kernel_words_keep_to_the_room_kept_for_them() {
+        assert_eq!(
+            kernel_words("python3", true, 99),
+            "python3, running 99 cells"
+        );
+        assert_eq!(
+            kernel_words("python3", true, 10_000),
+            "python3, running 99+ cells"
+        );
+        let long = "k".repeat(65_500);
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        for (measure, name) in measures
+            .iter()
+            .flat_map(|m| [(m, "python3"), (m, long.as_str())])
+        {
+            let room = f32::from(kernel_words_width(name, *measure));
+            assert!(room < 60.0, "{room}");
+            for runs in [0, 1, 2, 88, 99, 100, 888, 10_000] {
+                for started in [true, false] {
+                    let words = kernel_words(name, started, runs);
+                    let font = Font {
+                        size: KERNEL_WORDS_SIZE,
+                        ..Font::default()
+                    };
+                    assert!(measure.width(&words, font) <= room, "{words}");
+                    assert!(words.chars().count() as f32 <= room, "{words}");
+                }
+            }
+        }
+        let mut book: Value = serde_json::from_str(NOTEBOOK).unwrap();
+        book["metadata"]["kernelspec"]["name"] = long.into();
+        let (_dir, mut app) = data_app("run.ipynb", &book.to_string());
+        app.handle(Event::Resize(160, 40));
+        let text = screen(&app).text();
+        assert!(text.contains("k…, not started"), "{text}");
+    }
+
+    /// With a hundred cells queued, at every width, the words are clear of the last button or
+    /// aren't drawn (#332).
+    #[test]
+    fn a_hundred_queued_cells_leave_the_bars_buttons_clear() {
+        let cells: Vec<(&str, Option<&str>)> = vec![("one()", None); 100];
+        let (_dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+        let book = app.editors[0].notebook.as_mut().unwrap();
+        for cell in 0..100 {
+            book.start(cell + 1, cell, "one()");
+        }
+        let mut shown = 0;
+        for w in 80..160 {
+            app.handle(Event::Resize(w, 40));
+            let grid = screen(&app);
+            let row = app.toolbar_row().unwrap();
+            let text = grid.row_text(row.y);
+            let Some(at) = text.find("python3, running") else {
+                continue;
+            };
+            shown += 1;
+            let begins = text[..at].chars().count() as u16;
+            let buttons = toolbar::layout(row, app.page_bar());
+            let last = &buttons[buttons.len() - 2];
+            assert!(last.x + last.width + 2 <= begins, "{w}: {text}");
+        }
+        assert!(shown > 0, "a wide bar has them");
+    }
+
+    /// In a narrow page the kernel's words aren't drawn over the bar's buttons: the menu at its
+    /// end says them, first, as they are now (#332).
+    #[test]
+    fn a_narrow_notebooks_menu_says_what_its_kernel_is_doing() {
+        let (dir, mut app) = data_app("run.ipynb", NOTEBOOK);
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        app.handle(Event::Resize(80, 40));
+        assert!(!screen(&app).text().contains("python3, not"));
+        // Where one button was left over, and stood where the menu's button does.
+        let left_one = (80..120).find(|w| {
+            app.handle(Event::Resize(*w, 40));
+            app.toolbar_row().is_some_and(|row| row.w == 54)
+        });
+        assert!(left_one.is_some());
+        assert!(!screen(&app).text().contains("python3, not"));
+        let menu = |app: &mut App| {
+            let row = app.toolbar_row().unwrap();
+            let more = toolbar::layout(row, app.page_bar())
+                .into_iter()
+                .find(|b| b.tool == Tool::More)
+                .unwrap();
+            app.handle(mouse(MouseKind::Left, more.x + 1, row.y));
+            screen(app).text()
+        };
+        let said = menu(&mut app);
+        assert!(said.contains("python3, not started"), "{said}");
+        // Comment stays on the bar, a press away, and Table is what the menu holds.
+        let row = app.toolbar_row().unwrap();
+        let on_bar = toolbar::layout(row, app.page_bar());
+        assert!(on_bar.iter().any(|b| b.tool == Tool::Comment));
+        assert!(said.contains("Table"), "{said}");
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: import torch");
+        until(&mut app, "the cells never ended", |app| {
+            app.editors[0].notebook.as_ref().unwrap().runs() == 0
+        });
+        let said = menu(&mut app);
+        assert!(said.contains("python3, idle"), "{said}");
+        // And a press does what each says: Table in the menu, then Comment on the bar.
+        let (x, y) = find(&screen(&app), "Table");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(matches!(app.view.overlay, Overlay::TablePicker(_)));
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        let row = app.toolbar_row().unwrap();
+        let comment = toolbar::layout(row, app.page_bar())
+            .into_iter()
+            .find(|b| b.tool == Tool::Comment)
+            .unwrap();
+        assert!(app.dock.draft.is_none());
+        app.handle(mouse(MouseKind::Left, comment.x + 1, row.y));
+        assert!(app.dock.draft.is_some(), "{}", screen(&app).text());
     }
 
     #[test]

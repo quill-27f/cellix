@@ -21619,5 +21619,33 @@
     "title": "A result that comes as its tab closes is asked about (#304)",
     "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
     "passes": true
+  },
+  {
+    "id": "notebook-kernel-words-clear",
+    "milestone": 17,
+    "title": "A notebook's kernel words never reach its buttons (#332)",
+    "test": "a_notebooks_kernel_words_never_reach_its_buttons",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-words-menu",
+    "milestone": 17,
+    "title": "A narrow notebook's menu says what its kernel is doing (#332)",
+    "test": "a_narrow_notebooks_menu_says_what_its_kernel_is_doing",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-words-room",
+    "milestone": 17,
+    "title": "A notebook's kernel words keep to the room kept for them (#332)",
+    "test": "a_notebooks_kernel_words_keep_to_the_room_kept_for_them",
+    "passes": true
+  },
+  {
+    "id": "notebook-hundred-queued",
+    "milestone": 17,
+    "title": "A hundred queued cells leave the bar's buttons clear (#332)",
+    "test": "a_hundred_queued_cells_leave_the_bars_buttons_clear",
+    "passes": true
   }
 ]

@@ -9658,3 +9658,12 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Run on 9f35c709d: Linux, 195 lib tests, the hot path, 23 PTY tests. On the Mac the same product code (07b4452fc) had 195 lib tests, Clippy and fmt green, and 21 of 22 PTY tests, the card test above being the one; 9f35c709d itself had 195 lib tests and 23 of 23 PTY tests green, and the five changed tests 30 of 30 more, two at a time.
 - Later (#335): a test's wait for the button's release that runs out should fail by itself, and a broken channel isn't silence; and `measured`'s comment. If the two-workspace test's setup ever gets an earlier resize, take an offset into the trace before `window_has_cells_of`: its search for the guess reads the whole trace.
 - Not run: the whole gate, Windows, a real terminal. Next: #313, then #314 on it, for 0.41.4.
+
+## 2026-12-25 · A notebook's bar keeps the kernel's words off its buttons (#332)
+
+- In a narrow page, 80 columns or 120 with the side pane open, "python3, not started" was drawn over the bar's icons. It now gives way before any button does, and the More menu at the end says it on its first line. Whether there's room is decided by the longest the words get, so the bar doesn't change as cells run.
+- The words have a longest: more than 99 cells are "99+ cells", and a kernel's name is cut at 24 characters. In 0.41.2 and 0.41.3 a very long name was drawn over the whole bar, but didn't end Cellix: the sum that overflowed was in this change's first draft only.
+- The menu's first line says what the kernel did as the menu opened, and stays so till it's opened again.
+- Where Comment alone is left over, on a bar of 54 to 57 columns, it stays on the bar, as in 0.41.3, and Table goes in the menu: with the words there Comment had gone in too, a press further away (the ui-expert). On a narrower bar Comment is in the menu, as it was.
+- Looked at in pictures: the bar wide and at 80 columns, and its menu. Left from that look: between about 58 and 83 columns the menu holds the words and nothing to press, where a shorter form on the bar would do, and those words are as faint there as a command that can't be picked (#353).
+- Run: Clippy, and the toolbar's, the notebooks' and the kernel's tests, 49, all green. No full verify.
