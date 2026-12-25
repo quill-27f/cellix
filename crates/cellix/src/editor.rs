@@ -651,6 +651,12 @@ impl Taken {
     }
 }
 
+/// Whether the page of these `rows` hides the marks a line begins with, if there are any.
+fn hides(rows: &[Row], marks: std::ops::Range<usize>) -> bool {
+    let mut shown = rows.iter().flat_map(|row| &row.glyphs);
+    !marks.is_empty() && !shown.any(|g| g.at.is_some_and(|at| marks.contains(&at)))
+}
+
 /// How many characters these ranges cover, in the order they start: one that two of them hold
 /// counts once.
 pub(crate) fn covered(ranges: impl Iterator<Item = (usize, usize)>) -> usize {
@@ -2035,12 +2041,7 @@ impl Editor {
         let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
         let line: String = rest.collect();
         let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
-        if hidden == 0 || head != start + hidden {
-            return None;
-        }
-        let mut shown = rows.iter().flat_map(|row| &row.glyphs);
-        let marks = start..head;
-        (!shown.any(|g| g.at.is_some_and(|at| marks.contains(&at)))).then_some(start)
+        (head == start + hidden && hides(rows, start..head)).then_some(start)
     }
 
     /// Deletes what's selected `from` each place, or what's next to its caret. Backspace right
@@ -2114,7 +2115,9 @@ impl Editor {
             return;
         }
         let (line, start) = self.line_of_head();
-        if rendered::hidden_prefix(&line) > 0 {
+        let marks = start..start + rendered::hidden_prefix(&line);
+        // A line of code that begins as a heading or a list item does is neither.
+        if hides(&rows, marks) {
             self.buffer
                 .replace_range(&mut self.selections, start, start, "  ");
             self.selections.set_single(Selection::cursor(head + 2));

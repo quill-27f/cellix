@@ -59543,6 +59543,40 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.active_text().unwrap(), text);
     }
 
+    /// Tab in a page's code block puts its spaces where the caret is, also in a line that begins
+    /// as a heading, a list item or a quote does; out of one, such a line goes in a step (#370).
+    #[test]
+    fn tab_in_a_code_block_goes_in_at_the_caret() {
+        use cellix_core::{Selection, Selections};
+        for (marks, word) in [("# ", "comment"), ("- ", "item"), ("> ", "more")] {
+            for fence in ["~~~", "```", ""] {
+                let (open, close) = if fence.is_empty() {
+                    (String::new(), String::new())
+                } else {
+                    (format!("{fence}python\n"), format!("{fence}\n"))
+                };
+                let text = format!("{open}{marks}{word}\n{close}");
+                let (_dir, mut app) = page_app(&text);
+                let at = open.len() + marks.len();
+                let active = app.active();
+                app.editors[active].selections = Selections::single(Selection {
+                    anchor: at,
+                    head: at,
+                    goal: None,
+                });
+                key(&mut app, Key::Tab);
+                let after = if fence.is_empty() {
+                    format!("  {marks}{word}\n")
+                } else {
+                    format!("{open}{marks}    {word}\n{close}")
+                };
+                assert_eq!(app.active_text().unwrap(), after);
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text);
+            }
+        }
+    }
+
     /// Of what several carets take, a character that two of them hold counts once.
     #[test]
     fn what_two_carets_take_counts_once() {

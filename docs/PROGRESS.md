@@ -10326,3 +10326,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - After codex-review on 5f8f8e496. Whether marks are hidden was told from the line alone, so in a code block Backspace took a comment's `# ` whole, though it's shown there: with nothing tracked it did so before this as well. It's told from the page now, by whether it shows any of them (`marks_before`).
 - What several carets take of a suggestion was added up, so a character that two of them held counted twice, and the suggestion could go whole with a letter nobody took. It counts once now (`covered`). With the marks told from the page, no carets are known that still take the same twice, so that has a small test of its own.
 - Not compiled and not run yet.
+
+## Tab in a page's code block goes in at the caret (found with #370; claude-leads)
+
+- Tab made the mistake that Backspace did: a line of code that begins with `# `, `- ` or `> ` was taken for a heading, a list item or a quote, and got two spaces at its start, wherever the caret was. It asks the page now, as Backspace does (`hides`), and code gets its four spaces at the caret.
+- Not compiled and not run yet.

@@ -24976,5 +24976,12 @@
     "title": "Backspace behind a comment's # in a code block of a page takes one character, tracked or not",
     "test": "backspace_in_a_code_block_takes_only_the_character_before",
     "passes": false
+  },
+  {
+    "id": "tab-in-a-code-block",
+    "milestone": 17,
+    "title": "Tab in a code block of a page puts its spaces at the caret, in a line that begins with # too",
+    "test": "tab_in_a_code_block_goes_in_at_the_caret",
+    "passes": false
   }
 ]
