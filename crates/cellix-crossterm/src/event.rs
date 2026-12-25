@@ -595,6 +595,9 @@ pub enum Event {
     /// The terminal's report of a cell's size in pixels (width, height), `CSI 6 ; h ; w t`,
     /// read as input: one that came after the question's own wait had stopped (Cellix).
     CellSize(u16, u16),
+    /// The terminal's answer to `CSI c`, primary device attributes, `CSI ? ... c`, in order with
+    /// what else it answered (Cellix). What it lists isn't parsed.
+    DeviceAttributes,
 }
 
 impl Event {
@@ -1520,9 +1523,6 @@ pub(crate) enum InternalEvent {
     /// The progressive keyboard enhancement flags enabled by the terminal.
     #[cfg(unix)]
     KeyboardEnhancementFlags(KeyboardEnhancementFlags),
-    /// Attributes and architectural class of the terminal.
-    #[cfg(unix)]
-    PrimaryDeviceAttributes,
     // cellix-crossterm: a mode's report, `CSI ? 1016 ; 2 $ y`, or that of a dark or light system,
     // `CSI ? 997 ; 1 n`. It's dropped as it's read.
     #[cfg(unix)]

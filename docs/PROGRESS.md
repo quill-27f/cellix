@@ -10115,3 +10115,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - The two over the cards that are lifted have it upwards: the top edge of Send was Check My Review's. It's Send's now, where Send is drawn: past the pane's foot nothing is pressed there (codex-review). Both are pressed to their painted edges sideways too.
 - The test presses each painted button of nine kinds of card, and those over it, at its corners, edges and middle, in panes from 24 columns to over 100 and with three sizes of cell.
 - Left: with the pointer on a button's foot it's the one under it that lights, as pointing goes by whole rows.
+
+## 2026-12-25 · The terminal's device attributes come to the loop (to-do #314, first of two; claude-leads)
+
+- The crossterm fork gives the answer to `CSI c` as an event, in order with a cell's size said before it. It kept it to itself till now. The loop takes each once and does nothing with it yet: nothing is typed, and it ends nothing that's held or begun, as before. `CSI ? ... u`, a mode's report and a typed Esc, `[`, `?` make none (#361).
+- Cellix keeps from its start whether the terminal said its cell's size and its device attributes behind it, both whole and the attributes no longer than the loop takes an answer for, 48 characters of numbers. The next commit asks by that: the attributes, asked behind the size, say that the question for the size is over.
+- The wait as Cellix starts ends with whole device attributes only. A mode's report and a `c` typed behind it ended it before, and the attributes came later.
+- And one edge of an answer that such a wait has begun, found in the review of #361 and older than it: an answer may have 48 characters of numbers, and the part a wait had read counted its `?` as one, so the last digit and what ended it were typed where the cut fell late in one that long. What's counted goes along with the part now, and the `$` of a mode's report isn't counted either.
+- Not run yet.

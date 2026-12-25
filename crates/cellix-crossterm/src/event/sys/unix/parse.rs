@@ -332,11 +332,10 @@ fn parse_csi_primary_device_attributes(buffer: &[u8]) -> io::Result<Option<Inter
     assert!(buffer.starts_with(b"\x1B[?"));
     assert!(buffer.ends_with(b"c"));
 
-    // This is a stub for parsing the primary device attributes. This response is not
-    // exposed in the crossterm API so we don't need to parse the individual attributes yet.
+    // The individual attributes aren't parsed: that the terminal answered is what's told.
     // See <https://vt100.net/docs/vt510-rm/DA1.html>
 
-    Ok(Some(InternalEvent::PrimaryDeviceAttributes))
+    Ok(Some(InternalEvent::Event(Event::DeviceAttributes)))
 }
 
 fn parse_modifiers(mask: u8) -> KeyModifiers {
@@ -1068,6 +1067,24 @@ mod tests {
         assert_eq!(
             parse_event(b"\x1B[6;20;10t", false).unwrap(),
             Some(InternalEvent::Event(Event::CellSize(10, 20)))
+        );
+    }
+
+    #[test]
+    fn test_parse_csi_device_attributes() {
+        for said in [&b"\x1B[?62;22c"[..], b"\x1B[?6c"] {
+            assert_eq!(
+                parse_event(said, false).unwrap(),
+                Some(InternalEvent::Event(Event::DeviceAttributes))
+            );
+        }
+        // Not before its end, nor for the keyboard's flags, which start the same.
+        assert_eq!(parse_event(b"\x1B[?62;22", true).unwrap(), None);
+        assert_eq!(
+            parse_event(b"\x1B[?1u", false).unwrap(),
+            Some(InternalEvent::KeyboardEnhancementFlags(
+                KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
+            ))
         );
     }
 

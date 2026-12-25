@@ -2,7 +2,7 @@ cellix-crossterm is crossterm 0.29.0 (https://github.com/crossterm-rs/crossterm,
 LICENSE), published under another name so that every way of installing Cellix, crates.io
 included, has the changes below. The library is still named `crossterm`.
 
-What changed, and only this, in four parts. Each change is marked "cellix-crossterm".
+What changed, and only this, in five parts. Each change is marked "cellix-crossterm".
 
 The first is in src/event/source/unix/mio.rs, the input source on macOS and the other Unix
 systems without the use-dev-tty feature.
@@ -65,6 +65,14 @@ another kind held every key, press and focus change till then.
   only after that and finds all the rest there, it's dropped, and counts as no answer.
 - The `?` of keys given back so has KeyEventState::NO_REPORT, so that a program which looks for
   answers in keys itself knows that these have been held for one.
+
+The fifth is two of the terminal's answers, given as events in the order they came, in
+src/event.rs, filter.rs and sys/unix/parse.rs:
+
+- Event::CellSize is a cell's size in pixels, the answer to `CSI 16 t`, which upstream drops.
+- Event::DeviceAttributes says that the answer to `CSI c` came. Upstream keeps it as an internal
+  event that read never gives. The question about the keyboard, which waits for it, finds it as
+  before.
 
 What else differs from crossterm's package: its examples, CHANGELOG and docs are left out, with
 the dev-dependencies only the examples used. Its doc tests aren't run

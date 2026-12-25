@@ -300,7 +300,10 @@ mod tests {
                 mouse(MouseEventKind::Up(MouseButton::Left)),
             ),
             ("\x1b[<35;12;5M", mouse(MouseEventKind::Moved)),
-            ("\x1b[?62;22c", InternalEvent::PrimaryDeviceAttributes),
+            (
+                "\x1b[?62;22c",
+                InternalEvent::Event(Event::DeviceAttributes),
+            ),
             (
                 "\x1b[200~one\rtwo\x1b[201~",
                 InternalEvent::Event(Event::Paste("one\rtwo".into())),
@@ -457,7 +460,10 @@ mod tests {
             KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES,
         );
         for (whole, event) in [
-            ("\x1b[?62;22c", Some(InternalEvent::PrimaryDeviceAttributes)),
+            (
+                "\x1b[?62;22c",
+                Some(InternalEvent::Event(Event::DeviceAttributes)),
+            ),
             ("\x1b[?1u", Some(flags)),
             ("\x1b[?1016;2$y", None),
             ("\x1b[?997;1n", None),
@@ -486,7 +492,10 @@ mod tests {
             ("\x1b[O", lost),
             ("\x1b[<0;12;5M", down),
             ("\x1b[200~cu\x1b[201~", paste),
-            ("\x1b[?62;22c", InternalEvent::PrimaryDeviceAttributes),
+            (
+                "\x1b[?62;22c",
+                InternalEvent::Event(Event::DeviceAttributes),
+            ),
             ("\r", key(KeyCode::Enter)),
         ];
         for begun in ["?", "?62;"] {

@@ -1263,9 +1263,14 @@ fn read_from(
             through_osc(osc, event, &mut events, messages);
         }
     }
-    // The terminal's answers first, then its clipboard's messages.
-    for event in replies.take(read, bytes.as_deref()) {
-        through_osc(osc, event, &mut events, messages);
+    if matches!(read, ct::Event::DeviceAttributes) {
+        // No key, and the end of nothing that's held or begun: it goes past both.
+        events.push(read);
+    } else {
+        // The terminal's answers first, then its clipboard's messages.
+        for event in replies.take(read, bytes.as_deref()) {
+            through_osc(osc, event, &mut events, messages);
+        }
     }
     // The Esc just read may have another behind it, held: this wait may be the one its rest ends.
     note_begun();
@@ -3165,6 +3170,10 @@ pub fn run(options: Options) -> io::Result<()> {
                     for event in events {
                         if let ct::Event::CellSize(width, height) = event {
                             late_cell = Some((usize::from(width), usize::from(height)));
+                            continue;
+                        }
+                        // The end of a question whose wait had stopped. It's no input.
+                        if matches!(event, ct::Event::DeviceAttributes) {
                             continue;
                         }
                         // Anything but the wheel or a passing pointer may change what's under a scroll.

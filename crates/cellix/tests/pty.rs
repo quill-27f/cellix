@@ -4221,6 +4221,42 @@ fn a_report_cut_twice_while_an_answer_is_owed_is_not_typed() {
     }
 }
 
+/// The terminal's device attributes come to the loop once each, in order with a cell's size said
+/// before them, and are no input: nothing is typed, and they end nothing that was under way. Here
+/// that's a colour whose rest, behind them, would be typed into the file.
+#[test]
+#[cfg(unix)]
+fn device_attributes_come_once_in_order_and_are_no_input() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let mut window = PixelWindow::start(&root, home.path(), "local", cache.path());
+    window.wait("no page", |w| w.says("hello from a file"));
+    let before = window.traced().len();
+    let size = window.says_wide(window.cell.0);
+    let whole = format!("{size}\x1b[?62;22c{size}\x1b[?6c");
+    window.screen.send(whole.as_bytes());
+    window.screen.send(b"\x1b]11;rgb:1010/");
+    window.screen.send(b"\x1b[?62;22c");
+    window.screen.send(b"1111/1414\x1b\\");
+    window.screen.send(b"\x1b[Fx");
+    window.wait("no key", |w| w.says("hello from a filex"));
+    let trace = window.traced();
+    let answers: Vec<_> = (trace[before..].lines())
+        .filter_map(|line| line.split_once("window read ").map(|(_, what)| what))
+        .filter(|what| ["CellSize", "DeviceAttributes"].contains(what))
+        .collect();
+    let [size, end] = ["CellSize", "DeviceAttributes"];
+    assert_eq!(answers, [size, end, size, end, end], "{trace}");
+    window.screen.send(b"\x13"); // Ctrl+S
+    window.wait("not saved", |w| w.says("Saved hello.txt"));
+    let saved = std::fs::read_to_string(root.join("hello.txt")).unwrap();
+    assert_eq!(saved, "hello from a filex\n");
+    window.screen.send(b"\x11");
+    window.screen.wait_exit();
+}
+
 /// How bright the editor's background is drawn, red, green and blue added up, once it's drawn.
 #[cfg(unix)]
 fn editor_brightness(screen: &Screen) -> u32 {

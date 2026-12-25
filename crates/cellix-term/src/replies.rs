@@ -28,7 +28,7 @@ const OSC_BODY: u16 = 64;
 /// The longest a graphics answer's body runs, as an error that names a file.
 const APC_BODY: u16 = 1024;
 /// The most parameter bytes an answer's CSI has.
-const CSI_LONG: u8 = 48;
+pub(crate) const CSI_LONG: u8 = 48;
 /// How the answers past ESC begin: the background's, `ESC ] 11 ;`, and the graphics', `ESC _ G
 /// i =`, which always carries the id it was asked with.
 const OSC_START: &[u8] = b"11;";
@@ -55,8 +55,13 @@ enum State {
         len: u8,
         theme: u8,
     },
-    /// The rest of a CSI whose start a wait read: up to its final byte, whatever it is.
-    CsiTail(u8),
+    /// The rest of a CSI whose start a wait read: up to its final byte, whatever it is. How much
+    /// of it that was, counted as there.
+    CsiTail {
+        private: bool,
+        dollar: bool,
+        len: u8,
+    },
     /// An OSC's or APC's body, so long, up to `ESC \` or BEL, and whether an ESC just came.
     Body { osc: bool, len: u16, esc: bool },
 }
@@ -103,11 +108,11 @@ impl State {
                 len,
                 theme,
             } => csi(private, dollar, len, theme, byte),
-            State::CsiTail(len) => match byte {
-                0x20..=0x3f if len < CSI_LONG => (State::CsiTail(len + 1), Step::Drop),
-                0x40..=0x7e => (State::Idle, Step::Drop),
-                _ => (State::Idle, Step::Over),
-            },
+            State::CsiTail {
+                private,
+                dollar,
+                len,
+            } => csi_tail(private, dollar, len, byte),
             State::Body { esc: true, .. } if byte == b'\\' => (State::Idle, Step::Drop),
             State::Body { esc: true, .. } => (State::Idle, Step::Over),
             State::Body { osc, len, .. } => match byte {
@@ -139,7 +144,7 @@ impl State {
     fn interrupt(&mut self) -> Step {
         let step = match self {
             State::Idle => Step::Pass,
-            State::Body { .. } | State::CsiTail(_) => Step::Over,
+            State::Body { .. } | State::CsiTail { .. } => Step::Over,
             _ => Step::Miss,
         };
         *self = State::Idle;
@@ -202,6 +207,26 @@ fn csi(private: bool, dollar: bool, len: u8, theme: u8, byte: u8) -> (State, Ste
         b'n' if theme == 5 && len == 6 => done,
         b't' if !private && len > 0 && !dollar => done,
         _ => (State::Idle, Step::Miss),
+    }
+}
+
+/// The next byte of a CSI whose start a wait read. The `?` and the `$` aren't among its numbers.
+fn csi_tail(private: bool, dollar: bool, len: u8, byte: u8) -> (State, Step) {
+    let more = |private, dollar, len| {
+        let state = State::CsiTail {
+            private,
+            dollar,
+            len,
+        };
+        (state, Step::Drop)
+    };
+    let numbers = len - u8::from(private);
+    match byte {
+        b'?' if len == 0 => more(true, false, 1),
+        b'$' if !dollar => more(private, true, len),
+        0x20..=0x3f if numbers < CSI_LONG && !dollar => more(private, false, len + 1),
+        0x40..=0x7e => (State::Idle, Step::Drop),
+        _ => (State::Idle, Step::Over),
     }
 }
 
@@ -409,7 +434,16 @@ impl Read {
     fn seed(&self) -> Option<State> {
         match self.0.state {
             State::Idle => None,
-            State::Csi { len, .. } => Some(State::CsiTail(len)),
+            State::Csi {
+                private,
+                dollar,
+                len,
+                ..
+            } => Some(State::CsiTail {
+                private,
+                dollar,
+                len,
+            }),
             state => Some(state),
         }
     }
@@ -496,7 +530,11 @@ mod tests {
     /// comes later is dropped: from every point in every answer.
     #[test]
     fn the_rest_of_an_answer_a_wait_began_is_dropped() {
-        for answer in ANSWERS {
+        // As long as they may be, too, with what isn't a number past that (codex-review on
+        // 1041eac99).
+        let long = ["c", "$y"].map(|end| format!("\x1b[?{}{end}", "1".repeat(48)).into_bytes());
+        let answers = ANSWERS.iter().map(|answer| answer.to_vec());
+        for answer in answers.chain(long) {
             for cut in 1..answer.len() {
                 let (started, rest) = answer.split_at(cut);
                 let mut read = Read::default();
@@ -512,7 +550,7 @@ mod tests {
                     out,
                     b"x",
                     "{:?} read up to {cut}",
-                    String::from_utf8_lossy(answer)
+                    String::from_utf8_lossy(&answer)
                 );
             }
         }

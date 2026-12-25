@@ -25,6 +25,7 @@ fn tmux_output(args: &[&str]) -> Option<String> {
 struct Reply {
     kitty: bool,
     cell: Option<(usize, usize)>,
+    cell_closed: bool,
     pixel_mouse: bool,
     paste_events: bool,
     light: Option<bool>,
@@ -162,6 +163,7 @@ fn query_terminal(out: &mut impl Write, asking: Asking, files: &str) -> io::Resu
     Ok(Reply {
         kitty: reply_has(&reply, format!("_Gi={QUERY_ID};OK").as_bytes()),
         cell: parse_cell_size(&reply),
+        cell_closed: cell_closed(&reply),
         pixel_mouse: reply_has(&reply, b"?1016;1$y") || reply_has(&reply, b"?1016;2$y"),
         paste_events: crate::clipboard::has_paste_events(&reply),
         light: parse_background_is_light(&reply),
@@ -302,13 +304,31 @@ fn reply_has(reply: &[u8], needle: &[u8]) -> bool {
     reply.windows(needle.len()).any(|w| w == needle)
 }
 
-/// A primary device attributes reply looks like `ESC [ ? ... c`.
+/// A primary device attributes reply looks like `ESC [ ? ... c`, with numbers and `;` between: a
+/// `c` typed behind a mode's report, which starts the same, doesn't make one.
 #[cfg(any(unix, test))]
 fn ends_device_attributes(reply: &[u8]) -> bool {
-    let Some(start) = reply.windows(3).rposition(|w| w == b"\x1b[?") else {
-        return false;
-    };
-    reply[start..].contains(&b'c')
+    let start = reply.windows(3).rposition(|w| w == b"\x1b[?");
+    start.is_some_and(|start| attributes_at(&reply[start..]).is_some())
+}
+
+/// How many characters of numbers the whole device attributes that begin here have, if they do.
+fn attributes_at(reply: &[u8]) -> Option<usize> {
+    let said = reply.strip_prefix(b"\x1b[?")?;
+    let numbers = said.iter().take_while(|b| matches!(b, b'0'..=b'9' | b';'));
+    let long = numbers.count();
+    let whole = said.first().is_some_and(u8::is_ascii_digit) && said.get(long) == Some(&b'c');
+    whole.then_some(long)
+}
+
+/// Whether the cell's size came whole before the first whole device attributes, whatever came
+/// between them, and they did come. Attributes longer than the loop takes any answer for don't
+/// count: it gives those back as keys, so they'd never close a question there.
+fn cell_closed(reply: &[u8]) -> bool {
+    let end = (0..reply.len()).find(|&at| {
+        attributes_at(&reply[at..]).is_some_and(|long| long <= crate::replies::CSI_LONG.into())
+    });
+    end.is_some_and(|end| parse_cell_size(&reply[..end]).is_some())
 }
 
 /// Works out what this terminal can do. Must run in raw mode, before input is read. Where
@@ -343,6 +363,7 @@ pub fn detect(var: impl Fn(&str) -> Option<String>, files: Option<&TileFiles>) -
             kitty_graphics,
             tmux_passthrough,
             cell: reply.cell,
+            cell_closed: reply.cell_closed,
             pixel_mouse: false,
             paste_events: false,
             light: reply.light,
@@ -363,6 +384,7 @@ pub fn detect(var: impl Fn(&str) -> Option<String>, files: Option<&TileFiles>) -
         kitty_graphics: reply.kitty,
         tmux_passthrough: false,
         cell: reply.cell,
+        cell_closed: reply.cell_closed,
         pixel_mouse: reply.pixel_mouse,
         paste_events: reply.paste_events && multiplexer == Multiplexer::None,
         light: reply.light,
@@ -411,6 +433,38 @@ mod tests {
         assert!(ends_device_attributes(b"\x1b_Gi=31;EBADF\x1b\\\x1b[?62c"));
         assert!(!ends_device_attributes(b"\x1b[?62"));
         assert!(!ends_device_attributes(b"\x1b_Gi=31;OK\x1b\\"));
+        // Keys typed before it came, one of them a c.
+        assert!(!ends_device_attributes(b"\x1b[?1016;2$yc"));
+        assert!(ends_device_attributes(b"\x1b[?1016;2$yc\x1b[?62;22c"));
+    }
+
+    #[test]
+    fn a_cells_size_is_closed_by_attributes_behind_it() {
+        // As a terminal answers, in one read, and Zellij with more between.
+        assert!(cell_closed(b"\x1b[6;37;17t\x1b[?62;22c"));
+        let whole = b"\x1b]11;rgb:1/1/1\x07\x1b[6;37;17t\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?6c";
+        assert!(cell_closed(whole));
+        for not in [
+            // The other way round, and then a size again: it can't be told whose that is.
+            b"\x1b[?62;22c\x1b[6;37;17t".as_slice(),
+            b"\x1b[?62;22c\x1b[6;37;17t\x1b[?62;22c",
+            // One of them alone, or not whole.
+            b"\x1b[?62;22c",
+            b"\x1b[6;37;17t",
+            b"\x1b[6;37;17t\x1b[?62;22",
+            b"\x1b[6;37;\x1b[?62;22c",
+            // A mode's report and a typed c.
+            b"\x1b[6;37;17t\x1b[?1016;2$yc",
+            b"\x1b[6;37;17t\x1b[?c",
+        ] {
+            assert!(!cell_closed(not), "{:?}", String::from_utf8_lossy(not));
+        }
+        // As long as the loop still takes them, and one longer, which ends the wait all the same.
+        for (long, closes) in [(48, true), (49, false)] {
+            let said = format!("\x1b[6;37;17t\x1b[?{}c", "6".repeat(long));
+            assert_eq!(cell_closed(said.as_bytes()), closes, "{long}");
+            assert!(ends_device_attributes(said.as_bytes()), "{long}");
+        }
     }
 
     #[test]

@@ -23783,5 +23783,12 @@
     "title": "A Send that isn't drawn is never pressed",
     "test": "a_send_that_isnt_drawn_is_never_pressed",
     "passes": true
+  },
+  {
+    "id": "device-attributes-come-once",
+    "milestone": 17,
+    "title": "The terminal's device attributes come to the window's loop once each, in order with a cell's size, and type nothing",
+    "test": "device_attributes_come_once_in_order_and_are_no_input",
+    "passes": false
   }
 ]
