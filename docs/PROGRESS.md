@@ -10120,8 +10120,7 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - A folder's lock was let go of only by closing it, the third of its kind after the hosts' locks and the lead's mark. A server lets go before its last launch is over, and a process just being started has the lock open still: the next server, which tries once, took the folder for served and ended without a word. It's unlocked outright now, and so is the look at whether a folder is served.
 - The other locks that are only closed were read. They wait for the lock, or look again at the next open, so nobody is told anything wrong by them.
-- **Not compiled, and no test has run.** Its row is false.
-- **Not compiled, and no test has run**: nothing goes in the guard until 0.41.4 is out. Its rows are false.
+- Checked: "What 0.41.6's stop is proven by", below.
 
 ## 2026-12-25 · What a server started is known from its first moment (#347's ledger, claude-stop)
 
@@ -10137,7 +10136,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - Missing till the gate's commit, which needs the same harness: tests through the real broker, of a watch that fails just after its start, and of a lead whose host is silent.
 - That a program ended and that its host was let go are kept apart: the broker's watcher may hear the first, and the host then waits with its last output for the workspace, which still joins it.
 - A stop does what it did: it doesn't look here yet (the next commit).
-- **Not compiled, and no test has run.** Its rows are false.
+- Checked: "What 0.41.6's stop is proven by", below.
 
 ## 2026-12-25 · A stop reaches what was only just started (#347's gate, claude-stop)
 
@@ -10152,13 +10151,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - At a logout Desktop asked a workspace with nothing known to run to stop. With an agent just started that Stop is refused now, which would have cancelled the logout. It asks to keep instead, and an agent with no tab yet counts as one that can be kept. Unsaved files are still asked about, as before.
 - Names and numbers were read one after the other, so an agent begun between was agreed to without its name being shown, and a quit with nothing to ask took it in silently (codex-review). The question, Desktop's token, `server ls` and a quit's last step each use one look now, and such a quit asks.
 - codex-review's read of the whole gate, 2 to 9, each with a test: a lead refused as a stop began left its revision opening till a restart; one that answered just as a stop was decided was never told to stop; a waiting Stop and Quit ended work after a Cancel, a Keep Running or its window going; an old Stop question covered what came since; a stop went on for a command that had gone; an agent whose host was killed was in no listing; Desktop and `server ls` promised the end of one that doesn't answer; and an ACP agent started past the gate, and again under the same number.
-- The wire is 1.47 for that: its golden file has to be written with the first run.
+- The wire is 1.47 for that: its golden file is written at the join with #381, which adds to 1.47 too.
 - codex-review's second read, 1 to 5, each with a test: a window that went as its quit was decided still had it done; a stop agreed to before a host was lost covered it, where one lost now counts as another to a stop and one reached at last doesn't; Desktop's question took one workspace's silent agent for another's, and still promised the end of running jobs.
 - A Desktop from before 1.47 can't read what may run on, so it's said with the name there: "lead (not answering, may run on)".
 - **Known limit:** a `cellix server ls` or `stop` from before this lists such an agent as any other and says a stop ends it. The server can't tell which command asks, and the names are part of what its token stands for.
 - On 0.41.5's line: what Don't Save threw away goes from the disk in the same step a stop is decided in, after its last look, and that answer goes with a waiting quit that's taken back. Whoever asked is looked at again just before that copy takes the last one's place, and once more after it: gone by then, nothing stops and the edits stay, or are put back (codex-review). A lead's launch is entered before its opening is marked, and one refused at its spawn can be opened again at once.
-- **Not compiled, and no test has run.** Its rows are false.
-- Joined with 0.41.5's notebook stop (#322): what a stop lists has the cells that run in the same look, and a server's stop the idle kernels too. The kernels end only once a server's stop is decided, as `cellix server stop` asks for one, so one that's refused ends no cell, and before any agent is told. A window's Stop and Quit still ends the cells it named before its agents are decided, as what they print last is part of what it asks about saving. Where what a server's stop leaves can't be written, it's undone: the server stays, no agent is stopped or noted as one that may run on, agents may be started again, and the cells' last results are kept by the next stop. It says cells were stopped only where some ran, and notes nothing of their results for the next open while it stays (codex-review). Not compiled, and its tests haven't run.
+- Checked: "What 0.41.6's stop is proven by", below.
+- Joined with 0.41.5's notebook stop (#322): what a stop lists has the cells that run in the same look, and a server's stop the idle kernels too. The kernels end only once a server's stop is decided, as `cellix server stop` asks for one, so one that's refused ends no cell, and before any agent is told. A window's Stop and Quit still ends the cells it named before its agents are decided, as what they print last is part of what it asks about saving. Where what a server's stop leaves can't be written, it's undone: the server stays, no agent is stopped or noted as one that may run on, agents may be started again, and the cells' last results are kept by the next stop. It says cells were stopped only where some ran, and notes nothing of their results for the next open while it stays (codex-review).
 
 ## 2026-12-25 · Two tests of a server's last words no longer race a clock (claude-stop)
 
@@ -10166,7 +10165,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - The end is now said as the wait looks, once the word is seen to have failed, and that moment is handed in. That Cellix's own is left, and counts from the failure, is proven by how long it waits at least, which no slowness breaks.
 - `an_end_waits_for_an_agent_only_where_its_host_cant_settle_its_record` started its clock after its thread: corrected too.
 - The same lateness is in Cellix, by reading: where an agent ends by itself just as it's told to stop, and what it says is read more than 100 ms after, it's named as what may still run. Not changed here.
-- Unverified: not compiled yet, and no test has run.
+- Checked: "What 0.41.6's stop is proven by", below.
 
 ## 2026-12-25 · An agent that just ended isn't said to maybe run (claude-stop)
 
@@ -10175,4 +10174,16 @@ argument". An attach that was taken by a server that then went was said to have 
 - Any connection to that host counts, by its token; of hosts from before tokens only the same connection.
 - A stop now takes up to that deadline, no longer 100 ms, where the word failed and the host still lives and says nothing, as one with 16 MB unread.
 - `a_late_failure_leaves_a_moment_to_hear_the_end_within_the_deadline` is `a_failed_word_is_waited_on_while_its_host_is_still_read` now: there's no moment any more.
-- Unverified: not compiled, and no test has run. Its rows are false.
+- Checked: "What 0.41.6's stop is proven by", below.
+
+## 2026-12-25 · What 0.41.6's stop is proven by (#347, claude-stop)
+
+- On the Mac, at 572c3a180 with the Windows cfgs below: fmt and Clippy clean, 227 of 227 by name and by module, and at 572c3a180 Desktop's own fmt, Clippy and 26 tests of the files it touches. Its 48 rows are true.
+- The first compile found four faults two readings had missed. Three were joins git made without a conflict: two names 0.41.5 had taken too, and a new caller of a function this had replaced.
+- Seven tests were wrong, none of them for a fault in Cellix; codex-review read each. `a_stop_agreed_to_before_a_host_was_lost_never_covers_it`, `a_stop_of_whatever_runs_never_covers_what_has_no_tab` and `a_stop_that_cant_write_what_it_leaves_is_undone` acknowledged a frame on a connection a refusal closes on purpose. `a_window_that_goes_during_the_last_write_loses_nothing`, `dont_save_goes_with_the_waiting_quit_it_was_said_for` and `what_dont_save_threw_away_goes_only_as_the_stop_is_decided` pressed Don't Save in a served window that had never acknowledged showing it, where no press counts: they answer by the button's name now, and that guard has tests of its own. `an_agent_whose_tab_failed_is_known_at_once_and_comes_back` expected an agent in a host to end with its window: it's stopped as Cellix's own.
+- Two more, `a_stop_ends_nothing_for_a_command_that_went_during_the_write` and `a_stop_refused_at_its_last_look_ends_no_cell`, were red only on a busy machine. A stop asked over a connection timed its two seconds by the real clock, and the step that settles it goes by its own. It goes by the step's now, from the first that settles it, which can only shorten the wait. Held up 1.5 s, both are red on the old clock and green on this one.
+- 31 breaks, each behind a switch, in two builds, turned their own tests red: 14 of the gate, 14 of the ledger, three of those through the real server too, two of the last words and one of the folder's lock. 0.41.5 itself, with an agent's end heard 300 ms late, named it as what may still run.
+- **Not proven red:** that a server a window had opened stays for a silent agent *by the ledger*. In `a_server_ends_after_its_agents_host_was_killed_and_stays_for_a_silent_one` the agent has a tab, which keeps the server as well, so the test stays green without the ledger. `a_server_no_window_ever_opened_ends_after_its_leads_host_was_killed` has no tab, and is red without it.
+- **Not proven by a test:** that hosts that say nothing hold an open up for two seconds at most. The test proves they're all asked at once and that it waits, not that it stops waiting by then.
+- A trial build for Windows found `hold::shown` called where it was unix's alone, and an import only unix uses. By reading, three helpers only unix tests call would be next, as dead code: they're unix's now too. Everything unix-only that the new tests use is behind the same cfg.
+- **Not run:** Linux, Windows with these cfgs, the whole suites, `harness/x verify` and wire 1.47's golden.

@@ -23789,335 +23789,335 @@
     "milestone": 17,
     "title": "A server can start as soon as the one before has let its folder go",
     "test": "a_folders_lock_is_free_once_let_go_though_a_child_has_it_open",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-failed-start-kept",
     "milestone": 17,
     "title": "A start that failed though its program may run is known until it answers, and taken once (#347)",
     "test": "a_failed_start_that_may_have_run_stays_until_it_answers",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-first-scan-bounded",
     "milestone": 17,
     "title": "Hosts that don't answer hold up a workspace that opens for two seconds at most, all together (#347)",
     "test": "silent_hosts_hold_up_an_open_once_all_together",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-lost-tried-again",
     "milestone": 17,
     "title": "An agent whose connection went is looked for again, and one whose tab was closed isn't (#347)",
     "test": "a_lost_connection_is_tried_again_and_a_closed_tab_isnt",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-late-join-settles-card",
     "milestone": 17,
     "title": "A host that answers late takes the place of its own card, never beside it (#347)",
     "test": "a_host_that_answers_late_takes_the_place_of_its_own_card",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-killed-host-server-ends",
     "milestone": 17,
     "title": "A server ends with its last window after its agent's host was killed, and stays for one that's only silent (#347)",
     "test": "a_server_ends_after_its_agents_host_was_killed_and_stays_for_a_silent_one",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-killed-host-still-known",
     "milestone": 17,
     "title": "An agent whose host was killed keeps no server alive and is still known (#347)",
     "test": "a_killed_hosts_agent_put_aside_keeps_no_server_but_is_still_known",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-late-open-shows-last-words",
     "milestone": 17,
     "title": "A workspace that opens late shows the last words of an agent only the broker heard end (#347)",
     "test": "a_workspace_that_opens_late_shows_what_only_a_watcher_heard_end",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-no-window-killed-host",
     "milestone": 17,
     "title": "A server no window ever opened ends after its lead's host was killed, and stays for a silent one (#347)",
     "test": "a_server_no_window_ever_opened_ends_after_its_leads_host_was_killed",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-no-unread-connection",
     "milestone": 17,
     "title": "An agent started with no window isn't held back by a connection nobody reads (#347)",
     "test": "nothing_connects_before_a_workspace_is_there_to_read",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-unnamed-place-taken",
     "milestone": 17,
     "title": "A host that took an older one's place is never taken for it (#347)",
     "test": "a_host_that_took_an_unnamed_ones_place_is_never_had_as_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-failed-tab-comes-back",
     "milestone": 17,
     "title": "An agent whose tab couldn't be made is known at once and gets its tab (#347)",
     "test": "an_agent_whose_tab_failed_is_known_at_once_and_comes_back",
-    "passes": false
+    "passes": true
   },
   {
     "id": "ledger-late-tab-name",
     "milestone": 17,
     "title": "A tab that comes late has the name the person gave it (#347)",
     "test": "a_tab_that_comes_late_has_the_name_the_person_gave_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-start-or-stop",
     "milestone": 17,
     "title": "An agent let in just before a stop is named by it or never started (#347)",
     "test": "a_start_let_in_before_a_stop_is_named_by_it_or_never_spawned",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-own-number",
     "milestone": 17,
     "title": "One stop never opens or uses another's gate (#347)",
     "test": "one_stop_never_opens_or_uses_anothers_gate",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-listed-same",
     "milestone": 17,
     "title": "An agent is listed the same before and after it has its tab (#347)",
     "test": "what_starts_as_a_stop_is_listed_is_the_same_once_it_has_its_tab",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-stop-waits",
     "milestone": 17,
     "title": "A stop waits for what was just started and says what may run on (#347)",
     "test": "a_stop_names_what_was_just_started_waits_for_it_and_says_it_may_run_on",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-asker-gone",
     "milestone": 17,
     "title": "A stop that waits ends nothing once its asker has gone (#347)",
     "test": "a_waiting_stop_goes_with_its_asker",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-whatever",
     "milestone": 17,
     "title": "A stop of whatever runs never covers an agent nobody was told of (#347)",
     "test": "a_stop_of_whatever_runs_never_covers_what_has_no_tab",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-window-quit",
     "milestone": 17,
     "title": "Windows still take input while a Stop and Quit waits (#347)",
     "test": "a_windows_stop_waits_with_the_windows_still_taking_input",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-keep-at-once",
     "milestone": 17,
     "title": "Keeping never waits for an agent with no tab yet, and it counts as kept (#347)",
     "test": "keeping_never_waits_for_what_has_no_tab",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-logout-keeps",
     "milestone": 17,
     "title": "A logout keeps an agent Desktop hasn't heard of yet (#347)",
     "test": "a_logout_keeps_an_agent_desktop_has_not_heard_of",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-question-one-look",
     "milestone": 17,
     "title": "An agent begun as the Stop question is made is never agreed to unseen (#347)",
     "test": "an_agent_begun_as_the_stop_question_is_made_is_never_agreed_to_unseen",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-quiet-quit-asks",
     "milestone": 17,
     "title": "A quit with nothing to ask takes in no agent begun meanwhile (#347)",
     "test": "a_quit_with_nothing_to_ask_takes_no_agent_begun_meanwhile",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-listing-one-look",
     "milestone": 17,
     "title": "A listing names each agent its token stands for (#347)",
     "test": "a_listing_names_each_agent_its_token_stands_for",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-quit-lets-go",
     "milestone": 17,
     "title": "A quit under way is let go for an agent begun since (#347)",
     "test": "a_quit_under_way_lets_go_for_an_agent_begun_since",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-lead-again",
     "milestone": 17,
     "title": "A lead refused as the workspace stops can be opened again at once (#347)",
     "test": "a_lead_refused_as_the_workspace_stops_can_be_opened_again",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-answers-late",
     "milestone": 17,
     "title": "An agent that answers as a stop is decided is told to stop (#347)",
     "test": "an_agent_that_answers_as_a_stop_is_decided_is_told_to_stop",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-quit-taken-back",
     "milestone": 17,
     "title": "A waiting Stop and Quit taken back ends nothing (#347)",
     "test": "a_waiting_quit_taken_back_ends_nothing_at_its_deadline",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-old-question",
     "milestone": 17,
     "title": "An old Stop question never covers what came since (#347)",
     "test": "an_old_stop_question_never_covers_what_came_since",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-command-gone",
     "milestone": 17,
     "title": "A stop ends nothing for a command that has gone (#347)",
     "test": "a_stop_ends_nothing_for_a_command_that_went_during_the_write",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-killed-host",
     "milestone": 17,
     "title": "A stop names an agent whose host was killed (#347)",
     "test": "a_stop_names_an_agent_whose_host_was_killed",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-desktop-apart",
     "milestone": 17,
     "title": "Desktop's question names apart what may run on (#347)",
     "test": "the_close_question_names_apart_what_may_run_on",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-listing-apart",
     "milestone": 17,
     "title": "A server's listing never promises the end of what doesn't answer (#347)",
     "test": "a_stop_never_promises_the_end_of_what_does_not_answer",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-acp-again",
     "milestone": 17,
     "title": "An ACP agent started again is never covered by an older stop (#347)",
     "test": "an_acp_agent_started_again_is_never_covered_by_an_older_stop",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-wire-both-ways",
     "milestone": 17,
     "title": "What may run on reads across 1.46 and 1.47 both ways (#347)",
     "test": "what_may_run_on_reads_across_1_46_and_1_47_both_ways",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-facts-both-ways",
     "milestone": 17,
     "title": "A server's facts read across versions both ways (#347)",
     "test": "what_may_run_on_reads_across_versions_both_ways",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-window-gone",
     "milestone": 17,
     "title": "A Stop and Quit ends nothing for a window that has gone (#347)",
     "test": "a_quit_ends_nothing_for_a_window_that_went_during_the_write",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-host-lost",
     "milestone": 17,
     "title": "A stop agreed to before a host was lost never covers it (#347)",
     "test": "a_stop_agreed_to_before_a_host_was_lost_never_covers_it",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-older-window",
     "milestone": 17,
     "title": "An older window is told by name what a stop may not reach (#347)",
     "test": "an_older_window_is_told_by_name_what_a_stop_may_not_reach",
-    "passes": false
+    "passes": true
   },
   {
     "id": "gate-desktop-silent",
     "milestone": 17,
     "title": "Closing a workspace never promises the end of a silent agent (#347)",
     "test": "closing_a_workspace_never_promises_the_end_of_a_silent_agent",
-    "passes": false
+    "passes": true
   },
   {
     "id": "stop-discards-last",
     "milestone": 17,
     "title": "What Don't Save threw away goes from the disk only as a Stop and Quit is decided",
     "test": "what_dont_save_threw_away_goes_only_as_the_stop_is_decided",
-    "passes": false
+    "passes": true
   },
   {
     "id": "stop-discards-taken-back",
     "milestone": 17,
     "title": "Don't Save said for a Stop and Quit that's taken back throws nothing away later",
     "test": "dont_save_goes_with_the_waiting_quit_it_was_said_for",
-    "passes": false
+    "passes": true
   },
   {
     "id": "stop-asker-gone-in-the-write",
     "milestone": 17,
     "title": "A window that goes during the last write of its Stop and Quit ends nothing and loses no edits",
     "test": "a_window_that_goes_during_the_last_write_loses_nothing",
-    "passes": false
+    "passes": true
   },
   {
     "id": "stop-refused-ends-no-cell",
     "milestone": 17,
     "title": "A server's stop, as `cellix server stop` asks for, that's refused at its last look ends no notebook cell",
     "test": "a_stop_refused_at_its_last_look_ends_no_cell",
-    "passes": false
+    "passes": true
   },
   {
     "id": "stop-undone-where-results-unkept",
     "milestone": 17,
     "title": "A server's stop that can't write what it leaves is undone: no agent is told to stop, agents may be started again, and a notebook's last results are kept by the next stop",
     "test": "a_stop_that_cant_write_what_it_leaves_is_undone",
-    "passes": false
+    "passes": true
   },
   {
     "id": "end-read-late-is-heard",
     "milestone": 17,
     "title": "An agent that ended just as it was told to stop isn't said to maybe run, however late a busy machine reads its end",
     "test": "an_end_read_long_after_the_word_to_stop_failed_is_still_heard",
-    "passes": false
+    "passes": true
   },
   {
     "id": "failed-word-waits-on-reading",
     "milestone": 17,
     "title": "After a word to stop fails, all its host still says is read, within the one deadline, before its agent is named as what may still run",
     "test": "a_failed_word_is_waited_on_while_its_host_is_still_read",
-    "passes": false
+    "passes": true
   }
 ]

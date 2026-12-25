@@ -235,7 +235,7 @@ impl App {
     }
 
     /// What the question that's up says.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn question_for_test(&self) -> Option<String> {
         self.asking.as_ref().map(|asking| asking.detail.clone())
     }
@@ -252,7 +252,7 @@ impl App {
     }
 
     /// Answers the Stop question that's up with Stop, or with Cancel.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn answer_stop_for_test(&mut self, stop: bool) {
         let asking = self.asking.take().expect("SET-UP: no question is up");
         let (_, choice) = (asking.buttons.into_iter())

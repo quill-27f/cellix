@@ -1,6 +1,8 @@
 //! `cellix server`: the workspace servers on this machine, and restarting or stopping them, as
 //! after an update the server of a workspace still runs the old program (#116).
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 pub const HELP: &str = "\

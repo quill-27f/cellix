@@ -11892,7 +11892,7 @@ impl App {
     }
 
     /// Runs the cells of the notebook in front with `command` for their kernel's runner.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn run_cells_for_test(&mut self, command: Vec<String>) {
         self.kernel_command = Some(command);
         self.run(Command::RunAllCells);

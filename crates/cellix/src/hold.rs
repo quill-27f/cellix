@@ -950,7 +950,6 @@ pub fn mark_project(project: &Path) {
 
 /// A name from another process or its notes, as a command prints it: one with a control
 /// character in it could write anything to the person's terminal, and isn't printed.
-#[cfg(unix)]
 pub fn shown(name: &str) -> String {
     if name.chars().any(char::is_control) {
         return "one whose name can't be shown".into();
