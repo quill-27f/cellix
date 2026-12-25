@@ -75,6 +75,8 @@ pub enum Event {
     Output(usize, Value),
     Clear(usize),
     Done(usize, Option<u64>),
+    /// The runner has ended, and has no more to say.
+    Gone,
 }
 
 fn event_of(line: &str) -> Option<Event> {
@@ -138,6 +140,8 @@ pub struct Kernel {
     child: Child,
     input: Option<ChildStdin>,
     pub events: Receiver<Event>,
+    /// Whether it takes cells yet.
+    pub ready: bool,
 }
 
 impl Kernel {
@@ -173,11 +177,13 @@ impl Kernel {
                     return;
                 }
             }
+            let _ = sender.send(Event::Gone);
         });
         Ok(Self {
             child,
             input,
             events,
+            ready: false,
         })
     }
 

@@ -21444,5 +21444,110 @@
     "title": "A discard in a run for another program only asks whether to (#309)",
     "test": "a_discard_in_a_run_for_another_program_only_asks_whether_to",
     "passes": true
+  },
+  {
+    "id": "notebook-run-cell",
+    "milestone": 17,
+    "title": "A running cell's result never lands in another cell (#304)",
+    "test": "a_running_cells_result_never_lands_in_another_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-new-cell",
+    "milestone": 17,
+    "title": "A running cell's result follows it past a new cell (#304)",
+    "test": "a_running_cells_result_follows_it_past_a_new_cell",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-changed-file",
+    "milestone": 17,
+    "title": "Nothing runs where the file changed as new cells were written (#304)",
+    "test": "nothing_runs_where_the_file_changed_as_new_cells_were_written",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-edited",
+    "milestone": 17,
+    "title": "A result never lands under code edited since it ran (#304)",
+    "test": "a_result_never_lands_under_code_edited_since_it_ran",
+    "passes": true
+  },
+  {
+    "id": "notebook-run-finished",
+    "milestone": 17,
+    "title": "A finished cell's result outlives a reload while another runs (#304)",
+    "test": "a_finished_cells_result_outlives_a_reload_while_another_runs",
+    "passes": true
+  },
+  {
+    "id": "notebook-results-unsaved",
+    "milestone": 17,
+    "title": "Results that aren't saved leave their tab unsaved (#304)",
+    "test": "results_that_arent_saved_leave_their_tab_unsaved",
+    "passes": true
+  },
+  {
+    "id": "notebook-last-output-kept",
+    "milestone": 17,
+    "title": "A running cell's last output stays in its file until the run is done (#304)",
+    "test": "a_running_cells_last_output_stays_in_its_file_until_the_run_is_done",
+    "passes": true
+  },
+  {
+    "id": "notebook-output-old-code",
+    "milestone": 17,
+    "title": "What a cell printed is never saved under code edited before it was done (#304)",
+    "test": "what_a_cell_printed_is_never_saved_under_code_edited_before_it_was_done",
+    "passes": true
+  },
+  {
+    "id": "notebook-one-run",
+    "milestone": 17,
+    "title": "A cell still running isn't run again (#304)",
+    "test": "a_cell_still_running_isnt_run_again",
+    "passes": true
+  },
+  {
+    "id": "notebook-result-outlives-rerun",
+    "milestone": 17,
+    "title": "A finished result not yet saved outlives a run that printed nothing (#304)",
+    "test": "a_finished_result_not_yet_saved_outlives_a_run_that_printed_nothing",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-ended",
+    "milestone": 17,
+    "title": "What a cell printed before its kernel ended is saved as partial (#304)",
+    "test": "what_a_cell_printed_before_its_kernel_ended_is_saved_as_partial",
+    "passes": true
+  },
+  {
+    "id": "notebook-failed-not-rerun",
+    "milestone": 17,
+    "title": "A cell whose result couldn't be saved isn't run again (#304)",
+    "test": "a_cell_whose_result_couldnt_be_saved_isnt_run_again",
+    "passes": true
+  },
+  {
+    "id": "notebook-failed-save-kept",
+    "milestone": 17,
+    "title": "A result a save failed on is kept until a save succeeds (#304)",
+    "test": "a_result_a_save_failed_on_is_kept_until_a_save_succeeds",
+    "passes": true
+  },
+  {
+    "id": "notebook-restart-keeps-log",
+    "milestone": 17,
+    "title": "Restarting the kernel keeps what was printed (#304)",
+    "test": "restarting_the_kernel_keeps_what_was_printed",
+    "passes": true
+  },
+  {
+    "id": "notebook-last-result-asked",
+    "milestone": 17,
+    "title": "A result that comes as its tab closes is asked about (#304)",
+    "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
+    "passes": true
   }
 ]

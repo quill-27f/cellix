@@ -985,6 +985,38 @@ fn engines_for(name: Option<&str>, vim_may_use_neovim: bool) -> (Option<Vim>, Op
     (vim, neovim)
 }
 
+/// Cells by the numbers a person counts them by, with the word for one or for many.
+fn cells_said<'a>(cells: &[usize], one: &'a str, many: &'a str) -> (String, &'a str) {
+    let numbers: Vec<String> = cells.iter().map(|cell| (cell + 1).to_string()).collect();
+    match numbers.as_slice() {
+        [number] => (format!("Cell {number}"), one),
+        _ => (format!("Cells {}", numbers.join(", ")), many),
+    }
+}
+
+/// Which cells' results are only a part, or nothing where none is.
+fn partial_words(cells: &[usize]) -> String {
+    if cells.is_empty() {
+        return String::new();
+    }
+    let (cells, its) = cells_said(cells, "its", "their");
+    format!("{cells} hadn't finished: {its} output is partial")
+}
+
+/// Says that the results of `cells` in the notebook `name` have nowhere to go.
+fn dropped_words(name: &str, cells: &[usize]) -> String {
+    let mut cells: Vec<usize> = cells.iter().map(|cell| cell + 1).collect();
+    cells.sort_unstable();
+    cells.dedup();
+    let numbers: Vec<String> = cells.iter().map(ToString::to_string).collect();
+    let (words, were) = match numbers.as_slice() {
+        [_] => ("The result of cell", "was"),
+        _ => ("The results of cells", "were"),
+    };
+    let numbers = numbers.join(", ");
+    format!("{words} {numbers} {were} dropped: {name} changed there since it ran")
+}
+
 /// Asked before a change is turned down: Enter turns it down, Esc keeps it.
 const REJECT_ASK: &str = "Why reject it? Enter rejects, Esc keeps it";
 /// Said where a comment would have no reader (`takes_no_comment`).
@@ -2654,6 +2686,8 @@ pub struct App {
     pub(crate) turn_at: Option<u8>,
     /// A kernel for each notebook that has run something, by its file.
     kernels: HashMap<PathBuf, Kernel>,
+    /// The number of the last run sent to a kernel.
+    last_run: usize,
     /// The agents here as each other's, and their calls to each other under way.
     team: team::Team,
     /// What tells the folder's broker this app's words, once its team runs there.
@@ -2833,6 +2867,7 @@ impl App {
             comment_changes: None,
             kept_session: None,
             kernels: HashMap::new(),
+            last_run: 0,
             team: team::Team::default(),
             #[cfg(unix)]
             broker: None,
@@ -4213,27 +4248,75 @@ impl App {
 
     /// Sends cells to the kernel, marking them as running.
     fn send_cells(&mut self, cells: Vec<(Marker, String)>) {
-        let Some(file) = self.kernel_for_notebook() else {
+        // A cell has one run at a time: a second would clear what the first printed and mix with
+        // what's still to come. And a finished result that couldn't be saved is only here (#304).
+        self.save_results();
+        let (mut running, mut unsaved) = (Vec::new(), Vec::new());
+        let mut free: Vec<(usize, String)> = Vec::new();
+        let editor = self.editors.get(self.active());
+        let Some((editor, book)) = editor.and_then(|e| Some((e, e.notebook.as_ref()?))) else {
             return;
         };
         for (mark, code) in cells {
-            let Some(number) = mark.cell else {
-                continue;
-            };
+            match mark.cell {
+                Some(cell) if book.is_running(cell) => running.push(cell),
+                Some(cell) if book.waits_to_be_saved(cell) && editor.results_stuck() => {
+                    unsaved.push(cell);
+                }
+                Some(cell) if free.iter().all(|(other, _)| *other != cell) => {
+                    free.push((cell, code));
+                }
+                _ => {}
+            }
+        }
+        let mut notes = Vec::new();
+        if !running.is_empty() {
+            let (cells, are) = cells_said(&running, "is", "are");
+            notes.push(format!(
+                "{cells} {are} still running and can't be run again yet"
+            ));
+        }
+        if !unsaved.is_empty() {
+            let (cells, has) = cells_said(&unsaved, "has a result", "have results");
+            notes.push(format!(
+                "{cells} {has} that couldn't be saved: save the notebook to run it again"
+            ));
+        }
+        self.start_cells(free);
+        if !notes.is_empty() {
+            self.say(notes.join(". "));
+        }
+    }
+
+    fn start_cells(&mut self, cells: Vec<(usize, String)>) {
+        if cells.is_empty() {
+            return;
+        }
+        let Some(file) = self.kernel_for_notebook() else {
+            return;
+        };
+        for (number, code) in cells {
+            // Each run has a number of its own, never the cell's place: the file may be another
+            // by the time the kernel answers (#304).
+            self.last_run += 1;
+            let run = self.last_run;
             if let Some(book) = self.editor_mut().and_then(|e| e.notebook.as_mut()) {
-                book.clear_outputs(number);
-                book.running.push(number);
+                book.start(run, number, &code);
             }
             let Some(kernel) = self.kernels.get_mut(&file) else {
                 return;
             };
-            if let Err(e) = kernel.run(number, &code) {
-                self.say(format!("The kernel has gone: {e}"));
-                self.kernels.remove(&file);
-                return;
+            // It has ended: what it said before that is still to be read, and then that it's
+            // gone, which ends its runs.
+            if kernel.run(run, &code).is_err() {
+                break;
             }
         }
+        let ready = self.kernels.get(&file).is_some_and(|kernel| kernel.ready);
         if let Some(editor) = self.editor_mut() {
+            if let Some(book) = editor.notebook.as_mut().filter(|_| ready) {
+                book.begin_next();
+            }
             editor.refresh_page();
         }
     }
@@ -4295,6 +4378,43 @@ impl App {
         }
     }
 
+    /// Ends the runs of the notebook `file`, whose kernel has gone, and saves what they had
+    /// printed. Says `note`, and which results are only a part.
+    fn stop_cells(&mut self, file: &Path, note: &str) {
+        let editor = (self.editors.iter_mut()).find(|e| e.buffer.path() == Some(file));
+        let Some(editor) = editor else {
+            return;
+        };
+        let partial = (editor.notebook.as_mut()).map_or_else(Vec::new, Notebook::stop_runs);
+        let unsaved = editor.save_results();
+        editor.refresh_page();
+        let part = match partial_words(&partial) {
+            words if words.is_empty() => words,
+            words => format!(". {words}"),
+        };
+        let unsaved = unsaved.map_or_else(String::new, |why| format!(". {why}"));
+        self.say(format!("{note}{part}{unsaved}"));
+    }
+
+    /// Saves results that wait for the last of several cells, before a tab closes or Cellix
+    /// quits; those that can't be saved leave their tab unsaved, so it's asked about. What the
+    /// kernels have said by now counts, a last result among it.
+    fn save_results(&mut self) {
+        self.poll_kernels();
+        let unsaved: Vec<String> = (self.editors.iter_mut())
+            .filter_map(Editor::save_results)
+            .collect();
+        if let Some(why) = unsaved.into_iter().next() {
+            self.say(why);
+        }
+    }
+
+    /// Whether the tab in front holds what its file doesn't, its cells' results included.
+    fn tab_unsaved(&mut self) -> bool {
+        self.save_results();
+        (self.editors.get(self.active())).is_some_and(|e| e.buffer.is_dirty())
+    }
+
     /// Takes in what kernels have to say.
     fn poll_kernels(&mut self) -> bool {
         let files: Vec<PathBuf> = self.kernels.keys().cloned().collect();
@@ -4304,12 +4424,35 @@ impl App {
             for event in events {
                 changed = true;
                 self.kernel_event(&file, event);
+                // One that couldn't start says so, and then that it's gone.
+                if !self.kernels.contains_key(&file) {
+                    break;
+                }
             }
+        }
+        let mut note = None;
+        for editor in &mut self.editors {
+            let dropped = (editor.notebook.as_mut()).map_or_else(Vec::new, Notebook::take_dropped);
+            if !dropped.is_empty() {
+                note = Some(dropped_words(&editor.title(), &dropped));
+            }
+        }
+        if let Some(note) = note {
+            self.say(note);
+            changed = true;
         }
         changed
     }
 
     fn kernel_event(&mut self, file: &Path, event: KernelEvent) {
+        if event == KernelEvent::Gone {
+            self.kernels.remove(file);
+            self.stop_cells(
+                file,
+                "The kernel has ended, and starts again with the next cell",
+            );
+            return;
+        }
         let editor = self
             .editors
             .iter_mut()
@@ -4317,29 +4460,65 @@ impl App {
         let Some(editor) = editor else {
             return;
         };
+        // The one place a result is put in: its cell must hold the code that ran as it comes,
+        // whatever was edited, saved or replaced on disk since it was sent (#304).
+        let run = match &event {
+            KernelEvent::Output(run, _) | KernelEvent::Clear(run) | KernelEvent::Done(run, _) => {
+                Some(*run)
+            }
+            _ => None,
+        };
+        let at = run.and_then(|run| editor.notebook.as_ref()?.cell_of(run));
+        let code = at.and_then(|cell| editor.code_of(cell));
         let Some(book) = editor.notebook.as_mut() else {
             return;
         };
+        let cell = run.and_then(|run| book.takes(run, code.as_deref()));
         match event {
-            KernelEvent::Ready => {}
-            KernelEvent::Output(cell, output) => book.add_output(cell, output),
-            KernelEvent::Clear(cell) => book.clear_outputs(cell),
-            KernelEvent::Done(cell, count) => {
-                book.set_count(cell, count);
-                book.running.retain(|n| *n != cell);
+            KernelEvent::Ready => {
+                book.begin_next();
+                if let Some(kernel) = self.kernels.get_mut(file) {
+                    kernel.ready = true;
+                }
+            }
+            KernelEvent::Gone => {}
+            KernelEvent::Output(_, output) => {
+                if let Some(cell) = cell {
+                    book.add_output(cell, output);
+                }
+            }
+            KernelEvent::Clear(_) => {
+                if let Some(cell) = cell {
+                    book.clear_outputs(cell);
+                }
+            }
+            KernelEvent::Done(run, count) => {
+                if let Some(cell) = cell {
+                    book.set_count(cell, count);
+                }
+                book.finished(run);
+                book.begin_next();
                 // Outputs aren't in the text, so nothing else would ever write them.
-                if book.running.is_empty() && !editor.buffer.is_dirty() {
-                    let _ = editor.save();
+                if book.runs() == 0
+                    && let Some(why) = editor.save_results()
+                {
+                    editor.refresh_page();
+                    self.say(why);
+                    return;
                 }
             }
             KernelEvent::Missing | KernelEvent::Failed(_) => {
-                book.running.clear();
+                book.stop_runs();
+                let unsaved = editor.save_results();
                 editor.refresh_page();
                 self.kernels.remove(file);
                 if let KernelEvent::Failed(reason) = event {
                     self.say(format!("The kernel wouldn't start: {reason}"));
                 } else {
                     self.offer_jupyter(file);
+                }
+                if let Some(why) = unsaved {
+                    self.say(why);
                 }
                 return;
             }
@@ -11208,6 +11387,7 @@ impl App {
     /// asked again; what's busy and not agreed to is asked about; then the unsaved files; then
     /// it quits (Codex on #107's Stop fix, 2).
     fn quit_command(&mut self) {
+        self.save_results();
         // A quit begun in a window that isn't Desktop's is that window's own: no Desktop
         // window's earlier Stop is told of it (claude-desk's review of batch 14's fix 3).
         if !self.view.desktop {
@@ -14002,12 +14182,7 @@ impl App {
             }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),
-            Command::CloseTab
-                if self
-                    .editors
-                    .get(self.active())
-                    .is_some_and(|e| e.buffer.is_dirty()) =>
-            {
+            Command::CloseTab if self.tab_unsaved() => {
                 self.confirm_leaving(Leaving::CloseTab);
             }
             Command::OpenDiff if self.review.waiting().is_some() => self.reject_proposal(),
@@ -14097,12 +14272,11 @@ impl App {
                 }
             }
             Command::RestartKernel => {
+                // What it has said already counts.
+                self.poll_kernels();
                 if let Some(file) = self.active_file() {
                     self.kernels.remove(&file);
-                    self.say("The kernel will start again with the next cell");
-                }
-                if let Some(book) = self.editor_mut().and_then(|e| e.notebook.as_mut()) {
-                    book.running.clear();
+                    self.stop_cells(&file, "The kernel will start again with the next cell");
                 }
             }
             Command::ShowGuide => {
@@ -27355,6 +27529,7 @@ impl App {
     }
 
     fn close_tabs_except(&mut self, keep: Option<usize>) {
+        self.save_results();
         let path = keep.and_then(|i| {
             self.editors
                 .get(i)?
@@ -31810,7 +31985,7 @@ impl App {
             .active_file()
             .is_some_and(|f| self.kernels.contains_key(&f));
         let name = book.kernel();
-        match (started, book.running.len()) {
+        match (started, book.runs()) {
             (_, 0) if started => format!("{name}, idle"),
             (_, 0) => format!("{name}, not started"),
             (_, 1) => format!("{name}, running"),
@@ -55400,6 +55575,643 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
                 );
             }
         }
+    }
+
+    /// Every save of the file at `path` fails, on any system, as a folder stands where its new
+    /// text is written first. A read-only file is replaced all the same.
+    fn block_saves(path: &Path) {
+        fs::create_dir(path.with_extension("cellix-tmp")).unwrap();
+    }
+
+    /// As `fake_runner`, answering nothing until the test leaves a file named `go`.
+    fn held_runner(dir: &Path) -> Vec<String> {
+        runner_held_where(dir, "True")
+    }
+
+    /// `fake_runner`, that waits before the cells for which `which` holds.
+    fn runner_held_where(dir: &Path, which: &str) -> Vec<String> {
+        let command = fake_runner(dir, "{'ready': True}");
+        let begins = "    job = json.loads(line)\n";
+        holding(dir, begins, &format!("{begins}    if {which}: held()\n"));
+        command
+    }
+
+    /// Puts `new` for `old` in the stand-in runner, which can call `held` there: it waits for a
+    /// file named `go`, and never outlives the test, its folder or a bound.
+    fn holding(dir: &Path, old: &str, new: &str) {
+        const HELD: &str = "import atexit, json, os, sys, time
+def note(name):
+    with open(name, 'a') as file: file.write('x')
+note('began')
+atexit.register(note, 'ended')
+parent, last = os.getppid(), time.time() + 60
+def held():
+    while not os.path.exists('go'):
+        if os.getppid() != parent or time.time() > last or not os.path.exists('runner.py'):
+            sys.exit(1)
+        time.sleep(0.01)
+";
+        let script = dir.join("runner.py");
+        let body = fs::read_to_string(&script).unwrap();
+        assert!(body.contains(old));
+        fs::write(&script, format!("{HELD}{}", body.replace(old, new))).unwrap();
+    }
+
+    /// Ends the app before its folder goes, and sees that the one runner it had began and has ended.
+    fn end(dir: &TempDir, app: App) {
+        fs::write(dir.path().join("go"), "").unwrap();
+        drop(app);
+        let count = |name| fs::read(dir.path().join(name)).unwrap_or_default().len();
+        let last = std::time::Instant::now() + BACKGROUND;
+        while count("began") == 0 || count("ended") < count("began") {
+            let (began, ended) = (count("began"), count("ended"));
+            assert!(
+                std::time::Instant::now() < last,
+                "{began} began, {ended} ended"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        assert_eq!(count("began"), 1, "one runner for the test's one notebook");
+    }
+
+    /// Where the cells of the file at `path` printed something, and what.
+    fn outputs_in(path: &Path) -> Vec<String> {
+        let json: Value = serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
+        (json["cells"].as_array().unwrap().iter())
+            .map(|c| c["outputs"].to_string())
+            .collect()
+    }
+
+    /// A notebook replaced on disk while a cell runs: the result goes to that cell only where
+    /// it's surely the same one, by an id only it has in both, with the same code and no newer
+    /// results; else the file stays as it is, and that's said. It went to whatever cell had the
+    /// place, and ended Cellix where none had (#304).
+    #[test]
+    fn a_running_cells_result_never_lands_in_another_cell() {
+        let (a, b) = (Some("a"), Some("b"));
+        let with = |key: &str, value: Value| {
+            let book = book_of(&[("first()", a), ("second()", b)]);
+            let mut json: Value = serde_json::from_str(&book).unwrap();
+            json["cells"][1][key] = value;
+            json.to_string()
+        };
+        let printed =
+            serde_json::json!([{"output_type": "stream", "name": "stdout", "text": "theirs"}]);
+        let turned = |a, b| book_of(&[("second()", b), ("first()", a)]);
+        for (ids, now, lands) in [
+            ((None, None), book_of(&[("first()", None)]), None),
+            ((None, None), turned(None, None), None),
+            ((a, b), book_of(&[("first()", a)]), None),
+            ((a, b), turned(a, b), Some(0)),
+            ((a, b), book_of(&[("second()", b), ("second()", b)]), None),
+            ((b, b), book_of(&[("first()", a), ("second()", b)]), None),
+            ((a, Some("")), turned(a, Some("")), None),
+            (
+                (a, b),
+                with("source", serde_json::json!(["changed()"])),
+                None,
+            ),
+            ((a, b), with("outputs", printed), None),
+            ((a, b), with("execution_count", serde_json::json!(7)), None),
+            (
+                (a, b),
+                with("metadata", serde_json::json!({"tags": ["x"]})),
+                Some(1),
+            ),
+        ] {
+            let before = book_of(&[("first()", ids.0), ("second()", ids.1)]);
+            let (dir, mut app) = data_app("run.ipynb", &before);
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(held_runner(dir.path()));
+            let (x, y) = find(&screen(&app), "second()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            assert!(screen(&app).text().contains("Running"));
+            fs::write(&path, &now).unwrap();
+            app.editors[0].reload().unwrap();
+            let runs = app.editors[0].notebook.as_ref().unwrap().runs();
+            assert_eq!(runs, usize::from(lands.is_some()), "{now}");
+            fs::write(dir.path().join("go"), "").unwrap();
+            match lands {
+                Some(cell) => {
+                    cell_ran(&mut app, "ran: second()");
+                    cell_ran(&mut app, "idle");
+                    let printed = outputs_in(&path);
+                    for (at, text) in printed.iter().enumerate() {
+                        assert_eq!(text.contains("ran: second()"), at == cell, "{printed:?}");
+                    }
+                }
+                None => {
+                    cell_ran(&mut app, "The result of cell 2 was dropped");
+                    assert!(!screen(&app).text().contains("ran: second()"));
+                    assert_eq!(fs::read_to_string(&path).unwrap(), now);
+                }
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// Another program's file put there the moment new cells are written, or theirs deleted:
+    /// nothing runs by the numbers of cells that aren't there, the person is asked, and the new
+    /// cell, which is nowhere else, keeps its tab unsaved through Cancel and Close (#304).
+    #[test]
+    fn nothing_runs_where_the_file_changed_as_new_cells_were_written() {
+        for command in [Command::RunCell, Command::RunAllCells] {
+            for deleted in [false, true] {
+                let book = book_of(&[("first()", None), ("second()", None)]);
+                let (dir, mut app) = data_app("run.ipynb", &book);
+                let path = dir.path().join("run.ipynb");
+                app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+                let (x, y) = find(&screen(&app), "first()");
+                app.handle(mouse(MouseKind::Left, x, y));
+                app.editors[0].insert_cell(true);
+                typed(&mut app, "fresh()");
+                let theirs = book_of(&[("theirs()", None)]);
+                let (at, text) = (path.clone(), theirs.clone());
+                crate::editor::AFTER_NUMBERED.with(|hook| {
+                    *hook.borrow_mut() = Some(Box::new(move || {
+                        if deleted {
+                            fs::remove_file(&at).unwrap();
+                        } else {
+                            fs::write(&at, &text).unwrap();
+                        }
+                    }));
+                });
+                app.run(command);
+                assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+                assert!(app.kernels.is_empty(), "nothing was sent");
+                let asked = screen(&app).text();
+                let words = if deleted {
+                    "was deleted on disk"
+                } else {
+                    "changed on disk"
+                };
+                assert!(asked.contains(words), "{asked}");
+                key(&mut app, Key::Esc);
+                assert!(app.active_text().unwrap().contains("fresh()"));
+                app.run(Command::CloseTab);
+                let asked = screen(&app).text();
+                assert!(asked.contains("Save changes to run.ipynb"), "{asked}");
+                if deleted {
+                    assert!(!path.exists());
+                } else {
+                    assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+                }
+            }
+        }
+    }
+
+    /// The code of a running cell edited meanwhile, saved plainly or as another new cell is run:
+    /// the old code's result is never put, or saved, under the new code (#304).
+    #[test]
+    fn a_result_never_lands_under_code_edited_since_it_ran() {
+        for with_new_cell in [false, true] {
+            let book = book_of(&[("old()", Some("a")), ("second()", Some("b"))]);
+            let (dir, mut app) = data_app("run.ipynb", &book);
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(held_runner(dir.path()));
+            let (x, y) = find(&screen(&app), "old()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            typed(&mut app, "very_");
+            if with_new_cell {
+                app.editors[0].insert_cell(true);
+                typed(&mut app, "fresh()");
+                app.run(Command::RunCell);
+            } else {
+                app.run(Command::Save);
+            }
+            fs::write(dir.path().join("go"), "").unwrap();
+            cell_ran(
+                &mut app,
+                if with_new_cell {
+                    "ran: fresh()"
+                } else {
+                    "was dropped"
+                },
+            );
+            cell_ran(&mut app, "idle");
+            assert!(!screen(&app).text().contains("ran: old()"));
+            let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert_eq!(
+                json["cells"][0]["source"],
+                serde_json::json!(["very_old()"])
+            );
+            let printed = outputs_in(&path);
+            assert_eq!(printed[0], "[]", "{printed:?}");
+            if with_new_cell {
+                assert!(printed[1].contains("ran: fresh()"), "{printed:?}");
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// Two cells run, the first done and the second still held.
+    fn first_done(dir: &TempDir, app: &mut App) {
+        app.kernel_command = Some(runner_held_where(dir.path(), "'second' in job['code']"));
+        app.run(Command::RunAllCells);
+        cell_ran(app, "ran: first()");
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while app.editors[0].notebook.as_ref().unwrap().runs() != 1 {
+            assert!(std::time::Instant::now() < deadline);
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Saving one cell's result while another runs keeps what that other's file had: `start`
+    /// cleared it on the page, and closing any tab wrote that over the only copy. Where the
+    /// kernel then stops, it's on the page again too (#304).
+    #[test]
+    fn a_running_cells_last_output_stays_in_its_file_until_the_run_is_done() {
+        let old = r#"[{"name":"stdout","output_type":"stream","text":["kept\n"]}]"#;
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("first()", Some("a")), ("second()", Some("b"))]))
+                .unwrap();
+        book["cells"][1]["outputs"] = serde_json::from_str(old).unwrap();
+        book["cells"][1]["execution_count"] = serde_json::json!(7);
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        let path = dir.path().join("run.ipynb");
+        let kept = |app: &App| {
+            let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+            assert!(outputs_in(&path)[0].contains("ran: first()"), "{json}");
+            assert_eq!(json["cells"][1]["outputs"], book["cells"][1]["outputs"]);
+            assert_eq!(json["cells"][1]["execution_count"], 7);
+            assert!(!app.editors[0].buffer.is_dirty());
+        };
+        first_done(&dir, &mut app);
+        let other = dir.path().join("other.txt");
+        fs::write(&other, "words\n").unwrap();
+        app.open(&other).unwrap();
+        app.run(Command::CloseTab);
+        assert_eq!(app.editors.len(), 1);
+        kept(&app);
+        app.run(Command::RestartKernel);
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        kept(&app);
+        app.editors[0].refresh_page();
+        assert!(screen(&app).text().contains("kept"));
+        end(&dir, app);
+    }
+
+    /// `fake_runner`, that prints and then does `then` in place of saying it's done.
+    fn runner_that_prints_then(dir: &Path, then: &str) -> Vec<String> {
+        let command = fake_runner(dir, "{'ready': True}");
+        let done = "    print(json.dumps({'id': job['id'], 'done'";
+        holding(dir, done, &format!("    {then}\n{done}"));
+        command
+    }
+
+    /// A cell still running isn't run again, and Run All runs the others and says so: a second
+    /// run cleared what the first had printed, and both went into one output. A cell keeps its
+    /// last output until its turn comes (#304).
+    #[test]
+    fn a_cell_still_running_isnt_run_again() {
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("one()", Some("a")), ("two()", Some("b"))])).unwrap();
+        book["cells"][1]["outputs"] = serde_json::json!([
+            {"name": "stdout", "output_type": "stream", "text": ["kept\n"]}]);
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "ran: one()");
+        for (again, runs) in [(Command::RunCell, 1), (Command::RunAllCells, 2)] {
+            app.say("");
+            app.run(again);
+            let said = app.message.borrow().clone();
+            assert!(said.contains("Cell 1 is still running"), "{said}");
+            let text = screen(&app).text();
+            assert!(
+                text.contains("ran: one()") && text.contains("kept"),
+                "{text}"
+            );
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), runs);
+        }
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "ran: two()");
+        cell_ran(&mut app, "idle");
+        let printed = outputs_in(&dir.path().join("run.ipynb"));
+        assert_eq!(printed[0].matches("ran: one()").count(), 1, "{printed:?}");
+        assert!(!printed[1].contains("kept"), "{printed:?}");
+        end(&dir, app);
+    }
+
+    /// A result that couldn't be saved is only in its tab, so its cell isn't run again until the
+    /// notebook is saved (#304).
+    #[test]
+    fn a_cell_whose_result_couldnt_be_saved_isnt_run_again() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        fs::write(&path, book_of(&[("theirs()", Some("c"))])).unwrap();
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "aren't saved");
+        app.run(Command::RunAllCells);
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Cell 1 has a result that couldn't be saved"),
+            "{said}"
+        );
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        assert!(screen(&app).text().contains("ran: one()"));
+        end(&dir, app);
+    }
+
+    /// Restarting the kernel saves what its cell had printed by then, and says it's partial. A
+    /// copy of the cell's number, even as text, keeps it out of the file (#304).
+    #[test]
+    fn restarting_the_kernel_keeps_what_was_printed() {
+        for copied in [false, true] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            if copied {
+                let page = app.active_text().unwrap() + "\n<!-- cell 0 text -->\nother words\n";
+                app.run(Command::SelectAll);
+                app.paste(&page);
+                app.run(Command::Save);
+            }
+            app.run(Command::RestartKernel);
+            assert!(app.kernels.is_empty());
+            let said = app.message.borrow().clone();
+            assert!(said.contains("its output is partial"), "{said}");
+            for cell in &outputs_in(&dir.path().join("run.ipynb")) {
+                assert_eq!(cell.contains("ran: one()"), !copied, "{cell}");
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// A last result that has come but wasn't looked at yet counts before Close or Quit decides
+    /// that nothing is unsaved: where it can't be saved, it's asked about, and Cancel keeps it
+    /// (#304).
+    #[test]
+    fn a_result_that_comes_as_its_tab_closes_is_asked_about() {
+        // None is Close Others, which keeps a tab that's unsaved.
+        for leave in [Some(Command::CloseTab), Some(Command::Quit), None] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            block_saves(&path);
+            let (sender, events) = crate::wake::channel();
+            sender
+                .send(KernelEvent::Done(app.last_run, Some(3)))
+                .unwrap();
+            app.kernels.values_mut().next().unwrap().events = events;
+            if let Some(leave) = leave {
+                app.run(leave);
+                let text = screen(&app).text();
+                assert!(text.contains("Save changes to run.ipynb"), "{text}");
+                app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+                assert!(!app.quit && app.editors.len() == 1);
+            } else {
+                let other = dir.path().join("other.txt");
+                fs::write(&other, "words\n").unwrap();
+                app.open(&other).unwrap();
+                app.close_tabs_except(Some(1));
+                assert_eq!(app.editors.len(), 2, "the notebook's tab is kept");
+                app.set_active(0);
+            }
+            assert!(screen(&app).text().contains("ran: one()"));
+            fs::remove_dir(path.with_extension("cellix-tmp")).unwrap();
+            app.run(Command::Save);
+            assert!(outputs_in(&path)[0].contains("ran: one()"));
+            end(&dir, app);
+        }
+    }
+
+    /// A finished result that isn't in the file yet, as its tab has unsaved words, isn't lost to
+    /// another run of the cell that ends with nothing printed (#304).
+    #[test]
+    fn a_finished_result_not_yet_saved_outlives_a_run_that_printed_nothing() {
+        let cells = [("one()", Some("a")), ("two()", Some("b"))];
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(held_runner(dir.path()));
+        let (x, y) = find(&screen(&app), "two()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        fs::write(dir.path().join("go"), "").unwrap();
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        assert_eq!(outputs_in(&path)[0], "[]", "the tab has unsaved words");
+        fs::remove_file(dir.path().join("go")).unwrap();
+        app.run(Command::RunCell);
+        assert!(!screen(&app).text().contains("ran: one()"));
+        app.run(Command::RestartKernel);
+        assert!(screen(&app).text().contains("ran: one()"));
+        app.run(Command::Save);
+        assert!(outputs_in(&path)[0].contains("ran: one()"));
+        end(&dir, app);
+    }
+
+    /// A kernel that ends without saying a cell is done ends its run: what it printed is kept
+    /// and saved, without the count of the run before, and is said to be partial (#304).
+    #[test]
+    fn what_a_cell_printed_before_its_kernel_ended_is_saved_as_partial() {
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("one()", Some("a")), ("two()", Some("b"))])).unwrap();
+        for cell in book["cells"].as_array_mut().unwrap() {
+            cell["execution_count"] = serde_json::json!(7);
+        }
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "sys.exit(0)"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while !app.kernels.is_empty() {
+            assert!(std::time::Instant::now() < deadline);
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Cell 1 hadn't finished: its output is partial"),
+            "{said}"
+        );
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        assert!(!app.editors[0].buffer.is_dirty());
+        let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert!(outputs_in(&path)[0].contains("ran: one()"), "{json}");
+        assert_eq!(json["cells"][0]["execution_count"], Value::Null);
+        assert_eq!(json["cells"][1]["execution_count"], 7, "it never ran");
+        end(&dir, app);
+    }
+
+    /// A finished result in the tab alone is the only copy where the notebook couldn't be saved,
+    /// however that was tried: its cell isn't run again until a save succeeds (#304).
+    #[test]
+    fn a_result_a_save_failed_on_is_kept_until_a_save_succeeds() {
+        for replaced in [true, false] {
+            let cells = [("one()", Some("a")), ("two()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+            // As it was, but noting its start and its end.
+            holding(dir.path(), "import", "import");
+            let (x, y) = find(&screen(&app), "two()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            let (x, y) = find(&screen(&app), "one()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            cell_ran(&mut app, "ran: one()");
+            cell_ran(&mut app, "idle");
+            if replaced {
+                fs::write(&path, book_of(&[("theirs()", Some("c"))])).unwrap();
+            } else {
+                block_saves(&path);
+            }
+            app.run(Command::Save);
+            assert_eq!(replaced, app.asking.is_some());
+            if replaced {
+                app.choose(Choice::Cancel);
+                app.asking = None;
+            }
+            app.run(Command::RunCell);
+            let said = app.message.borrow().clone();
+            assert!(
+                said.contains("Cell 1 has a result that couldn't be saved"),
+                "{said}"
+            );
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+            assert!(screen(&app).text().contains("ran: one()"));
+            if replaced {
+                app.choose(Choice::Overwrite);
+            } else {
+                fs::remove_dir(path.with_extension("cellix-tmp")).unwrap();
+                app.run(Command::Save);
+            }
+            assert!(outputs_in(&path)[0].contains("ran: one()"));
+            app.run(Command::RunCell);
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 1);
+            end(&dir, app);
+        }
+    }
+
+    /// What a cell printed before its code was edited is never saved under the new code, by a
+    /// save or by a new cell's number, nor there after the notebook is opened again (#304).
+    #[test]
+    fn what_a_cell_printed_is_never_saved_under_code_edited_before_it_was_done() {
+        for with_new_cell in [false, true] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("old()", Some("a"))]));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            let (x, y) = find(&screen(&app), "old()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            cell_ran(&mut app, "ran: old()");
+            typed(&mut app, "very_");
+            if with_new_cell {
+                app.editors[0].insert_cell(true);
+                typed(&mut app, "fresh()");
+                app.run(Command::RunCell);
+            } else {
+                app.run(Command::Save);
+            }
+            assert_eq!(outputs_in(&path)[0], "[]");
+            fs::write(dir.path().join("go"), "").unwrap();
+            if with_new_cell {
+                cell_ran(&mut app, "ran: fresh()");
+            } else {
+                cell_ran(&mut app, "was dropped");
+            }
+            cell_ran(&mut app, "idle");
+            assert_eq!(outputs_in(&path)[0], "[]");
+            app.editors[0].reload().unwrap();
+            assert!(!screen(&app).text().contains("ran: old()"));
+            end(&dir, app);
+        }
+    }
+
+    /// The result of a cell that's done, while another still runs, is kept as the running one's
+    /// is when the file changes on disk: in its own cell, and saved with the last, or said to
+    /// be dropped where that cell is another now. It vanished without a word (#304).
+    #[test]
+    fn a_finished_cells_result_outlives_a_reload_while_another_runs() {
+        for edited in [false, true] {
+            let cells = [("first()", Some("a")), ("second()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            first_done(&dir, &mut app);
+            let first = if edited { "other()" } else { "first()" };
+            let theirs = book_of(&[cells[1], (first, Some("a"))]);
+            fs::write(&path, &theirs).unwrap();
+            app.editors[0].reload().unwrap();
+            if edited {
+                cell_ran(&mut app, "The result of cell 1 was dropped");
+            }
+            assert_eq!(screen(&app).text().contains("ran: first()"), !edited);
+            fs::write(dir.path().join("go"), "").unwrap();
+            cell_ran(&mut app, "ran: second()");
+            cell_ran(&mut app, "idle");
+            let printed = outputs_in(&path);
+            assert!(printed[0].contains("ran: second()"), "{printed:?}");
+            assert_eq!(printed[1].contains("ran: first()"), !edited, "{printed:?}");
+            end(&dir, app);
+        }
+    }
+
+    /// Results that can't be saved stay in their tab, which is unsaved then, so closing it asks:
+    /// it looked saved, and they went with it (#304). Nor does a close lose a result that waits
+    /// for another cell to end.
+    #[test]
+    fn results_that_arent_saved_leave_their_tab_unsaved() {
+        for last in [false, true] {
+            let cells = [("first()", Some("a")), ("second()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            first_done(&dir, &mut app);
+            let theirs = book_of(&[("theirs()", Some("c"))]);
+            fs::write(&path, &theirs).unwrap();
+            if last {
+                fs::write(dir.path().join("go"), "").unwrap();
+                cell_ran(&mut app, "aren't saved");
+                assert!(app.editors[0].buffer.is_dirty());
+                assert!(screen(&app).text().contains("ran: second()"));
+            }
+            app.run(Command::CloseTab);
+            let text = screen(&app).text();
+            assert!(text.contains("Save changes to run.ipynb"), "{text}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+            end(&dir, app);
+        }
+    }
+
+    /// A cell added and run above one still running moves it: its result follows it.
+    #[test]
+    fn a_running_cells_result_follows_it_past_a_new_cell() {
+        let book = book_of(&[("first()", None), ("second()", None)]);
+        let (dir, mut app) = data_app("run.ipynb", &book);
+        app.kernel_command = Some(held_runner(dir.path()));
+        let (x, y) = find(&screen(&app), "second()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        let (x, y) = find(&screen(&app), "first()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.editors[0].insert_cell(true);
+        typed(&mut app, "fresh()");
+        app.run(Command::RunCell);
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "ran: fresh()");
+        cell_ran(&mut app, "idle");
+        let printed = outputs_in(&dir.path().join("run.ipynb"));
+        assert_eq!(printed.len(), 3);
+        assert_eq!(printed[0], "[]");
+        assert!(printed[1].contains("ran: fresh()"), "{printed:?}");
+        assert!(printed[2].contains("ran: second()"), "{printed:?}");
+        end(&dir, app);
     }
 
     #[test]

@@ -19,8 +19,50 @@ pub enum Output {
 pub struct Notebook {
     json: Value,
     pub language: String,
-    /// Cells waiting for or in the kernel.
-    pub running: Vec<usize>,
+    /// Runs waiting for or in the kernel, and those done whose results aren't in the file yet.
+    runs: Vec<Run>,
+    /// The cells whose results were dropped, by the place they had, until that's said.
+    dropped: Vec<usize>,
+    /// Whether results here aren't in the file.
+    unsaved: bool,
+}
+
+/// A cell sent to the kernel, by a number of the run's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Run {
+    number: usize,
+    cell: usize,
+    code: String,
+    /// What the cell printed and its count, as its file has them.
+    filed: (Value, Value),
+    /// The same as they'd be saved until this run is done: the file's, or those of an earlier
+    /// run of this very code that aren't in the file yet.
+    last: (Value, Value),
+    /// Whether some of its results came while the cell held other code.
+    missed: bool,
+    /// Whether it's its turn: the cell is cleared for its results then, not as it's sent.
+    begun: bool,
+    done: bool,
+}
+
+/// Whether two texts are the same code, as a page and a file have it.
+fn same_code(a: &str, b: &str) -> bool {
+    a.trim_matches('\n') == b.trim_matches('\n')
+}
+
+/// Whether `page` has the cell of `run` once, holding the code that ran. A copy of its hidden
+/// line makes two of it, whatever the copy says it is.
+fn stands(run: &Run, page: &str) -> bool {
+    let mut lines = page.split('\n');
+    let own = |line: &str| marker(line).is_some_and(|m| m.cell == Some(run.cell));
+    let first = lines.by_ref().find(|line| own(line));
+    if !first.and_then(marker).is_some_and(|m| m.code) {
+        return false;
+    }
+    let cell: Vec<&str> = lines.by_ref().take_while(|l| marker(l).is_none()).collect();
+    let once = page.split('\n').filter(|line| own(line)).count() == 1;
+    let code = fences(&cell).map(|(open, close)| cell[open + 1..close].join("\n"));
+    once && code.is_some_and(|code| same_code(&code, &run.code))
 }
 
 /// The hidden line above a cell.
@@ -176,7 +218,9 @@ impl Notebook {
         Ok(Self {
             json,
             language,
-            running: Vec::new(),
+            runs: Vec::new(),
+            dropped: Vec::new(),
+            unsaved: false,
         })
     }
 
@@ -210,6 +254,243 @@ impl Notebook {
         Ok(())
     }
 
+    /// Notes that `code` was sent to the kernel for `cell`, as run `number`, whose results take
+    /// the place of what the cell had.
+    pub fn start(&mut self, number: usize, cell: usize, code: &str) {
+        let now = self.results(cell);
+        let earlier = self.runs.iter().position(|run| run.cell == cell);
+        let (filed, last) = match earlier.map(|at| self.runs.remove(at)) {
+            Some(run) if run.done && same_code(&run.code, code) => (run.filed, now),
+            Some(run) => (run.filed.clone(), run.filed),
+            None => (now.clone(), now),
+        };
+        self.runs.push(Run {
+            number,
+            cell,
+            code: code.to_string(),
+            filed,
+            last,
+            missed: false,
+            begun: false,
+            done: false,
+        });
+    }
+
+    /// Clears the cell whose turn it is, as the kernel takes one at a time, in order.
+    pub fn begin_next(&mut self) {
+        if let Some(at) = self.runs.iter().position(|run| !run.done) {
+            self.begin(at);
+        }
+    }
+
+    fn begin(&mut self, at: usize) {
+        if !std::mem::replace(&mut self.runs[at].begun, true) {
+            self.clear_outputs(self.runs[at].cell);
+        }
+    }
+
+    /// Whether the cell has a finished result that isn't in the file.
+    pub fn waits_to_be_saved(&self, cell: usize) -> bool {
+        self.runs.iter().any(|run| run.cell == cell && run.done)
+    }
+
+    /// What the cell printed and its count, as the notebook has them.
+    fn results(&self, cell: usize) -> (Value, Value) {
+        let of = |key| (self.cells().get(cell)).and_then(|c| c.get(key));
+        let of = |key| of(key).cloned().unwrap_or_default();
+        (of("outputs"), of("execution_count"))
+    }
+
+    /// The cell run `number` is for, where this notebook still has it.
+    pub fn cell_of(&self, number: usize) -> Option<usize> {
+        (self.runs.iter().find(|run| run.number == number)).map(|run| run.cell)
+    }
+
+    /// The cell that takes a result of run `number`: its own, where the code there now, `code`,
+    /// is the code that ran. A run that once met other code gives nothing more.
+    pub fn takes(&mut self, number: usize, code: Option<&str>) -> Option<usize> {
+        let at = self.runs.iter().position(|run| run.number == number)?;
+        let run = &mut self.runs[at];
+        run.missed |= !code.is_some_and(|code| same_code(code, &run.code));
+        if run.missed {
+            return None;
+        }
+        self.begin(at);
+        Some(self.runs[at].cell)
+    }
+
+    /// Notes run `number` as done. Its results are kept until the file has them, or, where the
+    /// cell holds other code by now, dropped.
+    pub fn finished(&mut self, number: usize) {
+        let Some(at) = self.runs.iter().position(|run| run.number == number) else {
+            return;
+        };
+        if self.runs[at].missed {
+            let run = self.runs.remove(at);
+            self.drop_results(run);
+        } else {
+            self.runs[at].done = true;
+            self.unsaved = true;
+        }
+    }
+
+    /// The cells whose results were dropped since this was last asked, to say.
+    pub fn take_dropped(&mut self) -> Vec<usize> {
+        std::mem::take(&mut self.dropped)
+    }
+
+    /// Whether results here aren't in the file, by what's been noted.
+    pub fn unsaved(&self) -> bool {
+        self.unsaved
+    }
+
+    /// Notes that the file has `page` as `write` gives it. A done run whose cell holds other
+    /// code by now is dropped, there and here.
+    pub fn saved(&mut self, page: &str) {
+        self.unsaved = false;
+        for mut run in std::mem::take(&mut self.runs) {
+            let stands = stands(&run, page);
+            if !run.done {
+                if stands {
+                    run.filed = run.last.clone();
+                }
+                self.runs.push(run);
+            } else if !stands {
+                self.drop_results(run);
+            }
+        }
+    }
+
+    /// Gives a run's cell back what its file has, to be said.
+    fn drop_results(&mut self, run: Run) {
+        self.put_back(run.cell, run.filed);
+        self.dropped.push(run.cell);
+    }
+
+    fn put_back(&mut self, cell: usize, (outputs, count): (Value, Value)) {
+        if let Some(cell) = self.cell_mut(cell) {
+            cell.insert("outputs".to_string(), outputs);
+            cell.insert("execution_count".to_string(), count);
+        }
+    }
+
+    /// Ends the runs that aren't done, as when the kernel has gone. One that printed keeps that
+    /// as its result, with no count, and is among the cells given back, as it's only a part.
+    /// Any other cell has again what it had before.
+    pub fn stop_runs(&mut self) -> Vec<usize> {
+        let mut partial = Vec::new();
+        for mut run in std::mem::take(&mut self.runs) {
+            let (printed, _) = self.results(run.cell);
+            let has_printed = printed.as_array().is_some_and(|list| !list.is_empty());
+            if run.done {
+                self.runs.push(run);
+                continue;
+            }
+            if run.missed {
+                self.drop_results(run);
+                continue;
+            }
+            if run.begun && has_printed {
+                partial.push(run.cell);
+                self.put_back(run.cell, (printed, Value::Null));
+            } else {
+                self.put_back(run.cell, run.last.clone());
+                if run.last == run.filed {
+                    continue;
+                }
+            }
+            run.done = true;
+            self.unsaved = true;
+            self.runs.push(run);
+        }
+        partial
+    }
+
+    /// How many runs wait for or are in the kernel.
+    pub fn runs(&self) -> usize {
+        self.runs.iter().filter(|run| !run.done).count()
+    }
+
+    pub fn is_running(&self, cell: usize) -> bool {
+        self.runs.iter().any(|run| run.cell == cell && !run.done)
+    }
+
+    /// Takes over the runs of `old`, the notebook this one is read in place of, each with its
+    /// results so far. `moved` says where each of the old cells went, where this is the very
+    /// text Cellix wrote from them; otherwise a cell is known by its id (`same_cell`). Either
+    /// way a run goes on only in the one cell that's its own and holds the code that ran, and
+    /// is dropped where there's none, leaving the file as it is.
+    pub fn take_runs(&mut self, old: &Self, moved: Option<&[(usize, usize)]>) {
+        self.dropped.clone_from(&old.dropped);
+        for run in &old.runs {
+            let now = match moved {
+                Some(moved) => {
+                    let mut to = moved.iter().filter(|(from, _)| *from == run.cell);
+                    let first = to.next().map(|(_, to)| *to);
+                    first.filter(|_| to.next().is_none())
+                }
+                None => self.same_cell(old, run),
+            };
+            let Some(now) = now.filter(|now| self.holds(*now, &run.code)) else {
+                self.dropped.push(run.cell);
+                continue;
+            };
+            let (filed, last) = match moved {
+                Some(_) => (self.results(now), self.results(now)),
+                None => (run.filed.clone(), run.last.clone()),
+            };
+            self.unsaved |= filed != last;
+            let (printed, count) = old.results(run.cell);
+            if let Some(cell) = self.cell_mut(now) {
+                cell.insert("outputs".to_string(), printed);
+                if run.done {
+                    cell.insert("execution_count".to_string(), count);
+                    self.unsaved = true;
+                }
+            }
+            self.runs.push(Run {
+                cell: now,
+                filed,
+                last,
+                ..run.clone()
+            });
+        }
+    }
+
+    /// Whether the cell at `at` is one of code, and that code is `code`.
+    fn holds(&self, at: usize, code: &str) -> bool {
+        self.cells().get(at).is_some_and(|cell| {
+            cell.get("cell_type").and_then(Value::as_str) == Some("code")
+                && same_code(&joined(cell.get("source")), code)
+        })
+    }
+
+    /// Where the cell of `run` in `old` is here: the one cell with its id, which one cell had
+    /// there too, with no results since those it had before.
+    fn same_cell(&self, old: &Self, run: &Run) -> Option<usize> {
+        let id = old.cells().get(run.cell)?.get("id")?.as_str()?;
+        if id.is_empty() || old.only_with(id) != Some(run.cell) {
+            return None;
+        }
+        let at = self.only_with(id)?;
+        (self.results(at) == run.filed).then_some(at)
+    }
+
+    /// The cell whose id is `id`, where just one has it.
+    fn only_with(&self, id: &str) -> Option<usize> {
+        let mut with = (self.cells().iter().enumerate())
+            .filter(|(_, c)| c.get("id").and_then(Value::as_str) == Some(id));
+        let (at, _) = with.next()?;
+        with.next().is_none().then_some(at)
+    }
+
+    /// Where each cell of this notebook stands in the file `page` is written as: (here, there).
+    pub fn moved_by(page: &str) -> Vec<(usize, usize)> {
+        (page.split('\n').filter_map(marker).enumerate())
+            .filter_map(|(there, mark)| Some((mark.cell?, there)))
+            .collect()
+    }
+
     /// The kernel's name, as the notebook gives it.
     pub fn kernel(&self) -> String {
         let name = self.json.pointer("/metadata/kernelspec/name");
@@ -220,6 +501,12 @@ impl Notebook {
 
     /// Clears what every cell printed.
     pub fn clear_all_outputs(&mut self) {
+        self.runs.retain(|run| !run.done);
+        for run in &mut self.runs {
+            run.filed = (json!([]), Value::Null);
+            run.last = run.filed.clone();
+        }
+        self.unsaved = true;
         let Some(cells) = self.json["cells"].as_array_mut() else {
             return;
         };
@@ -323,7 +610,20 @@ impl Notebook {
         let mut current: Option<(Marker, Vec<&str>)> = None;
         let mut finish = |found: Option<(Marker, Vec<&str>)>| {
             if let Some((mark, lines)) = found {
-                cells.push(self.cell_from(mark, &lines));
+                let mut cell = self.cell_from(mark, &lines);
+                // Only a finished run's results are written, and only by the code that ran:
+                // until then the file keeps what the cell had (#304).
+                if let Some(run) = self.runs.iter().find(|run| mark.cell == Some(run.cell))
+                    && let stands = stands(run, page)
+                    && !(run.done && stands)
+                    && let Some(cell) = cell.as_object_mut()
+                {
+                    let kept = if stands { &run.last } else { &run.filed };
+                    let (outputs, count) = kept.clone();
+                    cell.insert("outputs".to_string(), outputs);
+                    cell.insert("execution_count".to_string(), count);
+                }
+                cells.push(cell);
             }
         };
         for line in page.split('\n') {
