@@ -15292,23 +15292,30 @@ fn a_size_that_was_said_outlives_a_lost_answer() {
 fn a_size_said_twice_in_one_read_settles_the_window() {
     let turned = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c\x1b[6;40;19t";
     for (start, between) in [(None, "\x1b[?62c"), (Some(turned), "")] {
-        // The question has 5 s here, and is settled by its answer long before.
+        // The question has 5 s here, and is settled by its answer long before. One write can still
+        // be read in two turns: each try has to go well, and one has to be read in one.
         let settings = r#"{"interface_size":100}"#;
-        let (mut window, _folders) = long_file_waiting(start, settings, "20");
-        let (before, asked) = (window.traced().len(), window.cells_asked());
-        window.answers_cells_of(None);
-        window.window_has_cells_of((20, 40));
-        window.wait_asked(asked + 1);
-        let size = window.says_wide(20);
-        let press = window.presses_after(before, &format!("{size}{between}{size}"));
-        let trace = window.traced().split_off(before);
-        assert_eq!(press, Taken::Dropped, "in the same read:\n{trace}");
-        window.taken_since(before, Instant::now());
-        let waited = window.waited(before);
-        assert!(waited < 0.249 * 20., "settled after {waited} s");
-        assert_eq!(window.cells_asked(), asked + 1, "asked once");
-        window.screen.close();
-        let _ = window.screen.wait_end();
+        let in_one = (0..10).any(|_| {
+            let (mut window, _folders) = long_file_waiting(start, settings, "20");
+            let (before, asked) = (window.traced().len(), window.cells_asked());
+            window.answers_cells_of(None);
+            window.window_has_cells_of((20, 40));
+            window.wait_asked(asked + 1);
+            let size = window.says_wide(20);
+            let press = window.presses_after(before, &format!("{size}{between}{size}"));
+            let trace = window.traced().split_off(before);
+            assert_eq!(press, Taken::Dropped, "in the same read:\n{trace}");
+            window.taken_since(before, Instant::now());
+            let waited = window.waited(before);
+            assert!(waited < 0.249 * 20., "settled after {waited} s");
+            assert_eq!(window.cells_asked(), asked + 1, "asked once");
+            window.screen.close();
+            let _ = window.screen.wait_end();
+            // What a turn read settles the window only behind all of it.
+            let (till, _) = trace.split_once("window knows its cells again").unwrap();
+            till.matches("window hears its cell: 20x").count() == 2
+        });
+        assert!(in_one, "SET-UP: the two sizes were never read in one turn");
     }
 }
 
@@ -15455,6 +15462,11 @@ fn a_size_said_behind_the_attributes_settles_the_window() {
     window.taken_since(before, Instant::now());
     let waited = window.waited(before);
     assert!(waited >= 0.249 * 20., "settled after {waited} s");
+    // By the size it said, and by no guess after a second question.
+    let trace = window.traced().split_off(before);
+    let (till, _) = trace.split_once("window knows its cells again").unwrap();
+    assert!(till.contains("window hears its cell: 20x"), "{trace}");
+    assert_eq!(window.cells_asked(), asked + 1, "asked once:\n{trace}");
     window.screen.close();
     let _ = window.screen.wait_end();
 }
