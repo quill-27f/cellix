@@ -394,6 +394,8 @@ pub fn tilde(root: &Path, branch: Option<&str>) -> String {
 pub struct Shown<'a> {
     pub desktop: bool,
     pub cards: &'a [Card],
+    /// Whether `cards` are all there are: not till another tab than Machine was up.
+    pub counted: bool,
     /// What waits, in every workspace, newest first.
     pub rows: &'a [Listed],
     /// Compass, as the workspace the layer was opened from has read it.
@@ -1376,7 +1378,7 @@ impl Laid {
 fn tab_count(tab: Tab, shown: &Shown, theme: &Theme) -> Option<(String, Rgb)> {
     match tab {
         Tab::Machine => None,
-        Tab::Workspaces => (!shown.cards.is_empty())
+        Tab::Workspaces => (shown.counted && !shown.cards.is_empty())
             .then(|| (shown.cards.len().to_string(), theme.secondary_words())),
         Tab::Projects => {
             let n = shown.compass.needs_count();

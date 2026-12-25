@@ -516,6 +516,8 @@ fn what_a_host_started_by_a_link_left_is_its_sessions() {
         ("link", "ours", 6, true, known),
         ("ours", "ours", 6, true, known),
         ("link", "link", 4, true, Whose::Elsewhere),
+        // Since when that session runs isn't known: its workspace's, and no session's.
+        ("link", "link", 4, false, unknown),
         ("link", "other-link", 6, true, Whose::Elsewhere),
         ("ours", "link", 6, true, Whose::Elsewhere),
     ] {

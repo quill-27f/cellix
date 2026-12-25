@@ -169,49 +169,72 @@ fn key(spaces: &mut Workspaces, key: Key) {
     }));
 }
 
+/// How long what a test waits for may take on a busy machine.
+const LONG: Duration = Duration::from_secs(20);
+
+/// Has `spaces` read what the test sends, told of each time it's asked. One that isn't sent hangs,
+/// for longer than any test waits, and not for ever.
+fn fed(
+    spaces: &mut Workspaces,
+) -> (
+    std::sync::mpsc::Receiver<bool>,
+    std::sync::mpsc::Sender<Busy>,
+) {
+    let (note, noted) = std::sync::mpsc::channel();
+    let (go, wait) = std::sync::mpsc::channel();
+    spaces.watch = Some(crate::machine::Watch::by(move |first| {
+        let _ = note.send(first);
+        wait.recv_timeout(LONG * 3).unwrap_or_default()
+    }));
+    (noted, go)
+}
+
+/// Whether Machine has numbers to show.
+fn has_numbers(spaces: &Workspaces) -> bool {
+    let layer = spaces.layer.as_ref();
+    layer.is_some_and(|layer| layer.machine_page.busy().is_some())
+}
+
 /// Machine is read as it comes up and not before, and a reading that hangs holds up nothing: the
 /// window draws, the page can be shut, and the window can go.
 #[test]
 fn a_reading_that_hangs_holds_up_no_drawing_and_no_closing() {
-    use std::sync::mpsc::channel;
     use std::time::Instant;
 
-    let (dir, mut spaces) = window(170);
+    let (_dir, mut spaces) = window(170);
     key(&mut spaces, Key::Esc);
     assert!(spaces.layer.is_none());
-    let (note, noted) = channel();
-    let (go, wait) = channel::<Busy>();
-    spaces.watch = crate::machine::Watch::by(move |first| {
-        let _ = note.send(first);
-        wait.recv().unwrap_or_default()
-    });
-    let long = Duration::from_secs(20);
+    let (noted, go) = fed(&mut spaces);
+    // As the window's loop does, and never for as long as the reading hangs.
     let polled = |spaces: &mut Workspaces| {
+        let began = Instant::now();
         for _ in 0..50 {
             spaces.poll();
             screen(spaces);
         }
+        assert!(began.elapsed() < LONG, "{:?}", began.elapsed());
     };
     polled(&mut spaces);
     let soon = Duration::from_millis(200);
     assert!(noted.recv_timeout(soon).is_err(), "read with no page up");
 
+    // One turn of the loop opens it and asks.
     spaces.app_mut().run(Command::ShowMachine);
     spaces.poll();
-    assert_eq!(noted.recv_timeout(long), Ok(true));
-    // It hangs from here on.
-    let began = Instant::now();
+    assert_eq!(spaces.layer.as_ref().map(|l| l.tab), Some(Tab::Machine));
+    assert_eq!(noted.recv_timeout(LONG), Ok(true));
     polled(&mut spaces);
-    assert!(screen(&spaces).text().contains("Looking at this machine"));
+    assert!(!has_numbers(&spaces));
     go.send(short()).unwrap();
-    while screen(&spaces).text().contains("Looking at this machine") {
-        assert!(began.elapsed() < long, "{}", screen(&spaces).text());
+    let began = Instant::now();
+    while !has_numbers(&spaces) {
+        assert!(began.elapsed() < LONG, "{}", screen(&spaces).text());
         std::thread::sleep(Duration::from_millis(5));
         spaces.poll();
     }
     // The next hangs too, and the page is shut meanwhile.
     while noted.try_recv() != Ok(false) {
-        assert!(began.elapsed() < long, "no second reading");
+        assert!(began.elapsed() < LONG, "no second reading");
         std::thread::sleep(Duration::from_millis(5));
         spaces.poll();
     }
@@ -220,8 +243,83 @@ fn a_reading_that_hangs_holds_up_no_drawing_and_no_closing() {
     assert!(spaces.layer.is_none());
     let left = Instant::now();
     drop(spaces);
-    assert!(left.elapsed() < long, "{:?}", left.elapsed());
-    drop((go, dir));
+    assert!(left.elapsed() < LONG, "{:?}", left.elapsed());
+}
+
+/// Numbers that nothing renews go after six seconds, with their rows and the question on one, and
+/// the page says it can't be read. The next reading puts it right.
+#[test]
+fn numbers_nobody_renews_go_and_the_page_says_why() {
+    use std::time::Instant;
+
+    let (_dir, mut spaces) = window(170);
+    let (noted, go) = fed(&mut spaces);
+    let start = Instant::now();
+    let shown = |spaces: &mut Workspaces, at: Instant| {
+        let began = Instant::now();
+        while !has_numbers(spaces) {
+            assert!(began.elapsed() < LONG, "{}", screen(spaces).text());
+            std::thread::sleep(Duration::from_millis(5));
+            spaces.poll_watch(at);
+        }
+    };
+    spaces.poll_watch(start);
+    go.send(short()).unwrap();
+    shown(&mut spaces, start);
+    assert!(screen(&spaces).text().contains("lantern"));
+    assert_eq!(noted.recv_timeout(LONG), Ok(true));
+
+    let second = Duration::from_secs(1);
+    spaces.poll_watch(start + second * 2);
+    assert_eq!(noted.recv_timeout(LONG), Ok(false));
+    spaces.poll_watch(start + second * 5);
+    assert!(has_numbers(&spaces), "a slow one");
+    assert!(spaces.poll_watch(start + second * 6), "drawn again");
+    assert!(!has_numbers(&spaces));
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("Nothing has been read for 6 seconds"),
+        "{text}"
+    );
+    for old in ["lantern", "cargo test", "Looking at this machine"] {
+        assert!(!text.contains(old), "{old} in\n{text}");
+    }
+    assert!(!spaces.poll_watch(start + second * 7));
+
+    go.send(short()).unwrap();
+    shown(&mut spaces, start + second * 8);
+    let text = screen(&spaces).text();
+    assert!(text.contains("lantern"), "{text}");
+    assert!(!text.contains("Nothing has been read"), "{text}");
+}
+
+/// Machine only looks: what Workspaces' cards are of, which asks every project's folder and can put
+/// sessions aside, is read as another tab comes up and while that's there. Till then the tab says no
+/// number of them.
+#[test]
+fn the_machine_tab_never_reads_the_workspaces_cards() {
+    let reads = || super::CARD_READS.with(std::cell::Cell::get);
+    let before = reads();
+    let (_dir, mut spaces) = window(170);
+    // As when the last look is long ago.
+    let polled = |spaces: &mut Workspaces| {
+        spaces.layer.as_mut().unwrap().read_at = None;
+        spaces.poll();
+    };
+    polled(&mut spaces);
+    spaces.machine_read(short());
+    polled(&mut spaces);
+    assert_eq!(reads(), before, "on Machine");
+    let tabs = |spaces: &Workspaces| screen(spaces).row_text(0);
+    assert!(!tabs(&spaces).contains("Workspaces 1"), "{}", tabs(&spaces));
+    spaces.show_tab(Tab::Workspaces);
+    assert_eq!(reads(), before + 1, "as Workspaces comes up");
+    assert!(tabs(&spaces).contains("Workspaces 1"), "{}", tabs(&spaces));
+    polled(&mut spaces);
+    assert_eq!(reads(), before + 2, "while it's there");
+    spaces.show_tab(Tab::Machine);
+    polled(&mut spaces);
+    assert_eq!(reads(), before + 2, "back on Machine");
 }
 
 #[test]

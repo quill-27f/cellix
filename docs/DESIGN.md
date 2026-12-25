@@ -8296,6 +8296,7 @@ path can't be, it isn't known.
 | The same, of another cache | No doubt | No doubt |
 | The sockets can't be listed | A part | The folder of sessions can't be: a part |
 | Started by a path that leads to this cache by a link | As by the path itself | The same, and what the session started and let go of is its own by either path, where it isn't older than the session |
+| A process whose environment names a session that isn't known | | The workspace's alone, however old it is: never a session's or a job's, and never proof for a stop |
 | Started after the look | Looked for once more, and then a part | The same |
 
 What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
@@ -8306,7 +8307,12 @@ yet, and Cellix ends nothing by itself.
 The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
 only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as
 the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
-second reading beside one that runs, and a slow one skips those that fell due meanwhile. The
+second reading beside one that runs, and a slow one skips those that fell due meanwhile. Where none
+has come for six seconds, or the thread is gone, the numbers go with their rows and what can be done to
+them, and the page says it can't be read; the next reading puts it right, and a thread that's gone is
+started again, one at a time. The page only looks: the list Workspaces' cards are of, which asks every
+project's folder and puts aside what a restart ended, is never read on Machine, whose Workspaces tab has no
+number till another was up. The
 workspaces are looked for anew at once where a program of Cellix's runs that the last look didn't
 know, as a new agent's host, and where one more starts meanwhile
 the page is partial till the next reading. The sign in the bottom bar is the App's, which draws the bar in its

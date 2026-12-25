@@ -3802,39 +3802,52 @@ fn wait_refuses_a_file_that_isnt_text() {
     }
 }
 
-/// `cellix --desktop-sessions machine` as Desktop starts it, with its input and what it says.
+/// How long anything of the machine's reader may take on a busy machine: its next line, and its
+/// end once nobody reads it.
 #[cfg(unix)]
-fn machine_lines() -> (
+const READER_MOST: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The lines of `from` as they come, read on a thread of their own so that none is waited for
+/// without end. It's closed at the first line that comes once nobody takes them.
+#[cfg(unix)]
+fn lines_of(from: impl std::io::Read + Send + 'static) -> std::sync::mpsc::Receiver<String> {
+    use std::io::BufRead;
+    let (tell, lines) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(from).lines() {
+            if line
+                .map(|line| tell.send(line))
+                .is_ok_and(|sent| sent.is_ok())
+            {
+                continue;
+            }
+            break;
+        }
+    });
+    lines
+}
+
+/// `cellix --desktop-sessions machine` as Desktop starts it, with its input and its lines.
+#[cfg(unix)]
+fn machine_lines(
+    errors: std::process::Stdio,
+) -> (
     KillOnDrop,
     std::process::ChildStdin,
-    std::io::BufReader<std::process::ChildStdout>,
+    std::sync::mpsc::Receiver<String>,
 ) {
     use std::process::Stdio;
     let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
         .args(["--desktop-sessions", "machine"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(errors)
         .spawn()
         .unwrap();
     let input = child.stdin.take().unwrap();
-    let said = std::io::BufReader::new(child.stdout.take().unwrap());
-    (KillOnDrop(child), input, said)
+    let lines = lines_of(child.stdout.take().unwrap());
+    (KillOnDrop(child), input, lines)
 }
-
-/// The next line of `said`.
-#[cfg(unix)]
-fn next_line(said: &mut impl std::io::BufRead) -> String {
-    let mut line = String::new();
-    said.read_line(&mut line).unwrap();
-    assert!(line.ends_with('\n'), "cut short: {line}");
-    line
-}
-
-/// How long a reader of the machine may take to end once nobody reads it, which is at its next
-/// line at most, on a busy machine.
-#[cfg(unix)]
-const READER_ENDS: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// The machine's readings come a line each, after one that says their form. What's written to
 /// their reader changes nothing, and it ends as its input or its output is closed.
@@ -3847,11 +3860,12 @@ fn the_machines_readings_end_with_who_reads_them() {
     use cellix_components::machine::{FORM, busy_of, version_of};
 
     for close_input in [true, false] {
-        let (mut child, mut input, mut said) = machine_lines();
-        assert_eq!(version_of(&next_line(&mut said)), Some(FORM));
+        let (mut child, mut input, lines) = machine_lines(std::process::Stdio::null());
+        let form = lines.recv_timeout(READER_MOST).unwrap();
+        assert_eq!(version_of(&form), Some(FORM));
         input.write_all(b"stop 1\n").unwrap();
         for _ in 0..2 {
-            let line = next_line(&mut said);
+            let line = lines.recv_timeout(READER_MOST).unwrap();
             let busy = busy_of(&line).unwrap_or_else(|| panic!("no reading: {line}"));
             assert!(busy.machine.cores > 0 && busy.machine.memory_total.is_some());
         }
@@ -3859,9 +3873,9 @@ fn the_machines_readings_end_with_who_reads_them() {
         // Whichever is closed, the other is still held.
         let _held: Box<dyn std::any::Any> = if close_input {
             drop(input);
-            Box::new(said)
+            Box::new(lines)
         } else {
-            drop(said);
+            drop(lines);
             Box::new(input)
         };
         let closed = Instant::now();
@@ -3869,31 +3883,34 @@ fn the_machines_readings_end_with_who_reads_them() {
             if let Some(ended) = child.0.try_wait().unwrap() {
                 break ended;
             }
-            assert!(closed.elapsed() < READER_ENDS, "input {close_input}");
+            assert!(closed.elapsed() < READER_MOST, "input {close_input}");
             std::thread::sleep(std::time::Duration::from_millis(20));
         };
         assert!(ended.success(), "{ended}, input {close_input}");
     }
 }
 
-/// Stands for Desktop: reads the machine, says which process does that, and stays.
+/// Stands for Desktop: reads the machine, says so, and stays. The reader has this one's own pipe
+/// for errors, which is closed once both have ended.
 #[cfg(unix)]
 #[test]
 #[ignore = "only started by the test below, which kills it"]
 fn reads_the_machine_till_its_killed() {
-    let (child, _input, mut said) = machine_lines();
-    next_line(&mut said);
-    next_line(&mut said);
-    println!("\nreader={}", child.0.id());
-    std::thread::sleep(std::time::Duration::from_secs(60));
+    let (_child, _input, lines) = machine_lines(std::process::Stdio::inherit());
+    for _ in 0..2 {
+        lines.recv_timeout(READER_MOST).unwrap();
+    }
+    println!("\nit reads");
+    std::thread::sleep(std::time::Duration::from_secs(120));
 }
 
-/// Desktop killed outright closes nothing itself, and its reader of the machine still ends.
+/// Desktop killed outright closes nothing itself, and its reader of the machine still ends. That's
+/// seen by the pipe both were given, never by a number, which may be another's by then.
 #[cfg(unix)]
 #[test]
 fn the_machines_reader_doesnt_outlive_a_desktop_thats_killed() {
-    use std::io::BufRead;
     use std::process::Stdio;
+    use std::sync::mpsc::TryRecvError;
     use std::time::Instant;
 
     let mut desktop = KillOnDrop(
@@ -3902,27 +3919,24 @@ fn the_machines_reader_doesnt_outlive_a_desktop_thats_killed() {
             .args(["--ignored", "--nocapture"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
     );
-    let said = std::io::BufReader::new(desktop.0.stdout.take().unwrap());
-    let mut lines = said.lines().map(Result::unwrap);
-    let reader = lines
-        .find_map(|line| line.strip_prefix("reader=")?.parse::<i32>().ok())
-        .expect("it never read the machine");
-    // SAFETY: signal 0 only asks whether the process is there.
-    let runs = || unsafe { libc::kill(reader, 0) } == 0;
-    assert!(runs());
+    let mut errors = desktop.0.stderr.take().unwrap();
+    let (tell, both_ended) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut errors, &mut std::io::sink());
+        let _ = tell.send(());
+    });
+    let said = lines_of(desktop.0.stdout.take().unwrap());
+    let began = Instant::now();
+    while said.recv_timeout(READER_MOST).expect("it never read") != "it reads" {
+        assert!(began.elapsed() < READER_MOST * 3, "it never read");
+    }
+    assert_eq!(both_ended.try_recv(), Err(TryRecvError::Empty), "both run");
     desktop.0.kill().unwrap();
     desktop.0.wait().unwrap();
-    let killed = Instant::now();
-    while runs() {
-        if killed.elapsed() > READER_ENDS {
-            // SAFETY: it's the one started above, which hasn't ended since.
-            unsafe { libc::kill(reader, libc::SIGKILL) };
-            panic!("it outlived who read it");
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
+    let ended = both_ended.recv_timeout(READER_MOST);
+    assert_eq!(ended, Ok(()), "its reader outlived it");
 }

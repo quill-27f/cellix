@@ -251,6 +251,11 @@ pub struct Workspaces {
 const AGENTS_LOOK: std::time::Duration = std::time::Duration::from_secs(3);
 /// How often the layer reads again what's kept on the machine, while it's up.
 const MACHINE_LOOK: std::time::Duration = std::time::Duration::from_secs(5);
+#[cfg(test)]
+thread_local! {
+    /// How often this thread has read what Workspaces' cards are of.
+    static CARD_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 /// Rows a notch of the wheel moves the layer.
 const LAYER_WHEEL: isize = 3;
 
@@ -1005,7 +1010,8 @@ impl Workspaces {
         (self.active, self.list.len(), self.choosing).hash(&mut mark);
         if let Some(layer) = &self.layer {
             (layer.tab, layer.machine.len()).hash(&mut mark);
-            layer.machine_page.readings.hash(&mut mark);
+            let page = &layer.machine_page;
+            (page.readings, page.failed().is_some()).hash(&mut mark);
         }
         for workspace in &self.list {
             workspace.space.tick_mark().hash(&mut mark);
@@ -1079,7 +1085,6 @@ impl Workspaces {
         }
         changed |= self.notify();
         changed |= self.layer.is_some() && self.read_machine(false);
-        changed |= self.poll_watch();
         #[cfg(debug_assertions)]
         {
             changed |= self.stand_in_reading();
@@ -1099,6 +1104,8 @@ impl Workspaces {
         let count = self.list.len();
         let active = self.active;
         self.settle();
+        // After what was asked for is done, so Machine is read as it opens.
+        changed |= self.poll_watch(Instant::now());
         // News changes what the tiles say, and with it whether the bar shares the status bar's
         // row: fitted only on the next key or tick, a frame drew the tiles' own row over the
         // status bar.
@@ -2841,13 +2848,14 @@ impl Workspaces {
         }
         let fresh = self.layer.is_none();
         let layer = self.layer.get_or_insert_with(|| Layer::new(tab));
+        let unread = layer.tab == Tab::Machine && tab != Tab::Machine;
         if layer.tab != tab {
             layer.machine_page.answer(false);
             self.stop_shown.unseen();
         }
         layer.tab = tab;
         layer.choosing = false;
-        if fresh {
+        if fresh || unread {
             self.read_machine(true);
         }
         // All projects shown is looking: what it says since the last look counts from the
@@ -2862,7 +2870,8 @@ impl Workspaces {
     }
 
     /// Reads again what Cellix keeps on this machine, for Workspaces: now, or when it's been
-    /// a while. Says whether it read.
+    /// a while. Says whether it read. Never on Machine, which only looks: this asks every
+    /// project's folder and session, which can hang, and puts aside what a restart ended.
     fn read_machine(&mut self, now: bool) -> bool {
         if self
             .list
@@ -2874,10 +2883,15 @@ impl Workspaces {
         let Some(layer) = &mut self.layer else {
             return false;
         };
+        if layer.tab == Tab::Machine {
+            return false;
+        }
         if !now && layer.read_at.is_some_and(|at| at.elapsed() < MACHINE_LOOK) {
             return false;
         }
         layer.read_at = Some(Instant::now());
+        #[cfg(test)]
+        CARD_READS.with(|reads| reads.set(reads.get() + 1));
         // Tests run on whatever machine they're on, whose own list this is: they say what's
         // there themselves.
         if !cfg!(test) {
@@ -2891,15 +2905,23 @@ impl Workspaces {
         self.watch = crate::machine::Watch::start();
     }
 
-    /// Asks for a reading where one is due, which is only while Machine is up, and shows the one
-    /// that came. It waits for none.
-    fn poll_watch(&mut self) -> bool {
+    /// Asks for a reading where one is due at `now`, which is only while Machine is up, and shows
+    /// the one that came, or that none does. It waits for none.
+    fn poll_watch(&mut self, now: Instant) -> bool {
         let open = (self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine);
         let watch = self.watch.as_mut();
-        let Some(busy) = watch.and_then(|watch| watch.poll(open, Instant::now())) else {
-            return false;
-        };
-        self.machine_read(busy);
+        match watch.and_then(|watch| watch.poll(open, now)) {
+            Some(Ok(busy)) => self.machine_read(busy),
+            Some(Err(why)) => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.fail(why);
+                }
+                // A question about a job went with the rows.
+                self.stop_shown.unseen();
+                self.clamp_machine();
+            }
+            None => return false,
+        }
         true
     }
 
@@ -3049,6 +3071,7 @@ impl Workspaces {
         let shown = Shown {
             desktop: app.desktop(),
             cards: &cards,
+            counted: layer.read_at.is_some(),
             rows: &rows,
             compass: app.compass(),
             here: app.root(),

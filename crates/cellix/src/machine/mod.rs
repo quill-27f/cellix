@@ -333,7 +333,9 @@ fn tied(places: &[Place], tie: &Tie) -> Whose {
     }
 }
 
-/// The session at `socket`, where process `id` can be of it: none that started before it is.
+/// The session at `socket`, where process `id` can be of it: none that started before it is. Where
+/// what that session runs isn't known, neither is since when, so it's of the workspace alone
+/// whatever its age: never of a session or a job, and no proof for a stop.
 fn session_named(places: &[Place], socket: &Path, id: ProcId) -> Option<Whose> {
     let names =
         |own: &Path, linked: &Option<PathBuf>| own == socket || linked.as_deref() == Some(socket);
