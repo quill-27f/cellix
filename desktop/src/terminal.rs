@@ -425,6 +425,8 @@ fn refused_of(summary: &cellix_wire::Summary) -> Option<String> {
 
 /// What a Go to Tab says where what it opens has gone, as the workspace's own list says it.
 const GONE: &str = "That request is gone: it was answered or withdrawn.";
+/// Said where Go to Tab on the Machine page could only open the workspace.
+const UNSEEN: &str = "The workspace is open; its tab couldn't be brought forward from here.";
 
 /// Whether a kind needs the person, by the rule the workspace's own bar and bell go by, not by
 /// what an older Cellix's report says of it (#287).
@@ -1170,6 +1172,7 @@ impl Terminal {
     /// once it's back and a summary since the press says it still waits. Where it doesn't, it
     /// says so, and the workspace is what opened.
     pub(super) fn go_to_tab(&mut self, key: String) {
+        self.looking = None;
         self.going = Some((key, std::time::Instant::now()));
         self.go_when_live(true);
     }
@@ -1177,6 +1180,7 @@ impl Terminal {
     /// Brings forward the tab of the agent or terminal `session` names, as Go to Tab on the
     /// Machine page asks: at once where the workspace is live, else as soon as it is.
     pub(super) fn look_at(&mut self, session: String) {
+        self.going = None;
         self.looking = Some((session, std::time::Instant::now()));
         self.look_when_live();
     }
@@ -1186,14 +1190,21 @@ impl Terminal {
             return;
         };
         // A press long ago moves nothing under the person now.
-        if asked.elapsed() > std::time::Duration::from_secs(10) {
-            self.looking = None;
-        } else if self.live()
-            && let Some((session, _)) = self.looking.take()
-            && let Some(view) = self.view.as_mut()
-        {
-            let command = cellix_wire::WireCommand::LookAtAgent(session);
-            view.send(&cellix_wire::ClientMsg::Command(command));
+        let late = asked.elapsed() > std::time::Duration::from_secs(10);
+        if !late && !self.live() {
+            return;
+        }
+        let Some((session, _)) = self.looking.take() else {
+            return;
+        };
+        // A workspace in a terminal client has no view to send it on.
+        let sent = !late
+            && self.view.as_mut().is_some_and(|view| {
+                let command = cellix_wire::WireCommand::LookAtAgent(session);
+                view.send(&cellix_wire::ClientMsg::Command(command))
+            });
+        if !sent {
+            self.warning = Some(UNSEEN.into());
         }
     }
 
@@ -6320,4 +6331,26 @@ fn a_launcher_with_its_own_channel_is_never_taken_for_a_sibling() {
     term.tick(&ctx);
     assert!(term.recovery.sibling);
     drop(other);
+}
+
+/// On one workspace, the newer of a Go to Tab from Notifications and one from the Machine page
+/// is the only one kept, and one that can't be sent is said.
+#[test]
+#[cfg(unix)]
+fn desktop_keeps_only_the_newest_go_to_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut term = Terminal::fake_wire(dir.path());
+    term.fake_away();
+    term.look_at("program:b".into());
+    assert!(term.looking.is_some());
+    term.go_to_tab("a".into());
+    assert!(term.looking.is_none() && term.going.is_some());
+    term.look_at("program:b".into());
+    assert!(term.going.is_none() && term.looking.is_some());
+    // Too late to move anything: said.
+    let long = std::time::Duration::from_secs(11);
+    term.looking.as_mut().unwrap().1 = std::time::Instant::now().checked_sub(long).unwrap();
+    term.look_when_live();
+    assert!(term.looking.is_none());
+    assert_eq!(term.going_and_said().1, Some(UNSEEN));
 }

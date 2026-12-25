@@ -1036,3 +1036,25 @@ fn a_change_of_the_sign_alone_asks_for_a_redraw() {
     assert!(!app.machine_totals(&short().machine), "nothing new");
     assert!(app.machine_totals(&calm().machine));
 }
+
+#[test]
+fn the_headlines_go_to_takes_no_press_after_another_takes_the_lead() {
+    let (_dir, mut spaces, busy, _) = two_tabs(170);
+    spaces.machine_read(busy.clone());
+    let grid = screen(&spaces);
+    let at = (0..grid.height())
+        .find_map(|y| {
+            let line = grid.row_text(y);
+            let x = line.find("Go to Claude 1")?;
+            Some((line[..x].chars().count() as u16 + 1, y))
+        })
+        .unwrap();
+    let mut after = busy;
+    let jobs = std::mem::take(&mut after.workspaces[1].sessions[0].jobs);
+    after.workspaces[1].sessions[1].jobs = jobs;
+    // The reading comes and no frame shows it before the press.
+    spaces.machine_read(after);
+    press(&mut spaces, at);
+    assert!(spaces.layer.is_some(), "it went nowhere");
+    assert_eq!(spaces.active, 0);
+}

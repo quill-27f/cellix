@@ -23057,5 +23057,33 @@
     "title": "Desktop's Machine page leaves no reader behind",
     "test": "desktop_leaves_no_machine_reader_behind",
     "passes": false
+  },
+  {
+    "id": "machine-tab-desktop-reading-age",
+    "milestone": 17,
+    "title": "A machine reading's age is from when it came",
+    "test": "desktop_counts_a_machine_readings_age_from_when_it_came",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-desktop-presses-shown",
+    "milestone": 17,
+    "title": "Desktop's Machine page presses only what it showed",
+    "test": "desktop_presses_only_what_the_machine_page_showed",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-desktop-newest-go",
+    "milestone": 17,
+    "title": "Only the newest Go to Tab is kept",
+    "test": "desktop_keeps_only_the_newest_go_to_tab",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-headline-shown",
+    "milestone": 17,
+    "title": "The headline's Go to takes no press once the lead changed",
+    "test": "the_headlines_go_to_takes_no_press_after_another_takes_the_lead",
+    "passes": false
   }
 ]

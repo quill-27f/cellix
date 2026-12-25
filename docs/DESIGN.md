@@ -5056,7 +5056,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   The bar is the workspace's server's to draw, from the totals of the machine it runs on, which
   over SSH it names; the window reads the whole machine only while the page is up. Desktop's
   sidebar says so at its foot, from what its workspaces' servers say. Its Machine page, in the
-  sidebar, is of the machine Desktop runs on: the CLI's `machine-read` reads it while the page is
+  sidebar, is of the machine Desktop runs on: the CLI's `--desktop-sessions machine` reads it while the page is
   up, a line of JSON each two seconds, and ends as its input closes. A press on the sign opens
   that page. For a workspace on another machine the sign names both and the press goes to the
   workspace: that machine has no page yet. The state window has no sign yet (#134).

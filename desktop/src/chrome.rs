@@ -946,8 +946,18 @@ impl Desktop {
             )
         };
         let words = egui::RichText::new(words).color(crate::alerts::approval_colour(ui));
-        let sign = ui.add(egui::Button::new(words).frame(false).truncate());
-        if sign.on_hover_text(tip).clicked() {
+        // The page, or that workspace: a press let go on a sign that has changed does nothing.
+        let target = (!here).then(|| {
+            (
+                entry.machine_key(),
+                entry.directory.clone(),
+                entry.name.clone(),
+            )
+        });
+        let sign = ui.push_id(("memory-sign", target), |ui| {
+            ui.add(egui::Button::new(words).frame(false).truncate())
+        });
+        if sign.inner.on_hover_text(tip).clicked() {
             if here {
                 self.page = Page::Machine;
             } else {

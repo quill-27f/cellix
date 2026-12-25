@@ -1,7 +1,7 @@
 //! Desktop's Machine page (#381): how busy the machine Desktop runs on is, and whose work it
 //! is. The sums and words are the terminal page's own (`cellix_components::machine_page`).
 //!
-//! The reading is Cellix's: `cellix machine-read`, run by the CLI Desktop runs elsewhere, one
+//! The reading is Cellix's: `cellix --desktop-sessions machine`, run by the CLI Desktop runs elsewhere, one
 //! line each two seconds. It runs only while the page is up and ends as its stdin closes.
 
 use super::*;
@@ -30,7 +30,8 @@ struct Reader {
     /// Closing it is how the reader is told to end.
     stdin: Option<ChildStdin>,
     child: Option<Child>,
-    lines: Receiver<Result<Busy, String>>,
+    /// Each with when it came, whenever it's taken.
+    lines: Receiver<(Instant, Result<Busy, String>)>,
     heard: Instant,
 }
 
@@ -38,7 +39,8 @@ impl Reader {
     fn start(cli: &std::path::Path, ctx: &Context) -> Result<Self, String> {
         let mut command = Command::new(cli);
         command
-            .arg("machine-read")
+            // An older Cellix refuses the word and does nothing.
+            .args(["--desktop-sessions", "machine"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -85,12 +87,12 @@ impl Reader {
                 let Some(busy) = busy_of(&line) else {
                     break "Its Cellix sent what can't be read.".to_string();
                 };
-                if tell.send(Ok(busy)).is_err() {
+                if tell.send((Instant::now(), Ok(busy))).is_err() {
                     return;
                 }
                 ctx.request_repaint();
             };
-            let _ = tell.send(Err(why));
+            let _ = tell.send((Instant::now(), Err(why)));
             ctx.request_repaint();
         };
         let reader = Self {
@@ -125,22 +127,40 @@ impl Drop for Reader {
     /// Tells it to end and collects it, off the drawing thread.
     fn drop(&mut self) {
         drop(self.stdin.take());
-        let Some(mut child) = self.child.take() else {
+        let Some(child) = self.child.take() else {
             return;
         };
-        std::thread::spawn(move || {
-            let asked = Instant::now();
-            while asked.elapsed() < GRACE {
-                if !matches!(child.try_wait(), Ok(None)) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(20));
+        let (give, take) = std::sync::mpsc::channel::<Child>();
+        let thread = std::thread::Builder::new().name("machine-end".into());
+        let waits = move || {
+            if let Ok(child) = take.recv() {
+                collect(child, GRACE);
             }
-            // Ours, started above, and it didn't go when told.
-            let _ = child.kill();
-            let _ = child.wait();
-        });
+        };
+        match thread.spawn(waits) {
+            Ok(_) => {
+                if let Err(back) = give.send(child) {
+                    collect(back.0, Duration::ZERO);
+                }
+            }
+            // With no thread to wait on it, it's ended and collected here.
+            Err(_) => collect(child, Duration::ZERO),
+        }
     }
+}
+
+/// Waits `grace` for a reader told to end, ends it past that, and collects it.
+fn collect(mut child: Child, grace: Duration) {
+    let asked = Instant::now();
+    while asked.elapsed() < grace {
+        if !matches!(child.try_wait(), Ok(None)) {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    // Ours, started above, and it didn't go when told.
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// What a window keeps of its Machine page.
@@ -152,6 +172,8 @@ pub(super) struct Monitor {
     failed: Option<String>,
     /// Whether the pointer was on the list at the last frame, where rows mustn't move.
     over_list: bool,
+    /// The row the keys went to, to be scrolled into view.
+    reveal: Option<usize>,
 }
 
 impl Monitor {
@@ -177,11 +199,11 @@ impl Monitor {
         let mut why = None;
         loop {
             match reader.lines.try_recv() {
-                Ok(Ok(busy)) => {
-                    reader.heard = Instant::now();
-                    self.readings.take(busy, self.over_list, Instant::now());
+                Ok((at, Ok(busy))) => {
+                    reader.heard = at;
+                    self.readings.take(busy, self.over_list, at);
                 }
-                Ok(Err(ended)) => why = Some(ended),
+                Ok((_, Err(ended))) => why = Some(ended),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     why.get_or_insert_with(|| "The reading ended.".to_string());
@@ -267,8 +289,8 @@ impl Desktop {
         });
         let mut act = None;
         match keys {
-            [true, ..] => drop(self.monitor.readings.step(1)),
-            [_, true, _] => drop(self.monitor.readings.step(-1)),
+            [true, ..] => self.monitor.reveal = self.monitor.readings.step(1),
+            [_, true, _] => self.monitor.reveal = self.monitor.readings.step(-1),
             [_, _, true] => act = self.monitor.readings.entered(),
             _ => {}
         }
@@ -283,7 +305,9 @@ impl Desktop {
                         ui.label(format!("{UNREAD}. {why}"));
                         again = ui.button("Try Again").clicked();
                     } else {
-                        act = act.take().or_else(|| draw(ui, &mut self.monitor));
+                        // Drawn whatever a key asked for.
+                        let pressed = draw(ui, &mut self.monitor);
+                        act = act.take().or(pressed);
                     }
                 });
             });
@@ -332,7 +356,12 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
         }
         if let Some((name, folder, socket)) = &headline.holder
             && whole(folder).is_some()
-            && ui.button(format!("Go to {name}")).clicked()
+            && ui
+                .push_id(("monitor-head", folder, socket), |ui| {
+                    ui.button(format!("Go to {name}"))
+                })
+                .inner
+                .clicked()
         {
             act = Some(Act::GoTo(folder.clone(), socket.clone()));
         }
@@ -350,7 +379,8 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
         act = Some(Act::Pick(row));
     }
     figures(ui, &monitor.readings, &busy, narrow);
-    let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, narrow));
+    let reveal = monitor.reveal.take();
+    let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
     monitor.over_list = ui.rect_contains_pointer(list.response.rect);
     act.or(list.inner)
 }
@@ -389,11 +419,15 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let across = rect.width() - GAP * areas.len().saturating_sub(1) as f32;
     let mut at = rect.left();
     let mut pressed = None;
-    for (n, area) in areas.iter().enumerate() {
+    for area in &areas {
         let wide = (across * (area.value / whole.max(sum)) as f32).max(0.);
         let block = Rect::from_min_size(pos2(at, rect.top()), vec2(wide, rect.height()));
         at += wide + GAP;
-        let response = ui.interact(block, ui.id().with(("area", n)), Sense::click());
+        let response = ui.interact(
+            block,
+            egui::Id::new(("monitor-area", &area.name, format!("{:?}", area.key))),
+            Sense::click(),
+        );
         let response = response.on_hover_text(format!("{} · {}", area.name, area.said));
         if response.clicked() {
             pressed = area.key.clone().or(pressed);
@@ -512,7 +546,7 @@ fn spark(ui: &mut Ui, page: &Readings, of_cpu: bool) {
 }
 
 /// The workspaces, their agents and their jobs.
-fn list(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Act> {
+fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Option<Act> {
     ui.spacing_mut().item_spacing.y = 0.;
     let visuals = ui.visuals();
     let (text, weak) = (visuals.text_color(), visuals.weak_text_color());
@@ -540,8 +574,13 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Act> 
     }
     let mut act = None;
     for (n, line) in page.lines().iter().enumerate() {
-        let (row, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
+        let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+        // By what it shows, not where: a row come to this place is another.
+        let id = egui::Id::new(("monitor-row", format!("{:?}", line.key)));
+        let response = ui.interact(row, id, Sense::click());
+        if reveal == Some(n) {
+            response.scroll_to_me(None);
+        }
         if response.clicked() {
             act = Some(Act::Pick(line.key.clone()));
         }
@@ -595,7 +634,11 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Act> 
                 pos2(row.right() - act_wide / 2., middle),
                 vec2(act_wide - 24., ROW - 4.),
             );
-            let pressed = ui.interact(button, ui.id().with(("go", n)), Sense::click());
+            let pressed = ui.interact(
+                button,
+                egui::Id::new(("monitor-go", format!("{go:?}"))),
+                Sense::click(),
+            );
             if pressed.hovered() {
                 ui.painter().rect_filled(button, 4., hover);
             }
@@ -685,6 +728,139 @@ mod tests {
         drop(monitor);
         for pid in pids(&said) {
             until("its end", || gone(pid));
+        }
+    }
+
+    #[test]
+    fn desktop_counts_a_machine_readings_age_from_when_it_came() {
+        let (tell, lines) = std::sync::mpsc::channel();
+        let came = Instant::now()
+            .checked_sub(QUIET + Duration::from_secs(1))
+            .unwrap();
+        tell.send((came, Ok(Busy::default()))).unwrap();
+        let mut monitor = Monitor {
+            reader: Some(Reader {
+                stdin: None,
+                child: None,
+                lines,
+                heard: Instant::now(),
+            }),
+            ..Monitor::default()
+        };
+        monitor.poll(
+            true,
+            || unreachable!("it has a reader"),
+            &Context::default(),
+        );
+        let why = monitor.failed.expect("taken late, it's still old");
+        assert!(why.contains("6 seconds"), "{why}");
+        drop(tell);
+    }
+
+    /// A machine short of memory whose heaviest job is `lead`'s of two agents.
+    fn leads(lead: &str) -> Busy {
+        use cellix_components::machine::{Held, Job, Load, Machine, ProcId, Workspace};
+        let load = |gib: u64| Load {
+            cpu: Some(0.1),
+            memory: Some(gib << 30),
+            unknown: 0,
+        };
+        let held = |name: &str, pid: u32| {
+            let gib = if name == lead { 8 } else { 2 };
+            Held {
+                socket: format!("/made-up/{name}.sock").into(),
+                name: name.into(),
+                kind: "claude".into(),
+                load: load(gib),
+                jobs: vec![Job {
+                    id: ProcId { pid, started: 1 },
+                    words: "cargo test".into(),
+                    since: Duration::from_secs(60),
+                    load: load(gib),
+                    stops: false,
+                }],
+            }
+        };
+        Busy {
+            machine: Machine {
+                cores: 8,
+                memory_total: Some(32 << 30),
+                memory_free: Some(1 << 30),
+                short: true,
+                ..Machine::default()
+            },
+            workspaces: vec![Workspace {
+                folder: "/made-up/harbor".into(),
+                load: load(10),
+                sessions: vec![held("Ada", 10), held("Bob", 11)],
+                own: Load::default(),
+                folder_other: Load::default(),
+            }],
+            elsewhere: load(4),
+        }
+    }
+
+    /// One frame of the page: what it asks for, and where the headline's button for `name` is.
+    fn frame(
+        ctx: &Context,
+        monitor: &mut Monitor,
+        events: Vec<egui::Event>,
+    ) -> (Option<Act>, Option<Pos2>) {
+        let input = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 720.))),
+            events,
+            ..Default::default()
+        };
+        let mut act = None;
+        let output = crate::tests::headless(ctx, input, |ui| act = draw(ui, monitor));
+        let at = output.shapes.iter().find_map(|shape| match &shape.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Go to Ada" => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        });
+        (act, at)
+    }
+
+    fn button(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        }
+    }
+
+    /// Another agent taking the lead under a press never gets it.
+    #[test]
+    fn desktop_presses_only_what_the_machine_page_showed() {
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        frame(&ctx, &mut monitor, vec![]);
+        let at = frame(&ctx, &mut monitor, vec![]).1.expect("Go to Ada");
+        let go = || {
+            Some(Act::GoTo(
+                "/made-up/harbor".into(),
+                "/made-up/Ada.sock".into(),
+            ))
+        };
+        frame(&ctx, &mut monitor, vec![egui::Event::PointerMoved(at)]);
+        let held = frame(&ctx, &mut monitor, vec![button(at, true)]).0;
+        assert_eq!(held, None);
+        monitor.readings.take(leads("Bob"), false, Instant::now());
+        assert_eq!(frame(&ctx, &mut monitor, vec![]).0, None);
+        assert_eq!(frame(&ctx, &mut monitor, vec![button(at, false)]).0, None);
+        // A press that arrives with the swap is on what was shown before it, or on nothing.
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        frame(&ctx, &mut monitor, vec![]);
+        frame(&ctx, &mut monitor, vec![]);
+        monitor.readings.take(leads("Bob"), false, Instant::now());
+        let both = vec![button(at, true), button(at, false)];
+        let (first, _) = frame(&ctx, &mut monitor, both);
+        let (next, _) = frame(&ctx, &mut monitor, vec![]);
+        for act in [first, next].into_iter().flatten() {
+            assert_eq!(Some(act), go());
         }
     }
 }
