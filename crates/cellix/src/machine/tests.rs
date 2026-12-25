@@ -602,7 +602,8 @@ fn a_job_costs_and_says_only_its_own() {
     let told = Told::default();
     let now = reading(Instant::now(), &procs);
     let owners = whose(&now, &places, &mut Ties::default(), &told);
-    let shown = workspaces(None, &now, &places, &owners, &told);
+    let found = Found { places, ..found() };
+    let shown = workspaces(None, &now, &found, &owners, &told);
     let job = &shown[0].sessions[0].jobs[0];
     assert_eq!((job.words.as_str(), job.load.memory), ("zsh", Some(MIB)));
     assert_eq!(shown[1].load.memory, Some(901 * MIB));
