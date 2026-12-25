@@ -99,6 +99,7 @@ mod kept_ask;
 mod layer;
 pub(crate) mod layouts;
 mod links;
+mod machine_totals;
 mod peek;
 mod port_list;
 mod remote;
@@ -2535,6 +2536,9 @@ pub struct App {
     #[cfg(debug_assertions)]
     scene_totals_read: bool,
     agents_looked: bool,
+    /// Reads the machine's totals for the bottom bar. None in tests, whose bar would else be
+    /// that of whatever machine they run on, and where that's made up.
+    gauge: Option<crate::machine::Gauge>,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
     pub(crate) vscode_found: bool,
@@ -3211,6 +3215,7 @@ impl App {
             #[cfg(debug_assertions)]
             scene_totals_read: false,
             agents_looked: false,
+            gauge: (!cfg!(test) && !crate::machine::made_up()).then(crate::machine::Gauge::default),
             vscode_found: false,
             server_words: Vec::new(),
             state_symbols: VecDeque::new(),
@@ -5566,8 +5571,15 @@ impl App {
         let scrolled = self.step_autoscroll(std::time::Instant::now());
         let clashed = self.poll_clashes() | self.poll_ports() | self.read_seen_replies();
         let installed = self.installed.poll();
-        let changed =
-            self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
+        let totals = self.poll_machine(std::time::Instant::now());
+        let changed = self.poll_rest()
+            || scrolled
+            || pdf
+            || turns
+            || clashed
+            || loaded
+            || installed
+            || totals;
         // After the rest has run, whatever it said.
         #[cfg(debug_assertions)]
         let changed = changed | scene;

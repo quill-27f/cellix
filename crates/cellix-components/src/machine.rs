@@ -1,50 +1,53 @@
-//! How busy a machine is and whose work it is (#381): what the reader gives and a Machine page
-//! draws from. A stand-in for the reader's types, until it lands.
+//! How busy a machine is and whose work it is (#381): what Cellix's reader gives, what the
+//! Machine page of every client draws from, and the lines Desktop is given it in.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// One process, told from any that has its number after it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+/// One process, told from any that has its number after it: when it started is in the units of
+/// `hold::started_of`, which only compare on one machine since it started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct ProcId {
     pub pid: u32,
     pub started: u64,
 }
 
-/// What some processes cost together. `cpu` is in cores kept busy. None is unknown, never
-/// nothing; with any `unknown`, a number is a part of the whole.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+/// What some processes cost together. None is unknown, never nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Load {
+    /// In cores, over the time between two readings: 1.0 is one core kept busy. None with one
+    /// reading alone, or where none of them says.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<u64>,
+    /// How many of them the system didn't say the memory of: with any, `memory` is a part.
     pub unknown: usize,
+    /// How many of them it isn't known what they used of the processor since the reading before:
+    /// with any, `cpu` is a part. All of them at the first reading.
+    pub cpu_unknown: usize,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Machine {
-    pub cores: u32,
-    pub cpu: Option<f64>,
-    pub load1: Option<f64>,
-    pub memory_total: Option<u64>,
-    /// What a new job can have.
-    pub memory_free: Option<u64>,
-    pub swap_used: Option<u64>,
-    pub disk_free: Option<u64>,
-    /// Memory is running short, by the reader's one rule.
-    pub short: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+/// One thing a session does: the top of what it started, with all under it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Job {
+    /// What a stop is tied to.
     pub id: ProcId,
+    /// What it runs, in words that give away nothing it was given (Cellix's `machine::words`).
     pub words: String,
+    #[serde(with = "seconds")]
     pub since: Duration,
     pub load: Load,
+    /// Whether it may be offered to be stopped: not from here yet, none is.
     pub stops: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A session, all that's its own, and its jobs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Held {
+    #[serde(serialize_with = "shown")]
     pub socket: PathBuf,
     pub name: String,
     pub kind: String,
@@ -52,22 +55,237 @@ pub struct Held {
     pub jobs: Vec<Job>,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// A workspace and what it costs.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
+    #[serde(serialize_with = "shown")]
     pub folder: PathBuf,
-    /// All of it.
+    /// All of it: its sessions, those that aren't known, its own and the other in its folder.
     pub load: Load,
     pub sessions: Vec<Held>,
-    /// Its server's own.
+    /// The sessions that run something, by name, where what that is couldn't be told: what's
+    /// known to be of one is in `load` alone.
+    pub unknown: Vec<String>,
+    /// All that's said of it may be a part.
+    pub partial: bool,
+    /// Its server's own, and what's left of sessions that have ended.
     pub own: Load,
     /// Other in this folder.
     pub folder_other: Load,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+/// The machine as a whole. None is what the system doesn't say.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Machine {
+    pub cores: u32,
+    /// In cores kept busy, since the reading before.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub load1: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_total: Option<u64>,
+    /// What a new job can have.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_free: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub swap_used: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub disk_free: Option<u64>,
+    /// Memory is running short, by the reader's one rule: as two readings in a row say, or the
+    /// first a page shows.
+    pub short: bool,
+}
+
+/// What a process's memory is a count of, which differs by system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum MemoryIs {
+    /// What macOS charges it with, compressed memory too.
+    Footprint,
+    /// All it has in memory, what's shared counted in each.
+    #[default]
+    Rss,
+}
+
+/// How busy the machine is and whose work it is.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Busy {
     pub machine: Machine,
+    pub memory_is: MemoryIs,
     pub workspaces: Vec<Workspace>,
-    /// What isn't Cellix's. Its memory is only about.
+    /// Some of Cellix's couldn't be told, so `elsewhere` isn't known.
+    pub partial: bool,
+    /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
+    /// what processes share doesn't add up.
     pub elsewhere: Load,
+}
+
+/// The form of the lines, which goes up with any change an older reader would take wrongly.
+pub const FORM: u32 = 1;
+
+/// The line that comes before any reading, and says their form.
+#[derive(Serialize, Deserialize)]
+struct Form {
+    cellix_machine: u32,
+}
+
+/// The first line of the readings, with no newline.
+pub fn version_line() -> String {
+    let form = Form {
+        cellix_machine: FORM,
+    };
+    serde_json::to_string(&form).unwrap_or_default()
+}
+
+/// The form `line` says the readings after it have, where it's that line.
+pub fn version_of(line: &str) -> Option<u32> {
+    let form: Form = serde_json::from_str(line).ok()?;
+    Some(form.cellix_machine)
+}
+
+/// `busy` as a line, with no newline: what isn't known is left out, a time is in whole seconds,
+/// and a path that isn't text has what isn't replaced, so it names nothing then.
+pub fn line_of(busy: &Busy) -> String {
+    serde_json::to_string(busy).unwrap_or_default()
+}
+
+/// The reading `line` is, where it's a whole one.
+pub fn busy_of(line: &str) -> Option<Busy> {
+    serde_json::from_str(line).ok()
+}
+
+fn shown<S: Serializer>(path: &Path, to: S) -> Result<S::Ok, S::Error> {
+    to.serialize_str(&path.to_string_lossy())
+}
+
+mod seconds {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(time: &Duration, to: S) -> Result<S::Ok, S::Error> {
+        to.serialize_u64(time.as_secs())
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(from: D) -> Result<Duration, D::Error> {
+        u64::deserialize(from).map(Duration::from_secs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load(cpu: f64, memory: u64) -> Load {
+        Load {
+            cpu: Some(cpu),
+            memory: Some(memory),
+            unknown: 1,
+            cpu_unknown: 2,
+        }
+    }
+
+    fn busy() -> Busy {
+        let job = Job {
+            id: ProcId {
+                pid: 7,
+                started: u64::MAX,
+            },
+            words: "cargo test".into(),
+            since: Duration::from_secs(240),
+            load: load(1.5, 3),
+            stops: true,
+        };
+        let held = Held {
+            socket: "/c/1/claude-1.sock".into(),
+            name: "claude-1\n\"é\"".into(),
+            kind: "claude".into(),
+            load: load(2.5, 4),
+            jobs: vec![job],
+        };
+        Busy {
+            machine: Machine {
+                cores: 10,
+                cpu: Some(6.25),
+                load1: Some(7.5),
+                memory_total: Some(32 << 30),
+                memory_free: Some(4 << 30),
+                swap_used: Some(0),
+                disk_free: Some(44 << 30),
+                short: true,
+            },
+            memory_is: MemoryIs::Footprint,
+            workspaces: vec![Workspace {
+                folder: "/w/shop".into(),
+                load: load(3.0, 5),
+                sessions: vec![held],
+                unknown: vec!["codex-1".into()],
+                partial: true,
+                own: load(0.0, 6),
+                folder_other: load(0.25, 7),
+            }],
+            partial: true,
+            elsewhere: load(0.5, 8),
+        }
+    }
+
+    /// What comes out of a line is what went in, each of its fields, on one line whatever a name
+    /// holds, and with its newline still on it.
+    #[test]
+    fn a_reading_is_the_same_after_its_line() {
+        for busy in [busy(), Busy::default()] {
+            let line = line_of(&busy);
+            assert!(!line.is_empty() && !line.contains('\n'), "{line}");
+            assert_eq!(busy_of(&format!("{line}\n")), Some(busy));
+        }
+    }
+
+    /// What isn't known is left out, never told as nothing or null.
+    #[test]
+    fn what_isnt_known_is_left_out_of_a_line() {
+        let mut unknown = busy();
+        unknown.machine.swap_used = None;
+        unknown.elsewhere.memory = None;
+        unknown.workspaces[0].load.cpu = None;
+        let line = line_of(&unknown);
+        assert!(
+            !line.contains("swap_used") && !line.contains("null"),
+            "{line}"
+        );
+        assert_eq!(busy_of(&line), Some(unknown));
+        assert!(
+            line_of(&busy()).contains("\"swap_used\":0"),
+            "none used is known"
+        );
+    }
+
+    /// Cut anywhere, a line is no reading, nor is the line that says the form.
+    #[test]
+    fn half_a_line_is_no_reading() {
+        let line = line_of(&busy());
+        for (cut, _) in line.char_indices() {
+            assert_eq!(busy_of(&line[..cut]), None, "{cut}");
+        }
+        assert_eq!(busy_of(&version_line()), None);
+        assert_eq!(busy_of("no reading"), None);
+    }
+
+    #[test]
+    fn the_first_line_says_the_form() {
+        assert_eq!(version_line(), r#"{"cellix_machine":1}"#);
+        assert_eq!(version_of("{\"cellix_machine\":1}\n"), Some(FORM));
+        assert_eq!(version_of(r#"{"cellix_machine":9}"#), Some(9));
+        for other in ["", "{", "{}", "1", &line_of(&busy())] {
+            assert_eq!(version_of(other), None, "{other}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_isnt_text_still_makes_a_line() {
+        use std::os::unix::ffi::OsStrExt;
+        let mut busy = busy();
+        busy.workspaces[0].folder = std::ffi::OsStr::from_bytes(b"/w/\xff").into();
+        let read = busy_of(&line_of(&busy)).unwrap();
+        assert_eq!(read.workspaces[0].folder, Path::new("/w/\u{fffd}"));
+    }
 }

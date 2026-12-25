@@ -24,7 +24,7 @@ pub use host::{
 };
 #[cfg(unix)]
 pub use host::{
-    Look, UNREAD, left_by_earlier, look_running, said_earlier, start_named, start_named_within,
+    Look, UNREAD, held_program, left_by_earlier, look_running, said_earlier, start_named, start_named_within,
 };
 
 /// The name of a running program, as the system has it (`cargo`, `node`, `vim`), for a tab

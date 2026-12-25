@@ -8245,6 +8245,81 @@ choose where it's written.
   (`private::rewrite`) is left alone where reading it failed.
 - **Windows** keeps all of it in the person's profile, which is theirs already: nothing here applies.
 
+### Whose work keeps the machine busy (to-do #381)
+
+`crates/cellix/src/machine` joins a reading of every process with what Cellix knows it started, and
+gives what each workspace, agent and job costs. Two rules stand over it.
+
+- **A number is shown only where it was measured.** Processor time is known between two readings of
+  the same process, told by its number and its start, and is each process's own: what one used that
+  started and ended between two readings is in neither. So a job of many short programs, as a build
+  is, is shown too low, and what they used is in the rest of the machine's. What the system doesn't
+  say is counted beside the number, which is then a part; where nothing is known there's no number.
+- **Work is one session's only where that's seen.** The process that answers at a host's socket is
+  the host, as the system says of the connection, and what it runs is its own child in the table of
+  processes. A number in a file beside the socket may be another's by now. Where the two don't
+  agree, where one process answers for two, or where a host is busy and doesn't answer, that session
+  is named as not known, and its work is given to no other. A busy host or server is known by what
+  its own process was started as (`cellix session-host <socket>`), never by the file. One
+  rule says that something has ended (`found::Look::ended`): it wasn't seen, and the look missed
+  nothing. Every process of the table was read, every Cellix process of this user said what it is,
+  and every folder of sessions could be listed. Else it isn't known, and is asked for again at the
+  next reading. Two limits are fine for showing, and are never proof for a stop: Cellix's processes
+  are known by names that begin with `cellix`, and a look for workspaces stands for ten seconds.
+
+Every way a server or a host can be seen, and what's said for it (`machine/seen_tests.rs`, a test a
+row). *A part* means that the page says so, that what isn't Cellix's isn't known, and that it's all
+asked again at the next reading. A process is accounted for only where it's the one that answers:
+any other that says it serves the same folder or socket makes it a part. Whose cache a server has is
+told once for each process in a look (`Caches`), by what it said itself, else by `HOME` and
+`XDG_CACHE_HOME` in its environment; a host's by its socket's path. Links are followed, and where a
+path can't be, it isn't known.
+
+| Seen | A workspace's server | A session's host |
+|---|---|---|
+| Answers, and is in the table | Its cost, with what it started | The session and its cost, where what its notes name is its own child; else named as not known, a part. With nothing under it, the workspace's own |
+| Answers, and is another cache's | Not this workspace's, and no doubt | None is asked: its socket is in no list of ours |
+| Answers, and whose cache it has isn't known | None shown, a part | The same |
+| Answers for two | Neither's, both a part | Both named as not known, a part |
+| Answers, and isn't Cellix's | Its socket is in a folder of this user's alone, so it's taken as the server | Named as not known, a part |
+| Answered, and is gone from a whole table | Ended | Ended |
+| Answered and is gone, and another says it's there | None shown, a part | Named as not known with the other's cost, a part |
+| Answers, and another of this cache, or of one not known, says it's there | The first's cost, a part | The session's cost, and the other named as not known with its own, a part |
+| Answers, and another cache's says it's there | Its cost, and no doubt | Its socket is another path |
+| Another cache's answers, and ours says it's there | None shown, a part | Its socket is another path |
+| Hangs, or who answers isn't said | A part, unless all that say they're there are another cache's | Named as not known, a part |
+| Refuses or has no socket, and says it's there | None shown, a part | Named as not known with its cost, a part |
+| Refuses or has no socket, and only another cache's says so | Not this workspace's, and no doubt | The same |
+| Refuses or has no socket, and none says so in a whole table | Ended | Ended |
+| Not seen, in a table or by a word that has a part missing | A part | Named as not known, a part |
+| Says it's there, and its folder or socket is in no list | A part | A part |
+| The same, of another cache | No doubt | No doubt |
+| The sockets can't be listed | A part | The folder of sessions can't be: a part |
+| Started after the look | Looked for once more, and then a part | The same |
+
+What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
+All hosts and servers are asked side by side, a host given half a second and a server at most two
+halves, one for what it says and one for who it is. Nothing is stopped from here
+yet, and Cellix ends nothing by itself.
+
+The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
+only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as
+the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
+second reading beside one that runs, and a slow one skips those that fell due meanwhile. The
+workspaces are looked for anew at once where a program of Cellix's runs that the last look didn't
+know, as a new agent's host, and where one more starts meanwhile
+the page is partial till the next reading. The sign in the bottom bar is the App's, which draws the bar in its
+server or in its own process: it reads the machine's totals alone, every 30 seconds, and no process
+for them (`machine::Gauge`). For the sign, memory runs short, and
+stops doing so, once two readings in a row say. The page says at first what its first reading does,
+and from then on goes by two as well. A reading that doesn't know counts for neither.
+
+Of a command line only this is shown: the program's plain name, what it's told to do where that's on
+a list, and the plain name of a script. No option, address or setting. The name of a script, its
+file's or the one npm runs it by, is free text the person chose, and is shown as it is: nothing is
+promised about what they put in one. Of a process's environment `CELLIX_HELD` alone is looked for, and
+of a Cellix server's those two names; nothing of the rest is kept, shown or logged.
+
 ## Desktop host
 
 The Rust desktop package is a separate Cargo workspace for macOS, Linux and Windows.

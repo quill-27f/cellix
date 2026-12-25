@@ -764,6 +764,7 @@ mod tests {
             cpu: Some(0.1),
             memory: Some(gib << 30),
             unknown: 0,
+            cpu_unknown: 0,
         };
         let held = |name: &str, pid: u32| {
             let gib = if name == lead { 8 } else { 2 };
@@ -795,8 +796,10 @@ mod tests {
                 sessions: vec![held("Ada", 10), held("Bob", 11)],
                 own: Load::default(),
                 folder_other: Load::default(),
+                ..Workspace::default()
             }],
             elsewhere: load(4),
+            ..Busy::default()
         }
     }
 

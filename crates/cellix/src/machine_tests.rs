@@ -24,6 +24,7 @@ fn load(memory: f64, cpu: f64) -> Load {
         cpu: Some(cpu / 10.0),
         memory: Some(gib(memory)),
         unknown: 0,
+        cpu_unknown: 0,
     }
 }
 
@@ -54,6 +55,7 @@ fn place(name: &str, memory: f64, cpu: f64, sessions: Vec<Held>) -> Of {
         sessions,
         own: Load::default(),
         folder_other: Load::default(),
+        ..Of::default()
     }
 }
 
@@ -87,6 +89,7 @@ fn short() -> Busy {
             place("lantern", 6.4, 14.0, Vec::new()),
         ],
         elsewhere: load(6.9, 6.0),
+        ..Busy::default()
     }
 }
 
@@ -323,6 +326,7 @@ fn what_the_system_does_not_say_is_never_nothing() {
         cpu: None,
         memory: None,
         unknown: 3,
+        cpu_unknown: 3,
     };
     busy.workspaces[2].load.unknown = 1;
     spaces.machine_read(busy.clone());

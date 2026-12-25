@@ -19,6 +19,7 @@ fn load(memory: f64, cpu: f64) -> Load {
         cpu: Some(cpu / 10.0),
         memory: Some(gib(memory)),
         unknown: 0,
+        cpu_unknown: 0,
     }
 }
 
@@ -49,6 +50,7 @@ fn place(name: &str, memory: f64, cpu: f64, sessions: Vec<Held>) -> Workspace {
         sessions,
         own: Load::default(),
         folder_other: Load::default(),
+        ..Workspace::default()
     }
 }
 
@@ -112,6 +114,7 @@ fn busy(name: &str) -> Busy {
             place("paper-mill", 0.9, 0.0, Vec::new()),
         ],
         elsewhere: load(6.9, 6.0),
+        ..Busy::default()
     };
     match name {
         "calm" => {
@@ -163,6 +166,7 @@ fn busy(name: &str) -> Busy {
                 cpu: None,
                 memory: None,
                 unknown: 3,
+                cpu_unknown: 3,
             };
             busy.workspaces[1].load.unknown = 1;
         }

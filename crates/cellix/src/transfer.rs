@@ -98,7 +98,7 @@ fn space_problem(free: u64, size: u64, folder: &Path) -> Option<String> {
 
 /// The room free in `folder`, where the system can say: Unix's `statvfs`.
 #[cfg(unix)]
-fn free_space(folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(folder: &Path) -> Option<u64> {
     use std::os::unix::ffi::OsStrExt;
     let name = std::ffi::CString::new(folder.as_os_str().as_bytes()).ok()?;
     // SAFETY: a valid path and a zeroed statvfs; the call writes only into it.
@@ -108,7 +108,7 @@ fn free_space(folder: &Path) -> Option<u64> {
 }
 
 #[cfg(not(unix))]
-fn free_space(_folder: &Path) -> Option<u64> {
+pub(crate) fn free_space(_folder: &Path) -> Option<u64> {
     None
 }
 
