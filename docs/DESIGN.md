@@ -3987,6 +3987,12 @@ that began and has no prompt was killed, and neither turn around it is undone by
 the project's top has 2 s of those 3; what the hook asks Cellix has a limit of its own, and reading
 the comments has none.
 
+A checkpoint has no file that git ignores, or one over 10 MB, unless the project tracks it. Git asks
+for the rules as it begins and then reads, so what it reads for a checkpoint goes to a folder of
+objects of its own (`history.rs`'s `Store`). Once it's read, what's tracked, ignored and too large is
+asked again, and only the words of files that still belong are put among the project's own objects,
+by the index's entries (#406). The index is kept for the next checkpoint only after that.
+
 A checkpoint that another prompt sent from the same Cellix went past begins no turn, however well
 git ended (`tasks::Began`): it can be from before that one's changes. The two turns can't be undone
 one by one then. Nor can one whose order is in doubt: a log's lines are in the order they were

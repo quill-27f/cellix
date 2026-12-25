@@ -77,24 +77,81 @@ struct Own {
     /// Whether every file in it was looked at since `looked`, and whether it could be dated.
     whole: bool,
     dated: bool,
+    /// Where the files read for it are, till it's settled which of them are kept.
+    store: Option<Store>,
+    /// Whether it may name words that are only there.
+    unsettled: bool,
+    /// The words it named before anything was read for it, each by git's name for them.
+    had: Option<BTreeSet<String>>,
+}
+
+/// What `ls-files -s -z` says of each file: git's name for its words, or none for a repository of
+/// its own, and the file's name. None where that can't be read.
+fn entries(said: &[u8]) -> impl Iterator<Item = Option<(Option<&str>, &[u8])>> {
+    fields(said).into_iter().map(|entry| {
+        // The mode, the words' name, the stage and, after a tab, the file's name.
+        let tab = entry.iter().position(|byte| *byte == b'\t')?;
+        let mut parts = std::str::from_utf8(&entry[..tab]).ok()?.split(' ');
+        let (mode, id) = (parts.next()?, parts.next()?);
+        Some(((mode != "160000").then_some(id), &entry[tab + 1..]))
+    })
+}
+
+/// Which of these words the project's `.git` hasn't. None where git doesn't answer for each.
+fn missing<'a>(root: &Path, ids: &[&'a str]) -> Option<BTreeSet<&'a str>> {
+    if ids.is_empty() {
+        return Some(BTreeSet::new());
+    }
+    let mut git = command(root);
+    git.args(["cat-file", "--batch-check=%(objectname) %(objecttype)"])
+        // A clone that has only a part fetches what it's asked for.
+        .env("GIT_NO_LAZY_FETCH", "1");
+    let said = text_of(said_by(
+        git,
+        None,
+        Some((ids.join("\n") + "\n").into_bytes()),
+    )?);
+    let mut answers = said.lines();
+    let mut missing = BTreeSet::new();
+    for id in ids {
+        match answers.next()?.strip_prefix(id)? {
+            " blob" => {}
+            " missing" => {
+                missing.insert(*id);
+            }
+            _ => return None,
+        }
+    }
+    answers.next().is_none().then_some(missing)
+}
+
+/// A name nobody has had, by which what a killed process left is found.
+fn own_name(prefix: &str) -> String {
+    static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let moment = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!(
+        "{prefix}{}-{count}-{}",
+        std::process::id(),
+        moment.as_nanos()
+    )
 }
 
 impl Own {
     fn new(dir: &Path) -> Own {
-        static COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let count = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let now = SystemTime::now();
-        let moment = now
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .unwrap_or_default();
-        let name = format!("{OWN}{}-{count}-{}", std::process::id(), moment.as_nanos());
         Own {
-            at: dir.join(name),
+            at: dir.join(own_name(OWN)),
             made: false,
             looked: never(),
             began: now - CLOCK_SLACK,
             whole: false,
             dated: true,
+            store: None,
+            unsettled: false,
+            had: None,
         }
     }
 
@@ -123,6 +180,78 @@ impl Own {
         said
     }
 
+    /// Has `git` read files into it. A file can be ignored, and given private words, while it
+    /// reads another, and it asks for the rules only as it begins. So what it reads is kept
+    /// apart till `settle` (#406).
+    fn read(&mut self, root: &Path, mut git: Command, names: Vec<u8>) -> Option<()> {
+        if self.had.is_none() {
+            self.had = Some(self.words(root)?);
+        }
+        let store = match self.store.take() {
+            Some(store) => store,
+            None => Store::new(root)?,
+        };
+        store.is_where(&mut git)?;
+        git.env("GIT_INDEX_FILE", &self.at);
+        let before = self.written();
+        self.made = true;
+        let said = said_by(git, None, (!names.is_empty()).then_some(names));
+        // Git writes an index beside the old one, which then takes its place. While that's still
+        // the one there, it names what it did. Any other may name words that aren't in the
+        // project's `.git`, whatever the store has: it can have lost them (codex-review).
+        self.unsettled |= before.is_none() || self.written() != before;
+        self.store = Some(store);
+        self.date();
+        said.map(drop)
+    }
+
+    /// The words of all the files in it.
+    fn words(&self, root: &Path) -> Option<BTreeSet<String>> {
+        let said = git_with_index(root, &self.at, &["ls-files", "-s", "-z", ":/"])?;
+        let mut words = BTreeSet::new();
+        for entry in entries(&said) {
+            words.extend(entry?.0.map(str::to_string));
+        }
+        Some(words)
+    }
+
+    /// Which file it is, where the system says.
+    fn written(&self) -> Option<u64> {
+        let found = fs::metadata(&self.at).ok()?;
+        #[cfg(unix)]
+        let which = Some(std::os::unix::fs::MetadataExt::ino(&found));
+        #[cfg(not(unix))]
+        let which = (!found.is_file()).then_some(0);
+        which
+    }
+
+    /// Asks again what's tracked, ignored and too large, now that the files are read, takes out
+    /// what no longer belongs, and puts the words of what stays in the project's `.git`. Says
+    /// what it took out. None where it can't be told, and then nothing of it is kept.
+    ///
+    /// Also where nothing new was read: what's in it from before can be ignored by now.
+    fn settle(&mut self, root: &Path) -> Option<Vec<Vec<u8>>> {
+        let tracked = git_bytes(root, &EVERY_FILE)?;
+        let out = leave_out(root, self, &fields(&tracked).into_iter().collect())?;
+        let store = self.store.take();
+        if self.unsettled {
+            let words = self.words(root)?;
+            if let Some(store) = store.filter(|store| !store.is_empty()) {
+                store.keep(root, &words)?;
+            }
+            // Each is looked for where all find it: by an index that names words which aren't
+            // there, no later pass would read them again.
+            let had = self.had.take().unwrap_or_default();
+            let new: Vec<&str> = words.difference(&had).map(String::as_str).collect();
+            if !missing(root, &new)?.is_empty() {
+                return None;
+            }
+            self.had = Some(words);
+        }
+        self.unsettled = false;
+        Some(out)
+    }
+
     fn date(&mut self) {
         let done = match fs::OpenOptions::new().write(true).open(&self.at) {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
@@ -140,7 +269,7 @@ impl Own {
 
     /// Takes the shared one's place in one step.
     fn publish(&self, shared: &Path) {
-        if self.whole && self.dated {
+        if self.whole && self.dated && !self.unsettled {
             let _ = fs::rename(&self.at, shared);
         }
     }
@@ -153,6 +282,138 @@ impl Drop for Own {
             // Left by a git that was killed.
             let _ = fs::remove_file(with(&self.at, ".lock"));
         }
+    }
+}
+
+/// A folder of objects of its own, for what git reads till it's known whether that's kept. It's
+/// among the project's own, so on the same disk, by a name git clears away too when it tidies.
+struct Store {
+    at: PathBuf,
+    objects: PathBuf,
+}
+
+const STORE: &str = "tmp_objdir-cellix-";
+
+impl Store {
+    fn new(root: &Path) -> Option<Store> {
+        let args = [
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ];
+        let objects = path_said(root, &args)?;
+        clear_stores(&objects, LEFT);
+        let at = objects.join(own_name(STORE));
+        let mut folder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(&at).ok()?;
+        Some(Store { at, objects })
+    }
+
+    /// Has `git` write there, and find there and among the project's own.
+    fn is_where(&self, git: &mut Command) -> Option<()> {
+        // In quotes, as a name can have what parts one from the next.
+        let mut others = vec![b'"'];
+        for byte in self.objects.as_os_str().as_encoded_bytes() {
+            if matches!(byte, b'"' | b'\\') {
+                others.push(b'\\');
+            }
+            others.push(*byte);
+        }
+        others.push(b'"');
+        let mut others = path_of(&others)?.into_os_string();
+        if let Some(more) = std::env::var_os(OTHERS).filter(|more| !more.is_empty()) {
+            others.push(if cfg!(windows) { ";" } else { ":" });
+            others.push(more);
+        }
+        git.env("GIT_OBJECT_DIRECTORY", &self.at)
+            .env(OTHERS, others);
+        Some(())
+    }
+
+    fn is_empty(&self) -> bool {
+        fs::read_dir(&self.at).is_ok_and(|mut found| found.next().is_none())
+    }
+
+    /// Puts those named in `kept`, and no other, among the project's own.
+    fn keep(&self, root: &Path, kept: &BTreeSet<String>) -> Option<()> {
+        for folder in fs::read_dir(&self.at).ok()? {
+            let folder = folder.ok()?;
+            let Some(first) = folder.file_name().to_str().map(str::to_string) else {
+                continue;
+            };
+            if first.len() != 2 {
+                continue;
+            }
+            for object in fs::read_dir(folder.path()).ok()? {
+                let object = object.ok()?;
+                let Some(rest) = object.file_name().to_str().map(str::to_string) else {
+                    continue;
+                };
+                if !kept.contains(&format!("{first}{rest}")) {
+                    continue;
+                }
+                let to = self.objects.join(&first);
+                if fs::create_dir(&to).is_ok() {
+                    // As git made this one, by the project's settings for who may write.
+                    let made = folder.metadata().ok()?.permissions();
+                    fs::set_permissions(&to, made).ok()?;
+                }
+                // The same words by another checkpoint are as good.
+                let to = to.join(rest);
+                if !to.exists() {
+                    fs::rename(object.path(), to).ok()?;
+                }
+            }
+        }
+        self.keep_packed(root, kept)
+    }
+
+    /// Git puts large files in a pack, several in one, so those that are kept are packed anew.
+    fn keep_packed(&self, root: &Path, kept: &BTreeSet<String>) -> Option<()> {
+        let packs = match fs::read_dir(self.at.join("pack")) {
+            Ok(packs) => packs,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Some(()),
+            Err(_) => return None,
+        };
+        let mut wanted = Vec::new();
+        for file in packs {
+            let file = file.ok()?.path();
+            if file.extension().is_none_or(|end| end != "idx") {
+                continue;
+            }
+            let mut asked = command(root);
+            asked.arg("show-index");
+            let said = text_of(said_by(asked, None, Some(fs::read(file).ok()?))?);
+            for line in said.lines() {
+                let id = line.split(' ').nth(1)?;
+                if kept.contains(id) {
+                    wanted.extend(id.as_bytes());
+                    wanted.push(b'\n');
+                }
+            }
+        }
+        if wanted.is_empty() {
+            return Some(());
+        }
+        let to = self.objects.join("pack");
+        fs::create_dir_all(&to).ok()?;
+        let mut git = command(root);
+        // What the project has already isn't packed again.
+        git.args(["pack-objects", "-q", "--local"]);
+        git.arg(to.join("pack"));
+        self.is_where(&mut git)?;
+        said_by(git, None, Some(wanted)).map(drop)
+    }
+}
+
+const OTHERS: &str = "GIT_ALTERNATE_OBJECT_DIRECTORIES";
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.at);
     }
 }
 
@@ -222,27 +483,17 @@ impl IndexLock {
     }
 }
 
-/// Removes the indexes of passes whose process was killed: files `Own` named and nobody else
-/// would have, not touched for `least`, of a process that isn't there.
+/// Removes from the git folder `dir` the indexes of passes whose process was killed, and what git
+/// left beside them: files that `own_name` named and nobody else would have, not touched for
+/// `least`, of a process that isn't there.
 fn clear_left(dir: &Path, least: Duration) {
     #[cfg(unix)]
     for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
-        use std::os::unix::fs::MetadataExt;
         let name = entry.file_name();
-        let Some(process) = name.to_str().and_then(process_of) else {
-            continue;
-        };
-        // Its own date is set back, so by when it was last touched at all.
-        let old = entry.metadata().is_ok_and(|left| {
-            let touched = Duration::from_secs(u64::try_from(left.ctime()).unwrap_or(u64::MAX));
-            let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
-            left.is_file() && now.is_ok_and(|now| now.saturating_sub(touched) >= least)
-        });
-        // SAFETY: signal 0 only asks whether there's such a process.
-        let gone = old
-            && unsafe { libc::kill(process, 0) } != 0
-            && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
-        if gone {
+        let index = (name.to_str()).map(|name| name.strip_suffix(".lock").unwrap_or(name));
+        if index.is_some_and(|name| is_left(&entry, name, OWN, least))
+            && entry.file_type().is_ok_and(|kind| kind.is_file())
+        {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -250,16 +501,49 @@ fn clear_left(dir: &Path, least: Duration) {
     let _ = (dir, least);
 }
 
-/// The process that `Own::new` named a file for, or its git the lock beside it.
+/// The same for their stores, folders among the project's `objects`.
+fn clear_stores(objects: &Path, least: Duration) {
+    #[cfg(unix)]
+    for entry in fs::read_dir(objects).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        if (name.to_str()).is_some_and(|name| is_left(&entry, name, STORE, least))
+            && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        {
+            let _ = fs::remove_dir_all(entry.path());
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = (objects, least);
+}
+
+/// Whether `entry`, by a name that `own_name` made after `prefix`, was left by a process that's
+/// gone.
 #[cfg(unix)]
-fn process_of(name: &str) -> Option<i32> {
-    let made = name.strip_suffix(".lock").unwrap_or(name);
-    let mut parts = made.strip_prefix(OWN)?.split('-');
+fn is_left(entry: &fs::DirEntry, name: &str, prefix: &str, least: Duration) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let Some(process) = process_of(name, prefix) else {
+        return false;
+    };
+    // An index's own date is set back, so by when it was last touched at all.
+    let old = entry.metadata().is_ok_and(|left| {
+        let touched = Duration::from_secs(u64::try_from(left.ctime()).unwrap_or(u64::MAX));
+        let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
+        now.is_ok_and(|now| now.saturating_sub(touched) >= least)
+    });
+    // SAFETY: signal 0 only asks whether there's such a process.
+    old && unsafe { libc::kill(process, 0) } != 0
+        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH)
+}
+
+/// The process that `own_name` made this name for.
+#[cfg(unix)]
+fn process_of(name: &str, prefix: &str) -> Option<i32> {
+    let mut parts = name.strip_prefix(prefix)?.split('-');
     let (process, count, moment) = (parts.next()?, parts.next()?, parts.next()?);
     let process: i32 = process.parse().ok().filter(|process| *process > 0)?;
     let (count, moment): (u64, u128) = (count.parse().ok()?, moment.parse().ok()?);
     // Written out again, so nothing that only reads as one is taken for it.
-    (made == format!("{OWN}{process}-{count}-{moment}") && moment > 1_000_000_000_000_000_000)
+    (name == format!("{prefix}{process}-{count}-{moment}") && moment > 1_000_000_000_000_000_000)
         .then_some(process)
 }
 
@@ -327,9 +611,15 @@ fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<(String, Left
     // What's already in it, tracked or added by an earlier checkpoint, as it stands now.
     // Git refuses to when it's nothing yet, as in a new repository or a folder of new files.
     if !git_with_index(root, &index, &["ls-files", "-z", "."])?.is_empty() {
-        own.write(root, &["add", "-u", "."], &[])?;
+        let mut git = command(root);
+        git.args(["add", "-u", "."]);
+        own.read(root, git, Vec::new())?;
     }
     own.looked_at();
+    // So it can be kept, should there be no time for the rest.
+    if own.unsettled {
+        own.settle(root)?;
+    }
     let list = |args: &[&str]| by_rules(root, Some(&index), &from_top, args);
     let (untracked, mut closed) = list(&["-o"])?;
     let take = |names: &mut Vec<u8>, name: &[u8]| {
@@ -357,9 +647,14 @@ fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<(String, Left
             return None;
         }
     }
-    let args = ["add", "--pathspec-from-file=-", "--pathspec-file-nul"];
+    let by_name = |force: Option<&str>| {
+        let mut git = command(root);
+        git.arg("add").args(force);
+        git.args(["--pathspec-from-file=-", "--pathspec-file-nul"]);
+        git
+    };
     if !small.is_empty() {
-        own.write(root, &args, &small)?;
+        own.read(root, by_name(None), small)?;
     }
     // What was left out by its size or an ignore rule, and has been staged since.
     let has = git_with_index(root, &index, &EVERY_FILE)?;
@@ -376,10 +671,16 @@ fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<(String, Left
     // How git writes files is said above this folder too, and a pass looks at nothing else up
     // there. Only of what the project tracks: the rest up there isn't this folder's to keep.
     let above = rules_above(root)?;
+    let tracked_above = || {
+        if above.is_empty() {
+            return Some(Vec::new());
+        }
+        git_on(root, &["ls-files", "-z", "--"], &above)
+    };
+    let were = tracked_above()?;
     if !above.is_empty() {
-        let tracked = git_on(root, &["ls-files", "-z", "--"], &above)?;
         let has = git_with_names(root, &index, &["ls-files", "-z", "--"], &above)?;
-        for name in fields(&tracked) {
+        for name in fields(&were) {
             if path_of(name).is_some_and(|path| root.join(path).is_file()) {
                 take(&mut staged, name);
             }
@@ -389,15 +690,27 @@ fn snapshot_with(root: &Path, dir: &Path, own: &mut Own) -> Option<(String, Left
     }
     if !staged.is_empty() {
         // Forced, since what's tracked can be ignored: nothing untracked is among them.
-        let [add, rest @ ..] = args;
-        own.write(root, &[&[add, "-f"][..], &rest].concat(), &staged)?;
+        own.read(root, by_name(Some("-f")), staged)?;
     }
+    // Those up there are looked at by nothing else, so with one taken out of git meanwhile it
+    // can't be told what this has.
+    if tracked_above()? != were {
+        return None;
+    }
+    // Whatever was read: all of it is asked about again, right before it's written down.
+    let dropped = own.settle(root)?;
     // It writes the index too, with the trees it made.
-    let tree = own.write(root, &["write-tree"], &[])?;
+    let Some(tree) = own.write(root, &["write-tree"], &[]) else {
+        // Unless there was no time for it, that's git missing words, which may be ones it named
+        // from before: it isn't kept to be gone on from.
+        own.unsettled |= !stopped();
+        return None;
+    };
     // Asked last: one that comes meanwhile is said to be left out, never the other way round.
     let (ignored, closed_now) = list(&["-o", "-i", "--directory"])?;
     closed.extend(closed_now);
     closed.extend(large.into_iter().map(<[u8]>::to_vec));
+    closed.extend(dropped);
     let left_out = LeftOut::of(fields(&ignored).into_iter(), closed);
     Some((text_of(tree).trim().to_string(), left_out))
 }
@@ -715,27 +1028,29 @@ const EVERY_FILE: [&str; 3] = ["ls-files", "-z", "."];
 /// Takes out of a pass's index what an earlier checkpoint took in and a new one wouldn't: files
 /// that aren't tracked and are ignored now, or too large. Git takes what's in an index for
 /// tracked, so once there, a private file's new words went into every checkpoint after it was
-/// ignored (#399). Done before anything is read, so its words now don't get into `.git` at all.
-fn leave_out(root: &Path, own: &mut Own, tracked: &BTreeSet<&[u8]>) -> Option<()> {
+/// ignored (#399). Done before anything is read, and again after (`Own::settle`). Says which.
+fn leave_out(root: &Path, own: &mut Own, tracked: &BTreeSet<&[u8]>) -> Option<Vec<Vec<u8>>> {
     let has = git_with_index(root, &own.at, &EVERY_FILE)?;
     let taken_in: BTreeSet<&[u8]> = (fields(&has).into_iter())
         .filter(|name| !tracked.contains(name))
         .collect();
     if taken_in.is_empty() {
-        return Some(());
+        return Some(Vec::new());
     }
     // With a rule it can't read, nothing here is looked at any further.
     let (ignored, _) = by_rules(root, Some(&own.at), &prefix(root)?, &["-c", "-i"])?;
     let ignored: BTreeSet<&[u8]> = fields(&ignored).into_iter().collect();
-    let mut out = Vec::new();
+    let (mut out, mut names) = (Vec::new(), Vec::new());
     for name in taken_in {
         let large = || path_of(name).is_some_and(|path| is_large(&root.join(path)));
         if ignored.contains(name) || large() {
             out.extend(name);
             out.push(0);
+            names.push(name.to_vec());
         }
     }
-    drop_from(root, own, &out)
+    drop_from(root, own, &out)?;
+    Some(names)
 }
 
 /// The files above this folder that say how git writes files in it, as git takes their names.
@@ -1689,6 +2004,75 @@ mod tests {
         assert!(link.symlink_metadata().is_ok(), "the link is gone");
     }
 
+    /// Only what a killed pass leaves goes, each where it leaves it: an index is a file beside the
+    /// project's own, a store a folder among its objects. What has such a name elsewhere, or is
+    /// something else, stays with all that's in it (codex-review on #406).
+    #[cfg(unix)]
+    #[test]
+    fn what_only_looks_like_a_killed_passs_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ended = Command::new("true").spawn().unwrap();
+        let gone = ended.id();
+        ended.wait().unwrap();
+        let name = |prefix: &str, count: u32, end: &str| {
+            format!("{prefix}{gone}-{count}-1798200000000000000{end}")
+        };
+        let place = |place: &str| {
+            let at = dir.path().join(place);
+            fs::create_dir(&at).unwrap();
+            at
+        };
+        let (git_dir, objects) = (place("git"), place("objects"));
+        let folder = |at: &Path, name: String| {
+            fs::create_dir_all(at.join(&name).join("ab")).unwrap();
+            fs::write(at.join(&name).join("ab/words"), "words").unwrap();
+            at.join(name)
+        };
+        let file = |at: &Path, name: String| {
+            fs::write(at.join(&name), "words").unwrap();
+            at.join(name)
+        };
+        let left = [
+            file(&git_dir, name(OWN, 0, "")),
+            file(&git_dir, name(OWN, 1, ".lock")),
+            folder(&objects, name(STORE, 0, "")),
+        ];
+        let mine = format!("{STORE}{}-0-1798200000000000000", std::process::id());
+        let link = objects.join(name(STORE, 9, ""));
+        let elsewhere = folder(dir.path(), "elsewhere".into());
+        std::os::unix::fs::symlink(&elsewhere, &link).unwrap();
+        let kept = [
+            folder(&git_dir, name(OWN, 2, "")).join("ab/words"),
+            folder(&git_dir, name(OWN, 3, ".lock")).join("ab/words"),
+            folder(&git_dir, name(STORE, 1, "")).join("ab/words"),
+            file(&git_dir, name(STORE, 2, "")),
+            file(&git_dir, name(STORE, 3, ".lock")),
+            file(&objects, name(STORE, 3, "")),
+            file(&objects, name(STORE, 4, ".lock")),
+            folder(&objects, name(STORE, 5, ".lock")).join("ab/words"),
+            folder(&objects, name(STORE, 6, "-old")).join("ab/words"),
+            folder(&objects, mine).join("ab/words"),
+            file(&objects, name(OWN, 4, "")),
+            file(&objects, name(OWN, 5, ".lock")),
+            folder(&objects, name(OWN, 6, "")).join("ab/words"),
+            elsewhere.join("ab/words"),
+            link,
+        ];
+        let clear = |least: Duration| {
+            clear_left(&git_dir, least);
+            clear_stores(&objects, least);
+        };
+        clear(Duration::from_secs(600));
+        assert!(left.iter().all(|left| left.exists()), "too soon");
+        clear(Duration::ZERO);
+        for left in &left {
+            assert!(!left.exists(), "{} is left", left.display());
+        }
+        for kept in &kept {
+            assert!(kept.exists(), "{} is gone", kept.display());
+        }
+    }
+
     /// A checkpoint given up ends its git and the filter that hung it, leaves no lock for the
     /// next to wait on and makes no checkpoint, and the one after it is taken as ever (#397).
     #[cfg(unix)]
@@ -2213,6 +2597,271 @@ mod tests {
         ] {
             assert_eq!(left_out.says(Path::new(file)), is, "{file}");
         }
+    }
+
+    /// Whether these words were ever read into `.git`.
+    fn is_kept(root: &Path, words: &str) -> bool {
+        fs::write(root.join(".git/words"), words).unwrap();
+        let args = ["hash-object", "--no-filters", ".git/words"];
+        let blob = git(root, &args).unwrap();
+        git(root, &["cat-file", "-e", blob.trim()]).is_some()
+    }
+
+    fn stores(root: &Path) -> usize {
+        let found = fs::read_dir(root.join(".git/objects")).unwrap().flatten();
+        let own = found.filter(|e| e.file_name().to_string_lossy().starts_with(STORE));
+        own.count()
+    }
+
+    /// A file ignored, and given private words, while a checkpoint reads another isn't in it, nor
+    /// in `.git`: a new file, one an earlier checkpoint had, and one just taken out of git; small,
+    /// and as large as what git puts in a pack; with the checkpoint made, and with git failing
+    /// once it had read the words (#406, codex-review).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_ignored_while_a_checkpoint_reads_stays_out() {
+        let kinds = ["new", "had", "tracked"];
+        let cases = kinds.into_iter().flat_map(|kind| {
+            [(false, false), (true, false), (false, true), (true, true)]
+                .map(|(large, fails)| (kind, large, fails))
+        });
+        for (kind, large, fails) in cases {
+            let said = format!("{kind}, large {large}, fails {fails}");
+            let dir = repo();
+            let root = dir.path();
+            let words = |words: &str| match large {
+                true => words.repeat(400),
+                false => words.to_string(),
+            };
+            git(root, &["config", "core.bigFileThreshold", "1k"]).unwrap();
+            for (filter, clean) in [
+                (
+                    "hangs",
+                    "echo $$ > .git/hung; while [ ! -e .git/go ]; do sleep 0.05; done; cat",
+                ),
+                ("fails", "exit 1"),
+            ] {
+                git(root, &["config", &format!("filter.{filter}.clean"), clean]).unwrap();
+            }
+            git(root, &["config", "filter.fails.required", "true"]).unwrap();
+            if kind != "new" {
+                for file in ["a.txt", "b.txt", "z.env", "zz.txt"] {
+                    write(root, file, "before\n");
+                }
+                checkpoint(root, "Before").unwrap();
+            }
+            if kind == "tracked" {
+                git(root, &["add", "z.env"]).unwrap();
+            }
+            for file in ["a.txt", "b.txt", "z.env", "zz.txt"] {
+                write(root, file, &words("ordinary words\n"));
+            }
+            fs::create_dir_all(root.join(".git/info")).unwrap();
+            let attributes = root.join(".git/info/attributes");
+            let failing = if fails { "zz.txt filter=fails\n" } else { "" };
+            fs::write(&attributes, format!("a.txt filter=hangs\n{failing}")).unwrap();
+            let reading = {
+                let root = root.to_path_buf();
+                std::thread::spawn(move || checkpoint(&root, "Reading"))
+            };
+            let began = std::time::Instant::now();
+            while !root.join(".git/hung").exists() {
+                assert!(
+                    began.elapsed() < Duration::from_secs(30),
+                    "never hung: {said}"
+                );
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            if kind == "tracked" {
+                git(root, &["rm", "-q", "-f", "--cached", "z.env"]).unwrap();
+            }
+            write(root, ".gitignore", "z.env\n");
+            write(root, "z.env", &words("private words\n"));
+            fs::write(root.join(".git/go"), "").unwrap();
+            let turn = reading.join().unwrap();
+            assert_eq!(turn.is_some(), !fails, "{said}");
+            assert!(!is_kept(root, &words("private words\n")), "{said}");
+            assert_eq!(stores(root), 0, "{said}");
+            if fails {
+                fs::write(&attributes, "").unwrap();
+            }
+            let next = checkpoint(root, "Next").unwrap();
+            for turn in turn.iter().chain([&next]) {
+                assert!(!has(root, turn, "z.env"), "{said}");
+                assert!(
+                    LeftOut::at(root, &turn.commit).says(Path::new("z.env")),
+                    "{said}"
+                );
+                for file in ["a.txt", "b.txt", "zz.txt"] {
+                    let is = text_at(root, &turn.commit, Path::new(file));
+                    assert_eq!(is, words("ordinary words\n"), "{file}: {said}");
+                }
+            }
+            assert!(!is_kept(root, &words("private words\n")), "{said}");
+        }
+    }
+
+    /// The rules are asked again also where nothing new was read: with a file only taken away, and
+    /// with words git had in a pack already. The file ignored right then isn't in the checkpoint,
+    /// which says it left it out (#406, codex-review).
+    #[cfg(unix)]
+    #[test]
+    fn a_file_ignored_while_nothing_new_is_read_stays_out() {
+        use std::os::unix::fs::PermissionsExt;
+        for packed in [false, true] {
+            let dir = repo();
+            let root = dir.path();
+            write(root, "a.txt", "goes\n");
+            write(root, "z.env", "ordinary words\n");
+            let before = checkpoint(root, "Before").unwrap();
+            assert!(has(root, &before, "z.env"));
+            if packed {
+                let words = "private words\n";
+                fs::write(root.join(".git/words"), words).unwrap();
+                let blob = git(root, &["hash-object", "-w", ".git/words"]).unwrap();
+                let index = root.join(".git/index");
+                let args = ["pack-objects", "-q", ".git/objects/pack/pack"];
+                git_with_index_fed(root, &index, &args, blob.as_bytes()).unwrap();
+                git(root, &["prune-packed", "-q"]).unwrap();
+                write(root, "z.env", words);
+            }
+            // Git runs this once it has written an index: here, the one `add -u` wrote.
+            let hook = root.join(".git/hooks/post-index-change");
+            let ignores = "#!/bin/sh\nif [ -e .git/cut ]; then\n  rm .git/cut\n  \
+                echo z.env >> .git/info/exclude\nfi\n";
+            fs::create_dir_all(root.join(".git/hooks")).unwrap();
+            fs::create_dir_all(root.join(".git/info")).unwrap();
+            fs::write(&hook, ignores).unwrap();
+            fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+            fs::remove_file(root.join("a.txt")).unwrap();
+            fs::write(root.join(".git/cut"), "").unwrap();
+            let turn = checkpoint(root, "Ignored").unwrap();
+            assert!(!root.join(".git/cut").exists(), "the hook never ran");
+            assert!(!has(root, &turn, "a.txt"), "packed {packed}");
+            assert!(!has(root, &turn, "z.env"), "packed {packed}");
+            let left_out = LeftOut::at(root, &turn.commit);
+            assert!(left_out.says(Path::new("z.env")), "packed {packed}");
+        }
+    }
+
+    /// The same around a small one that's in the checkpoint's index by then, and taken out again.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_ignored_around_a_file_being_read_is_left_out_whole() {
+        let dir = repo();
+        let root = dir.path();
+        fs::create_dir(root.join("secret")).unwrap();
+        write(root, "secret/z.env", "ordinary words\n");
+        let turns = folder_ignored_while_read(root);
+        assert!(!has(root, &turns.0, "secret/z.env"));
+        undos_leave(root, &turns, &["secret/mine", "secret/z.env"]);
+    }
+
+    /// Has git lose what it reads for a pass, by a pattern of names in the pass's store, right
+    /// after it wrote the index, for as long as `.git/cut` is there. It's logged in `.git/was`.
+    #[cfg(unix)]
+    pub(super) fn loses_words(root: &Path, names: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let hook = root.join(".git/hooks/post-index-change");
+        let loses = format!(
+            "#!/bin/sh\n[ -e .git/cut ] || exit 0\n\
+            case \"$GIT_OBJECT_DIRECTORY\" in *{STORE}*)\n\
+            ls \"$GIT_OBJECT_DIRECTORY\"/{names} >> .git/was 2>/dev/null &&\n\
+            rm -rf \"$GIT_OBJECT_DIRECTORY\"/{names};;\nesac\nexit 0\n"
+        );
+        fs::create_dir_all(root.join(".git/hooks")).unwrap();
+        fs::write(&hook, loses).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::write(root.join(".git/cut"), "").unwrap();
+    }
+
+    /// How many files the index kept for the next checkpoint has, each of which `.git` must have
+    /// the words of.
+    pub(super) fn sound(root: &Path) -> usize {
+        let shared = root.join(".git").join(SHARED);
+        let args = ["ls-files", "-s", "-z"];
+        let said = git_with_index(root, &shared, &args).unwrap_or_default();
+        let mut count = 0;
+        for (id, name) in entries(&said).map(Option::unwrap) {
+            let there = git(root, &["cat-file", "-e", id.unwrap()]).is_some();
+            assert!(there, "{} has no words", String::from_utf8_lossy(name));
+            count += 1;
+        }
+        count
+    }
+
+    /// Words that went missing between git's reading them and their being kept, small ones or the
+    /// list of a pack: no checkpoint is made of them, and no index kept that names them. The next
+    /// one reads them again (#406, codex-review).
+    #[cfg(unix)]
+    #[test]
+    fn a_checkpoint_whose_words_went_missing_isnt_made() {
+        // The last leaves the store as empty as one nothing was read into.
+        for (names, times) in [("??/*", 1), ("pack/*.idx", 400), ("*", 1)] {
+            let dir = repo();
+            let root = dir.path();
+            git(root, &["config", "core.bigFileThreshold", "1k"]).unwrap();
+            checkpoint(root, "Before").unwrap();
+            loses_words(root, names);
+            let words = |words: &str| words.repeat(times);
+            write(root, "kept.txt", &words("changed\n"));
+            write(root, "new.txt", &words("new\n"));
+            assert_eq!(checkpoint(root, "Lost"), None, "{names}");
+            let was = fs::read_to_string(root.join(".git/was")).unwrap();
+            assert!(!was.is_empty(), "nothing was lost: {names}");
+            sound(root);
+            assert_eq!(stores(root), 0, "{names}");
+            fs::remove_file(root.join(".git/cut")).unwrap();
+            let turn = checkpoint(root, "Next").unwrap();
+            for (file, is) in [("kept.txt", "changed\n"), ("new.txt", "new\n")] {
+                assert_eq!(
+                    text_at(root, &turn.commit, Path::new(file)),
+                    words(is),
+                    "{names}"
+                );
+            }
+            assert!(sound(root) > 0);
+        }
+    }
+
+    /// A checkpoint that runs out of time over a new file keeps what it had read of the others,
+    /// with their words, so the next one has less to read.
+    #[cfg(unix)]
+    #[test]
+    fn what_a_checkpoint_read_before_its_time_was_up_is_kept() {
+        let dir = repo();
+        let root = dir.path();
+        let long_ago = SystemTime::now() - Duration::from_secs(3600);
+        let put = |words: &str, later: u64| {
+            write(root, "a.txt", words);
+            let file = fs::OpenOptions::new().write(true).open(root.join("a.txt"));
+            let moment = long_ago + Duration::from_secs(later);
+            file.unwrap().set_modified(moment).unwrap();
+        };
+        put("before\n", 0);
+        checkpoint(root, "Before").unwrap();
+        put("changed since\n", 60);
+        write(root, "new.txt", "new\n");
+        for (filter, clean) in [
+            ("counts", "echo read >> .git/reads; cat"),
+            ("hangs", "while [ ! -e .git/go ]; do sleep 0.05; done; cat"),
+        ] {
+            git(root, &["config", &format!("filter.{filter}.clean"), clean]).unwrap();
+        }
+        fs::create_dir_all(root.join(".git/info")).unwrap();
+        let attributes = "a.txt filter=counts\nnew.txt filter=hangs\n";
+        fs::write(root.join(".git/info/attributes"), attributes).unwrap();
+        let began = std::time::Instant::now();
+        let stop = Stop::when(move || began.elapsed() >= Duration::from_secs(4));
+        assert_eq!(stop.over(|| checkpoint(root, "Too long")), None);
+        assert_eq!(stores(root), 0);
+        fs::write(root.join(".git/go"), "").unwrap();
+        let turn = checkpoint(root, "Next").unwrap();
+        let reads = fs::read_to_string(root.join(".git/reads")).unwrap();
+        assert_eq!(reads.lines().count(), 1, "it was read again");
+        let is = text_at(root, &turn.commit, Path::new("a.txt"));
+        assert_eq!(is, "changed since\n");
+        assert!(has(root, &turn, "new.txt"));
     }
 
     /// A file that's a folder now was deleted, whatever is in the folder.

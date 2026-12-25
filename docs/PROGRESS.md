@@ -10330,14 +10330,14 @@ argument". An attach that was taken by a server that then went was said to have 
 
 ## 2026-12-25 · A file ignored since is in no new checkpoint (#399; claude-pages)
 
-- A checkpoint's index is kept for the next, and git takes what's in it for tracked. A small file taken in before it was ignored went on into every checkpoint with its new words, as did one grown past 10 MB. They're taken out before anything is read, so those words don't get into `.git`, but for the case under Known. What the project tracks stays in, ignored or large.
+- A checkpoint's index is kept for the next, and git takes what's in it for tracked. A small file taken in before it was ignored went on into every checkpoint with its new words, as did one grown past 10 MB. They're taken out before anything is read, so those words don't get into `.git`; #406 closes the case of one ignored while they're read. What the project tracks stays in, ignored or large.
 - A checkpoint writes down what it leaves out, by name only, in a header of its commit, where no prompt's words can pass for one: what git ignores, a folder of which all is ignored as one line, and what's too large. An undo goes by that: such a file is never taken for one that wasn't there, so it's neither taken away nor written back, and it's named as left. Undoing all since a point refuses there and says which file. Review doesn't call one deleted. The rules of then can't be worked out later: they can be ignored themselves.
 - Costs one more git a checkpoint: 15 ms here beside 50,000 files in `node_modules`, and 0.2 to 2.3 KB in this project.
 - A checkpoint from an older version, or with over 512 KB of names, doesn't say, so no undo takes a file away that it hasn't, nor writes one back for its sake: the file is left and named.
 - A new ignored file makes the next checkpoint a new one, though nothing else changed.
 - A folder git can't open is passed over with a warning only: it's in that list now, whole. Whatever else git warns of, there's no checkpoint: with ignore rules it can't read, the project's or the person's own, what they keep out would be in it.
 - Checkpoints already saved keep what they have (#400).
-- Known (#406): the ignore rules are asked before the files are read. A file that's ignored, and given private words, while another is still being read can get in: for as long as a checkpoint may take, about 3 seconds for a hook and 20 in a tab.
+
 ## 2026-12-25 · A hook's checkpoint is never made late (#398, part 1; claude-pages; found with #397)
 
 - The prompt hook waited 3 s for its checkpoint and let the agent begin while it went on: a file the agent wrote by then was in it, so Undo left that file and Review didn't show it as the turn's. One that isn't done in time is ended now, and the turn says it has none.
@@ -10347,3 +10347,24 @@ argument". An attach that was taken by a server that then went was said to have 
 - `cellix checkpoint <label>` takes any label as one still; the hook doesn't go through it any more, so a prompt such as `--warm` can't be read as an option.
 - What it costs until part 2: a large project's first checkpoint in a terminal agent may never get done in 3 s, as an ended `git add` keeps nothing of what it had read. Such turns have no undo; it was a wrong one before.
 - Unverified: a disk that hangs; Windows, where two processes compare the day's time, as std has no other clock for it.
+
+## 2026-12-25 · A file ignored while a checkpoint reads stays out (#406; claude-pages; found by codex-review on the pass)
+
+- Git asks for the ignore rules as it begins, and then reads. With one file slow to read, another could be ignored and given private words before its turn came, and those were in the checkpoint: up to 3 seconds long in a hook, 20 in a tab.
+- What's read goes to a folder of objects of its own now, in `.git/objects`. Once it's read, git is asked again what's tracked and ignored, and sizes are looked at. Only the words of files that still belong are put among the project's own. The folder goes, also where the checkpoint fails; what a killed one leaves goes with the next checkpoint after ten minutes, and `git gc` knows it by its name too.
+- Large files are in a pack, several in one: those that stay are packed anew, never the pack as it is.
+- An index is kept for the next checkpoint only once git has said of each new file's words that they're in `.git`, or that one would name words that aren't there.
+- A file taken out in the end is named beside what git lists as ignored, not in that list: there it had its folder's name, which stood for all in it, taken for a folder on the way (codex-review; the same in #399 for a large file).
+- A file changed after it was read stays in as it was read. Its rules were asked before and after, so it's not refused: a log written all the time would leave a project with no checkpoint.
+- A clean filter of the person's own can put words elsewhere, as Git LFS does in `.git/lfs`: that isn't Cellix's to hold back.
+- Costs one more git where nothing was read, and about five more where something was: not measured yet.
+- Asked again also where nothing new was read: a file from an earlier checkpoint can be ignored while git only takes another away, and it's in the index all the same (codex-review).
+- Costs three or four more gits where nothing was read, and up to ten where something was: not measured yet.
+## 2026-12-25 · A large project is read for its next prompt (#398; claude-pages)
+
+- A checkpoint is ended when its prompt can wait no longer, and all it had read went with it, so a project that needs longer had no undo for good. It's read in small parts now once the prompt has gone, and a later prompt has its checkpoint. The first turn has none.
+- Not one long `git add` left to run on: one file deleted meanwhile has git take nothing of it all, and it holds the index the whole time.
+- Files changed since the last checkpoint are read too, else a project with one good checkpoint and many changes after it had none again for good (codex-review).
+- Each part goes by the project as it is then: the first version kept its lists for up to ten minutes, and a file taken out of git and ignored meanwhile went in with its private words (codex-review).
+- Not after a hook that was killed, a prompt that never went, or a checkpoint that failed otherwise.
+- It outlives the hook, by ten minutes at most. Nothing lists it yet, and Windows has none, as nothing there says how much room is free.

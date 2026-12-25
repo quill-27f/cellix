@@ -25333,5 +25333,47 @@
     "title": "Undoing all asks again once another prompt has begun (#398)",
     "test": "a_whole_tree_undo_asks_again_once_a_prompt_has_begun",
     "passes": false
+  },
+  {
+    "id": "checkpoint-ignored-while-read",
+    "milestone": 17,
+    "title": "A file ignored while a checkpoint reads stays out (#406)",
+    "test": "a_file_ignored_while_a_checkpoint_reads_stays_out",
+    "passes": false
+  },
+  {
+    "id": "checkpoint-read-kept",
+    "milestone": 17,
+    "title": "What a checkpoint read before its time was up is kept (#406)",
+    "test": "what_a_checkpoint_read_before_its_time_was_up_is_kept",
+    "passes": false
+  },
+  {
+    "id": "checkpoint-ignored-none-read",
+    "milestone": 17,
+    "title": "A file ignored while nothing new is read stays out (#406)",
+    "test": "a_file_ignored_while_nothing_new_is_read_stays_out",
+    "passes": false
+  },
+  {
+    "id": "checkpoint-lookalikes",
+    "milestone": 17,
+    "title": "What only looks like a killed pass's stays (#406)",
+    "test": "what_only_looks_like_a_killed_passs_stays",
+    "passes": false
+  },
+  {
+    "id": "checkpoint-words-missing",
+    "milestone": 17,
+    "title": "A checkpoint whose words went missing isn't made (#406)",
+    "test": "a_checkpoint_whose_words_went_missing_isnt_made",
+    "passes": false
+  },
+  {
+    "id": "left-out-whole-folder-read",
+    "milestone": 17,
+    "title": "A folder ignored around a file being read is left out whole (#406)",
+    "test": "a_folder_ignored_around_a_file_being_read_is_left_out_whole",
+    "passes": false
   }
 ]
