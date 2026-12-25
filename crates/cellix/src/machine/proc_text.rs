@@ -9,7 +9,6 @@ pub struct Stat {
     pub state: char,
     pub parent: u32,
     pub used: u64,
-    pub ended: u64,
     pub started: u64,
     pub pages: u64,
 }
@@ -20,13 +19,11 @@ pub fn stat(text: &str) -> Option<Stat> {
     let (_, name) = front.split_once('(')?;
     let rest: Vec<&str> = rest.split_whitespace().collect();
     let number = |at: usize| rest.get(at)?.parse::<u64>().ok();
-    // Children's times are signed there, and are never less than nothing.
     Some(Stat {
         name: name.to_string(),
         state: rest.first()?.chars().next()?,
         parent: rest.get(1)?.parse().ok()?,
         used: number(11)? + number(12)?,
-        ended: number(13)? + number(14)?,
         started: number(19)?,
         // Signed too, and under nothing for a moment as a process goes.
         pages: number(21).unwrap_or_default(),
@@ -101,18 +98,18 @@ mod tests {
         // A name with a space and a bracket in it, as a program can give itself.
         let text = "42 (tmux: (a) b) S 7 42 42 34816 42 4194304 900 0 0 0 150 50 300 100 20 0 1 0 \
                     8000 99999 256 18446744073709551615 1 1";
-        let stat = stat(text).unwrap();
-        assert_eq!((stat.name.as_str(), stat.state), ("tmux: (a) b", 'S'));
-        assert_eq!((stat.parent, stat.started, stat.pages), (7, 8000, 256));
-        assert_eq!((stat.used, stat.ended), (200, 400));
+        let read = stat(text).unwrap();
+        assert_eq!((read.name.as_str(), read.state), ("tmux: (a) b", 'S'));
+        assert_eq!((read.parent, read.started, read.pages), (7, 8000, 256));
+        assert_eq!(read.used, 200);
         assert_eq!(stat("42 (cut"), None);
 
         let text = "cpu  100 5 50 800 45 0 0 0 30 0\ncpu0 50 0 0 0\ncpu1 50 0 0 0\nintr 1 2\n";
-        let ticks = Ticks {
+        let wanted = Ticks {
             busy: 155,
             all: 1000,
         };
-        assert_eq!(ticks(text), (Some(ticks), 2));
+        assert_eq!(ticks(text), (Some(wanted), 2));
         assert_eq!(ticks(""), (None, 0));
 
         let text = "MemTotal:       16000 kB\nMemFree:  10 kB\nMemAvailable:    4000 kB\n";

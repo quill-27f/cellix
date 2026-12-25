@@ -1,6 +1,7 @@
 //! This machine's processes and totals, as Linux says them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -15,6 +16,11 @@ fn system(what: libc::c_int) -> Option<u64> {
     u64::try_from(said).ok().filter(|said| *said > 0)
 }
 
+/// Whether reading of a process failed since it has ended.
+fn ended(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::NotFound || error.raw_os_error() == Some(libc::ESRCH)
+}
+
 /// Every process there is, or that `/proc` shows: it can be mounted to hide other users'.
 pub fn reading() -> Option<Reading> {
     let ticks = system(libc::_SC_CLK_TCK)?;
@@ -24,7 +30,14 @@ pub fn reading() -> Option<Reading> {
     let ns = |count: u64| count.saturating_mul(1_000_000_000 / ticks);
     let at = Instant::now();
     let mut procs = HashMap::new();
-    for entry in std::fs::read_dir("/proc").ok()?.flatten() {
+    let (mut unread, mut whole) = (HashSet::new(), true);
+    // SAFETY: it only reads this process's user.
+    let me = unsafe { libc::geteuid() };
+    for entry in std::fs::read_dir("/proc").ok()? {
+        let Ok(entry) = entry else {
+            whole = false;
+            continue;
+        };
         let Some(pid) = entry
             .file_name()
             .to_str()
@@ -32,11 +45,22 @@ pub fn reading() -> Option<Reading> {
         else {
             continue;
         };
-        // One that ended since the folder was listed. Its name can be any bytes.
-        let Ok(text) = std::fs::read(entry.path().join("stat")) else {
-            continue;
+        let text = match std::fs::read(entry.path().join("stat")) {
+            Ok(text) => text,
+            // One that ended since the folder was listed.
+            Err(e) if ended(&e) => continue,
+            Err(_) => Vec::new(),
         };
+        // Its name can be any bytes.
         let Some(stat) = proc_text::stat(&String::from_utf8_lossy(&text)) else {
+            // It's there, and can't be read: what it started mustn't be lost with it. Another
+            // user's may be hidden, and isn't missed unless something of ours is under it.
+            match std::fs::metadata(entry.path()) {
+                Err(e) if ended(&e) => continue,
+                Ok(about) => whole &= about.uid() != me,
+                Err(_) => whole = false,
+            }
+            unread.insert(pid);
             continue;
         };
         // Ended, and only waiting for its parent to see it.
@@ -54,16 +78,18 @@ pub fn reading() -> Option<Reading> {
             age: Duration::try_from_secs_f64(age).unwrap_or_default(),
             cost: Some(Cost {
                 cpu_ns: ns(stat.used),
-                ended_ns: ns(stat.ended),
                 memory: stat.pages.saturating_mul(page),
             }),
         };
         procs.insert(pid, proc);
     }
     // Without this very process, it's no table of these processes.
-    procs
-        .contains_key(&std::process::id())
-        .then_some(Reading { at, procs })
+    procs.contains_key(&std::process::id()).then_some(Reading {
+        at,
+        procs,
+        unread,
+        whole,
+    })
 }
 
 pub fn totals() -> Totals {
@@ -112,6 +138,10 @@ impl Clues for Asked {
     fn args(&self, id: ProcId) -> Vec<String> {
         let all = std::fs::read(format!("/proc/{}/cmdline", id.pid)).unwrap_or_default();
         let all = all.strip_suffix(&[0]).unwrap_or(&all);
+        // It says nothing, which isn't one empty argument.
+        if all.is_empty() {
+            return Vec::new();
+        }
         let each = all.split(|byte| *byte == 0);
         each.map(|one| String::from_utf8_lossy(one).into_owned())
             .collect()

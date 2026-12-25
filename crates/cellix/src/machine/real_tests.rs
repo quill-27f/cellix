@@ -74,34 +74,6 @@ fn processor_time_is_read_in_its_own_units() {
     assert!(took < Duration::from_secs(30), "{took:?}");
 }
 
-/// What a child used goes to its parent as it ends, in the same units.
-#[test]
-fn an_ended_childs_time_is_its_parents() {
-    // It starts a shell that counts, waits for its end, and then waits itself.
-    let count = "i=0; while [ $i -lt 200000 ]; do i=$((i + 1)); done";
-    let parent = Runs::start("sh", &["-c", &format!("sh -c '{count}'; sleep 60; :")]);
-    let deadline = Instant::now() + Duration::from_secs(60);
-    loop {
-        let now = system::reading().unwrap();
-        let cost = now.get(parent.id()).and_then(|p| p.cost).unwrap();
-        let sleeps = now
-            .procs
-            .values()
-            .any(|p| p.parent == parent.id().pid && p.name == "sleep");
-        if sleeps {
-            let ended = Duration::from_nanos(cost.ended_ns);
-            assert!(ended >= Duration::from_millis(20), "{ended:?}");
-            assert!(ended < Duration::from_secs(60), "{ended:?}");
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "it never went on to its next command"
-        );
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
 #[test]
 fn a_process_says_its_arguments_and_its_folder() {
     let child = Runs::start("sleep", &["61"]);
@@ -128,34 +100,6 @@ fn this_machines_totals_make_sense() {
     let (total, free) = (totals.memory_total.unwrap(), totals.memory_free.unwrap());
     assert!(free > 0 && free < total, "{free} of {total}");
     assert!(totals.load1.is_some());
-}
-
-/// A stop is tied to the process, by its number and when it started: another that has the number
-/// is left alone.
-#[test]
-fn only_the_very_process_is_told_to_stop() {
-    let mut child = Runs::start("sleep", &["60"]);
-    let id = child.id();
-    let other = ProcId {
-        started: id.started + 1,
-        ..id
-    };
-    assert!(!super::reader::tell(other));
-    for never in [0, 1, std::process::id()] {
-        let started = crate::hold::started_of(never).unwrap_or_default();
-        let id = ProcId {
-            pid: never,
-            started,
-        };
-        assert!(!super::reader::tell(id), "{never}");
-    }
-    assert!(child.0.try_wait().unwrap().is_none(), "it still runs");
-    assert!(super::reader::tell(id));
-    let deadline = Instant::now() + Duration::from_secs(20);
-    while child.0.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "it was told, and still runs");
-        std::thread::sleep(Duration::from_millis(20));
-    }
 }
 
 /// What a reading costs with 1,000 processes more than there are, said for a person to read.

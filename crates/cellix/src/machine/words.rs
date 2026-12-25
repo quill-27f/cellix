@@ -89,16 +89,6 @@ fn is_python(name: &str) -> bool {
         .is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
 }
 
-/// Whether a program of this name runs others that are written for it, and so says nothing of
-/// what it does by its name. A shell isn't meant: what it runs has a process of its own.
-pub fn runs_scripts(name: &str) -> bool {
-    let others = [
-        "node", "deno", "bun", "bunx", "npm", "npx", "pnpm", "yarn", "uv", "uvx", "pipx", "ruby",
-        "perl", "php", "java",
-    ];
-    is_python(name) || others.contains(&name)
-}
-
 /// `program` and what it's told to do, by the first thing it's given that is no option: a word
 /// from its list, or the program alone.
 fn told(program: &str, rest: &[String]) -> Option<String> {

@@ -1,6 +1,6 @@
 //! This machine's processes and totals, as macOS says them.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::CStr;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -21,6 +21,8 @@ const NAME_LONG: usize = 17;
 const PARENT: usize = 560;
 /// Ended, and only waiting for its parent to see it (`SZOMB`).
 const ENDED: u8 = 5;
+/// Running, or ready to (`SRUN`), as whoever asks is.
+const RUNS: u8 = 2;
 
 fn number<const N: usize>(row: &[u8], at: usize) -> [u8; N] {
     let mut bytes = [0; N];
@@ -66,12 +68,12 @@ fn value<T: Copy>(name: &CStr) -> Option<T> {
 
 /// How many nanoseconds the units of processor time are, as a fraction: 125/3 on Apple silicon,
 /// where taken for nanoseconds they said a fortieth.
+#[allow(deprecated)]
 fn units() -> (u64, u64) {
     static UNITS: OnceLock<(u64, u64)> = OnceLock::new();
     *UNITS.get_or_init(|| {
         let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
         // SAFETY: it writes the two numbers.
-        #[allow(deprecated)]
         let said = unsafe { libc::mach_timebase_info(&raw mut base) };
         if said == 0 && base.denom != 0 {
             (base.numer.into(), base.denom.into())
@@ -98,7 +100,6 @@ fn cost(pid: libc::c_int) -> Option<Cost> {
     };
     (said == 0).then(|| Cost {
         cpu_ns: ns(usage.ri_user_time + usage.ri_system_time),
-        ended_ns: ns(usage.ri_child_user_time + usage.ri_child_system_time),
         memory: usage.ri_phys_footprint,
     })
 }
@@ -114,6 +115,7 @@ pub fn reading() -> Option<Reading> {
     }
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
     let mut procs = HashMap::new();
+    let mut own_state = None;
     for row in table.chunks_exact(ROW) {
         let number_of = i32::from_ne_bytes(number(row, PID));
         let (Ok(pid), Ok(parent)) = (
@@ -122,6 +124,9 @@ pub fn reading() -> Option<Reading> {
         ) else {
             continue;
         };
+        if pid == std::process::id() {
+            own_state = Some(row[STATE]);
+        }
         if row[STATE] == ENDED {
             continue;
         }
@@ -143,8 +148,17 @@ pub fn reading() -> Option<Reading> {
     // This very process, as it's known otherwise, says whether the rows were read right.
     let own = procs.get(&std::process::id())?;
     let right = Some(own.id.started) == crate::hold::started_of(own.id.pid)
-        && own.parent == std::os::unix::process::parent_id();
-    right.then_some(Reading { at, procs })
+        && own.parent == std::os::unix::process::parent_id()
+        && own_state == Some(RUNS)
+        && !own.name.is_empty()
+        && crate::hold::program_name(own.id.pid).is_some_and(|name| name.starts_with(&own.name));
+    right.then(|| Reading {
+        at,
+        procs,
+        // The kernel gives the table as one.
+        unread: HashSet::new(),
+        whole: true,
+    })
 }
 
 /// The port that answers for the machine, asked for once: each asking is one more to give back.
@@ -242,16 +256,31 @@ fn start(pid: u32) -> Option<Vec<u8>> {
     })
 }
 
-/// The arguments in what `start` gives, and what comes after them.
+/// The arguments in what `start` gives, and what comes after them. None where it isn't sure
+/// where they begin or end, since the environment comes right after: an entry of that taken for
+/// an argument would be shown.
 fn arguments(start: &[u8]) -> Option<(Vec<&[u8]>, impl Iterator<Item = &[u8]>)> {
     let (count, rest) = start.split_first_chunk::<4>()?;
     let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
+    // The path ends in one to eight zeros, and the arguments begin at the next eight bytes. A
+    // zero there is an empty first one, which can't be told from a longer gap.
     let path = rest.iter().position(|byte| *byte == 0)?;
-    let rest = &rest[path..];
-    let rest = &rest[rest.iter().position(|byte| *byte != 0)?..];
-    let mut each = rest.split(|byte| *byte == 0);
+    let first = (path + 1).next_multiple_of(8);
+    let gap = rest.get(path..first)?;
+    if count == 0 || gap.iter().any(|byte| *byte != 0) || rest.get(first) == Some(&0) {
+        return None;
+    }
+    let mut each = rest[first..].split(|byte| *byte == 0);
     let args: Vec<&[u8]> = each.by_ref().take(count).collect();
     (args.len() == count).then_some((args, each))
+}
+
+/// Whether `arg` looks like an entry of an environment: a program that wrote its title over its
+/// arguments can leave fewer of them than there were, and what's read next is no argument.
+fn like_environment(arg: &[u8]) -> bool {
+    let name = arg.split(|byte| *byte == b'=').next().unwrap_or_default();
+    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    name.len() < arg.len() && !name.is_empty() && name.iter().all(word)
 }
 
 impl Clues for Asked {
@@ -271,9 +300,54 @@ impl Clues for Asked {
     fn args(&self, id: ProcId) -> Vec<String> {
         let start = start(id.pid).unwrap_or_default();
         arguments(&start).map_or_else(Vec::new, |(args, _)| {
-            let args = args.into_iter();
+            let args = args.into_iter().take_while(|one| !like_environment(one));
             args.map(|one| String::from_utf8_lossy(one).into_owned())
                 .collect()
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What the kernel gives for `args` and `environment`, started from `path`.
+    fn given(count: i32, path: &str, args: &[&str], environment: &[&str]) -> Vec<u8> {
+        let mut all = path.as_bytes().to_vec();
+        all.resize((path.len() + 1).next_multiple_of(8), 0);
+        for one in args.iter().chain(environment) {
+            all.extend(one.as_bytes());
+            all.push(0);
+        }
+        [&count.to_ne_bytes()[..], &all].concat()
+    }
+
+    fn said(start: &[u8]) -> Option<Vec<String>> {
+        let (args, _) = arguments(start)?;
+        let args = args.into_iter().take_while(|one| !like_environment(one));
+        Some(args.map(|a| String::from_utf8_lossy(a).into()).collect())
+    }
+
+    /// No entry of the environment is ever taken for an argument, however the two meet.
+    #[test]
+    fn an_environment_is_never_read_as_arguments() {
+        let secret = ["TOKEN=secret", "HOME=/h"];
+        for path in ["/bin/a", "/bin/ab", "/bin/abc", "/bin/abcdefgh"] {
+            let plain = given(3, path, &["a", "", "c"], &secret);
+            assert_eq!(said(&plain).unwrap(), ["a", "", "c"], "{path}");
+            // An empty first argument, and none at all.
+            assert_eq!(said(&given(2, path, &["", "b"], &secret)), None, "{path}");
+            assert_eq!(said(&given(1, path, &[""], &secret)), None, "{path}");
+            assert_eq!(said(&given(0, path, &[], &secret)), None, "{path}");
+            // A title written over three arguments as one.
+            let title = given(3, path, &["npm run dev"], &secret);
+            assert_eq!(said(&title).unwrap(), ["npm run dev"], "{path}");
+        }
+        // Arguments that begin somewhere else than they do.
+        let mut early = given(1, "/bin/abc", &["sleep"], &secret);
+        early.remove(4 + 9);
+        assert_eq!(said(&early), None);
+        assert_eq!(said(&[1, 0, 0]), None);
+        assert_eq!(said(&given(9, "/bin/a", &["a"], &[])), None);
     }
 }

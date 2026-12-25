@@ -17,6 +17,8 @@ mod system;
 #[path = "other.rs"]
 mod system;
 
+#[cfg_attr(not(unix), allow(dead_code))]
+mod found;
 #[cfg(any(target_os = "linux", test))]
 mod proc_text;
 mod reader;
@@ -26,7 +28,10 @@ mod real_tests;
 mod tests;
 mod words;
 
-pub use reader::{Found, NotStopped, Reader, places};
+pub use found::Found;
+#[cfg(unix)]
+pub use reader::look;
+pub use reader::{Reader, places};
 
 /// One process, told from any that has its number after it: when it started is in the units of
 /// `hold::started_of`, which only compare on one machine since it started.
@@ -36,12 +41,11 @@ pub struct ProcId {
     pub started: u64,
 }
 
-/// What a process has cost: the processor time it has used since it started, that of what it
-/// started and has seen the end of, with theirs, and the memory it holds now.
+/// What a process has cost: the processor time it has used itself since it started, and the
+/// memory it holds now.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Cost {
     pub cpu_ns: u64,
-    pub ended_ns: u64,
     pub memory: u64,
 }
 
@@ -63,6 +67,11 @@ pub struct Proc {
 pub struct Reading {
     pub at: Instant,
     pub procs: HashMap<u32, Proc>,
+    /// Those that are there and couldn't be read, by number: what one started isn't known to
+    /// be anybody's by the table.
+    pub unread: HashSet<u32>,
+    /// Whether every process of this user's was read.
+    pub whole: bool,
 }
 
 impl Reading {
@@ -99,13 +108,26 @@ pub struct Session {
     pub program: ProcId,
 }
 
-/// A workspace whose server runs, or that has sessions held.
+/// A session that runs something, where what that is couldn't be told.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unknown {
+    pub socket: PathBuf,
+    pub name: String,
+    pub host: Option<ProcId>,
+}
+
+/// A workspace whose server runs, or that has sessions held.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Place {
     /// Its folder, with no link in it.
     pub folder: PathBuf,
     pub server: Option<ProcId>,
     pub sessions: Vec<Session>,
+    pub unknown: Vec<Unknown>,
+    /// Hosts whose program has ended, which wait for somebody to see that.
+    pub idle: Vec<ProcId>,
+    /// Whether all that runs there could be asked for.
+    pub whole: bool,
 }
 
 /// Whose a process is.
@@ -116,9 +138,11 @@ pub enum Whose {
     /// Its server, what that started for itself, as a language server, and what a session that
     /// has ended since left running.
     Server(usize),
-    /// Only its folder is in the workspace's: other in this folder. It's no word of who started
-    /// it, so it's never offered to be stopped.
+    /// Only its folder is in the workspace's: other in this folder.
     Folder(usize),
+    /// A session's whose work couldn't be told, of the place where that's known: never another
+    /// session's, and never said to be none of Cellix's.
+    Unknown(Option<usize>),
     /// None of Cellix's, as far as can be known.
     Elsewhere,
 }
@@ -147,9 +171,6 @@ struct Tie {
 #[derive(Clone, Debug, Default)]
 pub struct Owners {
     whose: HashMap<ProcId, Whose>,
-    /// Those whose owner was seen over them, now or at an earlier reading. Of the rest it's only
-    /// what their environment or their folder says, which is no leave to end one.
-    proven: HashSet<ProcId>,
 }
 
 impl Owners {
@@ -173,7 +194,7 @@ pub struct Ties {
 /// 3. The session its environment names, or that of the nearest above it.
 /// 4. The workspace whose folder it's in, the longest path that holds it.
 ///
-/// The first two are proof (`Owners::proven`). The third and fourth only say where to count it.
+/// One that none of these places, started by a process that couldn't be read, isn't known.
 pub fn whose(reading: &Reading, places: &[Place], ties: &mut Ties, clues: &dyn Clues) -> Owners {
     let roots = roots(reading, places);
     ties.seen.retain(|id, _| reading.get(*id).is_some());
@@ -187,7 +208,6 @@ pub fn whose(reading: &Reading, places: &[Place], ties: &mut Ties, clues: &dyn C
                     ties.seen.insert(proc.id, tie);
                 }
                 found.whose.insert(proc.id, *whose);
-                found.proven.insert(proc.id);
             }
             None => left.push(proc),
         }
@@ -201,7 +221,6 @@ pub fn whose(reading: &Reading, places: &[Place], ties: &mut Ties, clues: &dyn C
         let whose = tied(places, &tie);
         if whose != Whose::Elsewhere {
             found.whose.insert(proc.id, whose);
-            found.proven.insert(proc.id);
             ties.seen.insert(proc.id, tie);
         }
         whose == Whose::Elsewhere
@@ -229,6 +248,14 @@ pub fn whose(reading: &Reading, places: &[Place], ties: &mut Ties, clues: &dyn C
             let folder = clues.folder(proc.id);
             folder.map_or(Whose::Elsewhere, |folder| place_of(places, &folder))
         });
+        let cut = || {
+            let top = reading.above(proc).last();
+            top.is_some_and(|top| reading.unread.contains(&top.parent))
+        };
+        let whose = match whose {
+            Whose::Elsewhere if cut() => Whose::Unknown(None),
+            whose => whose,
+        };
         found.whose.insert(proc.id, whose);
     }
     found
@@ -251,6 +278,12 @@ fn roots(reading: &Reading, places: &[Place]) -> HashMap<ProcId, Whose> {
                 add(id, Whose::Session(at, n));
             }
         }
+        for host in place.unknown.iter().filter_map(|unknown| unknown.host) {
+            add(host, Whose::Unknown(Some(at)));
+        }
+        for host in &place.idle {
+            add(*host, Whose::Server(at));
+        }
     }
     roots
 }
@@ -263,7 +296,7 @@ fn tie(places: &[Place], whose: Whose) -> Option<Tie> {
             (at, Some((session.socket.clone(), session.program)))
         }
         Whose::Server(at) => (at, None),
-        Whose::Folder(_) | Whose::Elsewhere => return None,
+        Whose::Folder(_) | Whose::Unknown(_) | Whose::Elsewhere => return None,
     };
     Some(Tie {
         folder: places[at].folder.clone(),
@@ -280,12 +313,24 @@ fn tied(places: &[Place], tie: &Tie) -> Whose {
         let mut sessions = places[at].sessions.iter();
         sessions.position(|s| s.socket == *socket && s.program == *program)
     });
-    session.map_or(Whose::Server(at), |n| Whose::Session(at, n))
+    let unknown = |(socket, _): &(PathBuf, ProcId)| {
+        let mut unknown = places[at].unknown.iter();
+        unknown.any(|u| u.socket == *socket)
+    };
+    match session {
+        Some(n) => Whose::Session(at, n),
+        // It may be the one that can't be told now.
+        None if tie.session.as_ref().is_some_and(unknown) => Whose::Unknown(Some(at)),
+        None => Whose::Server(at),
+    }
 }
 
 /// The session at `socket`, where process `id` can be of it: none that started before it is.
 fn session_named(places: &[Place], socket: &Path, id: ProcId) -> Option<Whose> {
     places.iter().enumerate().find_map(|(at, place)| {
+        if place.unknown.iter().any(|u| u.socket == socket) {
+            return Some(Whose::Unknown(Some(at)));
+        }
         let mut sessions = place.sessions.iter();
         let n = sessions.position(|s| s.socket == socket && s.program.started <= id.started)?;
         Some(Whose::Session(at, n))
@@ -317,47 +362,26 @@ pub struct Load {
 /// What each process used of the processor between two readings.
 struct Spent {
     took: Duration,
-    /// None where the system doesn't say. With what it started that ended meanwhile: a build
-    /// runs many compilers that no reading ever sees.
+    /// None where it isn't known.
     used: HashMap<ProcId, Option<u64>>,
 }
 
-/// What each process of `now` has used since `before`.
-///
-/// The time of one that ends goes to its parent, all of it since it started. What it had used by
-/// `before` was counted then, so it's taken off the nearest above it that still runs. Where
-/// that one never got it, as where nobody waited for its end, no more than it got is taken off.
+/// What each process of `now` has used itself since `before`. What one used that ended meanwhile
+/// is in no reading, so a job of many short programs, as a build is, is counted too low.
 fn spent(before: &Reading, now: &Reading) -> Spent {
     /// How far the two clocks an age and the time between are read from can be apart.
     const APART: Duration = Duration::from_millis(100);
     let took = now.at.saturating_duration_since(before.at);
-    let mut counted: HashMap<ProcId, Option<u64>> = HashMap::new();
-    for gone in before.procs.values().filter(|p| now.get(p.id).is_none()) {
-        let left = before.above(gone).skip(1).find(|p| now.get(p.id).is_some());
-        if let Some(left) = left {
-            let had = gone.cost.map(|cost| cost.cpu_ns + cost.ended_ns);
-            let all = counted.entry(left.id).or_insert(Some(0));
-            *all = all.zip(had).map(|(all, had)| all + had);
-        }
-    }
     let used = now.procs.values().map(|proc| {
         let used = proc.cost.and_then(|cost| {
             let then = match before.get(proc.id) {
-                Some(then) => then.cost?,
+                Some(then) => then.cost?.cpu_ns,
                 // It started since, so all it has used is of this time.
-                None if proc.age <= took + APART => Cost::default(),
+                None if proc.age <= took + APART => 0,
                 // It ran before and wasn't seen: what it used since isn't known.
                 None => return None,
             };
-            let ended = cost.ended_ns.saturating_sub(then.ended_ns);
-            let ended = match counted.get(&proc.id) {
-                None => ended,
-                Some(Some(counted)) => ended.saturating_sub(*counted),
-                // What one that ended had used by then was never known.
-                Some(None) if ended == 0 => 0,
-                Some(None) => return None,
-            };
-            Some(cost.cpu_ns.saturating_sub(then.cpu_ns) + ended)
+            Some(cost.cpu_ns.saturating_sub(then))
         });
         (proc.id, used)
     });
@@ -403,7 +427,7 @@ pub struct Job {
     pub words: String,
     pub since: Duration,
     pub load: Load,
-    /// Whether it may be offered to be stopped (`to_stop`).
+    /// Whether it may be offered to be stopped: not from here yet, none is.
     pub stops: bool,
 }
 
@@ -421,9 +445,14 @@ pub struct Held {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Workspace {
     pub folder: PathBuf,
-    /// All of it: its sessions, its own and the other in its folder.
+    /// All of it: its sessions, those that aren't known, its own and the other in its folder.
     pub load: Load,
     pub sessions: Vec<Held>,
+    /// The sessions that run something, by name, where what that is couldn't be told: what's
+    /// known to be of one is in `load` alone.
+    pub unknown: Vec<String>,
+    /// All that's said of it may be a part.
+    pub partial: bool,
     /// Its server's own, and what's left of sessions that have ended.
     pub own: Load,
     /// Other in this folder.
@@ -526,6 +555,8 @@ pub struct Busy {
     pub machine: Machine,
     pub memory_is: MemoryIs,
     pub workspaces: Vec<Workspace>,
+    /// Some of Cellix's couldn't be told, so `elsewhere` isn't known.
+    pub partial: bool,
     /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
     /// what processes share doesn't add up.
     pub elsewhere: Load,
@@ -536,28 +567,38 @@ pub fn busy(
     machine: Machine,
     memory_is: MemoryIs,
     (before, now): (Option<&Reading>, &Reading),
-    places: &[Place],
+    found: &Found,
     ties: &mut Ties,
     clues: &dyn Clues,
 ) -> Busy {
+    let places = &found.places[..];
     let whose = whose(now, places, ties, clues);
     let spent = before.map(|before| spent(before, now));
     let spent = spent.as_ref();
     let ours = (now.procs.values()).filter(|p| !whose.is(p, Whose::Elsewhere));
     let ours = load(spent, ours);
+    let missing = |place: &Place| !place.whole || !place.unknown.is_empty();
+    let nobodys = whose.whose.values().any(|w| *w == Whose::Unknown(None));
+    let partial = !found.whole || !now.whole || nobodys || places.iter().any(missing);
     let used = machine.memory_total.zip(machine.memory_free);
     let used = used.map(|(total, free)| total.saturating_sub(free));
     Busy {
         machine,
         memory_is,
+        partial,
         workspaces: workspaces(spent, now, places, &whose, clues),
         // What's left is only known where all of ours is: else what ours didn't say would be
         // in it. The two are read a moment apart, so ours can come out over the whole.
         elsewhere: Load {
-            cpu: (machine.cpu.zip(ours.cpu).filter(|_| ours.cpu_unknown == 0))
-                .map(|(all, ours)| (all - ours).max(0.0)),
-            memory: (used.zip(ours.memory).filter(|_| ours.unknown == 0))
-                .map(|(all, ours)| all.saturating_sub(ours)),
+            cpu: (machine
+                .cpu
+                .zip(ours.cpu)
+                .filter(|_| ours.cpu_unknown == 0 && !partial))
+            .map(|(all, ours)| (all - ours).max(0.0)),
+            memory: (used
+                .zip(ours.memory)
+                .filter(|_| ours.unknown == 0 && !partial))
+            .map(|(all, ours)| all.saturating_sub(ours)),
             unknown: ours.unknown,
             cpu_unknown: ours.cpu_unknown,
         },
@@ -595,7 +636,7 @@ fn workspaces(
                     words: words::of(&says.name, &args),
                     since: top.age,
                     load: load(spent, own),
-                    stops: ends(now, places, whose, (at, n), top, &children, clues).is_some(),
+                    stops: false,
                 }
             })
             .collect(),
@@ -605,11 +646,14 @@ fn workspaces(
             folder: place.folder.clone(),
             load: of(&|w| match w {
                 Whose::Session(of, _) | Whose::Server(of) | Whose::Folder(of) => of == at,
+                Whose::Unknown(of) => of == Some(at),
                 Whose::Elsewhere => false,
             }),
             sessions: (place.sessions.iter().enumerate())
                 .map(|(n, session)| held(at, n, session))
                 .collect(),
+            unknown: place.unknown.iter().map(|u| u.name.clone()).collect(),
+            partial: !place.whole || !place.unknown.is_empty(),
             own: of(&|w| w == Whose::Server(at)),
             folder_other: of(&|w| w == Whose::Folder(at)),
         })
@@ -647,8 +691,7 @@ fn under<'a>(top: &'a Proc, children: &Children<'a>) -> Vec<&'a Proc> {
 }
 
 /// The processes that are the session itself, from its host down to the agent: an agent may run
-/// under a shell, or an interpreter that starts its real program, and stopping any of these
-/// would end it. The last is the agent only where it has its name.
+/// under a shell, or an interpreter that starts its real program: none of these is a job. The last is the agent only where it has its name.
 fn itself<'a>(now: &'a Reading, session: &Session, children: &Children<'a>) -> Vec<&'a Proc> {
     let mut line: Vec<&Proc> = (session.host.into_iter().chain([session.program]))
         .filter_map(|id| now.get(id))
@@ -721,102 +764,8 @@ fn says<'a>(
     (at, args)
 }
 
-/// What a stop of the job `id` of the session at `socket`, in the workspace `folder`, ends by
-/// the reading it's given: all under it. None where it's no longer that process or no job of
-/// that session, or where it may not be offered (`ends`).
-///
-/// To be asked again right before anything is ended, of a new reading and of `places` found
-/// anew: what was known when the page was drawn is no leave to end anything.
-pub fn to_stop(
-    now: &Reading,
-    places: &[Place],
-    whose: &Owners,
-    (folder, socket): (&Path, &Path),
-    id: ProcId,
-    clues: &dyn Clues,
-) -> Option<Vec<ProcId>> {
-    let at = places.iter().position(|p| p.folder == folder)?;
-    let n = (places[at].sessions.iter()).position(|s| s.socket == socket)?;
-    let children = children(now);
-    let mut tops = tops(now, places, whose, (at, n), &children).into_iter();
-    let top = tops.find(|p| p.id == id)?;
-    ends(now, places, whose, (at, n), top, &children, clues)
-}
-
-/// All that ends with the job `top` of the session at `(at, n)`, where it's proven that nothing
-/// but the job does. None where any doubt is left:
-///
-/// - the session's own agent wasn't found by its name, so this may be it;
-/// - one of all those under it isn't seen to be this session's: it's another's, as a workspace
-///   opened from there, or only its environment says so;
-/// - one of them is a server, a host or a program Cellix holds, or any program of Cellix's, known
-///   or not: those have a stop of their own that asks and saves;
-/// - one of them is an agent, or can't be told from one (`may_be_an_agent`).
-fn ends<'a>(
-    now: &'a Reading,
-    places: &[Place],
-    whose: &Owners,
-    (at, n): (usize, usize),
-    top: &'a Proc,
-    children: &Children<'a>,
-    clues: &dyn Clues,
-) -> Option<Vec<ProcId>> {
-    let session = &places[at].sessions[n];
-    if session.kind != COMMAND {
-        let line = itself(now, session, children);
-        line.last().filter(|p| p.name == session.kind)?;
-    }
-    let roots = roots(now, places);
-    let all = under(top, children);
-    let only_the_job = all.iter().all(|p| {
-        whose.is(p, Whose::Session(at, n))
-            && whose.proven.contains(&p.id)
-            && !roots.contains_key(&p.id)
-            && !p.name.to_lowercase().starts_with("cellix")
-            && !may_be_an_agent(p, clues)
-    });
-    only_the_job.then(|| all.iter().map(|p| p.id).collect())
-}
-
-/// Whether `proc` is an agent or can't be told from one: by its name; where the name is only a
-/// version, as the file an agent's updates put in place is called; and where it runs programs
-/// written for it, as `node` does Codex, unless what it was started with says that it's none.
-fn may_be_an_agent(proc: &Proc, clues: &dyn Clues) -> bool {
-    let name = proc.name.trim_start_matches('-').to_lowercase();
-    let agent = |word: &str| {
-        let packages = [
-            "claude-code",
-            "gemini-cli",
-            "@anthropic-ai",
-            "@openai",
-            "@google",
-        ];
-        crate::agents::named_by_command(word).is_some() || packages.contains(&word)
-    };
-    if agent(&name) || !name.starts_with(|c: char| c.is_ascii_alphabetic()) {
-        return true;
-    }
-    if !words::runs_scripts(&name) {
-        return false;
-    }
-    let args = clues.args(proc.id);
-    let mut said = args.iter().flat_map(|arg| {
-        let word_ends = |c: char| c.is_whitespace() || "/'\"=;".contains(c);
-        arg.split(word_ends)
-    });
-    // `codex.js` and `@openai/codex@latest` too.
-    args.is_empty()
-        || said.any(|word| {
-            let word = word.to_lowercase();
-            let bare = word.split_once('.').map_or(word.as_str(), |(bare, _)| bare);
-            let named = word
-                .rsplit_once('@')
-                .map_or(word.as_str(), |(named, _)| named);
-            [word.as_str(), bare, named].into_iter().any(agent)
-        })
-}
-
 /// The kind of a session that holds no agent.
+#[cfg_attr(not(unix), allow(dead_code))]
 const COMMAND: &str = "command";
 
 /// Whether a program of this name is a shell, a login one's name begun with `-`.

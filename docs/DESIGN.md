@@ -8223,13 +8223,19 @@ choose where it's written.
 gives what each workspace, agent and job costs. Two rules stand over it.
 
 - **A number is shown only where it was measured.** Processor time is known between two readings of
-  the same process, told by its number and its start. What the system doesn't say is counted beside
-  the number, which is then a part; where nothing is known there's no number. What isn't Cellix's is
-  the machine's less all of Cellix's, and isn't known while any of ours isn't.
-- **A job is offered to be stopped only on proof.** Every process that would end with it was seen
-  under this very session, now or earlier, and none of them is an agent, a program that could be one,
-  or any program of Cellix's. What a process's environment or folder says counts it somewhere, and is
-  no leave to end it. It's all looked at anew right before a stop. Cellix ends nothing by itself.
+  the same process, told by its number and its start, and is each process's own: what one used that
+  started and ended between two readings is in neither. So a job of many short programs, as a build
+  is, is shown too low, and what they used is in the rest of the machine's. What the system doesn't
+  say is counted beside the number, which is then a part; where nothing is known there's no number.
+- **Work is one session's only where that's seen.** The process that answers at a host's socket is
+  the host, as the system says of the connection, and what it runs is its own child in the table of
+  processes. A number in a file beside the socket may be another's by now. Where the two don't
+  agree, where one process answers for two, or where a host that runs something doesn't answer, that
+  session is named as not known, and its work is given to no other.
+
+What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
+All hosts and servers are asked side by side, each given half a second. Nothing is stopped from here
+yet, and Cellix ends nothing by itself.
 
 Of a command line only this is shown: the program's plain name, what it's told to do where that's on
 a list, and the plain name of a script. No option, address or setting. The name of a script, its

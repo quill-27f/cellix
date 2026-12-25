@@ -1,22 +1,15 @@
-//! Reads this machine, and ends a job of it. All that `machine` works out is of these readings.
+//! Reads this machine. All that `machine` works out is of these readings.
 
-use std::path::{Path, PathBuf};
+#[cfg(unix)]
+use std::path::Path;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use super::{Busy, Place, ProcId, Reading, Ties, Totals, system};
+use super::{Busy, Found, Reading, Ties, Totals, system};
 
 /// How long what's known of the workspaces and their sessions stands: each host and server is
 /// asked for it, which costs more than a reading does.
 const PLACES_STAND: Duration = Duration::from_secs(10);
-
-/// Why a job wasn't told to stop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotStopped {
-    /// It no longer runs, or what has its number is another.
-    Ended,
-    /// It may not be stopped from here (`machine::to_stop`), or this machine can't be read.
-    Refused,
-}
 
 /// What reads the machine again and again, for as long as somebody looks at it: it keeps the
 /// reading before, which says how much was used since, and whose each process was.
@@ -24,7 +17,7 @@ pub enum NotStopped {
 pub struct Reader {
     ties: Ties,
     before: Option<(Option<Reading>, Totals)>,
-    places: Vec<Place>,
+    found: Found,
     placed: Option<Instant>,
 }
 
@@ -33,8 +26,14 @@ impl Reader {
     /// asks the hosts and servers here, so it's never for the thread that draws.
     pub fn read(&mut self) -> Busy {
         if (self.placed).is_none_or(|placed| placed.elapsed() >= PLACES_STAND) {
-            self.places = places().places;
-            self.placed = Some(Instant::now());
+            match places() {
+                Ok(found) => {
+                    self.found = found;
+                    self.placed = Some(Instant::now());
+                }
+                // What was known stands, as a part, and it's asked again the next time.
+                Err(_) => self.found.whole = false,
+            }
         }
         let (reading, totals) = (system::reading(), system::totals());
         let (before, earlier) = match &self.before {
@@ -47,7 +46,7 @@ impl Reader {
                 machine,
                 system::MEMORY_IS,
                 (before, now),
-                &self.places,
+                &self.found,
                 &mut self.ties,
                 &system::Asked,
             ),
@@ -55,58 +54,13 @@ impl Reader {
             None => Busy {
                 machine,
                 memory_is: system::MEMORY_IS,
+                partial: true,
                 ..Busy::default()
             },
         };
         self.before = Some((reading, totals));
         busy
     }
-
-    /// Tells the job `id` of the session at `socket`, in the workspace `folder`, to stop, with
-    /// all under it: by a reading taken for it, since what was shown can be seconds old. Gives
-    /// how many were told. Whether they do end, the next reading says.
-    pub fn stop(&mut self, folder: &Path, socket: &Path, id: ProcId) -> Result<usize, NotStopped> {
-        // Found anew, never by the list the page was drawn from.
-        let Found { places, unsure } = places();
-        if unsure.iter().any(|at| at == folder) {
-            return Err(NotStopped::Refused);
-        }
-        let now = system::reading().ok_or(NotStopped::Refused)?;
-        if now.get(id).is_none() {
-            return Err(NotStopped::Ended);
-        }
-        let whose = super::whose(&now, &places, &mut self.ties, &system::Asked);
-        let ends = super::to_stop(&now, &places, &whose, (folder, socket), id, &system::Asked);
-        let ends = ends.ok_or(NotStopped::Refused)?;
-        // The top first: a shell whose command was ended before it goes on to its next.
-        let told = ends.into_iter().filter(|id| tell(*id)).count();
-        if told == 0 {
-            return Err(NotStopped::Ended);
-        }
-        Ok(told)
-    }
-}
-
-/// Asks the process `id` to end, while it's still that one.
-#[cfg(unix)]
-pub(super) fn tell(id: ProcId) -> bool {
-    let Ok(pid) = libc::pid_t::try_from(id.pid) else {
-        return false;
-    };
-    // 0 and less are whole groups, and 1 is the system.
-    if pid <= 1
-        || id.pid == std::process::id()
-        || crate::hold::started_of(id.pid) != Some(id.started)
-    {
-        return false;
-    }
-    // SAFETY: it signals one process, and touches nothing here.
-    unsafe { libc::kill(pid, libc::SIGTERM) == 0 }
-}
-
-#[cfg(not(unix))]
-pub(super) fn tell(_: ProcId) -> bool {
-    false
 }
 
 /// The room left on the disk that holds the person's own folder.
@@ -115,76 +69,150 @@ fn disk_free() -> Option<u64> {
     crate::transfer::free_space(&home)
 }
 
-/// What a look for workspaces found.
-#[derive(Default)]
-pub struct Found {
-    pub places: Vec<Place>,
-    /// The folders of those that couldn't be told whole: something there answers, and what it
-    /// runs isn't known. No job there may be stopped by this look. A host that doesn't answer
-    /// isn't among them: one under a job is refused by its own name (`machine::ends`).
-    pub unsure: Vec<PathBuf>,
-}
-
-/// The workspaces of this user's Cellix whose server runs, or that have sessions held, as their
-/// files say, and as each host and server answers. Nothing there is changed.
+/// The workspaces of this user's Cellix whose server runs, or that have sessions held. An error
+/// where they can't be listed, which is never none.
 #[cfg(unix)]
-pub fn places() -> Found {
-    let mut found = Found::default();
-    for (kept, project) in crate::hold::sessions_folders().unwrap_or_default() {
-        let Some(folder) = project.filter(|project| crate::hold::listable(project)) else {
-            continue;
-        };
-        if !crate::hold::stored(&kept) {
-            continue;
-        }
-        let facts = cellix_agent::route::server_facts(&folder);
-        // One that keeps its sessions in another cache is a server of that one's.
-        let facts = facts.filter(|facts| {
-            let at = facts.kept.as_deref().map(Path::new);
-            at.is_none_or(|at| at == kept)
-        });
-        let look = crate::hold::look_running(&kept);
-        let hosts = look.running.len();
-        let running = look.running.into_iter();
-        let sessions: Vec<super::Session> =
-            running.filter_map(|(_, socket)| session(socket)).collect();
-        let server = facts.as_ref().and_then(|facts| process(facts.pid));
-        if !look.whole || sessions.len() < hosts || server.is_none() != facts.is_none() {
-            found.unsure.push(folder.clone());
-        }
-        if server.is_some() || !sessions.is_empty() {
-            found.places.push(Place {
-                folder,
-                server,
-                sessions,
-            });
+pub fn places() -> std::io::Result<Found> {
+    let mut whole = true;
+    let mut folders = Vec::new();
+    for (kept, project) in crate::hold::sessions_folders()? {
+        let project = project.filter(|project| crate::hold::listable(project));
+        match project {
+            Some(project) if crate::hold::stored(&kept) => folders.push((project, kept)),
+            // It's no workspace that can be shown. What runs from there is nobody's here.
+            _ => {
+                let look = crate::hold::look_running(&kept);
+                whole &= look.whole && look.running.is_empty();
+            }
         }
     }
-    found.places.sort_by(|a, b| a.folder.cmp(&b.folder));
-    found
+    let found = look(folders);
+    let unread = || std::io::Error::other("this machine's processes can't be read");
+    let mut found = found.ok_or_else(unread)?;
+    found.whole &= whole;
+    Ok(found)
 }
 
 #[cfg(not(unix))]
-pub fn places() -> Found {
-    Found::default()
+pub fn places() -> std::io::Result<Found> {
+    Ok(Found::default())
+}
+
+/// What runs in these workspaces, each by its folder and the one its sessions are kept in. All
+/// are asked side by side, each given a moment, so one that hangs holds up none of the others.
+/// Nothing there is changed. None where this machine can't be read.
+#[cfg(unix)]
+pub fn look(folders: Vec<(PathBuf, PathBuf)>) -> Option<Found> {
+    use super::found::{Asked, Entry, Peer, joined};
+    let looks: Vec<_> = (folders.iter())
+        .map(|(_, kept)| crate::hold::look_running(kept))
+        .collect();
+    let (servers, entries) = std::thread::scope(|scope| {
+        let servers = scope.spawn(cellix_agent::route::every_server);
+        let asked: Vec<Vec<_>> = (looks.iter())
+            .map(|look| {
+                let running = look.running.iter().map(|(name, at)| (name, at, true));
+                let silent = look.silent.iter().map(|(name, at)| (name, at, false));
+                (running.chain(silent))
+                    .map(|(name, at, answers)| {
+                        let entry = scope.spawn(move || entry(at, answers));
+                        (name, at, entry)
+                    })
+                    .collect()
+            })
+            .collect();
+        let entries: Vec<Vec<Entry>> = (asked.into_iter())
+            .map(|entries| {
+                let entries = entries.into_iter();
+                entries
+                    .map(|(name, at, entry)| {
+                        // One whose look failed runs, for all that's known.
+                        let (notes, peer) = entry.join().unwrap_or((None, Peer::Unsaid));
+                        let file = at.file_stem().map(|s| s.to_string_lossy());
+                        let name = match file {
+                            Some(file) if name == crate::hold::UNREAD => file.into_owned(),
+                            _ => name.clone(),
+                        };
+                        Entry {
+                            socket: at.clone(),
+                            name,
+                            notes,
+                            peer,
+                        }
+                    })
+                    .collect()
+            })
+            .collect();
+        (servers.join(), entries)
+    });
+    let servers = servers.ok().and_then(Result::ok);
+    let asked: Vec<Asked> = (folders.into_iter().zip(looks).zip(entries))
+        .map(|(((folder, kept), look), entries)| Asked {
+            server: (servers.as_ref()).map_or(Peer::Unsaid, |all| server(all, &folder, &kept)),
+            folder,
+            entries,
+            whole: look.whole,
+        })
+        .collect();
+    // Read after all have answered, so each that did is in it while it runs.
+    let now = system::reading()?;
+    Some(Found {
+        places: joined(asked, &now),
+        whole: true,
+    })
+}
+
+/// Which process is `folder`'s server, among `all` that were found.
+#[cfg(unix)]
+fn server(all: &[cellix_agent::route::Found], folder: &Path, kept: &Path) -> super::found::Peer {
+    use super::found::Peer;
+    let socket = cellix_agent::socket_path(folder);
+    let Some(found) = all.iter().find(|found| found.socket == socket) else {
+        return Peer::Silent;
+    };
+    // One that keeps its sessions in another cache is a server of that one's.
+    let facts = found.facts.as_ref();
+    let at = facts.and_then(|facts| facts.kept.as_deref());
+    if at.is_some_and(|at| Path::new(at) != kept) {
+        return Peer::Silent;
+    }
+    peer(&found.connected)
+}
+
+/// Who answered, by what connecting came to.
+#[cfg(unix)]
+fn peer(connected: &std::io::Result<Option<u32>>) -> super::found::Peer {
+    use super::found::Peer;
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    match connected {
+        Ok(Some(pid)) => Peer::Is(*pid),
+        Err(e) if matches!(e.kind(), ConnectionRefused | NotFound) => Peer::Silent,
+        Ok(None) | Err(_) => Peer::Unsaid,
+    }
+}
+
+/// What the notes beside `socket` say, and which process answers there. Notes that changed while
+/// it was asked are no word of either.
+#[cfg(unix)]
+fn entry(socket: &Path, answers: bool) -> (Option<super::found::Notes>, super::found::Peer) {
+    use super::found::Peer;
+    const WAIT: Duration = Duration::from_millis(500);
+    let before = notes(socket);
+    let peer = if answers {
+        let stream = crate::hold::reach_host(socket, WAIT);
+        peer(&stream.map(|stream| cellix_agent::route::stream_peer(&stream)))
+    } else {
+        Peer::Silent
+    };
+    (
+        before.filter(|said| notes(socket).as_ref() == Some(said)),
+        peer,
+    )
 }
 
 #[cfg(unix)]
-fn process(pid: u32) -> Option<ProcId> {
-    let started = crate::hold::started_of(pid)?;
-    Some(ProcId { pid, started })
-}
-
-/// The session whose host answered at `socket`. None where its program has ended: its number
-/// can be another's, so it's only taken with a Cellix over it.
-#[cfg(unix)]
-fn session(socket: PathBuf) -> Option<super::Session> {
-    let (job, pid) = crate::hold::held_program(&socket)?;
-    let program = process(pid)?;
-    let host = crate::hold::parent_of(pid).filter(|host| {
-        let name = crate::hold::program_name(*host);
-        name.is_some_and(|name| name.starts_with("cellix"))
-    })?;
+fn notes(socket: &Path) -> Option<super::found::Notes> {
+    let (job, program) = crate::hold::held_program(socket)?;
     let kind = match &job.member {
         Some(member) => member.kind.clone(),
         // From before an agent's tab was a member, or a tab of the person's own.
@@ -198,11 +226,9 @@ fn session(socket: PathBuf) -> Option<super::Session> {
         }
     };
     let name = job.member.as_ref().map_or(&job.name, |member| &member.name);
-    Some(super::Session {
+    Some(super::found::Notes {
         name: crate::hold::shown(name),
         kind,
-        host: process(host),
         program,
-        socket,
     })
 }
