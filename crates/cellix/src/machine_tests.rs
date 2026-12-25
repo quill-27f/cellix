@@ -1097,14 +1097,16 @@ fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
     assert!(screen(&spaces).text().contains(words));
     key(&mut spaces, Key::Char('c'));
     let grid = screen(&spaces);
+    // By CPU its area is too narrow for its name, and the first "Everything else" on the screen
+    // is the list's row. Its area ends where the free one, "Idle", begins.
     let (x, y) = (0..grid.height())
         .find_map(|y| {
             let line = grid.row_text(y);
-            let at = line.find("Everything else")?;
+            let at = line.find("Idle")?;
             Some((line[..at].chars().count() as u16, y))
         })
         .unwrap_or_else(|| panic!("{}", grid.text()));
-    mouse(&mut spaces, MouseKind::Move, (x + 1, y));
+    mouse(&mut spaces, MouseKind::Move, (x - 5, y));
     let text = screen(&spaces).text();
     let tip = format!("Everything else, and {words}");
     assert!(text.contains(&tip), "{text}");
