@@ -193,10 +193,11 @@ mod desk {
     #[cfg(test)]
     pub(crate) fn open_lead_for_test(
         root: &std::path::Path,
+        ledger: crate::ledger::Ledger,
         prepared: crate::harness_revisions::lead_start::Prepared,
     ) -> std::io::Result<String> {
         let folder = crate::hold::folder_of(root);
-        Desk::new(root.to_path_buf(), folder, Windows::unrouted()).open_lead(prepared)
+        Desk::new(root.to_path_buf(), folder, Windows::unrouted(), ledger).open_lead(prepared)
     }
 
     impl Desk {
@@ -477,14 +478,19 @@ mod desk {
                 role: None,
                 note: None,
             };
-            // Held until its host is recorded: ended before that, what's left at opening can be
-            // told apart by the next press (#347).
-            let entered = Opening::begin(&self.root, revision, token).and_then(|opening| {
+            // Its launch is entered before its revision is marked as opening: refused after, as
+            // a stop begins between, the revision stayed so till the machine restarted, with
+            // nothing running (codex-review on #347's gate, 2). The mark is held until its host is
+            // recorded: ended before that, what's left at opening can be told apart by the next
+            // press (#347).
+            let display = crate::agents::display_name(&start.kind).to_string();
+            let entered = self.ledger.begin(&display).and_then(|launch| {
+                let opening = Opening::begin(&self.root, revision, token)?;
                 transition(&self.root, revision, token, State::Checking, State::Opening)?;
-                Ok(opening)
+                Ok((launch, opening))
             });
-            let mut opening = match entered {
-                Ok(opening) => opening,
+            let (launch, mut opening) = match entered {
+                Ok(entered) => entered,
                 Err(e) => {
                     let _ = crate::harness_revisions::lead_start::blocked(
                         &self.root,
@@ -495,7 +501,8 @@ mod desk {
                     return Err(e);
                 }
             };
-            let started = self.launch_program(&start, Some((prepared.program, &mut opening)));
+            let native = Some((prepared.program, &mut opening));
+            let started = self.launch_program(&start, native, Some(launch));
             let socket = match started {
                 Ok(socket) => socket,
                 // Shown that nothing ran, nor can, it can be tried again at once.
@@ -526,7 +533,7 @@ mod desk {
         /// Starts what a run asked, held by a host of its own as a window starts it, and
         /// watches it; the windows show it.
         fn launch(&mut self, start: &Start) -> std::io::Result<()> {
-            self.launch_program(start, None).map(|_| ())
+            self.launch_program(start, None, None).map(|_| ())
         }
 
         fn launch_program(
@@ -536,6 +543,7 @@ mod desk {
                 crate::harness_discovery::NativeProgram,
                 &mut crate::harness_revisions::lead_start::Opening,
             )>,
+            entered: Option<crate::ledger::Launch>,
         ) -> std::io::Result<PathBuf> {
             let (native, mut opening) = native.unzip();
             let path = native
@@ -623,13 +631,16 @@ mod desk {
             // Its own program as it is now: this broker may have run since before an upgrade
             // took away the file it was started from.
             let program = crate::hold::own_program()?;
+            let launch = match entered {
+                Some(launch) => launch,
+                None => self.ledger.begin(&display)?,
+            };
             if let Some(opening) = &mut opening {
                 opening.spawns()?;
             }
-            let launch = self.ledger.begin(&display);
             let wait = crate::server::START_MOST;
-            let known = |socket: &std::path::Path, token: &str| launch.known(socket, token);
-            let started = crate::hold::start_known(&program, &self.folder, &job, wait, known);
+            let spawns = |socket: &std::path::Path, token: &str| launch.spawns(socket, token);
+            let started = crate::hold::start_known(&program, &self.folder, &job, wait, spawns);
             let held = match started {
                 Ok(held) => held,
                 Err(e) => {
@@ -643,7 +654,8 @@ mod desk {
             let socket = held.socket.clone();
             // The workspace has a connection of its own from here, whatever becomes of this one.
             launch.answers();
-            let mut session = Session::watch(&display, held)?;
+            // It runs whatever becomes of the watch: never said not to have started.
+            let mut session = Session::watch(&display, held).map_err(crate::hold::ran)?;
             session.tabbed = member.parent.is_none();
             session.member = Some(member);
             self.sessions.push(session);

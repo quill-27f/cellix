@@ -81,6 +81,10 @@ const FRAME_GAP: Duration = Duration::from_millis(16);
 const TICK: Duration = Duration::from_millis(500);
 /// How long an ending server waits, in all, for its last words to its hosts to be written.
 pub(crate) const LAST_WORDS: Duration = Duration::from_secs(2);
+/// How long a stop waits, at most and for all together, for what was just started to get its tab.
+const CATCH_UP: Duration = Duration::from_secs(2);
+/// How often a stop about to be decided is looked at again for one that answered meanwhile.
+const JOINS: usize = 8;
 /// That, ended by a signal: launchd gives it five seconds in all, and it stops nothing itself,
 /// so only a tab closed, or a program seen to end, just before can have left a word.
 const LAST_WORDS_SIGNALLED: Duration = Duration::from_secs(1);
@@ -124,6 +128,16 @@ const POLL: Duration = Duration::from_millis(50);
 enum Asker {
     Client(usize),
     Greeting(usize),
+}
+
+impl Asker {
+    /// Its place among the clients, if it's one.
+    fn client(self) -> Option<usize> {
+        match self {
+            Asker::Client(index) => Some(index),
+            Asker::Greeting(_) => None,
+        }
+    }
 }
 
 /// Whether a stop's `expect` is of whatever runs (`STOP_WHATEVER`).
@@ -367,10 +381,52 @@ fn new_runtime() -> String {
     out
 }
 
+/// A stop asked over a connection, from when it's asked until it's decided (#347's gate).
+struct Stopping {
+    /// Its own number, by which the ledger knows it.
+    stop: u64,
+    /// The number of the connection that asked.
+    asker: u64,
+    end_unheld: bool,
+    expect: Option<String>,
+    /// When it no longer waits for what was just started: from the first step that settles it, by
+    /// that step's clock, as a window's Stop and Quit waits.
+    by: Option<Instant>,
+}
+
+/// What a stop goes through without, as it was decided: what may run on after it.
+struct Without {
+    #[cfg(unix)]
+    left: Vec<crate::ledger::Left>,
+}
+
+/// How deciding a stop went.
+enum Decided {
+    Yes(Without),
+    /// One answered meanwhile: it gets its tab, and it's looked at again.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Answered,
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Changed,
+}
+
+/// A window's Stop and Quit, from when it's agreed to until it's decided.
+struct Quitting {
+    stop: u64,
+    /// The number of the connection whose window asked. None where there's none, which decides
+    /// nothing: a stop is somebody's.
+    asker: Option<u64>,
+    by: Instant,
+    /// It waits, with `App.quit` taken back meanwhile.
+    held: bool,
+}
+
 /// A connection that hasn't said who it is, or was refused and may yet ask the server to
 /// step down.
 struct Greeting {
     conn: ServerConn,
+    /// The connection's own number, which it keeps as a client: its place in a list changes.
+    number: u64,
     since: Instant,
     refused: bool,
     /// The protocol major and minor its `Hello` said, refused or not.
@@ -380,6 +436,8 @@ struct Greeting {
 /// What the server keeps for one attached client.
 struct Client {
     conn: ServerConn,
+    /// `Greeting::number`.
+    number: u64,
     view: ViewId,
     kind: ClientKind,
     /// The machine it runs on, where it said, or this one over a local link (#108).
@@ -502,6 +560,12 @@ pub struct Core {
     /// Connections held open, unread, until their asker lets go or `LINGER` passes.
     lingering: Vec<(ServerConn, Instant)>,
     clients: Vec<Client>,
+    /// Connections so far, and stops: each has a number no other had.
+    numbers: u64,
+    /// The stops asked over a connection, each waiting its turn.
+    stopping: std::collections::VecDeque<Stopping>,
+    /// The window's quit that's being decided.
+    quitting: Option<Quitting>,
     input_order: u64,
     /// The broker also counts legacy windows attached without the view protocol.
     showing: Option<std::sync::Arc<std::sync::Mutex<cellix_agent::route::Showing>>>,
@@ -566,6 +630,9 @@ impl Core {
             greetings: Vec::new(),
             lingering: Vec::new(),
             clients: Vec::new(),
+            numbers: 0,
+            stopping: std::collections::VecDeque::new(),
+            quitting: None,
             input_order: 0,
             showing: None,
             jobs: None,
@@ -669,8 +736,10 @@ impl Core {
             self.uncount();
             return Err(io::Error::other("the workspace's server has ended"));
         }
+        let number = self.number();
         self.greetings.push(Greeting {
             conn,
+            number,
             since: Instant::now(),
             refused: false,
             said: None,
@@ -694,6 +763,7 @@ impl Core {
         if self.ended.is_none() {
             self.greet(now);
             self.hear();
+            self.settle_stops(now);
             self.drop_gone(now);
             // Read, though what comes is dropped unread: only a read sees its asker go.
             self.lingering.retain_mut(|(conn, since)| {
@@ -753,6 +823,12 @@ impl Core {
         // Send its new state before the dialog, so a client waking after
         // either message waits for the frame at the right height.
         let mut next = self.tick_at;
+        let waits = (self.stopping.front().and_then(|stop| stop.by))
+            .into_iter()
+            .chain(self.quitting.as_ref().map(|quit| quit.by));
+        for by in waits {
+            next = next.min(by);
+        }
         if let Some(at) = self.summarize(now) {
             next = next.min(at);
         }
@@ -841,9 +917,11 @@ impl Core {
             return Err(format!("its unsaved edits couldn't be kept on disk ({e})"));
         }
         // What the cells printed last is kept too, with the edits, before anything else ends.
-        let kept = self.end_kernels();
-        if !at_once {
-            kept?;
+        if let Err(why) = self.end_kernels() {
+            if !at_once {
+                return Err(why);
+            }
+            self.app.note_results(false);
         }
         self.app.end_unhosted_said();
         self.end_within(ByeReason::Shutdown, LAST_WORDS_SIGNALLED);
@@ -864,7 +942,7 @@ impl Core {
         if self.ended.is_some() {
             return Ok(());
         }
-        let ended = whatever.then(|| self.ends_with_stop().0);
+        let ended = whatever.then(|| self.ends_with_stop().names);
         self.release(keep_sessions, end_unheld)?;
         if let Some(ended) = ended {
             let said = ServerMsg::Ended { ended };
@@ -887,6 +965,17 @@ impl Core {
 
     /// What `leave` does before it ends the server: what it holds kept, or why not.
     fn release(&mut self, keep_sessions: bool, end_unheld: bool) -> Result<(), String> {
+        self.keep(keep_sessions, end_unheld)?;
+        // The kernels first: what their cells printed last is kept with the edits, as they were.
+        self.end_kernels()?;
+        if !keep_sessions {
+            self.app.stop_sessions();
+        }
+        Ok(())
+    }
+
+    /// `release`, with nothing stopped yet.
+    fn keep(&mut self, keep_sessions: bool, end_unheld: bool) -> Result<(), String> {
         // Kept sessions run on in their hosts; one of the server's own would end with it,
         // which a step down promises it doesn't (Codex's recheck of #107, 15), unless the
         // person agreed it would (`end_unheld`, 1.29).
@@ -905,24 +994,392 @@ impl Core {
         // fourth look at #107, 3).
         self.app
             .finish_said()
-            .map_err(|e| format!("its unsaved edits couldn't be kept on disk ({e})"))?;
-        // The kernels first: what their cells printed last is kept with the edits, as they were.
-        self.end_kernels()?;
-        if !keep_sessions {
-            self.app.stop_sessions();
+            .map_err(|e| format!("its unsaved edits couldn't be kept on disk ({e})"))
+    }
+
+    fn number(&mut self) -> u64 {
+        self.numbers += 1;
+        self.numbers
+    }
+
+    /// A stop asked over the connection `asker`: decided in this step where nothing was just
+    /// started, else once that has its tab (`settle_stops`).
+    fn stop_asked(&mut self, asker: u64, end_unheld: bool, expect: Option<String>) {
+        if self.stopping.iter().any(|stop| stop.asker == asker) {
+            return;
         }
-        Ok(())
+        let stop = self.number();
+        self.stopping.push_back(Stopping {
+            stop,
+            asker,
+            end_unheld,
+            expect,
+            by: None,
+        });
+    }
+
+    /// Where the connection numbered `number` is, while it's still there.
+    fn asker(&self, number: u64) -> Option<Asker> {
+        let client = (self.clients.iter())
+            .position(|c| c.number == number && !c.disconnected && !c.conn.gone());
+        client.map(Asker::Client).or_else(|| {
+            (self.greetings.iter())
+                .position(|g| g.number == number && !g.conn.gone())
+                .map(Asker::Greeting)
+        })
+    }
+
+    /// Whether what was just started has its tab, or there's nothing such: one nothing waits for
+    /// any more isn't waited for here either.
+    fn caught_up(&self) -> bool {
+        #[cfg(unix)]
+        {
+            self.app.stop_left().iter().all(|left| left.aside)
+        }
+        #[cfg(not(unix))]
+        {
+            true
+        }
+    }
+
+    /// Whether launches wait for the stop `stop` alone now (`Ledger::shut`).
+    fn shut(&self, stop: u64) -> bool {
+        #[cfg(unix)]
+        {
+            self.app.ledger.shut(stop)
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = stop;
+            true
+        }
+    }
+
+    fn open(&self, stop: u64) {
+        #[cfg(unix)]
+        self.app.ledger.open(stop);
+        #[cfg(not(unix))]
+        let _ = stop;
+    }
+
+    /// Decides the stops asked over connections, each in its turn (#347's gate). Nothing starts
+    /// while one is decided, and the loop goes on: other windows type through it.
+    fn settle_stops(&mut self, now: Instant) {
+        for asked in &mut self.stopping {
+            asked.by.get_or_insert(now + CATCH_UP);
+        }
+        while self.ended.is_none()
+            && let Some(asked) = self.stopping.pop_front()
+        {
+            let Some(asker) = self.asker(asked.asker) else {
+                self.open(asked.stop);
+                continue;
+            };
+            let late = asked.by.is_some_and(|by| now >= by);
+            let turn = self.shut(asked.stop);
+            if !turn && !late {
+                self.stopping.push_front(asked);
+                return;
+            }
+            let decided = if !turn {
+                Err((
+                    false,
+                    "another stop of it is being decided, so nothing was stopped".to_string(),
+                ))
+            } else if !late && !self.caught_up() {
+                // What wasn't listed is refused at once; what was is waited for.
+                let of_whatever = whatever(asked.expect.as_deref());
+                let client = asker.client();
+                let may = if of_whatever {
+                    Ok(())
+                } else {
+                    self.may_end(asked.expect.as_deref(), false, client)
+                };
+                match may {
+                    Ok(()) => {
+                        self.stopping.push_front(asked);
+                        return;
+                    }
+                    refused => refused,
+                }
+            } else {
+                self.stop_by(&asked)
+            };
+            if let Err((changed, why)) = decided {
+                self.open(asked.stop);
+                if let Some(asker) = self.asker(asked.asker) {
+                    self.refuse_stop(asker, changed, why, now);
+                }
+            }
+        }
+    }
+
+    /// Ends the server as `asked` says, or says why not. The workspace is on disk first; then
+    /// what would end is compared with what was agreed to and decided in one step with it, so
+    /// what came meanwhile is in that look or is never started.
+    fn stop_by(&mut self, asked: &Stopping) -> Result<(), (bool, String)> {
+        self.keep(false, asked.end_unheld)
+            .map_err(|why| (false, why))?;
+        let of_whatever = whatever(asked.expect.as_deref());
+        for look in 0..JOINS {
+            #[cfg(unix)]
+            self.app.join_answered();
+            let gone = || (false, "whoever asked went".to_string());
+            let asker = self.asker(asked.asker).ok_or_else(gone)?;
+            // A key for a stop of whatever runs is taken as it's looked at, once.
+            if look == 0 || !of_whatever {
+                self.may_end(asked.expect.as_deref(), false, asker.client())?;
+            }
+            let listed = self.ends_with_stop();
+            // Agreed to unseen, a stop of whatever runs named none of these to anybody.
+            let unnamed: Vec<String> = (listed.may_run_on().iter())
+                .map(|left| crate::hold::shown(&left.name))
+                .collect();
+            if of_whatever && !unnamed.is_empty() {
+                let (is, isnt) = match unnamed.len() {
+                    1 => ("is", "isn't"),
+                    _ => ("are", "aren't"),
+                };
+                return Err((
+                    true,
+                    format!(
+                        "{} {is} still starting, or {isnt} answering: list the server again, and \
+                         stop it",
+                        unnamed.join(", "),
+                    ),
+                ));
+            }
+            let without = match self.decide(asked.stop, &listed, asked.asker, || true) {
+                Decided::Yes(without) => without,
+                Decided::Answered => continue,
+                Decided::Changed => {
+                    return Err((true, "what it would end changed since it was listed".into()));
+                }
+            };
+            // The kernels only now, as a stop that's refused ends no cell; and before any agent is
+            // told, as the server stays, with them, where what the cells printed can't be kept.
+            if let Err(why) = self.end_kernels() {
+                #[cfg(unix)]
+                self.app.ledger.reopen();
+                return Err((false, why));
+            }
+            self.note_without(&without);
+            if of_whatever {
+                let said = ServerMsg::Ended {
+                    ended: listed.names,
+                };
+                match asker {
+                    Asker::Client(index) => {
+                        self.clients[index].send(&said);
+                    }
+                    Asker::Greeting(index) => {
+                        let _ = self.greetings[index].conn.send(&said);
+                    }
+                }
+            }
+            self.app.stop_sessions();
+            self.end(ByeReason::Shutdown);
+            return Ok(());
+        }
+        Err((
+            false,
+            "what was just started is still answering, so nothing was stopped: stop it again"
+                .into(),
+        ))
+    }
+
+    /// Decides the stop `stop`, where what may run with no tab is still what `listed` has, and
+    /// the connection numbered `asker` is still there: one step, after which nothing starts. Gives
+    /// which of them may run on, by what was decided and not by an earlier look, to be noted
+    /// once the stop is sure (`note_without`).
+    /// `last` is done once all that agrees, and where it fails nothing is decided. It may take a
+    /// while, so whether that connection is there is looked at again after it (codex-review on
+    /// #347's gate).
+    fn decide(
+        &self,
+        stop: u64,
+        listed: &crate::app::StopListed,
+        asker: u64,
+        last: impl FnOnce() -> bool,
+    ) -> Decided {
+        #[cfg(unix)]
+        {
+            use crate::ledger::{Left, Undecided};
+            let agreed = |now: &[Left]| {
+                self.asker(asker).is_some()
+                    && now
+                        .iter()
+                        .map(|l| &l.id)
+                        .eq(listed.left.iter().map(|l| &l.id))
+                    && last()
+                    && self.asker(asker).is_some()
+            };
+            match self.app.ledger.commit(stop, agreed) {
+                Ok(left) => Decided::Yes(Without { left }),
+                Err(Undecided::Answered) => Decided::Answered,
+                Err(Undecided::Changed) => Decided::Changed,
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (stop, listed);
+            match last() && self.asker(asker).is_some() {
+                true => Decided::Yes(Without {}),
+                false => Decided::Changed,
+            }
+        }
+    }
+
+    /// Says for the next open which agents a stop that's sure went through without.
+    fn note_without(&self, without: &Without) {
+        #[cfg(unix)]
+        self.app.note_left(&without.left);
+        #[cfg(not(unix))]
+        let _ = without;
+    }
+
+    /// Decides the window's quit, `kept` saying whether the workspace is on disk, looking from
+    /// `view`, the window that asked: what runs, and the windows showing the workspace, all of it
+    /// (Codex on #107's Stop fix, 3). Says whether all it leaves is on disk, whether it stops, and
+    /// if not, what changed or can't be read.
+    fn decide_quit(
+        &mut self,
+        kept: bool,
+        view: Option<ViewId>,
+    ) -> (bool, bool, crate::app::Still, Option<String>) {
+        use crate::app::Still;
+        for _ in 0..JOINS {
+            #[cfg(unix)]
+            self.app.join_answered();
+            let (still, listed) = match view {
+                Some(view) => self.app.with_view(view, |app| app.quit_still()),
+                None => self.app.quit_still(),
+            };
+            // Nor where what resumes an agent it would keep can't be read (Codex's 0efc280e
+            // review, 7).
+            let unread = self.app.unread_resume();
+            if !kept || still != Still::Same || unread.is_some() {
+                return (kept, false, still, unread);
+            }
+            // Whoever asked may go at any moment until it's decided, also while the workspace is
+            // written: nothing ends for them then (codex-review on #347's gate).
+            let Some((stop, asker)) =
+                (self.quitting.as_ref()).and_then(|quit| Some((quit.stop, quit.asker?)))
+            else {
+                break;
+            };
+            if !self.shut(stop) {
+                break;
+            }
+            // What Don't Save threw away goes from the disk last, with all else sure: thrown away
+            // before, a stop that's then refused had lost it.
+            let thrown = std::cell::Cell::new(true);
+            let last = || {
+                let still = || self.asker(asker).is_some();
+                let went = self.app.throw_discarded_said(&still);
+                thrown.set(went.is_ok());
+                went.unwrap_or(false)
+            };
+            match self.decide(stop, &listed, asker, last) {
+                Decided::Yes(without) => {
+                    self.note_without(&without);
+                    return (true, true, still, None);
+                }
+                Decided::Answered => {}
+                Decided::Changed if !thrown.get() => return (false, false, still, None),
+                Decided::Changed => break,
+            }
+        }
+        (kept, false, Still::Changed, None)
+    }
+
+    /// Tells `asker` why nothing was stopped. One from before 1.34 can't read why, and takes its
+    /// connection closed for the server gone: a 0.39 stop says Stopped. It's held open until it
+    /// gives up (`held`; claude-life's review of #107's merge, 1); a 0.39 restart then told
+    /// nothing can still end it by force with `--force` or the person's yes.
+    fn refuse_stop(&mut self, asker: Asker, changed: bool, why: String, now: Instant) {
+        let said = ServerMsg::NotStopped { changed, why };
+        match asker {
+            Asker::Client(index) => {
+                let client = &mut self.clients[index];
+                client.send(&said);
+                client.recoverable = false;
+                client.disconnected = true;
+                client.linger = held(Some((cellix_wire::MAJOR, client.minor)), false);
+            }
+            Asker::Greeting(index) => {
+                let greeting = &mut self.greetings[index];
+                let _ = greeting.conn.send(&said);
+                if held(greeting.said, false) {
+                    let greeting = self.greetings.remove(index);
+                    self.lingering.push((greeting.conn, now));
+                    self.uncount();
+                } else {
+                    greeting.refused = true;
+                    greeting.since = now;
+                }
+            }
+        }
+    }
+
+    /// Whether a window's Stop and Quit still waits for what was just started. While it does,
+    /// `App.quit` is taken back, as it has every window's input dropped. A second quit meanwhile
+    /// ends the first attempt, and never uses its consent.
+    fn quit_waits(&mut self, now: Instant) -> bool {
+        if self.quitting.is_none() {
+            let stop = self.number();
+            let owner = self.app.quit_by();
+            let asker = (self.clients.iter())
+                .find(|client| Some(client.view) == owner)
+                .map(|client| client.number);
+            self.quitting = Some(Quitting {
+                stop,
+                asker,
+                by: now + CATCH_UP,
+                held: false,
+            });
+        }
+        if self.quit_ready(now) {
+            return false;
+        }
+        if let Some(quit) = &mut self.quitting {
+            quit.held = true;
+            self.app.hold_quit(quit.stop);
+        }
+        true
+    }
+
+    fn quit_ready(&self, now: Instant) -> bool {
+        (self.quitting.as_ref())
+            .is_some_and(|quit| (self.shut(quit.stop) && self.caught_up()) || now >= quit.by)
+    }
+
+    /// The window's quit is decided, or came to nothing: launches may begin again unless it was.
+    fn quit_over(&mut self) {
+        if let Some(quit) = self.quitting.take() {
+            self.open(quit.stop);
+        }
     }
 
     /// Ends the notebooks' kernels and keeps what their cells printed last with the unsaved
-    /// edits. Where that can't be written, why, once they're stopped: the results are here still.
+    /// edits. Where that can't be written, why, and what was stopped by then: the results are here
+    /// still, so nothing is noted of them for the next open unless the server goes all the same.
     fn end_kernels(&mut self) -> Result<(), String> {
+        let cells = self.app.cells_run();
+        let idle = !self.app.kernels_idle().is_empty();
         self.app.end_kernels();
-        let kept = self.app.finish_said();
-        self.app.note_results(kept.is_ok());
-        kept.map_err(|e| {
-            format!("its notebooks' cells were stopped, but their results couldn't be kept on disk ({e})")
-        })
+        if let Err(e) = self.app.finish_said() {
+            let what = if cells {
+                "its notebooks' cells were stopped, but their results"
+            } else if idle {
+                "its notebooks' kernels were stopped, but its unsaved edits"
+            } else {
+                "its unsaved edits"
+            };
+            return Err(format!("{what} couldn't be kept on disk ({e})"));
+        }
+        self.app.note_results(true);
+        Ok(())
     }
 
     /// Ends the server, once `leave` has kept what it holds.
@@ -936,6 +1393,10 @@ impl Core {
             return;
         }
         self.ended = Some(reason);
+        #[cfg(unix)]
+        self.app.ledger.ends();
+        self.stopping.clear();
+        self.quitting = None;
         // Before anyone is told it went, and so before this process can go.
         self.app.finish_last_words(within);
         let bye = ServerMsg::Bye { reason };
@@ -996,6 +1457,12 @@ impl Core {
             // Asked before attaching, it isn't one of the windows counted. Nothing ends that
             // wasn't listed, or before what it holds is kept: if so, it says so and stays
             // (Codex on #107, 1 and 11).
+            if let Some((false, end_unheld, expect)) = shutdown {
+                let number = self.greetings[index].number;
+                self.stop_asked(number, end_unheld, expect);
+                index += 1;
+                continue;
+            }
             if let Some((keep, end_unheld, expect)) = shutdown {
                 // One that hasn't said who it is, or another major's, may not read why the
                 // server stays: it's told, then held open until it gives up (`held`), never
@@ -1044,7 +1511,7 @@ impl Core {
             }
             if let Some((hello, welcome)) = attached {
                 let greeting = self.greetings.remove(index);
-                self.attach(greeting.conn, hello, welcome);
+                self.attach(greeting.conn, greeting.number, hello, welcome);
                 continue;
             }
             let greeting = &self.greetings[index];
@@ -1053,7 +1520,13 @@ impl Core {
             } else {
                 GREETING_TIME
             };
-            if greeting.conn.closed() || now.saturating_duration_since(greeting.since) > wait {
+            // One that asked for a stop waits for its answer.
+            let asks = self
+                .stopping
+                .iter()
+                .any(|stop| stop.asker == greeting.number);
+            let long = !asks && now.saturating_duration_since(greeting.since) > wait;
+            if greeting.conn.closed() || long {
                 self.greetings.remove(index);
                 self.uncount();
                 continue;
@@ -1063,7 +1536,7 @@ impl Core {
     }
 
     /// A client said who it is and may talk: it's given a view of its own, at its size.
-    fn attach(&mut self, mut conn: ServerConn, hello: Hello, mut welcome: Welcome) {
+    fn attach(&mut self, mut conn: ServerConn, number: u64, hello: Hello, mut welcome: Welcome) {
         conn.set_deflate(hello.display.link == cellix_wire::Link::Remote);
         if hello.caps.grid_history {
             conn.enable_grid_history();
@@ -1152,6 +1625,7 @@ impl Core {
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
                 .then(profile::Storage::default),
             conn,
+            number,
             view,
             kind: hello.client,
             // Only a label crosses to other windows, never a path or an account (#108).
@@ -1289,21 +1763,31 @@ impl Core {
             let views = (self.clients.iter().enumerate())
                 .filter(|(index, client)| Some(*index) != leaving_out && !client.disconnected)
                 .map(|(_, client)| format!("v{}", client.view));
-            let (running, mut members) = self.ends_with_stop();
+            // From one look: a listing names all that its token stands for.
+            let listed = self.ends_with_stop();
+            let mut members = listed.members.clone();
             members.extend(views);
-            *jobs = Some(cellix_agent::route::StopSet { running, members });
+            let may_run_on = listed
+                .may_run_on()
+                .into_iter()
+                .map(|left| left.name)
+                .collect();
+            *jobs = Some(cellix_agent::route::StopSet {
+                running: listed.names,
+                members,
+                may_run_on,
+            });
         }
     }
 
     /// What a stop of this server ends, by name and by identity: what quitting would, and the
     /// idle kernels, whose variables only this asks about.
-    fn ends_with_stop(&self) -> (Vec<String>, Vec<String>) {
+    fn ends_with_stop(&self) -> crate::app::StopListed {
+        let mut listed = self.app.stop_listed();
         let (names, ids): (Vec<String>, Vec<String>) = self.app.kernels_idle().into_iter().unzip();
-        let mut running = self.app.stop_set();
-        running.extend(names);
-        let mut members = self.app.stop_members();
-        members.extend(ids);
-        (running, members)
+        listed.names.extend(names);
+        listed.members.extend(ids);
+        listed
     }
 
     /// Tells each view which other windows are attached (#108), and the route how many of
@@ -1566,6 +2050,11 @@ impl Core {
                     loop {
                         std::thread::sleep(Duration::from_secs(3600));
                     }
+                }
+                if !keep_sessions {
+                    let number = self.clients[index].number;
+                    self.stop_asked(number, end_unheld, expect);
+                    return;
                 }
                 if let Some(ending) = self.stays(keep_sessions, end_unheld) {
                     let client = &mut self.clients[index];
@@ -2048,7 +2537,24 @@ impl Core {
     /// kept running, the clients go and the server stays while anything runs.
     fn settle_quit(&mut self, now: Instant) {
         let asking = self.app.asking();
+        let held = (self.quitting.as_ref()).filter(|quit| quit.held);
+        if let Some((stop, asker)) = held.map(|quit| (quit.stop, quit.asker)) {
+            // Its window gone, or going with what it sent not yet read, it's taken back.
+            let gone = asker.is_none_or(|number| self.asker(number).is_none());
+            if gone {
+                self.app.retire_quit();
+            }
+            if !self.app.holds_quit(stop) {
+                self.quit_over();
+            } else if self.quit_ready(now) {
+                if let Some(quit) = &mut self.quitting {
+                    quit.held = false;
+                }
+                self.app.resume_quit(stop);
+            }
+        }
         match self.app.take_quit() {
+            Some(false) if self.quit_waits(now) => {}
             // Stopped, it ends once what it holds is on disk; until then the windows keep their
             // question, and the stop is asked again (Codex's third look at #107, 1).
             // The workspace is put on disk first, then what runs is looked at once more, and
@@ -2058,34 +2564,25 @@ impl Core {
             // (Codex's fourth look at #107, 3).
             Some(false) => {
                 let kept = self.app.finish_said().is_ok();
-                // Looked at from the window that asked, as what it agreed to was: what runs
-                // and the windows showing the workspace, all of it (Codex on #107's Stop fix,
-                // 3).
-                let mut asked: Vec<ViewId> = (self.app.take_stop_by().into_iter())
-                    .chain(
-                        (self.clients.iter())
-                            .filter(|client| client.quit == QuitResult::Pending)
-                            .map(|client| client.view),
-                    )
-                    .collect();
-                asked.dedup();
-                let still = match asked.first() {
-                    Some(view) => self.app.with_view(*view, |app| app.quit_still()),
-                    None => self.app.quit_still(),
-                };
-                let holds = still == crate::app::Still::Same;
-                // Nor where what resumes an agent it would keep can't be read (Codex's
-                // 0efc280e review, 7).
-                let unread = self.app.unread_resume();
-                // What Don't Save threw away goes from the disk last, with all else sure.
-                let sure = kept && holds && unread.is_none();
-                let stopped = sure && self.app.throw_discarded_said().is_ok();
-                let kept = kept && (stopped || !sure);
-                if stopped {
-                    self.app.stop_for_quit();
-                } else {
-                    self.app.quit_let_go();
+                let mut asked: Vec<ViewId> = Vec::new();
+                let pending = (self.clients.iter())
+                    .filter(|client| client.quit == QuitResult::Pending)
+                    .map(|client| client.view);
+                let by = (self.app.take_stop_by().into_iter()).chain(self.app.quit_by());
+                for view in by.chain(pending) {
+                    if !asked.contains(&view) {
+                        asked.push(view);
+                    }
                 }
+                let quit = self.decide_quit(kept, asked.first().copied());
+                let (kept, stopped, still, unread) = quit;
+                self.quit_over();
+                let kept = if stopped {
+                    self.app.stop_for_quit();
+                    kept
+                } else {
+                    self.app.quit_let_go() && kept
+                };
                 // Let go, it's said, and each window that asked is told why: a Desktop's
                 // dialog comes back with it, a terminal asks again.
                 for view in asked.into_iter().filter(|_| !stopped) {
@@ -2114,20 +2611,24 @@ impl Core {
             }
             // Kept running, the windows go once what they leave is on disk.
             Some(true) => {
+                self.quit_over();
                 let kept = self.app.finish_said();
-                let quit = match kept.and_then(|()| self.app.throw_discarded_said()) {
-                    Ok(()) => QuitResult::Kept,
-                    Err(_) => {
-                        self.app.quit_let_go();
-                        QuitResult::Cancelled
-                    }
-                };
+                let quit =
+                    match kept.and_then(|()| self.app.throw_discarded_said(&|| true).map(|_| ())) {
+                        Ok(()) => QuitResult::Kept,
+                        Err(_) => {
+                            self.app.quit_let_go();
+                            QuitResult::Cancelled
+                        }
+                    };
                 for client in &mut self.clients {
                     client.quit = quit;
                 }
                 self.app.cancel_desktop_quit();
                 self.app.take_stop_by();
             }
+            // It waits for what was just started: Pending all along.
+            None if self.quitting.as_ref().is_some_and(|quit| quit.held) => {}
             None => {
                 for client in &mut self.clients {
                     if client.quit == QuitResult::Pending && !asking {
@@ -2626,6 +3127,21 @@ fn for_answers(summary: &mut cellix_wire::Summary, answers: bool) {
 fn for_peer(summary: &mut Summary, minor: u16) {
     for item in &mut summary.inbox {
         item.kind = item.kind.for_minor(minor);
+    }
+    // Its dialog says Stop ends each of these, and knows no others: which it may not reach is said
+    // with the name (codex-review on #347's gate).
+    if minor < cellix_wire::MAY_RUN_ON_SINCE {
+        let quit = &mut summary.quit;
+        for left in std::mem::take(&mut quit.may_run_on) {
+            if let Some(end) = quit.ends.iter_mut().rfind(|end| **end == left.name) {
+                let how = if left.starting {
+                    "still starting"
+                } else {
+                    "not answering"
+                };
+                *end = format!("{} ({how}, may run on)", left.name);
+            }
+        }
     }
     // The line over an ended lead's helpers would be one more agent there: they stand on their
     // own, as they did (#250).

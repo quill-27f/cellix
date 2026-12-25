@@ -39,6 +39,43 @@ enum State {
     Closing,
 }
 
+/// Whether launches may begin, as a stop decides (#347's gate). A stop is known by its own number,
+/// which no other has: a later one can't open what this one shut.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Gate {
+    #[default]
+    Open,
+    /// The stop of this number looks at what runs: nothing new begins meanwhile.
+    Shut(u64),
+    /// A stop was decided: it opens again only where what the server holds can't be kept
+    /// (`Ledger::reopen`).
+    Over,
+}
+
+/// One that may run and that no tab here shows, as a stop has to name it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Left {
+    /// `Ledger::public`.
+    pub id: String,
+    pub name: String,
+    /// It hasn't been heard to have started yet; else it doesn't answer.
+    pub starting: bool,
+    /// Its token, to tie what's said of it to it: its own, and never listed. None where nothing
+    /// was spawned yet: once a stop is decided, nothing of it runs (`Launch::spawns`).
+    pub launch: Option<String>,
+    /// `Entry::aside`: nothing here waits for it any more.
+    pub aside: bool,
+}
+
+/// Why a stop wasn't decided, nothing changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Undecided {
+    /// One answered since it was looked: it gets its tab first, or it wouldn't be told to stop.
+    Answered,
+    /// It isn't this stop's turn, or what there is isn't what was agreed to.
+    Changed,
+}
+
 struct Entry {
     /// What it's known by to people and commands, for as long as this server lives: never its
     /// token, which is its own.
@@ -52,11 +89,16 @@ struct Entry {
     /// server alive any more, and isn't tried again, but its end isn't proven either, so it's
     /// still named where a stop asks what may run (claude-1's ruling).
     aside: bool,
+    /// How often its connection here was lost with no end heard. Part of what it's known by: a
+    /// stop agreed to while it was held never covers it once it may be out of reach, where one
+    /// that's reached at last stays the same (codex-review on #347's gate).
+    lost: u32,
 }
 
 #[derive(Default)]
 struct Entries {
     last: u64,
+    gate: Gate,
     /// Whether a workspace is open, which takes what answers.
     open: bool,
     /// When it was last looked at which hosts are gone.
@@ -74,6 +116,7 @@ impl Entries {
             state,
             before,
             aside: false,
+            lost: 0,
         });
         self.last
     }
@@ -84,6 +127,23 @@ impl Entries {
 
     fn of(&self, host: &Host) -> Option<&Entry> {
         (self.all.iter()).find(|entry| entry.host.as_ref() == Some(host))
+    }
+
+    /// Those a stop must name: not one whose tab was closed on purpose, which was told to stop
+    /// then, nor one from before tokens, which no stop ends. One whose record was put aside is, as
+    /// its end isn't proven, though nothing waits for it (`aside`; codex-review on #347's gate, 7).
+    fn left(&self) -> Vec<Left> {
+        (self.all.iter())
+            .filter(|entry| !matches!(entry.state, State::Held | State::Closing))
+            .filter(|entry| entry.host.as_ref().is_none_or(|(_, token)| token.is_some()))
+            .map(|entry| Left {
+                id: public(entry),
+                name: entry.name.clone(),
+                starting: matches!(entry.state, State::Starting),
+                launch: entry.host.as_ref().and_then(|(_, token)| token.clone()),
+                aside: entry.aside,
+            })
+            .collect()
     }
 
     /// Looks, now and then, which hosts are gone of those no tab here shows: also with no
@@ -146,14 +206,113 @@ impl Ledger {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// A launch of `name` about to begin.
-    pub(crate) fn begin(&self, name: &str) -> Launch {
-        let id = self.entries().add(name, None, State::Starting, false);
-        Launch {
+    /// A launch of `name` about to begin: refused, in words, while a stop decides or once one
+    /// has.
+    pub(crate) fn begin(&self, name: &str) -> std::io::Result<Launch> {
+        let id = {
+            let mut entries = self.entries();
+            may_start(entries.gate)?;
+            entries.add(name, None, State::Starting, false)
+        };
+        Ok(Launch {
             ledger: self.clone(),
             id,
             over: false,
+        })
+    }
+
+    /// Whether a launch could begin now, for one that has something to write first.
+    pub(crate) fn may_begin(&self) -> std::io::Result<()> {
+        may_start(self.entries().gate)
+    }
+
+    /// The stop `stop` begins to decide: nothing new starts from here. Says whether it's this
+    /// one's turn: another may be deciding.
+    pub(crate) fn shut(&self, stop: u64) -> bool {
+        let mut entries = self.entries();
+        match entries.gate {
+            Gate::Open => entries.gate = Gate::Shut(stop),
+            Gate::Shut(whose) => return whose == stop,
+            Gate::Over => return false,
         }
+        true
+    }
+
+    /// The stop `stop` came to nothing: launches may begin again. Another's gate stays as it is.
+    pub(crate) fn open(&self, stop: u64) {
+        let mut entries = self.entries();
+        if entries.gate == Gate::Shut(stop) {
+            entries.gate = Gate::Open;
+        }
+    }
+
+    /// Decides the stop `stop`, in one step with the look at what may run and no tab shows: where
+    /// `agreed` says that's what was agreed to, nothing starts here any more, not even what was
+    /// let in and hasn't been spawned (`Launch::spawns`), and it's told whom it went through
+    /// without. Else nothing changes: also where one answered since, whose connection nobody has
+    /// taken, as it's told to stop only on that (codex-review on #347's gate, 3).
+    pub(crate) fn commit(
+        &self,
+        stop: u64,
+        agreed: impl FnOnce(&[Left]) -> bool,
+    ) -> Result<Vec<Left>, Undecided> {
+        #[cfg(test)]
+        happens(&BEFORE_COMMIT);
+        let mut entries = self.entries();
+        let left = entries.left();
+        if entries.gate != Gate::Shut(stop) {
+            return Err(Undecided::Changed);
+        }
+        if (entries.all.iter()).any(|entry| matches!(entry.state, State::Ready(_))) {
+            return Err(Undecided::Answered);
+        }
+        if !agreed(&left) {
+            return Err(Undecided::Changed);
+        }
+        entries.gate = Gate::Over;
+        Ok(left)
+    }
+
+    /// The stop that was decided comes to nothing after all, as what the server holds couldn't be
+    /// kept: launches may begin again. Only before anything was told to stop.
+    pub(crate) fn reopen(&self) {
+        self.entries().gate = Gate::Open;
+    }
+
+    /// The server ends, whatever asked it to: nothing it let in is spawned any more.
+    pub(crate) fn ends(&self) {
+        self.entries().gate = Gate::Over;
+    }
+
+    /// What may run and no tab here shows (`Left`).
+    pub(crate) fn left(&self) -> Vec<Left> {
+        let left = self.entries().left();
+        #[cfg(test)]
+        happens(&AFTER_LOOK);
+        left
+    }
+
+    /// `public` for each of `hosts`, and `left`, in one look: read apart, a launch begun between
+    /// was agreed to by its number and never named (codex-review on #347's gate, 1).
+    pub(crate) fn listed(&self, hosts: &[Option<Host>]) -> (Vec<Option<String>>, Vec<Left>) {
+        let listed = {
+            let entries = self.entries();
+            let known = |host: &Option<Host>| {
+                let entry = entries.of(host.as_ref()?)?;
+                Some(public(entry))
+            };
+            (hosts.iter().map(known).collect(), entries.left())
+        };
+        #[cfg(test)]
+        happens(&AFTER_LOOK);
+        listed
+    }
+
+    /// What the launch at `host` is known by in a listing, the same from before it runs until its
+    /// end, but for a connection lost (`Entry::lost`): never its token, which is its own.
+    #[cfg(test)]
+    pub(crate) fn public(&self, host: &Host) -> Option<String> {
+        self.entries().of(host).map(public)
     }
 
     /// Whether anything may run that no tab here shows, and the server stays for: not one whose
@@ -162,6 +321,17 @@ impl Ledger {
         let mut entries = self.entries();
         entries.look();
         (entries.all.iter()).any(|entry| !entry.aside && !matches!(entry.state, State::Held))
+    }
+
+    /// Has the host of `name` answer now, on a connection of its own.
+    #[cfg(test)]
+    pub(crate) fn answers_now(&self, name: &str) {
+        let (id, host) = {
+            let entries = self.entries();
+            let entry = entries.all.iter().find(|entry| entry.name == name).unwrap();
+            (entry.id, entry.host.clone().unwrap())
+        };
+        self.answered(id, connect(&host).unwrap());
     }
 
     /// Whether there's nothing here at all.
@@ -325,6 +495,7 @@ impl Ledger {
                     _ if on_purpose => entry.state = State::Closing,
                     State::Held if tab.is_none_or(|tab| tab.exited) => {
                         entry.state = State::Uncertain { trying: false };
+                        entry.lost += 1;
                         lost.push(entry.id);
                     }
                     // A thread that couldn't be had is asked for again.
@@ -398,6 +569,25 @@ impl Ledger {
     }
 }
 
+fn public(entry: &Entry) -> String {
+    match entry.lost {
+        0 => format!("h{}", entry.id),
+        times => format!("h{}.{times}", entry.id),
+    }
+}
+
+fn may_start(gate: Gate) -> std::io::Result<()> {
+    match gate {
+        Gate::Open => Ok(()),
+        Gate::Shut(_) => Err(std::io::Error::other(
+            "the workspace is being stopped, so nothing was started: try again in a moment",
+        )),
+        Gate::Over => Err(std::io::Error::other(
+            "the workspace is stopping, so nothing was started",
+        )),
+    }
+}
+
 /// Whether the program of `host` was heard to end, on any connection here, and its host has gone
 /// too, as somebody else read what it had to say: nothing is left to join.
 fn over_and_gone(host: &Host) -> bool {
@@ -451,11 +641,20 @@ pub(crate) struct Launch {
 }
 
 impl Launch {
-    /// Its name is taken, and it's about to be started: `token` is what its host will say.
-    pub(crate) fn known(&self, socket: &Path, token: &str) {
-        if let Some(entry) = self.ledger.entries().at(self.id) {
+    /// It's spawned right after this: `token` is what its host will say. One step with the look
+    /// at whether a stop was decided meanwhile (`Ledger::commit`): if so it's refused, and nothing
+    /// of it runs; if not, whoever decides one from here on finds it.
+    pub(crate) fn spawns(&self, socket: &Path, token: &str) -> std::io::Result<()> {
+        #[cfg(test)]
+        happens(&BEFORE_SPAWN);
+        let mut entries = self.ledger.entries();
+        if entries.gate == Gate::Over {
+            return may_start(Gate::Over);
+        }
+        if let Some(entry) = entries.at(self.id) {
             entry.host = Some((socket.to_path_buf(), Some(token.to_string())));
         }
+        Ok(())
     }
 
     /// It answered whoever started it. An open workspace's own connection is made here, off its
@@ -508,6 +707,29 @@ impl Drop for Launch {
         } else {
             self.forget();
         }
+    }
+}
+
+/// What a test has happen at a moment, once.
+#[cfg(test)]
+type Then = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+thread_local! {
+    /// Runs once, as soon as this thread has looked at a ledger and let go of it: what another
+    /// thread may do between two looks.
+    pub(crate) static AFTER_LOOK: Then = const { std::cell::RefCell::new(None) };
+    /// Runs once, as this thread is about to decide a stop.
+    pub(crate) static BEFORE_COMMIT: Then = const { std::cell::RefCell::new(None) };
+    /// Runs once, as this thread is about to spawn a launch.
+    pub(crate) static BEFORE_SPAWN: Then = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn happens(moment: &'static std::thread::LocalKey<Then>) {
+    let then = moment.with(|then| then.borrow_mut().take());
+    if let Some(then) = then {
+        then();
     }
 }
 
@@ -605,13 +827,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let ledger = Ledger::default();
         ledger.enter(&[], false);
-        ledger.begin("helper").failed(&std::io::Error::other("no"));
-        drop(ledger.begin("helper"));
+        ledger
+            .begin("helper")
+            .unwrap()
+            .failed(&std::io::Error::other("no"));
+        drop(ledger.begin("helper").unwrap());
         assert!(ledger.is_empty(), "nothing ran");
         for (at, dropped) in [false, true].into_iter().enumerate() {
             let socket = dir.path().join(format!("{at}.sock"));
-            let launch = ledger.begin("helper");
-            launch.known(&socket, "token");
+            let launch = ledger.begin("helper").unwrap();
+            launch.spawns(&socket, "token").unwrap();
             assert!(ledger.unsettled());
             if dropped {
                 drop(launch);
@@ -683,8 +908,8 @@ mod tests {
         let socket = dir.path().join("lead.sock");
         std::fs::write(socket.with_extension("json"), r#"{"id":"token"}"#).unwrap();
         let host = StandIn::at(&socket, "token", speaks(true));
-        let launch = ledger.begin("lead");
-        launch.known(&socket, "token");
+        let launch = ledger.begin("lead").unwrap();
+        launch.spawns(&socket, "token").unwrap();
         launch.answers();
         std::thread::sleep(Duration::from_millis(300));
         assert!(ledger.take().is_empty() && ledger.unsettled());
@@ -778,8 +1003,8 @@ mod tests {
             let ledger = Ledger::default();
             let host = (dir.path().join("held.sock"), Some("t".to_string()));
             // With no workspace ever open, as the broker started it.
-            let launch = ledger.begin("lead");
-            launch.known(&host.0, "t");
+            let launch = ledger.begin("lead").unwrap();
+            launch.spawns(&host.0, "t").unwrap();
             launch.answers();
             assert!(ledger.unsettled(), "{case}: nothing is known of it yet");
             if let Some(beside) = beside {
@@ -789,7 +1014,73 @@ mod tests {
             std::fs::write(aside.join("held.json"), notes).unwrap();
             std::thread::sleep(LOOK + Duration::from_millis(50));
             assert_eq!(!ledger.unsettled(), settles, "{case}");
-            assert!(!ledger.is_empty(), "{case}: forgotten, with no end proven");
+            let named = ledger.left();
+            assert_eq!(
+                named.len(),
+                1,
+                "{case}: no stop names it, with no end proven"
+            );
+            assert!(
+                named[0].name == "lead" && named[0].aside == settles,
+                "{case}"
+            );
         }
+    }
+
+    /// A stop and a start let in before it are decided in one step, whichever comes first: the
+    /// stop first, and nothing is spawned; the start first, and the stop finds it, by the name and
+    /// the id it had before it ran (#347's gate).
+    #[test]
+    fn a_start_let_in_before_a_stop_is_named_by_it_or_never_spawned() {
+        let socket = PathBuf::from("/nowhere/lead.sock");
+        for stop_first in [true, false] {
+            let ledger = Ledger::default();
+            let launch = ledger.begin("lead").unwrap();
+            let listed = ledger.left();
+            assert_eq!(listed.len(), 1);
+            assert!(listed[0].name == "lead" && listed[0].starting);
+            assert!(ledger.shut(1));
+            assert!(ledger.begin("late").is_err(), "one began as a stop decided");
+            if !stop_first {
+                launch.spawns(&socket, "token").unwrap();
+                let host = (socket.clone(), Some("token".to_string()));
+                assert_eq!(ledger.public(&host).as_ref(), Some(&listed[0].id));
+            }
+            let ids = |left: &[Left]| left.iter().map(|l| l.id.clone()).collect::<Vec<_>>();
+            assert!(ledger.commit(1, |left| left.is_empty()).is_err());
+            let decided = ledger.commit(1, |left| ids(left) == ids(&listed)).unwrap();
+            assert_eq!(ids(&decided), ids(&listed));
+            if stop_first {
+                let refused = launch.spawns(&socket, "token").unwrap_err();
+                launch.failed(&refused);
+                assert!(ledger.is_empty(), "one that never ran is still named");
+            }
+            ledger.open(1);
+            assert!(
+                ledger.begin("late").is_err(),
+                "it opened after a stop was decided"
+            );
+        }
+    }
+
+    /// Only the stop that shut the gate opens it or decides by it; let go, launches begin again.
+    #[test]
+    fn one_stop_never_opens_or_uses_anothers_gate() {
+        let ledger = Ledger::default();
+        assert!(ledger.shut(1) && ledger.shut(1));
+        assert!(!ledger.shut(2), "two decided at once");
+        ledger.open(2);
+        assert!(ledger.may_begin().is_err(), "the second opened the first's");
+        assert_eq!(ledger.commit(2, |_| true), Err(Undecided::Changed));
+        ledger.open(1);
+        assert!(ledger.may_begin().is_ok());
+        assert_eq!(
+            ledger.commit(1, |_| true),
+            Err(Undecided::Changed),
+            "decided once let go"
+        );
+        assert!(ledger.shut(2));
+        assert_eq!(ledger.commit(2, |_| true), Ok(Vec::new()));
+        assert!(!ledger.shut(3));
     }
 }

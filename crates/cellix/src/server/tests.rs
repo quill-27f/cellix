@@ -2,6 +2,11 @@
 
 use super::*;
 use cellix_wire::{ClientConn, Display, Pipe};
+#[cfg(unix)]
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicUsize, Ordering},
+};
 
 fn hello(major: u16, runtime: Option<&str>, size: (u16, u16)) -> ClientMsg {
     ClientMsg::Hello(Hello {
@@ -3964,6 +3969,874 @@ fn a_server_checks_a_stop_in_its_own_process_and_stays_when_it_cant_tell() {
     assert!(matches!(changed, Err((true, _))), "{changed:?}");
 }
 
+/// What a stop of `core` would be listed as now, the window that asks for it left out.
+#[cfg(unix)]
+fn listed_now(core: &Core) -> String {
+    cellix_agent::route::stop_token(
+        &core.runtime,
+        Some(std::process::id()),
+        Some(0),
+        Some(&core.app().stop_set()),
+        Some(&core.app().stop_members()),
+    )
+}
+
+/// A core that can count, with an agent called lead that was started, may run, and has no tab:
+/// nothing answers at its socket.
+#[cfg(unix)]
+fn core_with_a_silent_lead() -> (tempfile::TempDir, Core, String) {
+    let (dir, mut core) = core();
+    core.windows = Some(cellix_agent::route::Windows::unrouted());
+    core.showing = Some(Default::default());
+    core.jobs = Some(Default::default());
+    let before = listed_now(&core);
+    let launch = core.app().ledger.begin("lead").unwrap();
+    launch
+        .spawns(&dir.path().join("9-9.sock"), "itstoken")
+        .unwrap();
+    launch.failed(&crate::hold::launched_for_test("may run"));
+    (dir, core, before)
+}
+
+/// Asks `core` to stop over `asker`, by what it was listed as.
+#[cfg(unix)]
+fn ask_to_stop(asker: &mut ClientConn, expect: String) {
+    asker
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: false,
+            end_unheld: false,
+            expect: Some(expect),
+        })
+        .unwrap();
+}
+
+/// Why nothing was stopped, where `asker` was told so.
+#[cfg(unix)]
+fn not_stopped(asker: &mut ClientConn) -> Option<(bool, String)> {
+    let mut held = Held::default();
+    // Told so, its connection is closed: there's nobody to acknowledge a frame to.
+    held.take(asker, false);
+    held.said.into_iter().find_map(|said| match said {
+        ServerMsg::NotStopped { changed, why } => Some((changed, why)),
+        _ => None,
+    })
+}
+
+/// A stop listed before an agent was started is refused, and launches may begin again. Listed
+/// with it, the stop waits for it, two seconds at most, with nothing started meanwhile; then it
+/// goes through, and says for the next open that the agent may run on (#347's gate).
+#[cfg(unix)]
+#[test]
+fn a_stop_names_what_was_just_started_waits_for_it_and_says_it_may_run_on() {
+    let (dir, mut core, before) = core_with_a_silent_lead();
+    let now = Instant::now();
+    let mut early = attach(&mut core, (80, 24));
+    ask_to_stop(&mut early, before);
+    assert!(!core.step(now).ended, "it ended what nobody listed");
+    let (changed, why) = not_stopped(&mut early).expect("it's told");
+    assert!(changed, "{why}");
+    assert!(
+        core.app().ledger.may_begin().is_ok(),
+        "nothing starts since"
+    );
+
+    let mut asker = attach(&mut core, (80, 24));
+    let listed = listed_now(&core);
+    ask_to_stop(&mut asker, listed);
+    assert!(!core.step(now).ended, "it didn't wait");
+    assert_eq!(not_stopped(&mut asker), None);
+    assert!(
+        core.app().ledger.begin("late").is_err(),
+        "one began meanwhile"
+    );
+    assert!(core.step(now + Duration::from_secs(60)).ended);
+    let folder = crate::hold::folder_of(&dunce::canonicalize(dir.path()).unwrap());
+    let said = std::fs::read_to_string(folder.join("ran-on")).unwrap();
+    assert!(said.contains("lead may still be running"), "{said}");
+    assert!(!said.contains("itstoken"), "its token is its own: {said}");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// An agent with no tab yet can be kept, and Desktop is told so: at a logout it asks to keep,
+/// which goes through at once, with the agent neither stopped nor waited for.
+#[cfg(unix)]
+#[test]
+fn keeping_never_waits_for_what_has_no_tab() {
+    let (_dir, mut core, _) = core_with_a_silent_lead();
+    assert_eq!(core.app().desktop_work(), (true, true, false));
+    let mut desk = attach_desktop(&mut core);
+    let now = Instant::now() + TICK;
+    core.step(now);
+    desk.send(&ClientMsg::Command(WireCommand::KeepRunning))
+        .unwrap();
+    assert!(!core.step(now).ended);
+    assert_eq!(core.clients[0].quit, QuitResult::Kept);
+    assert!(core.app().ledger.may_begin().is_ok());
+    assert!(core.app().ledger.unsettled(), "the server stays for it");
+}
+
+/// What the route is told a stop would end is one look: an agent begun as it's told is named and
+/// counted, or neither (codex-review on #347's gate, 1).
+#[cfg(unix)]
+#[test]
+fn a_listing_names_each_agent_its_token_stands_for() {
+    let (_dir, core, _) = core_with_a_silent_lead();
+    let ledger = core.app().ledger.clone();
+    crate::ledger::AFTER_LOOK.with(|then| {
+        *then.borrow_mut() = Some(Box::new(move || {
+            std::mem::forget(ledger.begin("late").unwrap());
+        }));
+    });
+    let told = |core: &Core| {
+        core.tell_jobs(None);
+        let jobs = core.jobs.as_ref().unwrap().lock().unwrap();
+        let jobs = jobs.as_ref().unwrap();
+        (jobs.running.clone(), jobs.members.len())
+    };
+    assert_eq!(told(&core), (vec!["lead".to_string()], 1));
+    assert_eq!(
+        told(&core),
+        (vec!["lead".to_string(), "late".to_string()], 2)
+    );
+}
+
+/// An agent begun once a window's quit is under way isn't in what that quit is settled by: it's
+/// let go, stopping nothing, and launches may begin again.
+#[cfg(unix)]
+#[test]
+fn a_quit_under_way_lets_go_for_an_agent_begun_since() {
+    let (_dir, mut core) = core();
+    let _window = attach(&mut core, (80, 24));
+    let view = core.clients[0].view;
+    (core.app_mut()).with_view(view, |app| app.quit_choosing(false, None));
+    assert!(core.app().quit, "SET-UP: it asked");
+    std::mem::forget(core.app().ledger.begin("late").unwrap());
+    let now = Instant::now();
+    for now in [now, now + Duration::from_secs(60)] {
+        assert!(!core.step(now).ended, "it ended what nobody was told of");
+    }
+    assert!(!core.app().quit);
+    assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+}
+
+/// A host at `socket` that says it's `token`'s, and whether it was told to stop, on whichever
+/// connection. It goes after a minute.
+#[cfg(unix)]
+fn host_at(socket: &std::path::Path, token: &str) -> Arc<std::sync::atomic::AtomicBool> {
+    host_until(socket, token, Default::default())
+}
+
+/// `host_at`, until `killed`: it goes then as a killed one does, without a word.
+#[cfg(unix)]
+fn host_until(
+    socket: &std::path::Path,
+    token: &str,
+    killed: Arc<AtomicBool>,
+) -> Arc<std::sync::atomic::AtomicBool> {
+    use std::io::{Read, Write};
+    let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let told = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (heard, token) = (told.clone(), token.to_string());
+    std::thread::spawn(move || {
+        let began = Instant::now();
+        let mut streams = Vec::new();
+        while began.elapsed() < Duration::from_secs(60) && !killed.load(Ordering::SeqCst) {
+            if let Ok((mut stream, _)) = listener.accept() {
+                streams.extend(stream.try_clone());
+                let (heard, token) = (heard.clone(), token.clone());
+                std::thread::spawn(move || {
+                    stream.set_nonblocking(false).unwrap();
+                    let mut said = vec![b'n'];
+                    said.extend((token.len() as u32).to_be_bytes());
+                    said.extend(token.as_bytes());
+                    let _ = stream.write_all(&said);
+                    let mut head = [0; 5];
+                    while stream.read_exact(&mut head).is_ok() {
+                        let long = u32::from_be_bytes([head[1], head[2], head[3], head[4]]);
+                        let mut rest = vec![0; long as usize];
+                        if stream.read_exact(&mut rest).is_err() {
+                            return;
+                        }
+                        if head[0] == b'k' {
+                            heard.store(true, Ordering::SeqCst);
+                        }
+                    }
+                });
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        for stream in streams {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+    });
+    told
+}
+
+/// A Stop agreed to while an agent's host was held doesn't cover it once that was lost with no
+/// end heard: whoever agreed was never told it may run on. One that was still silent, and is
+/// reached meanwhile, is covered. So by the terminal's question, and by a command's token
+/// (codex-review on #347's gate).
+#[cfg(unix)]
+#[test]
+fn a_stop_agreed_to_before_a_host_was_lost_never_covers_it() {
+    for (by_the_question, lost) in [(true, true), (true, false), (false, true), (false, false)] {
+        let case = format!("by the question: {by_the_question}, lost: {lost}");
+        let (dir, mut core, _) = core_with_a_silent_lead();
+        core.app_mut().showing_answer = Some((0, 0));
+        let mut asker = attach(&mut core, (80, 24));
+        let view = core.clients[0].view;
+        let now = Instant::now();
+        let socket = dir.path().join("9-9.sock");
+        let killed = Arc::new(AtomicBool::new(false));
+        let reached = |core: &Core| core.app().ledger.left().is_empty();
+        if lost {
+            host_until(&socket, "itstoken", killed.clone());
+            steps_until(&mut core, now, reached);
+        }
+        let listed = listed_now(&core);
+        if by_the_question {
+            core.app_mut()
+                .with_view(view, |app| app.quit_choosing(false, None));
+            let said = core.app().question_for_test().expect("SET-UP: not asked");
+            assert_eq!(said.contains("isn't answering"), !lost, "{case}: {said}");
+        }
+        if lost {
+            killed.store(true, Ordering::SeqCst);
+            steps_until(&mut core, now, |core| !core.app().ledger.left().is_empty());
+        } else {
+            host_until(&socket, "itstoken", killed.clone());
+            steps_until(&mut core, now, reached);
+        }
+        if by_the_question {
+            core.app_mut()
+                .with_view(view, |app| app.answer_stop_for_test(true));
+        } else {
+            ask_to_stop(&mut asker, listed);
+        }
+        let ended = core.step(now).ended || core.step(now + Duration::from_secs(3)).ended;
+        assert_eq!(ended, !lost, "{case}");
+        if lost && by_the_question {
+            let said = core
+                .app()
+                .question_for_test()
+                .expect("it isn't asked again");
+            assert!(said.contains("isn't answering"), "{case}: {said}");
+        } else if lost {
+            let (changed, _) = not_stopped(&mut asker).expect("it isn't told");
+            assert!(changed, "{case}");
+        }
+        killed.store(true, Ordering::SeqCst);
+    }
+}
+
+/// One that was silent and answers just as a stop is decided is told to stop, whichever way the
+/// stop came: decided over its head, it ran on, with its connection never read (codex-review on
+/// #347's gate, 3).
+#[cfg(unix)]
+#[test]
+fn an_agent_that_answers_as_a_stop_is_decided_is_told_to_stop() {
+    for by_a_window in [false, true] {
+        let (dir, mut core, _) = core_with_a_silent_lead();
+        core.app_mut().showing_answer = Some((0, 0));
+        let mut asker = attach(&mut core, (80, 24));
+        let now = Instant::now();
+        if by_a_window {
+            let view = core.clients[0].view;
+            core.app_mut().with_view(view, |app| {
+                let shown = app.stop_shown().1;
+                assert!(app.quit_choosing(false, Some(&shown)));
+            });
+        } else {
+            let listed = listed_now(&core);
+            ask_to_stop(&mut asker, listed);
+        }
+        assert!(!core.step(now).ended, "SET-UP: it didn't wait");
+        let told = Arc::new(std::sync::Mutex::new(None));
+        let (ledger, socket) = (core.app().ledger.clone(), dir.path().join("9-9.sock"));
+        let host = told.clone();
+        crate::ledger::BEFORE_COMMIT.with(|then| {
+            *then.borrow_mut() = Some(Box::new(move || {
+                *host.lock().unwrap() = Some(host_at(&socket, "itstoken"));
+                ledger.answers_now("lead");
+            }));
+        });
+        assert!(core.step(now + Duration::from_secs(60)).ended);
+        let told = (told.lock().unwrap().clone()).expect("SET-UP: it was never decided");
+        let began = Instant::now();
+        while !told.load(Ordering::SeqCst) {
+            assert!(
+                began.elapsed() < Duration::from_secs(10),
+                "it runs on, never told (by a window: {by_a_window})"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+/// What Don't Save threw away goes from the disk only once a Stop and Quit is decided: refused at
+/// the last look, as an agent began meanwhile, the edits had been there all along, and decided,
+/// they're gone (#347's gate, joined with #326).
+#[cfg(unix)]
+#[test]
+fn what_dont_save_threw_away_goes_only_as_the_stop_is_decided() {
+    for refused in [true, false] {
+        let (dir, mut core) = core();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        core.app_mut().showing_answer = Some((0, 0));
+        let mut window = attach(&mut core, (100, 30));
+        let open = WireCommand::OpenFile("notes.txt".into());
+        window.send(&ClientMsg::Command(open)).unwrap();
+        let typed = cellix_wire::Input::Text("a".into());
+        window.send(&ClientMsg::Input(typed)).unwrap();
+        let now = Instant::now();
+        core.step(now + TICK);
+        assert!(kept_text(&root).contains("aone"), "SET-UP");
+        let view = core.clients[0].view;
+        core.app_mut().with_view(view, |app| {
+            let shown = app.stop_shown().1;
+            assert!(app.quit_choosing(false, Some(&shown)));
+            app.answer_for_test("Don't Save");
+        });
+        let at_the_look = Arc::new(std::sync::Mutex::new(None));
+        let (seen, ledger, folder) = (at_the_look.clone(), core.app().ledger.clone(), root.clone());
+        crate::ledger::BEFORE_COMMIT.with(|then| {
+            *then.borrow_mut() = Some(Box::new(move || {
+                *seen.lock().unwrap() = Some(kept_text(&folder));
+                if refused {
+                    // As if the gate had been another's by then: the last look says no.
+                    ledger.ends();
+                }
+            }));
+        });
+        let ended = core.step(now + TICK * 2).ended;
+        let kept = at_the_look.lock().unwrap().take();
+        let kept = kept.expect("SET-UP: it was never decided");
+        assert!(kept.contains("aone"), "gone before it was decided: {kept}");
+        assert_eq!(ended, !refused);
+        assert_eq!(kept_text(&root).contains("aone"), refused, "after it");
+    }
+}
+
+/// Don't Save, said for a Stop and Quit that waited and was taken back, isn't said for the Keep
+/// Running that came after: the edits are kept.
+#[cfg(unix)]
+#[test]
+fn dont_save_goes_with_the_waiting_quit_it_was_said_for() {
+    let (dir, mut core, _) = core_with_a_silent_lead();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    core.app_mut().showing_answer = Some((0, 0));
+    let mut window = attach(&mut core, (100, 30));
+    let open = WireCommand::OpenFile("notes.txt".into());
+    window.send(&ClientMsg::Command(open)).unwrap();
+    let typed = cellix_wire::Input::Text("a".into());
+    window.send(&ClientMsg::Input(typed)).unwrap();
+    let now = Instant::now();
+    core.step(now);
+    let view = core.clients[0].view;
+    core.app_mut().with_view(view, |app| {
+        let shown = app.stop_shown().1;
+        assert!(app.quit_choosing(false, Some(&shown)));
+        app.answer_for_test("Don't Save");
+    });
+    assert!(!core.step(now + TICK).ended);
+    assert!(
+        core.app().ledger.may_begin().is_err(),
+        "SET-UP: it didn't wait"
+    );
+    core.app_mut()
+        .with_view(view, |app| assert!(app.quit_choosing(true, None)));
+    core.step(now + TICK * 2);
+    assert!(kept_text(&root).contains("aone"), "{}", kept_text(&root));
+}
+
+/// A Stop and Quit that waits is over once the person cancels, keeps or starts another, or its
+/// window goes: at its deadline it ends nothing (codex-review on #347's gate, 4).
+#[cfg(unix)]
+#[test]
+fn a_waiting_quit_taken_back_ends_nothing_at_its_deadline() {
+    for how in ["cancel", "keep", "gone"] {
+        let (dir, mut core, _) = core_with_a_silent_lead();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        core.app_mut().showing_answer = Some((0, 0));
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        core.app_mut().start_session("first", &argv, &[], &root);
+        let window = attach(&mut core, (80, 24));
+        let view = core.clients[0].view;
+        core.app_mut().with_view(view, |app| {
+            let shown = app.stop_shown().1;
+            assert!(app.quit_choosing(false, Some(&shown)));
+        });
+        let now = Instant::now();
+        assert!(!core.step(now).ended);
+        assert!(
+            core.app().ledger.may_begin().is_err(),
+            "SET-UP: it didn't wait"
+        );
+        let mut window = Some(window);
+        match how {
+            "cancel" => core.app_mut().with_view(view, |app| {
+                app.quit_choosing(false, None);
+                app.answer_stop_for_test(false);
+            }),
+            "keep" => core.app_mut().with_view(view, |app| {
+                app.quit_choosing(true, None);
+            }),
+            _ => drop(window.take()),
+        }
+        for now in [now, now + Duration::from_secs(60)] {
+            assert!(!core.step(now).ended, "{how}: it stopped all the same");
+        }
+        assert!(core.app().ledger.may_begin().is_ok(), "{how}: left shut");
+        let runs = running_after_a_while(&mut core);
+        assert!(runs.contains(&"first".to_string()), "{how}: {runs:?}");
+        core.app_mut().stop_sessions();
+    }
+}
+
+/// A window on a real socket: what it sends by, the socket to end it by, and how often its
+/// server's reader has had something to say.
+#[cfg(unix)]
+type OnASocket = (
+    cellix_wire::Stream<ClientMsg, ServerMsg>,
+    std::os::unix::net::UnixStream,
+    Arc<AtomicUsize>,
+);
+
+#[cfg(unix)]
+fn attach_by_a_socket(core: &mut Core, now: Instant) -> OnASocket {
+    use cellix_wire::{Conn as _, Stream, StreamOptions};
+    let (a, b) = std::os::unix::net::UnixStream::pair().unwrap();
+    let woken = Arc::new(AtomicUsize::new(0));
+    let wakes = woken.clone();
+    core.connect(Box::new(Stream::waking(
+        a.try_clone().unwrap(),
+        a,
+        StreamOptions::default(),
+        move || {
+            wakes.fetch_add(1, Ordering::SeqCst);
+        },
+    )))
+    .unwrap();
+    let end = b.try_clone().unwrap();
+    let mut window = Stream::new(b.try_clone().unwrap(), b, StreamOptions::default());
+    window
+        .send(&hello(cellix_wire::MAJOR, None, (80, 24)))
+        .unwrap();
+    steps_until(core, now, |core| !core.clients.is_empty());
+    (window, end, woken)
+}
+
+#[cfg(unix)]
+fn steps_until(core: &mut Core, now: Instant, done: fn(&Core) -> bool) {
+    let began = Instant::now();
+    while !done(core) {
+        assert!(began.elapsed() < Duration::from_secs(20), "SET-UP: never");
+        assert!(!core.step(now).ended);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Has that window go just as the next stop is decided, once its server's reader has seen it but
+/// nobody has taken what it left. Says whether that came to pass.
+#[cfg(unix)]
+fn goes_as_its_decided(
+    end: std::os::unix::net::UnixStream,
+    woken: Arc<AtomicUsize>,
+) -> Arc<AtomicBool> {
+    let (went, goes) = goes(end, woken);
+    crate::ledger::BEFORE_COMMIT.with(|then| *then.borrow_mut() = Some(goes));
+    went
+}
+
+/// What has that window go, waiting until its server's reader has seen it, and whether it did.
+#[cfg(unix)]
+fn goes(
+    end: std::os::unix::net::UnixStream,
+    woken: Arc<AtomicUsize>,
+) -> (Arc<AtomicBool>, Box<dyn FnOnce()>) {
+    let went = Arc::new(AtomicBool::new(false));
+    let done = went.clone();
+    let goes = move || {
+        let before = woken.load(Ordering::SeqCst);
+        let _ = end.shutdown(std::net::Shutdown::Both);
+        let began = Instant::now();
+        while woken.load(Ordering::SeqCst) == before {
+            assert!(began.elapsed() < Duration::from_secs(10), "SET-UP: unread");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        done.store(true, Ordering::SeqCst);
+    };
+    (went, Box::new(goes))
+}
+
+/// A window that goes during the last write of its Stop and Quit, which throws away what Don't
+/// Save was said for, ends nothing and loses nothing: gone before that copy takes the place of
+/// the one with the edits, that one stays; gone just after, they're put back (codex-review on
+/// #347's gate, joined with #326).
+#[cfg(unix)]
+#[test]
+fn a_window_that_goes_during_the_last_write_loses_nothing() {
+    use cellix_wire::Conn as _;
+    for after in [false, true] {
+        let (dir, mut core) = core();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        core.app_mut().showing_answer = Some((0, 0));
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        core.app_mut().start_session("first", &argv, &[], &root);
+        let now = Instant::now();
+        let (mut window, end, woken) = attach_by_a_socket(&mut core, now);
+        let open = WireCommand::OpenFile("notes.txt".into());
+        window.send(&ClientMsg::Command(open)).unwrap();
+        let typed = cellix_wire::Input::Text("a".into());
+        window.send(&ClientMsg::Input(typed)).unwrap();
+        let began = Instant::now();
+        let mut later = now;
+        while !kept_text(&root).contains("aone") {
+            assert!(began.elapsed() < Duration::from_secs(20), "SET-UP: unkept");
+            later += TICK;
+            core.step(later);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let view = core.clients[0].view;
+        core.app_mut().with_view(view, |app| {
+            let shown = app.stop_shown().1;
+            assert!(app.quit_choosing(false, Some(&shown)));
+            app.answer_for_test("Don't Save");
+        });
+        let (went, goes) = goes(end, woken);
+        let without = Arc::new(AtomicBool::new(false));
+        let (seen, folder) = (without.clone(), root.clone());
+        let goes = move || {
+            seen.store(!kept_text(&folder).contains("aone"), Ordering::SeqCst);
+            goes();
+        };
+        // Gone before, no copy without the edits ever takes the place of the one with them: put
+        // back afterwards, they'd be there all the same.
+        let replaced = Arc::new(AtomicBool::new(false));
+        let (trips, folder) = (replaced.clone(), root.clone());
+        let trip = move || trips.store(!kept_text(&folder).contains("aone"), Ordering::SeqCst);
+        // The write that comes once it's looked at whether that window is there.
+        crate::ledger::BEFORE_COMMIT.with(|then| {
+            *then.borrow_mut() = Some(Box::new(move || {
+                if !after {
+                    crate::durable::AFTER_RENAME
+                        .with(|then| *then.borrow_mut() = Some(Box::new(trip)));
+                }
+                let point = match after {
+                    true => &crate::durable::AFTER_RENAME,
+                    false => &crate::durable::BEFORE_RENAME,
+                };
+                point.with(|then| *then.borrow_mut() = Some(Box::new(goes)));
+            }));
+        });
+        assert!(
+            !core.step(later + Duration::from_secs(3)).ended,
+            "it ended for a window that had gone (after: {after})"
+        );
+        assert!(went.load(Ordering::SeqCst), "SET-UP: it never went");
+        crate::durable::AFTER_RENAME.with(|then| then.borrow_mut().take());
+        assert_eq!(without.load(Ordering::SeqCst), after, "SET-UP: not there");
+        assert!(
+            !replaced.load(Ordering::SeqCst),
+            "the edits were off the disk, though the window had gone before"
+        );
+        assert!(!core.app().quit, "it's still to come");
+        assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+        assert!(
+            kept_text(&root).contains("aone"),
+            "the edits are lost (after: {after})"
+        );
+        let runs = running_after_a_while(&mut core);
+        assert!(runs.contains(&"first".to_string()), "{runs:?}");
+        core.app_mut().stop_sessions();
+    }
+}
+
+/// A stop's asker that goes while the workspace is written is gone as the stop is decided, though
+/// what its socket's reader left hasn't been taken: nothing ends for it (codex-review on #347's
+/// gate, 6).
+#[cfg(unix)]
+#[test]
+fn a_stop_ends_nothing_for_a_command_that_went_during_the_write() {
+    use cellix_wire::Conn as _;
+    let (_dir, mut core, _) = core_with_a_silent_lead();
+    let now = Instant::now();
+    let (mut asker, end, woken) = attach_by_a_socket(&mut core, now);
+    asker
+        .send(&ClientMsg::Shutdown {
+            keep_sessions: false,
+            end_unheld: false,
+            expect: Some(listed_now(&core)),
+        })
+        .unwrap();
+    steps_until(&mut core, now, |core| !core.stopping.is_empty());
+    let went = goes_as_its_decided(end, woken);
+    assert!(
+        !core.step(now + Duration::from_secs(3)).ended,
+        "it ended for one who had gone"
+    );
+    assert!(went.load(Ordering::SeqCst), "SET-UP: it was never decided");
+    assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+}
+
+/// So with a window's Stop and Quit, whether it had waited or is decided at once: its window gone
+/// by then, the agents run on (codex-review on #347's gate).
+#[cfg(unix)]
+#[test]
+fn a_quit_ends_nothing_for_a_window_that_went_during_the_write() {
+    for waits in [true, false] {
+        let (dir, mut core) = if waits {
+            let (dir, core, _) = core_with_a_silent_lead();
+            (dir, core)
+        } else {
+            core()
+        };
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        core.app_mut().showing_answer = Some((0, 0));
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        core.app_mut().start_session("first", &argv, &[], &root);
+        let now = Instant::now();
+        let (_window, end, woken) = attach_by_a_socket(&mut core, now);
+        let view = core.clients[0].view;
+        core.app_mut().with_view(view, |app| {
+            let shown = app.stop_shown().1;
+            assert!(app.quit_choosing(false, Some(&shown)));
+        });
+        if waits {
+            assert!(!core.step(now).ended);
+            assert!(
+                core.app().ledger.may_begin().is_err(),
+                "SET-UP: it didn't wait"
+            );
+        }
+        let went = goes_as_its_decided(end, woken);
+        assert!(
+            !core.step(now + Duration::from_secs(3)).ended,
+            "it ended for a window that had gone (waited: {waits})"
+        );
+        assert!(went.load(Ordering::SeqCst), "SET-UP: it was never decided");
+        assert!(!core.app().quit, "it's still to come");
+        assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+        let runs = running_after_a_while(&mut core);
+        assert!(runs.contains(&"first".to_string()), "{runs:?}");
+        core.app_mut().stop_sessions();
+    }
+}
+
+/// Opens a notebook in `dir` with words and one cell, for `run_its_cell`.
+#[cfg(unix)]
+fn open_a_notebook(core: &mut Core, dir: &std::path::Path) {
+    let book = dir.join("run.ipynb");
+    let json = serde_json::json!({"cells": [
+        {"cell_type": "markdown", "id": "w", "metadata": {}, "source": ["Words"]},
+        {"cell_type": "code", "id": "a", "execution_count": null, "metadata": {}, "outputs": [],
+            "source": ["one()"]}],
+        "metadata": {}, "nbformat": 4, "nbformat_minor": 5});
+    std::fs::write(&book, json.to_string()).unwrap();
+    core.app_mut().open(&book).unwrap();
+}
+
+/// Runs its cell until it's told to stop, by a stand-in for the kernel's runner: the cell prints
+/// its last words only then.
+#[cfg(unix)]
+fn run_its_cell(core: &mut Core, dir: &std::path::Path) {
+    const RUNNER: &str = "import json, sys\n\
+        def say(**said): print(json.dumps(said), flush=True)\n\
+        say(ready=True)\n\
+        job = json.loads(sys.stdin.readline())\n\
+        for line in sys.stdin: pass\n\
+        words = {'output_type': 'stream', 'name': 'stdout', 'text': 'its last words'}\n\
+        say(id=job['id'], output=words)\n\
+        say(gone=True)\n";
+    let runner = dir.join("runner.py");
+    std::fs::write(&runner, RUNNER).unwrap();
+    let command = ["python3", "-I", runner.to_str().unwrap()].map(String::from);
+    core.app_mut().run_cells_for_test(command.to_vec());
+    assert_eq!(core.app().kernels_busy().len(), 1, "SET-UP: nothing runs");
+}
+
+/// A notebook's cells end only once a server's stop is decided: refused at the last look, as who
+/// asked had gone, they run on (#347's gate, joined with #322).
+#[cfg(unix)]
+#[test]
+fn a_stop_refused_at_its_last_look_ends_no_cell() {
+    use cellix_wire::Conn as _;
+    for refused in [true, false] {
+        let (dir, mut core, _) = core_with_a_silent_lead();
+        open_a_notebook(&mut core, dir.path());
+        run_its_cell(&mut core, dir.path());
+        let now = Instant::now();
+        let (mut asker, end, woken) = attach_by_a_socket(&mut core, now);
+        asker
+            .send(&ClientMsg::Shutdown {
+                keep_sessions: false,
+                end_unheld: false,
+                expect: Some(listed_now(&core)),
+            })
+            .unwrap();
+        steps_until(&mut core, now, |core| !core.stopping.is_empty());
+        let went = refused.then(|| goes_as_its_decided(end, woken));
+        let ended = core.step(now + Duration::from_secs(3)).ended;
+        assert_eq!(ended, !refused);
+        assert_eq!(core.app().kernels_busy().len(), usize::from(refused));
+        if let Some(went) = went {
+            assert!(went.load(Ordering::SeqCst), "SET-UP: it was never decided");
+        }
+        core.app_mut().end_kernels();
+    }
+}
+
+/// A server's stop that's decided, and then can't write what it leaves, is undone: no agent is
+/// told to stop or noted as one that may run on, launches may begin again, and it says what was
+/// stopped by then, no more. What a cell printed as it was stopped is there still: once it can
+/// be written, the next stop keeps it and goes through (#347's gate, joined with #322).
+#[cfg(unix)]
+#[test]
+fn a_stop_that_cant_write_what_it_leaves_is_undone() {
+    const LAST: &str = "its last words";
+    for with_a_cell in [true, false] {
+        let (dir, mut core, _) = core_with_a_silent_lead();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let argv = ["sh", "-c", "sleep 30"].map(String::from);
+        core.app_mut().start_session("first", &argv, &[], &root);
+        let folder = crate::hold::folder_of(&root);
+        let recorded = || std::fs::read_to_string(folder.join("state.json")).unwrap();
+        let noted = folder.join("ran-on");
+        let mut now = Instant::now();
+        let mut asker = attach(&mut core, (80, 24));
+        if with_a_cell {
+            open_a_notebook(&mut core, dir.path());
+            asker
+                .send(&ClientMsg::Input(cellix_wire::Input::Text("mine".into())))
+                .unwrap();
+            core.step(now);
+            assert!(core.app().desktop_work().2, "SET-UP: nothing was typed");
+            run_its_cell(&mut core, dir.path());
+        }
+        let listed = listed_now(&core);
+        ask_to_stop(&mut asker, listed);
+        assert!(!core.step(now).ended, "SET-UP: it didn't wait");
+        // The edits are on disk by then: what can't be written is what follows.
+        crate::ledger::BEFORE_COMMIT.with(|then| {
+            *then.borrow_mut() = Some(Box::new(|| {
+                crate::durable::FAIL_WRITES.with(|fail| fail.set(1000));
+            }));
+        });
+        now += Duration::from_secs(3);
+        let ended = core.step(now).ended;
+        let failed = crate::durable::FAIL_WRITES.with(|fail| fail.replace(0));
+        assert!((1..1000).contains(&failed), "SET-UP: no write failed");
+        assert!(!ended, "it ended with that unwritten");
+        assert!(!noted.exists(), "noted for the next open, though it stays");
+        let (changed, why) = not_stopped(&mut asker).expect("it was never told");
+        let said = if with_a_cell {
+            "its notebooks' cells were stopped, but their results couldn't be kept on disk"
+        } else {
+            "its unsaved edits couldn't be kept on disk"
+        };
+        assert!(!changed && why.starts_with(said), "{why}");
+        assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+        let runs = running_after_a_while(&mut core);
+        assert!(runs.contains(&"first".to_string()), "{runs:?}");
+        assert!(core.app().kernels_busy().is_empty(), "its cell was stopped");
+        drop(asker);
+
+        now += TICK;
+        core.step(now);
+        let mut asker = attach(&mut core, (80, 24));
+        let listed = listed_now(&core);
+        ask_to_stop(&mut asker, listed);
+        assert!(!core.step(now).ended, "SET-UP: it didn't wait");
+        assert!(core.step(now + Duration::from_secs(3)).ended);
+        let record = recorded();
+        assert_eq!(record.contains(LAST), with_a_cell, "{record}");
+        assert_eq!(record.contains("mine"), with_a_cell, "{record}");
+        let noted = std::fs::read_to_string(&noted).unwrap();
+        assert!(noted.contains("lead may still be running"), "{noted}");
+        assert!(!noted.contains("couldn't be kept"), "{noted}");
+        let kept = "kept with its unsaved edits";
+        assert_eq!(noted.contains(kept), with_a_cell, "{noted}");
+    }
+}
+
+/// A stop whose asker went while it waited ends nothing, and lets launches begin again.
+#[cfg(unix)]
+#[test]
+fn a_waiting_stop_goes_with_its_asker() {
+    let (_dir, mut core, _) = core_with_a_silent_lead();
+    let now = Instant::now();
+    let mut asker = attach(&mut core, (80, 24));
+    let listed = listed_now(&core);
+    ask_to_stop(&mut asker, listed);
+    assert!(!core.step(now).ended);
+    assert!(
+        core.app().ledger.may_begin().is_err(),
+        "SET-UP: it didn't wait"
+    );
+    drop(asker);
+    assert!(!core.step(now).ended);
+    assert!(!core.step(now + Duration::from_secs(60)).ended);
+    assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+}
+
+/// A stop of whatever runs names nothing to anybody, so it never covers an agent that has no tab
+/// yet: refused each time, saying who and what to do.
+#[cfg(unix)]
+#[test]
+fn a_stop_of_whatever_runs_never_covers_what_has_no_tab() {
+    let (dir, mut core, _) = core_with_a_silent_lead();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut now = Instant::now();
+    for _ in 0..2 {
+        let (key, _) = crate::server::mint_whatever(&root, &core.runtime).unwrap();
+        let mut asker = attach(&mut core, (80, 24));
+        ask_to_stop(&mut asker, format!("{}{key}", cellix_wire::STOP_WHATEVER));
+        assert!(!core.step(now).ended);
+        now += Duration::from_secs(60);
+        assert!(!core.step(now).ended, "it ended what nobody was told of");
+        let (_, why) = not_stopped(&mut asker).expect("it's told");
+        assert!(
+            why.contains("lead") && why.contains("list the server again"),
+            "{why}"
+        );
+    }
+}
+
+/// A window's Stop and Quit waits in the same way, and is Pending all along: `App.quit`, which
+/// has every window's input dropped, isn't set meanwhile. Then it stops, or is let go.
+#[cfg(unix)]
+#[test]
+fn a_windows_stop_waits_with_the_windows_still_taking_input() {
+    for changes in [false, true] {
+        let (_dir, mut core, _) = core_with_a_silent_lead();
+        core.app_mut().showing_answer = Some((0, 0));
+        let mut desk = attach_desktop(&mut core);
+        let mut held = Held::default();
+        let mut now = Instant::now() + TICK;
+        core.step(now);
+        held.take(&mut desk, true);
+        let (token, _) = stop_shown(&held).expect("Desktop is told what Stop ends");
+        desk.send(&ClientMsg::Command(WireCommand::StopShown(token)))
+            .unwrap();
+        for _ in 0..2 {
+            assert!(!core.step(now).ended, "it didn't wait");
+            assert_eq!(core.clients[0].quit, QuitResult::Pending);
+            assert!(!core.app().quit, "every window's input is dropped");
+            assert!(core.app().ledger.begin("late").is_err());
+        }
+        if changes {
+            core.app_mut().showing_answer = Some((0, 1));
+        }
+        now += Duration::from_secs(60);
+        assert_eq!(core.step(now).ended, !changes);
+        if changes {
+            assert_eq!(core.clients[0].quit, QuitResult::Cancelled);
+            assert!(core.app().ledger.may_begin().is_ok(), "it was left shut");
+        }
+    }
+}
+
 /// Whether a summary Desktop was sent says its quit was cancelled, giving a reason that says
 /// `why`.
 fn cancelled_saying(held: &Held, why: &str) -> bool {
@@ -4502,6 +5375,42 @@ fn a_requests_words_go_only_to_a_window_that_answers_from_its_list() {
     let kept = &summary.inbox[0];
     assert!(kept.words.is_empty() && !kept.allow_once && !kept.reject_once);
     assert_eq!(kept.occurrence, 3, "Go to Tab and × still name it");
+}
+
+/// A window from before 1.47 says Stop ends all it's given, and reads nothing of what it may not
+/// reach: that's said with the name (codex-review on #347's gate).
+#[test]
+fn an_older_window_is_told_by_name_what_a_stop_may_not_reach() {
+    let left = |name: &str, starting| cellix_wire::MayRunOn {
+        name: name.into(),
+        starting,
+    };
+    let summary = Summary {
+        quit: cellix_wire::QuitState {
+            ends: ["lead", "tests", "lead"].map(String::from).to_vec(),
+            may_run_on: vec![left("lead", false), left("tests", true)],
+            stop: Some("t".into()),
+            ..Default::default()
+        },
+        ..Summary::default()
+    };
+    let read = |minor: u16| {
+        let mut read = summary.clone();
+        for_peer(&mut read, minor);
+        read
+    };
+    assert_eq!(read(cellix_wire::MAY_RUN_ON_SINCE), summary);
+    let older = read(cellix_wire::MAY_RUN_ON_SINCE - 1).quit;
+    assert_eq!(
+        older.ends,
+        [
+            "lead",
+            "tests (still starting, may run on)",
+            "lead (not answering, may run on)"
+        ]
+    );
+    assert!(older.may_run_on.is_empty(), "sent what it can't read");
+    assert_eq!(older.stop, summary.quit.stop, "its Stop is refused");
 }
 
 /// The line over an ended lead's helpers goes to no window that would list it as an agent:
@@ -5378,13 +6287,13 @@ fn an_agent_whose_tab_failed_is_known_at_once_and_comes_back() {
     app.host_program = Some(Stopping::host_program(&place));
     let argv = ["sh", "-c", "echo it-runs; exec sleep 60"].map(String::from);
     crate::dock::JOIN_FAILS.with(|fails| fails.set(true));
-    let started = app.spawn_session("Helper", &argv, &[], &root, None);
-    let error = started.expect_err("SET-UP: its tab was made");
-    assert!(
-        crate::hold::launched(&error),
-        "said to have never run: {error}"
-    );
-    assert!(app.held_sessions().is_empty());
+    app.start_session("Helper", &argv, &[], &root);
+    assert!(app.held_sessions().is_empty(), "SET-UP: its tab was made");
+    // The words themselves, before it comes by itself: read as not started, it's started twice.
+    let said = app.message_for_test();
+    assert!(said.contains("Helper may be running"), "{said}");
+    assert!(said.contains("Don't start it again"), "{said}");
+    assert!(!said.to_lowercase().contains("could not start"), "{said}");
     assert!(app.ledger.unsettled(), "nobody knows it runs");
     by_and_by("its tab never came", || {
         app.poll();

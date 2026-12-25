@@ -150,7 +150,9 @@ pub(crate) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
 /// synced, and what's there read back. On a failure before the rename `path` holds what it
 /// held; after it, `path` may hold `bytes` without their being sure, which a caller reads to
 /// know (`read`).
-pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+/// Only where `still` says so once all but the rename is done: `path` is left as it was where it
+/// doesn't.
+pub(crate) fn write_while(path: &Path, bytes: &[u8], still: &dyn Fn() -> bool) -> io::Result<()> {
     #[cfg(test)]
     if FAIL_WRITES.with(|fail| fail.get() > 0) {
         FAIL_WRITES.with(|fail| fail.set(fail.get() - 1));
@@ -176,6 +178,11 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
+        #[cfg(test)]
+        happens(&BEFORE_RENAME);
+        if !still() {
+            return Err(io::Error::other("what it was written for is over"));
+        }
         std::fs::rename(&fresh, path)
     })();
     if let Err(error) = written {
@@ -185,6 +192,8 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         }
         return Err(error);
     }
+    #[cfg(test)]
+    happens(&AFTER_RENAME);
     #[cfg(test)]
     if FAIL_AFTER_RENAME.with(|fail| fail.replace(false)) {
         let unread = UNREAD_AFTER_RENAME.with(|unread| unread.replace(0));
@@ -201,8 +210,24 @@ pub(crate) fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// What a test has happen at a point of the next write, once.
+#[cfg(test)]
+pub(crate) type Happens = std::cell::RefCell<Option<Box<dyn FnOnce()>>>;
+
+#[cfg(test)]
+fn happens(point: &'static std::thread::LocalKey<Happens>) {
+    let then = point.with(|then| then.borrow_mut().take());
+    if let Some(then) = then {
+        then();
+    }
+}
+
 #[cfg(test)]
 thread_local! {
+    /// Just before the next write is looked at once more and renamed into place.
+    pub(crate) static BEFORE_RENAME: Happens = const { std::cell::RefCell::new(None) };
+    /// Just after the next write was renamed into place.
+    pub(crate) static AFTER_RENAME: Happens = const { std::cell::RefCell::new(None) };
     /// The next write fails just after its rename, as when the folder can't be synced.
     pub(crate) static FAIL_AFTER_RENAME: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// The next this many reads fail, as when the disk won't answer for a moment.
@@ -267,7 +292,7 @@ pub(crate) fn move_fresh(from: &Path, prefix: &str) -> io::Result<PathBuf> {
 
 /// Keeps `bytes` at `path`, or where anything else is there, whatever it is, beside it under the
 /// next name nothing has (`name-2.ext` and on): never in another's place. A file that holds these
-/// very bytes already is the one. Says where they are, on disk as `write` puts them (#322).
+/// very bytes already is the one. Says where they are, on disk as `write_while` puts them (#322).
 pub(crate) fn keep_apart(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     let stem = path.file_stem().unwrap_or_default().to_string_lossy();
     let end = path
@@ -292,7 +317,7 @@ pub(crate) fn keep_apart(path: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
             Some(from) => from.clone(),
             None => {
                 let from = fresh_beside(path);
-                write(&from, bytes)?;
+                write_while(&from, bytes, &|| true)?;
                 fresh.insert(from).clone()
             }
         };
@@ -367,6 +392,10 @@ mod tests {
         assert_eq!(std::fs::read(at("results-4.ipynb")).unwrap(), b"one");
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 4);
         assert!(!folder.join("nowhere").exists());
+    }
+
+    fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+        write_while(path, bytes, &|| true)
     }
 
     /// A link left where the new file would be is never followed: what it points at stays.

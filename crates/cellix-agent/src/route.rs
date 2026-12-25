@@ -132,6 +132,10 @@ pub struct ServerFacts {
     /// looked for there (#285). None from a server before it said, or a path that isn't text.
     #[serde(default)]
     pub kept: Option<String>,
+    /// Those of `running` a stop may not reach, by name: started, with no tab, still starting or
+    /// not answering (#347). No part of what the token names.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub may_run_on: Vec<String>,
 }
 
 /// What a server would end if stopped, as it last counted: by name, to be said, and by
@@ -140,6 +144,8 @@ pub struct ServerFacts {
 pub struct StopSet {
     pub running: Vec<String>,
     pub members: Vec<String>,
+    /// `ServerFacts::may_run_on`.
+    pub may_run_on: Vec<String>,
 }
 
 /// What names a server's stop set, for `cellix server ls` and the server itself: the same
@@ -402,6 +408,10 @@ fn facts_in(state: &State, views: Showing, set: Option<StopSet>) -> ServerFacts 
         started: state.started,
         desktop: desktop.len() + views.desktop,
         terminal: terminal.len() + views.terminal,
+        may_run_on: set
+            .as_ref()
+            .map(|set| set.may_run_on.clone())
+            .unwrap_or_default(),
         running: set.map(|set| set.running),
         members,
         kept: None,
@@ -1939,6 +1949,41 @@ mod tests {
         }
     }
 
+    /// A server's facts read across 0.41.5 and this both ways: what may run on is passed over by a
+    /// command from before it, and is nobody where a server from before it doesn't say.
+    #[test]
+    fn what_may_run_on_reads_across_versions_both_ways() {
+        #[derive(Serialize, Deserialize)]
+        struct Before {
+            pid: u32,
+            version: String,
+            started: u64,
+            desktop: usize,
+            terminal: usize,
+            running: Option<Vec<String>>,
+            members: Option<Vec<String>>,
+            kept: Option<String>,
+        }
+        let new = ServerFacts {
+            pid: 7,
+            version: "0.41.6".into(),
+            started: 1,
+            desktop: 0,
+            terminal: 1,
+            running: Some(vec!["claude-1".into(), "lead".into()]),
+            members: Some(vec!["s1".into(), "l2".into()]),
+            kept: None,
+            may_run_on: vec!["lead".into()],
+        };
+        let old: Before = serde_json::from_str(&serde_json::to_string(&new).unwrap()).unwrap();
+        assert_eq!(old.running, new.running);
+        assert_eq!(old.members, new.members);
+        let back: ServerFacts =
+            serde_json::from_str(&serde_json::to_string(&old).unwrap()).unwrap();
+        assert!(back.may_run_on.is_empty());
+        assert_eq!(back.running, new.running);
+    }
+
     /// A look at a server is over by its deadline whatever the peer sends: one that trickled a
     /// byte at a time, each inside the wait, held the look for as long as it went on, and the
     /// restart that looked with it never asked or said anything (restart review, 7).
@@ -1968,6 +2013,7 @@ mod tests {
             running: Some(vec!["Terminal".into()]),
             members: Some(vec!["s1".into()]),
             kept: Some("/a/b".into()),
+            may_run_on: Vec::new(),
         };
         let line = serde_json::to_string(&now).unwrap();
         assert!(line.contains("/a/b"), "{line}");

@@ -516,6 +516,31 @@ impl Stopped {
     }
 }
 
+/// What's said where `name` couldn't be started, with `error`: "could not" only where nothing ran.
+/// One whose program may run is said to, or whoever reads it starts it a second time, just before
+/// its tab comes by itself (codex-review on #347's ledger).
+pub(crate) fn start_failed(name: &str, error: &std::io::Error) -> String {
+    if !launched(error) {
+        return format!("could not start {name}: {error}");
+    }
+    let error = error.to_string();
+    let why = error.split(". Its program may be running").next();
+    format!(
+        "{name} may be running, but Cellix couldn't connect to it ({}). Don't start it again: it \
+         shows here by itself once it answers",
+        why.unwrap_or_default()
+    )
+}
+
+/// `start_failed`, as a sentence of its own.
+pub(crate) fn start_failed_said(name: &str, error: &std::io::Error) -> String {
+    let said = start_failed(name, error);
+    match said.strip_prefix("could") {
+        Some(rest) if !launched(error) => format!("Could{rest}"),
+        _ => said,
+    }
+}
+
 #[cfg(unix)]
 impl Stopped {
     /// Whether it's the record of the launch whose host says `token`, by its own notes.

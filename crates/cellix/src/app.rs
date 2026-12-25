@@ -3069,6 +3069,11 @@ pub struct App {
     /// What ran when a served quit was asked, by `stop_members`: the server stops it only if
     /// it's still what runs.
     quit_scope: Option<StopScope>,
+    /// The window whose quit that is.
+    quit_by: Option<view::ViewId>,
+    /// The number of the quit that waits for what was just started, with `quit` taken back
+    /// meanwhile (`hold_quit`). Gone once it's taken back for good (`retire_quit`).
+    quit_held: Option<u64>,
 }
 
 impl App {
@@ -3369,6 +3374,8 @@ impl App {
             #[cfg(test)]
             shows_itself: true,
             quit_scope: None,
+            quit_by: None,
+            quit_held: None,
         };
         app.measure_header();
         app.agents.docked = app.docked();
@@ -11804,6 +11811,7 @@ impl App {
     fn leave(&mut self, leaving: Leaving) {
         match leaving {
             Leaving::Quit => {
+                self.retire_quit();
                 self.quit_decided();
             }
             Leaving::CloseTab => self.close_tab(),
@@ -11825,7 +11833,7 @@ impl App {
             StopCheck::Holds => true,
             StopCheck::NotAgreed => false,
         };
-        if !agreed && !self.dock.busy().is_empty() {
+        if !agreed && self.stop_asks() {
             self.run_here(Command::Quit);
             return self.quit;
         }
@@ -11864,12 +11872,12 @@ impl App {
     }
 
     /// Don't Save is good for the one quit it answered: refused, cancelled or begun anew,
-    /// nothing is agreed to be lost, and the copy on disk has it all again (#322).
-    fn forget_quit_answer(&mut self) {
+    /// nothing is agreed to be lost, and the copy on disk has it all again (#322). Says whether
+    /// it has.
+    pub(super) fn forget_quit_answer(&mut self) -> bool {
         self.discard_agreed.clear();
-        self.discarded.clear();
         self.results_agreed = None;
-        self.keep_discarded();
+        self.take_back_discard()
     }
 
     /// A served window's quit that couldn't put what it leaves on disk: nothing quits and
@@ -11881,6 +11889,13 @@ impl App {
             "Didn't quit: what this window leaves couldn't be kept on disk ({why}). Nothing \
              was stopped; quit again once it can be"
         ));
+    }
+
+    /// Runs the cells of the notebook in front with `command` for their kernel's runner.
+    #[cfg(test)]
+    pub(crate) fn run_cells_for_test(&mut self, command: Vec<String>) {
+        self.kernel_command = Some(command);
+        self.run(Command::RunAllCells);
     }
 
     /// No question up, as if it had been answered elsewhere.
@@ -11899,22 +11914,68 @@ impl App {
 
     /// What Stop and Quit ends, by name: every program in the side pane still running,
     /// agents and jobs, under a host or the pane's own (Codex on #107, 12).
+    /// And what was started here and has no tab yet, or doesn't answer (`Ledger::left`): the same
+    /// name as its tab has then.
+    #[cfg(test)]
     pub(crate) fn stop_set(&self) -> Vec<String> {
-        (self.dock.sessions.iter())
-            .filter(|s| !s.exited && !s.browser && !s.runs_on())
-            .map(|s| s.name.clone())
-            .chain(self.kernels_busy().into_iter().map(|(name, _)| name))
-            .collect()
+        self.stop_listed().names
     }
 
-    /// Each of `stop_set` by an identity no other session has had in this process: a job
+    /// What a stop would end, from one look: whoever is told the names agrees to these members
+    /// and no others. The broker begins launches on a thread of its own, so two looks may differ
+    /// (codex-review on #347's gate, 1).
+    ///
+    /// Each member is an identity no other session has had in this process: a job
     /// finished and another of its name started is another (Codex's recheck of #107, 10).
-    pub(crate) fn stop_members(&self) -> Vec<String> {
-        (self.dock.sessions.iter())
+    /// One a host holds is known by its ledger's number, which it has from before it runs: one
+    /// listed as it started is the same once its tab is there, and a stop agreed to for it holds.
+    pub(crate) fn stop_listed(&self) -> StopListed {
+        let tabs: Vec<&Session> = (self.dock.sessions.iter())
             .filter(|s| !s.exited && !s.browser && !s.runs_on())
-            .map(|s| format!("s{}", s.local_id))
-            .chain(self.kernels_busy().into_iter().map(|(_, id)| id))
-            .collect()
+            .collect();
+        // Started again in its tab, it's another: what was agreed to for the one before isn't for
+        // it (codex-review on #347's gate, 9).
+        let own = |s: &&Session| match s.restarts {
+            0 => format!("s{}", s.local_id),
+            times => format!("s{}.{times}", s.local_id),
+        };
+        let (cells, runs): (Vec<String>, Vec<String>) = self.kernels_busy().into_iter().unzip();
+        #[cfg(not(unix))]
+        return StopListed {
+            names: (tabs.iter().map(|s| s.name.clone())).chain(cells).collect(),
+            members: tabs.iter().map(own).chain(runs).collect(),
+        };
+        #[cfg(unix)]
+        {
+            let hosts: Vec<_> = tabs.iter().map(|s| s.host()).collect();
+            let (known, left) = self.ledger.listed(&hosts);
+            let ids = (tabs.iter().zip(known)).map(|(s, id)| id.unwrap_or_else(|| own(s)));
+            StopListed {
+                names: (tabs.iter().map(|s| s.name.clone()))
+                    .chain(left.iter().map(|left| left.name.clone()))
+                    .chain(cells)
+                    .collect(),
+                members: (ids.chain(left.iter().map(|left| left.id.clone())))
+                    .chain(runs)
+                    .collect(),
+                left,
+            }
+        }
+    }
+
+    /// Whether a quit has something to ask about: what's busy here, or was started and has no tab.
+    pub(crate) fn stop_asks(&self) -> bool {
+        #[cfg(unix)]
+        if !self.ledger.left().is_empty() {
+            return true;
+        }
+        !self.dock.busy().is_empty()
+    }
+
+    /// `stop_listed`'s members alone.
+    #[cfg(all(test, unix))]
+    pub(crate) fn stop_members(&self) -> Vec<String> {
+        self.stop_listed().members
     }
 
     /// What runs in this process itself rather than in a host of its own, as an ACP agent or
@@ -11959,9 +12020,15 @@ impl App {
     /// What Stop and Quit would end, as this window is told it: what runs, by name, and the
     /// token naming exactly that, which a Stop chosen from it carries back (Codex's third look
     /// at #107, 6).
+    #[cfg(test)]
     pub(crate) fn stop_shown(&self) -> (Vec<String>, String) {
-        let scope = self.stop_scope_now();
-        let mut ends = self.stop_set();
+        self.stop_shown_of(self.stop_listed())
+    }
+
+    /// `stop_shown`, of a look already taken.
+    fn stop_shown_of(&self, listed: StopListed) -> (Vec<String>, String) {
+        let scope = self.stop_scope_of(&listed);
+        let mut ends = listed.names;
         // Said, so a Stop chosen from it was chosen knowing.
         if !scope.known() {
             ends.push("other windows showing it, which couldn't be checked".into());
@@ -11988,6 +12055,7 @@ impl App {
     /// asked again; what's busy and not agreed to is asked about; then the unsaved files; then
     /// it quits (Codex on #107's Stop fix, 2).
     fn quit_command(&mut self) {
+        self.retire_quit();
         self.forget_quit_answer();
         self.save_results();
         // Asked first, as what a stop leaves unsaved is asked about after it.
@@ -12001,7 +12069,7 @@ impl App {
         }
         match self.stop_check() {
             StopCheck::Lapsed(still) => return self.ask_stop_again(still),
-            StopCheck::NotAgreed if !self.dock.busy().is_empty() => {
+            StopCheck::NotAgreed if self.stop_asks() => {
                 return self.put_stop_question(None);
             }
             StopCheck::Holds | StopCheck::NotAgreed => {}
@@ -12049,8 +12117,11 @@ impl App {
         let can_keep = self.dock.sessions.iter().any(Session::can_outlive)
             || (self.view.steady && !cells.is_empty());
         // What it ends is what's there as the question is drawn: anything started or come
-        // after asks again (Codex's recheck of #107, 13).
-        let scope = self.stop_scope_now();
+        // after asks again (Codex's recheck of #107, 13). What it says and what it's agreed to
+        // for are the same look.
+        let listed = self.stop_listed();
+        let can_keep = can_keep || listed.untabbed();
+        let scope = self.stop_scope_of(&listed);
         let known = scope.known();
         // Another window shows the same agents: closing this one leaves them there, and
         // stopping them for it too is a choice of its own, never the first one.
@@ -12065,6 +12136,17 @@ impl App {
         }
         if !known && !said.contains("couldn't be checked") {
             said.push_str("The other windows showing this workspace couldn't be checked. ");
+        }
+        // Said before the person agrees: a stop then goes through without them.
+        #[cfg(unix)]
+        for left in &listed.left {
+            let name = crate::hold::shown(&left.name);
+            let how = if left.starting {
+                "is still starting"
+            } else {
+                "isn't answering"
+            };
+            said.push_str(&format!("{name} {how}, and may run on after a stop. "));
         }
         // Not asked, as another question is up: the quit is let go, and said why.
         let unasked = Some(format!(
@@ -12124,6 +12206,11 @@ impl App {
     /// windows showing the workspace: this server's others by theirs, and the count of those
     /// elsewhere (Codex's recheck of #107, 13, and its third look, 6).
     fn stop_scope_now(&self) -> StopScope {
+        self.stop_scope_of(&self.stop_listed())
+    }
+
+    /// `stop_scope_now`, with what runs as `listed` has it: what was said beside it.
+    fn stop_scope_of(&self, listed: &StopListed) -> StopScope {
         let looked = self.others_showing_named();
         StopScope {
             windows: (
@@ -12131,14 +12218,14 @@ impl App {
                 looked.as_ref().map(|(elsewhere, _)| *elsewhere),
             ),
             named: looked.and_then(|(_, named)| named),
-            ..self.stop_scope_here()
+            ..self.stop_scope_here(listed)
         }
     }
 
     /// What Stop would end that this process knows by itself: what runs and its other
     /// windows, with nothing asked of the windows elsewhere.
-    fn stop_scope_here(&self) -> StopScope {
-        let mut members = self.stop_members();
+    fn stop_scope_here(&self, listed: &StopListed) -> StopScope {
+        let mut members = listed.members.clone();
         members.extend(self.other_views_staying_ids().map(|id| format!("v{id}")));
         members.sort();
         StopScope {
@@ -12153,7 +12240,7 @@ impl App {
     /// always known, read here without asking the broker, as a layer is drawn many times a
     /// second (claude-5's 9).
     pub(crate) fn stop_ends(&self) -> String {
-        ends_of(&self.stop_scope_here())
+        ends_of(&self.stop_scope_here(&self.stop_listed()))
     }
 
     /// An answer to a question, which is the person's.
@@ -12166,6 +12253,7 @@ impl App {
     fn choose_bidden(&mut self, choice: Choice) {
         match choice {
             Choice::Cancel => {
+                self.retire_quit();
                 // A quit cancelled at any question leaves nothing agreed for the next one.
                 self.stop_confirmed = false;
                 self.stop_scope = None;
@@ -12205,6 +12293,14 @@ impl App {
                 }
             }
             Choice::Stop => {
+                self.retire_quit();
+                // What its question stood for is gone, as after another Stop that was let go:
+                // what's there now was shown to nobody, so it's asked about, whatever it is
+                // (codex-review on #347's gate, 5).
+                if self.stop_asked.is_none() {
+                    self.put_stop_question(Some(Still::Changed.why()));
+                    return;
+                }
                 self.confirm_stop();
                 self.run_here(Command::Quit);
             }
@@ -12224,6 +12320,7 @@ impl App {
                 self.source_settled();
             }
             Choice::KeepRunning => {
+                self.retire_quit();
                 self.keep_running = true;
                 self.confirm_stop();
                 self.run_here(Command::Quit);
@@ -14653,6 +14750,7 @@ impl App {
         if command == Command::Quit {
             // Ahead of all that could let the workspace go by an earlier quit's answer.
             self.forget_quit_answer();
+            self.retire_quit();
             if self.detach_if_shared() {
                 return;
             }
@@ -15904,7 +16002,7 @@ impl App {
         self.dock.open = true;
         match self.spawn_session(name, argv, env, folder, Some(member)) {
             Ok(index) => self.show_started_session(name, index),
-            Err(e) => self.say(format!("Could not start {name}: {e}")),
+            Err(e) => self.say(crate::hold::start_failed_said(name, &e)),
         }
     }
 
@@ -15974,7 +16072,7 @@ impl App {
                     crate::dock::BrowserFailure::Start(e.to_string()),
                 );
             }
-            Err(e) => self.say(format!("Could not start {name}: {e}")),
+            Err(e) => self.say(crate::hold::start_failed_said(name, &e)),
         }
     }
 
@@ -16018,6 +16116,10 @@ impl App {
         folder: &Path,
         member: Option<crate::hold::Member>,
     ) -> io::Result<usize> {
+        // Refused before anything is tried: a host that can't be had is done without below, which
+        // would run the program in this process as a stop decides what it ends.
+        #[cfg(unix)]
+        self.ledger.may_begin()?;
         let env = self.session_env(env, member.as_ref());
         let env = env.as_slice();
         let size = self.session_size().unwrap_or((80, 24));
@@ -16077,9 +16179,9 @@ impl App {
         folder: &Path,
         job: &crate::hold::Job,
     ) -> io::Result<(crate::hold::Held, Begun)> {
-        let launch = self.ledger.begin(&job.name);
-        let known = |socket: &Path, token: &str| launch.known(socket, token);
-        match crate::hold::start_known(program, folder, job, self.host_wait, known) {
+        let launch = self.ledger.begin(&job.name)?;
+        let spawns = |socket: &Path, token: &str| launch.spawns(socket, token);
+        match crate::hold::start_known(program, folder, job, self.host_wait, spawns) {
             Ok(held) => Ok((held, launch)),
             Err(e) => {
                 launch.failed(&e);
@@ -16775,9 +16877,20 @@ impl App {
     /// Whether Desktop may offer Keep Running, whether anything runs, and whether a file is
     /// unsaved. One unhosted job would be lost if Desktop offered Keep Running.
     pub(crate) fn desktop_work(&self) -> (bool, bool, bool) {
+        self.desktop_work_of(&self.stop_listed())
+    }
+
+    /// `desktop_work`, of a look already taken.
+    fn desktop_work_of(&self, listed: &StopListed) -> (bool, bool, bool) {
         let mut hosted = false;
         let mut busy = false;
         let mut unhosted_job = false;
+        // One started here with no tab yet is held by a host too: said not to be kept, it had
+        // Desktop refuse the system's logout for it (#347's gate).
+        if listed.untabbed() {
+            hosted = true;
+            busy = true;
+        }
         for session in &self.dock.sessions {
             let held = session.can_outlive();
             hosted |= held;
@@ -16797,6 +16910,7 @@ impl App {
     /// Desktop's Keep Running or Stop, chosen in its own question: Stop carries the token of
     /// what that question showed, `shown` (`quit_choosing`).
     pub(crate) fn request_desktop_quit(&mut self, keep: bool, shown: Option<&str>) -> bool {
+        self.retire_quit();
         // Each request is answered for itself: an earlier one's reason is never said for it
         // (Codex on #107's Stop fix, 5).
         self.view.stop_refused = None;
@@ -16831,6 +16945,7 @@ impl App {
     /// unless nothing would end (Codex's third look at #107, 6 and 8). Says whether it was
     /// taken: quit, or asked about.
     pub(crate) fn quit_choosing(&mut self, keep: bool, shown: Option<&str>) -> bool {
+        self.retire_quit();
         self.stop_asked = None;
         self.view.stop_refused = None;
         self.stop_by = self.view.desktop.then_some(self.views.current);
@@ -16901,6 +17016,15 @@ impl App {
             });
             return;
         }
+        // One nobody was asked about ends nothing the person wasn't told of: a launch begun since
+        // it was looked at whether to ask is asked about here, and one begun after this look isn't
+        // in what the quit is settled by, so it lets the quit go (codex-review on #347's gate, 1).
+        let unasked = (!self.keep_running && !self.stop_confirmed).then(|| self.stop_listed());
+        if unasked.as_ref().is_some_and(StopListed::untabbed) {
+            self.put_stop_question(None);
+            return;
+        }
+        self.quit_by = Some(self.views.current);
         // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
         // review, 2).
         self.drop_rerun();
@@ -16912,8 +17036,12 @@ impl App {
             if self.served {
                 // All it agreed to, windows too, for the last look before it stops (Codex on
                 // #107's Stop fix, 3).
-                self.quit_scope =
-                    Some((self.stop_scope.clone()).unwrap_or_else(|| self.stop_scope_now()));
+                self.quit_scope = match unasked {
+                    Some(listed) => Some(self.stop_scope_of(&listed)),
+                    None => {
+                        Some((self.stop_scope.clone()).unwrap_or_else(|| self.stop_scope_now()))
+                    }
+                };
             } else {
                 if let Some(why) = self.unread_resume() {
                     self.stop_let_go(&why);
@@ -16935,18 +17063,25 @@ impl App {
     }
 
     /// Whether what Stop would end is still what the served quit agreed to: what runs, and the
-    /// windows showing the workspace, looked at from the window that asked.
-    pub(crate) fn quit_still(&self) -> Still {
-        let now = self.stop_scope_now();
-        (self.quit_scope.as_ref()).map_or(Still::Changed, |then| then.still(&now))
+    /// windows showing the workspace, looked at from the window that asked. With what it looked
+    /// at, for the last step to be taken by the same look.
+    pub(crate) fn quit_still(&self) -> (Still, StopListed) {
+        let listed = self.stop_listed();
+        let now = self.stop_scope_of(&listed);
+        let still = (self.quit_scope.as_ref()).map_or(Still::Changed, |then| then.still(&now));
+        (still, listed)
     }
 
-    /// A served quit that didn't happen: nothing of it is left to be done later.
-    pub(crate) fn quit_let_go(&mut self) {
+    /// A served quit that didn't happen: nothing of it is left to be done later. Says whether
+    /// what Don't Save threw away for it is on disk again.
+    pub(crate) fn quit_let_go(&mut self) -> bool {
         self.quit = false;
-        self.forget_quit_answer();
+        let kept = self.forget_quit_answer();
         self.quit_scope = None;
+        self.quit_by = None;
+        self.quit_held = None;
         self.cancel_desktop_quit();
+        kept
     }
 
     /// What a quit that ends what runs does: an agent stopped by quitting is kept to be
@@ -26514,23 +26649,40 @@ impl App {
 
     /// The last write of a quit nothing refused: what Don't Save threw away goes from the copy
     /// on disk. Where that can't be written the quit is refused, and they're put back at once.
-    pub(super) fn throw_discarded(&self) -> io::Result<()> {
+    /// Says whether they went: not where `still` says, just before that copy takes the last one's
+    /// place, that who asked is gone. The last one stays then, with them in it.
+    pub(super) fn throw_discarded(&self, still: &dyn Fn() -> bool) -> io::Result<bool> {
         if self.discarded.is_empty() || !self.writes_state() {
-            return Ok(());
+            return Ok(true);
         }
         self.discard_goes.set(true);
-        let thrown = self.keep_files(Keep::Release);
-        if thrown.is_err() {
-            self.keep_discarded();
+        let over = std::cell::Cell::new(false);
+        let looks = || {
+            over.set(!still());
+            !over.get()
+        };
+        let thrown = self.keep_files_while(Keep::Release, &looks);
+        if over.get() {
+            self.discard_goes.set(false);
+            return Ok(false);
         }
-        thrown
+        if thrown.is_err() {
+            let _ = self.keep_discarded();
+        }
+        thrown.map(|()| true)
     }
 
-    /// The copy on disk has them again, where a write left them out.
-    fn keep_discarded(&self) {
-        if self.discard_goes.replace(false) {
-            let _ = self.keep_files(Keep::Release);
-        }
+    /// The copy on disk has them again, where a write left them out: what became of that.
+    pub(super) fn keep_discarded(&self) -> Option<io::Result<()>> {
+        (self.discard_goes.replace(false)).then(|| self.keep_files(Keep::Release))
+    }
+
+    /// What Don't Save threw away for a quit that didn't happen is kept again, and it's said
+    /// where it can't be. Says whether nothing of it is off the disk.
+    pub(super) fn take_back_discard(&mut self) -> bool {
+        let kept = self.keep_discarded().map(|kept| self.said_of(kept));
+        self.discarded.clear();
+        kept.is_none_or(|kept| kept.is_ok())
     }
 
     fn kept_pane(&self) -> KeptPane {
@@ -26622,6 +26774,11 @@ impl App {
     }
 
     fn keep_files(&self, how: Keep) -> io::Result<()> {
+        self.keep_files_while(how, &|| true)
+    }
+
+    /// `keep_files`, its copy taking the last one's place only where `still` says so by then.
+    fn keep_files_while(&self, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
         let Some(base) = self.kept_base.borrow().clone() else {
             // Kept tabs and edits that couldn't be read, or kept aside, are never written
             // over; while that stands, unsaved edits here aren't kept.
@@ -26646,7 +26803,7 @@ impl App {
                 Err(incomplete())
             };
         }
-        let written = self.write_state(&base);
+        let written = self.write_state(&base, still);
         self.kept_state.set(written.is_ok().then_some(mark));
         written?;
         if unkeepable.is_empty() {
@@ -26658,7 +26815,7 @@ impl App {
 
     /// One write of the tabs and edits, under the folder's lock: only over the copy `base`
     /// names, or none, and as a copy of a new id, read back before it counts.
-    fn write_state(&self, base: &KeptBase) -> io::Result<()> {
+    fn write_state(&self, base: &KeptBase, still: &dyn Fn() -> bool) -> io::Result<()> {
         #[cfg(test)]
         self.state_copies.set(self.state_copies.get() + 1);
         let file = self.state_file();
@@ -26672,7 +26829,7 @@ impl App {
                 })?
                 .id;
             if !base.holds(&bytes, &there) {
-                return self.keep_beside(&file);
+                return self.keep_beside(&file, still);
             }
         }
         let mut state = self.state();
@@ -26686,7 +26843,7 @@ impl App {
             last: base.last.clone(),
             pending: Some(id.clone()),
         });
-        let written = crate::durable::write(&file, &json);
+        let written = crate::durable::write_while(&file, &json, still);
         let landed = written.is_ok()
             || crate::durable::read(&file).ok().flatten().as_deref() == Some(json.as_slice());
         if landed {
@@ -26701,7 +26858,7 @@ impl App {
     /// Writes the tabs and edits beside `state.json`, which another Cellix wrote since, under a
     /// name of this process's own: theirs stays as it is, and these are on disk too, which is
     /// said once. Read back before it counts.
-    fn keep_beside(&self, file: &Path) -> io::Result<()> {
+    fn keep_beside(&self, file: &Path, still: &dyn Fn() -> bool) -> io::Result<()> {
         let first = self.kept_beside.borrow().is_none();
         let beside = (self.kept_beside.borrow().clone()).map_or_else(
             || {
@@ -26713,7 +26870,7 @@ impl App {
         let mut state = self.state();
         state.id = Some(crate::durable::fresh_id()?);
         let json = serde_json::to_vec(&state).map_err(io::Error::other)?;
-        crate::durable::write(&beside, &json)?;
+        crate::durable::write_while(&beside, &json, still)?;
         if first {
             self.say(format!(
                 "Another Cellix wrote this folder's tabs and edits since: these are kept at {}",
@@ -37834,6 +37991,47 @@ impl KeptLoaded {
             records,
             aside,
             damaged,
+        }
+    }
+}
+
+/// What a stop would end, as one look saw it (`App::stop_listed`), or how one was decided.
+pub(crate) struct StopListed {
+    /// By name, those with a tab first.
+    pub names: Vec<String>,
+    /// Each by its identity, in the same order.
+    pub members: Vec<String>,
+    /// Those among them that no tab shows, and that may run on after a stop.
+    #[cfg(unix)]
+    pub left: Vec<crate::ledger::Left>,
+}
+
+impl StopListed {
+    /// Those a stop may not reach, for whoever is asked to be told.
+    pub(crate) fn may_run_on(&self) -> Vec<cellix_wire::MayRunOn> {
+        #[cfg(unix)]
+        {
+            let told = |left: &crate::ledger::Left| cellix_wire::MayRunOn {
+                name: left.name.clone(),
+                starting: left.starting,
+            };
+            self.left.iter().map(told).collect()
+        }
+        #[cfg(not(unix))]
+        {
+            Vec::new()
+        }
+    }
+
+    /// Whether any of it has no tab.
+    fn untabbed(&self) -> bool {
+        #[cfg(unix)]
+        {
+            !self.left.is_empty()
+        }
+        #[cfg(not(unix))]
+        {
+            false
         }
     }
 }
@@ -51942,6 +52140,7 @@ chmod +x terminal-browser"#,
         fs::write(&live, said.to_string()).unwrap();
         fs::remove_dir_all(folder.join("stopped")).unwrap();
         let listener = std::os::unix::net::UnixListener::bind(live.with_extension("sock")).unwrap();
+        listener.set_nonblocking(true).unwrap();
         app.kept_names.insert("7-7".into(), "refunds".into());
         app.kept_names.insert("8-8".into(), "gone".into());
         app.rejoin_sessions();
@@ -51949,13 +52148,21 @@ chmod +x terminal-browser"#,
         let names = app.kept_pane().names;
         assert_eq!(names.get("7-7").map(String::as_str), Some("refunds"));
         assert_eq!(names.len(), 1, "one that's gone is kept for good");
-        std::thread::spawn(move || {
+        let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let ends = over.clone();
+        let host = std::thread::spawn(move || {
             let mut kept = Vec::new();
-            while let Ok((mut stream, _)) = listener.accept() {
-                let mut said = vec![b'n', 0, 0, 0, 8];
-                said.extend(b"itstoken");
-                let _ = std::io::Write::write_all(&mut stream, &said);
-                kept.push(stream);
+            // For a minute at most, also where the test fails first.
+            let began = std::time::Instant::now();
+            while !ends.load(std::sync::atomic::Ordering::SeqCst) && began.elapsed().as_secs() < 60
+            {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut said = vec![b'n', 0, 0, 0, 8];
+                    said.extend(b"itstoken");
+                    let _ = std::io::Write::write_all(&mut stream, &said);
+                    kept.push(stream);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
             }
         });
         let start = std::time::Instant::now();
@@ -51968,7 +52175,33 @@ chmod +x terminal-browser"#,
         // Named otherwise since, the old name is gone with it.
         app.dock.sessions[0].renamed = None;
         assert!(app.kept_pane().names.is_empty());
+        over.store(true, std::sync::atomic::Ordering::SeqCst);
+        host.join().unwrap();
         let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// One started here is listed from before it runs, by a name and a number that stay the same
+    /// once its tab is there; while a stop decides nothing starts, not even in this process
+    /// (#347's gate).
+    #[test]
+    #[cfg(unix)]
+    fn what_starts_as_a_stop_is_listed_is_the_same_once_it_has_its_tab() {
+        let (dir, mut app) = project();
+        let launch = app.ledger.begin("Codex").unwrap();
+        let listed = (app.stop_set(), app.stop_members());
+        assert_eq!(listed.0, ["Codex"]);
+        let socket = crate::hold::folder_of(dir.path()).join("5-5.sock");
+        launch.spawns(&socket, "itstoken").unwrap();
+        launch.failed(&crate::hold::launched_for_test("may run"));
+        assert_eq!((app.stop_set(), app.stop_members()), listed);
+        assert!(app.ledger.shut(1));
+        let argv = ["sh", "-c", "true"].map(String::from);
+        let root = dir.path().to_path_buf();
+        assert!(app.spawn_session("late", &argv, &[], &root, None).is_err());
+        assert!(app.dock.sessions.is_empty(), "it started in this process");
+        app.ledger.open(1);
+        app.spawn_session("late", &argv, &[], &root, None).unwrap();
+        assert_eq!(app.dock.sessions.len(), 1);
     }
 
     /// Has the stopped record `notes` be of `launch`, told to stop by a quit a minute ago.
@@ -55533,6 +55766,127 @@ chmod +x terminal-browser"#,
     /// Save All on a quit agreed to, with a file changed on disk since the last look: nothing
     /// quits, the stop agreed to is undone, and answering what's then asked doesn't quit by
     /// itself (claude-1 on #138 with #107).
+    /// What was asked, whole.
+    #[cfg(unix)]
+    fn asked_words(app: &App) -> String {
+        (app.asking.as_ref()).map_or(String::new(), |asked| asked.detail.clone())
+    }
+
+    /// Has the folder's broker begin `name` just after the next look at what runs.
+    #[cfg(unix)]
+    fn begins_after_a_look(app: &App, name: &'static str) {
+        let ledger = app.ledger.clone();
+        crate::ledger::AFTER_LOOK.with(|then| {
+            *then.borrow_mut() = Some(Box::new(move || {
+                std::mem::forget(ledger.begin(name).unwrap());
+            }));
+        });
+    }
+
+    /// The Stop question, and what Desktop shows, name all they have the person agree to: an
+    /// agent begun as they're made is in neither, and a Stop then asks again, naming it, also
+    /// once it has its tab (codex-review on #347's gate, 1).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_begun_as_the_stop_question_is_made_is_never_agreed_to_unseen() {
+        let (_dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        std::mem::forget(app.ledger.begin("early").unwrap());
+        begins_after_a_look(&app, "late");
+        app.put_stop_question(None);
+        let words = asked_words(&app);
+        assert!(
+            words.contains("early") && !words.contains("late"),
+            "{words}"
+        );
+        assert_eq!(app.stop_set(), ["early", "late"], "SET-UP: it never began");
+        let agreed = app.stop_asked.as_ref().expect("it's asked");
+        assert_eq!(agreed.members, [app.stop_members()[0].clone()]);
+        app.asking = None;
+        app.choose(Choice::Stop);
+        assert!(!app.quit, "it stopped what nobody was told of");
+        let words = asked_words(&app);
+        assert!(words.contains("late"), "{words}");
+
+        app.asking = None;
+        app.choose(Choice::Cancel);
+        let before = app.stop_shown();
+        begins_after_a_look(&app, "later");
+        let shown = app.stop_shown();
+        assert_eq!(shown, before, "its names and its token are of two looks");
+        assert_ne!(app.stop_shown().1, before.1, "SET-UP: it never began");
+    }
+
+    /// The Stop question answered once what it stood for is gone covers nothing: it's asked again,
+    /// also where what came since has its tab (codex-review on #347's gate, 5).
+    #[test]
+    #[cfg(unix)]
+    fn an_old_stop_question_never_covers_what_came_since() {
+        let (_dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        session(&mut app, "echo ready; sleep 30");
+        app.run(Command::Quit);
+        assert!(app.asking.is_some());
+        // A second Stop, let go as another question is up, takes the first one's scope with it.
+        app.quit_choosing(false, Some("0123456789abcdef"));
+        assert!(
+            app.stop_asked.is_none(),
+            "SET-UP: it still stands for something"
+        );
+        session(&mut app, "echo ready; sleep 31");
+        app.asking = None;
+        app.choose(Choice::Stop);
+        assert!(!app.quit, "it stops what the question never showed");
+        assert!(app.asking.is_some(), "it isn't asked again");
+        app.stop_sessions();
+    }
+
+    /// One whose host was killed and whose record was put aside is named by the stop's question
+    /// and listing: its end isn't proven (codex-review on #347's gate, 7).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_names_an_agent_whose_host_was_killed() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, mut app) = project();
+        app.showing_answer = Some((0, 0));
+        let store = tempfile::tempdir().unwrap();
+        let aside = store.path().join("stopped");
+        fs::create_dir(&aside).unwrap();
+        fs::set_permissions(&aside, fs::Permissions::from_mode(0o700)).unwrap();
+        let launch = app.ledger.begin("lead").unwrap();
+        launch.spawns(&store.path().join("held.sock"), "t").unwrap();
+        launch.failed(&crate::hold::launched_for_test("may run"));
+        fs::write(aside.join("held.json"), r#"{"id":"t"}"#).unwrap();
+        let began = std::time::Instant::now();
+        while app.ledger.unsettled() {
+            assert!(
+                began.elapsed().as_secs() < 20,
+                "SET-UP: it's still waited for"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        assert_eq!(app.stop_set(), ["lead"]);
+        app.put_stop_question(None);
+        let words = asked_words(&app);
+        assert!(words.contains("lead isn't answering"), "{words}");
+    }
+
+    /// A quit with nothing to ask about looks once more as it quits: an agent begun between is
+    /// asked about, never taken into what the quit ends (codex-review on #347's gate, 1).
+    #[test]
+    #[cfg(unix)]
+    fn a_quit_with_nothing_to_ask_takes_no_agent_begun_meanwhile() {
+        let (_dir, mut app) = project();
+        app.served = true;
+        begins_after_a_look(&app, "late");
+        app.quit_command();
+        assert_eq!(app.stop_set(), ["late"], "SET-UP: it never began");
+        assert!(!app.quit, "it quits with what nobody was told of");
+        assert!(app.quit_scope.is_none());
+        let words = asked_words(&app);
+        assert!(words.contains("late"), "{words}");
+    }
+
     #[test]
     fn a_quits_save_all_stopped_by_a_change_on_disk_quits_nothing_after() {
         let (dir, mut app) = project();
@@ -61263,7 +61617,7 @@ def held():
         app.keep_state().unwrap();
         assert!(recorded(&app).contains("ran: one()"));
         app.discarded = app.shown_unsaved(&app.results_left());
-        app.throw_discarded().unwrap();
+        assert!(app.throw_discarded(&|| true).unwrap());
         assert!(!recorded(&app).contains("ran: one()"));
         app.note_results(true);
         assert!(!note.exists(), "it was agreed to go");

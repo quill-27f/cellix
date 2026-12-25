@@ -417,6 +417,8 @@ pub struct Session {
     pub(crate) browser_driver: Option<String>,
     pub(crate) browser_failure: Option<BrowserFailure>,
     pub local_id: usize,
+    /// How often its program was started again in this same tab: each is another to a stop.
+    pub restarts: usize,
     /// Its identity on the state route (1.30), from the count documents take theirs from.
     pub object: u64,
     /// Bells it has rung, for a window to ring each new one (1.30).
@@ -1006,6 +1008,7 @@ impl Session {
                     std::sync::atomic::AtomicUsize::new(1);
                 NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
             },
+            restarts: 0,
             term: Term::new(term_config(), &dimensions, events.clone()),
             parser: Processor::new(),
             events,

@@ -885,6 +885,29 @@ fn an_acp_agent_started_again_was_given_nothing_yet() {
     assert_eq!(fs::read_to_string(&notes).unwrap(), "remember the milk\n");
 }
 
+/// While a stop is decided no conversation starts, nor starts again in its tab; started again
+/// before, it's another to a stop: one agreed to for the conversation before never ends it
+/// (codex-review on #347's gate, 9).
+#[test]
+#[cfg(unix)]
+fn an_acp_agent_started_again_is_never_covered_by_an_older_stop() {
+    let (_dir, mut app) = project();
+    agent_on(&mut app, "notes.txt");
+    let index = app.dock.sessions.len() - 1;
+    let listed = app.stop_members();
+    assert!(app.ledger.shut(1));
+    app.restart_acp(index);
+    let said = app.message_for_test();
+    assert!(said.contains("nothing was started"), "{said}");
+    assert_eq!(app.stop_members(), listed, "it started again");
+    app.start_acp("Another", &fake_command());
+    assert_eq!(app.dock.sessions.len(), index + 1, "another started");
+    app.ledger.open(1);
+    app.restart_acp(index);
+    assert_eq!(app.stop_members().len(), listed.len());
+    assert_ne!(app.stop_members(), listed, "taken for the one before");
+}
+
 /// A notebook's page typed over, with words no cell holds, is neither given nor written: as its
 /// file it would be a notebook without them, or with no cells at all (#304).
 #[test]

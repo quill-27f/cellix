@@ -459,19 +459,19 @@ pub fn start_named_within(
     names: impl IntoIterator<Item = String>,
     wait: Duration,
 ) -> io::Result<Held> {
-    start_saying(program, folder, job, names, wait, |_, _| {})
+    start_saying(program, folder, job, names, wait, |_, _| Ok(()))
 }
 
-/// `start_within`, telling `known` the socket and the token of what it starts before anything of
-/// it runs, so it's known of from its first moment (`ledger`).
+/// `start_within`, telling `spawns` the socket and the token of what it starts just before it does,
+/// so it's known of from its first moment (`ledger`). Refused there, nothing runs.
 pub(crate) fn start_known(
     program: &Path,
     folder: &Path,
     job: &Job,
     wait: Duration,
-    known: impl FnOnce(&Path, &str),
+    spawns: impl FnOnce(&Path, &str) -> io::Result<()>,
 ) -> io::Result<Held> {
-    start_saying(program, folder, job, new_names(), wait, known)
+    start_saying(program, folder, job, new_names(), wait, spawns)
 }
 
 fn start_saying(
@@ -480,13 +480,13 @@ fn start_saying(
     job: &Job,
     names: impl IntoIterator<Item = String>,
     wait: Duration,
-    known: impl FnOnce(&Path, &str),
+    spawns: impl FnOnce(&Path, &str) -> io::Result<()>,
 ) -> io::Result<Held> {
     ensure_private(folder)?;
     let id = cellix_agent::new_token()?;
     let reservation = reserve(folder, names, &id)?;
     let socket = reservation.socket.clone();
-    known(&socket, &id);
+    let token = id.clone();
     let notes = socket.with_extension("json");
     // The program learns where it's held, so an agent's hooks can leave word of how to
     // resume it beside its socket.
@@ -498,14 +498,16 @@ fn start_saying(
     // Apart from this window, its terminal and the app that runs it, so none of them ending
     // takes the program with it.
     let dir = folder.to_path_buf();
-    let launched = written.and_then(|()| {
-        crate::apart::start_watched(
-            program,
-            &[OsStr::new("session-host"), socket.as_os_str()],
-            &dir,
-            "host",
-        )
-    });
+    let launched = written
+        .and_then(|()| spawns(&socket, &token))
+        .and_then(|()| {
+            crate::apart::start_watched(
+                program,
+                &[OsStr::new("session-host"), socket.as_os_str()],
+                &dir,
+                "host",
+            )
+        });
     match launched {
         Ok((_, started)) => reach(reservation, &started, wait),
         // The launcher may have failed after its program had started, as when the word of

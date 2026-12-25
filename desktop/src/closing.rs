@@ -17,6 +17,12 @@ pub(super) struct Closing {
     pub scope: Scope,
     pub targets: Vec<Bookmark>,
     keep: bool,
+    /// The system goes down and nothing is known to run: asked to keep all the same, as a
+    /// workspace may have started an agent this moment that Desktop hasn't heard of, and a Stop
+    /// it refuses for that would cancel the logout (#347).
+    unsure: bool,
+    /// Those that then said they do hold something: only they open again at the next start.
+    holding: Vec<Bookmark>,
     /// What the question showed each workspace's Stop would end, by its token: a Stop sends
     /// it back, and the workspace ends only that (Codex's third look at #107, 6).
     shown: Vec<(Bookmark, String)>,
@@ -43,7 +49,9 @@ type Shown = (String, Vec<String>);
 /// answers and notes it offers. Compared whole, so any change makes it a new question.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Question {
-    stops: Vec<(Bookmark, Option<Shown>)>,
+    /// With which of them may run on, as the question says under that workspace: in one list for
+    /// all, one workspace's agent stood for another's of its name (codex-review on #347's gate).
+    stops: Vec<(Bookmark, Option<Shown>, Vec<cellix_wire::MayRunOn>)>,
     keep: bool,
     jobs: bool,
     dirty: bool,
@@ -55,6 +63,23 @@ struct Kept {
     selected: usize,
     split: Option<[usize; 2]>,
     divider: Option<f32>,
+}
+
+impl Kept {
+    /// Only the tabs of `holding`, if any: one that was empty doesn't come back by itself.
+    fn only(mut self, holding: &[Bookmark]) -> Option<Self> {
+        let front = self.tabs.get(self.selected).map(|(entry, _)| entry.clone());
+        let all = self.tabs.len();
+        self.tabs.retain(|(entry, _)| holding.contains(entry));
+        if self.tabs.len() < all {
+            // Its two halves are places in the list there was.
+            self.split = None;
+        }
+        self.selected = (self.tabs.iter())
+            .position(|(entry, _)| Some(entry) == front.as_ref())
+            .unwrap_or(0);
+        (!self.tabs.is_empty()).then_some(self)
+    }
 }
 
 impl Desktop {
@@ -126,8 +151,10 @@ impl Desktop {
         Question {
             stops: (tabs.iter())
                 .map(|t| {
-                    let stop = t.client.stop_shown().filter(|_| t.client.live());
-                    (t.entry.clone(), stop.cloned())
+                    let live = t.client.live();
+                    let stop = t.client.stop_shown().filter(|_| live);
+                    let may_run_on = if live { t.client.may_run_on() } else { &[] };
+                    (t.entry.clone(), stop.cloned(), may_run_on.to_vec())
                 })
                 .collect(),
             keep: states.iter().any(|s| s.can_keep)
@@ -204,7 +231,8 @@ impl Desktop {
             return;
         }
         self.system_quit = true;
-        self.confirm_close(ctx, keep);
+        self.closing.unsure = !keep;
+        self.confirm_close(ctx, true);
     }
 
     /// Reply to the system once the editors have answered. Silent or lost
@@ -275,7 +303,7 @@ impl Desktop {
         // The tokens of the question the person answered; else, unasked, of what's known now.
         let shown = match seen {
             Some(seen) => (seen.stops.into_iter())
-                .filter_map(|(entry, stop)| Some((entry, stop?.0)))
+                .filter_map(|(entry, stop, _)| Some((entry, stop?.0)))
                 .collect(),
             None => (tabs.iter())
                 .filter_map(|t| {
@@ -379,8 +407,11 @@ impl Desktop {
     fn drop_tab(&mut self, i: usize) {
         self.split = None;
         let mut tab = self.tabs.remove(i);
-        // Stopped, its session is gone: no row may go on offering to join it.
-        if !self.closing.keep {
+        // Stopped, or with nothing that keeps it, its session is gone: no row may go on offering to
+        // join it.
+        let entry = &tab.entry;
+        let empty = self.closing.unsure && !self.closing.holding.contains(entry);
+        if !self.closing.keep || empty {
             self.remote.forget_runtime(tab.client.identity());
         }
         tab.client.disconnect();
@@ -434,7 +465,13 @@ impl Desktop {
             if let Some(sent) = self.closing.waiting {
                 let result = tab.client.client_state().map(|s| s.quit_result);
                 match result {
-                    Some(QuitResult::Kept | QuitResult::Stopped) => {}
+                    Some(QuitResult::Kept | QuitResult::Stopped) => {
+                        // Said with its answer, so as it was when it was kept.
+                        let holds = tab.client.client_state().is_some_and(|s| s.can_keep);
+                        if self.closing.unsure && holds {
+                            self.closing.holding.push(entry.clone());
+                        }
+                    }
                     Some(QuitResult::Cancelled) => {
                         let refused = (tab.client.stop_refused())
                             .filter(|_| !system)
@@ -499,7 +536,11 @@ impl Desktop {
         let deferred = self.closing.deferred.take();
         let restart = self.closing.restart;
         let window = self.closing.scope == Scope::Window;
-        let kept = self.closing.kept.take().filter(|_| self.tabs.is_empty());
+        let mut kept = self.closing.kept.take().filter(|_| self.tabs.is_empty());
+        if self.closing.unsure {
+            let holding = std::mem::take(&mut self.closing.holding);
+            kept = kept.and_then(|kept| kept.only(&holding));
+        }
         self.closing = Default::default();
         if let Some(kept) = kept {
             // The sessions are still running. Leave their workspaces saved,
@@ -1050,6 +1091,117 @@ fn the_last_window_asks_about_a_notebooks_cells() {
     }
 }
 
+/// The question never promises the end of an agent a Stop may not reach: it's named apart, with
+/// why (codex-review on #347's gate, 8).
+#[test]
+#[cfg(unix)]
+fn the_close_question_names_apart_what_may_run_on() {
+    use cellix_wire::{MayRunOn, QuitState, Summary};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+    let summary = |may_run_on: Vec<MayRunOn>| Summary {
+        quit: QuitState {
+            can_keep: true,
+            has_jobs: true,
+            ends: vec!["claude-1".into(), "lead".into()],
+            may_run_on,
+            stop: Some("t1".into()),
+            ..QuitState::default()
+        },
+        ..Summary::default()
+    };
+    let mut workspace = shell_tab(dir.path(), "orchard");
+    workspace.entry.kind = Kind::Local;
+    workspace.client.pretend_workspace(&summary(vec![MayRunOn {
+        name: "lead".into(),
+        starting: false,
+    }]));
+    app.tabs.push(workspace);
+    app.select(0);
+    app.ask_close(Scope::Window);
+    crate::tests::frame(&mut app, &ctx, None);
+    let text = crate::tests::frame(&mut app, &ctx, None);
+    let at = |words: &str| {
+        text.find(words)
+            .unwrap_or_else(|| panic!("{words}: {text}"))
+    };
+    let (ends, may) = (at("Stop and Quit ends"), at("May run on after that"));
+    assert!(ends < at("claude-1") && at("claude-1") < may, "{text}");
+    assert!(may < at("lead   ·   not answering"), "{text}");
+    assert!(!text.contains("ends them."), "it promises them all: {text}");
+
+    // With its tab there, it's one that ends.
+    app.tabs[0].client.pretend_workspace(&summary(Vec::new()));
+    let text = crate::tests::frame(&mut app, &ctx, None);
+    assert!(!text.contains("May run on"), "{text}");
+
+    // One workspace's lead is reached as another's is lost: not the question that was shown.
+    let silent = || {
+        vec![MayRunOn {
+            name: "lead".into(),
+            starting: false,
+        }]
+    };
+    let mut second = shell_tab(dir.path(), "notes");
+    second.entry.kind = Kind::Local;
+    second.client.pretend_workspace(&summary(Vec::new()));
+    app.tabs.push(second);
+    app.tabs[0].client.pretend_workspace(&summary(silent()));
+    let shown = app.close_question();
+    app.answers_what_was_seen(shown.clone());
+    assert!(app.answers_what_was_seen(shown));
+    app.tabs[0].client.pretend_workspace(&summary(Vec::new()));
+    app.tabs[1].client.pretend_workspace(&summary(silent()));
+    let now = app.close_question();
+    assert!(
+        !app.answers_what_was_seen(now),
+        "a press for the first's lead covers the second's"
+    );
+}
+
+/// Closing a workspace whose one agent doesn't answer promises no end, whether it can be kept or
+/// not (codex-review on #347's gate).
+#[test]
+#[cfg(unix)]
+fn closing_a_workspace_never_promises_the_end_of_a_silent_agent() {
+    use cellix_wire::{MayRunOn, QuitState, Summary};
+    for can_keep in [true, false] {
+        for (ends, words) in [
+            (vec!["lead"], "may not reach what runs"),
+            (vec!["claude-1", "lead"], "ends those that answer"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = Context::default();
+            let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+            let mut workspace = shell_tab(dir.path(), "orchard");
+            workspace.entry.kind = Kind::Local;
+            workspace.client.pretend_workspace(&Summary {
+                quit: QuitState {
+                    can_keep,
+                    has_jobs: true,
+                    ends: ends.into_iter().map(String::from).collect(),
+                    may_run_on: vec![MayRunOn {
+                        name: "lead".into(),
+                        starting: true,
+                    }],
+                    stop: Some("t1".into()),
+                    ..QuitState::default()
+                },
+                ..Summary::default()
+            });
+            app.tabs.push(workspace);
+            app.select(0);
+            app.ask_close(Scope::Workspace);
+            crate::tests::frame(&mut app, &ctx, None);
+            let text = crate::tests::frame(&mut app, &ctx, None);
+            assert!(text.contains(words), "{can_keep}: {text}");
+            assert!(!text.contains("ends running jobs"), "{can_keep}: {text}");
+            assert!(text.contains("still starting"), "{can_keep}: {text}");
+        }
+    }
+}
+
 /// Closing a workspace, or a machine's, names what its Stop ends as quitting does, each
 /// agent and job by name under its workspace, and says where nothing runs (#151).
 #[test]
@@ -1503,6 +1655,48 @@ fn keep_running_with_nothing_running_reopens_the_folder_at_the_next_launch() {
         recovery::State::Connected
     );
     next.tabs[0].client.disconnect();
+}
+
+/// A logout asks a workspace nothing is known to run in to keep, never to stop: it may have
+/// started an agent this moment. Only one that then says it holds something opens again (#347).
+#[test]
+#[cfg(unix)]
+fn a_logout_keeps_an_agent_desktop_has_not_heard_of() {
+    use cellix_wire::{QuitResult as Said, QuitState, Summary};
+    let _serial = quit::SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    for holds in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = Context::default();
+        let mut app = Desktop::load(dir.path().join("profiles.json"), &ctx).unwrap();
+        let mut tab = shell_tab(dir.path(), "orchard");
+        tab.entry.kind = Kind::Local;
+        tab.client = Terminal::silent_client(
+            r#"{"can_keep":false,"has_jobs":false,"dirty":false,"quit_result":"idle"}"#,
+        );
+        app.library.tabs = vec![(tab.entry.clone(), None)];
+        app.tabs.push(tab);
+        app.select(0);
+        app.watch_quit(&ctx);
+        assert!(quit::request(true));
+        app.watch_quit(&ctx);
+        assert!(app.page != Page::Close, "logout never waits on a dialog");
+        let asked = app.tabs[0].client.quit_asked().expect("it's asked");
+        assert!(asked.0, "asked to stop what nobody had heard of");
+        app.tabs[0].client.pretend_workspace(&Summary {
+            quit: QuitState {
+                can_keep: holds,
+                has_jobs: holds,
+                result: Said::Kept,
+                ..QuitState::default()
+            },
+            ..Summary::default()
+        });
+        app.advance_close(&ctx);
+        assert!(app.tabs.is_empty() && app.error.is_empty(), "{}", app.error);
+        assert_eq!(app.library.kept, holds, "only what holds something returns");
+        app.watch_quit(&ctx);
+        assert!(!app.system_quit, "the system got its answer");
+    }
 }
 
 // A hung client must not stop the Mac logging out. Its session lives outside

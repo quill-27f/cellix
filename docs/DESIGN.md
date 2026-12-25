@@ -3592,6 +3592,24 @@ the token its start made and its socket. Connections are made off the loop and h
 taker has each; as a workspace opens, all are asked at once, for two seconds together, and one that
 answers later takes the place of its own card. A start that failed though its program may run, and a
 host whose connection went without its end said, are tried again; a tab closed on purpose isn't.
+A stop, from `cellix server stop` or a window's Stop and Quit, shuts the ledger first: nothing starts
+while it's decided. It waits two seconds at most for what was just started to get its tab, off
+nobody's typing; what still has none it goes through without only if that was named to whoever agreed,
+who is told it may run on. After the workspace is on disk, what would end is compared with what was
+agreed to and decided in one step under the ledger's lock. A start let in before looks once more just
+before its spawn, in that same step, so it's either in the stop's look or never runs.
+What a question, Desktop or a listing names and what is agreed to by it come from one look at the
+ledger, and a quit nobody was asked about ends no launch without a tab: it asks.
+One that answers just as a stop is decided gets its tab first and is told to stop. A stop agreed to
+for a window or a command goes with it, and one that waits is over at a Cancel, a Keep Running or
+another quit. What a stop may not reach is named apart wherever a person is asked, never promised to
+end, and that is no part of the token: it changes while the agent stays the same. An agent whose host
+was killed stays named so, as its end isn't proven. One that runs in the server itself, over the Agent
+Client Protocol, starts no more than the others do while a stop is decided, and started again in its
+tab is another to a stop.
+As the system goes down, Desktop asks every workspace to keep, also one with nothing known to run,
+since an agent may have started that it hasn't heard of. Keeping waits for nothing. Only a workspace
+that then says it holds something opens again by itself.
 No connection is made before a workspace is there to read it, as a host holds its program back for
 one that falls behind. One from before tokens is asked once, and never had at a path another took.
 Whatever isn't settled keeps the server alive, but for one: where a host was killed outright and a

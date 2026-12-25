@@ -344,6 +344,8 @@ struct Snapshot {
     /// What Stop and Quit would end there, by name, and the token naming it, as the last
     /// summary said (wire 1.34, #107).
     stop: Option<(String, Vec<String>)>,
+    /// Those of them a Stop may not reach, as that summary said (wire 1.47, #347).
+    may_run_on: Vec<cellix_wire::MayRunOn>,
     /// Why its server let the last Stop go, as the last summary said (wire 1.34, #107).
     refused: Option<String>,
     /// What a test's quit asked of the workspace: keep, and the token of what it may stop.
@@ -1298,6 +1300,7 @@ impl Terminal {
         self.fresh = true;
         self.inbox.state = Some(client_state_of(summary));
         self.inbox.stop = stop_of(summary);
+        self.inbox.may_run_on.clone_from(&summary.quit.may_run_on);
         self.inbox.refused = refused_of(summary);
     }
     #[cfg(test)]
@@ -1308,6 +1311,13 @@ impl Terminal {
     /// None where its server doesn't say (before 1.34).
     pub(super) fn stop_shown(&self) -> Option<&(String, Vec<String>)> {
         self.inbox.stop.as_ref()
+    }
+    /// Those of `stop_shown` that may run on after it.
+    pub(super) fn may_run_on(&self) -> &[cellix_wire::MayRunOn] {
+        match &self.inbox.stop {
+            Some(_) => &self.inbox.may_run_on,
+            None => &[],
+        }
     }
     /// Why its server let the last Stop go, nothing stopped: None from before 1.34.
     pub(super) fn stop_refused(&self) -> Option<&str> {
@@ -2042,6 +2052,7 @@ impl Terminal {
                 self.inbox.at = Some(std::time::Instant::now());
                 self.inbox.state = Some(client_state_of(&summary));
                 self.inbox.stop = stop_of(&summary);
+                self.inbox.may_run_on.clone_from(&summary.quit.may_run_on);
                 self.inbox.refused = refused_of(&summary);
             }
             for heard in heard {

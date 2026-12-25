@@ -487,7 +487,7 @@ impl Team {
                 }
             }
             Err(e) => {
-                let error = format!("could not start {}: {e}", start.what());
+                let error = crate::hold::start_failed(&start.what(), &e);
                 answer(&pending.reply, Answer::fail(code::FAILED, error));
             }
         }

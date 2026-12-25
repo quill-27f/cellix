@@ -95,8 +95,11 @@ impl App {
     }
 
     /// `throw_discarded`, said as `keep_state_said` says.
-    pub(crate) fn throw_discarded_said(&self) -> std::io::Result<()> {
-        self.said_of(self.throw_discarded())
+    pub(crate) fn throw_discarded_said(&self, still: &dyn Fn() -> bool) -> std::io::Result<bool> {
+        match self.throw_discarded(still) {
+            Ok(false) => Ok(false),
+            thrown => self.said_of(thrown.map(|_| ())).map(|()| true),
+        }
     }
 
     /// Whether unsaved edits here aren't on disk, or can't be yet: the server stays for them.
@@ -104,7 +107,7 @@ impl App {
         self.unkept.borrow().is_some() || !self.unkeepable().is_empty()
     }
 
-    fn said_of(&self, kept: std::io::Result<()>) -> std::io::Result<()> {
+    pub(super) fn said_of(&self, kept: std::io::Result<()>) -> std::io::Result<()> {
         match &kept {
             Ok(()) => {
                 self.unkept.borrow_mut().take();
@@ -163,22 +166,103 @@ impl App {
         {
             let folder = crate::hold::folder_of(self.workspace.root());
             let said: Vec<String> = (crate::last_words::finish(&folder, within).iter())
-                .map(|(name, launch)| {
-                    let line = format!(
-                        "{} may still be running: Cellix ended before the word to stop is known \
-                         to have reached it",
-                        crate::hold::shown(name)
-                    );
-                    match launch {
-                        Some(launch) => format!("{line}\t{}", launch_digest(launch)),
-                        None => line,
-                    }
-                })
+                .map(|(name, launch)| not_reached(name, launch.as_deref()))
                 .collect();
             if !said.is_empty() {
                 self.note_ran_on(&said);
             }
         }
+    }
+
+    /// What was started here and may run with no tab: a stop has to name it (`Ledger::left`).
+    #[cfg(unix)]
+    pub(crate) fn stop_left(&self) -> Vec<crate::ledger::Left> {
+        self.ledger.left()
+    }
+
+    /// Says those a stop went through without, as it was agreed they may run on, in the log and
+    /// as the workspace opens again.
+    #[cfg(unix)]
+    pub(crate) fn note_left(&self, left: &[crate::ledger::Left]) {
+        // One never spawned runs nothing, now that a stop is decided.
+        let said: Vec<String> = (left.iter().filter(|left| left.launch.is_some()))
+            .map(|left| not_reached(&left.name, left.launch.as_deref()))
+            .collect();
+        if !said.is_empty() {
+            self.note_ran_on(&said);
+        }
+    }
+
+    /// The quit `stop` waits for what was just started: the windows go on as they were meanwhile,
+    /// where a quit that's set has their input dropped.
+    pub(crate) fn hold_quit(&mut self, stop: u64) {
+        self.quit = false;
+        self.quit_held = Some(stop);
+        self.say("Stopping…");
+    }
+
+    /// The quit `stop`, held, goes on.
+    pub(crate) fn resume_quit(&mut self, stop: u64) {
+        if self.quit_held == Some(stop) {
+            self.quit_held = None;
+            self.quit = true;
+        }
+    }
+
+    /// Whether the quit `stop` still waits: not once it was taken back.
+    pub(crate) fn holds_quit(&self, stop: u64) -> bool {
+        self.quit_held == Some(stop)
+    }
+
+    /// The window whose quit is under way.
+    pub(crate) fn quit_by(&self) -> Option<view::ViewId> {
+        self.quit_by
+    }
+
+    /// Takes back a quit that waits, with all that was agreed to for it: as another begins, at a
+    /// Cancel, or as its window goes. Left standing, it ended at its deadline what the person had
+    /// since kept (codex-review on #347's gate, 4).
+    pub(crate) fn retire_quit(&mut self) {
+        if self.quit_held.take().is_none() {
+            return;
+        }
+        self.quit_by = None;
+        self.quit_scope = None;
+        // Don't Save was said for that quit alone: a Keep Running after it threw them away.
+        self.forget_quit_answer();
+        self.cancel_desktop_quit();
+        self.say("Nothing was stopped: the Stop that was waiting is taken back");
+    }
+
+    /// What the question that's up says.
+    #[cfg(test)]
+    pub(crate) fn question_for_test(&self) -> Option<String> {
+        self.asking.as_ref().map(|asking| asking.detail.clone())
+    }
+
+    /// Answers the question that's up by its button `label`, as a window that has shown it does: a
+    /// server's window that hasn't acknowledged it yet has no press of it taken.
+    #[cfg(all(test, unix))]
+    pub(crate) fn answer_for_test(&mut self, label: &str) {
+        let asking = self.asking.take().expect("SET-UP: no question is up");
+        let (_, choice) = (asking.buttons.into_iter())
+            .find(|(button, _)| *button == label)
+            .expect("SET-UP: it has no such button");
+        self.choose(choice);
+    }
+
+    /// Answers the Stop question that's up with Stop, or with Cancel.
+    #[cfg(test)]
+    pub(crate) fn answer_stop_for_test(&mut self, stop: bool) {
+        let asking = self.asking.take().expect("SET-UP: no question is up");
+        let (_, choice) = (asking.buttons.into_iter())
+            .find(|(_, choice)| match choice {
+                Choice::Stop => stop,
+                Choice::Cancel => !stop,
+                _ => false,
+            })
+            .expect("SET-UP: it isn't the Stop question");
+        self.choose(choice);
     }
 
     /// Starts `script` in a host that `program` is run as, as a server starts an agent.
@@ -520,6 +604,19 @@ const SERVER_STOPPED: &str = "when Cellix's server stopped";
 
 /// What that leaves: an ACP conversation's text, or a terminal's no host held, isn't kept.
 const NOT_KEPT: &str = "Its text wasn't kept";
+
+/// What's said of the agent `name` that a stop isn't known to have reached, tied to its launch.
+#[cfg(unix)]
+fn not_reached(name: &str, launch: Option<&str>) -> String {
+    let line = format!(
+        "{} may still be running: Cellix ended before the word to stop is known to have reached it",
+        crate::hold::shown(name)
+    );
+    match launch {
+        Some(launch) => format!("{line}\t{}", launch_digest(launch)),
+        None => line,
+    }
+}
 
 /// What names `launch` where words are kept to be shown: never its token, which an earlier Cellix
 /// would put on the screen with the line, yet that launch's alone, as its record's name isn't.
