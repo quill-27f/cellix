@@ -375,7 +375,7 @@ fn processor_time_is_of_the_time_between_two_readings() {
 #[test]
 fn charges_over_the_whole_leave_the_rest_unknown() {
     let start = Instant::now();
-    let mut now = reading(start, &tree());
+    let mut now = reading(start, &table(&[proc(50, 21, 5, "cargo")]));
     for proc in now.procs.values_mut() {
         let resident = Some(MIB / 4);
         proc.cost = proc.cost.map(|cost| Cost { resident, ..cost });
