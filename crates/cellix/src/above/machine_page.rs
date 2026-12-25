@@ -638,7 +638,7 @@ fn list(
                 (ink.button_width(label), label, Hit::from(act))
             })
             // Narrow, none where it would leave no name to read: Enter does it.
-            .filter(|(wide, ..)| !narrow || name_end >= at + 3 + LEAST_NAME + wide + 1);
+            .filter(|(wide, ..)| !narrow || name_end > at + 3 + LEAST_NAME + wide);
         let name_right = match &button {
             Some((wide, ..)) if narrow => name_end.saturating_sub(wide + 1),
             _ => name_end,
