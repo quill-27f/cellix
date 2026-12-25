@@ -3014,7 +3014,7 @@ impl App {
             shows_itself: true,
             quit_scope: None,
         };
-        app.dock.docked = app.docked();
+        app.measure_header();
         app.agents.docked = app.docked();
         app.refresh_tree();
         app.start_workflow();
@@ -6679,6 +6679,15 @@ impl App {
         self.view.size.0 < DOCK_WIDTH
     }
 
+    /// Whether the panels' icons lead the pane's header: docked, with the pane under the file.
+    /// Where the pane has the window's top row, maximized or in a window too short to stack
+    /// them, its header is that row, and the icons stand at its right end as in a wide window
+    /// (#289). There the header's own icons and the corner's toggle were drawn as well, the
+    /// toggle over the button that hides the pane.
+    fn icons_lead(&self) -> bool {
+        self.docked() && self.dock_area().is_none_or(|pane| pane.y > 0)
+    }
+
     /// Whether the sidebar can't stand beside the agent and isn't compact either: 70 to 119
     /// columns with the pane open. A view opened there comes as a drawer over the file.
     fn crowded(&self) -> bool {
@@ -6724,13 +6733,28 @@ impl App {
     }
 
     /// Whether the side pane stands at the window's left now: chosen there, open, and beside
-    /// the file. Under the file, or with the window to itself, it stands where it does on the
-    /// right, since there's no side to it.
+    /// the file. Under the file, or with the window to itself, maximized or in a short one, it
+    /// stands where it does on the right, since there's no side to it.
     pub(crate) fn pane_on_left(&self) -> bool {
         self.pane_side_left()
             && self.dock.open
             && self.view.maximized.is_none()
             && !self.dock_under()
+            && !self.pane_alone()
+    }
+
+    /// Whether the window hasn't room for the file beside the open pane: the pane stands under
+    /// the file, or in a short window has it all.
+    fn pane_alone(&self) -> bool {
+        let frame = self.rail_width() + self.sidebar_beside().unwrap_or(0);
+        let gap = u16::from(self.gap_at_left());
+        self.dock
+            .too_narrow(self.view.size.0.saturating_sub(frame + gap))
+    }
+
+    /// Whether nothing of the frame stands between a pane at the left and the file.
+    fn gap_at_left(&self) -> bool {
+        self.pane_side_left() && self.rail_width() == 0 && self.sidebar_beside().is_none()
     }
 
     /// The sidebar's width where it stands beside the file, not as a drawer over it.
@@ -6747,9 +6771,7 @@ impl App {
     /// A column of the frame between the pane at the left and the file, where neither the
     /// rail nor the sidebar stands between them to part the two sheets.
     fn left_gap(&self) -> u16 {
-        u16::from(
-            self.pane_side_left() && self.rail_width() == 0 && self.sidebar_beside().is_none(),
-        )
+        u16::from(self.gap_at_left() && !self.pane_alone())
     }
 
     /// The columns the frame takes across the window, the rail and the sidebar beside the
@@ -6758,10 +6780,13 @@ impl App {
         self.rail_width() + self.sidebar_beside().unwrap_or(0) + self.left_gap()
     }
 
-    /// The pane's width beside the file.
+    /// The pane's width beside the file, or all there is where the file has no room.
     fn pane_width(&self) -> u16 {
-        self.dock
-            .width_in(self.view.size.0.saturating_sub(self.frame_width()))
+        let room = self.view.size.0.saturating_sub(self.frame_width());
+        if self.pane_alone() {
+            return room;
+        }
+        self.dock.width_in(room)
     }
 
     /// Where the frame starts: the window's left edge, or the pane's right where that stands
@@ -6844,8 +6869,13 @@ impl App {
     }
 
     /// Whether a button at the start of the tabs opens the sidebar: where it's a drawer, and
-    /// where the views went with a sidebar that's closed.
+    /// where the views went with a sidebar that's closed. With the pane over all of the file
+    /// there are no tabs for it to start: it stood over the pane's first icon in a short
+    /// window, and took the press meant for the first tab of a maximized one (#289).
     fn sidebar_button(&self) -> bool {
+        if self.main_area().w == 0 {
+            return false;
+        }
         let closed = self.views_on_top() && self.sidebar_frame().is_none();
         self.compact() || ((closed || self.button_at_tabs()) && self.view.maximized.is_none())
     }
@@ -7070,9 +7100,8 @@ impl App {
         if self.view.maximized.is_some() {
             return false;
         }
-        let room = self.view.size.0.saturating_sub(self.frame_width());
         let chosen = self.dock.open && self.dock.under;
-        (chosen || self.dock.too_narrow(room)) && self.view.size.1 > STACK_HEIGHT
+        (chosen || self.pane_alone()) && self.view.size.1 > STACK_HEIGHT
     }
 
     /// Where the strip of file tabs stands, for tests that compare it with a state window's.
@@ -7095,10 +7124,10 @@ impl App {
             0
         };
         let actions = self.pane_actions();
-        let shared = actions
-            .iter()
-            .filter(|(cell, ..)| cell.y == main.y && cell.x >= main.x && cell.x < main.right())
-            .map(|(cell, ..)| cell.x)
+        let shared = (actions.iter().map(|(cell, ..)| *cell))
+            .chain(self.show_pane())
+            .filter(|cell| cell.y == main.y && cell.x >= main.x && cell.x < main.right())
+            .map(|cell| cell.x)
             .min();
         let end = shared.map_or(main.right(), |x| x - ACTION_MARGIN);
         let width = end.saturating_sub(main.x + inset);
@@ -7106,12 +7135,13 @@ impl App {
     }
 
     /// The icons at the top right, each with where it stands. Docked, the panels' icons
-    /// lead the pane's header instead.
+    /// lead the header of a pane under the file instead. Where one tab hasn't room beside
+    /// them, under 31 columns, they go together.
     fn pane_actions(&self) -> Vec<(Rect, Icon, Command, &'static str)> {
         if self.agents_layout() {
             return vec![];
         }
-        if self.docked() {
+        if self.icons_lead() {
             return self.docked_actions();
         }
         // With the pane at the left, the icons stand over the file's tabs.
@@ -7160,13 +7190,17 @@ impl App {
 
     /// The button that shows a hidden side pane, where the one that hides it stands while
     /// it shows, so there's always something in view that brings the pane back. Docked, the
-    /// panel's own toggle does that.
+    /// panel's own toggle does that. It stands in the corner whether or not the five icons
+    /// have room before it.
     fn show_pane(&self) -> Option<Rect> {
-        if self.docked() || (self.dock.open && !self.pane_toggle_in_corner()) {
+        if self.agents_layout()
+            || self.icons_lead()
+            || (self.dock.open && !self.pane_toggle_in_corner())
+        {
             return None;
         }
-        let last = self.pane_actions().last()?.0;
-        Some(Rect::new(last.right() + ACTION_MARGIN, 0, PANE_CLOSE, 1))
+        let x = self.view.size.0.checked_sub(PANE_CLOSE + ACTION_END)?;
+        Some(Rect::new(x, 0, PANE_CLOSE, 1))
     }
 
     /// Whether the button that hides the pane stands at the top right, where the one that
@@ -7226,7 +7260,7 @@ impl App {
     /// one after them that parts them from the tabs.
     fn panel_lead(&self, area: Rect) -> u16 {
         // Wider, the icons at the top right may share the pane's row, but don't lead it.
-        if !self.docked() {
+        if !self.icons_lead() {
             return 0;
         }
         let actions = self.pane_actions();
@@ -7327,21 +7361,6 @@ impl App {
         }
     }
 
-    /// The ground the icons at the top right stand on: their row's own, read just left of
-    /// them, so the cluster is one piece of whatever that row is, a tab bar or the Task page's
-    /// header, with no box behind each icon.
-    fn action_ground(&self, grid: &Grid) -> Style {
-        let actions = self.pane_actions();
-        let first = actions.iter().filter(|a| a.0.y == 0).map(|a| a.0.x).min();
-        let bg = first
-            .filter(|x| *x > 0 && *x <= grid.width())
-            .map_or(self.view.theme.tab.bg, |x| grid.cell(x - 1, 0).style.bg);
-        Style {
-            bg,
-            ..self.view.theme.tab
-        }
-    }
-
     fn draw_pane_actions(&self, grid: &mut Grid) {
         self.draw_actions(grid, false);
     }
@@ -7361,8 +7380,11 @@ impl App {
 
     /// The icons, or with `drawer_open` those the drawer over the file leaves in view.
     fn draw_actions(&self, grid: &mut Grid, drawer_open: bool) {
-        let ground = self.action_ground(grid);
         let theme = &self.view.theme;
+        // Every row the icons stand in, a strip of files', a page's or the pane's, is a tab
+        // strip's colour. Read off the cell before them, it was the frame's where they led
+        // the row, in a dark box (#289).
+        let ground = theme.tab;
         // The button that shows a hidden pane stands just where the one that hides it does,
         // half a column left of its cell's middle, with that button's chip: the window with
         // its side in outline, or its foot when the pane stands under the file.
@@ -7405,11 +7427,12 @@ impl App {
         for (cell, icon, command, _) in actions {
             let hovered = self.view.hover.is_some_and(|h| cell.contains(h.0, h.1));
             let on = self.action_on(command);
-            // Docked, the panels' icons lead the pane's header, on its ground.
-            let ground = if cell.y == 0 { ground } else { theme.tab };
             grid.fill(cell, ground);
             // Docked, the view showing is named beside its icon, on a tab as its own was.
-            let label = self.docked().then(|| self.panel_label(command)).flatten();
+            let label = self
+                .icons_lead()
+                .then(|| self.panel_label(command))
+                .flatten();
             if let Some(label) = label {
                 // A chip between two rules left only two pixels around the
                 // mark. Use the accent on the mark and name, as in Desktop.
@@ -7777,7 +7800,7 @@ impl App {
                 // would find it: they wait for the dialog drawn at this one.
                 self.forget_dialog_layouts();
                 self.forget_shown_rows();
-                self.dock.docked = self.docked();
+                self.measure_header();
                 self.agents.docked = self.docked();
             }
             Event::Tick => self.tick(),
@@ -19515,28 +19538,7 @@ impl App {
         let theme = &self.view.theme;
         // One colour for the pane whatever it shows, a view or a session.
         grid.fill(area, theme.sidebar);
-        let threads = self.open_threads();
-        self.dock.comment_count.set(threads.len());
-        let actions = self.pane_actions();
-        // What stands at the top right over this row: the icons, or docked, the toggle.
-        let docked = self.docked();
-        let held = actions
-            .iter()
-            .filter(|(cell, _, command, _)| {
-                let top_right = !docked || *command == Command::TogglePanel;
-                top_right && cell.x >= area.x && cell.x < area.right() && cell.y == area.y
-            })
-            .map(|(cell, ..)| cell.x)
-            .min();
-        // With the pane at the left its button stands at the top right, not at its row's end.
-        let corner = self.pane_toggle_in_corner();
-        let close = if corner { ACTION_MARGIN } else { PANE_CLOSE };
-        let end = held.map_or(area.right().saturating_sub(close), |x| x - ACTION_MARGIN);
-        self.dock.tabs_end.set(end);
-        let air = if held.is_some() { ACTION_MARGIN } else { 0 };
-        self.dock.icons_air.set(air);
-        self.dock.tabs_flush.set(self.dock_under());
-        self.dock.on_left.set(corner);
+        self.measure_header();
         let maximized = self.view.maximized == Some(Maximized::Pane);
         // A line under the pane's tabs and the icons after them, as the file's tabs and the
         // views have: beside the file the three are level, one line across the window's top.
@@ -19591,6 +19593,44 @@ impl App {
             // Which covered the start of the line under the pane's tabs.
             grid.hairline(self.pane_rule(area), self.view.theme.border);
         }
+    }
+
+    /// Works out the pane's header for the window in `App::view`, which the pane's tabs are
+    /// drawn and pressed by. The pane is one for every window and each has a header of its
+    /// own, so it's done as a window is drawn, and as it comes in (`enter_view`): a press was
+    /// read by the measures of the window drawn last (codex-review on #289).
+    fn measure_header(&self) {
+        // The comments on the file this window has in front, which the Comments tab is as wide as.
+        self.dock.comment_count.set(self.open_threads().len());
+        let docked = self.icons_lead();
+        self.dock.icons_lead.set(docked);
+        let Some(area) = self.dock_area() else {
+            return;
+        };
+        let actions = self.pane_actions();
+        // What stands at the top right over this row: the icons, or docked, the toggle.
+        let held = actions
+            .iter()
+            .filter(|(cell, _, command, _)| {
+                let top_right = !docked || *command == Command::TogglePanel;
+                top_right && cell.x >= area.x && cell.x < area.right() && cell.y == area.y
+            })
+            .map(|(cell, ..)| cell.x)
+            .min();
+        // With the pane at the left its button stands at the top right, not at its row's end.
+        // Over the window's full width that is this row's end too, and its room is kept there.
+        let corner = self.pane_toggle_in_corner();
+        let close = if self.pane_on_left() {
+            ACTION_MARGIN
+        } else {
+            PANE_CLOSE
+        };
+        let end = held.map_or(area.right().saturating_sub(close), |x| x - ACTION_MARGIN);
+        self.dock.tabs_end.set(end);
+        let air = if held.is_some() { ACTION_MARGIN } else { 0 };
+        self.dock.icons_air.set(air);
+        self.dock.tabs_flush.set(self.dock_under());
+        self.dock.on_left.set(corner);
     }
 
     /// The line under the pane's tab row: from where its sheet starts, half way across the
@@ -30586,10 +30626,9 @@ impl App {
                 if self.view.maximized.is_some() {
                     return Landing::Nowhere;
                 }
-                let room = self.view.size.0.saturating_sub(self.frame_width());
                 let edge = (self.view.size.0 / 12).max(6);
                 if self.dock_under() {
-                    let fits = !self.dock.too_narrow(room);
+                    let fits = !self.pane_alone();
                     let on_edge = if self.pane_side_left() {
                         x < edge
                     } else {
@@ -35910,6 +35949,8 @@ mod notes_tests;
 mod page_look_tests;
 #[cfg(test)]
 mod page_numbers_tests;
+#[cfg(test)]
+mod pane_header_tests;
 #[cfg(test)]
 mod pane_tab_tests;
 #[cfg(test)]

@@ -21619,5 +21619,89 @@
     "title": "A result that comes as its tab closes is asked about (#304)",
     "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
     "passes": true
+  },
+  {
+    "id": "pane-top-row-header",
+    "milestone": 17,
+    "title": "A pane whose header is the window's top row keeps its tabs at the left and its icons and one hide button at the right end, each drawn once on the row's colour, at every width (#289)",
+    "test": "a_pane_on_the_top_row_keeps_its_icons_at_the_right_end_at_every_width",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-header-cells",
+    "milestone": 17,
+    "title": "On cells a narrow pane on the window's top row has the same header, on one ground (#289)",
+    "test": "on_cells_a_pane_on_the_top_row_has_one_ground_and_its_icons_at_the_right",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-press",
+    "milestone": 17,
+    "title": "The one control at the end of a narrow top-row pane hides it, and its icons bring their views as tabs (#289)",
+    "test": "a_press_at_the_end_of_a_top_row_pane_hides_it_and_its_icons_work",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-short",
+    "milestone": 17,
+    "title": "A window too narrow and too short to stack the pane gives it the top row's header too (#289)",
+    "test": "a_short_window_gives_the_pane_the_top_row_and_its_icons_the_right_end",
+    "passes": true
+  },
+  {
+    "id": "pane-docked-under-once",
+    "milestone": 17,
+    "title": "A docked pane under the file draws each icon once, on its row's own ground (#289)",
+    "test": "a_docked_pane_under_the_file_draws_each_icon_once_on_its_rows_ground",
+    "passes": true
+  },
+  {
+    "id": "pane-top-row-least",
+    "milestone": 17,
+    "title": "Under 31 columns the five icons of a top-row pane go together, and the button that hides it stays (#289)",
+    "test": "under_31_columns_the_five_icons_go_together_and_the_hide_button_stays",
+    "passes": true
+  },
+  {
+    "id": "pane-full-width-either-side",
+    "milestone": 17,
+    "title": "A pane with a short docked window to itself has the same header, icons and hide button with Side pane on Left as on Right (#289)",
+    "test": "a_short_docked_windows_pane_has_the_same_header_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "pane-full-width-past-80",
+    "milestone": 17,
+    "title": "So it is in a short window past 80 columns, where Left had neither icons nor a hide button (#289)",
+    "test": "a_short_window_past_80_columns_has_the_same_header_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "pane-narrow-hide-either-side",
+    "milestone": 17,
+    "title": "A maximized pane too narrow for the five icons keeps the button that hides it, on either side and both tiers (#289)",
+    "test": "a_maximized_pane_too_narrow_for_the_five_can_be_hidden_on_either_side",
+    "passes": true
+  },
+  {
+    "id": "pane-left-narrow-file-hide",
+    "milestone": 17,
+    "title": "A pane at the left beside a file too narrow for the five icons can still be hidden from the corner (#289)",
+    "test": "a_left_pane_beside_a_narrow_file_can_still_be_hidden",
+    "passes": true
+  },
+  {
+    "id": "pane-header-per-window",
+    "milestone": 17,
+    "title": "A press in one window is read by that window's own pane header, though another window was drawn last (#289)",
+    "test": "a_press_is_read_by_its_own_windows_header_after_another_was_drawn",
+    "passes": true
+  },
+  {
+    "id": "pane-header-own-count",
+    "milestone": 17,
+    "title": "A press in one window goes by the comments on its own file, which the Comments tab is as wide as, though another window was drawn last (#289)",
+    "test": "a_press_goes_by_its_own_windows_count_of_comments_after_another_was_drawn",
+    "passes": true
   }
 ]

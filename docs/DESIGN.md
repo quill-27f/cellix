@@ -2940,6 +2940,20 @@ them only where every tab behind has room for a letter and the "…"; with less,
 the state stand side by side in its middle, on every tab behind alike: letters didn't tell
 Comments from Codex, and the marks do. Where there are pictures the Agents tab has the mark its icon at the
 top right has, and is cut short as an agent's tab is, its mark kept.
+Where the pane has the window's top row its header is the same at every width: the tabs from
+the pane's left inset, the + and the button that maximizes, then the five icons and the button
+that hides the pane at the right end, on the row's own colour. That's the pane maximized, or in
+a window with no room beside it and too short to stand it under the file. It's the same with
+Side pane on Left, since a pane with the window to itself has no side. Under 80 columns only the
+room shrinks, and it goes in this order: the tabs behind are cut, then stand at their marks, and
+the maximize button and the +
+give way as above, then the tab in front stands alone with its chevron; the icons stay until one tab
+hasn't 14 columns beside them, in a window under 31, where the five go together and the button
+that hides the pane stays: nothing that takes the five takes it. Under a file, under 80 columns, the five lead the pane's own header,
+as in VS Code's panel, and the top right keeps one icon that shows or hides the pane. That
+header was used maximized too up to 0.41.3, where the icons led the row in a dark box and the
+corner's icon was drawn over the hide button (the person's Desktop, two workspaces side by
+side, 2026-12-24). The icons' ground is the tab row's, never read off the cell beside them.
 The page's menu folds formatting and inserting into Format › and Insert ›, and the agents
 panel gives each agent one row under two lines of how-to. At every width a page keeps a
 cell for a comment's ◆ and one for a change's bar, and a long page scrolls past its end

@@ -506,6 +506,8 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "split-menu"
         | "split-menu-on"
         | "split-chooser"
+        | "split-pane"
+        | "split-pane-light"
         | "focus"
         | "dock"
         | "details"
@@ -1078,7 +1080,8 @@ if __name__ == "__main__":
                     app.tabs[0].entry = saved.clone();
                     app.browse_machine(saved, ctx);
                 }
-                "dock" | "split" | "exit" | "split-menu" | "split-menu-on" | "split-chooser" => {
+                "dock" | "split" | "exit" | "split-menu" | "split-menu-on" | "split-chooser"
+                | "split-pane" | "split-pane-light" => {
                     let mut shell = Terminal::new(
                         Profile::Shell {
                             executable: "/bin/sh".into(),
@@ -1140,6 +1143,11 @@ if __name__ == "__main__":
                             "split-chooser" => {
                                 app.toggle_split();
                                 app.show_split_menu(ctx, Some(1));
+                            }
+                            // A half that is all side pane, its header the half's top row (#289).
+                            "split-pane" | "split-pane-light" => {
+                                maximize_pane(ctx, &mut app.tabs[0].client);
+                                app.toggle_split();
                             }
                             _ => app.toggle_split(),
                         }
@@ -1730,6 +1738,16 @@ fn lay_out_window(ctx: &Context, app: &mut Desktop) {
             view.layout()
         );
         std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+/// Opens a terminal in the side pane and gives the pane the whole window.
+fn maximize_pane(ctx: &Context, client: &mut Terminal) {
+    use cellix_wire::{ClientMsg, WireCommand};
+    for command in ["View: Toggle Terminal", "View: Toggle Maximized Side Pane"] {
+        let view = client.visual_view().expect("direct connection");
+        assert!(view.send(&ClientMsg::Command(WireCommand::Run(command.into()))));
+        settle(ctx, client);
     }
 }
 

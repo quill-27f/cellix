@@ -825,13 +825,13 @@ impl App {
         self.update_settings_client();
         self.dock.open = self.view.dock_open;
         self.dock.focused = self.view.dock_focused;
-        self.dock.docked = self.docked();
         self.agents.docked = self.docked();
         let measure = self.view.measure.clone();
         let same = (self.dock.measure.as_ref()).is_some_and(|m| Rc::ptr_eq(m, &measure));
         if !same {
             self.set_measure(measure);
         }
+        self.measure_header();
         self.apply_theme();
     }
 
