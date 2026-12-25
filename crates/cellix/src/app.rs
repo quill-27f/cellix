@@ -51040,11 +51040,9 @@ chmod +x terminal-browser"#,
         fs::create_dir_all(&aside).unwrap();
         fs::set_permissions(&aside, fs::Permissions::from_mode(0o700)).unwrap();
         for key in ["1-1", "2-2"] {
-            fs::write(
-                aside.join(format!("{key}.json")),
-                serde_json::to_string(&job).unwrap(),
-            )
-            .unwrap();
+            // As a move leaves it: its host's own notes, with the token that host says.
+            let notes = folder.join(format!("{key}.json"));
+            fs::copy(notes, aside.join(format!("{key}.json"))).unwrap();
             fs::write(aside.join(format!("{key}.unsure")), "").unwrap();
         }
         app.rejoin_sessions();

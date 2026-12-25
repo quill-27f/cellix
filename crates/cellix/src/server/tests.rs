@@ -5475,8 +5475,10 @@ impl Stopping {
         let mut core = Core::new(app, None);
         for n in 0..agents {
             // Its own number and its host's, which started it.
+            // Nothing it's sent is echoed. Linux echoes all of it, and with the server held, its
+            // host's word that it ended stayed queued behind that as the host was held again.
             let script = format!(
-                "echo $$ $PPID > '{0}/new-{n}'; mv '{0}/new-{n}' '{0}/agent-{n}'; \
+                "stty -echo; echo $$ $PPID > '{0}/new-{n}'; mv '{0}/new-{n}' '{0}/agent-{n}'; \
                  i=0; while [ -d '{0}' ] && [ ! -e '{0}/done' ] && [ $i -lt 2400 ]; do \
                  i=$((i+1)); sleep 0.05; done",
                 place.display()
