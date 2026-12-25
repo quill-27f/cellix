@@ -9658,3 +9658,8 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - Run on 9f35c709d: Linux, 195 lib tests, the hot path, 23 PTY tests. On the Mac the same product code (07b4452fc) had 195 lib tests, Clippy and fmt green, and 21 of 22 PTY tests, the card test above being the one; 9f35c709d itself had 195 lib tests and 23 of 23 PTY tests green, and the five changed tests 30 of 30 more, two at a time.
 - Later (#335): a test's wait for the button's release that runs out should fail by itself, and a broken channel isn't silence; and `measured`'s comment. If the two-workspace test's setup ever gets an earlier resize, take an offset into the trace before `window_has_cells_of`: its search for the guess reads the whole trace.
 - Not run: the whole gate, Windows, a real terminal. Next: #313, then #314 on it, for 0.41.4.
+
+## 2026-12-25 · The crossterm fork's own tests run (to-do #315; claude-leads)
+
+- Its parser holds code of Cellix's, and its tests were switched off (`test = false`), so nothing could say that 9 of them had been out of date since `CSI_U` marked the keys that come as `CSI … u`. They look for that mark now, and all run with the rest, in a home of their own like every test build.
+- Run on 2026-12-25, on the Mac and in the Linux container: the fork's 105 tests green (7 of upstream's are marked ignored), and `every_test_build_stands_in_a_home_of_its_own`, which covers the fork now.

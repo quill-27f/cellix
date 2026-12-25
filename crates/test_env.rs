@@ -95,9 +95,13 @@ extern "C" fn stand_in() {
     // zsh, a Mac's own shell, asks a new user's questions in a home with no .zshrc, and they
     // take what a test types.
     let zshrc = home.join(".zshrc");
-    if !zshrc.exists()
-        && let Err(error) = std::fs::write(&zshrc, "")
-    {
+    // Without a let chain: the crossterm fork's edition has none.
+    let there = if zshrc.exists() {
+        Ok(())
+    } else {
+        std::fs::write(&zshrc, "")
+    };
+    if let Err(error) = there {
         refuse(&format!("{}: {error}", zshrc.display()));
     }
     let set = |name: &str, value: &Path| {

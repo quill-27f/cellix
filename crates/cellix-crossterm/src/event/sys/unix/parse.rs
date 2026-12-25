@@ -880,6 +880,17 @@ mod tests {
 
     use super::*;
 
+    // cellix-crossterm: a key's sequence of this kind is marked as one, which these tests of
+    // upstream's don't know. Looked for here, and taken off for them.
+    fn parse_csi_u_encoded_key_code(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
+        let mut event = super::parse_csi_u_encoded_key_code(buffer)?;
+        if let Some(InternalEvent::Event(Event::Key(key))) = &mut event {
+            assert!(key.state.contains(KeyEventState::CSI_U), "{key:?}");
+            key.state.remove(KeyEventState::CSI_U);
+        }
+        Ok(event)
+    }
+
     #[test]
     fn test_esc_key() {
         assert_eq!(
@@ -1467,21 +1478,20 @@ mod tests {
 
     #[test]
     fn test_parse_csi_u_with_shifted_keycode() {
+        // cellix-crossterm: marked as a key's sequence of this kind.
+        let marked = |key| {
+            let alt = KeyModifiers::ALT;
+            KeyEvent::new_with_kind_and_state(key, alt, KeyEventKind::Press, KeyEventState::CSI_U)
+        };
         assert_eq!(
             // A-S-9 is equivalent to A-(
             parse_event(b"\x1B[57:40;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('('),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(marked(KeyCode::Char('('))))),
         );
         assert_eq!(
             // A-S-minus is equivalent to A-_
             parse_event(b"\x1B[45:95;4u", false).unwrap(),
-            Some(InternalEvent::Event(Event::Key(KeyEvent::new(
-                KeyCode::Char('_'),
-                KeyModifiers::ALT,
-            )))),
+            Some(InternalEvent::Event(Event::Key(marked(KeyCode::Char('_'))))),
         );
     }
 

@@ -152,8 +152,7 @@ mod every_test_build {
         let mut packages = listed(root.join("crates"));
         packages.push(root.join("desktop"));
         for package in packages {
-            // Vendored, and has no tests of Cellix's.
-            if package.ends_with("cellix-crossterm") || !package.join("Cargo.toml").is_file() {
+            if !package.join("Cargo.toml").is_file() {
                 continue;
             }
             roots.extend(

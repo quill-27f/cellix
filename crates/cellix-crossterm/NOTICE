@@ -28,8 +28,9 @@ it's used.
   event, as upstream.
 
 What else differs from crossterm's package: its examples, CHANGELOG and docs are left out, with
-the dev-dependencies only the examples used. Its own tests and doc tests aren't run
-(Cargo.toml says `test = false` and `doctest = false`), though Clippy checks they build. Its
+the dev-dependencies only the examples used. Its doc tests aren't run
+(`doctest = false` in Cargo.toml). Its own tests are, and those of `CSI ... u` keys look for the mark
+that Cellix's KeyEventState::CSI_U puts on them. Its
 warnings and Clippy's are allowed, so its code stays as it was.
 
 Cellix carries this fork until crossterm has both, then goes back to crossterm.
