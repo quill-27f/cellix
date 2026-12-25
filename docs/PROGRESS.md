@@ -9571,3 +9571,10 @@ From ui-expert's 0.39 tour review; claude-2's calls. Rebased onto 0.40.0 (8ceaee
 - A write to an open notebook is checked cell by cell and refused with which one and why. A cell that can't be read keeps its JSON when its notebook is saved.
 - A notebook's page with words outside its cells, as after Select All and typing or in a line under a code cell's fence, was saved with no cells or without those words. Save, auto save and an agent's read and write refuse it now, and say that Undo helps. Auto save says why it couldn't save, once for the same words.
 - Left: a notebook is read twice as it opens, so a change between the two can bind one's page to the other's file; that's #208's `Buffer::holding`, which this depends on. Both writers still write in place (#208). Not run: Linux, Windows.
+
+## 2026-12-25 · Track Changes leaves notebooks alone (#311, claude-writes)
+
+- With Track Changes on, a notebook changed outside twice got its JSON in the page, and Save wrote that over the notebook. Suggestions, an agent's or the person's own typing, also stood inside the code of its cells, where Accept and Reject don't see them and Save writes them. In 0.41.2.
+- A notebook has no suggestions now. Changed outside, it follows its file, or, with unsaved edits, keeps them and says it changed on disk, as without Track Changes. Typing is a plain edit. Turning Track Changes on there says it doesn't cover notebooks yet, and one that had it on says so at its next change. Apply as Suggestion on an agent's rewrite is refused there too, and Accept Rewrite puts it in.
+- Left as #319: suggestions in notebooks done right. An earlier try, never compiled, is at `refs/claude-writes/for-319`, and codex-review's points on it: marks inside a code cell can't be settled; two cells turned round look the same by their markers and would get each other's ids and results; a decision must hold across a third change.
+- Not run: Linux, Windows.

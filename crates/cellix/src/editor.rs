@@ -319,6 +319,9 @@ pub struct Editor {
     pub scrollbar_clear: Cell<f32>,
     /// Whether typing here is kept as suggested changes.
     pub tracking: bool,
+    /// A notebook Track Changes was on for, before it left notebooks alone: said once, as the
+    /// file next changes outside.
+    pub tracked_before: bool,
     /// The suggestions in the text, for the revision they were found at: every frame asks
     /// for them, for the chips by one and the row that counts them.
     suggestions: RefCell<Option<(u64, Rc<[Change]>)>>,
@@ -669,6 +672,7 @@ impl Editor {
             view_width: Cell::new(0),
             scrollbar_clear: Cell::new(0.0),
             tracking: false,
+            tracked_before: false,
             suggestions: RefCell::new(None),
             agent_review: None,
             words: Cell::new(None),

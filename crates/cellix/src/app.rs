@@ -3266,7 +3266,10 @@ impl App {
         }
         // Track Changes stays as it was left for this document.
         let relative = self.relative(path);
-        editor.tracking = editor.rendered && self.tracked_files().contains(&relative);
+        let tracked = editor.rendered && self.tracked_files().contains(&relative);
+        // Not a notebook's: its marks would stand in the code of its cells (#311, #319).
+        editor.tracking = tracked && editor.notebook.is_none();
+        editor.tracked_before = tracked && editor.notebook.is_some();
         self.load_committed(&mut editor);
         self.editors.push(editor);
         self.set_active(self.editors.len() - 1);
@@ -7947,7 +7950,20 @@ impl App {
                 note = Some(match editor.reload() {
                     Ok(()) => {
                         reloaded.extend(editor.buffer.path().map(Path::to_path_buf));
-                        format!("Reloaded {}", editor.title())
+                        let name = editor.title();
+                        // Review has it only where git has an earlier one to compare with.
+                        let where_to = match editor.committed {
+                            Some(_) => ", and Review shows what changed",
+                            None => "",
+                        };
+                        if std::mem::take(&mut editor.tracked_before) {
+                            format!(
+                                "Reloaded {name} without suggestions: Track Changes doesn't cover \
+                                 notebooks yet{where_to}"
+                            )
+                        } else {
+                            format!("Reloaded {name}")
+                        }
                     }
                     Err(e) => format!("Could not reload {}: {e}", editor.title()),
                 });
@@ -13992,7 +14008,9 @@ impl App {
                 });
             }
             Command::ToggleTracking => {
-                if let Some(editor) = self.editor_mut() {
+                if (self.editors.get(self.active())).is_some_and(|e| e.notebook.is_some()) {
+                    self.say("Track Changes doesn't cover notebooks yet");
+                } else if let Some(editor) = self.editor_mut() {
                     let saved = !editor.buffer.is_dirty();
                     let on = editor.toggle_tracking();
                     // A paper gains `\\usepackage{changes}`; saved before, saved after, so an
@@ -21815,6 +21833,11 @@ impl App {
         let Some(editor) = self.editor_mut() else {
             return;
         };
+        // Its marks would stand in the code of a cell, which runs (#311, #319).
+        if !accept && editor.notebook.is_some() {
+            self.say("A notebook takes no suggestions yet. Accept Rewrite puts it in");
+            return;
+        }
         // The words as they read now, all of them, over every line they take: on its line,
         // else wherever they're nearest it. Only the quote's first line was replaced, with
         // the whole rewrite, which left the rest of a hard-wrapped selection behind.
@@ -54570,6 +54593,163 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             text.contains("Other words.") && !text.contains("cell_type"),
             "{text}"
         );
+    }
+
+    /// A notebook of code cells, each its source and its id.
+    fn book_of(cells: &[(&str, Option<&str>)]) -> String {
+        let cells: Vec<Value> = (cells.iter())
+            .map(|(source, id)| {
+                let mut cell = serde_json::json!({"cell_type": "code", "execution_count": null,
+                    "metadata": {}, "outputs": [], "source": [source]});
+                if let Some(id) = id {
+                    cell["id"] = serde_json::json!(id);
+                }
+                cell
+            })
+            .collect();
+        serde_json::json!({"cells": cells, "metadata": {}, "nbformat": 4, "nbformat_minor": 5})
+            .to_string()
+    }
+
+    /// A notebook Track Changes was on for in an earlier Cellix, open here.
+    fn tracked_book(text: &str) -> (tempfile::TempDir, App) {
+        let (dir, mut app) = project();
+        let path = dir.path().join("run.ipynb");
+        fs::write(&path, text).unwrap();
+        app.keep_tracked_files(&["run.ipynb".to_string()]);
+        app.open(&path).unwrap();
+        (dir, app)
+    }
+
+    /// `text` as Cellix writes a notebook.
+    fn as_written(text: &str) -> String {
+        let book = Notebook::read(text).unwrap();
+        book.write(&book.page())
+    }
+
+    /// A notebook changed outside, twice, its cells turned round too, is shown as its file has
+    /// it: with Track Changes on, the second change put its JSON in the page, and Save then
+    /// wrote that over the notebook, and suggestions stood in the code of its cells (#311).
+    #[test]
+    fn a_tracked_notebook_changed_twice_is_saved_as_its_file_has_it() {
+        for auto in [false, true] {
+            let ids = (Some("a"), Some("b"));
+            let (dir, mut app) = tracked_book(&book_of(&[("one()", ids.0), ("two()", ids.1)]));
+            app.clock = crate::clock::Clock::stopped();
+            let path = dir.path().join("run.ipynb");
+            let changes = [
+                book_of(&[("one(2)", ids.0), ("two()", ids.1)]),
+                book_of(&[("two()", ids.1), ("one(3)", ids.0)]),
+            ];
+            for (nth, change) in changes.iter().enumerate() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                fs::write(&path, as_written(change)).unwrap();
+                app.handle(Event::Tick);
+                let page = app.active_text().unwrap();
+                assert_eq!(page, Notebook::read(change).unwrap().page());
+                assert!(!app.editors[0].buffer.is_dirty());
+                let said = app.message.borrow().clone();
+                assert_eq!(said.contains("doesn't cover notebooks"), nth == 0, "{said}");
+            }
+            let (x, y) = find(&screen(&app), "one(3)");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            if auto {
+                app.settings.auto_save = Some("after_delay".to_string());
+                app.settings.auto_save_delay = Some(50);
+                app.handle(Event::Tick);
+                app.clock.advance(std::time::Duration::from_millis(120));
+                app.handle(Event::Tick);
+            } else {
+                app.run(Command::Save);
+            }
+            let wanted = as_written(&book_of(&[("two()", ids.1), ("xone(3)", ids.0)]));
+            assert_eq!(
+                fs::read_to_string(&path).unwrap(),
+                wanted,
+                "auto save: {auto}"
+            );
+        }
+    }
+
+    /// With unsaved edits it says it changed on disk and keeps them, tracked before or not (#311).
+    #[test]
+    fn a_tracked_notebook_with_unsaved_edits_keeps_them_and_says_it_changed() {
+        let (dir, mut app) = tracked_book(&book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        let mine = app.active_text().unwrap();
+        assert!(mine.contains("xone()") && !mine.contains("{++"), "{mine}");
+        for change in ["one(2)", "one(3)"] {
+            let theirs = book_of(&[(change, Some("a"))]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            fs::write(&path, &theirs).unwrap();
+            app.handle(Event::Tick);
+            assert_eq!(app.active_text().unwrap(), mine);
+            assert!(app.editors[0].conflict);
+            assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
+        }
+    }
+
+    /// Typing in a cell is a plain edit whether Track Changes was on before or is asked for now,
+    /// which says it isn't for notebooks: marks went into the code, and Save wrote them (#311).
+    #[test]
+    fn typing_in_a_tracked_notebook_makes_no_marks_in_its_code() {
+        for asked in [false, true] {
+            let book = book_of(&[("one()", Some("a"))]);
+            let (dir, mut app) = if asked {
+                data_app("run.ipynb", &book)
+            } else {
+                tracked_book(&book)
+            };
+            if asked {
+                app.run(Command::ToggleTracking);
+                let said = app.message.borrow().clone();
+                assert_eq!(said, "Track Changes doesn't cover notebooks yet");
+                assert!(app.tracked_files().is_empty());
+            }
+            let (x, y) = find(&screen(&app), "one()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            app.handle(Event::Paste("y".to_string()));
+            app.run(Command::Save);
+            let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+            assert_eq!(saved, as_written(&book_of(&[("xyone()", Some("a"))])));
+        }
+    }
+
+    /// Apply as Suggestion on an agent's rewrite of a notebook's code changes nothing and says
+    /// what does: its marks stood in code that runs. Accept Rewrite puts the code in (#311).
+    #[test]
+    fn a_rewrite_is_never_put_in_a_notebook_as_a_suggestion() {
+        let book = book_of(&[("one()", Some("a"))]);
+        let (dir, mut app) = data_app("run.ipynb", &book);
+        let page = app.active_text().unwrap();
+        let line = page.lines().position(|l| l == "one()").unwrap() + 1;
+        app.threads.push(Thread {
+            id: 1,
+            file: "run.ipynb".to_string(),
+            line,
+            quote: "one()".to_string(),
+            text: "Say how many".to_string(),
+            replies: vec![Reply::new(
+                "Claude Code".to_string(),
+                "Rewrite: one(2)".to_string(),
+            )],
+            ..Thread::default()
+        });
+        app.apply_rewrite(1, false);
+        assert_eq!(app.active_text().unwrap(), page);
+        assert!(!app.editors[0].buffer.is_dirty());
+        let said = app.message.borrow().clone();
+        assert!(said.contains("Accept Rewrite puts it in"), "{said}");
+        assert_eq!(app.threads[0].replies.len(), 1);
+        app.apply_rewrite(1, true);
+        app.run(Command::Save);
+        let saved = fs::read_to_string(dir.path().join("run.ipynb")).unwrap();
+        assert_eq!(saved, as_written(&book_of(&[("one(2)", Some("a"))])));
     }
 
     /// A stand-in for the kernel's runner that speaks its side of the conversation.

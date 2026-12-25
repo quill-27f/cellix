@@ -21311,5 +21311,33 @@
     "title": "What an ACP agent was given stays small however often it reads (#304)",
     "test": "what_an_agent_was_given_stays_small_however_often_it_reads",
     "passes": true
+  },
+  {
+    "id": "tracked-notebook-twice",
+    "milestone": 17,
+    "title": "A tracked notebook changed twice is saved as its file has it (#311)",
+    "test": "a_tracked_notebook_changed_twice_is_saved_as_its_file_has_it",
+    "passes": true
+  },
+  {
+    "id": "tracked-notebook-unsaved",
+    "milestone": 17,
+    "title": "A tracked notebook with unsaved edits keeps them and says it changed (#311)",
+    "test": "a_tracked_notebook_with_unsaved_edits_keeps_them_and_says_it_changed",
+    "passes": true
+  },
+  {
+    "id": "tracked-notebook-typing",
+    "milestone": 17,
+    "title": "Typing in a tracked notebook makes no marks in its code (#311)",
+    "test": "typing_in_a_tracked_notebook_makes_no_marks_in_its_code",
+    "passes": true
+  },
+  {
+    "id": "notebook-no-suggestion",
+    "milestone": 17,
+    "title": "A rewrite is never put in a notebook as a suggestion (#311)",
+    "test": "a_rewrite_is_never_put_in_a_notebook_as_a_suggestion",
+    "passes": true
   }
 ]

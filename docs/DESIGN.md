@@ -1354,7 +1354,8 @@ to the last: under the space at an insertion's end it ran on under the next word
 wide as its words are set; its dashes are the cell tier's (in 0.11.0 they were drawn over a shorter
 hairline too, a line that changed colour part way and stopped short in a wide pane). Track Changes
 keeps edits as suggestions in the text itself, as CriticMarkup or the `changes` package, so they
-travel with the file and any tool, agents included, can read them.
+travel with the file and any tool, agents included, can read them. Not in a notebook yet: marks
+would stand in the code of its cells, which runs (#311, #319).
 
 A suggestion is settled where it stands. While the caret is in one, or the pointer is on one,
 Reject and Accept stand over its first row from where it starts, Review's two words for the same
