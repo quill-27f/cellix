@@ -1132,6 +1132,10 @@ impl Team {
                     let error = "an agent can't send to itself";
                     return answer(&reply, Answer::fail(code::USAGE, error));
                 }
+                // Before it's wrapped for the agent, which says whose it is and isn't blank.
+                if let Some(refused) = refuse_blank(&text) {
+                    return answer(&reply, refused);
+                }
                 let text = as_sent(sessions, &caller, index, &text);
                 let then = if wait {
                     Then::Wait
@@ -1526,11 +1530,10 @@ impl Team {
             answer(&pending.reply, Answer::fail(code::FAILED, error));
             return None;
         };
-        // Nothing of it would be typed, and its Enter would send what the person has begun.
-        if typed.is_none() && !text.is_empty() && crate::dock::pasteable(&text).trim().is_empty() {
-            let error = "nothing in that message can be typed: it's blank without its control \
-                         characters";
-            answer(&pending.reply, Answer::fail(code::USAGE, error));
+        if typed.is_none()
+            && let Some(refused) = refuse_blank(&text)
+        {
+            answer(&pending.reply, refused);
             return None;
         }
         let (quiet, draft) = (self.quiet, self.draft);
@@ -2433,6 +2436,14 @@ fn parents<'a>(
             Some((member, sessions[parent].called()?.to_string()))
         })
         .collect()
+}
+
+/// Refuses a message that's empty, or blank once what can't be typed is out of it: nothing of
+/// it would go in, and its Enter would send what the person has begun.
+fn refuse_blank(text: &str) -> Option<Answer> {
+    let error = "there's nothing in that message to type: it's blank, or control characters alone";
+    let blank = crate::dock::pasteable(text).trim().is_empty();
+    blank.then(|| Answer::fail(code::USAGE, error))
 }
 
 /// The session other agents call `name`: the running one, where one that has ended goes by

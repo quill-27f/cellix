@@ -1528,20 +1528,30 @@ mod tests {
         }
     }
 
-    /// A message that's blank once what can't be typed is out of it is refused: nothing of it
-    /// would go but its Enter, which would send what the person had begun.
+    /// A message that's empty, or blank once what can't be typed is out of it, is refused,
+    /// whoever sends it: nothing of it would go but its Enter, which would send what the person
+    /// had begun, or from an agent only the words that say whose it is.
     #[test]
     fn a_message_of_control_characters_alone_is_refused() {
-        let (_dir, mut app, fake) = project();
+        let (dir, mut app, fake) = project();
         let _lead = lead(&mut app, &fake);
+        app.start_session("Claude Code", &[fake], &[], dir.path());
+        shows_in(&mut app, "claude-2", "fake agent up");
+        let named = Caller {
+            name: Some("claude-2".into()),
+            held: None,
+            agent: true,
+        };
         let index = app.member_index("claude-1").unwrap();
         let budget = crate::dock::Budget::of(&mut app.dock.sessions[index]);
         budget.room(1 << 20);
-        for text in ["\u{1b}", "\u{1b} \u{3}\n"] {
-            let sending = call(&mut app, &Caller::default(), send("claude-1", text));
-            let said = answered(&mut app, &sending);
-            assert_eq!(said.code, code::USAGE, "{said:?}");
-            assert_eq!(budget.took(), (String::new(), 0), "{text:?}");
+        for from in [Caller::default(), named] {
+            for text in ["", " \n", "\u{1b}", "\u{1b} \u{3}\n"] {
+                let sending = call(&mut app, &from, send("claude-1", text));
+                let said = answered(&mut app, &sending);
+                assert_eq!(said.code, code::USAGE, "{said:?}");
+                assert_eq!(budget.took(), (String::new(), 0), "{text:?}");
+            }
         }
     }
 

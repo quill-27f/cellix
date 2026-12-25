@@ -25064,7 +25064,7 @@
   {
     "id": "a-blank-message-is-refused",
     "milestone": 17,
-    "title": "A message to an agent that's blank without its control characters is refused, and no Enter goes",
+    "title": "A message to an agent that's empty, or blank without its control characters, is refused whoever sends it, and no Enter goes",
     "test": "a_message_of_control_characters_alone_is_refused",
     "passes": false
   }

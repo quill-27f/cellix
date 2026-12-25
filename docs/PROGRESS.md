@@ -10395,7 +10395,7 @@ argument". An attach that was taken by a server that then went was said to have 
 ## A message's Enter stays with its text and its session (found with #324; claude-leads)
 
 - After codex-review on d3dc8c6e5. `cellix agent send` enters a message a moment after typing it, and looked the agent up by name again for that. With the session ended meanwhile, one of the same name got a bare Enter, or the ended one did. The Enter is kept for the session its text went to now, and is dropped, with the sender told, if that one has ended. A message is no longer typed into an ended session either.
-- A message of control characters alone, such as an escape, came to nothing as it was typed, and its Enter went. It's refused before anything is typed.
+- A message of control characters alone, such as an escape, came to nothing as it was typed, and its Enter went. So did an empty one, which the command refuses but the socket takes. Both are refused before anything is typed, from an agent too, whose message is wrapped in words that say whose it is.
 - Of two messages sent to one agent at once each has its own Enter as far as the window's queue goes: that held already, and has a test now.
 - Left, by reading: with both of those taken, the second text goes in before the first one's Enter, so the two are sent as one message, and the second Enter comes alone.
 - Not compiled and not run yet.
