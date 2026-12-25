@@ -35,9 +35,7 @@ mod tests;
 mod watch;
 mod words;
 
-pub use cellix_components::machine::{
-    Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace,
-};
+pub use cellix_components::machine::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
 pub use found::Found;
 pub use gauge::Gauge;
 pub use lines::lines;
@@ -111,6 +109,9 @@ pub struct Session {
     pub host: Option<ProcId>,
     /// The program held, which may be a shell or an interpreter with the agent under it.
     pub program: ProcId,
+    /// Its socket as its own host was started with it, where that leads there by a link: its
+    /// program's environment has it so.
+    pub linked: Option<PathBuf>,
 }
 
 /// A session that runs something, where what that is couldn't be told.
@@ -119,6 +120,8 @@ pub struct Unknown {
     pub socket: PathBuf,
     pub name: String,
     pub host: Option<ProcId>,
+    /// As `Session::linked`.
+    pub linked: Option<PathBuf>,
 }
 
 /// A workspace whose server runs, or that has sessions held.
@@ -332,12 +335,16 @@ fn tied(places: &[Place], tie: &Tie) -> Whose {
 
 /// The session at `socket`, where process `id` can be of it: none that started before it is.
 fn session_named(places: &[Place], socket: &Path, id: ProcId) -> Option<Whose> {
+    let names =
+        |own: &Path, linked: &Option<PathBuf>| own == socket || linked.as_deref() == Some(socket);
     places.iter().enumerate().find_map(|(at, place)| {
-        if place.unknown.iter().any(|u| u.socket == socket) {
+        let mut unknown = place.unknown.iter();
+        if unknown.any(|u| names(&u.socket, &u.linked)) {
             return Some(Whose::Unknown(Some(at)));
         }
         let mut sessions = place.sessions.iter();
-        let n = sessions.position(|s| s.socket == socket && s.program.started <= id.started)?;
+        let n = sessions
+            .position(|s| names(&s.socket, &s.linked) && s.program.started <= id.started)?;
         Some(Whose::Session(at, n))
     })
 }

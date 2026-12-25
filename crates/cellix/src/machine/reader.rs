@@ -345,11 +345,15 @@ impl<'a> Caches<'a> {
             named.servers.entry(folder).or_default().extend(ids);
         }
         for (socket, ids) in says.hosts {
-            let socket = match kept_at(&socket) {
+            let own = match kept_at(&socket) {
                 Some((at, rest)) if self.at(at) == Cache::Ours => self.base.join(rest),
-                _ => socket,
+                _ => socket.clone(),
             };
-            named.hosts.entry(socket).or_default().extend(ids);
+            if own != socket {
+                let linked = ids.iter().map(|id| (*id, socket.clone()));
+                named.linked.extend(linked);
+            }
+            named.hosts.entry(own).or_default().extend(ids);
         }
         named
     }

@@ -8295,6 +8295,7 @@ path can't be, it isn't known.
 | Says it's there, and its folder or socket is in no list | A part | A part |
 | The same, of another cache | No doubt | No doubt |
 | The sockets can't be listed | A part | The folder of sessions can't be: a part |
+| Started by a path that leads to this cache by a link | As by the path itself | The same, and what the session started and let go of is its own by either path, where it isn't older than the session |
 | Started after the look | Looked for once more, and then a part | The same |
 
 What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
@@ -8316,8 +8317,9 @@ and from then on goes by two as well. A reading that doesn't know counts for nei
 
 Desktop's page is given the same readings by `cellix --desktop-sessions machine`, a program of its own
 that Desktop starts with its own CLI while the page is up. Its first line says the lines' form, and each
-after it is one reading as JSON (`cellix_components::machine`), with nothing in it that the page
-doesn't show: no arguments, and what isn't known left out. It takes no orders, so nothing can be
+after it is one reading as JSON (`cellix_components::machine`), with what the
+page shows and what its buttons go by, a session's socket and a job's number: no arguments, and what
+isn't known left out. It takes no orders, so nothing can be
 stopped through it, and it ends at once as its input closes, which it does however Desktop goes. It's
 no word of its own because an older Cellix would take that for a file to open; this it refuses.
 

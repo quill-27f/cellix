@@ -41,6 +41,7 @@ fn session(name: &str, kind: &str, host: ProcId, program: ProcId) -> Session {
         kind: kind.into(),
         host: Some(host),
         program,
+        linked: None,
     }
 }
 
@@ -637,8 +638,8 @@ fn says(hosts: &[(&str, ProcId)]) -> Says {
     let hosts = hosts.iter();
     Says {
         hosts: hosts.map(|(at, id)| (at.into(), vec![*id])).collect(),
-        servers: HashMap::new(),
         whole: true,
+        ..Says::default()
     }
 }
 
@@ -976,6 +977,7 @@ fn a_session_that_stops_answering_keeps_its_work_from_the_others() {
         socket: claude.socket,
         name: claude.name,
         host: None,
+        linked: None,
     });
     let procs = table(&[proc(50, 1, 5, "cargo"), proc(60, 1, 5, "vite")]);
     let now = reading(Instant::now(), &procs);

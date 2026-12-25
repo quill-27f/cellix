@@ -59,6 +59,9 @@ pub(super) enum Still {
 pub(super) struct Says {
     /// The hosts by the socket each serves.
     pub hosts: HashMap<PathBuf, Vec<ProcId>>,
+    /// The socket each host was started with, where that's another path to the one it's under in
+    /// `hosts`.
+    pub linked: HashMap<ProcId, PathBuf>,
     /// The servers by the folder each runs for.
     pub servers: HashMap<PathBuf, Vec<ProcId>>,
     /// Whether every one of this user's said.
@@ -259,10 +262,12 @@ fn entry_in(
 ) {
     let Look { now, says, .. } = look;
     let name = (entry.notes.as_ref()).map_or(entry.name, |notes| notes.name.clone());
-    let unknown = |host| Unknown {
+    let linked = |host: ProcId| says.linked.get(&host).cloned();
+    let unknown = |host: Option<ProcId>| Unknown {
         socket: entry.socket.clone(),
         name: name.clone(),
         host,
+        linked: host.and_then(linked),
     };
     // Those that serve its socket by their own word.
     let serve = says.hosts.get(&entry.socket);
@@ -293,6 +298,7 @@ fn entry_in(
                     kind: notes.kind,
                     host: Some(host),
                     program: program.id,
+                    linked: linked(host),
                 }),
                 // It runs something, and its notes say another.
                 _ if !look.ended(own.next().is_some()) => place.unknown.push(unknown(Some(host))),

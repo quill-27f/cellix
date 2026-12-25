@@ -476,6 +476,94 @@ hosts! {
         => (NONE, &["a"], Some(2), false);
 }
 
+/// What a session started that was let go of before anybody looked says whose it is by its
+/// environment, which has the socket as its host was started with it. By a link too, where that very
+/// host was: not by another spelling, and not one that started before the session did.
+#[test]
+fn what_a_host_started_by_a_link_left_is_its_sessions() {
+    struct Held(PathBuf);
+
+    impl Clues for Held {
+        fn held(&self, id: ProcId) -> Option<PathBuf> {
+            (id.pid == 50).then(|| self.0.clone())
+        }
+
+        fn folder(&self, _: ProcId) -> Option<PathBuf> {
+            Some("/elsewhere".into())
+        }
+
+        fn args(&self, _: ProcId) -> Vec<String> {
+            Vec::new()
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let at = |cache: &str| dir.path().join(cache).join("1/a.sock");
+    let base = dir.path().join("ours");
+    std::fs::create_dir_all(&base).unwrap();
+    for link in ["link", "other-link"] {
+        std::os::unix::fs::symlink(&base, dir.path().join(link)).unwrap();
+    }
+    let hidden = |_: ProcId| None;
+    let caches = Caches::new(Some(&[]), &hidden, &base);
+    // How its host was started, what the environment says, when it started, whether the session
+    // is known, and whose it is then.
+    let known = Whose::Session(0, 0);
+    let unknown = Whose::Unknown(Some(0));
+    for (started_with, says_it_is, started, notes, wanted) in [
+        ("link", "link", 6, true, known),
+        ("link", "link", 6, false, unknown),
+        ("link", "ours", 6, true, known),
+        ("ours", "ours", 6, true, known),
+        ("link", "link", 4, true, Whose::Elsewhere),
+        ("link", "other-link", 6, true, Whose::Elsewhere),
+        ("ours", "link", 6, true, Whose::Elsewhere),
+    ] {
+        let mut now = table(&[30]);
+        // The session's began at 5.
+        now.procs.get_mut(&31).unwrap().id.started = 5;
+        let mut left = now.procs[&31].clone();
+        left.id = ProcId { pid: 50, started };
+        left.parent = 1;
+        now.procs.insert(50, left);
+        let says = Says {
+            hosts: HashMap::from([(at(started_with), vec![id(30)])]),
+            whole: true,
+            ..Says::default()
+        };
+        let entry = Entry {
+            socket: at("ours"),
+            name: "a".into(),
+            notes: notes.then(|| Notes {
+                name: "a".into(),
+                kind: "claude".into(),
+                program: 31,
+            }),
+            peer: Peer::Is(30),
+        };
+        let asked = Asked {
+            folder: SHOP.into(),
+            server: Peer::Silent,
+            entries: vec![entry],
+            whole: true,
+        };
+        let look = Look {
+            now: &now,
+            says: caches.ours(caches.named(says)),
+            folders: true,
+        };
+        let found = joined(vec![asked], &look);
+        let clues = Held(at(says_it_is));
+        let owners = whose(&now, &found.places, &mut Ties::default(), &clues);
+        let row = (started_with, says_it_is, started, notes);
+        assert_eq!(
+            owners.whose[&ProcId { pid: 50, started }],
+            wanted,
+            "{row:?}"
+        );
+    }
+}
+
 /// One whose program has ended waits for somebody to see that, and is the workspace's own.
 #[test]
 fn host_answers_and_what_it_ran_has_ended() {
