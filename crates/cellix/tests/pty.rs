@@ -84,6 +84,52 @@ fn the_pty_exposes_the_quit_button_and_its_explanation_together() {
     );
 }
 
+/// What Cellix wrote, read by read, to find a question in: one can come split over two reads, and
+/// one that's never found is never answered.
+#[derive(Default)]
+struct Questions {
+    /// The end of what came before, and what came last.
+    read: Vec<u8>,
+    /// Where what came last begins.
+    new: usize,
+}
+
+impl Questions {
+    /// Longer than any question.
+    const KEPT: usize = 256;
+
+    fn feed(&mut self, bytes: &[u8]) {
+        let old = self.read.len().saturating_sub(Self::KEPT);
+        self.read.drain(..old);
+        self.new = self.read.len();
+        self.read.extend_from_slice(bytes);
+    }
+
+    /// Whether what came last ends `question` or has it whole: each is found once.
+    fn asks(&self, question: &[u8]) -> bool {
+        assert!(question.len() <= Self::KEPT);
+        let from = (self.new + 1).saturating_sub(question.len());
+        let mut parts = self.read[from..].windows(question.len());
+        parts.any(|part| part == question)
+    }
+}
+
+/// A question is found once wherever a read ends in it.
+#[test]
+fn a_question_split_over_reads_is_found_once() {
+    let wrote = b"\x1b]11;?\x1b\\\x1b[16t\x1b[c\x1b[?1016h, and a frame";
+    for size in 1..=wrote.len() {
+        for question in [&b"\x1b[c"[..], b"]11;?", b"\x1b[16t"] {
+            let mut questions = Questions::default();
+            let found = wrote.chunks(size).filter(|read| {
+                questions.feed(read);
+                questions.asks(question)
+            });
+            assert_eq!(found.count(), 1, "{question:?} in reads of {size}");
+        }
+    }
+}
+
 /// Feeds what Cellix draws to `parser`, answering a cursor position query as a terminal would.
 /// Windows' ConPTY asks one before it passes anything on, and waits for the answer. An answer
 /// that comes too soon can be lost, so it's given again until something else arrives.
@@ -100,11 +146,13 @@ fn pump(
     std::thread::spawn(move || {
         let mut buf = [0; 8192];
         let mut updates = Updates::default();
+        let mut questions = Questions::default();
         while let Ok(n) = reader.read(&mut buf) {
             if n == 0 {
                 break;
             }
-            let asked = buf[..n].windows(4).any(|w| w == b"\x1b[6n");
+            questions.feed(&buf[..n]);
+            let asked = questions.asks(b"\x1b[6n");
             {
                 let mut seen = seen.lock().unwrap();
                 let mut raw = raw.lock().unwrap();
@@ -139,7 +187,7 @@ fn pump(
             }
             // Asked its colour, it answers as a terminal does, and then device attributes.
             let said = colour.lock().unwrap().clone();
-            if let Some(said) = said.filter(|_| buf[..n].windows(5).any(|w| w == b"]11;?")) {
+            if let Some(said) = said.filter(|_| questions.asks(b"]11;?")) {
                 let answer = format!("\x1b]11;rgb:{said}\x1b\\\x1b[?62c");
                 let mut input = input.lock().unwrap();
                 let _ = input
@@ -147,9 +195,11 @@ fn pump(
                     .and_then(|()| input.flush());
             }
             for (when, with) in answers.lock().unwrap().iter() {
-                if buf[..n].windows(when.len()).any(|w| w == when.as_slice()) {
+                if questions.asks(when) {
                     let mut input = input.lock().unwrap();
-                    let _ = input.write_all(with).and_then(|()| input.flush());
+                    let sent = input.write_all(with).and_then(|()| input.flush());
+                    let note = format!("<told {} bytes: {}>", with.len(), sent.is_ok());
+                    raw.lock().unwrap().extend_from_slice(note.as_bytes());
                 }
             }
             all.lock().unwrap().extend_from_slice(&buf[..n]);
@@ -15029,7 +15079,8 @@ fn long_file_set(answer: Option<&str>, settings: &str) -> (PixelWindow, [tempfil
 
 /// The same, where the terminal's answers have so many times as long to come. As it starts, Cellix
 /// waits its 250 ms for the terminal to say that the mouse can be told in pixels. Heard later, it's
-/// told in cells for that window's life, and none of these tests is of that: it's started again.
+/// told in cells for that window's life, and none of these tests is of that: it's started again,
+/// and the log says so. Only then: one that heard in time and has the mouse in cells is wrong.
 #[cfg(unix)]
 fn long_file_waiting(
     answer: Option<&str>,
@@ -15037,19 +15088,45 @@ fn long_file_waiting(
     times: &str,
 ) -> (PixelWindow, [tempfile::TempDir; 3]) {
     let whole = answer.is_none_or(|answer| answer.contains("\x1b[6;"));
+    let mut last = String::new();
     for _ in 0..10 {
         let (mut window, folders) = start_long_file(answer, settings, times);
-        let pixels = {
-            let all = window.screen.all.lock().unwrap();
-            all.windows(8).any(|said| said == b"\x1b[?1016h")
-        };
-        if pixels || !whole {
+        if !whole {
             return (window, folders);
         }
+        let trace = window.traced();
+        if trace.contains("window asks for the mouse in pixels") {
+            window.wait("never asked for the mouse in pixels", |w| {
+                let all = w.screen.all.lock().unwrap();
+                all.windows(8).any(|said| said == b"\x1b[?1016h")
+            });
+            return (window, folders);
+        }
+        assert!(
+            trace.contains("window starts: the terminal's answers didn't all come in time"),
+            "heard in time, and the mouse is in cells:\n{}",
+            window.start_said()
+        );
+        // Late, and not never: the loop reads them then.
+        let deadline = Instant::now() + WAIT;
+        while !window.traced().contains("window read CellSize") {
+            assert!(
+                Instant::now() < deadline,
+                "the start's answers never came:\n{}",
+                window.start_said()
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        last = window.start_said();
+        // Not by eprintln!, which a test that passes keeps to itself.
+        let _ = writeln!(
+            std::io::stderr(),
+            "started Cellix again: the terminal's answers came after its 250 ms"
+        );
         window.screen.close();
         let _ = window.screen.wait_end();
     }
-    panic!("SET-UP: Cellix never heard in time that the mouse can be told in pixels");
+    panic!("SET-UP: Cellix never heard in time that the mouse can be told in pixels:\n{last}");
 }
 
 /// Starts one, once.
@@ -15966,6 +16043,20 @@ impl PixelWindow {
     /// The terminal says its cell is so wide.
     fn says_wide(&self, wide: u16) -> String {
         format!("\x1b[6;{};{wide}t", self.cell.1)
+    }
+
+    /// How its start went: whether Cellix's question came and was answered, and the trace.
+    fn start_said(&self) -> String {
+        let has = |bytes: &Raw, what: &[u8]| {
+            let bytes = bytes.lock().unwrap();
+            bytes.windows(what.len()).any(|part| part == what)
+        };
+        format!(
+            "asked: {}, answered: {}\n{}",
+            has(&self.screen.all, b"\x1b[c"),
+            has(&self.screen.raw, b"<told "),
+            self.traced()
+        )
     }
 
     fn traced(&self) -> String {

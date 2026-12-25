@@ -1174,8 +1174,7 @@ pub fn owed() -> Option<Owed> {
 }
 
 /// Whether an earlier question's answers may still come, so a wait now may read them.
-#[cfg(unix)]
-pub(crate) fn owing(now: Instant) -> bool {
+pub fn owing(now: Instant) -> bool {
     OWING
         .lock()
         .is_ok_and(|owing| owing.until.is_some_and(|until| now < until))

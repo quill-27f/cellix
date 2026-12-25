@@ -1985,6 +1985,11 @@ impl Display {
             .then(|| TileFiles::for_terminal(|k| std::env::var(k).ok()))
             .flatten();
         let env = detect(|k| std::env::var(k).ok(), files.as_ref())?;
+        crate::input_trace::note(|| {
+            let late = cellix_term::replies::owing(Instant::now());
+            let when = if late { "didn't all come" } else { "came" };
+            format!("window starts: the terminal's answers {when} in time")
+        });
         let placement = match select_tier(env, forced) {
             Tier::PixelsDirect => Some(Placement::Direct),
             Tier::PixelsPlaceholder => Some(Placement::Placeholder),
@@ -2905,6 +2910,7 @@ pub fn run(options: Options) -> io::Result<()> {
     // on offer. It's only used with a known cell size to divide by.
     let pixel_mouse = display.pixel_mouse && display.placement.is_some() && display.cell.is_some();
     if pixel_mouse {
+        crate::input_trace::note(|| "window asks for the mouse in pixels".into());
         write!(out, "\x1b[?1016h")?;
     }
     // Under rows of Cellix's own a press is so many of those down, not so many lines.
