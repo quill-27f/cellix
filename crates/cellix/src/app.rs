@@ -59468,6 +59468,34 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.active_text().unwrap(), "one {--two--}\n");
     }
 
+    /// Backspace right behind the marks a heading or a list item starts with, which the page
+    /// hides, crosses them out whole, as it takes them whole with nothing tracked: only the space
+    /// was, and the heading showed its hashes. Accepted it's a paragraph, and rejected what it was
+    /// (#370).
+    #[test]
+    fn backspace_with_tracking_on_crosses_out_hidden_marks_whole() {
+        for (text, words) in [("## Title\n", "Title"), ("- [x] Done\n", "Done")] {
+            let marks = text.strip_suffix(&format!("{words}\n")).unwrap();
+            for accept in [true, false] {
+                let (_dir, mut app) = tracking_page(text);
+                app.run(Command::Move(cellix_input::Direction::LineStart, false));
+                key(&mut app, Key::Backspace);
+                let crossed = format!("{{--{marks}--}}{words}\n");
+                assert_eq!(app.active_text().unwrap(), crossed);
+                // Again at the text's start, there's nothing more to take.
+                key(&mut app, Key::Backspace);
+                assert_eq!(app.active_text().unwrap(), crossed);
+                app.run(if accept {
+                    Command::AcceptAllChanges
+                } else {
+                    Command::RejectAllChanges
+                });
+                let left = if accept { &text[marks.len()..] } else { text };
+                assert_eq!(app.active_text().unwrap(), left);
+            }
+        }
+    }
+
     #[test]
     fn a_selection_replaced_with_tracking_on_shows_both() {
         let (_dir, mut app) = tracking_page("one two three\n");
@@ -59585,6 +59613,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.run(Command::Redo);
             assert_eq!(app.active_text().unwrap(), wanted, "{what}, again");
             assert_eq!(app.editors[app.active()].selections, after, "{what}");
+        }
+        // And so do the marks a line starts with, crossed out: a heading's, a list's, a quote's,
+        // joined to what's crossed out behind them. Marks that were only suggested go. Behind
+        // the line's first letter it's that letter alone (#370).
+        let cases: [Case; 11] = [
+            ("# a", &[(2, 2)], back, "{--# --}a"),
+            ("x\r\n- a", &[(5, 5)], back, "x\r\n{--- --}a"),
+            ("  - [ ] a", &[(8, 8)], back, "{--  - [ ] --}a"),
+            ("12. a", &[(4, 4)], back, "{--12. --}a"),
+            ("> a", &[(2, 2)], back, "{--> --}a"),
+            ("# a\n# b", &[(2, 2), (6, 6)], back, "{--# --}a\n{--# --}b"),
+            ("# {--a--}b", &[(9, 9)], back, "{--# a--}b"),
+            ("{++x\n# a++}", &[(7, 7)], back, "{++x\na++}"),
+            ("# ab", &[(3, 3)], back, "# {--a--}b"),
+            ("# a", &[(2, 2)], on, "# {--a--}"),
+            ("a # b", &[(4, 4)], back, "a #{-- --}b"),
+        ];
+        for (text, places, command, wanted) in cases {
+            let what = format!("{text:?} at {places:?}, {command:?}, marks");
+            let (_dir, mut app) = tracking_page(text);
+            select(&mut app, places);
+            let carets = app.editors[app.active()].selections.clone();
+            app.run(command);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}");
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "{what}, undone");
+            assert_eq!(app.editors[app.active()].selections, carets, "{what}");
         }
         // Untracked, the marks a line starts with go whole at each caret behind them.
         let cases: [Case; 5] = [

@@ -10318,3 +10318,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Keys, servers and ticks go on meanwhile. A server's window has the same limit: at its end it's drawn as soon as there's a frame of its size, as before.
 - Not measured yet: 50 starts' time to the first frame, before and after.
 - Not compiled and not run yet.
+
+## With Track Changes on, Backspace crosses out hidden marks whole (to-do #370; claude-leads)
+
+- Right behind the marks that a heading, a list item, a task or a quote starts with, which the page hides, Backspace crossed out only their space: the line was a heading no more and showed its hashes. It crosses out the marks whole now, as it takes them whole with nothing tracked. Accepted, the line is a paragraph; rejected, it's what it was.
+- Marks that were only suggested go, as other suggested words do, and marks before something crossed out join that.
+- Not compiled and not run yet.

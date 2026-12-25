@@ -2013,6 +2013,19 @@ impl Editor {
         places
     }
 
+    /// Where the marks start that a line begins with, which the page hides, if `head` is right
+    /// behind them.
+    fn marks_before(&self, head: usize) -> Option<usize> {
+        let rope = self.buffer.rope();
+        // The page's lines end at a line feed alone.
+        let back = rope.chars_at(head).reversed();
+        let start = head - back.take_while(|c| *c != '\n').count();
+        let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
+        let line: String = rest.collect();
+        let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
+        (hidden > 0 && head == start + hidden).then_some(start)
+    }
+
     /// Deletes what's selected `from` each place, or what's next to its caret. Backspace right
     /// after the marks a line starts with, which the page hides, takes those whole: a heading or
     /// a list item becomes a paragraph.
@@ -2026,17 +2039,9 @@ impl Editor {
                 if forward {
                     return (s.head, cellix_core::line_end::after(rope, s.head));
                 }
-                // The page's lines end at a line feed alone.
-                let back = rope.chars_at(s.head).reversed();
-                let start = s.head - back.take_while(|c| *c != '\n').count();
-                let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
-                let line: String = rest.collect();
-                let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
-                if hidden > 0 && s.head == start + hidden {
-                    (start, s.head)
-                } else {
-                    (cellix_core::line_end::before(rope, s.head), s.head)
-                }
+                let marks = self.marks_before(s.head);
+                let from = marks.unwrap_or_else(|| cellix_core::line_end::before(rope, s.head));
+                (from, s.head)
             })
             .collect();
         ranges.sort_unstable();
@@ -4985,7 +4990,7 @@ impl Editor {
     }
 
     /// What a caret at `head` takes of what's before it, or after it: a character, a line's end,
-    /// or all of an empty suggestion. None at the text's edge.
+    /// the hidden marks a line starts with, or all of an empty suggestion. None at the text's edge.
     fn taken_at(&self, head: usize, forward: bool, changes: &[Change]) -> Option<Take> {
         // Step over what's already crossed out, as the page shows it as gone.
         let settled = changes.iter().find(|c| {
@@ -5006,6 +5011,19 @@ impl Editor {
         let added = changes.iter().find(|c| {
             c.kind == Kind::Insert && (inner(c).contains(&at) || (!forward && head == c.end))
         });
+        // The marks go whole, as they do with nothing tracked: the page shows none of them, and
+        // with the space alone crossed out it's a heading no more, and shows its hashes.
+        if !forward && let Some(from) = self.marks_before(head) {
+            let how = match added {
+                Some(change) if inner(change).contains(&from) => Taken::Gone,
+                _ => Taken::Next,
+            };
+            return Some(Take {
+                from,
+                to: head,
+                how,
+            });
+        }
         let (from, to, how) = match added {
             Some(change) if inner(change).is_empty() => (change.start, change.end, Taken::Gone),
             Some(change) => {
