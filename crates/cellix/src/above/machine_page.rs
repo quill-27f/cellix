@@ -8,7 +8,8 @@
 //! itself, and what's new waits. A press acts only on what the window showed at that place.
 
 use cellix_components::machine_page::{
-    self as model, Area, HISTORY, Headline, LOOKING, Look, areas, cells, picture_title, what,
+    self as model, Area, HISTORY, Headline, LOOKING, Look, UNREAD, areas, cells, picture_title,
+    what,
 };
 use cellix_render::{Bounds, Rect, Rgb, Style};
 
@@ -46,6 +47,16 @@ pub(super) fn draw(ink: &mut Ink, (x, right): (u16, u16), page: &Page, here: &st
     let narrow = right.saturating_sub(x) < NARROW;
     let end = ink.words((x, 0), "Machine", (theme.heading, true, TITLE), right);
     let after = (end + 2.0).ceil() as u16;
+    if let Some(why) = page.failed() {
+        let said = format!("{UNREAD}. {why}");
+        let wide = f32::from(right.saturating_sub(x));
+        let mut r = 2;
+        for words in crate::threads::wrap_in(&said, wide, font(100, false), ink.measure) {
+            ink.words((x, r), &words, (quiet, false, 100), right);
+            r += 1;
+        }
+        return (r, r);
+    }
     let Some(busy) = page.busy() else {
         ink.words((x, 2), LOOKING, (quiet, false, 100), right);
         return (3, 3);
@@ -536,10 +547,6 @@ fn list(
         }
         false => (ACT_COL, CPU_COL, MEMORY_COL),
     };
-    // A name goes before figures that leave it no room: CPU goes first, then memory.
-    let needed = x + 2 + 3 + LEAST_NAME;
-    let show_cpu = !narrow || right.saturating_sub(act + cpu + memory) >= needed;
-    let show_memory = !narrow || show_cpu || right.saturating_sub(act + memory) >= needed;
     // A part is said longer: its column is as wide as the widest one on the list.
     let cores = busy.machine.cores;
     let first = page.readings < 2;
@@ -548,6 +555,10 @@ fn list(
         .map(|said| ink.measure.width(&said, font(100, false)).ceil() as u16)
         .max();
     let cpu = cpu.max(widest.unwrap_or(0) + 2);
+    // A name goes before figures that leave it no room: CPU goes first, then memory.
+    let needed = x + 2 + 3 + LEAST_NAME;
+    let show_cpu = !narrow || right.saturating_sub(act + cpu + memory) >= needed;
+    let show_memory = !narrow || show_cpu || right.saturating_sub(act + memory) >= needed;
     let cpu = if show_cpu { cpu } else { 0 };
     let memory = if show_memory { memory } else { 0 };
     let cpu_at = right.saturating_sub(act);
@@ -561,6 +572,10 @@ fn list(
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
     let mut r = r + 1;
+    if model::incomplete(busy) {
+        ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
+        r += 1;
+    }
     for line in page.lines() {
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
@@ -607,7 +622,7 @@ fn list(
         }
         let strong = line.depth == 0 && line.key != Key::Elsewhere;
         let color = match line.key {
-            _ if line.ended => quiet,
+            _ if line.ended || line.unsure => quiet,
             Key::Own(_) | Key::Folder(_) | Key::Unknown(..) | Key::Elsewhere => quiet,
             _ => theme.text.fg,
         };
@@ -624,14 +639,20 @@ fn list(
             Some((wide, ..)) if narrow => name_end.saturating_sub(wide + 1),
             _ => name_end,
         };
-        let end = ink.words((at + 3, r), &line.name, (color, strong, 100), name_right);
+        // Where no figure is left to say so, the name keeps a sign that its work isn't known.
+        let unread = line.unsure || matches!(line.key, Key::Unknown(..));
+        let name = match unread && !show_memory {
+            true => format!("? {}", line.name),
+            false => line.name.clone(),
+        };
+        let end = ink.words((at + 3, r), &name, (color, strong, 100), name_right);
         let said = if line.ended { "ended" } else { &line.note };
         if !said.is_empty() {
             let after = end + 1.0;
             let note = format!("· {said}");
             let room = f32::from(name_right) - after;
             // Whole or not at all: a cut age says nothing.
-            if (!narrow || line.ended || matches!(line.key, Key::Job(_)))
+            if (!narrow || line.ended || line.unsure || matches!(line.key, Key::Job(_)))
                 && ink.measure.width(&note, font(NOTE, false)) <= room
             {
                 let cell = after.ceil() as u16;

@@ -23092,5 +23092,40 @@
     "title": "Machine says at least where something could not be read",
     "test": "a_machine_page_says_at_least_where_a_process_could_not_be_read",
     "passes": false
+  },
+  {
+    "id": "machine-tab-unsure",
+    "milestone": 17,
+    "title": "A held row that can't be read is not said to have ended",
+    "test": "a_machine_row_held_while_it_cannot_be_read_is_not_said_to_have_ended",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-incomplete",
+    "milestone": 17,
+    "title": "An incomplete Machine list says so",
+    "test": "a_machine_list_says_it_may_be_incomplete_and_what_it_could_read",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-same-name",
+    "milestone": 17,
+    "title": "Sessions that can't be told apart are one row",
+    "test": "sessions_of_one_name_that_cannot_be_told_apart_are_one_row",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-picture-parts",
+    "milestone": 17,
+    "title": "The picture says at least where the list does",
+    "test": "a_machine_picture_says_at_least_where_its_list_does",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-unread",
+    "milestone": 17,
+    "title": "Machine drops old numbers when no reading comes",
+    "test": "a_machine_page_drops_old_numbers_when_no_reading_comes",
+    "passes": false
   }
 ]

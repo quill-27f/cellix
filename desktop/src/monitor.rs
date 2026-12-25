@@ -23,7 +23,6 @@ const LONGEST: u64 = 4 << 20;
 const GRACE: Duration = Duration::from_secs(5);
 const ROW: f32 = 28.;
 const NARROW: f32 = 720.;
-const UNREAD: &str = "This machine can't be read";
 
 /// The reader process, one to a window, ended when dropped.
 struct Reader {
@@ -302,7 +301,7 @@ impl Desktop {
                     ui.spacing_mut().item_spacing = vec2(12., 14.);
                     if let Some(why) = &self.monitor.failed {
                         ui.heading("Machine");
-                        ui.label(format!("{UNREAD}. {why}"));
+                        ui.label(format!("{}. {why}", model::UNREAD));
                         again = ui.button("Try Again").clicked();
                     } else {
                         // Drawn whatever a key asked for.
@@ -380,6 +379,9 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     }
     figures(ui, &monitor.readings, &busy, narrow);
     let reveal = monitor.reveal.take();
+    if model::incomplete(&busy) {
+        ui.colored_label(weak, model::INCOMPLETE);
+    }
     let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
     monitor.over_list = ui.rect_contains_pointer(list.response.rect);
     act.or(list.inner)
@@ -605,6 +607,7 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
                 .add(egui::Shape::line(points, Stroke::new(1.4, weak)));
         }
         let quiet = line.ended
+            || line.unsure
             || matches!(
                 line.key,
                 Row::Own(_) | Row::Folder(_) | Row::Unknown(..) | Row::Elsewhere

@@ -33,6 +33,9 @@ impl Act {
     }
 }
 
+/// Said, with why, where no reading comes.
+pub const UNREAD: &str = "This machine can’t be read";
+
 /// Said until the first reading comes.
 pub const LOOKING: &str = "Looking at this machine…";
 
@@ -89,10 +92,14 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
         said,
         most: found.as_ref().map(|(at, _, job)| {
             format!(
-                "The most is held by {} in {}: {}",
+                "{} is held by {} in {}: {}",
+                match incomplete(busy) {
+                    true => "The most that could be read",
+                    false => "The most",
+                },
                 job.words,
                 name_of(folder(*at)),
-                memory_of(job.load),
+                memory_said(job.load, busy.workspaces[*at].partial),
             )
         }),
         holder: found
@@ -148,30 +155,56 @@ pub fn figures(
     said
 }
 
-/// A row's memory and CPU, as said. `first`, before there are two readings to tell CPU by. A
-/// number that leaves something out is "at least".
+/// Said over a list that leaves something out.
+pub const INCOMPLETE: &str = "The list may be incomplete: some work couldn’t be read.";
+
+/// Whether some of the work couldn't be told.
+pub fn incomplete(busy: &Busy) -> bool {
+    let part = |w: &Workspace| w.partial || !w.unknown.is_empty();
+    busy.partial || busy.workspaces.iter().any(part)
+}
+
+fn at_least(said: String, part: bool) -> String {
+    match part {
+        true => format!("at least {said}"),
+        false => said,
+    }
+}
+
+/// A load's memory as said: unknown is said so, and a part is "at least".
+fn memory_said(load: Load, part: bool) -> String {
+    match load.memory {
+        None => "not known".to_string(),
+        Some(bytes) => at_least(size(bytes), part || load.unknown > 0),
+    }
+}
+
+/// A load's CPU as said, where there is a number: a part is "at least".
+fn cpu_said(load: Load, cores: u32, part: bool) -> Option<String> {
+    let said = load.cpu.map(|cpu| percent(cpu, cores))?;
+    Some(at_least(said, part || load.cpu_unknown > 0))
+}
+
+/// A row's memory and CPU, as said. `first`, before there are two readings to tell CPU by.
 pub fn cells(line: &Line, cores: u32, first: bool) -> (String, String) {
     if line.ended {
         return (String::new(), String::new());
     }
+    if line.unsure {
+        return ("not known".to_string(), String::new());
+    }
     if matches!(line.key, Key::Unknown(..)) {
         return ("partial".to_string(), String::new());
     }
-    let at_least = |said: String, part: bool| match part {
-        true => format!("at least {said}"),
-        false => said,
-    };
     let load = line.load;
     let memory = match load.memory {
         Some(bytes) if line.key == Key::Elsewhere => format!("about {}", size(bytes)),
-        Some(bytes) => at_least(size(bytes), line.part || load.unknown > 0),
-        None => "not known".to_string(),
+        _ => memory_said(load, line.part),
     };
-    let cpu = match load.cpu {
-        Some(cpu) => at_least(percent(cpu, cores), line.part || load.cpu_unknown > 0),
-        None if first => "…".to_string(),
-        None => "not known".to_string(),
-    };
+    let cpu = cpu_said(load, cores, line.part).unwrap_or_else(|| match first {
+        true => "…".to_string(),
+        false => "not known".to_string(),
+    });
     (memory, cpu)
 }
 
@@ -192,6 +225,8 @@ pub enum Key {
 #[derive(Default)]
 pub struct Page {
     busy: Option<Busy>,
+    /// Why no reading comes, while none does.
+    failed: Option<String>,
     /// Readings taken, so a new one is drawn.
     pub readings: u64,
     pub by_cpu: bool,
@@ -251,6 +286,21 @@ impl Page {
         &self.history
     }
 
+    /// No reading comes: the numbers read before go, since they'd pass for new ones, and what
+    /// the person chose stays for the next.
+    pub fn fail(&mut self, why: &str) {
+        self.failed = Some(why.to_string());
+        self.busy = None;
+        self.lines.clear();
+        self.picked = None;
+        self.asking = None;
+    }
+
+    /// Why no reading comes.
+    pub fn failed(&self) -> Option<&str> {
+        self.failed.as_deref()
+    }
+
     /// A new reading, come at `now`. With `held`, the pointer on the list, the rows stand.
     pub fn take(&mut self, busy: Busy, held: bool, now: Instant) {
         // With no list yet there's nothing to hold, wherever the pointer rests.
@@ -267,6 +317,7 @@ impl Page {
         {
             self.history.pop_front();
         }
+        self.failed = None;
         self.busy = Some(busy);
         self.readings += 1;
         self.sort(held);
@@ -283,12 +334,20 @@ impl Page {
         }
         let fresh = self.listed();
         for line in &mut self.lines {
-            match fresh.iter().find(|now| now.key == line.key) {
-                Some(now) => *line = now.clone(),
-                None => {
-                    line.ended = true;
-                    line.act = None;
-                }
+            if let Some(now) = fresh.iter().find(|now| now.key == line.key) {
+                *line = now.clone();
+                continue;
+            }
+            // Gone from a reading that couldn't tell all, it isn't known to have ended.
+            let unsure = (self.busy.as_ref()).is_some_and(|busy| {
+                let of = busy.workspaces.iter().find(|w| w.folder == line.folder);
+                busy.partial || of.is_some_and(|w| w.partial || !w.unknown.is_empty())
+            });
+            line.act = None;
+            line.ended = !unsure;
+            line.unsure = unsure;
+            if unsure {
+                line.note = "can’t be read now".to_string();
             }
         }
     }
@@ -362,6 +421,8 @@ impl Page {
             let open = self.open(folder);
             rows.push(Line {
                 key: Key::Place(folder.clone()),
+                folder: folder.clone(),
+                unsure: false,
                 depth: 0,
                 name: name_of(folder),
                 note: String::new(),
@@ -380,6 +441,8 @@ impl Page {
             for held in &place.sessions {
                 rows.push(Line {
                     key: Key::Session(held.socket.clone()),
+                    folder: folder.clone(),
+                    unsure: false,
                     depth: 1,
                     name: held.name.clone(),
                     note: String::new(),
@@ -394,6 +457,8 @@ impl Page {
                 });
                 rows.extend(held.jobs.iter().map(|job| Line {
                     key: Key::Job(job.id),
+                    folder: folder.clone(),
+                    unsure: false,
                     depth: 2,
                     name: job.words.clone(),
                     note: lasted(job.since.as_secs()),
@@ -405,16 +470,34 @@ impl Page {
                 }));
             }
             // What runs in these couldn't be told: they're named, with no figure of their own.
-            rows.extend(place.unknown.iter().map(|name| Line {
-                key: Key::Unknown(folder.clone(), name.clone()),
-                depth: 1,
-                name: name.clone(),
-                note: "its work isn’t known".to_string(),
-                icon: (Icon::Agents, "◇"),
-                load: Load::default(),
-                part: true,
-                ended: false,
-                act: None,
+            let mut names: Vec<(&String, usize)> = Vec::new();
+            for name in &place.unknown {
+                match names.iter_mut().find(|(n, _)| *n == name) {
+                    Some((_, count)) => *count += 1,
+                    None => names.push((name, 1)),
+                }
+            }
+            rows.extend(names.into_iter().map(|(name, count)| {
+                Line {
+                    key: Key::Unknown(folder.clone(), name.clone()),
+                    folder: folder.clone(),
+                    unsure: false,
+                    depth: 1,
+                    name: match count {
+                        1 => name.clone(),
+                        _ => format!("{name}, {count} of them"),
+                    },
+                    note: match count {
+                        1 => "its work isn’t known",
+                        _ => "their work isn’t known",
+                    }
+                    .to_string(),
+                    icon: (Icon::Agents, "◇"),
+                    load: Load::default(),
+                    part: true,
+                    ended: false,
+                    act: None,
+                }
             }));
             let others = [
                 (
@@ -432,6 +515,8 @@ impl Page {
                 if load.memory.unwrap_or(0) > 0 || load.unknown > 0 {
                     rows.push(Line {
                         key,
+                        folder: folder.clone(),
+                        unsure: false,
                         depth: 1,
                         name: name.to_string(),
                         note: String::new(),
@@ -452,6 +537,8 @@ impl Page {
         };
         rows.push(Line {
             key: Key::Elsewhere,
+            folder: PathBuf::new(),
+            unsure: false,
             depth: 0,
             name: "Everything else".to_string(),
             note: note.to_string(),
@@ -518,6 +605,7 @@ impl Page {
     pub fn answer(&mut self, stop: bool) -> Option<Result<(PathBuf, PathBuf, ProcId), Refused>> {
         let asked = self.asking.take()?;
         stop.then(|| match self.find_job(asked.id) {
+            None if self.busy.as_ref().is_some_and(incomplete) => Err(Refused::Changed),
             None => Err(Refused::Ended),
             Some((w, held, job))
                 if w.folder == asked.folder && held.socket == asked.socket && job.stops =>
@@ -576,6 +664,10 @@ pub struct Line {
     pub load: Load,
     /// All that's said of it may be a part.
     pub part: bool,
+    /// Its workspace; none for what isn't Cellix's.
+    pub folder: PathBuf,
+    /// Missing from a reading that couldn't tell all: it isn't known to have ended.
+    pub unsure: bool,
     /// What it stood for has ended while the rows were held.
     pub ended: bool,
     /// What its button does, where it has one.
@@ -797,8 +889,8 @@ fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Mac
         if let Some(job) = job {
             let v = value(job.load);
             let amount = match by_cpu {
-                true => percent(v, machine.cores),
-                false => memory_of(job.load),
+                true => cpu_said(job.load, machine.cores, w.partial).unwrap_or_default(),
+                false => memory_said(job.load, w.partial),
             };
             let note = format!("{} · {amount}", held.name);
             push(&mut parts, &job.words, &note, v, machine.short && !by_cpu);
