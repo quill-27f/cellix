@@ -1171,10 +1171,10 @@ fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Opti
 const OPENS: &str = " \u{203a}";
 
 /// What a short card on a remote doc says of its replies: how many, and which of the reviewer's
-/// own may have been posted or weren't, on one row where that fits `room`, `OPENS` at the last
-/// one's end. Its buttons stand under it always, so it can't take their place as a local card's
-/// note does.
-fn short_replies(thread: &Thread, room: f32, measure: &dyn Measure) -> Vec<Line> {
+/// own may have been posted or weren't, on one row where that fits the card's `width`, `OPENS`
+/// at the last one's end. Its buttons stand under it always, so it can't take their place as a
+/// local card's note does.
+fn short_replies(thread: &Thread, width: f32, measure: &dyn Measure) -> Vec<Line> {
     use cellix_wire::review::threads::Sent;
     if thread.replies.is_empty() {
         return Vec::new();
@@ -1205,19 +1205,16 @@ fn short_replies(thread: &Thread, room: f32, measure: &dyn Measure) -> Vec<Line>
         return vec![Line::Replies(thread.id, count + OPENS, warned)];
     }
     let before = format!("{count} \u{b7} ");
-    let whole = format!("{before}{warned}{OPENS}");
-    // The cells hold a letter each, whatever is painted over them.
-    let wide = measure
-        .width(&whole, small())
-        .max(whole.chars().count() as f32);
-    if wide <= room {
-        return vec![Line::Replies(thread.id, before, warned + OPENS)];
+    let warned_whole = format!("{warned}{OPENS}");
+    // Measured as they're drawn, small and one after the other, against the card's own width:
+    // against the width small words wrap by, which is wider, the mark was past what's drawn
+    // (codex-review).
+    if measure.width(&before, small()) + measure.width(&warned_whole, small()) <= width {
+        return vec![Line::Replies(thread.id, before, warned_whole)];
     }
     // Room is kept for the mark, so it never stands on a row of its own.
-    let mark = measure
-        .width(OPENS, Font::default())
-        .max(OPENS.chars().count() as f32);
-    let mut rows = wrap(&warned, room - mark, measure);
+    let room = width - measure.width(OPENS, small());
+    let mut rows = wrap_in(&warned, room, small(), measure);
     if let Some(last) = rows.last_mut() {
         last.push_str(OPENS);
     }
@@ -3816,7 +3813,7 @@ fn lay_out(
             out.extend(wrap(&said, room, measure).into_iter().map(Line::Failure));
         }
         if short && posting.is_some() {
-            out.extend(short_replies(thread, small_width(width, measure), measure));
+            out.extend(short_replies(thread, width, measure));
         }
         let answers = thread.replies.len();
         // The last word a rewrite: it's for the reviewer to apply or not, with its own buttons.
@@ -7195,6 +7192,34 @@ mod tests {
         }
     }
 
+    /// Where words `said` on row `y` are painted, from where to where, and in what colour: as
+    /// much of them as is shown, which is all, or it fails. None where they're not painted.
+    fn drawn_whole(
+        grid: &Grid,
+        y: usize,
+        said: &str,
+        measure: &dyn Measure,
+    ) -> Option<(f32, f32, cellix_render::Rgb)> {
+        let unit = cellix_render::UNIT;
+        grid.paint.iter().find_map(|paint| match paint {
+            Paint::Text {
+                x,
+                y: at,
+                max_width,
+                text,
+                color,
+                ..
+            } if text == said && *at == y as i32 * unit => {
+                let from = *x as f32 / unit as f32;
+                let wide = measure.width(text.trim_end(), small());
+                let shown = *max_width as f32 / unit as f32;
+                assert!(wide <= shown + 0.01, "{said:?}: {wide} wide, {shown} shown");
+                Some((from, from + wide, *color))
+            }
+            _ => None,
+        })
+    }
+
     /// A short card, which leaves its replies out, says how many it has and that the reviewer's
     /// own may have been posted, or wasn't: with no sign of it, who doesn't press the card never
     /// learns it (the ui-expert). A press on that opens the card, which has them all.
@@ -7203,14 +7228,22 @@ mod tests {
         const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
         const POSTED: &str = r#"{"state":{"is":"posted","at":1}}"#;
         let pixels = cellix_render::FontMeasure::new(17, 37);
-        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        // Cells this narrow hold few of the small words' letters.
+        let narrow = cellix_render::FontMeasure::new(8, 30);
+        let measures: [&dyn Measure; 3] = [&pixels, &narrow, &CellMeasure];
         let theme = Theme::default();
         let two = |first: &str, then: &str| {
             let mut thread = on_a_doc(1, first, true);
             thread.replies.extend(on_a_doc(1, then, true).replies);
             thread
         };
+        // An agent's answer among them is a reply, and none of the reviewer's.
+        let mut answered = on_a_doc(1, DOUBTED, true);
+        let mut agents = answered.replies[0].clone();
+        (agents.author, agents.remote) = ("Claude Code".to_string(), None);
+        answered.replies.insert(0, agents);
         let cases = [
+            (answered, "2 replies", "yours may have been posted"),
             (on_a_doc(1, POSTED, true), "1 reply", ""),
             (
                 on_a_doc(1, DOUBTED, true),
@@ -7248,27 +7281,23 @@ mod tests {
                         let Line::Replies(id, plain, red) = line else {
                             continue;
                         };
-                        let whole = format!("{plain}{red}");
-                        let end = a.text + measure.width(&whole, small());
-                        assert!(end <= a.end + 0.01, "{what}: {whole}");
-                        // Painted whole; the cells hold a letter each, so there they may
-                        // end sooner in the pixels.
+                        // Whole, inside the card and one after the other, as they're painted.
                         let row = grid.row_text(y as u16);
-                        if measure.in_cells() {
-                            assert!(row.contains(whole.trim_end()), "{what}: {row}");
-                        } else {
-                            for part in [plain, red].into_iter().filter(|p| !p.is_empty()) {
-                                let painted = grid.paint.iter().any(|paint| {
-                                    matches!(paint, Paint::Text { text, .. }
-                                        if text.trim_end() == part.trim_end())
-                                });
-                                assert!(painted, "{what}: {part}");
+                        let mut end = a.text;
+                        for (part, ink) in [(plain, theme.gutter.fg), (red, theme.error)] {
+                            if part.is_empty() {
+                                continue;
                             }
-                        }
-                        if let Some(byte) = row.find(red.as_str()).filter(|_| !red.is_empty()) {
-                            let x = row[..byte].chars().count() as u16;
-                            let ink = grid.cell(x, y as u16).style.fg;
-                            assert_eq!(ink, theme.error, "{what}");
+                            let place = drawn_whole(&grid, y, part, measure);
+                            let (from, to, color) =
+                                place.unwrap_or_else(|| panic!("{what}: {part} isn't drawn"));
+                            assert!(from >= end - 0.01, "{what}: {part} over what's before it");
+                            assert!(to <= a.end + 0.01, "{what}: {part} to {to} of {}", a.end);
+                            assert_eq!(color, ink, "{what}: {part}");
+                            if measure.in_cells() {
+                                assert!(row.contains(part.trim_end()), "{what}: {row}");
+                            }
+                            end = to;
                         }
                         let press = (a.text.ceil() + 1.5, y as u16, y as f32 + 0.5);
                         let hit = hit(area, shown, 0, press, measure);
@@ -7285,6 +7314,12 @@ mod tests {
                         (count.to_string(), format!("{warned} \u{203a}"))
                     };
                     assert_eq!((joined(&said.0), joined(&said.1)), expected, "{what}");
+                    // On more rows than one only where one doesn't hold it.
+                    if said.0.len() > 1 {
+                        let whole = format!("{count} \u{b7} {warned} \u{203a}");
+                        let wide = measure.width(&whole, small());
+                        assert!(wide > a.end - a.text - 0.01, "{what}: {wide} fits one row");
+                    }
                 }
             }
         }
@@ -7298,7 +7333,9 @@ mod tests {
         const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
         const POSTED: &str = r#"{"state":{"is":"posted","at":1}}"#;
         let pixels = cellix_render::FontMeasure::new(17, 37);
-        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        // Cells this narrow hold few of the small words' letters.
+        let narrow = cellix_render::FontMeasure::new(8, 30);
+        let measures: [&dyn Measure; 3] = [&pixels, &narrow, &CellMeasure];
         let mut both = on_a_doc(1, DOUBTED, true);
         both.replies.extend(on_a_doc(1, FAILED, true).replies);
         let cases = [
@@ -7320,6 +7357,15 @@ mod tests {
                     let area = Rect::new(0, 0, width, 60);
                     let a = across(area, view, measure);
                     let all = lines(shown, text_width(area, view, measure), measure);
+                    let mut grid = Grid::new(width, 60, Style::default());
+                    draw(
+                        &mut grid,
+                        area,
+                        shown,
+                        0,
+                        None,
+                        (measure, &Theme::default()),
+                    );
                     let rows: Vec<(usize, String)> = (all.iter().enumerate())
                         .filter_map(|(y, line)| match line {
                             Line::Replies(_, plain, red) => Some((y, format!("{plain}{red}"))),
@@ -7337,10 +7383,44 @@ mod tests {
                         words.is_some_and(|w| w.ends_with(char::is_alphabetic)),
                         "{what}: after words, on their row: {rows:?}"
                     );
-                    let mark = a.text + measure.width(last, small()) - 0.25;
-                    let press = (mark, *y as u16, *y as f32 + 0.5);
-                    let hit = hit(area, shown, 0, press, measure);
-                    assert_eq!(hit, Some(Hit::Open(1)), "{what}: a press on the mark");
+                    // The mark where it's painted, and shown.
+                    let Line::Replies(_, plain, red) = &all[*y] else {
+                        unreachable!()
+                    };
+                    let part = if red.is_empty() { plain } else { red };
+                    let (_, end, _) = drawn_whole(&grid, *y, part, measure)
+                        .unwrap_or_else(|| panic!("{what}: {part} isn't drawn"));
+                    assert!(end <= a.end + 0.01, "{what}: {part} to {end} of {}", a.end);
+                    let at = |x: f32, y: f32| hit(area, shown, 0, (x, y as u16, y), measure);
+                    let under = *y as f32 + 1.0;
+                    let on_mark = at(end - 0.25, *y as f32 + 0.5);
+                    assert_eq!(on_mark, Some(Hit::Open(1)), "{what}: a press on the mark");
+                    // Each button under it, on both sides of its top edge: the row's foot is
+                    // the row's, and the button's top the button's.
+                    let unit = cellix_render::UNIT as f32;
+                    let mut buttons = 0;
+                    for region in grid.regions() {
+                        let its = region.bounds;
+                        let (top, x) = (its.y as f32 / unit, (its.x + its.w / 2) as f32 / unit);
+                        let button = matches!(region.kind, cellix_render::RegionKind::Button(_));
+                        if !button || top < under - 0.5 || top >= under + 1.0 {
+                            continue;
+                        }
+                        buttons += 1;
+                        assert!(
+                            top >= under,
+                            "{what}: {region:?} reaches into the row over it"
+                        );
+                        let over = at(x, under - 0.02);
+                        assert_eq!(over, Some(Hit::Open(1)), "{what}: over {region:?}");
+                        let on = at(x, top + 0.02);
+                        assert!(on.is_some() && on != over, "{what}: {on:?} on {region:?}");
+                        assert_eq!(on, at(x, under + 0.5), "{what}: {region:?}");
+                    }
+                    assert!(
+                        buttons > 0 || measure.in_cells(),
+                        "{what}: no button under it"
+                    );
                 }
             }
         }
