@@ -18,8 +18,8 @@ fn proc(pid: u32, parent: u32, started: u64, name: &str) -> Proc {
         name: name.into(),
         age: Duration::from_secs(1000 - started),
         cost: Some(Cost {
-            cpu_ns: 0,
             memory: MIB,
+            ..Cost::default()
         }),
     }
 }
@@ -105,7 +105,7 @@ const CLAUDE: Whose = Whose::Session(0, 0);
 const TERMINAL: Whose = Whose::Session(0, 1);
 
 fn whose_now(procs: &[Proc], ties: &mut Ties, told: &Told) -> HashMap<ProcId, Whose> {
-    whose(&reading(Instant::now(), procs), &places(), ties, told)
+    whose(&reading(Instant::now(), procs), &places(), ties, told).whose
 }
 
 #[test]
@@ -145,7 +145,8 @@ fn a_server_an_agent_started_is_its_own_workspaces() {
         &places,
         &mut Ties::default(),
         &Told::default(),
-    );
+    )
+    .whose;
     assert_eq!(found[&id(40, 4)], Whose::Server(1));
     assert_eq!(found[&id(50, 5)], Whose::Server(1));
 }
@@ -196,10 +197,10 @@ fn what_an_ended_session_left_is_its_workspaces_own() {
     places[0].sessions.remove(0);
     let left = [proc(1, 0, 0, "launchd"), proc(50, 1, 5, "node")];
     let now = reading(Instant::now(), &left);
-    let found = whose(&now, &places, &mut ties, &told);
+    let found = whose(&now, &places, &mut ties, &told).whose;
     assert_eq!(found[&id(50, 5)], Whose::Server(0));
     // With the workspace gone from the list too, it's nobody's here.
-    let found = whose(&now, &places[1..], &mut ties, &told);
+    let found = whose(&now, &places[1..], &mut ties, &told).whose;
     assert_eq!(found[&id(50, 5)], Whose::Elsewhere);
 }
 
@@ -261,7 +262,8 @@ fn a_folder_says_the_inner_workspace_and_offers_no_stop() {
         proc(52, 1, 5, "vite"),
     ]);
     let now = reading(Instant::now(), &procs);
-    let found = whose(&now, &places(), &mut Ties::default(), &told);
+    let owners = whose(&now, &places(), &mut Ties::default(), &told);
+    let found = &owners.whose;
     assert_eq!(found[&id(50, 5)], Whose::Folder(0));
     assert_eq!(found[&id(51, 5)], Whose::Folder(1));
     assert_eq!(
@@ -269,9 +271,11 @@ fn a_folder_says_the_inner_workspace_and_offers_no_stop() {
         Whose::Elsewhere,
         "only its name is alike"
     );
+    assert!(!owners.proven.contains(&id(50, 5)));
     for socket in ["/s/claude-1.sock", "/s/terminal.sock"] {
         let at = (Path::new("/w/shop"), Path::new(socket));
-        assert_eq!(to_stop(&now, &places(), &found, at, id(50, 5)), None);
+        let ends = to_stop(&now, &places(), &owners, at, id(50, 5), &told);
+        assert_eq!(ends, None);
     }
 }
 
@@ -300,6 +304,7 @@ fn read_at(procs: &[Proc], told: &Told) -> Busy {
 fn used(mut proc: Proc, ms: u64, mib: u64) -> Proc {
     proc.cost = Some(Cost {
         cpu_ns: ms * 1_000_000,
+        ended_ns: 0,
         memory: mib * MIB,
     });
     proc
@@ -313,7 +318,7 @@ fn processor_time_is_of_the_time_between_two_readings() {
     // Two seconds on: 3 s more of cargo's, and 1 s of what has started since.
     let now = table(&[
         used(cargo, 93_000, 300),
-        used(proc(51, 50, 700, "rustc"), 1_000, 500),
+        used(proc(51, 50, 999, "rustc"), 1_000, 500),
         used(proc(60, 1, 5, "Finder"), 500, 50),
     ]);
     let now = reading(start + Duration::from_secs(2), &now);
@@ -357,6 +362,114 @@ fn processor_time_is_of_the_time_between_two_readings() {
     assert_eq!(first.elsewhere.cpu, None);
 }
 
+/// A build's compilers end between two readings: their time went to cargo as it saw them end,
+/// and none of it is counted twice, also of one that had been seen running.
+#[test]
+fn what_ended_between_two_readings_is_counted_once() {
+    let start = Instant::now();
+    let cargo = |ms, ended_ms: u64| {
+        let mut cargo = used(proc(50, 21, 5, "cargo"), ms, 1);
+        cargo.cost.as_mut().unwrap().ended_ns = ended_ms * 1_000_000;
+        cargo
+    };
+    let shell = proc(51, 50, 6, "sh");
+    // A compiler that had used 700 ms, under a shell that ends with it.
+    let compiler = used(proc(52, 51, 7, "rustc"), 700, 1);
+    let before = table(&[cargo(100, 400), shell, compiler]);
+    let before = reading(start, &before);
+    let read = |now: Proc| {
+        let now = reading(start + Duration::from_secs(1), &table(&[now]));
+        let spent = spent(&before, &now);
+        load(Some(&spent), [&now.procs[&50]]).cpu
+    };
+    // It used 1,000 ms in all, and one nobody saw 200: cargo got 1,200, and used 50 itself.
+    assert_eq!(read(cargo(150, 1_600)), Some(0.55));
+    // Nobody waited for them, so cargo got nothing: only its own is left, never less.
+    assert_eq!(read(cargo(150, 400)), Some(0.05));
+}
+
+/// What a process used since the last reading is known only where both say, or where it started
+/// since: never nothing, and never all it used in its life.
+#[test]
+fn a_time_that_wasnt_measured_is_not_known() {
+    let start = Instant::now();
+    let node = used(proc(50, 21, 5, "node"), 90_000, 7);
+    let mut hidden = node.clone();
+    hidden.cost = None;
+    let since = |before: &[Proc], now: Proc| {
+        let before = reading(start, &table(before));
+        let now = reading(start + Duration::from_secs(2), &table(&[now]));
+        load(Some(&spent(&before, &now)), [&now.procs[&50]])
+    };
+    let wanted = Load {
+        cpu: None,
+        memory: Some(7 * MIB),
+        unknown: 0,
+        cpu_unknown: 1,
+    };
+    assert_eq!(
+        since(&[hidden.clone()], node.clone()),
+        wanted,
+        "hidden before"
+    );
+    assert_eq!(since(&[], node.clone()), wanted, "not seen, though it ran");
+    let new = used(proc(50, 21, 999, "node"), 500, 7);
+    assert_eq!(since(&[], new).cpu, Some(0.25), "started since");
+    // One that ended, whose time was never known, gave it to the one over it.
+    let mut child = proc(51, 50, 6, "sudo");
+    child.cost = None;
+    let mut got = node.clone();
+    got.cost.as_mut().unwrap().ended_ns = 1;
+    assert_eq!(since(&[node.clone(), child.clone()], got).cpu, None);
+    assert_eq!(since(&[node.clone(), child], node).cpu, Some(0.0));
+}
+
+/// What a workspace's processes didn't say isn't shown as anybody else's.
+#[test]
+fn what_ours_didnt_say_is_not_put_down_to_the_rest() {
+    let mut hidden = proc(50, 21, 5, "sudo");
+    hidden.cost = None;
+    let start = Instant::now();
+    let procs = table(&[hidden]);
+    let before = reading(start, &procs);
+    let now = reading(start + Duration::from_secs(1), &procs);
+    let machine = Machine {
+        cpu: Some(5.0),
+        memory_total: Some(4000 * MIB),
+        memory_free: Some(1000 * MIB),
+        ..Machine::default()
+    };
+    let found = busy(
+        machine,
+        MemoryIs::Rss,
+        (Some(&before), &now),
+        &places(),
+        &mut Ties::default(),
+        &Told::default(),
+    );
+    let rest = Load {
+        cpu: None,
+        memory: None,
+        unknown: 1,
+        cpu_unknown: 1,
+    };
+    assert_eq!(found.elsewhere, rest);
+}
+
+#[test]
+fn the_machines_processors_are_judged_between_two_looks() {
+    let look = |busy, all| Totals {
+        cores: 10,
+        ticks: Some(Ticks { busy, all }),
+        ..Totals::default()
+    };
+    let cpu = |before: Option<Totals>, now: Totals| now.since(before.as_ref(), None).cpu;
+    assert_eq!(cpu(Some(look(100, 1000)), look(400, 2000)), Some(3.0));
+    assert_eq!(cpu(None, look(400, 2000)), None, "the first look");
+    assert_eq!(cpu(Some(look(400, 2000)), look(1, 10)), None, "begun anew");
+    assert_eq!(cpu(Some(look(400, 2000)), look(400, 2000)), None);
+}
+
 #[test]
 fn what_the_system_doesnt_say_is_unknown_and_never_nothing() {
     let start = Instant::now();
@@ -365,15 +478,20 @@ fn what_the_system_doesnt_say_is_unknown_and_never_nothing() {
     let procs = table(&[hidden.clone(), proc(51, 21, 5, "node")]);
     let before = reading(start, &procs);
     let now = reading(start + Duration::from_secs(1), &procs);
-    let all = load(Some(&before), &now, now.procs.values());
+    let spent = spent(&before, &now);
+    let all = load(Some(&spent), now.procs.values());
     assert_eq!((all.cpu, all.unknown), (Some(0.0), 1), "a part of it");
-    let alone = load(Some(&before), &now, [&hidden]);
+    let alone = load(Some(&spent), [&hidden]);
     assert_eq!((alone.cpu, alone.memory, alone.unknown), (None, None, 1));
-    let none = load(Some(&before), &now, []);
+    let none = load(Some(&spent), []);
     assert_eq!(
         (none.cpu, none.memory),
         (Some(0.0), Some(0)),
         "nothing runs"
+    );
+    assert_eq!(
+        (all.cpu_unknown, alone.cpu_unknown, none.cpu_unknown),
+        (1, 1, 0)
     );
 }
 
@@ -383,11 +501,33 @@ fn jobs(found: &Busy, session: usize) -> Vec<(&str, bool)> {
     jobs.map(|j| (j.words.as_str(), j.stops)).collect()
 }
 
-fn stop(procs: &[Proc], socket: &str, job: ProcId) -> Option<Vec<ProcId>> {
+/// What a stop of `job` would end, asked as the row is drawn and as it's pressed: the two say
+/// the same.
+fn stop_in(
+    procs: &[Proc],
+    places: &[Place],
+    (ties, told): (&mut Ties, &Told),
+    socket: &str,
+    job: ProcId,
+) -> Option<Vec<ProcId>> {
     let now = reading(Instant::now(), procs);
-    let found = whose(&now, &places(), &mut Ties::default(), &Told::default());
+    let owners = whose(&now, places, ties, told);
     let at = (Path::new("/w/shop"), Path::new(socket));
-    to_stop(&now, &places(), &found, at, job)
+    let ends = to_stop(&now, places, &owners, at, job, told);
+    let shown = workspaces(None, &now, places, &owners, told);
+    let mut sessions = shown[0].sessions.iter();
+    let session = sessions.find(|s| s.socket == Path::new(socket));
+    let row = session.and_then(|s| s.jobs.iter().find(|j| j.id == job));
+    assert_eq!(row.is_some_and(|row| row.stops), ends.is_some(), "{job:?}");
+    ends
+}
+
+fn stop_told(procs: &[Proc], socket: &str, job: ProcId, told: &Told) -> Option<Vec<ProcId>> {
+    stop_in(procs, &places(), (&mut Ties::default(), told), socket, job)
+}
+
+fn stop(procs: &[Proc], socket: &str, job: ProcId) -> Option<Vec<ProcId>> {
+    stop_told(procs, socket, job, &Told::default())
 }
 
 #[test]
@@ -413,7 +553,7 @@ fn a_job_is_all_that_one_command_started_and_a_stop_ends_no_more() {
     );
     assert_eq!(found.workspaces[0].sessions[0].jobs[0].since.as_secs(), 995);
     let claude = "/s/claude-1.sock";
-    let ends = stop(&procs, claude, id(50, 5)).expect("a job");
+    let ends = stop_told(&procs, claude, id(50, 5), &told).expect("a job");
     assert_eq!(ends, [id(50, 5), id(51, 6), id(52, 7)]);
     // Not by a part of a job, the agent, its host, another's session or a number taken again.
     for (socket, no) in [
@@ -425,12 +565,17 @@ fn a_job_is_all_that_one_command_started_and_a_stop_ends_no_more() {
         ("/s/gone.sock", id(50, 5)),
         (claude, id(50, 6)),
     ] {
-        assert_eq!(stop(&procs, socket, no), None, "{socket} {no:?}");
+        assert_eq!(
+            stop_told(&procs, socket, no, &told),
+            None,
+            "{socket} {no:?}"
+        );
     }
     let now = reading(Instant::now(), &procs);
-    let found = whose(&now, &places(), &mut Ties::default(), &told);
+    let owners = whose(&now, &places(), &mut Ties::default(), &told);
     let elsewhere = (Path::new("/w/shop/inner"), Path::new(claude));
-    assert_eq!(to_stop(&now, &places(), &found, elsewhere, id(50, 5)), None);
+    let ends = to_stop(&now, &places(), &owners, elsewhere, id(50, 5), &told);
+    assert_eq!(ends, None);
 }
 
 /// Claude Code run by a shell, or by npm's launcher, is the session itself and no job of it.
@@ -467,8 +612,15 @@ fn an_agent_typed_at_a_prompt_isnt_stopped_as_a_job() {
         proc(51, 50, 6, "cargo"),
         proc(60, 31, 5, "npm"),
     ]);
-    let found = read_at(&procs, &Told::default());
-    assert_eq!(jobs(&found, 1), [("codex", false), ("npm", true)]);
+    let told = Told {
+        args: HashMap::from([(60, &["npm", "run", "dev"][..])]),
+        ..Told::default()
+    };
+    let found = read_at(&procs, &told);
+    assert_eq!(jobs(&found, 1), [("codex", false), ("npm run dev", true)]);
+    let terminal = "/s/terminal.sock";
+    assert_eq!(stop_told(&procs, terminal, id(50, 5), &told), None);
+    assert!(stop_told(&procs, terminal, id(60, 5), &told).is_some());
 }
 
 /// A server or a session's host under a job has a stop of its own, which asks and saves.
@@ -479,10 +631,113 @@ fn a_job_that_holds_a_workspace_offers_no_stop() {
     (server.parent, server.id.started) = (50, 5);
     let mut places = places();
     places[1].server = Some(id(40, 5));
+    procs.push(used(proc(41, 40, 6, "gopls"), 0, 900));
+    let told = Told::default();
+    let claude = "/s/claude-1.sock";
+    let ends = stop_in(
+        &procs,
+        &places,
+        (&mut Ties::default(), &told),
+        claude,
+        id(50, 4),
+    );
+    assert_eq!(ends, None);
+    // Nor does it cost or say what that workspace does.
     let now = reading(Instant::now(), &procs);
-    let found = whose(&now, &places, &mut Ties::default(), &Told::default());
-    let at = (Path::new("/w/shop"), Path::new("/s/claude-1.sock"));
-    assert_eq!(to_stop(&now, &places, &found, at, id(50, 4)), None);
+    let owners = whose(&now, &places, &mut Ties::default(), &told);
+    let shown = workspaces(None, &now, &places, &owners, &told);
+    let job = &shown[0].sessions[0].jobs[0];
+    assert_eq!((job.words.as_str(), job.load.memory), ("zsh", Some(MIB)));
+    assert_eq!(shown[1].load.memory, Some(901 * MIB));
+}
+
+/// An agent ends with no job, whoever started it and however far down: in an agent's session as
+/// in a shell's, by its name or by what an interpreter was given to run. Where what it was given
+/// isn't said, it may be one.
+#[test]
+fn a_job_with_an_agent_in_it_offers_no_stop() {
+    let sessions = [(21, "/s/claude-1.sock"), (31, "/s/terminal.sock")];
+    let runs: [(&str, &[&str], bool); 13] = [
+        ("codex", &["codex", "exec"], false),
+        ("claude", &["claude", "-p"], false),
+        ("2.1.3", &["/v/2.1.3"], false),
+        ("node", &["node", "/opt/bin/codex"], false),
+        (
+            "node",
+            &["node", "/n/@anthropic-ai/claude-code/cli.js"],
+            false,
+        ),
+        ("node", &["node", "/opt/gemini.js"], false),
+        ("npm", &["npm exec @openai/codex@latest"], false),
+        ("node", &[], false),
+        ("Python", &["python", "-m", "claude"], false),
+        ("cellix", &["cellix", "server"], false),
+        ("cellix-desktop", &["cellix-desktop"], false),
+        // A folder of an agent's settings is no agent.
+        ("node", &["node", "/w/.claude/worktrees/a/vite.js"], true),
+        ("cargo", &["cargo", "test", "codex"], true),
+    ];
+    for (over, socket) in sessions {
+        for (name, args, stops) in runs {
+            let procs = table(&[
+                proc(50, over, 5, "zsh"),
+                proc(51, 50, 6, "make"),
+                proc(52, 51, 7, name),
+            ]);
+            let told = Told {
+                args: HashMap::from([(52, args)]),
+                ..Told::default()
+            };
+            let ends = stop_told(&procs, socket, id(50, 5), &told);
+            assert_eq!(ends.is_some(), stops, "{name} {args:?} in {socket}");
+        }
+    }
+}
+
+/// Another agent held at the same socket since isn't the one a job was seen under: the job is
+/// its workspace's own, and the new one's rows can't end it.
+#[test]
+fn a_job_of_the_agent_before_isnt_the_next_ones() {
+    let mut ties = Ties::default();
+    let told = Told::default();
+    whose_now(&table(&[proc(50, 21, 5, "cargo")]), &mut ties, &told);
+    for started in [4, 9] {
+        let mut procs = table(&[proc(50, 1, 5, "cargo")]);
+        procs.retain(|p| p.id.pid != 21);
+        procs.push(proc(22, 20, started, "claude"));
+        let mut places = places();
+        places[0].sessions[0].program = id(22, started);
+        let now = reading(Instant::now(), &procs);
+        let owners = whose(&now, &places, &mut ties, &told);
+        assert_eq!(owners.whose[&id(50, 5)], Whose::Server(0), "{started}");
+        let claude = "/s/claude-1.sock";
+        let ends = stop_in(&procs, &places, (&mut ties, &told), claude, id(50, 5));
+        assert_eq!(ends, None, "{started}");
+    }
+}
+
+/// The session a process's environment names is only where it's counted: nobody saw it start
+/// there, so it can't be stopped from there. One from before that session hands the name on to
+/// what it starts, which is no more of it than it is.
+#[test]
+fn what_only_its_environment_names_offers_no_stop() {
+    let claude = "/s/claude-1.sock";
+    let told = Told {
+        held: HashMap::from([(50, claude), (60, claude), (61, claude)]),
+        ..Told::default()
+    };
+    let procs = table(&[
+        proc(50, 1, 5, "cargo"),
+        proc(60, 1, 2, "make"),
+        proc(61, 60, 8, "cargo"),
+    ]);
+    let found = whose_now(&procs, &mut Ties::default(), &told);
+    assert_eq!(found[&id(50, 5)], CLAUDE);
+    assert_eq!(found[&id(60, 2)], Whose::Elsewhere);
+    assert_eq!(found[&id(61, 8)], Whose::Elsewhere, "of one from before");
+    for job in [id(50, 5), id(61, 8)] {
+        assert_eq!(stop_told(&procs, claude, job, &told), None, "{job:?}");
+    }
 }
 
 #[test]
@@ -544,6 +799,11 @@ fn a_jobs_words_give_away_nothing_it_was_given() {
             "postgres",
         ),
         ("sleep", &[], "sleep"),
+        // A name a program gave itself can hold anything.
+        ("tool TOKEN=demo", &[], "a program"),
+        ("tool", &["toolTOKEN"], "tool"),
+        ("python-helper", &["python-helper", "demo"], "python-helper"),
+        ("Python", &["python3", "/w/train.py"], "Python train.py"),
     ] {
         let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
         assert_eq!(words::of(name, &args), wanted, "{args:?}");

@@ -1,6 +1,8 @@
 //! What a job is called on screen: what it runs, and nothing it was given. A command line can
-//! hold a password, a key or an address, so nothing of one is shown but a program's name, words
-//! from the lists here, and the plain name of a script.
+//! hold a password, a key or an address, so nothing of one is shown but a program's plain name,
+//! words from the lists here, and the plain name of a script: no option, address or setting. The
+//! name of a script, its file's or the one npm runs it by, is what the person called it, and is
+//! shown as it is: nothing can be promised of what they put in one.
 
 /// What programs are told to do, by words that say no more than that.
 const TOLD: [(&str, &[&str]); 12] = [
@@ -63,12 +65,38 @@ pub fn of(name: &str, args: &[String]) -> String {
         .unwrap_or(program)
 }
 
-/// The program's own name: the system's, or the whole of it where the system cut it short.
+/// What a program is called whose name can't be shown: one it gave itself can hold anything.
+const NAMELESS: &str = "a program";
+
+/// How long a name the system cuts at least is: 15 letters on Linux and 16 on macOS.
+const CUT: usize = 15;
+
+/// The program's own name as the system has it, or the whole of it where that was cut short.
 fn program(name: &str, first: Option<&String>) -> String {
-    let name = name.trim_start_matches('-');
-    let whole = (first.and_then(|first| plain(first))).filter(|whole| whole.starts_with(name));
-    let shown = whole.unwrap_or_else(|| name.to_string());
-    shown.chars().filter(|c| !c.is_control()).collect()
+    let Some(name) = plain(name.trim_start_matches('-')).filter(|_| !name.contains('/')) else {
+        return NAMELESS.to_string();
+    };
+    let whole = (first.filter(|_| name.len() >= CUT))
+        .and_then(|first| plain(first))
+        .filter(|whole| whole.starts_with(&name));
+    whole.unwrap_or(name)
+}
+
+/// Whether `name` is Python's, with its version or without.
+fn is_python(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    (name.strip_prefix("python"))
+        .is_some_and(|version| version.chars().all(|c| c.is_ascii_digit() || c == '.'))
+}
+
+/// Whether a program of this name runs others that are written for it, and so says nothing of
+/// what it does by its name. A shell isn't meant: what it runs has a process of its own.
+pub fn runs_scripts(name: &str) -> bool {
+    let others = [
+        "node", "deno", "bun", "bunx", "npm", "npx", "pnpm", "yarn", "uv", "uvx", "pipx", "ruby",
+        "perl", "php", "java",
+    ];
+    is_python(name) || others.contains(&name)
 }
 
 /// `program` and what it's told to do, by the first thing it's given that is no option: a word
@@ -89,7 +117,7 @@ fn told(program: &str, rest: &[String]) -> Option<String> {
 
 /// An interpreter and the file name of the script it was given first, or the module Python was.
 fn script(program: &str, rest: &[String]) -> Option<String> {
-    let python = program.to_ascii_lowercase().starts_with("python");
+    let python = is_python(program);
     if !python && !INTERPRETERS.contains(&program) {
         return None;
     }

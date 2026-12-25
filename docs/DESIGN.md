@@ -8217,6 +8217,26 @@ choose where it's written.
   (`private::rewrite`) is left alone where reading it failed.
 - **Windows** keeps all of it in the person's profile, which is theirs already: nothing here applies.
 
+### Whose work keeps the machine busy (to-do #381)
+
+`crates/cellix/src/machine` joins a reading of every process with what Cellix knows it started, and
+gives what each workspace, agent and job costs. Two rules stand over it.
+
+- **A number is shown only where it was measured.** Processor time is known between two readings of
+  the same process, told by its number and its start. What the system doesn't say is counted beside
+  the number, which is then a part; where nothing is known there's no number. What isn't Cellix's is
+  the machine's less all of Cellix's, and isn't known while any of ours isn't.
+- **A job is offered to be stopped only on proof.** Every process that would end with it was seen
+  under this very session, now or earlier, and none of them is an agent, a program that could be one,
+  or any program of Cellix's. What a process's environment or folder says counts it somewhere, and is
+  no leave to end it. It's all looked at anew right before a stop. Cellix ends nothing by itself.
+
+Of a command line only this is shown: the program's plain name, what it's told to do where that's on
+a list, and the plain name of a script. No option, address or setting. The name of a script, its
+file's or the one npm runs it by, is free text the person chose, and is shown as it is: nothing is
+promised about what they put in one. Of an environment one name alone is looked for, `CELLIX_HELD`,
+and nothing of the rest is kept.
+
 ## Desktop host
 
 The Rust desktop package is a separate Cargo workspace for macOS, Linux and Windows.
