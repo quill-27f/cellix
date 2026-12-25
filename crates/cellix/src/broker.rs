@@ -111,6 +111,7 @@ pub(crate) fn desk(
         views,
         showing: Default::default(),
         jobs: Default::default(),
+        kept: folder.to_str().map(String::from),
         stop,
     };
     let root = root.to_path_buf();

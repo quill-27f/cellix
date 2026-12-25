@@ -97,6 +97,8 @@ running for the next one. Quitting the last window keeps your unsaved edits and 
 **Stop and Quit**, offered where agents run, ends the workspace. After an update, `cellix server restart` (or **Server: Restart Workspace
 Server** in the palette) moves a folder to the new Cellix and keeps its agents and unsaved edits;
 `cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
+`cellix server stop` ends a folder's server and asks first; with `--yes` it ends everything in it,
+also where that can't be listed, and with `--expect=TOKEN` only what `ls --json` listed.
 The state route, where a window draws from the workspace's data, is opt-in in 0.41 with
 `CELLIX_STATE=on`.
 

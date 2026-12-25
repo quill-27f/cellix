@@ -21619,5 +21619,222 @@
     "title": "A result that comes as its tab closes is asked about (#304)",
     "test": "a_result_that_comes_as_its_tab_closes_is_asked_about",
     "passes": true
+  },
+  {
+    "id": "server-stop-another-cache",
+    "milestone": 17,
+    "title": "cellix server stop run where XDG_CACHE_HOME isn't what it was where the server started asks the server itself: the question names what it ends, --yes stops it, what an earlier Cellix left there is said to run on, and server ls names the server and with the folder lists it (#285)",
+    "test": "server_stop_from_another_cache_folder_names_what_it_ends_and_stops_it",
+    "passes": true
+  },
+  {
+    "id": "server-stop-another-cache-uncounted",
+    "milestone": 17,
+    "title": "The same of a server that can't count what it would end: the person's word reaches it by a key beside the socket the two share, and what it left running is said to be unseen, never nothing (#285)",
+    "test": "server_stop_from_another_cache_folder_takes_the_persons_word_for_one_that_cant_count",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unopened-survivor",
+    "milestone": 17,
+    "title": "A stop from another cache of a server no window has opened says what an earlier Cellix left running there (#285)",
+    "test": "server_stop_from_another_cache_folder_says_what_runs_on_where_no_window_opened",
+    "passes": true
+  },
+  {
+    "id": "server-stop-older-server-needs",
+    "milestone": 17,
+    "title": "A server up to 0.41.1 that refuses a stop from another cache is said to need its own cache folder, never the --yes that was given, and nothing of the key is left (#285)",
+    "test": "server_stop_refused_by_an_older_server_says_what_it_needs",
+    "passes": true
+  },
+  {
+    "id": "server-stop-key-once",
+    "milestone": 17,
+    "title": "A stop's key names one stop: taken or withdrawn it's gone from each place it was left, and another stop's key stays (#285)",
+    "test": "a_stops_key_is_gone_from_each_place_once_taken_or_withdrawn",
+    "passes": true
+  },
+  {
+    "id": "server-stop-key-private",
+    "milestone": 17,
+    "title": "A stop's key is refused where others can read it, through a link, for another server or after a minute (#285)",
+    "test": "a_stops_key_that_isnt_private_new_and_this_servers_is_refused",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unanswered",
+    "milestone": 17,
+    "title": "A stop that was heard and never answered says it isn't known whether it stopped, and how to ask that folder's server (#285)",
+    "test": "a_stop_never_answered_says_how_to_ask_that_folder",
+    "passes": true
+  },
+  {
+    "id": "server-facts-older-reader",
+    "milestone": 17,
+    "title": "0.41.1's reader of a server's facts passes over the sessions folder they now say (#285)",
+    "test": "a_facts_reader_from_0_41_1_passes_over_the_sessions_folder",
+    "passes": true
+  },
+  {
+    "id": "server-all-by-its-own-word",
+    "milestone": 17,
+    "title": "server ls and both --all take a server as this cache's by its own word, not by a marker that leads to its socket, and name what they leave out (#285)",
+    "test": "server_all_leaves_out_another_caches_server_though_a_marker_leads_to_it",
+    "passes": true
+  },
+  {
+    "id": "server-stop-agreed-kept",
+    "milestone": 17,
+    "title": "What was given or shown to stop is never dropped for an older server that took the listed one's place: it isn't stopped (#285)",
+    "test": "server_stop_never_drops_what_was_agreed_to_for_an_older_server",
+    "passes": true
+  },
+  {
+    "id": "server-stop-after-look",
+    "milestone": 17,
+    "title": "What a stop says runs on is what runs after it (#285)",
+    "test": "server_stop_says_only_what_still_runs_after_it",
+    "passes": true
+  },
+  {
+    "id": "server-stop-two-of-one-name",
+    "milestone": 17,
+    "title": "A stop tells two hosts of one name apart by their process (#285)",
+    "test": "a_stop_tells_two_of_one_name_apart",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unanswered-key",
+    "milestone": 17,
+    "title": "A stop never answered leaves no key behind (#285)",
+    "test": "server_stop_never_answered_leaves_no_key",
+    "passes": true
+  },
+  {
+    "id": "server-ls-counts-unsaid",
+    "milestone": 17,
+    "title": "server ls counts a server that doesn't say its folder, and lists what runs as unknown where it can't be known (#285)",
+    "test": "server_ls_counts_a_server_that_doesnt_say_its_folder",
+    "passes": true
+  },
+  {
+    "id": "server-options-end",
+    "milestone": 17,
+    "title": "A folder after -- named like an option is that folder, and --expect twice stops nothing (#285)",
+    "test": "server_stop_of_a_folder_named_like_an_option_leaves_the_current_one",
+    "passes": true
+  },
+  {
+    "id": "server-options-parsed",
+    "milestone": 17,
+    "title": "ls, stop and restart parse their options alike (#285)",
+    "test": "a_server_commands_options_end_at_two_dashes",
+    "passes": true
+  },
+  {
+    "id": "server-kept-folder-private",
+    "milestone": 17,
+    "title": "A folder a server names is looked in only where it's a private one of this user's (#285)",
+    "test": "only_a_private_folder_of_yours_is_looked_in_for_a_server",
+    "passes": true
+  },
+  {
+    "id": "server-names-printed",
+    "milestone": 17,
+    "title": "A server can't name another project or write to the terminal through server ls (#285)",
+    "test": "a_server_cant_name_another_project_or_write_to_the_terminal",
+    "passes": true
+  },
+  {
+    "id": "server-unknown-older-desktop",
+    "milestone": 17,
+    "title": "Desktop of 0.41.1 reads a list where a server's jobs aren't known (#285)",
+    "test": "a_desktop_from_0_41_1_reads_a_server_whose_jobs_arent_known",
+    "passes": true
+  },
+  {
+    "id": "server-stop-late-not-none",
+    "milestone": 17,
+    "title": "cellix server stop never says no server runs where something listens on the folder's socket and doesn't answer in time, also with no lock on the folder (#285)",
+    "test": "server_stop_never_says_none_runs_where_something_listens",
+    "passes": true
+  },
+  {
+    "id": "server-all-unheard",
+    "milestone": 17,
+    "title": "cellix server stop and restart --all leave out a server that didn't say whose cache it's in, and say so (#285)",
+    "test": "server_all_leaves_out_a_server_that_missed_saying_whose_it_is",
+    "passes": true
+  },
+  {
+    "id": "server-all-same-server",
+    "milestone": 17,
+    "title": "cellix server stop and restart --all end the server they found, and never one that took its place since (#285)",
+    "test": "server_all_never_ends_one_that_took_the_place_of_the_one_it_found",
+    "passes": true
+  },
+  {
+    "id": "server-all-names-silent",
+    "milestone": 17,
+    "title": "cellix server stop and restart --all name a server that didn't answer and aren't done, alone, beside others and with --json (#285)",
+    "test": "server_all_says_a_server_that_didnt_answer",
+    "passes": true
+  },
+  {
+    "id": "server-stop-full-host",
+    "milestone": 17,
+    "title": "A stop that's done tells hosts of one name apart without waiting on one that takes no connection (#285)",
+    "test": "a_stop_tells_hosts_apart_that_take_no_connection",
+    "passes": true
+  },
+  {
+    "id": "server-stop-unclear",
+    "milestone": 17,
+    "title": "A folder's full or unclear socket is never said to have no server (#285)",
+    "test": "only_a_socket_nothing_holds_is_no_servers",
+    "passes": true
+  },
+  {
+    "id": "server-folder-one-line",
+    "milestone": 17,
+    "title": "A folder with a line break in its name is shown on one line by cellix server, and whole in its JSON (#285)",
+    "test": "server_shows_a_folder_with_a_line_break_on_one_line",
+    "passes": true
+  },
+  {
+    "id": "server-stop-one-connection",
+    "milestone": 17,
+    "title": "cellix server stop and restart never end another process that took the folder after their first look (#285)",
+    "test": "server_stop_never_ends_another_process_that_took_the_folder_after_the_first_look",
+    "passes": true
+  },
+  {
+    "id": "server-all-why-unlisted",
+    "milestone": 17,
+    "title": "cellix server stop --all says why a server can't be listed, and how to ask it only where its folder's name still leads there (#285)",
+    "test": "server_all_says_why_a_server_cant_be_listed",
+    "passes": true
+  },
+  {
+    "id": "server-ls-counts-full",
+    "milestone": 17,
+    "title": "cellix server ls counts a server of another cache folder that takes no connection (#285)",
+    "test": "server_ls_counts_a_server_of_another_cache_that_takes_no_connection",
+    "passes": true
+  },
+  {
+    "id": "server-restart-one-line",
+    "milestone": 17,
+    "title": "What a restart asks is one line, whatever would end is called (#285)",
+    "test": "server_restart_asks_on_one_line_whatever_would_end_is_called",
+    "passes": true
+  },
+  {
+    "id": "server-advice-by-name",
+    "milestone": 17,
+    "title": "cellix server says how to ask another cache folder's server by name only while its folder is there (#285)",
+    "test": "server_all_names_another_caches_server_only_while_its_folder_is_there",
+    "passes": true
   }
 ]

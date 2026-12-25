@@ -187,7 +187,8 @@ Usage: cellix [--wait] [files]
   cellix serve FOLDER       The folder's workspace server, as clients start it
 
   cellix ls                 What's running in Cellix on this machine, by folder
-  cellix server ls [--json] Each workspace server: folder, version, process, windows,
+  cellix server ls [FOLDER] [--json]
+                            Each workspace server, or FOLDER's: folder, version, process, windows,
                             agents, memory, CPU and uptime
   cellix server restart [FOLDER | --all] [--force]
                             Starts the server again from the installed Cellix, keeping

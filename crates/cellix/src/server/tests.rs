@@ -1430,7 +1430,7 @@ fn a_stop_agreed_to_whatever_runs_ends_a_server_that_cant_count() {
     stop(&mut asker, "0123456789abcdef".into());
     refused(&mut core, &mut asker);
     // A window's guess, or none: never this machine's key.
-    let key = crate::server::mint_whatever(&root).unwrap();
+    let (key, _) = crate::server::mint_whatever(&root, &core.runtime).unwrap();
     for guess in ["", "0123456789abcdef"] {
         let mut window = attach(&mut core, (80, 24));
         stop(
@@ -1462,7 +1462,134 @@ fn a_stop_agreed_to_whatever_runs_ends_a_server_that_cant_count() {
     assert!(told.is_some() && told < bye, "{:?}", held.said);
     assert!(running_after_a_while(&mut core).is_empty());
     // Taken, the key names no other stop.
-    assert!(!super::whatever_key(&root).exists());
+    assert!(super::whatever_keys(&root).iter().all(|key| !key.exists()));
+}
+
+/// A key for a stop of whatever runs names one stop: found in either place it's left, it's gone
+/// from both once taken or withdrawn, and one stop never takes away the key of another that has
+/// replaced it.
+#[test]
+#[cfg(unix)]
+fn a_stops_key_is_gone_from_each_place_once_taken_or_withdrawn() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let left = || super::whatever_keys(&root).map(|key| key.exists());
+    let mint = || super::mint_whatever(&root, "this").unwrap().0;
+    let take = |key: &str| super::take_whatever(&root, key, "this");
+    let key = mint();
+    assert_eq!(left(), [true, true]);
+    assert!(take("").is_err() && take("a guess").is_err());
+    assert_eq!(take(&key), Ok(()));
+    assert_eq!(left(), [false, false]);
+    assert!(take(&key).is_err(), "it named two stops");
+    // A server whose cache is another finds only the one beside the socket, and one stopped by
+    // Cellix up to 0.41.1 only the other.
+    for place in 0..2 {
+        let key = mint();
+        std::fs::remove_file(&super::whatever_keys(&root)[place]).unwrap();
+        assert_eq!(take(&key), Ok(()), "place {place}");
+        assert_eq!(left(), [false, false]);
+    }
+    let (first, second) = (mint(), mint());
+    super::withdraw_whatever(&root, &first);
+    assert_eq!(left(), [true, true], "another stop's key went");
+    super::withdraw_whatever(&root, &second);
+    assert_eq!(left(), [false, false]);
+    // One that can't be put in place, here for a folder there, leaves nothing half made.
+    let [beside, _] = super::whatever_keys(&root);
+    std::fs::create_dir(&beside).unwrap();
+    assert!(super::mint_whatever(&root, "this").is_err());
+    std::fs::remove_dir(&beside).unwrap();
+    let name = beside.file_name().unwrap().to_string_lossy().into_owned();
+    let scratch: Vec<_> = std::fs::read_dir(beside.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|file| file.starts_with(&name))
+        .collect();
+    assert!(scratch.is_empty(), "{scratch:?}");
+}
+
+/// A key names a stop only of the server it was made for, within a minute, and only from a plain
+/// file that's this user's alone: one others can read, a link to one, a pipe, one for the server
+/// that ran before, or one from longer ago is refused, and the last two are spent by the try.
+/// A plain key, as Cellix up to 0.41.1 leaves in the cache folder, goes by its file's age.
+#[test]
+#[cfg(unix)]
+fn a_stops_key_that_isnt_private_new_and_this_servers_is_refused() {
+    use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let [beside, cached] = super::whatever_keys(&root);
+    let mint = |runtime: &str| super::mint_whatever(&root, runtime).unwrap().0;
+    let take = |key: &str| super::take_whatever(&root, key, "this");
+    let clear = || {
+        let _ = std::fs::remove_file(&beside);
+        let _ = std::fs::remove_file(&cached);
+    };
+
+    let key = mint("this");
+    for path in [&beside, &cached] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    assert!(take(&key).is_err(), "one others can read was taken");
+    clear();
+
+    let key = mint("this");
+    let real = dir.path().join("key");
+    std::fs::rename(&beside, &real).unwrap();
+    std::fs::remove_file(&cached).unwrap();
+    std::os::unix::fs::symlink(&real, &beside).unwrap();
+    assert!(take(&key).is_err(), "a link was followed");
+    clear();
+
+    let pipe = std::ffi::CString::new(beside.to_str().unwrap()).unwrap();
+    // SAFETY: the path ends in a zero for as long as the call lasts.
+    assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+    assert!(take(&key).is_err(), "a pipe was read");
+    clear();
+
+    // In a folder others can enter.
+    let key = mint("this");
+    std::fs::remove_file(&beside).unwrap();
+    let folder = cached.parent().unwrap();
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(take(&key).is_err(), "a folder others can enter was read");
+    std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o700)).unwrap();
+    clear();
+
+    let other = mint("another");
+    let said = take(&other).unwrap_err();
+    assert!(said.contains("ran here before"), "{said}");
+    assert!(
+        !beside.exists() && !cached.exists(),
+        "it can be tried again"
+    );
+    // A server that couldn't say which it is, is stopped by the key's age alone.
+    assert_eq!(take(&mint("")), Ok(()));
+
+    let write = |path: &Path, key: &str| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(path)
+            .unwrap();
+        std::io::Write::write_all(&mut file, key.as_bytes()).unwrap();
+        file
+    };
+    let old = format!("token.this.{}", super::since_1970() - 61);
+    write(&beside, &old);
+    let said = take(&old).unwrap_err();
+    assert!(said.contains("more than 60 s ago"), "{said}");
+    assert!(!beside.exists(), "it can be tried again");
+
+    write(&cached, "0123456789abcdef");
+    assert_eq!(take("0123456789abcdef"), Ok(()));
+    let file = write(&cached, "0123456789abcdef");
+    file.set_modified(std::time::SystemTime::now() - Duration::from_secs(61))
+        .unwrap();
+    assert!(take("0123456789abcdef").is_err(), "an old one was taken");
 }
 
 /// The sessions that still run once a stop has had time to end them, by name.

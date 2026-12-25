@@ -41,8 +41,8 @@ mod state_settings;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
-    AFTER, Ending, Reached, connect, launch, reach, reach_saying, run, run_after, step_down,
-    step_down_ending_of, step_down_of, step_down_saying, stop, stop_agreed,
+    AFTER, Chosen, Ending, Reached, connect, launch, reach, reach_saying, run, run_after,
+    step_down, step_down_ending_of, step_down_of, step_down_saying, stop, stop_agreed,
 };
 #[cfg(unix)]
 pub(crate) use serve::{Preparing, launch_after, launch_watched};
@@ -126,62 +126,200 @@ fn whatever(expect: Option<&str>) -> bool {
     expect.is_some_and(|expect| expect.starts_with(cellix_wire::STOP_WHATEVER))
 }
 
-/// Where `cellix server stop` leaves the one-time key a stop of whatever runs names: in the
-/// folder's own cache folder, which only its user can write, so a window or an agent through
-/// the workspace's socket can't name it (claude-1 on batch 13's Linux check).
-fn whatever_key(root: &std::path::Path) -> std::path::PathBuf {
-    crate::hold::folder_of(root).join("stop-whatever")
+/// Where `cellix server stop` leaves the one-time key a stop of whatever runs names: in folders
+/// only this user can write, so it's proof that something running as this user asked, which a
+/// client of the workspace's socket alone can't give (claude-1 on batch 13's Linux check). It
+/// isn't proof that a person did. First beside the folder's socket, which the command and the
+/// server share by reaching each other there; then in the folder's own cache folder, the only
+/// place Cellix up to 0.41.1 left it or looked, and another one where `XDG_CACHE_HOME` or `HOME`
+/// differs between the two.
+#[cfg(unix)]
+fn whatever_keys(root: &std::path::Path) -> [std::path::PathBuf; 2] {
+    [
+        cellix_agent::socket_path(root).with_extension("stop-whatever"),
+        crate::hold::folder_of(root).join("stop-whatever"),
+    ]
 }
 
-/// A new key for a stop of whatever runs at `root`, left where its server reads it: what
-/// `server stop` names after `STOP_WHATEVER` once the person agreed. Only this user can read it.
+/// How long after it was made a key still names a stop: longer than the command waits for its
+/// server, and no longer than a person would think of it as the same stop.
 #[cfg(unix)]
-pub fn mint_whatever(root: &std::path::Path) -> io::Result<String> {
+const KEY_LASTS: Duration = Duration::from_secs(60);
+
+#[cfg(unix)]
+fn since_1970() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+/// A new key for a stop of whatever runs at `root`, by the server that answers as `runtime`,
+/// left where that server reads it: what `server stop` names after `STOP_WHATEVER` once the
+/// person agreed. It says itself which server it's for and when it was made, `token.server.time`,
+/// so the file and the message stay the same words, all a server up to 0.41.1 compares. With it,
+/// what came of leaving it in the cache folder too, which only such a server needs: said if one
+/// refuses the stop, and no reason to give up before.
+#[cfg(unix)]
+pub fn mint_whatever(
+    root: &std::path::Path,
+    runtime: &str,
+) -> io::Result<(String, io::Result<()>)> {
+    let key = format!("{}.{runtime}.{}", cellix_agent::new_token()?, since_1970());
+    let [beside, cached] = whatever_keys(root);
+    if let Some(sockets) = beside.parent() {
+        cellix_agent::private_beside(sockets)?;
+    }
+    leave_whatever(&beside, &key)?;
+    let older = crate::private::parent(&cached).and_then(|()| leave_whatever(&cached, &key));
+    Ok((key, older))
+}
+
+/// Writes `key` at `path`, whole or not at all, in a file only this user can read.
+#[cfg(unix)]
+fn leave_whatever(path: &std::path::Path, key: &str) -> io::Result<()> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt;
-    let key = new_runtime();
-    let path = whatever_key(root);
-    crate::private::parent(&path)?;
-    let fresh = path.with_extension(std::process::id().to_string());
+    let mut fresh = path.as_os_str().to_owned();
+    fresh.push(format!(".{}", std::process::id()));
+    let fresh = std::path::PathBuf::from(fresh);
     let _ = std::fs::remove_file(&fresh);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&fresh)?;
-    if let Some(folder) = path.parent() {
-        cellix_components::private::give(&file, folder)?;
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&fresh)?;
+        if let Some(folder) = path.parent() {
+            cellix_components::private::give(&file, folder)?;
+        }
+        file.write_all(key.as_bytes())?;
+        drop(file);
+        std::fs::rename(&fresh, path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&fresh);
     }
-    file.write_all(key.as_bytes())?;
-    drop(file);
-    std::fs::rename(&fresh, &path)?;
-    Ok(key)
+    written
 }
 
-/// Whether `said` is the key `server stop` left for `root`, in a file of this user's that no
-/// one else can read: taken, it's gone, so it names one stop.
-fn whatever_taken(root: &std::path::Path, said: &str) -> bool {
-    let path = whatever_key(root);
-    let Ok(meta) = std::fs::symlink_metadata(&path) else {
-        return false;
-    };
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        // SAFETY: getuid has no failure and touches no memory.
-        let me = unsafe { libc::getuid() };
-        if meta.uid() != me || meta.mode() & 0o077 != 0 {
-            return false;
+/// Takes `key` away from where `mint_whatever` left it, once its stop came to anything or to
+/// nothing: it names no later stop. Another stop's key, left there since, stays.
+#[cfg(unix)]
+pub fn withdraw_whatever(root: &std::path::Path, key: &str) {
+    for path in whatever_keys(root) {
+        if whatever_at(&path).is_some_and(|(kept, _)| kept == key) {
+            let _ = std::fs::remove_file(&path);
         }
     }
-    if !meta.is_file() || said.is_empty() {
-        return false;
+}
+
+/// Takes the key `said` that `server stop` left for `root`'s server, which answers as `runtime`,
+/// or says why it names no stop. Found, it's gone from each place it was left before anything
+/// else is asked of it, so it's good for one try, whatever comes of that.
+#[cfg(unix)]
+fn take_whatever(root: &std::path::Path, said: &str, runtime: &str) -> Result<(), String> {
+    // A test's server from before the first place was, up to 0.41.1, looks in the second alone.
+    let first = usize::from(
+        cfg!(debug_assertions)
+            && std::env::var_os("CELLIX_STOP_KEY_IN_CACHE_ONLY_FOR_TEST").is_some(),
+    );
+    let places = whatever_keys(root);
+    let mut found = None;
+    for path in places.iter().skip(first) {
+        // One that can't be taken away could name a second stop, so it names none.
+        if let Some((kept, written)) = whatever_at(path)
+            && !said.is_empty()
+            && kept == said
+            && std::fs::remove_file(path).is_ok()
+        {
+            found = Some(written);
+        }
     }
-    let taken = std::fs::read_to_string(&path).is_ok_and(|kept| kept == said);
-    if taken {
-        let _ = std::fs::remove_file(&path);
+    let Some(written) = found else {
+        if first == 1 {
+            return Err(
+                "a stop of whatever runs is taken only from `cellix server stop` on this \
+                 machine, with --yes or a yes to its question"
+                    .into(),
+            );
+        }
+        let folder = |at: usize| places[at].parent().unwrap_or(&places[at]).display();
+        return Err(format!(
+            "a stop of whatever runs needs the one-time key `cellix server stop` leaves on this \
+             machine for one stop, and this one's isn't in {} or {}, or was used. Cellix up to 0.41.1 leaves it in its own \
+             cache folder alone, so where XDG_CACHE_HOME or HOME is another there, this server \
+             doesn't see it",
+            folder(0),
+            folder(1)
+        ));
+    };
+    // A key from Cellix up to 0.41.1 says neither which server it's for nor when it was made:
+    // its file's own time stands for the second.
+    let mut parts = said.split('.');
+    let (_, server, made) = (parts.next(), parts.next(), parts.next());
+    if server.is_some_and(|server| !server.is_empty() && server != runtime) {
+        return Err(
+            "the stop was for the server that ran here before this one. Run it again to stop \
+             this one"
+                .into(),
+        );
     }
-    taken
+    let made = match made {
+        Some(made) => made.parse().unwrap_or(0),
+        None => written,
+    };
+    if since_1970().abs_diff(made) > KEY_LASTS.as_secs() {
+        return Err(format!(
+            "the stop was agreed to more than {} s ago. Run it again if you still mean it",
+            KEY_LASTS.as_secs()
+        ));
+    }
+    Ok(())
+}
+
+/// Nothing leaves a key where there's no `cellix server stop`.
+#[cfg(not(unix))]
+fn take_whatever(_: &std::path::Path, _: &str, _: &str) -> Result<(), String> {
+    Err("a stop of whatever runs needs Unix".into())
+}
+
+/// The key in the file at `path` and when it was written, in seconds since 1970: only a plain
+/// file of this user's that no one else can read or write, in a folder of theirs no one else can
+/// enter. Each is asked of what's open, never by a name that could be another's by then, no
+/// link is followed, and a pipe put there holds nothing up.
+#[cfg(unix)]
+fn whatever_at(path: &std::path::Path) -> Option<(String, u64)> {
+    use std::io::Read as _;
+    use std::os::fd::{AsRawFd as _, FromRawFd as _};
+    use std::os::unix::ffi::OsStrExt as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _};
+    // SAFETY: getuid has no failure and touches no memory.
+    let me = unsafe { libc::getuid() };
+    let folder = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path.parent()?)
+        .ok()?;
+    let meta = folder.metadata().ok()?;
+    if meta.uid() != me || meta.mode() & 0o077 != 0 {
+        return None;
+    }
+    let name = std::ffi::CString::new(path.file_name()?.as_bytes()).ok()?;
+    let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
+    // SAFETY: the folder is open and the name ends in a zero for as long as the call lasts.
+    let file = unsafe { libc::openat(folder.as_raw_fd(), name.as_ptr(), flags) };
+    if file < 0 {
+        return None;
+    }
+    // SAFETY: just opened, and owned by nothing else.
+    let file = unsafe { std::fs::File::from_raw_fd(file) };
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.uid() != me || meta.mode() & 0o7777 != 0o600 {
+        return None;
+    }
+    let mut kept = String::new();
+    file.take(1024).read_to_string(&mut kept).ok()?;
+    Some((kept, u64::try_from(meta.mtime()).ok()?))
 }
 
 /// What `Core::step` says: when it wants to step again at the latest, and whether it ended.
@@ -1059,20 +1197,11 @@ impl Core {
                 ))
             };
         };
-        // The person agreed to stop whatever runs, where it couldn't be listed: their word
-        // covers it, as `server stop` on this machine says by the key it left, and what it holds
+        // Agreed to whatever runs, where it couldn't be listed: that word covers it, as `server
+        // stop`, run as this user, says by the key it left, and what it holds
         // is `leave`'s to keep, as for any stop (claude-1 on batch 13's Linux check).
         if let Some(key) = expect.strip_prefix(cellix_wire::STOP_WHATEVER) {
-            return if whatever_taken(&self.root, key) {
-                Ok(())
-            } else {
-                Err((
-                    false,
-                    "a stop of whatever runs is taken only from `cellix server stop` on this \
-                     machine, with --yes or a yes to its question"
-                        .into(),
-                ))
-            };
+            return take_whatever(&self.root, key, &self.runtime).map_err(|why| (false, why));
         }
         self.tell_jobs(asker);
         // Read here, as the route answers `cellix server ls`: a server asking its own socket

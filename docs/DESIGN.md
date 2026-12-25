@@ -3318,10 +3318,46 @@ a server whose welcome says it checks one (wire 1.34), and only its `Bye` says i
 took it and said nothing more is never reported stopped. Never a dead end, though: a server that
 can't count what it would end (one no window has opened yet, one in a window's own process) is
 stopped with whatever runs in it on the person's word, `--yes` or a yes to the CLI's question,
-by a one-time key the CLI leaves in the folder's own cache, which a window or an agent through
-the socket can't name; the server says what it ended before its goodbye (`Ended`, 1.34) and the
-CLI repeats it. A server from before 1.34, which can't check a token, is asked naming none on
-the same word, and without it the CLI says to add `--yes`. A step-down that keeps sessions refuses,
+by a one-time key the CLI leaves beside the folder's socket (and in its own cache folder, where
+Cellix up to 0.41.1 looks). With `--yes` that covers everything, also what couldn't be listed, and
+the CLI says so; only `--expect=TOKEN` never ends what wasn't listed. What was agreed to is never dropped:
+a server too old to check an expectation, one given or one shown and answered with a yes, isn't
+stopped, as another server runs there now than the one that listed it. The unchecked way for such
+a server stays only for a yes to whatever runs: `--yes` without `--expect`, or a yes to a question
+that said it couldn't list. The key is proof that
+something running as this user asked, not that a person did. Its gate is write access to the
+sockets folder: a client with the socket alone can't name one, but a process of this user's that
+can write there can, also one sandboxed away from `~/.cache`, which before 0.41.4 was the gate. It
+names the server it's for and when it was made, is good for one try within a minute, and is read
+only from a plain file that's this user's alone, in a folder that is. The CLI and the server share
+the socket, not always a cache: `XDG_CACHE_HOME` or `HOME` can differ between them (#285). So the
+CLI asks the server itself what a stop would end and where it keeps its sessions
+(`ServerFacts::kept`), and looks there for what runs on: reading, and connecting to each host's
+socket, on which it sends nothing. Only a real folder that's this user's and closed to others is
+looked in, or printed; else, as for a server from before 0.41.4, what it left couldn't be seen from
+here, and what runs in it is unknown, never none. What's said to run on after a stop comes from
+the look after it alone, with hosts told apart by their sockets, not their names. Whose cache a
+server is in is its own word alone, compared by what the folder is, not how it's spelled: a project
+marker only says where to ask. `server ls` and both `--all` take this command's cache's servers,
+and those its markers lead to that don't say; the rest are left out and named on standard error, or
+counted where they don't say their folder. A project is named only where that server's socket is
+the project's. `server ls FOLDER` asks that folder's. Options end at `--`, for each command alike.
+A server that answers and, asked twice, doesn't say whose it is may be another cache's: both `--all`
+leave it out. One that's there and doesn't answer is named, and `--all` isn't done then (exit 5, or 1
+where it couldn't be told). Only a socket that's gone, or refuses with no process holding it, is no
+server's: any process the system names as holding it counts, and a look that fails says it can't be
+told. macOS refuses a full queue as it does a dead socket, so all of the user's sockets are listed
+and compared as files, as `lsof` asked for a path finds only one bound by that spelling. The server a
+stop or a restart is about is chosen once, by its runtime and the process at the other end of the
+connection that said it, read as that's made. It says its runtime again in its welcome on the very
+connection that asks it to end; one of another major, which says none, has to be that process.
+Another there, or none, is asked nothing and never ended in its place. A server the list never asked,
+as the sessions folder is reached through a link or its project moved, is said to be that, and to be
+asked by its name only where that still names it. A folder's name is shown to a person with its control characters
+replaced, so a line break in it makes no line of its own; JSON holds it as it is.
+The server says
+what it ended before its goodbye (`Ended`, 1.34) and the CLI repeats it. A server from before 1.34, which can't check a token, is asked naming none
+only on that yes to whatever runs, and is otherwise left running, to be asked about again. A step-down that keeps sessions refuses,
 naming them, while something runs in the server itself, which would end with it; Restart says
 the refusal's reason, and only a server that doesn't answer is ended by force. Desktop offers
 Stop only on a row with a token, and its second press holds only while the token is the same,
