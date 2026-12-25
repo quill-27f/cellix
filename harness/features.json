@@ -24947,146 +24947,146 @@
     "milestone": 17,
     "title": "A window that changed as Cellix started is settled before its first frame, and the first press on that counts",
     "test": "the_first_frame_waits_for_a_window_that_settles",
-    "passes": false
+    "passes": true
   },
   {
     "id": "first-frame-within-its-limit",
     "milestone": 17,
     "title": "The first frame waits for 450 ms at the most, in a terminal that never answers and in a window that goes on changing",
     "test": "the_first_frame_waits_no_longer_than_its_limit",
-    "passes": false
+    "passes": true
   },
   {
     "id": "only-the-first-frame-waits",
     "milestone": 17,
     "title": "Only the first frame waits for the window to settle, and its limit isn't renewed",
     "test": "only_the_first_frame_waits_for_the_window_to_settle",
-    "passes": false
+    "passes": true
   },
   {
     "id": "tracked-backspace-takes-marks",
     "milestone": 17,
     "title": "With Track Changes on, Backspace behind a heading's or a list item's hidden marks crosses them out whole",
     "test": "backspace_with_tracking_on_crosses_out_hidden_marks_whole",
-    "passes": false
+    "passes": true
   },
   {
     "id": "backspace-in-a-code-block",
     "milestone": 17,
     "title": "Backspace behind a comment's # in a code block of a page takes one character, tracked or not",
     "test": "backspace_in_a_code_block_takes_only_the_character_before",
-    "passes": false
+    "passes": true
   },
   {
     "id": "tab-in-a-code-block",
     "milestone": 17,
     "title": "Tab in a code block of a page puts its spaces at the caret, in a line that begins with # too",
     "test": "tab_in_a_code_block_goes_in_at_the_caret",
-    "passes": false
+    "passes": true
   },
   {
     "id": "enter-in-a-code-block",
     "milestone": 17,
     "title": "Enter in a code block of a page only starts a line, behind - , 1. or > too",
     "test": "enter_in_a_code_block_only_starts_a_line",
-    "passes": false
+    "passes": true
   },
   {
     "id": "code-is-no-paragraph",
     "milestone": 17,
     "title": "The bar's heading, list, quote and text buttons leave a page's code block as it is",
     "test": "a_line_of_code_is_made_no_heading_and_no_item",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-fence-ends-a-paragraph",
     "milestone": 17,
     "title": "A fence right behind a paragraph opens a block of code on the page, with tildes as with backticks",
     "test": "a_fence_right_behind_a_paragraph_is_code",
-    "passes": false
+    "passes": true
   },
   {
     "id": "front-matter-opens-no-code",
     "milestone": 17,
     "title": "What front matter holds opens no block of code: the page, the bar's line buttons and the numbered lists agree where one starts",
     "test": "a_fence_in_front_matter_opens_no_code",
-    "passes": false
+    "passes": true
   },
   {
     "id": "names-are-no-keys",
     "milestone": 17,
     "title": "A line break in a file's name is never typed into a program as a key, dragged or pasted",
     "test": "a_line_break_in_a_files_name_is_never_typed_as_a_key",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-refusal-is-said-last",
     "milestone": 17,
     "title": "Where a program isn't given a pasted path, the status bar's last word says so, and where the file is kept",
     "test": "a_path_that_wasnt_given_isnt_said_to_be_pasted",
-    "passes": false
+    "passes": true
   },
   {
     "id": "desktop-names-are-no-keys",
     "milestone": 17,
     "title": "Files copied here and pasted into a workspace that Desktop draws as a terminal: a name with a line break or another control character is refused with its whole lot",
     "test": "a_line_break_in_a_copied_files_name_reaches_no_cellix_as_text",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-marked-paste-is-one-write",
     "milestone": 17,
     "title": "A marked paste reaches a program whole or not at all",
     "test": "a_marked_paste_goes_whole_or_not_at_all",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-paste-answers-for-itself",
     "milestone": 17,
     "title": "What the bar says of a paste or a dragged file is what became of that one, in a tab, in peek and in a state window",
     "test": "the_bar_says_of_each_paste_what_became_of_that_one",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-message-is-entered-behind-its-text",
     "milestone": 17,
     "title": "A message is entered only where the window's own queue took its text, and whoever sent it hears when it didn't",
     "test": "a_message_is_entered_only_where_its_text_went",
-    "passes": false
+    "passes": true
   },
   {
     "id": "an-enter-stays-with-its-session",
     "milestone": 17,
     "title": "A message's delayed Enter goes only to the live session its text went to",
     "test": "a_message_isnt_entered_in_another_session_of_its_name",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-blank-message-is-refused",
     "milestone": 17,
     "title": "A message to an agent that's empty, or blank without its control characters, is refused whoever sends it, and no Enter goes",
     "test": "a_message_of_control_characters_alone_is_refused",
-    "passes": false
+    "passes": true
   },
   {
     "id": "messages-wait-their-turn",
     "milestone": 17,
     "title": "Two messages sent to one agent at once are entered one by one",
     "test": "two_messages_at_once_are_entered_one_by_one",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-waiting-message-stops-at-an-unentered-one",
     "milestone": 17,
     "title": "A message that waited behind one whose Enter was refused isn't typed behind its text",
     "test": "a_message_behind_one_that_wasnt_entered_isnt_typed",
-    "passes": false
+    "passes": true
   },
   {
     "id": "a-waiting-message-keeps-its-deadline",
     "milestone": 17,
     "title": "A message waiting behind another ends at its own deadline and doesn't go in late",
     "test": "a_message_behind_another_doesnt_go_in_late",
-    "passes": false
+    "passes": true
   }
 ]

@@ -10317,7 +10317,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - It waits once, for 450 ms from the first change at the most, however often it changes, and no longer once the question would come too late for that. What's drawn then refuses a press till all is settled, as before. Where nothing changed as Cellix started, nothing waits.
 - Keys, servers and ticks go on meanwhile. A server's window has the same limit: at its end it's drawn as soon as there's a frame of its size, as before.
 - Not measured yet: 50 starts' time to the first frame, before and after.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## With Track Changes on, Backspace crosses out hidden marks whole (to-do #370; claude-leads)
 
@@ -10325,35 +10325,35 @@ argument". An attach that was taken by a server that then went was said to have 
 - Marks that were only suggested go, as other suggested words do, and marks before something crossed out join that.
 - After codex-review on 5f8f8e496. Whether marks are hidden was told from the line alone, so in a code block Backspace took a comment's `# ` whole, though it's shown there: with nothing tracked it did so before this as well. It's told from the page now, by whether it shows any of them (`marks_before`).
 - What several carets take of a suggestion was added up, so a character that two of them held counted twice, and the suggestion could go whole with a letter nobody took. It counts once now (`covered`). With the marks told from the page, no carets are known that still take the same twice, so that has a small test of its own.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## Tab in a page's code block goes in at the caret (found with #370; claude-leads)
 
 - Tab made the mistake that Backspace did: a line of code that begins with `# `, `- ` or `> ` was taken for a heading, a list item or a quote, and got two spaces at its start, wherever the caret was. It asks the page now, as Backspace does (`hides`), and code gets its four spaces at the caret.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## Enter in a page's code block only starts a line (found with #370; claude-leads)
 
 - Behind a line of code that begins as a list item or a quote does, such as YAML's `- item`, Enter wrote the next `- `, and it took a bare `- ` away. It asks the page first, as Backspace and Tab do.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## The bar's line buttons leave a page's code block alone (found with #370; claude-leads)
 
 - Text, Heading, Bullet, Numbered, Task and Quote judged each line alone too: in a code block, Text or Bullet took YAML's `- ` off, and Text a comment's `#`. On a page they leave code and its fences as they are now, and change the lines around it where more is selected. Where it's all code the status bar says that code stays as it is. In the source view they do as before.
 - Also judged by the line alone, and left: the table menu on a table written inside a fence, the image menu on an image line there, and the bar's lit heading or list button in code. The menus change what's picked and nothing else; the bar only shows it wrong. A task's box, Tab in a table and Shift+Tab don't, and the counting of numbered lists knows fences.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## A fence right behind a paragraph is code (found with #370; claude-leads)
 
 - After codex-review on 77c1cddc9. With no empty line between, `~~~` was more of the paragraph before it, and only backticks ended one: the code under it was drawn as a list or a heading, with its marks hidden, so Backspace, Tab and Enter took it for one again. Either fence ends a paragraph and an item's text now, as `Fence::open` reads them. A line that starts with code between three backticks, which is no fence, stays in its paragraph.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## The bar's line buttons keep line ends, and know front matter (found with #370; claude-leads)
 
 - After codex-review on 4a6506b74. Across several lines the buttons wrote each line's end anew as LF, also in a CRLF file and in the code they leave alone. Each line keeps the end it had, mixed ones too.
 - The page skips front matter, and the buttons and the count of numbered lists didn't: a fence in a value there opened a block for them that the real fence then closed, so Text took code's `- ` away and code could be numbered anew. All three ask `behind_front` now. Front matter counts as code for the buttons, and holds no numbered list.
 - A file with CRLF ends has its front matter shown as such now; its `---` wasn't known with the CR behind it.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## A file's name is never typed as keys (to-do #324; claude-leads)
 
@@ -10361,18 +10361,18 @@ argument". An attach that was taken by a server that then went was said to have 
 - Pasted into a document, such a name is put in as it is: in a file with CRLF ends its line break was made one of those.
 - Known, and left: a file's own line end is read from its first line. Such a name pasted into the first line of a page with CRLF ends leaves a bare LF there, so what's pasted into that page afterwards ends its lines in LF, though every other line ends in CRLF (to-do #416).
 - Text that's pasted is as it was, and so is a path that the terminal itself pastes as text for a file dropped on it: nothing tells that one from words.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## A refused path is what's said last, and Desktop's older way refuses too (to-do #324; claude-leads)
 
 - After codex-review on ac63b6099. A path that a program wasn't given was said to be pasted all the same: after a pasted picture, after a fetch in kitty, and where the bar advises scp. Whoever pastes gets the refusal back now and says it, with where the picture or the fetched file is kept. The same goes for one that it had no room for, not having read what came before.
 - With Draw Cellix directly off, Desktop gives a workspace on this computer copied files as text, so Cellix couldn't tell a line break in a name from Enter. Desktop refuses the whole lot there, before it's text, and its banner says why. Such a name can't be pasted into a document or a chat agent's box that way either; with direct drawing on, it can.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## A marked paste goes whole or not at all (found with #324; claude-leads)
 
 - After codex-review on c982c4dfb. A paste into a program that takes marked ones was three writes: the opening mark, the text and the closing one. Where the program had stopped reading and its queue had room for the first two, the last was refused: the program had the text, and took every key after it for more of the paste. It's one write now, taken or refused whole. Older than #324.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## What the bar says of a paste is of that paste (found with #324, and #407; claude-leads)
 
@@ -10381,7 +10381,7 @@ argument". An attach that was taken by a server that then went was said to have 
 - In a session that a host runs, that a paste went means it was handed to the host. The host's own queue to the program can be full too, and what it refuses there isn't said. So the bar says that a dragged file was sent, no longer that it was given; Pasted stays.
 - A file dragged onto an agent gets the same answer, where it was always said to be given (#407). A window on the state route gets it as the reason its action was refused, where nothing was said.
 - The bar's words are "so this wasn't sent" now, since they're of a file too.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## A message is entered only behind its own text (found with #324; claude-leads)
 
@@ -10390,13 +10390,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - Where the text went and only its Enter was refused, the words say to press Enter there. The comments in it still count as waiting, so they can go a second time.
 - A to-do given to an agent with a name goes by `cellix agent send`'s way, whose answer nobody hears there: it's marked as given whatever comes of it, as before.
 - Left for #408: a session that a host runs has a second queue, the host's to the program. What that one refuses nobody hears, and the Enter behind it can still go. A memory in the host of what it refused was tried and taken out: the bytes don't say whose an Enter is.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## A message's Enter stays with its text and its session (found with #324; claude-leads)
 
 - After codex-review on d3dc8c6e5. `cellix agent send` enters a message a moment after typing it, and looked the agent up by name again for that. With the session ended meanwhile, one of the same name got a bare Enter, or the ended one did. The Enter is kept for the session its text went to now, and is dropped, with the sender told, if that one has ended. A message is no longer typed into an ended session either.
 - A message of control characters alone, such as an escape, came to nothing as it was typed, and its Enter went. So did an empty one, which the command refuses but the socket takes. Both are refused before anything is typed, from an agent too, whose message is wrapped in words that say whose it is.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
 
 ## Two messages sent at once go one by one (found with #324; claude-leads)
 
@@ -10404,4 +10404,4 @@ argument". An attach that was taken by a server that then went was said to have 
 - The second is for the session it began to wait for: with that one ended it fails, also where another has the name by then. Its deadline holds as it waits, and is looked at again as its turn comes; the first, once typed, has its Enter whatever its own deadline. And where the first's Enter alone was refused, its text stands there and the second fails, saying so.
 - Left: a message sent after that, not waiting as it happened, still goes behind the text that stands there and is entered with it, as before.
 - Left, by reading: what Cellix sends whole, as comments with Send, doesn't wait: in those 200 ms it still goes behind the message's text and takes both along.
-- Not compiled and not run yet.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
