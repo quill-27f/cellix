@@ -2894,22 +2894,23 @@ impl Workspaces {
         self.machine_read_at(busy, now);
     }
 
-    /// The same, for a reading that came at `now`.
-    #[cfg_attr(not(test), allow(dead_code))]
-    fn machine_read_at(&mut self, busy: crate::machine::Busy, now: Instant) {
-        // The sign says it whichever tab is up, or none: with the page shut a reading has
-        // the machine's totals alone, so it says that memory is short and not who holds it.
-        let free = busy
-            .machine
-            .memory_free
-            .map(crate::above::machine_page::size);
-        self.memory_sign = busy.machine.short.then(|| match free {
+    /// The machine's totals, all there is of a reading with the page shut: the sign says that
+    /// memory is short, whichever tab is up or none, and not who holds it.
+    pub(crate) fn machine_totals(&mut self, machine: &crate::machine::Machine) {
+        let free = machine.memory_free.map(crate::above::machine_page::size);
+        self.memory_sign = machine.short.then(|| match free {
             Some(free) => format!("Memory short: {free} free"),
             None => "Memory short".to_string(),
         });
         for workspace in &self.list {
             workspace.space.set_memory_sign(self.memory_sign.clone());
         }
+    }
+
+    /// The same, for a reading that came at `now`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn machine_read_at(&mut self, busy: crate::machine::Busy, now: Instant) {
+        self.machine_totals(&busy.machine);
         if !(self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine) {
             return;
         }
