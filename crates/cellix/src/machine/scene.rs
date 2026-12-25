@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
+use super::{Busy, Ends, Held, Job, Load, Machine, MemoryIs, ProcId, Stop, Why, Workspace};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 

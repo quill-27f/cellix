@@ -200,6 +200,9 @@ pub struct Workspaces {
     machine: String,
     /// With what the question offered to end.
     job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)>,
+    /// The stops that are under way, till it's said what came of each: only one can still send,
+    /// and the one before it may be looking at how those it asked are.
+    stoppings: Vec<(crate::machine::Stopping, Stopped)>,
     /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
     /// run on, and where what's shown is made up.
     watch: Option<crate::machine::Watch>,
@@ -316,6 +319,27 @@ pub struct Presented {
     pub(crate) workspace: Option<(usize, u64)>,
 }
 
+/// What the question said of a job that's being stopped, for the words on what came of it.
+struct Stopped {
+    words: String,
+    /// Whether docker or podman is in it, whose containers aren't processes of the job.
+    containers: bool,
+}
+
+impl Stopped {
+    fn of(asked: &crate::above::machine_page::Asked) -> Self {
+        let runs = |name: &String| ["docker", "podman"].contains(&name.as_str());
+        Self {
+            words: asked.words.clone(),
+            containers: asked.ends.names.iter().any(runs),
+        }
+    }
+
+    fn says(&self, came: &crate::machine::Came) -> String {
+        came.says(&self.words, self.containers)
+    }
+}
+
 impl Workspaces {
     /// The screen just written is on the terminal: the workspace in front, if nothing covers
     /// it, shows its state window's question (`Space::presented_state`).
@@ -342,6 +366,7 @@ impl Workspaces {
             bar: true,
             machine,
             job_stop: None,
+            stoppings: Vec::new(),
             watch: None,
             openings: 0,
             start,
@@ -1049,6 +1074,10 @@ impl Workspaces {
     /// Whether anything in any workspace is timed from a moment just past (`App::soon`), or
     /// a notification waits for its gap: the loop looks as often as it did while one is.
     pub fn soon(&self) -> bool {
+        // Its five and twenty seconds are the window's to keep: nothing else wakes it then.
+        if !self.stoppings.is_empty() {
+            return true;
+        }
         self.notifier.waiting() || self.list.iter().any(|w| w.space.soon())
     }
 
@@ -1115,6 +1144,7 @@ impl Workspaces {
             // After what was asked for is done, so Machine is read as it opens. With the last
             // workspace gone the window goes too, and there's nothing to draw it over.
             changed |= self.poll_watch(Instant::now());
+            changed |= self.poll_stops(crate::machine::Moment::now());
             changed |= self.fit();
         }
         changed || count != self.list.len() || active != self.active
@@ -2942,6 +2972,35 @@ impl Workspaces {
         true
     }
 
+    /// Begins the stop just answered so, at once: its time is counted from the answer. In a window
+    /// that reads no machine it's left, as nothing there could be stopped.
+    fn begin_stop(&mut self, of: Stopped) {
+        let Some(watch) = &self.watch else {
+            return;
+        };
+        let Some((_, socket, id, offer)) = self.job_stop.take() else {
+            return;
+        };
+        match watch.stop(crate::machine::Wanted { socket, id, offer }) {
+            Ok(stopping) => self.stoppings.push((stopping, of)),
+            Err(why) => self.space().say(of.says(&why.into())),
+        }
+    }
+
+    /// Says what came of the stops under way, by `now`, whichever page is up. It waits for none.
+    fn poll_stops(&mut self, now: crate::machine::Moment) -> bool {
+        let mut said = Vec::new();
+        self.stoppings.retain_mut(|(stopping, of)| {
+            let came = stopping.poll(now);
+            said.extend(came.as_ref().map(|came| of.says(came)));
+            came.is_none()
+        });
+        for words in &said {
+            self.space().say(words.clone());
+        }
+        !said.is_empty()
+    }
+
     /// A reading of this machine, for Machine while it's up. The list's order stands while
     /// the pointer is on it.
     pub fn machine_read(&mut self, busy: crate::machine::Busy) {
@@ -3419,8 +3478,8 @@ impl Workspaces {
 
     /// The job the person said to stop, for what ends it: its workspace's folder, its
     /// session's socket, it, and what was offered.
-    // Nothing ends jobs yet: the reader's side takes it when it lands.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Only a window that reads no machine has one left.
+    #[cfg(test)]
     pub(crate) fn take_job_stop(
         &mut self,
     ) -> Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)> {
@@ -3478,8 +3537,14 @@ impl Workspaces {
                     return;
                 };
                 use crate::above::machine_page::Refused;
+                let of = layer.machine_page.asked().map(Stopped::of);
                 match layer.machine_page.answer(true) {
-                    Some(Ok(job)) => self.job_stop = Some(job),
+                    Some(Ok(job)) => {
+                        self.job_stop = Some(job);
+                        if let Some(of) = of {
+                            self.begin_stop(of);
+                        }
+                    }
                     Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
                     Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
                     None => {}

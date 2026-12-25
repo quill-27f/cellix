@@ -33,12 +33,11 @@ mod real_tests;
 pub mod scene;
 #[cfg(all(test, unix))]
 mod seen_tests;
-// Nothing sends an order yet: the window does once its question says what's asked to end.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 mod stop;
 #[cfg(all(test, unix))]
 mod stop_tests;
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 mod stopping;
 #[cfg(test)]
 mod tests;
@@ -53,7 +52,9 @@ pub use gauge::Gauge;
 pub use lines::lines;
 #[cfg(unix)]
 pub use reader::look;
-pub use reader::{Reader, places};
+pub use reader::{Reader, Wanted, places};
+pub use stop::Moment;
+pub use stopping::{Came, Stopping};
 pub use watch::Watch;
 
 /// What a process has cost: the processor time it has used itself since it started, and the

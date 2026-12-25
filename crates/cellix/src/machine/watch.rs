@@ -4,7 +4,9 @@
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use super::{Busy, Reader};
+use super::stop::Nothing;
+use super::stopping::Stopping;
+use super::{Busy, Reader, Wanted};
 
 /// How often it's read while the page is up. Shut, nothing is.
 pub(super) const EVERY: Duration = Duration::from_secs(2);
@@ -18,6 +20,9 @@ const ENDED: &str = "The reading ended.";
 
 /// Gives a reading, told whether it's the first since the page opened.
 type Read = Box<dyn FnMut(bool) -> Busy + Send>;
+
+/// Begins a stop the person said yes to, or says why none begins.
+type Stops = Box<dyn Fn(Wanted) -> Result<Stopping, Nothing>>;
 
 /// The readings of one window. They end with it: the thread is let go of, never waited for.
 pub struct Watch {
@@ -35,9 +40,8 @@ pub struct Watch {
     heard: Instant,
     /// Whether the page was told it can't be read, and no reading has come since.
     failed: bool,
-    /// What offers a stop and sends it: the two go by one key. None where nothing can be.
-    #[cfg(unix)]
-    stops: Option<std::sync::Arc<super::reader::Stops>>,
+    /// What sends a stop, by the key its reader offers them with. None where nothing can be.
+    stops: Option<Stops>,
 }
 
 /// A thread that reads, and what goes to it and comes back.
@@ -101,7 +105,9 @@ impl Watch {
         }));
         #[cfg(unix)]
         let watch = Self {
-            stops: Some(stops),
+            stops: Some(Box::new(move |wanted| {
+                Reader::begin_stop(stops.clone(), wanted)
+            })),
             ..watch
         };
         Some(watch)
@@ -109,14 +115,42 @@ impl Watch {
 
     /// Begins the stop the person has just said yes to, one at a time however often the page was
     /// shut and opened since: this is the window's, and stays.
-    #[cfg(unix)]
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub fn stop(
-        &self,
-        wanted: super::reader::Wanted,
-    ) -> Result<super::stopping::Stopping, super::stop::Nothing> {
-        let stops = self.stops.clone();
-        Reader::begin_stop(stops.ok_or(super::stop::Nothing::Refused)?, wanted)
+    pub fn stop(&self, wanted: Wanted) -> Result<Stopping, Nothing> {
+        let stops = self.stops.as_ref().ok_or(Nothing::Refused)?;
+        stops(wanted)
+    }
+
+    /// One whose stops send nothing: each says on `told` what was wanted, once `go` lets it, and
+    /// whether it could be sent: taken for sending before it waits for that where `at_once`, and
+    /// else after. What was asked has ended at once.
+    #[cfg(test)]
+    pub(crate) fn that_stops(
+        mut self,
+        told: Sender<(Wanted, bool)>,
+        go: std::sync::Arc<std::sync::Mutex<Receiver<()>>>,
+        at_once: bool,
+    ) -> Self {
+        use super::stop::{After, Moment, Order, Sent};
+        let one = super::stopping::One::default();
+        self.stops = Some(Box::new(move |wanted| {
+            let (told, go, id) = (told.clone(), go.clone(), wanted.id);
+            let send = move |order: &Order| {
+                let taken = at_once && order.claim(Moment::now());
+                let _ = go.lock().unwrap().recv();
+                let sends = taken || order.claim(Moment::now());
+                let _ = told.send((wanted, sends));
+                let sent = Sent {
+                    asked: vec![id],
+                    skipped: 0,
+                };
+                sends.then_some(sent).ok_or(Nothing::Late)
+            };
+            one.begin(Moment::now(), send, |asked| After {
+                ended: asked.len(),
+                ..After::default()
+            })
+        }));
+        self
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {
@@ -128,7 +162,6 @@ impl Watch {
             last: None,
             heard: Instant::now(),
             failed: false,
-            #[cfg(unix)]
             stops: None,
         }
     }

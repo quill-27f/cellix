@@ -177,6 +177,12 @@ impl Drop for Stopping {
     }
 }
 
+impl From<Nothing> for Came {
+    fn from(why: Nothing) -> Self {
+        Self::Nothing(why)
+    }
+}
+
 impl Came {
     /// What's said of it, of the job called `words`. `containers` is whether docker or podman was
     /// in it.

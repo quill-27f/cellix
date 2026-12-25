@@ -1635,3 +1635,109 @@ fn a_machine_row_that_is_a_part_says_no_exact_amount_in_memory() {
     let job = grid.row_text(row(&spaces, "cargo test"));
     assert!(job.contains("2.7 GB of it in memory now"), "{job}");
 }
+
+/// Machine opened, with its rows read.
+fn machine_opens(spaces: &mut Workspaces) {
+    spaces.app_mut().run(Command::ShowMachine);
+    let began = std::time::Instant::now();
+    loop {
+        spaces.poll();
+        if has_numbers(spaces) {
+            return;
+        }
+        assert!(began.elapsed() < LONG, "{}", screen(spaces).text());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Asks about harbor's `cargo test` and says Stop, as a person does who has seen the question.
+fn stops_the_test(spaces: &mut Workspaces) {
+    ask_about_the_test(spaces);
+    seen(spaces);
+    answer_stop(spaces);
+    assert_eq!(spaces.job_stop, None, "the window took it");
+}
+
+/// The window's own way from the answer to what's said of it. What's wanted is by the question's
+/// number, though a later reading has another. While one is under way a second isn't begun, also
+/// where Machine was shut and opened again between them.
+#[test]
+fn a_stop_goes_by_the_question_shown_and_one_at_a_time() {
+    use std::sync::{Arc, Mutex, mpsc::channel};
+
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    let ((tell, told), (go, wait)) = (channel(), channel());
+    let watch = crate::machine::Watch::by(|_| short());
+    spaces.watch = Some(watch.that_stops(tell, Arc::new(Mutex::new(wait)), true));
+    machine_opens(&mut spaces);
+
+    ask_about_the_test(&mut spaces);
+    seen(&mut spaces);
+    let mut later = short();
+    let job = &mut later.workspaces[1].sessions[0].jobs[0];
+    job.stop = Some(Stop::Ends(Ends {
+        offer: 8,
+        ..ends(&["zsh", "cargo", "git"])
+    }));
+    spaces.machine_read(later);
+    seen(&mut spaces);
+    answer_stop(&mut spaces);
+    assert!(spaces.soon(), "the window keeps its time");
+
+    for shut in [false, true] {
+        if shut {
+            key(&mut spaces, Key::Esc);
+            assert!(spaces.layer.is_none());
+        } else {
+            // As opened anew, so its rows are walked from the top.
+            spaces.layer = None;
+            spaces.poll();
+        }
+        machine_opens(&mut spaces);
+        stops_the_test(&mut spaces);
+        let said = spaces.app().message_for_test();
+        assert!(said.contains("another stop is under way"), "{shut}: {said}");
+    }
+
+    go.send(()).unwrap();
+    let (wanted, sent) = told.recv_timeout(LONG).unwrap();
+    assert!(sent);
+    let (_, socket, id, offer) = the_test().unwrap();
+    assert_eq!((wanted.socket, wanted.id), (socket, id));
+    assert_eq!((wanted.offer, offer), (7, 7), "the question's, not 8");
+    // Said whatever is up by then.
+    key(&mut spaces, Key::Esc);
+    let began = std::time::Instant::now();
+    while !(spaces.app().message_for_test()).contains("the process asked has ended") {
+        assert!(began.elapsed() < LONG);
+        std::thread::sleep(Duration::from_millis(5));
+        spaces.poll();
+    }
+    assert!(spaces.stoppings.is_empty());
+    assert!(told.try_recv().is_err(), "the other two were never begun");
+
+    // And the next one is begun.
+    machine_opens(&mut spaces);
+    stops_the_test(&mut spaces);
+    go.send(()).unwrap();
+    assert!(told.recv_timeout(LONG).unwrap().1);
+}
+
+/// A window that goes takes back what it hasn't sent.
+#[test]
+fn a_window_that_goes_sends_no_stop_after_it() {
+    use std::sync::{Arc, Mutex, mpsc::channel};
+
+    let (_dir, mut spaces) = window(170);
+    key(&mut spaces, Key::Esc);
+    let ((tell, told), (go, wait)) = (channel(), channel());
+    let watch = crate::machine::Watch::by(|_| short());
+    spaces.watch = Some(watch.that_stops(tell, Arc::new(Mutex::new(wait)), false));
+    machine_opens(&mut spaces);
+    stops_the_test(&mut spaces);
+    assert_eq!(spaces.stoppings.len(), 1);
+    drop(spaces);
+    go.send(()).unwrap();
+    assert!(!told.recv_timeout(LONG).unwrap().1);
+}

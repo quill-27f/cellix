@@ -90,7 +90,6 @@ impl Reader {
     /// Begins the stop the person has just said yes to, on a thread of its own, where no other of
     /// this window's is under way.
     #[cfg(unix)]
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn begin_stop(
         stops: std::sync::Arc<Stops>,
         wanted: Wanted,
@@ -106,7 +105,6 @@ impl Reader {
     /// Asks the job the person agreed to end to do so: found anew, never by what the page was drawn
     /// from, which can be seconds old, and only while it's what `wanted` says was agreed to.
     #[cfg(unix)]
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn stop(
         &mut self,
         stops: &Stops,
@@ -498,7 +496,7 @@ fn notes(socket: &Path) -> Option<super::found::Notes> {
 }
 
 /// The job the person said to stop, as its question named it.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wanted {
     /// Its session's socket.
@@ -508,7 +506,7 @@ pub struct Wanted {
     pub offer: u64,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg_attr(not(unix), allow(dead_code))]
 impl Wanted {
     /// The job as it is in `now`, where it may be stopped still.
     pub(super) fn plan(

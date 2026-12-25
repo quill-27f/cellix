@@ -150,7 +150,6 @@ pub fn sessions(id: ProcId) -> Option<PathBuf> {
 
 /// All the process `id` was started with, as the system has it, for telling whether it's still the
 /// same: never to be shown or kept. None where it says nothing.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn whole_args(id: ProcId) -> Option<Vec<u8>> {
     let all = std::fs::read(format!("/proc/{}/cmdline", id.pid)).ok()?;
     (!all.is_empty()).then_some(all)
