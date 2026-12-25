@@ -922,11 +922,7 @@ fn a_tab_from_a_newer_peer_reads_as_unknown() {
 #[test]
 fn a_summary_says_memory_is_short_to_old_and_new_peers_alike() {
     use cellix_wire::MemoryShort;
-    // From a server that has no word of it: not short.
-    #[derive(Serialize)]
-    struct Earlier<'a> {
-        title: &'a str,
-    }
+    // With no word of it, as from a server that has none: not short.
     let old = summary();
     let mut said = old.clone();
     said.memory_short = Some(MemoryShort { free: Some(7) });
@@ -941,7 +937,4 @@ fn a_summary_says_memory_is_short_to_old_and_new_peers_alike() {
     }
     let older: Older = rmp_serde::from_slice(&cellix_wire::encode(&said).unwrap()).unwrap();
     assert_eq!(older.title, said.title);
-    let bytes = cellix_wire::encode(&Earlier { title: "api" }).unwrap();
-    let older: Older = rmp_serde::from_slice(&bytes).unwrap();
-    assert_eq!(older.title, "api");
 }

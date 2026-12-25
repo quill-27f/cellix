@@ -3563,9 +3563,27 @@ fn listed_out(row: &Listed, at: Instant, minor: u16) -> wire::InboxItem {
 
 #[cfg(test)]
 mod tests {
-    /// Asked for a tab it doesn't know, a window does nothing: it keeps the page it has.
+    /// Asked for the Machine tab, a window from before it reads a tab it doesn't know, and
+    /// does nothing: it keeps the page it has.
     #[test]
     fn a_tab_this_window_does_not_know_leaves_its_page_as_it_is() {
+        /// The tabs as a window had them before 1.47.
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        enum OlderTab {
+            Workspaces,
+            Projects,
+            Notifications,
+            #[serde(other)]
+            Unknown,
+        }
+        #[derive(serde::Deserialize)]
+        enum OlderAsk {
+            Above(OlderTab),
+        }
+        let ask = cellix_wire::WorkspaceAsk::Above(cellix_wire::AboveTab::Machine);
+        let bytes = cellix_wire::encode(&ask).unwrap();
+        let OlderAsk::Above(tab) = cellix_wire::decode(&bytes).unwrap();
+        assert_eq!(tab, OlderTab::Unknown);
         let ask = cellix_wire::WorkspaceAsk::Above(cellix_wire::AboveTab::Unknown);
         assert!(super::request_in(ask).is_none());
     }
