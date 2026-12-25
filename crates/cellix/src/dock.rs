@@ -930,6 +930,10 @@ impl Session {
 
     /// Joins a program running under a host of its own.
     pub fn join(name: &str, held: Held, size: (u16, u16), cell: CellPixels) -> io::Result<Self> {
+        #[cfg(test)]
+        if JOIN_FAILS.with(|fails| fails.replace(false)) {
+            return Err(io::Error::other("no thread to be had"));
+        }
         Self::join_with(name, held, size, cell, crate::wake::feed())
     }
 
@@ -1642,6 +1646,15 @@ impl Session {
             return Some(held.keep_to_quit());
         }
         None
+    }
+
+    /// Which launch it shows, where a host holds it: its socket and token.
+    #[cfg(unix)]
+    pub(crate) fn host(&self) -> Option<crate::ledger::Host> {
+        match &self.link {
+            Link::Held(held) => Some((held.socket.clone(), held.id().map(str::to_string))),
+            _ => None,
+        }
     }
 
     /// Whether its host was heard to say its program ended, though its output is still read.
@@ -3180,6 +3193,12 @@ impl Session {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Has this thread's next `Session::join` fail, as where no thread is to be had.
+    pub(crate) static JOIN_FAILS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl Drop for Session {
     fn drop(&mut self) {
         if !self.keep {
@@ -3482,6 +3501,18 @@ pub struct Dock {
     /// (d810645c review). One whose end can't be seen any more stays until the person says to
     /// run its task anyway (claude-review of c743ea6c).
     pub ending: Vec<Session>,
+    /// The other sessions a host holds whose tabs closed before their end was heard, listened to
+    /// until it is or their connection goes: let go at once, nobody here ever knew they ended.
+    #[cfg(unix)]
+    leaving: Vec<Session>,
+    /// The hosts of tabs closed on purpose since the ledger was last squared with this pane
+    /// (`ledger::Ledger::settle`).
+    #[cfg(unix)]
+    pub(crate) closed: Vec<crate::ledger::Host>,
+    /// Those that were gone from here with their end heard on their own connection, which has
+    /// their host let go: what a watcher hears doesn't.
+    #[cfg(unix)]
+    pub(crate) let_go: Vec<crate::ledger::Host>,
     /// Agents the person closed while they ran, by name and what each was kept as, seen to end
     /// since their record went to the team: what they started ends with them now
     /// (`Team::ended_after_close`).
@@ -3695,10 +3726,22 @@ impl Dock {
     /// the tick, which brings what's drawn from it (its tab, the workspaces' tiles) up to
     /// date; its ending closes its tab, which is seen at once.
     pub fn poll(&mut self, theme: &Theme, shown: &[Option<usize>]) -> Polled {
+        #[cfg(unix)]
+        self.leaving.retain_mut(|session| {
+            session.poll(theme);
+            if session.seen_to_end() {
+                self.let_go.extend(session.host());
+            }
+            !session.exited
+        });
         let mut late = Vec::new();
         self.ending.retain_mut(|session| {
             session.poll(theme);
             let ended = session.seen_to_end();
+            #[cfg(unix)]
+            if ended {
+                self.let_go.extend(session.host());
+            }
             if ended && let Some(member) = &session.member {
                 late.push((member.name.clone(), Some(session.tab_key())));
             }
@@ -3750,7 +3793,7 @@ impl Dock {
             if !session.shell && !session.browser {
                 self.ended.push(session.name.clone());
             }
-            self.close(index);
+            self.take_out(index, false);
             changed = true;
         }
         Polled {
@@ -3787,6 +3830,12 @@ impl Dock {
     /// Closes the tab `index` and stops what it runs. Says whether it did: what runs on
     /// (`Session::runs_on`) keeps its tab, and is said.
     pub fn close(&mut self, index: usize) -> bool {
+        self.take_out(index, true)
+    }
+
+    /// `close`, by the person or what they asked for where it's `on_purpose`; else as what it
+    /// showed is over, which may be only its host's connection.
+    fn take_out(&mut self, index: usize, on_purpose: bool) -> bool {
         if index >= self.sessions.len() {
             return false;
         }
@@ -3795,6 +3844,14 @@ impl Dock {
             return false;
         }
         let mut session = self.sessions.remove(index);
+        #[cfg(unix)]
+        if session.seen_to_end() {
+            self.let_go.extend(session.host());
+        } else if on_purpose {
+            self.closed.extend(session.host());
+        }
+        #[cfg(not(unix))]
+        let _ = on_purpose;
         self.splits.remove(&session);
         // One running as it's closed is watched until its end is seen: only then are its
         // children ended with it, by the person's say (`ended_after_close`).
@@ -3823,6 +3880,11 @@ impl Dock {
         let _ = session.stop();
         if (session.task() || running) && !session.seen_to_end() {
             self.ending.push(session);
+        } else {
+            #[cfg(unix)]
+            if !session.exited && session.host().is_some() {
+                self.leaving.push(session);
+            }
         }
         self.active = match self.active {
             _ if self.sessions.is_empty() => None,

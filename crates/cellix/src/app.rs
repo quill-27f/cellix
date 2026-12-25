@@ -2476,6 +2476,17 @@ pub(crate) fn is_text(path: &Path) -> bool {
     })
 }
 
+/// What a started host is told once its tab is there (`App::start_host`).
+#[cfg(unix)]
+type Begun = crate::ledger::Launch;
+#[cfg(not(unix))]
+struct Begun;
+
+#[cfg(not(unix))]
+impl Begun {
+    fn held(self) {}
+}
+
 pub struct App {
     /// What this window has of its own: its size, pointer, gestures, overlay and the
     /// hand-offs to its client (`app/view.rs`). Shared state stays on `App`.
@@ -2566,6 +2577,9 @@ pub struct App {
     /// as long as it's here.
     #[cfg(unix)]
     stopping_again: std::collections::BTreeMap<String, ToldAgain>,
+    /// What runs for this workspace, known from its first moment until its end is proven.
+    #[cfg(unix)]
+    pub(crate) ledger: crate::ledger::Ledger,
     /// The rows in Notifications of launches that may still be running, by the launch's digest
     /// (`serving::launch_digest`).
     pub(crate) runs_rows: std::collections::BTreeMap<String, String>,
@@ -2903,7 +2917,7 @@ pub struct App {
     /// A push or pull on its way.
     sync_result: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     /// What runs sessions so they can outlive Cellix: Cellix itself, away from tests.
-    host_program: Option<PathBuf>,
+    pub(crate) host_program: Option<PathBuf>,
     /// How long a host started for a session is waited for.
     host_wait: std::time::Duration,
     /// Whether another Cellix opened this folder since this one did, and so serves its agents.
@@ -3280,6 +3294,8 @@ impl App {
             quit_cards_looked: None,
             #[cfg(unix)]
             stopping_again: std::collections::BTreeMap::new(),
+            #[cfg(unix)]
+            ledger: crate::ledger::Ledger::default(),
             runs_rows: std::collections::BTreeMap::new(),
             vscode_found: false,
             server_words: Vec::new(),
@@ -5652,6 +5668,8 @@ impl App {
         let changed =
             self.poll_rest() || scrolled || pdf || turns || clashed || loaded || installed;
         let changed = changed | self.settle_quit_cards();
+        #[cfg(unix)]
+        let changed = changed | self.square_ledger();
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         // On the App suite's state route, what this did reaches the window (#134).
@@ -15992,7 +16010,7 @@ impl App {
 
     /// Starts a program in a tab of the side pane, without bringing it to the front, and
     /// returns its tab. A member of the agents here is told its name.
-    fn spawn_session(
+    pub(crate) fn spawn_session(
         &mut self,
         name: &str,
         argv: &[String],
@@ -16023,19 +16041,141 @@ impl App {
                 };
                 let sessions = crate::hold::folder_of(self.workspace.root());
                 crate::hold::mark_project(self.workspace.root());
-                crate::hold::start_within(&program, &sessions, &job, self.host_wait)
+                self.start_host(&program, &sessions, &job)
             });
-        let mut session = match held {
-            Some(Ok(held)) => Session::join(name, held, size, self.cell_size()),
+        let (mut session, begun) = match held {
+            // It runs already: failing here, it isn't to be started again, and its tab comes by
+            // itself once it answers (`square_ledger`).
+            Some(Ok((held, begun))) => {
+                let joined = Session::join(name, held, size, self.cell_size());
+                (joined.map_err(crate::hold::ran)?, Some(begun))
+            }
             // Its program ran, though its host then failed: started here, it would run twice
             // (noend 259c30a9 review, 2).
             Some(Err(e)) if crate::hold::launched(&e) => return Err(e),
-            _ => Session::start(name, argv, env, folder, size, self.cell_size()),
-        }?;
+            _ => {
+                let cell = self.cell_size();
+                let own = Session::start(name, argv, env, folder, size, cell)?;
+                (own, None)
+            }
+        };
         session.member = member;
         self.dock.sessions.push(session);
+        if let Some(begun) = begun {
+            begun.held();
+        }
         self.ask_about_logout();
         Ok(self.dock.sessions.len() - 1)
+    }
+
+    /// Starts a host for `job`, entered in the ledger before anything of it runs. What comes with
+    /// it is told once its tab is there; let go before, the host is looked for again.
+    #[cfg(unix)]
+    fn start_host(
+        &self,
+        program: &Path,
+        folder: &Path,
+        job: &crate::hold::Job,
+    ) -> io::Result<(crate::hold::Held, Begun)> {
+        let launch = self.ledger.begin(&job.name);
+        let known = |socket: &Path, token: &str| launch.known(socket, token);
+        match crate::hold::start_known(program, folder, job, self.host_wait, known) {
+            Ok(held) => Ok((held, launch)),
+            Err(e) => {
+                launch.failed(&e);
+                Err(e)
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    fn start_host(
+        &self,
+        program: &Path,
+        folder: &Path,
+        job: &crate::hold::Job,
+    ) -> io::Result<(crate::hold::Held, Begun)> {
+        crate::hold::start_within(program, folder, job, self.host_wait).map(|held| (held, Begun))
+    }
+
+    /// Squares the ledger with the tabs here, and shows what answered since. Says whether a tab
+    /// came.
+    #[cfg(unix)]
+    fn square_ledger(&mut self) -> bool {
+        let closed = std::mem::take(&mut self.dock.closed);
+        let let_go = std::mem::take(&mut self.dock.let_go);
+        let tabs: Vec<_> = (self.dock.sessions.iter())
+            .filter_map(|session| {
+                Some(crate::ledger::Tab {
+                    host: session.host()?,
+                    name: session.name.clone(),
+                    exited: session.exited,
+                    ended: session.seen_to_end(),
+                })
+            })
+            .collect();
+        if tabs.is_empty() && self.ledger.is_empty() {
+            return false;
+        }
+        self.ledger.settle(&tabs, &closed, &let_go);
+        self.join_answered()
+    }
+
+    /// Shows each host that answered and nobody has: a tab of its own, or a helper's row. Says
+    /// whether any came.
+    #[cfg(unix)]
+    pub(crate) fn join_answered(&mut self) -> bool {
+        let mut came = false;
+        for ready in self.ledger.take() {
+            came |= self.join_ready(ready).is_some();
+        }
+        if came {
+            self.tab_orphans();
+        }
+        came
+    }
+
+    /// Shows the host `ready`, and says as which session. One that answers late takes the place of
+    /// its own card, or of the tab whose connection went: never two ways to one agent.
+    #[cfg(unix)]
+    fn join_ready(&mut self, ready: crate::ledger::Ready) -> Option<usize> {
+        let (socket, token) = ready.host;
+        // Of this launch, never of one that took its place meanwhile.
+        let job = crate::hold::job_of(&socket, token.as_deref());
+        let name = job.as_ref().map_or(ready.name, |job| job.name.clone());
+        let size = self.session_size().unwrap_or((80, 24));
+        let Ok(mut session) = Session::join(&name, ready.held, size, self.cell_size()) else {
+            self.ledger.not_joined(ready.id);
+            return None;
+        };
+        if ready.before {
+            session.replaying = true;
+            session.rejoined = true;
+        }
+        // Known again by the name other agents reach it by, and a helper without a tab again.
+        session.member = job.and_then(|job| crate::hold::member_of(&socket, &job));
+        session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
+        let host = (socket, token);
+        let key = session.kept_as();
+        let own = |s: &Session| match &s.stopped {
+            Some(record) => s.kept_as() == key && record.is_of(host.1.as_deref()),
+            None => s.exited && s.host().as_ref() == Some(&host),
+        };
+        let index = match self.dock.sessions.iter().position(own) {
+            Some(index) => {
+                session.renamed = self.dock.sessions[index].renamed.take();
+                self.dock.sessions[index] = session;
+                index
+            }
+            None => {
+                // The name the person gave its tab, where that came too late for `rejoin_sessions`.
+                session.renamed = key.and_then(|key| self.kept_names.remove(&key));
+                self.dock.sessions.push(session);
+                self.dock.sessions.len() - 1
+            }
+        };
+        self.ledger.joined(ready.id);
+        Some(index)
     }
 
     /// What an agent in the side pane has said of itself: its name, its own session's id, and
@@ -17415,35 +17555,43 @@ impl App {
     /// Picks up what the last Cellix here left running, in tabs of the side pane.
     pub fn rejoin_sessions(&mut self) {
         let folder = crate::hold::folder_of(self.workspace.root());
-        let mut names = Vec::new();
-        for (name, socket) in crate::hold::left_running(&folder) {
-            let Ok(held) = crate::hold::Held::connect_in(&socket, &folder) else {
-                continue;
-            };
-            let size = self.session_size().unwrap_or((80, 24));
-            if let Ok(mut session) = Session::join(&name, held, size, self.cell_size()) {
-                session.replaying = true;
-                session.rejoined = true;
-                // Known again by the name other agents reach it by, and a helper without a
-                // tab again.
-                session.member = (crate::hold::job_beside(&socket))
-                    .and_then(|job| crate::hold::member_of(&socket, &job));
-                session.tabbed = session.member.as_ref().is_none_or(|m| m.parent.is_none());
-                self.dock.sessions.push(session);
-                names.push(name);
+        #[cfg_attr(not(unix), allow(unused_mut))]
+        let mut names: Vec<String> = Vec::new();
+        // All at once and off this loop, for one wait together: one silent host held it up for
+        // five seconds. What answers later is joined then (`square_ledger`).
+        #[cfg(unix)]
+        {
+            let found = crate::hold::left_running(&folder);
+            self.ledger.scan(&found, crate::ledger::FIRST_SCAN);
+            let mut ready = self.ledger.take();
+            ready.sort_by_key(|ready| found.iter().position(|(_, socket)| *socket == ready.host.0));
+            for ready in ready {
+                let before = ready.before;
+                if let Some(index) = self.join_ready(ready)
+                    && before
+                {
+                    names.push(self.dock.sessions[index].name.clone());
+                }
             }
         }
         self.tab_orphans();
         // What stopped without finishing comes back as it was left, to resume or close.
         let first_stopped = self.recover_stopped(&folder);
         // Tabs the person named have those names again.
-        let kept = std::mem::take(&mut self.kept_names);
         for session in &mut self.dock.sessions {
             let key = session.kept_as();
-            if let Some(name) = key.and_then(|key| kept.get(&key)) {
-                session.renamed = Some(name.clone());
+            if let Some(name) = key.and_then(|key| self.kept_names.remove(&key)) {
+                session.renamed = Some(name);
             }
         }
+        // And those that haven't answered yet, once they have.
+        #[cfg(unix)]
+        {
+            let ledger = self.ledger.clone();
+            self.kept_names.retain(|key, _| ledger.awaits(key));
+        }
+        #[cfg(not(unix))]
+        self.kept_names.clear();
         if names.is_empty()
             && let Some(first_stopped) = first_stopped
         {
@@ -26393,11 +26541,12 @@ impl App {
             under: self.dock.under,
             maximized: self.view.maximized == Some(Maximized::Pane) && self.dock.open,
             session: self.dock.session().and_then(Session::kept_as),
-            names: self
-                .dock
-                .sessions
-                .iter()
-                .filter_map(|s| Some((s.kept_as()?, s.renamed.clone()?)))
+            // Those of tabs still to come are kept too, or a save before they do loses them.
+            names: (self.kept_names.clone().into_iter())
+                .chain(
+                    (self.dock.sessions.iter())
+                        .filter_map(|s| Some((s.kept_as()?, s.renamed.clone()?))),
+                )
                 .collect(),
         }
     }
@@ -51710,6 +51859,116 @@ chmod +x terminal-browser"#,
         assert_eq!(app.stopped_count(), 0);
         assert!(!notes.exists() && !notes.with_extension("quit").exists());
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// A host that answers only after the workspace opened takes the place of exactly its own
+    /// card, by its launch, and is there once; another launch's card at that name stays, and one
+    /// whose tab was closed on purpose never comes back (#347's ledger).
+    #[test]
+    #[cfg(unix)]
+    fn a_host_that_answers_late_takes_the_place_of_its_own_card() {
+        for own in [true, false] {
+            let (dir, mut app) = project();
+            let folder = crate::hold::folder_of(dir.path());
+            let notes = left_stopped(dir.path(), "Codex", "Fixed it\r\n", Some("abc-123"));
+            let mut said: Value = serde_json::from_slice(&fs::read(&notes).unwrap()).unwrap();
+            said["id"] = "itstoken".into();
+            let live = folder.join(notes.file_name().unwrap());
+            fs::write(&live, said.to_string()).unwrap();
+            said["id"] = if own { "itstoken" } else { "another" }.into();
+            fs::write(&notes, said.to_string()).unwrap();
+            app.rejoin_sessions();
+            assert_eq!(app.stopped_count(), 1, "SET-UP: no card");
+            let socket = live.with_extension("sock");
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            let host = std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut said = vec![b'n', 0, 0, 0, 8];
+                said.extend(b"itstoken");
+                std::io::Write::write_all(&mut stream, &said).unwrap();
+                // Whoever else comes is let in too, and kept as long.
+                (stream, listener)
+            });
+            app.ledger.enter(&[("Codex".into(), socket.clone())], true);
+            let start = std::time::Instant::now();
+            let lives = |app: &App| {
+                app.dock
+                    .sessions
+                    .iter()
+                    .filter(|s| s.host().is_some())
+                    .count()
+            };
+            while lives(&app) == 0 {
+                assert!(start.elapsed().as_secs() < 20, "it never came");
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let kept = host.join().unwrap();
+            // Told of again, as the broker tells of what it starts.
+            app.ledger.enter(&[("Codex".into(), socket.clone())], false);
+            for _ in 0..20 {
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!((lives(&app), app.stopped_count()), (1, usize::from(!own)));
+            assert!(!app.ledger.unsettled());
+            let at = app.dock.sessions.iter().position(|s| s.host().is_some());
+            app.dock.sessions[at.unwrap()].agreed = true;
+            assert!(app.dock.close(at.unwrap()));
+            app.poll();
+            assert!(app.ledger.unsettled(), "its end isn't known");
+            app.ledger.enter(&[("Codex".into(), socket)], false);
+            app.poll();
+            assert_eq!(lives(&app), 0, "it came back");
+            drop(kept);
+            let _ = fs::remove_dir_all(&folder);
+        }
+    }
+
+    /// A tab the person named has its name again also where its host answers only after the
+    /// workspace opened, and a save meanwhile keeps it.
+    #[test]
+    #[cfg(unix)]
+    fn a_tab_that_comes_late_has_the_name_the_person_gave_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).unwrap();
+        let notes = left_stopped(dir.path(), "Codex", "", None);
+        let mut said: Value = serde_json::from_slice(&fs::read(&notes).unwrap()).unwrap();
+        said["id"] = "itstoken".into();
+        let live = folder.join("7-7.json");
+        fs::write(&live, said.to_string()).unwrap();
+        fs::remove_dir_all(folder.join("stopped")).unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(live.with_extension("sock")).unwrap();
+        app.kept_names.insert("7-7".into(), "refunds".into());
+        app.kept_names.insert("8-8".into(), "gone".into());
+        app.rejoin_sessions();
+        assert!(app.dock.sessions.is_empty(), "SET-UP: it answered");
+        let names = app.kept_pane().names;
+        assert_eq!(names.get("7-7").map(String::as_str), Some("refunds"));
+        assert_eq!(names.len(), 1, "one that's gone is kept for good");
+        std::thread::spawn(move || {
+            let mut kept = Vec::new();
+            while let Ok((mut stream, _)) = listener.accept() {
+                let mut said = vec![b'n', 0, 0, 0, 8];
+                said.extend(b"itstoken");
+                let _ = std::io::Write::write_all(&mut stream, &said);
+                kept.push(stream);
+            }
+        });
+        let start = std::time::Instant::now();
+        while app.dock.sessions.is_empty() {
+            assert!(start.elapsed().as_secs() < 20, "it never came");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(app.dock.sessions[0].renamed.as_deref(), Some("refunds"));
+        // Named otherwise since, the old name is gone with it.
+        app.dock.sessions[0].renamed = None;
+        assert!(app.kept_pane().names.is_empty());
+        let _ = fs::remove_dir_all(&folder);
     }
 
     /// Has the stopped record `notes` be of `launch`, told to stop by a quit a minute ago.

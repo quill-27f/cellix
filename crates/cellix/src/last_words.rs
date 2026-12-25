@@ -118,6 +118,13 @@ impl Said {
     }
 }
 
+/// Whether the program of the host at that socket, with that token, was heard to end, on any
+/// connection here. Never known of one from before tokens.
+pub(crate) fn ended((socket, id): &(PathBuf, Option<String>)) -> bool {
+    let said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    id.is_some() && (said.over.iter()).any(|(at, whose, _)| at == socket && whose == id)
+}
+
 /// A quit kept the record of the agent of the host `to`, which it tells to stop: `finish` sees
 /// to its mark.
 pub fn kept(to: To) {

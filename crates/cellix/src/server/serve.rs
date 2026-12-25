@@ -87,8 +87,9 @@ fn end_when_folder_goes(root: PathBuf, went: Arc<AtomicBool>) -> impl Fn() -> bo
 /// The workspace's App, made as a window makes it, attached to this process's own route as a
 /// window is: every request path (hooks, `cellix open`, plans, IDE calls) reaches it as it did
 /// a window's.
-fn workspace(root: &Path) -> io::Result<Core> {
+fn workspace(root: &Path, ledger: crate::ledger::Ledger) -> io::Result<Core> {
     let mut app = App::new(root.to_path_buf(), (80, 24));
+    app.ledger = ledger;
     app.restore_state();
     let modes = (false, app.agents_may_start(), false);
     let never = || -> io::Result<()> { Err(io::Error::other("the server holds the route itself")) };
@@ -144,15 +145,18 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
             crate::wake::poke();
         })
     };
-    let (desk, start_desk) = crate::broker::desk(&root, Some(views), stop.clone())?;
+    // What the broker starts and the workspace holds, in one place from its first moment.
+    let ledger = crate::ledger::Ledger::default();
+    let (desk, start_desk) = crate::broker::desk(&root, Some(views), stop.clone(), ledger.clone())?;
     let showing = desk.showing.clone();
     let jobs = desk.jobs.clone();
     let held = crate::hold::folder_of(&root);
     let busy = {
-        let (count, running) = (count.clone(), running.clone());
+        let (count, running, ledger) = (count.clone(), running.clone(), ledger.clone());
         move || {
             count.load(Ordering::SeqCst) > 0
                 || running.load(Ordering::SeqCst)
+                || ledger.unsettled()
                 || !crate::hold::left_running(&held).is_empty()
         }
     };
@@ -196,7 +200,7 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
         &went,
         still_gone,
         || {
-            let mut core = workspace(&root)?;
+            let mut core = workspace(&root, ledger)?;
             // The windows showing it, read here: a server asking its own socket under load
             // was told nothing, and a Stop it had just shown was let go (the Keep Running test).
             let views = showing.clone();

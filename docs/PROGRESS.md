@@ -10121,3 +10121,20 @@ argument". An attach that was taken by a server that then went was said to have 
 - A folder's lock was let go of only by closing it, the third of its kind after the hosts' locks and the lead's mark. A server lets go before its last launch is over, and a process just being started has the lock open still: the next server, which tries once, took the folder for served and ended without a word. It's unlocked outright now, and so is the look at whether a folder is served.
 - The other locks that are only closed were read. They wait for the lock, or look again at the next open, so nobody is told anything wrong by them.
 - **Not compiled, and no test has run.** Its row is false.
+- **Not compiled, and no test has run**: nothing goes in the guard until 0.41.4 is out. Its rows are false.
+
+## 2026-12-25 · What a server started is known from its first moment (#347's ledger, claude-stop)
+
+- The broker starts agents on its own thread, and the workspace joined them on its loop once told: in between nobody listed one. Each host now has one entry (`ledger.rs`), shared by both, from before its program can run until its end is proven, by its token and socket.
+- A start hands out its token and socket before it spawns (`hold::start_known`). One that failed though its program may run stays, and is tried again by a thread of its own; so is one whose connection went without its end said.
+- The workspace's connection is made by the broker's thread, or by a thread, never by the loop, which a silent host held up for five seconds. As a workspace opens, all are asked at once, for two seconds in all; what answers later is joined then, in the place of its own card.
+- A tab closed on purpose is never joined again. Every closed session is listened to until its end is heard: a plain terminal's was let go at once, so nobody here knew it ended.
+- What isn't settled keeps the server alive, but for one whose host was killed outright (claude-1's ruling): once that very launch's record was put aside by a look that held its host's lock, the server ends with its last window, as today. Nothing proves that program ended, so the ledger keeps it, for a stop to name.
+- That's looked at by the server too, not only by an open workspace: one no window ever opened never asked, and stayed for good (codex-review).
+- Before a workspace opens nothing connects for it. Kept unread, that connection held an agent with no window back for 2 s once it had printed 4 MB, and was then let go.
+- A host from before tokens is asked once. One that took its place meanwhile isn't had as it, nor is its name or role lent to the other.
+- An agent whose tab couldn't be made is one that may run from that moment, isn't started again, and gets its tab by itself. A tab that comes late has the name the person gave it.
+- Missing till the gate's commit, which needs the same harness: tests through the real broker, of a watch that fails just after its start, and of a lead whose host is silent.
+- That a program ended and that its host was let go are kept apart: the broker's watcher may hear the first, and the host then waits with its last output for the workspace, which still joins it.
+- A stop does what it did: it doesn't look here yet (the next commit).
+- **Not compiled, and no test has run.** Its rows are false.

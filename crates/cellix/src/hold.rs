@@ -17,8 +17,12 @@ mod host;
 pub(crate) use host::Locked;
 #[cfg(all(test, unix))]
 pub(crate) use host::launched_for_test;
+pub(crate) use host::ran;
 #[cfg(unix)]
-pub(crate) use host::{Again, connect_within as reach_host, seen_ended, stop_again};
+pub(crate) use host::{
+    Again, connect_within as reach_host, job_of, left_aside, own_store, seen_ended, start_known,
+    stop_again, token_of,
+};
 pub use host::{
     Held, Keys, Moving, bring_back, claim_move, keep_to_move, keep_to_resume, keep_unsure,
     launched, left_running, mark_moving, serve, start, start_within, stopped, unmark_moving,
@@ -509,6 +513,14 @@ impl Stopped {
         ] {
             let _ = std::fs::remove_file(self.notes.with_extension(extension));
         }
+    }
+}
+
+#[cfg(unix)]
+impl Stopped {
+    /// Whether it's the record of the launch whose host says `token`, by its own notes.
+    pub(crate) fn is_of(&self, token: Option<&str>) -> bool {
+        token.is_some() && host::token_of(&self.notes).is_ok_and(|id| id.as_deref() == token)
     }
 }
 
@@ -1177,6 +1189,10 @@ mod host {
 
     pub fn left_running(_folder: &Path) -> Vec<(String, PathBuf)> {
         Vec::new()
+    }
+
+    pub(crate) fn ran(error: io::Error) -> io::Error {
+        error
     }
 
     pub fn launched(_error: &io::Error) -> bool {

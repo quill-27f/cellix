@@ -390,7 +390,7 @@ fn type_into_notes(client: &mut Client, place: &Place, text: &str) {
 }
 
 #[track_caller]
-fn wait_until(what: &str, done: impl Fn() -> bool) {
+fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
     let deadline = Instant::now() + WAIT;
     while !done() {
         assert!(Instant::now() < deadline, "{what}");
@@ -973,6 +973,12 @@ fn start_program(client: &mut Client, place: &Place, name: &str, script: &str) -
     }
     let started = starting.wait_with_output().unwrap();
     assert!(started.status.success(), "{started:?}");
+    ready_pid(place, name)
+}
+
+/// The process of the agent `name`, which says `helper-ready-$$` first.
+#[track_caller]
+fn ready_pid(place: &Place, name: &str) -> u32 {
     let read = || {
         let out = place
             .cellix()
@@ -3481,6 +3487,102 @@ fn server_stop_keeps_what_a_running_cell_printed() {
         assert_eq!(notes.contains("The last results in analysis.ipynb"), edited);
         assert!(!notes.contains("The last results in notes.txt"));
         let _ = client.detach();
+    }
+}
+
+/// A server whose agent's host is killed outright ends by itself once its last window goes: the
+/// agent's record is put aside, to be resumed. One whose host is only silent is kept, and its
+/// agent with it (claude-1's ruling on #347).
+#[test]
+fn a_server_ends_after_its_agents_host_was_killed_and_stays_for_a_silent_one() {
+    for killed in [true, false] {
+        let place = Place::new();
+        let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+        let helper = start_helper(&mut client, &place, "helper");
+        let host = host_of(&place, helper);
+        let _ends = (EndsOnFailure(&place, None), EndsHost(host.clone()));
+        let socket = place.socket();
+        assert!(socket.exists(), "{}", socket.display());
+        if killed {
+            assert!(host.signal(libc::SIGKILL), "SET-UP: its host had ended");
+            wait_until("SET-UP: its host outlived its kill", || !host.signal(0));
+            assert_eq!(client.detach(), 0);
+            wait_until("the server never ended", || !socket.exists());
+            wait_until("SET-UP: the agent outlived its host", || !alive(helper));
+        } else {
+            let paused = Paused::new(&host);
+            assert_eq!(client.detach(), 0);
+            // Longer than one with nothing to stay for takes to go.
+            std::thread::sleep(Duration::from_secs(5));
+            assert!(socket.exists(), "it ended beside a silent agent");
+            drop(paused);
+            assert!(alive(helper), "its agent was ended");
+            stop_server(&place, helper);
+        }
+    }
+}
+
+/// The same where no window ever opened the workspace, so none is there to look after what the
+/// folder's server started: an agent whose host is killed outright keeps no server, and one whose
+/// host is only silent does (codex-review on #347's ledger, 2).
+#[test]
+fn a_server_no_window_ever_opened_ends_after_its_leads_host_was_killed() {
+    use std::io::BufRead;
+    for killed in [true, false] {
+        let place = Place::new();
+        let mut serves = (place.cellix().arg("serve").arg(&place.root))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let socket = place.socket();
+        let connect = || std::os::unix::net::UnixStream::connect(&socket).ok();
+        wait_until("the server never listened", || connect().is_some());
+        // Somebody attached who shows nothing, and lets agents be started without asking.
+        let mut passive = connect().unwrap();
+        passive.set_read_timeout(Some(WAIT)).unwrap();
+        let ask = serde_json::json!({
+            "protocol": cellix_agent::route::PROTOCOL,
+            "version": env!("CARGO_PKG_VERSION"),
+            "passive": true,
+            "always": true,
+        });
+        writeln!(passive, "attach {ask}").unwrap();
+        let mut said = String::new();
+        let mut reads = std::io::BufReader::new(passive.try_clone().unwrap());
+        reads.read_line(&mut said).unwrap();
+        let said: serde_json::Value = serde_json::from_str(&said).unwrap();
+        assert_eq!(said["attached"], true, "{said}");
+        let script = r#"echo "helper-ready-$$"; while IFS= read -r line; do :; done"#;
+        let started = place
+            .cellix()
+            .args(["agent", "run", "--name", "lead", "sh", "-c", script])
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(started.status.success(), "{started:?}");
+        let lead = ready_pid(&place, "lead");
+        let host = host_of(&place, lead);
+        let _ends = (EndsOnFailure(&place, None), EndsHost(host.clone()));
+        drop((passive, reads));
+        assert!(!place.state().exists(), "SET-UP: a workspace was opened");
+        if !killed {
+            let paused = Paused::new(&host);
+            // Longer than one with nothing to stay for takes to go.
+            std::thread::sleep(Duration::from_secs(5));
+            assert!(
+                serves.try_wait().unwrap().is_none(),
+                "it left a silent agent"
+            );
+            drop(paused);
+            assert!(alive(lead), "its agent was ended");
+        }
+        assert!(host.signal(libc::SIGKILL), "SET-UP: its host had ended");
+        wait_until("the server never ended", || {
+            serves.try_wait().unwrap().is_some()
+        });
+        assert!(!place.state().exists(), "SET-UP: a workspace was opened");
+        wait_until("the agent outlived its host", || !alive(lead));
     }
 }
 

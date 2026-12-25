@@ -54,6 +54,8 @@ pub use kernel::settle as settle_kernels;
 mod kitty;
 #[cfg(unix)]
 mod last_words;
+#[cfg(unix)]
+mod ledger;
 mod linger;
 mod measures;
 mod menu;

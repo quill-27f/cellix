@@ -3586,6 +3586,18 @@ name; where it can't tell, that agent isn't stopped, and is named. A host from b
 can't take the mark away, and the server waits for that agent's end instead, within the time its
 last words have; one from before tokens is joined again by its notes (#360).
 
+What a server starts is known from its first moment (`ledger.rs`, #347): one entry a host, shared by
+the folder's broker and its workspace, from before its program can run until its end is proven, by
+the token its start made and its socket. Connections are made off the loop and handed over, and one
+taker has each; as a workspace opens, all are asked at once, for two seconds together, and one that
+answers later takes the place of its own card. A start that failed though its program may run, and a
+host whose connection went without its end said, are tried again; a tab closed on purpose isn't.
+No connection is made before a workspace is there to read it, as a host holds its program back for
+one that falls behind. One from before tokens is asked once, and never had at a path another took.
+Whatever isn't settled keeps the server alive, but for one: where a host was killed outright and a
+look that held its lock put that very launch's record aside, the server ends as before. That
+doesn't prove its program ended, so a stop still names it.
+
 While
 another window shows the same workspace (the broker counts its attached windows, and Desktop's
 says it is Desktop's as it attaches), quitting says so instead, "Cellix Desktop is also showing

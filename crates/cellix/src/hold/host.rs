@@ -167,10 +167,19 @@ fn notes_of(socket: &Path) -> io::Result<Notes> {
     serde_json::from_slice(&bytes).map_err(io::Error::from)
 }
 
+/// The job of the launch `token` alone, from the notes beside `socket`: none where they're
+/// another's by now.
+pub(crate) fn job_of(socket: &Path, token: Option<&str>) -> Option<Job> {
+    let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST).ok()?;
+    let whose = token_in(&bytes, socket).ok()?;
+    let notes: Notes = serde_json::from_slice(&bytes).ok()?;
+    (whose.as_deref() == token).then_some(notes.job)
+}
+
 /// The token the notes beside `socket` name: none only where they have no token at all, as
 /// notes from before tokens have none. A token that's there but isn't one, `null` among them,
 /// is refused, never taken for none.
-pub(super) fn token_of(socket: &Path) -> io::Result<Option<String>> {
+pub(crate) fn token_of(socket: &Path) -> io::Result<Option<String>> {
     let bytes = read_plain(&socket.with_extension("json"), NOTES_MOST)?;
     token_in(&bytes, socket)
 }
@@ -411,13 +420,16 @@ pub fn start(program: &Path, folder: &Path, job: &Job) -> io::Result<Held> {
 /// `start`, waiting `wait` for the host to answer. A start whose host may have run its program
 /// says so (`launched`): the job may be running, and is never started again another way.
 pub fn start_within(program: &Path, folder: &Path, job: &Job, wait: Duration) -> io::Result<Held> {
+    start_named_within(program, folder, job, new_names(), wait)
+}
+
+/// The names a start tries, in turn.
+fn new_names() -> impl Iterator<Item = String> {
     let id = std::process::id();
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    let names = std::iter::once(format!("{id}-{stamp}"))
-        .chain((1..).map(move |n| format!("{id}-{stamp}-{n}")));
-    start_named_within(program, folder, job, names, wait)
+    std::iter::once(format!("{id}-{stamp}")).chain((1..).map(move |n| format!("{id}-{stamp}-{n}")))
 }
 
 /// `start`, at the first of `names` nobody has. A name is taken by making its lock, which only
@@ -447,10 +459,34 @@ pub fn start_named_within(
     names: impl IntoIterator<Item = String>,
     wait: Duration,
 ) -> io::Result<Held> {
+    start_saying(program, folder, job, names, wait, |_, _| {})
+}
+
+/// `start_within`, telling `known` the socket and the token of what it starts before anything of
+/// it runs, so it's known of from its first moment (`ledger`).
+pub(crate) fn start_known(
+    program: &Path,
+    folder: &Path,
+    job: &Job,
+    wait: Duration,
+    known: impl FnOnce(&Path, &str),
+) -> io::Result<Held> {
+    start_saying(program, folder, job, new_names(), wait, known)
+}
+
+fn start_saying(
+    program: &Path,
+    folder: &Path,
+    job: &Job,
+    names: impl IntoIterator<Item = String>,
+    wait: Duration,
+    known: impl FnOnce(&Path, &str),
+) -> io::Result<Held> {
     ensure_private(folder)?;
     let id = cellix_agent::new_token()?;
     let reservation = reserve(folder, names, &id)?;
     let socket = reservation.socket.clone();
+    known(&socket, &id);
     let notes = socket.with_extension("json");
     // The program learns where it's held, so an agent's hooks can leave word of how to
     // resume it beside its socket.
@@ -548,6 +584,12 @@ impl std::fmt::Display for Launched {
 }
 
 impl std::error::Error for Launched {}
+
+/// `error`, of something that failed once a start's program ran: it runs all the same, and is
+/// never to be started again in its place.
+pub(crate) fn ran(error: io::Error) -> io::Error {
+    io::Error::other(Launched(error.to_string()))
+}
 
 /// A start's error of a program that may have run, as `start` gives one.
 #[cfg(test)]
@@ -1227,6 +1269,20 @@ fn no_others(kept: &Path, launch: &str) -> bool {
         Ok(None) => launch.starts_with('-'),
         Err(e) => e.kind() == io::ErrorKind::NotFound,
     }
+}
+
+/// Whether the host of `launch` at `socket` is known to be gone and its record put aside to be
+/// resumed: a look that held that host's own lock did so (`left_running`), taking the socket and
+/// then the lock away last. That doesn't prove its program ended, only that nothing holds it here
+/// any more. One marked as what may still run isn't that.
+pub(crate) fn left_aside(socket: &Path, launch: &str) -> bool {
+    let Ok(kept) = kept_aside(socket) else {
+        return false;
+    };
+    !something_at(&socket.with_extension(LOCK))
+        && !something_at(socket)
+        && !something_at(&kept.with_extension(super::UNSURE))
+        && token_of(&kept).is_ok_and(|id| id.as_deref() == Some(launch))
 }
 
 /// How the record of an agent a quit told to stop stands.

@@ -23,13 +23,15 @@ pub fn run(root: &Path) -> io::Result<()> {
 
 /// What the folder's route needs of the broker, for `crate::server::run`: the desk that
 /// answers and takes in what agents, their hooks and the CLI ask, with `views` taking the
-/// clients of the server and `stop` set when the server ends; and what starts the desk's own
+/// clients of the server and `stop` set when the server ends, and what it starts in `ledger`,
+/// shared with the workspace; and what starts the desk's own
 /// thread, given the windows to tell, once the route holds the socket.
 #[cfg(unix)]
 pub(crate) fn desk(
     root: &Path,
     views: Option<cellix_agent::route::Views>,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ledger: crate::ledger::Ledger,
 ) -> io::Result<(
     cellix_agent::route::Desk,
     impl FnOnce(cellix_agent::route::Windows) + use<>,
@@ -117,7 +119,7 @@ pub(crate) fn desk(
     let root = root.to_path_buf();
     let start = move |windows| {
         std::thread::spawn(move || {
-            desk::Desk::new(root, folder, windows).run(&desk_asked, &desk_heard);
+            desk::Desk::new(root, folder, windows, ledger).run(&desk_asked, &desk_heard);
         });
     };
     Ok((desk, start))
@@ -175,6 +177,8 @@ mod desk {
         root: PathBuf,
         folder: PathBuf,
         windows: Windows,
+        /// Where each launch is entered before it begins.
+        ledger: crate::ledger::Ledger,
         team: Team,
         sessions: Vec<Session>,
         native_handoff: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -196,11 +200,17 @@ mod desk {
     }
 
     impl Desk {
-        pub(super) fn new(root: PathBuf, folder: PathBuf, windows: Windows) -> Self {
+        pub(super) fn new(
+            root: PathBuf,
+            folder: PathBuf,
+            windows: Windows,
+            ledger: crate::ledger::Ledger,
+        ) -> Self {
             Self {
                 root,
                 folder,
                 windows,
+                ledger,
                 team: Team::default(),
                 sessions: Vec::new(),
                 native_handoff: Default::default(),
@@ -616,12 +626,23 @@ mod desk {
             if let Some(opening) = &mut opening {
                 opening.spawns()?;
             }
-            let held = crate::hold::start(&program, &self.folder, &job).inspect_err(|e| {
-                if let Some(opening) = opening.filter(|_| !crate::hold::launched(e)) {
-                    opening.never_ran();
+            let launch = self.ledger.begin(&display);
+            let wait = crate::server::START_MOST;
+            let known = |socket: &std::path::Path, token: &str| launch.known(socket, token);
+            let started = crate::hold::start_known(&program, &self.folder, &job, wait, known);
+            let held = match started {
+                Ok(held) => held,
+                Err(e) => {
+                    launch.failed(&e);
+                    if let Some(opening) = opening.filter(|_| !crate::hold::launched(&e)) {
+                        opening.never_ran();
+                    }
+                    return Err(e);
                 }
-            })?;
+            };
             let socket = held.socket.clone();
+            // The workspace has a connection of its own from here, whatever becomes of this one.
+            launch.answers();
             let mut session = Session::watch(&display, held)?;
             session.tabbed = member.parent.is_none();
             session.member = Some(member);

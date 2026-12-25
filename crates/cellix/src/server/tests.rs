@@ -5298,6 +5298,114 @@ fn a_quit_leaves_its_record_to_a_host_that_settles_it() {
     assert!(server.beside("stopped", "unsure").is_empty(), "not settled");
 }
 
+/// An agent that ended with only the broker watching has its last words shown by a workspace that
+/// opens after, and its host let go then: a watcher proves its end, and reads it to nobody
+/// (codex-review on #347's ledger, 1).
+#[cfg(unix)]
+#[test]
+fn a_workspace_that_opens_late_shows_what_only_a_watcher_heard_end() {
+    if std::env::var(Stopping::ROLE).is_ok() {
+        let socket = PathBuf::from(std::env::var_os(Stopping::SOCKET).unwrap());
+        crate::hold::serve(&socket).unwrap();
+        return;
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("cxw-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let place = dunce::canonicalize(dir.path()).unwrap();
+    let root = place.join("work");
+    std::fs::create_dir(&root).unwrap();
+    let folder = crate::hold::folder_of(&root);
+    let job = crate::hold::Job {
+        name: "helper".into(),
+        argv: ["sh", "-c", "echo it-failed-at-once; exit 3"]
+            .map(String::from)
+            .to_vec(),
+        env: Vec::new(),
+        folder: root.clone(),
+        size: (80, 24),
+        pixels: (0, 0),
+        member: None,
+    };
+    let host = Stopping::host_program(&place);
+    let held = crate::hold::start(&host, &folder, &job).unwrap();
+    let socket = held.socket.clone();
+    let mut watcher = crate::dock::Session::watch("helper", held).unwrap();
+    let theme = crate::theme::Theme::default();
+    by_and_by("its watcher never heard it end", || {
+        watcher.poll(&theme);
+        watcher.seen_to_end()
+    });
+    assert!(socket.exists(), "SET-UP: a watcher let its host go");
+    let mut app = App::new(root, (80, 24));
+    app.rejoin_sessions();
+    let mut shown = false;
+    by_and_by("its last words were never shown", || {
+        app.poll();
+        let mut lines = app.held_sessions().iter().flat_map(|s| s.lines());
+        shown |= lines.any(|line| line.contains("it-failed-at-once"));
+        shown
+    });
+    by_and_by("nobody let its host go", || {
+        app.poll();
+        !socket.exists()
+    });
+    app.poll();
+    assert!(!app.ledger.unsettled(), "it's still looked for");
+    let _ = std::fs::remove_dir_all(folder);
+}
+
+/// An agent the window started whose tab couldn't be made is known as one that runs from that
+/// moment, before any poll, is never to be started again, and has its one tab once there's a
+/// connection to be had (codex-review on #347's ledger, 4).
+#[cfg(unix)]
+#[test]
+fn an_agent_whose_tab_failed_is_known_at_once_and_comes_back() {
+    if std::env::var(Stopping::ROLE).is_ok() {
+        let socket = PathBuf::from(std::env::var_os(Stopping::SOCKET).unwrap());
+        crate::hold::serve(&socket).unwrap();
+        return;
+    }
+    let dir = tempfile::Builder::new()
+        .prefix("cxj-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let place = dunce::canonicalize(dir.path()).unwrap();
+    let root = place.join("work");
+    std::fs::create_dir(&root).unwrap();
+    let mut app = App::new(root.clone(), (80, 24));
+    app.host_program = Some(Stopping::host_program(&place));
+    let argv = ["sh", "-c", "echo it-runs; exec sleep 60"].map(String::from);
+    crate::dock::JOIN_FAILS.with(|fails| fails.set(true));
+    let started = app.spawn_session("Helper", &argv, &[], &root, None);
+    let error = started.expect_err("SET-UP: its tab was made");
+    assert!(
+        crate::hold::launched(&error),
+        "said to have never run: {error}"
+    );
+    assert!(app.held_sessions().is_empty());
+    assert!(app.ledger.unsettled(), "nobody knows it runs");
+    by_and_by("its tab never came", || {
+        app.poll();
+        !app.held_sessions().is_empty()
+    });
+    for _ in 0..20 {
+        app.poll();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(app.held_sessions().len(), 1);
+    assert!(!app.ledger.unsettled());
+    let folder = crate::hold::folder_of(&root);
+    // As one of this Cellix's own, not one an earlier Cellix left: a stop ends it.
+    app.stop_sessions();
+    drop(app);
+    by_and_by("it ran on", || {
+        crate::hold::left_running(&folder).is_empty()
+    });
+    let _ = std::fs::remove_dir_all(folder);
+}
+
 /// Whether the hosts read while their server ends.
 #[cfg(unix)]
 #[derive(Clone, Copy, PartialEq)]
@@ -5573,18 +5681,14 @@ impl Stopping {
         std::process::exit(0);
     }
 
-    fn start(agents: usize, reads: Reads, ends: Ends) -> Self {
-        let dir = tempfile::Builder::new()
-            .prefix("cxw-")
-            .tempdir_in("/tmp")
-            .unwrap();
-        let place = dunce::canonicalize(dir.path()).unwrap();
-        std::fs::create_dir(place.join("work")).unwrap();
+    /// What a host is started as: this test run again in `place`, as `Self::ROLE` says.
+    fn host_program(place: &Path) -> PathBuf {
         let program = std::env::current_exe().unwrap();
         let test = std::thread::current().name().unwrap().to_string();
+        let host = place.join("host.sh");
         // Its socket is a filter that names no test, and tells this host from any other.
         crate::test_program::write_program(
-            &place.join("host.sh"),
+            &host,
             format!(
                 "#!/bin/sh\nexport {}=host {}=\"$2\"\n\
                  exec '{}' --exact '{test}' --nocapture \"$2\"\n",
@@ -5594,6 +5698,19 @@ impl Stopping {
             ),
         )
         .unwrap();
+        host
+    }
+
+    fn start(agents: usize, reads: Reads, ends: Ends) -> Self {
+        let dir = tempfile::Builder::new()
+            .prefix("cxw-")
+            .tempdir_in("/tmp")
+            .unwrap();
+        let place = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::create_dir(place.join("work")).unwrap();
+        let program = std::env::current_exe().unwrap();
+        let test = std::thread::current().name().unwrap().to_string();
+        Self::host_program(&place);
         let log = std::fs::File::create(place.join("server.txt")).unwrap();
         let server = std::process::Command::new(&program)
             .args(["--exact", &test, "--nocapture"])
