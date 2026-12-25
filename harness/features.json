@@ -24997,5 +24997,12 @@
     "title": "The bar's heading, list, quote and text buttons leave a page's code block as it is",
     "test": "a_line_of_code_is_made_no_heading_and_no_item",
     "passes": false
+  },
+  {
+    "id": "a-fence-ends-a-paragraph",
+    "milestone": 17,
+    "title": "A fence right behind a paragraph opens a block of code on the page, with tildes as with backticks",
+    "test": "a_fence_right_behind_a_paragraph_is_code",
+    "passes": false
   }
 ]

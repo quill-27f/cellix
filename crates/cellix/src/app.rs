@@ -59603,6 +59603,43 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
     }
 
+    /// A fence right behind a paragraph, with no empty line between, opens a block of code: with
+    /// `~~~` it was more of the paragraph, and the code under it a list, whose marks were hidden
+    /// and went with a Backspace (codex-review on 77c1cddc9, 1).
+    #[test]
+    fn a_fence_right_behind_a_paragraph_is_code() {
+        use cellix_core::{Selection, Selections};
+        for (fence, before) in [("~~~", "Intro"), ("```", "Intro"), ("~~~", "- one")] {
+            let open = format!("{before}\n{fence}yaml\n- ");
+            let text = format!("{open}item\n{fence}\n");
+            let close = format!("\n{fence}\n");
+            let short = &open[..open.len() - 1];
+            for (at, pressed, after) in [
+                (
+                    open.len() + "item".len(),
+                    Key::Enter,
+                    format!("{open}item\n{close}"),
+                ),
+                (open.len(), Key::Backspace, format!("{short}item{close}")),
+                (open.len(), Key::Tab, format!("{open}    item{close}")),
+            ] {
+                let (_dir, mut app) = page_app(&text);
+                let active = app.active();
+                app.editors[active].selections = Selections::single(Selection {
+                    anchor: at,
+                    head: at,
+                    goal: None,
+                });
+                let shown = screen(&app).text();
+                assert!(shown.contains("- item"), "{shown}");
+                key(&mut app, pressed);
+                assert_eq!(app.active_text().unwrap(), after, "{pressed:?}");
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text, "{pressed:?}");
+            }
+        }
+    }
+
     /// The bar's buttons that make a line a heading, an item, a quote or plain text leave a page's
     /// code block as it is: they took YAML's `- ` and a comment's `#` away. Of what's selected
     /// across one, the lines around it change alone (#370).

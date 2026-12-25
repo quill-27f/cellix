@@ -536,7 +536,7 @@ fn continues_paragraph(lines: &[(usize, &str)], index: usize) -> bool {
         next.contains('|') && lines.get(index + 2).is_some_and(|n| is_table_rule(n.1));
     !hard_break
         && !next.trim().is_empty()
-        && !next.trim_start().starts_with("```")
+        && cellix_doc::fence::Fence::open(next).is_none()
         && !next.trim_start().starts_with("$$")
         && !next.trim_start().starts_with("\\[")
         && image_line(next).is_none()
@@ -4012,7 +4012,16 @@ body",
 
     #[test]
     fn structure_stops_a_paragraph() {
-        for next in ["# Heading", "- item", "1. item", "> quote", "```", "---"] {
+        for next in [
+            "# Heading",
+            "- item",
+            "1. item",
+            "> quote",
+            "```",
+            "~~~",
+            "~~~yaml",
+            "---",
+        ] {
             let text = format!("para\n{next}\n");
             let rows = page_rows(&text, 60);
             assert_eq!(row_text(&rows[0]), "para", "{next}");
