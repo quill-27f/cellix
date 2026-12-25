@@ -9952,3 +9952,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - An ordinary quit waits for no agent. Opened again within that moment, the card says "May still be running" and then, by itself, "Stopped when you quit".
 - A tab that shows an agent on another machine isn't marked: nothing of it runs here.
 - Unverified: the full verify, Linux and Windows. Its rows are false until then.
+
+## 2026-12-25 · A host's lock is unlocked as it's let go of (#360, claude-stop)
+
+- A lock goes with the file as it was opened, and a process being started has all its parent's files till it runs its program. Closed alone, a lock on an entry's name stayed locked for that moment, as #372's marker did (claude-1 asked whether it was the same here).
+- One open looks twice at what runs. Where the first look couldn't put an ended host's entry aside, the second could take the host for living, and the agent wasn't offered until a later look. Every lock on a name, and a move's, is now unlocked outright. A host lets go of its own only as it ends, by the system.
+- `an_entry_is_put_aside_only_once_its_hosts_lock_is_free` was red once by such a copy, another test's child's: beside #360's tests a lock just closed wasn't free at once in 4 runs of 4, alone in none of 33,178. It still looks once, now at a lock unlocked outright, as an ended host's is.
+- Unverified: the full verify, Linux and Windows. Its row is false until then.

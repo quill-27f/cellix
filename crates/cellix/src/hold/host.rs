@@ -569,7 +569,7 @@ const NAMES_TRIED: usize = 64;
 /// none made in its place can be taken for it while it's open.
 struct Reservation {
     socket: PathBuf,
-    lock: std::fs::File,
+    lock: Locked,
     /// The token its host says on every connection.
     id: String,
 }
@@ -700,7 +700,7 @@ fn reserve(
             || kept_at(&folder.join(super::STOPPED), &name);
         let reservation = Reservation {
             socket,
-            lock,
+            lock: Locked(lock),
             id: id.to_string(),
         };
         if used {
@@ -901,9 +901,29 @@ fn bound_by(lock: &std::fs::File) -> Option<(u64, u64)> {
     Some((dev.parse().ok()?, ino.parse().ok()?))
 }
 
+/// A lock's file, unlocked as it's let go of: closed alone, it stays locked while a process being
+/// started here has it open still, and the next look takes an ended host for a living one. A host
+/// that's killed can't say so; the system lets go of its lock.
+#[derive(Debug)]
+struct Locked(std::fs::File);
+
+impl std::ops::Deref for Locked {
+    type Target = std::fs::File;
+
+    fn deref(&self) -> &std::fs::File {
+        &self.0
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// `file`, once it holds the exclusive lock on itself and is still the file at `path`: one
 /// taken away and made again meanwhile is another's.
-fn locked(file: std::fs::File, path: &Path) -> Option<std::fs::File> {
+fn locked(file: std::fs::File, path: &Path) -> Option<Locked> {
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::MetadataExt;
     // SAFETY: a lock on a descriptor this function owns; it goes with the descriptor.
@@ -911,12 +931,13 @@ fn locked(file: std::fs::File, path: &Path) -> Option<std::fs::File> {
         return None;
     }
     let own = file.metadata().ok().map(|m| (m.dev(), m.ino()));
+    let file = Locked(file);
     (own.is_some() && file_of(path) == own).then_some(file)
 }
 
 /// Takes `socket`'s name for this host, for as long as it runs: nothing else here touches the
 /// files of a name whose lock is held. Closed on exec, so the program never holds it.
-fn take_name(socket: &Path) -> io::Result<std::fs::File> {
+fn take_name(socket: &Path) -> io::Result<Locked> {
     use std::os::unix::fs::OpenOptionsExt;
     let path = socket.with_extension(LOCK);
     let file = std::fs::OpenOptions::new()
@@ -942,7 +963,7 @@ fn take_name(socket: &Path) -> io::Result<std::fs::File> {
 }
 
 /// This host's lock on its name, held until it exits.
-static NAME: std::sync::OnceLock<std::fs::File> = std::sync::OnceLock::new();
+static NAME: std::sync::OnceLock<Locked> = std::sync::OnceLock::new();
 
 /// The files a host keeps beside its socket, by extension.
 const BESIDE: [&str; 8] = [
@@ -1508,7 +1529,7 @@ pub(crate) fn seen_ended(socket: &Path, launch: &str) {
 /// it, and each sent its conversation (Codex's 68ef337a review, 4).
 #[derive(Debug)]
 pub struct Moving {
-    _held: std::fs::File,
+    _held: Locked,
     path: PathBuf,
 }
 
@@ -3929,7 +3950,8 @@ mod tests {
             "a refused entry whose host holds its lock was taken away"
         );
         assert!(!aside.exists());
-        drop(held);
+        // As the system lets go of it when a host ends: free, whatever another test's child has.
+        held.unwrap().unlock().unwrap();
         left_running(&folder);
         assert!(!socket.exists(), "an entry whose host is gone stayed");
         assert!(aside.exists(), "its notes weren't put aside to resume");
@@ -3939,6 +3961,26 @@ mod tests {
                 "{extension} stayed"
             );
         }
+    }
+
+    /// A look that let go of an ended host's lock leaves it free for the next, though a process
+    /// being started has it open still: it has all this one's files till it runs its program. One
+    /// open looks twice, and the agent wasn't offered. A second handle stands in for the process.
+    #[test]
+    fn a_lock_a_look_let_go_of_is_free_though_a_child_has_it_still() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("sessions");
+        let (socket, host) = left_entry(&folder, true);
+        host.unwrap().unlock().unwrap();
+        let path = socket.with_extension(LOCK);
+        let look = locked(open_lock(&path).unwrap(), &path).unwrap();
+        let child = look.try_clone().unwrap();
+        left_running(&folder);
+        assert!(socket.exists(), "taken away under another look");
+        drop(look);
+        left_running(&folder);
+        assert!(!socket.exists(), "an entry whose host is gone stayed");
+        drop(child);
     }
 
     /// Whether the program asked to hear of focus is followed through its output however

@@ -22891,6 +22891,13 @@
     "passes": false
   },
   {
+    "id": "look-lets-go-of-lock",
+    "milestone": 17,
+    "title": "A look at what runs lets go of an ended host's lock outright, so the next look isn't told it lives by a process just being started",
+    "test": "a_lock_a_look_let_go_of_is_free_though_a_child_has_it_still",
+    "passes": false
+  },
+  {
     "id": "quit-record-settled-by-host",
     "milestone": 17,
     "title": "An agent's own host settles the record its quit kept as it ends, never another launch's or a move's (#360)",
