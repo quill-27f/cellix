@@ -27,8 +27,12 @@ pub enum Came {
     /// No signal went, and why.
     Nothing(Nothing),
     /// How those that were asked are, and which of the job weren't, as they had changed or couldn't
-    /// be.
-    Asked { after: After, skipped: Vec<ProcId> },
+    /// be. Those `gone` had ended before they could be asked.
+    Asked {
+        after: After,
+        skipped: Vec<ProcId>,
+        gone: Vec<ProcId>,
+    },
     /// A signal went, or may have, and there's no word of to which.
     Unsure,
 }
@@ -136,6 +140,7 @@ impl Stopping {
                 ..After::default()
             },
             skipped: sent.skipped,
+            gone: sent.gone,
         })
     }
 
@@ -159,6 +164,7 @@ impl Stopping {
                     return Some(Came::Asked {
                         after,
                         skipped: sent.skipped,
+                        gone: sent.gone,
                     });
                 }
                 Err(TryRecvError::Empty) => break,
@@ -224,17 +230,17 @@ impl Came {
         self.verdict() == ENDED && !containers
     }
 
-    /// Those it proved to have ended.
-    pub fn ended(&self) -> &[ProcId] {
+    /// Those it proved to have ended, asked or not.
+    pub fn ended(&self) -> Vec<ProcId> {
         match self {
-            Self::Asked { after, .. } => &after.ended,
-            _ => &[],
+            Self::Asked { after, gone, .. } => [&after.ended[..], gone].concat(),
+            _ => Vec::new(),
         }
     }
 
     /// Goes by what's known since: a process that has ended stays so, whoever proved it.
     pub fn know(&mut self, ended: &HashSet<ProcId>) {
-        if let Self::Asked { after, skipped } = self {
+        if let Self::Asked { after, skipped, .. } = self {
             for left in [&mut after.runs, &mut after.unknown] {
                 let (gone, open): (Vec<_>, Vec<_>) = left.iter().partition(|id| ended.contains(id));
                 after.ended.extend(gone);
@@ -260,7 +266,9 @@ impl Came {
     /// Those of the job that aren't known to have ended.
     fn left(&self) -> Vec<ProcId> {
         match self {
-            Self::Asked { after, skipped } => [&after.runs[..], &after.unknown, skipped].concat(),
+            Self::Asked { after, skipped, .. } => {
+                [&after.runs[..], &after.unknown, skipped].concat()
+            }
             _ => Vec::new(),
         }
     }
@@ -288,7 +296,7 @@ impl Came {
             Self::Unsure => {
                 "It may have been asked to stop. What came of it can't be told.".to_string()
             }
-            Self::Asked { after, skipped } => {
+            Self::Asked { after, skipped, .. } => {
                 let [ended, runs, unknown] =
                     [&after.ended, &after.runs, &after.unknown].map(Vec::len);
                 let asked = ended + runs + unknown;
@@ -345,11 +353,12 @@ mod tests {
         pids.iter().map(id).collect()
     }
 
-    /// 7 and 8 were asked, and so many from 9 on weren't.
+    /// 7 and 8 were asked, so many from 9 on weren't, and 11 had ended before.
     fn sent(skipped: usize) -> Sent {
         Sent {
             asked: ids(&[7, 8]),
             skipped: ids(&[9, 10][..skipped]),
+            gone: ids(&[11]),
         }
     }
 
@@ -413,6 +422,7 @@ mod tests {
         let came = Came::Asked {
             after: all_ended(),
             skipped: ids(&[9]),
+            gone: ids(&[11]),
         };
         assert_eq!(wait_for(&mut stopping, given), came);
         assert_eq!(stopping.poll(later(given, 60)), None);
@@ -523,6 +533,7 @@ mod tests {
         let asked = |after, skipped: &[u32]| Came::Asked {
             after,
             skipped: ids(skipped),
+            gone: ids(&[11]),
         };
         for (came, verdict, detail) in [
             (
@@ -594,7 +605,9 @@ mod tests {
         let came = Came::Asked {
             after: how(&[], &[], &[7, 8]),
             skipped: ids(&[9]),
+            gone: ids(&[11]),
         };
+        assert_eq!(came.ended(), ids(&[11]), "that much is proven");
         assert_eq!(stopping.poll(later(given, 20)), Some(came));
         drop(go);
     }
@@ -604,12 +617,14 @@ mod tests {
         let mut came = Came::Asked {
             after: how(&[1], &[2, 3], &[4]),
             skipped: ids(&[5]),
+            gone: ids(&[6]),
         };
         let earlier = came.clone();
         came.know(&ids(&[2, 4, 5]).into_iter().collect());
         let is = Came::Asked {
             after: how(&[1, 2, 4], &[3], &[]),
             skipped: Vec::new(),
+            gone: ids(&[6]),
         };
         assert_eq!(came, is);
         // A number that's another process's now says nothing of the one before it.

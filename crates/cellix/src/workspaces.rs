@@ -360,7 +360,9 @@ struct StopTold {
     came: crate::machine::Came,
     since: Instant,
     occurrence: u64,
-    dismissed: bool,
+    /// It's in Notifications no more: the person dismissed it, or it sent nothing and another said
+    /// more as both were known.
+    dropped: bool,
 }
 
 impl StopTold {
@@ -3103,9 +3105,11 @@ impl Workspaces {
                 None => self.stoppings.push((stopping, of)),
             }
         }
-        let any = !over.is_empty();
+        if over.is_empty() {
+            return false;
+        }
         self.tell_came(over);
-        any
+        true
     }
 
     /// Tells what came of stops. Where not all of a job is known to have ended, that stays in
@@ -3123,11 +3127,20 @@ impl Workspaces {
                 came,
                 since: Instant::now(),
                 occurrence: crate::inbox::occurrence(),
-                dismissed: false,
+                dropped: false,
             });
         }
         for told in &mut self.stops_told {
             told.came.know(&self.stops_ended);
+        }
+        // One that sent nothing and isn't shown now never is: not as what's shown in its place is
+        // dismissed either.
+        let hidden: Vec<usize> = (self.stops_told.iter().enumerate())
+            .filter(|(_, told)| !told.sent() && !self.stands(told))
+            .map(|(at, _)| at)
+            .collect();
+        for at in hidden {
+            self.stops_told[at].dropped = true;
         }
         // One that's told of after a later one of its job is no news, but for what it left open.
         let late = |told: &StopTold| {
@@ -3145,7 +3158,7 @@ impl Workspaces {
 
     /// Whether what came of a stop is still to be known, and so in Notifications.
     fn stands(&self, told: &StopTold) -> bool {
-        if told.dismissed || told.plain() {
+        if told.dropped || told.plain() {
             return false;
         }
         !self.stops_told.iter().any(|other| {
@@ -3828,7 +3841,7 @@ impl Workspaces {
                 };
                 if row.item.key.starts_with(cellix_wire::InboxItem::STOP) {
                     for told in &mut self.stops_told {
-                        told.dismissed |= told.key() == row.item.key;
+                        told.dropped |= told.key() == row.item.key;
                     }
                     return;
                 }

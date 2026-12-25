@@ -381,6 +381,8 @@ pub(super) struct Sent {
     pub asked: Vec<ProcId>,
     /// Those of the job that weren't asked after the top was, as they had changed or couldn't be.
     pub skipped: Vec<ProcId>,
+    /// Those of the job that were seen to have ended before they could be asked.
+    pub gone: Vec<ProcId>,
 }
 
 /// How those that were asked are, some time after: each is in one of these.
@@ -422,7 +424,7 @@ pub(super) fn send<P: Processes>(
 ) -> Result<Sent, Nothing> {
     let agreed = &wanted.agreed[..];
     let mut handles: Vec<(ProcId, P::Handle)> = Vec::new();
-    let mut ends = Vec::new();
+    let (mut ends, mut gone) = (Vec::new(), Vec::new());
     for _ in 0..2 {
         if order.late(procs.now()) {
             order.expire();
@@ -435,7 +437,7 @@ pub(super) fn send<P: Processes>(
         if job.ends.first().is_none_or(|top| !agreed.contains(top)) {
             return Err(Nothing::Refused);
         }
-        ends = held(procs, agreed, job.ends, &mut handles)?;
+        ends = held(procs, agreed, job.ends, (&mut handles, &mut gone))?;
     }
     let (top, rest) = ends.split_first().ok_or(Nothing::Refused)?;
     let handle = |one: &Seen| handles.iter().find(|(id, _)| *id == one.id);
@@ -465,6 +467,7 @@ pub(super) fn send<P: Processes>(
     let mut sent = Sent {
         asked: vec![top.id],
         skipped: Vec::new(),
+        gone,
     };
     for one in rest {
         // Neither asked nor looked at any more.
@@ -484,7 +487,7 @@ pub(super) fn send<P: Processes>(
                 }
             }
             // It ended by itself, or with its parent: there was nobody to ask.
-            (Err(Nothing::Ended), _) => {}
+            (Err(Nothing::Ended), _) => sent.gone.push(one.id),
             _ => sent.skipped.push(one.id),
         }
     }
@@ -493,12 +496,13 @@ pub(super) fn send<P: Processes>(
 
 /// Has a handle on each of `ends`, had before it's looked at, so that what was looked at is what
 /// the handle is on. Gives those that are there. One that ended meanwhile is left out, as a
-/// compiler does all the time, unless it was agreed to; any other doubt is a no to all.
+/// compiler does all the time, and is among the `gone`, unless it was agreed to; any other doubt is
+/// a no to all.
 fn held<P: Processes>(
     procs: &P,
     agreed: &[Seen],
     ends: Vec<Seen>,
-    handles: &mut Vec<(ProcId, P::Handle)>,
+    (handles, gone): (&mut Vec<(ProcId, P::Handle)>, &mut Vec<ProcId>),
 ) -> Result<Vec<Seen>, Nothing> {
     let mut there = Vec::new();
     for (at, one) in ends.into_iter().enumerate() {
@@ -507,7 +511,10 @@ fn held<P: Processes>(
         match same(procs, &one) {
             Ok(()) if had || new.is_some() => {}
             Ok(()) => return Err(Nothing::Refused),
-            Err(Nothing::Ended) if at > 0 && !agreed.contains(&one) => continue,
+            Err(Nothing::Ended) if at > 0 && !agreed.contains(&one) => {
+                gone.push(one.id);
+                continue;
+            }
             Err(Nothing::Ended) if at > 0 => return Err(Nothing::Changed),
             Err(why) => return Err(why),
         }

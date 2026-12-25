@@ -255,8 +255,8 @@ fn another_compiler_is_no_change() {
 }
 
 #[test]
-fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
-    struct Late(Stand);
+fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_one_that_ended_is_known() {
+    struct Late(Stand, Looked);
     impl Processes for Late {
         type Handle = ();
         fn look(&self, id: ProcId) -> Looked {
@@ -266,7 +266,7 @@ fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
             self.0.open(id)
         }
         fn ask(&self, handle: &(), id: ProcId) -> bool {
-            self.0.set(22, Looked::Is(seen(22, "/usr/bin/git")));
+            self.0.set(22, self.1.clone());
             self.0.ask(handle, id)
         }
         fn me(&self) -> u32 {
@@ -280,11 +280,29 @@ fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
         }
     }
     let (all, plan) = job();
-    let stand = Late(Stand::of(&all));
-    let order = Order::given(stand.now());
-    let went = send(&stand, &order, &plan, &mut || Ok(plan.clone())).unwrap();
-    assert_eq!((went.asked, went.skipped.len()), (vec![id(20), id(21)], 1));
-    assert_eq!(*stand.0.asked.borrow(), [20, 21]);
+    let changed = Looked::Is(seen(22, "/usr/bin/git"));
+    for (now, skipped, gone) in [
+        (changed, vec![id(22)], Vec::new()),
+        (Looked::Gone, Vec::new(), vec![id(22)]),
+    ] {
+        let stand = Late(Stand::of(&all), now);
+        let order = Order::given(stand.now());
+        let went = send(&stand, &order, &plan, &mut || Ok(plan.clone())).unwrap();
+        let is = Sent {
+            asked: vec![id(20), id(21)],
+            skipped,
+            gone,
+        };
+        assert_eq!(went, is);
+        assert_eq!(*stand.0.asked.borrow(), [20, 21]);
+    }
+    // As the handles are had, before anything is asked.
+    let stand = Stand::of(&all);
+    let went = sent(&stand, &plan, |stand| stand.set(22, Looked::Gone)).unwrap();
+    assert_eq!(
+        (went.asked, went.gone),
+        (vec![id(20), id(21)], vec![id(22)])
+    );
 }
 
 /// Does something at a process's nth look, as one that hangs lets time go by.
@@ -759,6 +777,7 @@ fn a_look_that_hangs_between_signals_holds_up_no_other_stop() {
                 Ok(Sent {
                     asked: Vec::new(),
                     skipped: Vec::new(),
+                    gone: Vec::new(),
                 })
             };
             one.begin(at, send, |_| After::default())

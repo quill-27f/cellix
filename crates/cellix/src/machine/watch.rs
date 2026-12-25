@@ -167,6 +167,7 @@ impl Watch {
                 let sent = Sent {
                     asked: vec![id],
                     skipped: Vec::new(),
+                    gone: Vec::new(),
                 };
                 sends.then_some(sent).ok_or(Nothing::Late)
             };

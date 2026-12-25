@@ -1938,6 +1938,7 @@ fn came(ended: &[u32], runs: &[u32]) -> crate::machine::Came {
     crate::machine::Came::Asked {
         after: how_they_are(ended, runs),
         skipped: Vec::new(),
+        gone: Vec::new(),
     }
 }
 
@@ -2025,6 +2026,20 @@ fn a_later_stop_settles_only_what_it_knows_of() {
     spaces.tell_came(vec![(child, came(&[11], &[]))]);
     assert!(notes(&spaces).is_empty());
 
+    // The next stop saw both, and the child had ended before it could be asked: that's known, and
+    // it isn't among those asked.
+    let (_dir, mut spaces) = window(170);
+    spaces.tell_came(vec![(stopped(1, false), came(&[], &[10, 11]))]);
+    let saw_both = Came::Asked {
+        after: how_they_are(&[10], &[]),
+        skipped: Vec::new(),
+        gone: how_they_are(&[11], &[]).ended,
+    };
+    spaces.tell_came(vec![(stopped(2, false), saw_both)]);
+    assert!(notes(&spaces).is_empty());
+    let ended = "Ended: cargo test, harbor. The process asked has ended.";
+    assert_eq!(spaces.app().message_for_test(), ended);
+
     // A container it started isn't a process of the job: only the person can settle that.
     let (_dir, mut spaces) = window(170);
     spaces.tell_came(vec![(stopped(1, true), came(&[10, 12], &[]))]);
@@ -2079,6 +2094,12 @@ fn a_stop_that_sent_nothing_silences_none_that_did() {
         spaces.tell_came(vec![(stopped(1, false), came(&[], &[10]))]);
         spaces.tell_came(vec![(stopped(2, false), Came::Nothing(why))]);
         assert_eq!(notes(&spaces), ["Still runs: cargo test, harbor"]);
+        // Dismissed, it doesn't bring up the one it hid; a new one is news.
+        let named = crate::above::Row::of(&spaces.waiting()[0]);
+        spaces.use_layer_hit(super::LayerHit::Dismiss(named));
+        assert!(notes(&spaces).is_empty(), "{why:?}");
+        spaces.tell_came(vec![(stopped(3, false), Came::Nothing(why))]);
+        assert_eq!(notes(&spaces), ["Not sent: cargo test, harbor"]);
     }
     // One that found the job ended does settle that it ran.
     let (_dir, mut spaces) = window(170);
