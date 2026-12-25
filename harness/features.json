@@ -21261,6 +21261,6 @@
     "milestone": 17,
     "title": "A window whose cell size is guessed and then said late is asked once and takes presses again",
     "test": "a_guess_and_a_late_answer_settle_the_window_once",
-    "passes": false
+    "passes": true
   }
 ]
