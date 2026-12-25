@@ -10,7 +10,7 @@
 use cellix_components::machine_page::{
     self as model, Area, HISTORY, Headline, LOOKING, Look, areas, cells, picture_title, what,
 };
-use cellix_render::{Bounds, Icon, Rect, Rgb, Style};
+use cellix_render::{Bounds, Rect, Rgb, Style};
 
 use super::{Hit, Ink, NOTE, Named, TITLE, filter_chip, font};
 use crate::machine::Busy;
