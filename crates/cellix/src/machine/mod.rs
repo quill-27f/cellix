@@ -20,6 +20,7 @@ mod system;
 #[cfg_attr(not(unix), allow(dead_code))]
 mod found;
 mod gauge;
+mod lines;
 #[cfg(any(target_os = "linux", test))]
 mod proc_text;
 mod reader;
@@ -39,6 +40,7 @@ pub use cellix_components::machine::{
 };
 pub use found::Found;
 pub use gauge::Gauge;
+pub use lines::lines;
 #[cfg(unix)]
 pub use reader::look;
 pub use reader::{Reader, places};

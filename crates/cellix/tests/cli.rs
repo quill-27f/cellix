@@ -3801,3 +3801,128 @@ fn wait_refuses_a_file_that_isnt_text() {
         );
     }
 }
+
+/// `cellix --desktop-sessions machine` as Desktop starts it, with its input and what it says.
+#[cfg(unix)]
+fn machine_lines() -> (
+    KillOnDrop,
+    std::process::ChildStdin,
+    std::io::BufReader<std::process::ChildStdout>,
+) {
+    use std::process::Stdio;
+    let mut child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["--desktop-sessions", "machine"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    let input = child.stdin.take().unwrap();
+    let said = std::io::BufReader::new(child.stdout.take().unwrap());
+    (KillOnDrop(child), input, said)
+}
+
+/// The next line of `said`.
+#[cfg(unix)]
+fn next_line(said: &mut impl std::io::BufRead) -> String {
+    let mut line = String::new();
+    said.read_line(&mut line).unwrap();
+    assert!(line.ends_with('\n'), "cut short: {line}");
+    line
+}
+
+/// How long a reader of the machine may take to end once nobody reads it, which is at its next
+/// line at most, on a busy machine.
+#[cfg(unix)]
+const READER_ENDS: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The machine's readings come a line each, after one that says their form. What's written to
+/// their reader changes nothing, and it ends as its input or its output is closed.
+#[cfg(unix)]
+#[test]
+fn the_machines_readings_end_with_who_reads_them() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    use cellix_components::machine::{FORM, busy_of, version_of};
+
+    for close_input in [true, false] {
+        let (mut child, mut input, mut said) = machine_lines();
+        assert_eq!(version_of(&next_line(&mut said)), Some(FORM));
+        input.write_all(b"stop 1\n").unwrap();
+        for _ in 0..2 {
+            let line = next_line(&mut said);
+            let busy = busy_of(&line).unwrap_or_else(|| panic!("no reading: {line}"));
+            assert!(busy.machine.cores > 0 && busy.machine.memory_total.is_some());
+        }
+        assert!(child.0.try_wait().unwrap().is_none(), "it runs on");
+        // Whichever is closed, the other is still held.
+        let _held: Box<dyn std::any::Any> = if close_input {
+            drop(input);
+            Box::new(said)
+        } else {
+            drop(said);
+            Box::new(input)
+        };
+        let closed = Instant::now();
+        let ended = loop {
+            if let Some(ended) = child.0.try_wait().unwrap() {
+                break ended;
+            }
+            assert!(closed.elapsed() < READER_ENDS, "input {close_input}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
+        assert!(ended.success(), "{ended}, input {close_input}");
+    }
+}
+
+/// Stands for Desktop: reads the machine, says which process does that, and stays.
+#[cfg(unix)]
+#[test]
+#[ignore = "only started by the test below, which kills it"]
+fn reads_the_machine_till_its_killed() {
+    let (child, _input, mut said) = machine_lines();
+    next_line(&mut said);
+    next_line(&mut said);
+    println!("\nreader={}", child.0.id());
+    std::thread::sleep(std::time::Duration::from_secs(60));
+}
+
+/// Desktop killed outright closes nothing itself, and its reader of the machine still ends.
+#[cfg(unix)]
+#[test]
+fn the_machines_reader_doesnt_outlive_a_desktop_thats_killed() {
+    use std::io::BufRead;
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    let mut desktop = KillOnDrop(
+        Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "reads_the_machine_till_its_killed"])
+            .args(["--ignored", "--nocapture"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let said = std::io::BufReader::new(desktop.0.stdout.take().unwrap());
+    let mut lines = said.lines().map(Result::unwrap);
+    let reader = lines
+        .find_map(|line| line.strip_prefix("reader=")?.parse::<i32>().ok())
+        .expect("it never read the machine");
+    // SAFETY: signal 0 only asks whether the process is there.
+    let runs = || unsafe { libc::kill(reader, 0) } == 0;
+    assert!(runs());
+    desktop.0.kill().unwrap();
+    desktop.0.wait().unwrap();
+    let killed = Instant::now();
+    while runs() {
+        if killed.elapsed() > READER_ENDS {
+            // SAFETY: it's the one started above, which hasn't ended since.
+            unsafe { libc::kill(reader, libc::SIGKILL) };
+            panic!("it outlived who read it");
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}

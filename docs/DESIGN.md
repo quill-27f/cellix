@@ -8314,6 +8314,13 @@ for them (`machine::Gauge`). For the sign, memory runs short, and
 stops doing so, once two readings in a row say. The page says at first what its first reading does,
 and from then on goes by two as well. A reading that doesn't know counts for neither.
 
+Desktop's page is given the same readings by `cellix --desktop-sessions machine`, a program of its own
+that Desktop starts with its own CLI while the page is up. Its first line says the lines' form, and each
+after it is one reading as JSON (`cellix_components::machine`), with nothing in it that the page
+doesn't show: no arguments, and what isn't known left out. It takes no orders, so nothing can be
+stopped through it, and it ends at once as its input closes, which it does however Desktop goes. It's
+no word of its own because an older Cellix would take that for a file to open; this it refuses.
+
 Of a command line only this is shown: the program's plain name, what it's told to do where that's on
 a list, and the plain name of a script. No option, address or setting. The name of a script, its
 file's or the one npm runs it by, is free text the person chose, and is shown as it is: nothing is

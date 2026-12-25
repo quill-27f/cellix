@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::{Busy, Reader};
 
 /// How often it's read while the page is up. Shut, nothing is.
-const EVERY: Duration = Duration::from_secs(2);
+pub(super) const EVERY: Duration = Duration::from_secs(2);
 
 /// The readings of one window. They end with it: the thread is let go of, never waited for.
 pub struct Watch {
