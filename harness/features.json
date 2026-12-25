@@ -23435,7 +23435,8 @@
     "milestone": 17,
     "title": "Desktop's last window asks about a notebook's cells (#322)",
     "test": "the_last_window_asks_about_a_notebooks_cells",
-    "passes": true
+    "passes": true,
+    "where": "desktop"
   },
   {
     "id": "notebook-kept-result-own-cell",
@@ -23533,6 +23534,72 @@
     "milestone": 17,
     "title": "The exit says every kernel nobody saw end (#322)",
     "test": "the_exit_says_every_kernel_nobody_saw_end",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-note-opens",
+    "milestone": 17,
+    "title": "A kernel's note opens its notebook and stays (#322)",
+    "test": "a_kernels_note_opens_its_notebook_and_stays",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-note-desktop",
+    "milestone": 17,
+    "title": "Desktop shows a kernel's note as no finished turn (#322)",
+    "test": "a_kernels_note_is_no_finished_turn",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-kernel-card-process",
+    "milestone": 17,
+    "title": "Desktop's card of a kernel shows its process (#322)",
+    "test": "a_kernels_card_shows_its_process",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-kernels-told-apart",
+    "milestone": 17,
+    "title": "Desktop tells two kernels of one notebook apart (#322)",
+    "test": "two_kernels_of_one_notebook_are_told_apart",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "notebook-bar-may-still-run",
+    "milestone": 17,
+    "title": "The notebook's bar says that a kernel may still run (#322)",
+    "test": "the_bar_says_that_a_kernel_may_still_run",
+    "passes": true
+  },
+  {
+    "id": "notebook-failed-start-keeps-warning",
+    "milestone": 17,
+    "title": "A yes that starts no kernel leaves the warning (#322)",
+    "test": "a_yes_that_starts_no_kernel_leaves_the_warning",
+    "passes": true
+  },
+  {
+    "id": "notebook-late-end-own-tab",
+    "milestone": 17,
+    "title": "A kernel's late end is never the next notebook's (#322)",
+    "test": "a_late_end_is_never_the_next_notebooks",
+    "passes": true
+  },
+  {
+    "id": "notebook-kernel-dies-in-a-cell",
+    "milestone": 17,
+    "title": "A kernel that dies in a cell leaves none running (#322)",
+    "test": "a_kernel_that_dies_in_a_cell_leaves_none_running",
+    "passes": true
+  },
+  {
+    "id": "notebook-quit-says-keep-running",
+    "milestone": 17,
+    "title": "Quit says what Keep Running does with the cells (#322)",
+    "test": "a_quit_says_what_keep_running_does",
     "passes": true
   }
 ]

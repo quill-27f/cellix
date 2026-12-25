@@ -157,6 +157,17 @@ impl InboxItem {
     /// that card, with the tab of the agent that asks where that's known.
     pub const START: &str = "start:";
 
+    /// Begins the key of a notebook's kernel that nobody saw end: a press opens that notebook,
+    /// which its server knows by the key (#322). The kind stays `Finished`, all that a window of
+    /// before knows of it.
+    pub const KERNEL: &str = "kernel:";
+
+    /// Whether the row of `key` is a note rather than something done, whatever its kind: it's
+    /// marked so, and stays until the person dismisses it, through a press and Clear finished.
+    pub fn is_note(key: &str) -> bool {
+        key.starts_with(Self::KERNEL)
+    }
+
     /// Whether `key` is of a session of an earlier Cellix, which none here is known to be: a
     /// press on its row lists the agents, never brings one forward (codex-review on #347).
     pub fn of_none_here(key: &str) -> bool {
@@ -172,6 +183,8 @@ impl InboxItem {
             Some("Show to Resume")
         } else if key.starts_with(Self::START) {
             Some("Show Question")
+        } else if key.starts_with(Self::KERNEL) {
+            Some("Open Notebook")
         } else {
             None
         }

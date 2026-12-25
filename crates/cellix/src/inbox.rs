@@ -128,6 +128,19 @@ impl Waiting {
         let unknown = matches!(&self.target, Target::Session(name) if name.is_empty());
         cellix_wire::InboxItem::pressed(&self.key, unknown).unwrap_or(self.kind.action())
     }
+
+    /// What it wants of the person: its kind's, or a note's where its key says it's one.
+    pub(crate) fn want(&self) -> cellix_components::want::Want {
+        match cellix_wire::InboxItem::is_note(&self.key) {
+            true => cellix_components::want::Want::Notice,
+            false => self.kind.want(),
+        }
+    }
+
+    /// Whether Clear finished takes it: news, but no note, which the person dismisses.
+    pub(crate) fn clears(&self) -> bool {
+        !self.kind.needs_you() && !cellix_wire::InboxItem::is_note(&self.key)
+    }
 }
 
 /// A new occurrence: counted up from when this process began, so one from an earlier server
@@ -342,8 +355,8 @@ impl Inbox {
 
     /// Clear finished: lets go of all that's news, and keeps what needs the person.
     pub fn clear_finished(&mut self) {
-        self.items.retain(|w| w.kind.needs_you());
-        self.fresh.retain(|w| w.kind.needs_you());
+        self.items.retain(|w| !w.clears());
+        self.fresh.retain(|w| !w.clears());
     }
 
     /// Lets go of what's under `key` at the person's word, only while it's the `occurrence`
@@ -363,7 +376,7 @@ impl Inbox {
     /// occurrence shown and news, and says how many news items it left, come since or unshown.
     pub fn clear_shown(&mut self, shown: &[(String, u64)]) -> usize {
         let cleared = |w: &Waiting| {
-            !w.kind.needs_you()
+            w.clears()
                 && (shown.iter())
                     .any(|(key, occurrence)| *key == w.key && *occurrence == w.occurrence)
         };
@@ -373,7 +386,7 @@ impl Inbox {
             .collect();
         self.items.retain(|w| !gone.contains(&w.key));
         self.fresh.retain(|w| !gone.contains(&w.key));
-        self.items.iter().filter(|w| !w.kind.needs_you()).count()
+        self.items.iter().filter(|w| w.clears()).count()
     }
 
     pub fn drop_kind(&mut self, kind: Kind) {

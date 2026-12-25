@@ -1366,7 +1366,10 @@ A notebook's cells are work, as an agent is: closing its tab, quitting and stopp
 server ask before they stop one, and a server stays while one runs. The runner ends its kernel and
 says so, within a bound; where nobody saw it end, Cellix says that rather than that it stopped, and
 never signals a process by its number. A result that can't go into the file is kept with the unsaved
-edits, goes back only into its own cell, and is never put over a file that changed.
+edits, goes back only into its own cell, and is never put over a file that changed. A kernel nobody
+saw end is a note in Notifications, by its row's key, with its process and where to end it. A
+terminal's own report to Desktop (OSC 777) carries no keys, so a Desktop that has only that shows
+the row as done, without its process.
 
 CSV and TSV files open as a table on the same page, with cells edited in place and rows and columns
 from the menu. A long file shows its first 2,000 rows and says so. Every table moves like a sheet:

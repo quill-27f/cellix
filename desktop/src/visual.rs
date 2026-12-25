@@ -282,15 +282,16 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
             app.appearance(ctx);
             app.alerts.preview(&app.library.bookmarks, true);
         }
-        "inbox-no-tab" | "inbox-no-tab-dark" => {
+        "inbox-no-tab" | "inbox-no-tab-dark" | "inbox-kernel" | "inbox-kernel-dark" => {
             app.page = Page::Notifications;
-            app.library.theme = if scene == "inbox-no-tab" {
-                Theme::Light
-            } else {
+            app.library.theme = if scene.ends_with("-dark") {
                 Theme::Dark
+            } else {
+                Theme::Light
             };
             app.appearance(ctx);
-            app.alerts.preview_no_tab(&app.library.bookmarks[0]);
+            let kernel = scene.starts_with("inbox-kernel");
+            app.alerts.preview_no_tab(&app.library.bookmarks[0], kernel);
         }
         "search" => app.page = Page::Search,
         "settings" | "settings-notifications" => app.page = Page::Settings,

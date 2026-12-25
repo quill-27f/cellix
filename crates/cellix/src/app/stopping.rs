@@ -12,11 +12,29 @@ use cellix_wire::state::ObjectId;
 /// How a stop's list names a notebook whose cells run.
 pub(crate) const CELLS_IN: &str = "cells in ";
 
+/// Where the person ends a program themselves, on the system Cellix runs on.
+const TASKS: &str = if cfg!(target_os = "macos") {
+    "Activity Monitor"
+} else if cfg!(windows) {
+    "Task Manager"
+} else {
+    "your system monitor"
+};
+
+/// A notebook's last kernel, which nobody saw end: its process's number, and the tab it was in.
+/// A file opened by the same name later has no part in it.
+pub(super) struct Unconfirmed {
+    number: Option<u32>,
+    tab: Option<u64>,
+}
+
 /// A kernel told to stop, whose end hasn't come yet.
 pub(super) struct Stopping {
     pub file: PathBuf,
     /// Whose end it is, where its last word never comes.
     id: u64,
+    /// The tab it was started from.
+    tab: Option<u64>,
     /// What's said once it's gone, where its tab still stands.
     note: &'static str,
     stopped: std::sync::mpsc::Receiver<Stopped>,
@@ -236,7 +254,7 @@ impl App {
         }
         self.save_results();
         let unsure =
-            (self.unconfirmed.iter()).map(|(file, number)| self.unsure_line(file, *number));
+            (self.unconfirmed.iter()).map(|(file, last)| self.unsure_line(file, last.number));
         let late = self.stopping.iter().map(|kernel| {
             format!(
                 "The cells in {} were still being stopped: their last output may be lost",
@@ -334,6 +352,10 @@ impl App {
         };
         let title = match runs.len() {
             1 => format!("A cell is still running in {place}. Stop it and {leave}?"),
+            // A kernel runs one at a time: any more of its own wait.
+            cells if cells > stopped.len() => {
+                format!("{cells} cells are running or waiting in {place}. Stop them and {leave}?")
+            }
             cells => format!("{cells} cells are still running in {place}. Stop them and {leave}?"),
         };
         let each = match stopped.len() {
@@ -347,13 +369,21 @@ impl App {
         };
         let mut buttons = vec![("Cancel", Choice::Cancel)];
         // The server runs on with them, and the window alone goes.
-        if leaving == Leaving::Quit && self.view.steady {
+        let keeps = leaving == Leaving::Quit && self.view.steady;
+        if keeps {
             buttons.push(("Keep Running", Choice::KeepRunning));
         }
+        let what = match keeps {
+            true => {
+                "Stop keeps what's printed so far, and waiting cells don't run. Keep Running \
+                 closes this window and the cells go on."
+            }
+            false => "What's printed so far is kept, and cells that wait don't run.",
+        };
         buttons.push((button, Choice::StopCells(leaving, runs)));
         self.put_question(Confirm {
             title,
-            detail: format!("{each}What's printed so far is kept, and cells that wait don't run."),
+            detail: format!("{each}{what}"),
             buttons,
             selected: 0,
         });
@@ -399,6 +429,7 @@ impl App {
             self.stopping.push(Stopping {
                 file: file.to_path_buf(),
                 id: kernel.id,
+                tab: kernel.tab,
                 note,
                 stopped: kernel.stop(until),
             });
@@ -444,10 +475,12 @@ impl App {
     /// Notes a kernel nobody saw end, and says so. Said isn't told: that takes a frame a window
     /// showed (`tell_unsure`), and until then it's for the next window, or the terminal as
     /// Cellix exits.
-    pub(super) fn note_end(&mut self, file: &Path, ended: Option<(u64, End)>) {
+    /// `tab` is the one that started it: another notebook may have its name by now.
+    pub(super) fn note_end_of(&mut self, file: &Path, tab: Option<u64>, ended: Option<(u64, End)>) {
         if let Some((id, End::Unsure(number))) = ended {
             crate::kernel::note(id, file, End::Unsure(number));
-            self.unconfirmed.insert(file.to_path_buf(), number);
+            self.unconfirmed
+                .insert(file.to_path_buf(), Unconfirmed { number, tab });
             if number.is_none() {
                 *self.unsure_ends.entry(file.to_path_buf()).or_default() += 1;
             }
@@ -470,16 +503,81 @@ impl App {
                 .last()
                 .map(|u| u.words.clone())
                 .unwrap_or_default();
+            let detail = match number {
+                Some(number) => format!(
+                    "Process {number} wasn't seen to end. If it still runs, end it in {TASKS}"
+                ),
+                None => format!("It wasn't seen to end. If it still runs, end it in {TASKS}"),
+            };
+            let key = crate::kernel::row_key(id);
+            let items = &self.inbox.items;
+            self.kernel_rows
+                .retain(|key, _| items.iter().any(|w| w.key == *key));
+            self.kernel_rows
+                .insert(key.clone(), (file.to_path_buf(), tab));
             self.inbox.note(crate::inbox::Waiting {
                 kind: crate::inbox::Kind::Finished,
-                key: format!("kernel:{id}"),
+                key: key.clone(),
                 title: format!("The kernel of {} may still run", self.relative(file)),
-                detail: words.clone(),
+                detail,
                 since: Instant::now(),
                 target: crate::inbox::Target::Session(String::new()),
                 occurrence: 0,
             });
             self.say(words);
+        }
+    }
+
+    /// The tab `file` is open in.
+    fn notebook_tab_id(&self, file: &Path) -> Option<u64> {
+        let mut tabs = self.editors.iter();
+        tabs.find(|e| e.buffer.path() == Some(file))
+            .map(|e| e.object)
+    }
+
+    /// The end of a kernel of `file`'s tab, for a test that starts none.
+    #[cfg(test)]
+    pub(super) fn note_end(&mut self, file: &Path, ended: Option<(u64, End)>) {
+        self.note_end_of(file, self.notebook_tab_id(file), ended);
+    }
+
+    /// The last kernel of `file`'s tab where nobody saw it end, and none has started since.
+    pub(super) fn unconfirmed_here(&self, file: &Path) -> Option<&Unconfirmed> {
+        let last = self.unconfirmed.get(file)?;
+        (last.tab.is_some() && last.tab == self.notebook_tab_id(file)).then_some(last)
+    }
+
+    /// Opens the notebook whose kernel the row of `key` is about, which stays until it's
+    /// dismissed: its process's number is there. No agent has anything to do with it. Its own
+    /// tab comes forward under whichever name; with that closed, what has its name is opened
+    /// only where it's a notebook and no link, and nothing of the kernel is said of it.
+    pub(super) fn open_kernels_notebook(&mut self, key: &str) {
+        let Some((path, tab)) = self.kernel_rows.get(key).cloned() else {
+            self.say(crate::inbox::GONE);
+            return;
+        };
+        let own = (self.editors.iter()).find(|e| Some(e.object) == tab);
+        let own = own.and_then(|e| e.buffer.path()).map(Path::to_path_buf);
+        // One past the size a page is made of opens as text, and isn't read here either.
+        let page = crate::editor::LARGE as u64;
+        let is_notebook = || {
+            let mut tabs = self.editors.iter();
+            if let Some(tab) = tabs.find(|e| e.buffer.path() == Some(path.as_path())) {
+                return tab.notebook.is_some();
+            }
+            std::fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= page)
+                && std::fs::read_to_string(&path)
+                    .is_ok_and(|text| cellix_doc::notebook::Notebook::read(&text).is_ok())
+        };
+        let found = own.or_else(|| is_notebook().then(|| path.clone()));
+        let Some(path) = found else {
+            let name = self.relative(&path);
+            self.say(format!("{name} isn't there any more"));
+            return;
+        };
+        match self.open(&path) {
+            Ok(()) => self.keep_keys_in_file(),
+            Err(e) => self.say(format!("Could not open {}: {e}", path.display())),
         }
     }
 
@@ -567,14 +665,14 @@ impl App {
                     id: kernel.id,
                 },
             };
-            ended.push((kernel.file.clone(), kernel.note, stopped));
+            ended.push((kernel.file.clone(), kernel.tab, kernel.note, stopped));
             false
         });
         if ended.is_empty() {
             return false;
         }
         let mut unsure = Vec::new();
-        for (file, note, stopped) in ended {
+        for (file, tab, note, stopped) in ended {
             for event in stopped.said {
                 // That it couldn't start is nothing to offer help with once it's stopped.
                 if matches!(
@@ -588,7 +686,7 @@ impl App {
             if let End::Unsure(_) = stopped.end {
                 unsure.push(stopped.id);
             }
-            self.note_end(&file, Some((stopped.id, stopped.end)));
+            self.note_end_of(&file, tab, Some((stopped.id, stopped.end)));
         }
         self.go_on(!unsure.is_empty());
         if !unsure.is_empty() {
@@ -793,10 +891,13 @@ impl App {
             self.say("The kernel is still stopping: run the cell again once it has");
             return false;
         }
-        let Some(number) = self.unconfirmed.get(file) else {
+        if self.new_kernel_agreed.as_deref() == Some(file) {
+            return true;
+        }
+        let Some(last) = self.unconfirmed_here(file) else {
             return true;
         };
-        let detail = self.unsure_line(file, *number);
+        let detail = self.unsure_line(file, last.number);
         self.put_question(Confirm {
             title: format!("Start a new kernel for {}?", name_of(file)),
             detail: format!("{detail}."),
@@ -812,18 +913,24 @@ impl App {
         false
     }
 
-    /// The yes to it: the cells asked about run, where they still hold what they did.
+    /// The yes to it: the cells asked about run, where they still hold what they did. It's for
+    /// this attempt alone, and the warning stays until a kernel has started.
     pub(super) fn start_new_kernel(&mut self, file: &Path, cells: Vec<(usize, String)>) {
-        self.unconfirmed.remove(file);
         if self.active_file().as_deref() != Some(file) {
             return;
         }
         let editor = self.editors.get(self.active());
-        let cells = (cells.into_iter())
+        let cells: Vec<_> = (cells.into_iter())
             .filter(|(cell, code)| {
                 editor.and_then(|e| e.code_of(*cell)).as_deref() == Some(code.as_str())
             })
             .collect();
+        if cells.is_empty() {
+            self.say("The cell changed meanwhile, so nothing was run: run it again");
+            return;
+        }
+        self.new_kernel_agreed = Some(file.to_path_buf());
         self.start_cells(cells);
+        self.new_kernel_agreed = None;
     }
 }

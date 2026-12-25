@@ -2977,7 +2977,12 @@ pub struct App {
     stopping: Vec<stopping::Stopping>,
     going: Option<stopping::Going>,
     /// Notebooks whose last kernel nobody saw end, with its number where it's known.
-    unconfirmed: HashMap<PathBuf, Option<u32>>,
+    unconfirmed: HashMap<PathBuf, stopping::Unconfirmed>,
+    /// The notebook whose new kernel the person has said yes to, while that one attempt lasts.
+    new_kernel_agreed: Option<PathBuf>,
+    /// The notebook that each row of such a kernel in Notifications is about, by its key, and
+    /// the tab it was in.
+    kernel_rows: HashMap<String, (PathBuf, Option<u64>)>,
     /// How many kernels of a notebook went unseen with no process known, which tells them apart.
     unsure_ends: HashMap<PathBuf, usize>,
     /// Those of them no window has shown the person yet.
@@ -3177,6 +3182,8 @@ impl App {
             stopping: Vec::new(),
             going: None,
             unconfirmed: HashMap::new(),
+            new_kernel_agreed: None,
+            kernel_rows: HashMap::new(),
             unsure_ends: HashMap::new(),
             unsure: Vec::new(),
             results_asked: Vec::new(),
@@ -4547,7 +4554,8 @@ impl App {
                 }
             };
             match started {
-                Ok(kernel) => {
+                Ok(mut kernel) => {
+                    kernel.tab = Some(editor.object);
                     self.kernels.insert(file.clone(), kernel);
                 }
                 Err(e) => {
@@ -4814,13 +4822,19 @@ impl App {
 
     fn kernel_event(&mut self, file: &Path, event: KernelEvent) {
         if event == KernelEvent::Gone {
-            let ended = self.kernels.remove(file).map(Kernel::ended);
+            let kernel = self.kernels.remove(file);
+            let tab = kernel.as_ref().and_then(|kernel| kernel.tab);
+            let ended = kernel.map(Kernel::ended);
             self.stop_cells(
                 file,
                 "The kernel has ended, and starts again with the next cell",
             );
-            self.note_end(file, ended);
+            self.note_end_of(file, tab, ended);
             return;
+        }
+        // Only now is there another in place of one that may still run.
+        if event == KernelEvent::Ready {
+            self.unconfirmed.remove(file);
         }
         let editor = self
             .editors
@@ -4880,13 +4894,15 @@ impl App {
                 book.stop_runs();
                 let unsaved = editor.save_results();
                 editor.refresh_page();
-                let ended = self.kernels.remove(file).map(Kernel::ended);
+                let kernel = self.kernels.remove(file);
+                let tab = kernel.as_ref().and_then(|kernel| kernel.tab);
+                let ended = kernel.map(Kernel::ended);
                 if let KernelEvent::Failed(reason) = event {
                     self.say(format!("The kernel wouldn't start: {reason}"));
                 } else {
                     self.offer_jupyter(file);
                 }
-                self.note_end(file, ended);
+                self.note_end_of(file, tab, ended);
                 if let Some(why) = unsaved {
                     self.say(why);
                 }
@@ -26019,6 +26035,10 @@ impl App {
             ));
             behind = true;
         }
+        if item.key.starts_with(cellix_wire::InboxItem::KERNEL) {
+            self.open_kernels_notebook(&item.key);
+            return;
+        }
         match &item.target {
             WaitTarget::Session(_) => {
                 let none_here = cellix_wire::InboxItem::of_none_here(&item.key);
@@ -34249,7 +34269,10 @@ impl App {
         if (self.stopping.iter()).any(|kernel| Some(&kernel.file) == file.as_ref()) {
             return format!("{}, stopping", kernel_name(&book.kernel()));
         }
-        let started = file.is_some_and(|f| self.kernels.contains_key(&f));
+        let started = (file.as_ref()).is_some_and(|f| self.kernels.contains_key(f));
+        if !started && file.is_some_and(|f| self.unconfirmed_here(&f).is_some()) {
+            return format!("{}, may still run", kernel_name(&book.kernel()));
+        }
         kernel_words(&book.kernel(), started, book.runs())
     }
 
@@ -59724,8 +59747,9 @@ def held():
             app.run(Command::RunAllCells);
             cell_ran(&mut app, "ran: one()");
             app.run(leave);
-            let asked = "2 cells are still running in run.ipynb. Stop them and";
-            assert!(screen(&app).text().contains(asked));
+            let asked = "2 cells are running or waiting in run.ipynb. Stop";
+            let text = screen(&app).text();
+            assert!(text.contains(asked), "{text}");
             enter(&mut app);
             assert!(!app.quit && app.asking.is_none() && app.kernels.len() == 1);
             assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 2);
@@ -60113,7 +60137,11 @@ def held():
             stop_them(&mut app);
             assert!(app.stopping.is_empty(), "nothing is stopped yet");
             let text = screen(&app).text();
-            assert!(text.contains("2 cells are still running"), "{text}");
+            let asked = match elsewhere {
+                true => "2 cells are still running in 2 notebooks",
+                false => "2 cells are running or waiting",
+            };
+            assert!(text.contains(asked), "{text}");
             stop_them(&mut app);
             poll_until(&mut app, |app| app.quit);
         }
@@ -60136,7 +60164,7 @@ def held():
             app.press_button(if save { "Save" } else { "Don't Save" });
             assert_eq!(app.editors.len(), 1);
             let text = screen(&app).text();
-            assert!(text.contains("cells are still running"), "{text}");
+            assert!(text.contains("2 cells are running or waiting"), "{text}");
             app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
             end(&dir, app);
         }
@@ -60285,8 +60313,213 @@ def held():
             said.contains("run.ipynb ended (process 4242): it may still run"),
             "{said}"
         );
-        assert!(app.inbox.has(&format!("kernel:{id}")));
+        assert!(app.inbox.has(&crate::kernel::row_key(id)));
         crate::kernel::told_of(id);
+    }
+
+    /// In Notifications a kernel nobody saw end is a note, not something done: its process is
+    /// named with what to do, its button opens that notebook and no agent, and it stays through
+    /// that and Clear finished, until it's dismissed (#322).
+    #[test]
+    fn a_kernels_note_opens_its_notebook_and_stays() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let other = dir.path().join("notes.md");
+        fs::write(&other, "words\n").unwrap();
+        app.open(&other).unwrap();
+        app.tab_for("Codex", "an agent");
+        let id = 9_322_005;
+        let key = crate::kernel::row_key(id);
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&dir.path().join("run.ipynb"), Some((id, end)));
+        crate::kernel::told_of(id);
+        let rows = app.inbox_listed();
+        let row = rows.iter().find(|row| row.item.key == key).unwrap();
+        assert_eq!(row.item.want(), cellix_components::want::Want::Notice);
+        assert_eq!(row.item.action(), "Open Notebook");
+        assert!(!row.item.kind.needs_you());
+        assert!(row.item.title.contains("run.ipynb may still run"));
+        let detail = &row.item.detail;
+        assert!(detail.starts_with("Process 4242 wasn't seen to end. If it still runs"));
+        app.dock.focused = true;
+        app.attend(&key);
+        assert_eq!(app.active_file(), Some(dir.path().join("run.ipynb")));
+        assert!(!app.dock.focused, "the keyboard is in the notebook");
+        let shown = [(key.clone(), row.item.occurrence)];
+        assert_eq!(app.clear_shown(&shown), 0, "nothing finished is left");
+        assert!(app.inbox.has(&key));
+        // Its warning is shown first: until then it holds a close, once.
+        let _ = screen(&app);
+        app.poll();
+        app.run(Command::CloseTab);
+        assert_eq!(app.editors.len(), 1);
+        fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+        app.attend(&key);
+        assert!(app.message.borrow().contains("isn't there any more"));
+        assert_eq!(app.editors.len(), 1, "no empty notebook in its place");
+        // Nor is what has its name now opened for it, unless that's a notebook, and no link.
+        let elsewhere = dir.path().join("elsewhere.ipynb");
+        fs::write(&elsewhere, book_of(&[("theirs()", Some("t"))])).unwrap();
+        fs::write(dir.path().join("run.ipynb"), "plain words").unwrap();
+        app.attend(&key);
+        assert_eq!(app.editors.len(), 1, "words are no notebook");
+        #[cfg(unix)]
+        {
+            fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.path().join("run.ipynb")).unwrap();
+            app.attend(&key);
+            assert_eq!(app.editors.len(), 1, "a link leads to another");
+            assert!(app.message.borrow().contains("isn't there any more"));
+            fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+        }
+        // Nor is a notebook past what's shown as a page, nor words open in a tab already.
+        let padded = format!(
+            "{}{}",
+            book_of(&[("theirs()", Some("t"))]),
+            " ".repeat(crate::editor::LARGE)
+        );
+        fs::write(dir.path().join("run.ipynb"), padded).unwrap();
+        app.attend(&key);
+        assert_eq!(app.editors.len(), 1, "too large to be a page");
+        fs::write(dir.path().join("run.ipynb"), "plain words").unwrap();
+        app.open(&dir.path().join("run.ipynb")).unwrap();
+        app.set_active(0);
+        app.attend(&key);
+        assert_eq!(app.active_file(), Some(other.clone()), "words in a tab");
+        app.set_active(1);
+        app.run(Command::CloseTab);
+        fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+        // Another notebook by that name opens, and has no part in that kernel.
+        fs::copy(&elsewhere, dir.path().join("run.ipynb")).unwrap();
+        app.attend(&key);
+        assert_eq!(app.editors.len(), 2);
+        assert!(app.kernel_status().contains("not started"));
+        assert!(app.inbox.has(&key));
+        assert!(app.dismiss_shown(&key, row.item.occurrence));
+        assert!(!app.inbox.has(&key));
+    }
+
+    /// A kernel that dies by itself in the middle of a cell leaves none running, and the next
+    /// cell starts a new one: through the real runner, which waited for a word of it for good.
+    #[test]
+    #[cfg(unix)]
+    fn a_kernel_that_dies_in_a_cell_leaves_none_running() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        crate::kernel::tests::stand_in(dir.path());
+        let sent = || fs::read_to_string(dir.path().join("sent")).unwrap_or_default();
+        let runs = |app: &App| app.editors[0].notebook.as_ref().unwrap().runs();
+        app.run(Command::RunAllCells);
+        poll_until(&mut app, |_| sent().lines().count() == 1);
+        assert_eq!(runs(&app), 1);
+        fs::write(dir.path().join("enough"), "").unwrap();
+        poll_until(&mut app, |app| app.kernels.is_empty());
+        assert_eq!(runs(&app), 0, "its cell still shows as running");
+        assert!(app.unsure.is_empty(), "it was seen to end");
+        fs::remove_file(dir.path().join("enough")).unwrap();
+        app.run(Command::RunAllCells);
+        assert!(app.asking.is_none(), "nothing to ask about");
+        poll_until(&mut app, |_| sent().lines().count() == 2);
+        assert_eq!((app.kernels.len(), runs(&app)), (1, 1));
+        fs::write(dir.path().join("enough"), "").unwrap();
+        poll_until(&mut app, |app| app.kernels.is_empty());
+    }
+
+    /// The notebook's bar says that its last kernel may still run, not that none was started,
+    /// until another is (#322).
+    #[test]
+    fn the_bar_says_that_a_kernel_may_still_run() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let id = 9_322_006;
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&dir.path().join("run.ipynb"), Some((id, end)));
+        crate::kernel::told_of(id);
+        assert!(screen(&app).text().contains("python3, may still run"));
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        app.run(Command::RunAllCells);
+        stop_them(&mut app);
+        assert!(!app.kernel_status().contains("may still run"));
+        cell_ran(&mut app, "idle");
+    }
+
+    /// A kernel's end belongs to the tab that started it, though it comes once that has closed
+    /// and another notebook has the name: that one gets no warning, question or row (#322).
+    #[test]
+    fn a_late_end_is_never_the_next_notebooks() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        let silent = "\nimport time; time.sleep(0.5); os._exit(1)\n";
+        holding(dir.path(), "\nleave()\n", silent);
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        let id = app.kernels[&path].id;
+        app.run(Command::CloseTab);
+        assert!(app.editors.is_empty() && app.stopping.len() == 1);
+        fs::write(&path, book_of(&[("theirs()", Some("t"))])).unwrap();
+        app.open(&path).unwrap();
+        poll_until(&mut app, |app| app.stopping.is_empty());
+        let key = crate::kernel::row_key(id);
+        assert!(app.inbox.has(&key), "nobody saw it end");
+        assert!(app.kernel_status().contains("not started"));
+        assert!(app.unconfirmed_here(&path).is_none(), "nothing to ask");
+        assert_ne!(app.kernel_rows[&key].1, Some(app.editors[0].object));
+        crate::kernel::told_of(id);
+    }
+
+    /// The warning of a kernel that may still run goes only once another has started. A yes that
+    /// starts none, as the cell changed or Python is missing, is over with that attempt: the bar
+    /// says it still, and the next Run asks again (#322).
+    #[test]
+    fn a_yes_that_starts_no_kernel_leaves_the_warning() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let id = 9_322_007;
+        let path = dir.path().join("run.ipynb");
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&path, Some((id, end)));
+        crate::kernel::told_of(id);
+        let asks = |app: &mut App| {
+            assert!(app.kernels.is_empty());
+            assert!(app.kernel_status().contains("may still run"));
+            app.run(Command::RunAllCells);
+            let asked = app.asking.as_ref().map(|asking| asking.title.clone());
+            assert_eq!(asked.as_deref(), Some("Start a new kernel for run.ipynb?"));
+        };
+        asks(&mut app);
+        app.kernel_command = Some(vec![dir.path().join("none").display().to_string()]);
+        stop_them(&mut app);
+        assert!(app.message.borrow().contains("Could not start Python"));
+        asks(&mut app);
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        // Another window changed the cell under the question.
+        app.start_new_kernel(&path, vec![(0, "was()".into())]);
+        assert!(app.message.borrow().contains("changed meanwhile"));
+        asks(&mut app);
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        stop_them(&mut app);
+        cell_ran(&mut app, "idle");
+        assert!(app.unconfirmed.is_empty(), "another has started");
+    }
+
+    /// Where Quit offers Keep Running it says what each button does with the cells; a close,
+    /// which has no such button, doesn't name it (#322).
+    #[test]
+    fn a_quit_says_what_keep_running_does() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.view.steady = true;
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        for (leave, offered) in [(Command::CloseTab, false), (Command::Quit, true)] {
+            app.run(leave);
+            let asking = app.asking.as_ref().unwrap();
+            assert!(asking.title.starts_with("A cell is still running"));
+            let says = "Keep Running closes this window and the cells go on";
+            assert_eq!(asking.detail.contains(says), offered);
+            let button = |(words, _): &(&str, Choice)| *words == "Keep Running";
+            assert_eq!(asking.buttons.iter().any(button), offered);
+            app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        }
+        end(&dir, app);
     }
 
     /// A runner that ends abruptly, with no word of its kernel: what was printed is kept as

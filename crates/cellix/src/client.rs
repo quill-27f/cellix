@@ -504,18 +504,14 @@ impl Space {
                     return 0;
                 }
                 let was = |item: &Waiting| {
-                    !item.kind.needs_you()
+                    item.clears()
                         && (shown.iter()).any(|(key, occurrence)| {
                             *key == item.key && *occurrence == item.occurrence
                         })
                 };
                 remote.inbox.retain(|item| !was(item));
                 remote.command(WireCommand::ClearShown(shown.to_vec()));
-                remote
-                    .inbox
-                    .iter()
-                    .filter(|item| !item.kind.needs_you())
-                    .count()
+                remote.inbox.iter().filter(|item| item.clears()).count()
             }
         }
     }

@@ -310,6 +310,8 @@ pub struct Kernel {
     pub last: usize,
     /// Whether it takes cells yet.
     pub ready: bool,
+    /// The tab it was started from, whatever has its notebook's name by the time it ends.
+    pub tab: Option<u64>,
 }
 
 impl Kernel {
@@ -362,6 +364,7 @@ impl Kernel {
             file: file.to_path_buf(),
             last: 0,
             ready: false,
+            tab: None,
         })
     }
 
@@ -400,6 +403,21 @@ pub const ENDING: Duration = Duration::from_millis(2500);
 const KILLED: Duration = Duration::from_millis(500);
 
 static STARTED: AtomicU64 = AtomicU64::new(1);
+
+/// The key of the row in Notifications for the kernel `id`. The numbers begin again with each
+/// server, so what tells this one from those before is in it: a press held for a workspace to
+/// be back never means another's kernel.
+pub(crate) fn row_key(id: u64) -> String {
+    static SERVER: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        format!(
+            "{:x}-{:x}",
+            std::process::id(),
+            since.unwrap_or_default().as_nanos()
+        )
+    });
+    format!("{}{}-{id}", cellix_wire::InboxItem::KERNEL, *SERVER)
+}
 
 /// The runners being ended, each waited for off the loop, which a whole workspace shares.
 static ENDINGS: Mutex<Vec<JoinHandle<()>>> = Mutex::new(Vec::new());
@@ -627,7 +645,7 @@ impl Drop for Kernel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -730,13 +748,19 @@ class KernelManager:
         }
     }
 
+    /// Puts the stand-in in `dir`. Its kernel dies by itself once a file named `enough` is there.
     #[cfg(unix)]
-    fn started(how: &str) -> (tempfile::TempDir, Kernel) {
-        let dir = tempfile::tempdir().unwrap();
-        let package = dir.path().join("jupyter_client");
+    pub(crate) fn stand_in(dir: &Path) {
+        let package = dir.join("jupyter_client");
         std::fs::create_dir(&package).unwrap();
         std::fs::write(package.join("__init__.py"), "").unwrap();
         std::fs::write(package.join("manager.py"), JUPYTER).unwrap();
+    }
+
+    #[cfg(unix)]
+    fn started(how: &str) -> (tempfile::TempDir, Kernel) {
+        let dir = tempfile::tempdir().unwrap();
+        stand_in(dir.path());
         let kernel =
             Kernel::start(Path::new("python3"), &dir.path().join("run.ipynb"), how).unwrap();
         (dir, kernel)

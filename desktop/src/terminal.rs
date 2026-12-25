@@ -459,6 +459,9 @@ fn alerts_of(summary: &cellix_wire::Summary) -> Vec<crate::alerts::Item> {
                 age: item.ago_ms / 1000,
                 key: Some(item.key.clone()),
                 occurrence: item.occurrence,
+                detail: (cellix_wire::InboxItem::is_note(&item.key) && !item.detail.is_empty())
+                    .then(|| item.detail.chars().filter(|c| !c.is_control()))
+                    .map(|words| words.take(200).collect()),
                 unknown_tab: matches!(&item.target,
                     cellix_wire::InboxTarget::Session(name) if name.is_empty()),
                 // An ask's detail is the agent's name (`square_asks`, `note_agent`), a plan's
@@ -5821,6 +5824,48 @@ fn desktop_resizes_a_workspace_over_the_stdio_bridge() {
         }
     }
     term.disconnect();
+}
+
+/// Two kernels of one notebook that nobody saw end have the same title: their rows say which is
+/// which by what a note says under it, its process and where to end it. No other row's detail
+/// is taken, as it can hold an agent's words (#322).
+#[test]
+fn two_kernels_of_one_notebook_are_told_apart() {
+    use cellix_wire::{InboxItem, InboxKind, InboxTarget, Summary};
+    let item = |key: &str, detail: &str| InboxItem {
+        kind: InboxKind::Finished,
+        key: key.into(),
+        title: "The kernel of analysis.ipynb may still run".into(),
+        detail: detail.into(),
+        ago_ms: 0,
+        target: InboxTarget::Session(String::new()),
+        answerable: false,
+        folder: String::new(),
+        place: String::new(),
+        here: true,
+        occurrence: 1,
+        words: Vec::new(),
+        allow_once: false,
+        reject_once: false,
+    };
+    let summary = Summary {
+        inbox: vec![
+            item("kernel:a-1", "Process 41\u{1b} wasn't seen to end"),
+            item("kernel:a-2", "Process 42 wasn't seen to end"),
+            item("done:x", "an agent's words"),
+        ],
+        ..Summary::default()
+    };
+    let alerts = alerts_of(&summary);
+    let said: Vec<_> = alerts.iter().map(|item| item.detail.as_deref()).collect();
+    assert_eq!(
+        said,
+        [
+            Some("Process 41 wasn't seen to end"),
+            Some("Process 42 wasn't seen to end"),
+            None
+        ]
+    );
 }
 
 #[test]

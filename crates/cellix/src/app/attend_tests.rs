@@ -251,6 +251,8 @@ fn no_row_brings_forward_an_agent_it_isnt_known_to_come_from() {
         ("runs:1", Kind::Finished, "News"),
         ("ended:1", Kind::Finished, "News"),
         ("stopped-since:1-2", Kind::Finished, TAB_GONE),
+        // A notebook is what it opens, and this one's isn't known.
+        ("kernel:7", Kind::Finished, crate::inbox::GONE),
     ];
     for (key, kind, says) in rows {
         app.inbox.note(Waiting {
@@ -265,13 +267,19 @@ fn no_row_brings_forward_an_agent_it_isnt_known_to_come_from() {
         stands(&mut app, 1);
         let button = button(&app, key);
         assert!(
-            ["Show Agents", "Show Question", "Show to Resume"].contains(&button),
+            [
+                "Show Agents",
+                "Show Question",
+                "Show to Resume",
+                "Open Notebook"
+            ]
+            .contains(&button),
             "{key}: {button}"
         );
         app.attend(key);
         assert!(!app.dock.focused, "{key} gave an agent the keyboard");
         assert_eq!(app.dock.active, Some(1), "{key} changed the tab in front");
-        let lists = !key.starts_with("start:");
+        let lists = !key.starts_with("start:") && !key.starts_with("kernel:");
         assert_eq!(app.dock.front == Front::Agents, lists, "{key}");
         let said = app.message.borrow().clone();
         assert!(said.starts_with(says), "{key}: {said:?}");
