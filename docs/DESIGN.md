@@ -5051,7 +5051,7 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Where
   what the workspaces are charged with comes to all that's used or more, as compressed and swapped
   memory can, what isn't Cellix's is not known, the free area keeps its true share while the rest
-  share what's left, and where they pass the whole a line says the sizes add up to more than the machine holds, and why they can. A charge more
+  share what's left, and where they pass it a line says these sizes add up to more than what's in use, and what can make them: the two are read apart, so no reason is stated as found. A narrow page says the first half alone. A charge more
   than twice what's in memory at the moment says that too, on its row and in the headline. Colour
   says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
   to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,

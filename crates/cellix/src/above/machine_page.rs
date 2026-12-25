@@ -660,7 +660,7 @@ fn list(
             || line.ended
             || line.unsure
             || matches!(line.key, Key::Job(_))
-            || line.load.in_memory().is_some();
+            || (!line.part && line.load.in_memory().is_some());
         if let Some(note) = note.filter(|_| shown) {
             let cell = after.ceil() as u16;
             ink.words_at((after, cell, r), &note, (quiet, false, NOTE), name_right);

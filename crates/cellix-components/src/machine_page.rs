@@ -162,8 +162,8 @@ pub fn figures(
 /// Said over a list that leaves something out.
 pub const INCOMPLETE: &str = "The list may be incomplete: some work couldn’t be read.";
 
-/// Said where the sizes add up to more than the machine holds, with why they can: what isn't
-/// Cellix's is then not known.
+/// Said where the workspaces come to more than the memory in use, with what can make them: what
+/// isn't Cellix's is then not known. The two are read apart, so no reason is stated as found.
 pub fn over(busy: &Busy, narrow: bool) -> Option<String> {
     let machine = &busy.machine;
     let (total, free) = machine.memory_total.zip(machine.memory_free)?;
@@ -172,22 +172,17 @@ pub fn over(busy: &Busy, narrow: bool) -> Option<String> {
         return None;
     }
     let held: u64 = busy.workspaces.iter().filter_map(|w| w.load.memory).sum();
-    (held > total.saturating_sub(free)).then(|| {
-        let total = size(total);
-        match (busy.memory_is, narrow) {
-            (MemoryIs::Footprint, false) => format!(
-                "Some of this is compressed or in swap, so the sizes add up to more than {total}."
-            ),
-            (MemoryIs::Footprint, true) => {
-                format!("Compressed or in swap: the sizes add up to more than {total}.")
-            }
-            (MemoryIs::Rss, false) => format!(
-                "Memory that programs share is counted for each, so the sizes add up to more than {total}."
-            ),
-            (MemoryIs::Rss, true) => {
-                format!("Shared memory counts for each: more than {total} in all.")
-            }
+    let used = total.saturating_sub(free);
+    (held > used).then(|| {
+        let first = format!("These sizes add up to more than the {} in use", size(used));
+        if narrow {
+            return format!("{first}.");
         }
+        let why = match busy.memory_is {
+            MemoryIs::Footprint => "they can include compressed or swapped memory",
+            MemoryIs::Rss => "memory that programs share can be counted more than once",
+        };
+        format!("{first}: {why}.")
     })
 }
 
@@ -222,14 +217,15 @@ pub fn notes(line: &Line) -> Vec<String> {
         true => "ended".to_string(),
         false => line.note.clone(),
     };
-    let memory = (!line.ended && !line.unsure)
+    // A row that may be a part says no exact amount beside its "at least".
+    let memory = (!line.ended && !line.unsure && !line.part)
         .then(|| in_memory_words(line.load))
         .flatten();
     match memory {
         None if base.is_empty() => Vec::new(),
         None => vec![base],
         Some(memory) if base.is_empty() => vec![memory],
-        Some(memory) => vec![format!("{memory} · {base}"), memory],
+        Some(memory) => vec![format!("{memory} · {base}"), memory, base],
     }
 }
 
@@ -1039,5 +1035,27 @@ mod tests {
         assert_eq!(shares(32.0, &areas), [0.5625, 0.1875, 0.25]);
         // With room for all, each is its own share.
         assert_eq!(shares(80.0, &areas), [0.375, 0.125, 0.1]);
+    }
+
+    #[test]
+    fn the_workspaces_are_said_to_pass_what_is_in_use_only_when_they_do() {
+        const G: u64 = 1024 * 1024 * 1024;
+        let mut busy = Busy::default();
+        busy.machine.memory_total = Some(32 * G);
+        busy.machine.memory_free = Some(8 * G);
+        busy.memory_is = MemoryIs::Footprint;
+        assert_eq!(busy.machine.swap_used, None);
+        let mut at = |gib: u64| {
+            let mut one = Workspace::default();
+            one.load.memory = Some(gib * G);
+            busy.workspaces = vec![one];
+            over(&busy, false)
+        };
+        assert_eq!(at(24), None);
+        for held in [25, 33] {
+            let said = at(held).expect("said");
+            assert!(said.contains("more than the 24 GB in use"), "{said}");
+            assert!(said.contains("can include"), "{said}");
+        }
     }
 }

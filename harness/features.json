@@ -23159,7 +23159,7 @@
   {
     "id": "machine-tab-over",
     "milestone": 17,
-    "title": "Charges over the machine's size are said, with what is in memory",
+    "title": "Charges over what is in use are said, with what is in memory",
     "test": "a_machine_charged_over_its_size_says_so_and_what_is_in_memory",
     "passes": false
   },
@@ -23168,6 +23168,20 @@
     "milestone": 17,
     "title": "What is free keeps its share of the picture",
     "test": "what_is_free_keeps_its_share_of_a_picture_that_comes_to_more",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-over-exact",
+    "milestone": 17,
+    "title": "The workspaces are said to pass what is in use only when they do",
+    "test": "the_workspaces_are_said_to_pass_what_is_in_use_only_when_they_do",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-part-in-memory",
+    "milestone": 17,
+    "title": "A row that is a part says no exact amount in memory",
+    "test": "a_machine_row_that_is_a_part_says_no_exact_amount_in_memory",
     "passes": false
   }
 ]

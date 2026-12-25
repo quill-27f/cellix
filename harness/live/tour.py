@@ -1188,7 +1188,7 @@ def workspaces(scratch):
           size="160x48", **machine("short"))
     shoot("381-machine-seeing", seen, CODE_FILE, size="160x48", **machine("seeing"))
     # More than the machine: the charges add up to more than it holds.
-    shoot("381-machine-over", [*command("Show Machine"), ["until", "compressed or in swap"], ["wait", 0.8]],
+    shoot("381-machine-over", [*command("Show Machine"), ["until", "add up to more than the"], ["wait", 0.8]],
           CODE_FILE, size="160x48", **machine("over"))
     # The sign on the bar, the page put away, and pointed at.
     put_away = [*seen, ["keys", "\x1b"], ["until", "Memory short"], ["wait", 0.6]]

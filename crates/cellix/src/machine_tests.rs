@@ -1512,7 +1512,7 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     spaces.machine_read(busy);
     let grid = screen(&spaces);
     let text = grid.text();
-    let said = "Some of this is compressed or in swap, so the sizes add up to more than 32 GB.";
+    let said = "These sizes add up to more than the 27.5 GB in use: they can include compressed or swapped memory.";
     assert!(text.contains(said), "{text}");
     let rest = grid.row_text(row(&spaces, "Everything else"));
     assert!(rest.contains("not known"), "{rest}");
@@ -1523,8 +1523,26 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     assert!(text.contains(most), "{text}");
     spaces.machine_read(linux);
     let text = screen(&spaces).text();
-    let said =
-        "Memory that programs share is counted for each, so the sizes add up to more than 32 GB.";
+    let said = "These sizes add up to more than the 27.5 GB in use: memory that programs share can be counted more than once.";
     assert!(text.contains(said), "{text}");
-    assert!(!text.contains("swap, so"), "{text}");
+    assert!(!text.contains("swapped"), "{text}");
+}
+
+#[test]
+fn a_machine_row_that_is_a_part_says_no_exact_amount_in_memory() {
+    let (_dir, mut spaces) = window(170);
+    let mut busy = short();
+    let harbor = &mut busy.workspaces[1];
+    harbor.partial = true;
+    harbor.load = load(29.0, 41.0);
+    harbor.load.resident = Some(gib(3.4));
+    harbor.sessions[0].jobs[0].load = load(23.9, 31.0);
+    harbor.sessions[0].jobs[0].load.resident = Some(gib(2.7));
+    spaces.machine_read(busy);
+    let grid = screen(&spaces);
+    let place = grid.row_text(row(&spaces, "harbor"));
+    assert!(place.contains("at least 29 GB"), "{place}");
+    assert!(!place.contains("in memory now"), "{place}");
+    let job = grid.row_text(row(&spaces, "cargo test"));
+    assert!(job.contains("2.7 GB of it in memory now"), "{job}");
 }
