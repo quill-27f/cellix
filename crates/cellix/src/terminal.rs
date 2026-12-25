@@ -1853,10 +1853,15 @@ impl Display {
     /// and says whether a row's height or what's under the rows changed with them:
     /// everything is then measured and drawn again.
     fn fit_to(&mut self, lines: u16) -> bool {
+        let height = self.desktop.then(window_now).flatten();
+        self.fit_in(lines, height.map_or(0, |(.., height)| height))
+    }
+
+    /// The same, in a window known to be `height` pixels high, which only Desktop goes by.
+    fn fit_in(&mut self, lines: u16, height: u16) -> bool {
         let before = (self.row(), self.under);
         self.lines = lines;
         if self.desktop {
-            let height = window_now().map_or(0, |(.., height)| height);
             self.under = self
                 .cell
                 .map_or(0, |(_, line)| desktop_under(height, lines, line));
@@ -2032,6 +2037,27 @@ type WindowSize = (u16, u16, u16, u16);
 /// another size, whatever the numbers were when they were first looked at.
 fn window_changed(last: &mut Option<WindowSize>, seen: Option<WindowSize>, told: bool) -> bool {
     std::mem::replace(last, seen) != seen || told
+}
+
+/// The window's columns and lines, and the size they're of where that was one look (`once`), so
+/// that what's laid out and what's kept to tell a change by are the same window. Two looks with a
+/// resize between them kept the new size over a grid of the old one.
+fn looked(
+    once: bool,
+    window: impl FnOnce() -> Option<WindowSize>,
+    lines: impl FnOnce() -> io::Result<(u16, u16)>,
+) -> io::Result<((u16, u16), Option<WindowSize>)> {
+    match once.then(window).flatten() {
+        Some(seen) => Ok(((seen.0, seen.1), Some(seen))),
+        None => Ok((lines()?, None)),
+    }
+}
+
+/// Whether a change still to be settled (`asked`) is at once, in a window of cells that never
+/// change: where nothing has been on the screen yet and the grid is by one good look (`known`).
+/// Else it stays due.
+fn settled_unseen(known: bool, asked: &mut Option<Instant>) -> bool {
+    known && asked.take().is_some()
 }
 
 /// The window's size in cells and in pixels, as the terminal reports it, to tell when it changes.
@@ -2677,6 +2703,9 @@ pub fn run(options: Options) -> io::Result<()> {
     let inside_tmux = display.multiplexer == cellix_term::Multiplexer::Tmux;
     // When the terminal is next asked how big a cell is.
     let mut cell_asked: Option<Instant> = None;
+    // Whether anything has been written to the screen since the window opened, ever: unlike
+    // `shown`, which goes with each new grid, workspace or colour.
+    let mut presented_yet = false;
     // The rows' height as last laid out, to tell when Settings asks for another.
     let mut own_rows_before = display.own_rows;
     // The loop's errors still come back, but only after what Quit does: a console closing
@@ -2707,8 +2736,12 @@ pub fn run(options: Options) -> io::Result<()> {
                 return Err(io::Error::other("desktop broker unavailable"));
             }
             // Polled as well as signalled: a resize during slow startup is otherwise lost.
-            let lines = size()?;
-            if display.fit_to(lines.1) {
+            let (lines, once) = looked(display.desktop, window_now, size)?;
+            let refit = match once {
+                Some((.., height)) => display.fit_in(lines.1, height),
+                None => display.fit_to(lines.1),
+            };
+            if refit {
                 // Rows of another height hold these lines with less left over.
                 backend = display.backend();
                 let measure = display.measure();
@@ -2740,12 +2773,25 @@ pub fn run(options: Options) -> io::Result<()> {
             }
             // Its pixels can change with its cells as they were: a font size that keeps the
             // grid, a move to a display of another density, a size passed on late over SSH.
-            if window_changed(&mut window, window_now(), regrid) {
+            // In Desktop a look that failed is kept as that: one made since is of another moment
+            // than the lines are.
+            let seen = if display.desktop { once } else { window_now() };
+            if window_changed(&mut window, seen, regrid) {
                 cell_asked = Some(Instant::now() + CELL_SETTLE);
                 crate::input_trace::note(|| "window changed: no press is taken".into());
                 if pixel_mouse && aim.change() {
                     spaces.let_go_of_drags();
                 }
+            }
+            // Desktop's cells never change, and the grid is laid out for the window as it was just
+            // seen: before anything has been on the screen there's nothing more to settle, and
+            // nothing there to have pressed. Left open, the first frame looked finished and
+            // refused the first press on it (to-do #341). That frame has still to be shown and
+            // acknowledged, and a change after it is settled as any other.
+            let known = once.is_some() && !presented_yet;
+            if display.desktop && settled_unseen(known, &mut cell_asked) && aim.settled() {
+                crate::input_trace::note(|| "window is settled before its first frame".into());
+                redraw = true;
             }
             if cell_asked.is_some_and(|at| Instant::now() >= at) {
                 cell_asked = None;
@@ -2911,6 +2957,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 backend.set_lines(lines.1);
                 let presented = put_up(&mut *backend, &grid, &mut out, last_present.elapsed())?;
                 if presented {
+                    presented_yet = true;
                     aim.painted(placing(&display));
                     crate::input_trace::note(|| {
                         format!(
@@ -3704,6 +3751,53 @@ mod tests {
         let mut window = Some((100, 40, 2000, 1600));
         assert!(window_changed(&mut window, new, false));
         assert!(!window_changed(&mut window, new, false));
+    }
+
+    /// Desktop's window is looked at once a turn: a resize between two looks gave the new size to
+    /// what tells a change, over a grid laid out for the old one (codex-review on #341).
+    #[test]
+    fn a_resize_between_two_looks_is_never_half_seen() {
+        let (old, new) = ((100, 32, 1600, 1172), (126, 33, 2016, 1208));
+        let looks = std::cell::Cell::new(0);
+        let window = || {
+            looks.set(looks.get() + 1);
+            Some(if looks.get() == 1 { old } else { new })
+        };
+        let (lines, once) = looked(true, window, || Ok((126, 33))).unwrap();
+        assert_eq!((lines, once), ((100, 32), Some(old)));
+        assert_eq!(looks.get(), 1);
+        // Its next turn sees the change.
+        let mut kept = once;
+        assert!(window_changed(&mut kept, window(), false));
+        // Elsewhere, and where there's no telling, the lines are asked as before.
+        let none = || -> Option<WindowSize> { None };
+        assert_eq!(
+            looked(true, none, || Ok((80, 24))).unwrap(),
+            ((80, 24), None)
+        );
+        // A look that fails has the grid by the lines alone, and a resize may come behind it:
+        // that settles nothing, and the next good look is a change, which settles.
+        let mut kept = Some((90, 30, 1440, 1100));
+        let mut asked = None;
+        let mut turn = |once: Option<WindowSize>, regrid: bool| {
+            if window_changed(&mut kept, once, regrid) {
+                asked = Some(Instant::now());
+            }
+            (settled_unseen(once.is_some(), &mut asked), asked.is_some())
+        };
+        let (lines, once) = looked(true, none, || Ok((100, 32))).unwrap();
+        assert_eq!((lines, once), ((100, 32), None));
+        assert_eq!(turn(once, true), (false, true), "it stays due");
+        assert_eq!(turn(once, false), (false, true));
+        let (lines, once) = looked(true, || Some(new), || panic!("asked")).unwrap();
+        assert_eq!((lines, once), ((126, 33), Some(new)));
+        assert_eq!(turn(once, true), (true, false));
+        // With a frame on the screen it's asked in its time.
+        let mut asked = Some(Instant::now());
+        assert!(!settled_unseen(false, &mut asked) && asked.is_some());
+        let unasked = || -> Option<WindowSize> { panic!("asked") };
+        let lines = looked(false, unasked, || Ok((80, 24))).unwrap();
+        assert_eq!(lines, ((80, 24), None));
     }
 
     /// From the window's change no press is let through till a frame painted since that was

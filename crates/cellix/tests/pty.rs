@@ -14478,6 +14478,79 @@ impl PixelWindow {
         }
     }
 
+    /// The same as Desktop starts it, in a terminal that answers nothing, which says it's 100 by
+    /// 32 as Cellix first looks and 126 by 33 before its loop does: the size is set as the first
+    /// question comes, whose answer Cellix then waits for in vain.
+    fn start_in_desktop(dir: &Path, home: &Path, cache: &Path, args: &[&str]) -> Self {
+        let config = home.join(".config");
+        std::fs::create_dir_all(config.join("cellix")).unwrap();
+        let settings = r#"{"interface_size":100}"#;
+        std::fs::write(config.join("cellix/settings.json"), settings).unwrap();
+        let text = home.join("screen.txt");
+        let trace = home.join("trace.txt");
+        for old in [&text, &trace] {
+            let _ = std::fs::remove_file(old);
+        }
+        let env = [
+            ("HOME", home),
+            ("XDG_CONFIG_HOME", config.as_path()),
+            ("XDG_CACHE_HOME", cache),
+            ("CLAUDE_CONFIG_DIR", Path::new("")),
+            ("CELLIX_SCREEN_TEXT", text.as_path()),
+            ("CELLIX_INPUT_TRACE", trace.as_path()),
+            ("CELLIX_DESKTOP_PIXELS", Path::new("1")),
+        ];
+        let answers = Answers::default();
+        let said = (Colour::default(), answers.clone());
+        let screen = Screen::start_at(dir, args, &env, said, (100, 32));
+        let window = Self {
+            screen,
+            text,
+            cell: (16, 36),
+            answers,
+            fence: 0,
+        };
+        let deadline = Instant::now() + WAIT;
+        let asked = || {
+            let all = window.screen.all.lock().unwrap();
+            all.windows(5).any(|said| said == b"\x1b[16t")
+        };
+        while !asked() {
+            assert!(Instant::now() < deadline, "never asked anything");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        window.window_is((126, 33), (16, 36));
+        window
+    }
+
+    /// How its first frame was acknowledged, as its trace has it, once there is one: None where
+    /// the size came too early or too late for the loop to find it changed before that.
+    fn opens(&self) -> Option<String> {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            let trace = self.traced();
+            if let Some(at) = trace.find("window presented frame")
+                && let Some(end) = trace[at..].find('\n')
+            {
+                let before = trace[..at].contains("window changed: no press is taken");
+                return before.then(|| trace[at..at + end].to_owned());
+            }
+            assert!(Instant::now() < deadline, "no frame:\n{trace}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// What it has taken of the presses sent since its trace was `before` long, once it has
+    /// taken `count`: how many it refused.
+    fn refused(&self, before: usize, count: usize) -> usize {
+        self.wait("the press never came", |w| {
+            let trace = &w.traced()[before..];
+            trace.matches("window takes mouse Up(Left)").count() >= count
+        });
+        let trace = &self.traced()[before..];
+        trace.matches("window drops a press: moved").count()
+    }
+
     fn sidecar(&self, kind: &str) -> String {
         std::fs::read_to_string(self.text.with_extension(kind)).unwrap_or_default()
     }
@@ -14898,6 +14971,123 @@ fn as_the_cell_changes(
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// The first press on Desktop's first frame counts, though Desktop set the window's size after
+/// Cellix had first looked at it: that was over before there was a frame, and one that looked
+/// finished refused the press (to-do #341: 3 of 72 starts on Linux, and GitHub's runs). In the
+/// window that Desktop starts on a folder and in one it attaches to that folder's workspace, both
+/// of which hold their page themselves: Desktop has no window here that shows a server's frames.
+/// A press made before that frame was acknowledged is refused as ever, and so is one that comes
+/// with a new size, or the word of one with the same numbers.
+#[test]
+#[cfg(unix)]
+fn the_first_press_on_desktops_first_frame_counts() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    let files = ["first.txt", "second.txt"];
+    for file in files {
+        std::fs::write(root.join(file), format!("{file} is open")).unwrap();
+    }
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let start =
+        |home: &Path, args: &[&str]| PixelWindow::start_in_desktop(&root, home, cache.path(), args);
+    // Until the size came between Cellix's first look and its loop's.
+    let opened = |home: &Path, args: &[&str]| {
+        for _ in 0..5 {
+            let window = start(home, args);
+            match window.opens() {
+                Some(first) => return (window, first),
+                None => eprintln!("{args:?}: the size came at another time"),
+            }
+        }
+        panic!("{args:?}: never in time");
+    };
+    let runtime = |window: &mut PixelWindow| {
+        let ready = b"777;cellix;1;ready;";
+        wait_written(&mut window.screen, ready);
+        let all = window.screen.all.lock().unwrap();
+        let at = all.windows(ready.len()).position(|w| w == ready).unwrap() + ready.len();
+        String::from_utf8(all[at..at + 32].to_vec()).unwrap()
+    };
+    let place = |window: &PixelWindow, file: &str| {
+        let (x, y) = *window.places(file).first().expect("the file's row");
+        (x + 2.0, y)
+    };
+    let counts = |args: &[&str], home: &Path, file: &str| {
+        let (mut window, first) = opened(home, args);
+        assert!(!first.contains("after the keys"), "{args:?}: {first}");
+        let words = format!("{file} is open");
+        assert!(!window.says(&words), "{args:?}: open before any press");
+        let (x, y) = place(&window, file);
+        let before = window.traced().len();
+        window.screen.send(&window.press(x, y));
+        let refused = window.refused(before, 1);
+        assert_eq!(refused, 0, "{args:?}: {first}\n{}", window.traced());
+        window.wait("the file never opened", |w| w.says(&words));
+
+        // The word of a new size, and a new size: a press once it's seen, and before it's settled.
+        for told in [true, false] {
+            let refused = (0..5).any(|n| {
+                std::thread::sleep(Duration::from_millis(600));
+                let before = window.traced().len();
+                if told {
+                    window.screen.signal(libc::SIGWINCH);
+                } else {
+                    window.window_is((120 + n, 33), window.cell);
+                }
+                window.wait("the change was never seen", |w| {
+                    w.traced()[before..].contains("window changed: no press is taken")
+                });
+                window.screen.send(&window.press(x, y));
+                window.refused(before, 1);
+                let trace = &window.traced()[before..];
+                let verdict = verdict_on_one(trace);
+                assert_ne!(verdict, Verdict::Wrong, "{args:?}, told {told}:\n{trace}");
+                if verdict == Verdict::Again {
+                    eprintln!("{args:?}, told {told}: the press came late");
+                }
+                verdict == Verdict::Refused
+            });
+            assert!(refused, "{args:?}, told {told}: no press before it settled");
+        }
+        (window, (x, y))
+    };
+    let desktop = ["--desktop", "dark", "."];
+    let (mut window, at) = counts(&desktop, home.path(), files[0]);
+    let id = runtime(&mut window);
+    // The first stays open, as a broker with nothing running ends with its last window. The
+    // second has a home of its own, where its trace and its screen's text are.
+    let other = tempfile::tempdir().unwrap();
+    let attach = ["--desktop-attach", id.as_str(), "dark", "."];
+    let (mut second, _) = counts(&attach, other.path(), files[1]);
+    assert_eq!(runtime(&mut second), id, "another workspace");
+    for mut window in [second, window] {
+        window.screen.close();
+        let _ = window.screen.wait_end();
+    }
+
+    // And where a press waits already as the first frame is written.
+    let early = (0..5).any(|_| {
+        let mut window = start(home.path(), &desktop);
+        window.wait("its loop never saw the size", |w| {
+            let trace = w.traced();
+            trace.contains("window changed: no press") || trace.contains("window presented")
+        });
+        window.screen.send(&window.press(at.0, at.1));
+        let first = window
+            .opens()
+            .filter(|first| first.contains("after the keys"));
+        let Some(first) = first else {
+            eprintln!("the press came at another time");
+            return false;
+        };
+        assert_eq!(window.refused(0, 1), 1, "{first}\n{}", window.traced());
+        true
+    });
+    assert!(early, "no press was ever waiting");
+}
+
 /// A quit, a press and a cell's new size in one read end Cellix as a quit does: the press, which
 /// that size leaves out, asked a workspace to say so with the last one gone, and Cellix panicked
 /// (codex-review on 670a4bbf9, 1).
@@ -15278,6 +15468,27 @@ fn verdict(how: Resized, trace: &str) -> Verdict {
     }
 }
 
+/// The same of one press, sent once the trace's first change was seen. Dropped before the last
+/// change ahead of it was settled, it's refused as it's to be. Dropped after that, or let through
+/// once a frame since was acknowledged, it came late: again. Any other let through is a fault,
+/// never a late one (codex-review on 41543bfda).
+#[cfg(unix)]
+fn verdict_on_one(trace: &str) -> Verdict {
+    match Taken::each(trace)[..] {
+        [Taken::Dropped] => {
+            let ahead = trace.split("window takes mouse Down(Left)").next();
+            let last = ahead.and_then(|ahead| ahead.rsplit("window changed: no press").next());
+            if last.is_some_and(|since| since.contains("window knows its cells again")) {
+                Verdict::Again
+            } else {
+                Verdict::Refused
+            }
+        }
+        [Taken::Settled] => Verdict::Again,
+        _ => Verdict::Wrong,
+    }
+}
+
 /// What became of a press sent with its cell's new size behind it. The loop stops reading after
 /// 4 ms to draw, so on a busy machine a read ends between the two.
 #[cfg(unix)]
@@ -15414,6 +15625,25 @@ fn a_press_let_through_is_placed_by_the_trace() {
         let text = trace.concat();
         assert_eq!(verdict(Resized::Told, &text), told, "{trace:?}");
         assert_eq!(verdict(Resized::Signal, &text), signal, "{trace:?}");
+    }
+    // One press, sent once a change was seen.
+    for (trace, one) in [
+        (vec![changed, down, drop], Refused),
+        (vec![changed, known, changed, down, drop], Refused),
+        (vec![changed, down], Wrong),
+        // Changed again since it was settled: by the numbers, then by the signal's own word.
+        (vec![changed, known, changed, down], Wrong),
+        (vec![changed, known, acked, changed, down], Wrong),
+        // Its size known isn't enough, nor a frame that waited for what was read after it.
+        (vec![changed, known, down], Wrong),
+        (vec![changed, known, waits, down], Wrong),
+        // Late, whether it was dropped or rightly let through.
+        (vec![changed, known, down, drop], Again),
+        (vec![changed, known, waits, down, drop], Again),
+        (vec![changed, known, acked, down], Again),
+        (vec![changed], Wrong),
+    ] {
+        assert_eq!(verdict_on_one(&trace.concat()), one, "{trace:?}");
     }
 }
 

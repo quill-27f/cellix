@@ -21731,5 +21731,12 @@
     "title": "What's pasted or put straight into the state window's file ends its lines as the file does",
     "test": "a_line_put_in_a_state_window_ends_as_the_files_own_do",
     "passes": true
+  },
+  {
+    "id": "first-press-on-desktops-first-frame",
+    "milestone": 17,
+    "title": "The first press on Desktop's first frame counts, though its window was sized as Cellix started",
+    "test": "the_first_press_on_desktops_first_frame_counts",
+    "passes": true
   }
 ]

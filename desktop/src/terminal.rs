@@ -3878,9 +3878,21 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
         .unwrap();
     std::fs::write(dir.path().join("proof.txt"), "desktop selection proof").unwrap();
     let _served = crate::tests::Served::new(&cli, &[dir.path()]);
+    // Cellix writes what it has on its screen beside it, to know by when the file is open.
+    let notes = tempfile::tempdir().unwrap();
+    let shown = notes.path().join("screen.txt");
+    let executable = notes.path().join("cellix");
+    let script = format!(
+        "#!/bin/sh\nCELLIX_SCREEN_TEXT='{}' exec '{}' \"$@\"\n",
+        shown.display(),
+        cli.display()
+    );
+    std::fs::write(&executable, script).unwrap();
+    let runs = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+    std::fs::set_permissions(&executable, runs).unwrap();
     let mut term = Terminal::with_pixels(
         Profile::Local {
-            executable: cli,
+            executable,
             directory: dir.path().to_owned(),
             theme: "dark".into(),
         },
@@ -3932,6 +3944,23 @@ fn desktop_pixels_render_resize_and_copy_the_file_opened_by_mouse() {
                 );
             }
             pressed = true;
+            // One press on a window that keeps its size counts. A size set right behind it
+            // refuses it, as it's meant to (#316), where Cellix reads the two together: on a
+            // slow machine it did each time, and no file was open to copy (to-do #341).
+            let until = std::time::Instant::now() + Duration::from_secs(30);
+            loop {
+                term.tick(&ctx);
+                let text = std::fs::read_to_string(&shown).unwrap_or_default();
+                if text.contains("desktop selection proof") {
+                    break;
+                }
+                assert!(
+                    std::time::Instant::now() < until,
+                    "the press opened nothing:\n{text}\n{}",
+                    term.diagnostics()
+                );
+                thread::sleep(Duration::from_millis(20));
+            }
         }
     }
     term.send(vec![1]);
