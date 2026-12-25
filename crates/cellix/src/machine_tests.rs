@@ -1214,7 +1214,13 @@ fn everything_elses_cpu_says_it_holds_programs_that_ran_only_a_moment() {
     let (_dir, mut spaces) = window(170);
     spaces.machine_read(short());
     let words = "programs that ran only a moment";
-    assert!(screen(&spaces).text().contains(words));
+    // The row says only whose it isn't, as the board has it: the rest is said where its area is
+    // pointed at.
+    let text = screen(&spaces).text();
+    assert!(
+        text.contains("not Cellix’s") && !text.contains(words),
+        "{text}"
+    );
     key(&mut spaces, Key::Char('c'));
     let grid = screen(&spaces);
     // By CPU its area is too narrow for its name, and the first "Everything else" on the screen
