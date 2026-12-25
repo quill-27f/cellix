@@ -177,11 +177,18 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
         b'P' => Some(Event::Key(KeyCode::F(1).into())),
         b'Q' => Some(Event::Key(KeyCode::F(2).into())),
         b'S' => Some(Event::Key(KeyCode::F(4).into())),
-        b'?' => match buffer[buffer.len() - 1] {
-            b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
-            b'c' => return parse_csi_primary_device_attributes(buffer),
-            _ => None,
-        },
+        // cellix-crossterm: it waited for a `u` or a `c`, whatever came before one.
+        b'?' => {
+            if !(3..buffer.len()).all(|at| report_goes_on(&buffer[..at], buffer[at])) {
+                return Err(could_not_parse_event_error());
+            }
+            match buffer[buffer.len() - 1] {
+                b'u' => return parse_csi_keyboard_enhancement_flags(buffer),
+                b'c' => return parse_csi_primary_device_attributes(buffer),
+                b'y' | b'n' => return Ok(Some(InternalEvent::Report)),
+                _ => None,
+            }
+        }
         b'0'..=b'9' => {
             // Numbered escape code.
             if buffer.len() == 3 {
@@ -214,6 +221,25 @@ pub(crate) fn parse_csi(buffer: &[u8]) -> io::Result<Option<InternalEvent>> {
     };
 
     Ok(input_event.map(InternalEvent::Event))
+}
+
+// cellix-crossterm: whether `byte` goes on with a report of the terminal's, of which `buffer` has
+// `ESC [ ?` at least: numbers and `;`, a number first, then `c` or `u`, or `$ y`; or the system's
+// being dark or light, `997 ; 1 n` or `997 ; 2 n`. Nothing else is one.
+pub(crate) fn report_goes_on(buffer: &[u8], byte: u8) -> bool {
+    const LONGEST: usize = 48;
+    let said = &buffer[3..];
+    let begun = !said.is_empty();
+    let numbers = !said.contains(&b'$');
+    match byte {
+        b'0'..=b'9' => numbers && said.len() < LONGEST,
+        b';' => begun && numbers && said.len() < LONGEST,
+        b'$' => begun && numbers,
+        b'c' | b'u' => begun && numbers,
+        b'y' => !numbers,
+        b'n' => said == b"997;1" || said == b"997;2",
+        _ => false,
+    }
 }
 
 pub(crate) fn next_parsed<T>(iter: &mut dyn Iterator<Item = &str>) -> io::Result<T>

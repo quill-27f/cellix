@@ -27,6 +27,8 @@ impl LeadHelp {
 pub struct LeadIssue {
     pub why: String,
     pub help: Option<LeadHelp>,
+    /// It can't be told whether a lead runs: it's not said to have failed.
+    pub unsure: bool,
 }
 
 /// What a person picks among, in the order shown.

@@ -4070,7 +4070,7 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
 
     // Refused by what the server looks at last, after they went.
     let (dir, mut app) = served();
-    app.discarded = app.unsaved_now();
+    app.discarded = app.shown_unsaved(&[]);
     app.throw_discarded().unwrap();
     assert!(!on_disk(&app).contains("Unsaved words"));
     app.quit_let_go();
@@ -4080,7 +4080,7 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
 
     // Not refused: they're gone, once and for all.
     let (_dir, mut app) = served();
-    app.discarded = app.unsaved_now();
+    app.discarded = app.shown_unsaved(&[]);
     assert!(app.detach_served() == super::LetGo::Done);
     assert!(!on_disk(&app).contains("Unsaved words"));
 }
@@ -4420,7 +4420,7 @@ fn a_replys_post_ends_on_no_other_reply_or_parent() {
 /// the file goes on saying what it said, and only a press posts it again (codex-review).
 #[test]
 fn a_post_of_another_cellix_is_neither_failed_nor_left_posting() {
-    const DOUBT: &str = "May have been posted. Check the document";
+    const DOUBT: &str = "Look in the document first: Retry could post it twice.";
     for own in [true, false] {
         let (dir, mut app) = held_posts(&["Mine", "Theirs"]);
         if own {
@@ -4468,6 +4468,82 @@ fn a_post_of_another_cellix_is_neither_failed_nor_left_posting() {
         app.remote.posts.is_empty()
     });
     assert_eq!(posting_state(&app.threads, "Theirs").id, "c-41");
+}
+
+/// The card of a comment, or a reply, that may have been posted has Open in Doc first and
+/// filled, and Retry plain, as that could post it twice; with no link to open, Retry is plain
+/// all the same. The head counts it as neither posted nor a draft (the ui-expert on 0.41.4).
+#[test]
+fn a_comment_that_may_have_been_posted_is_looked_for_first() {
+    for reply in [false, true] {
+        let (dir, mut app) = held_posts(&["Mine", "Theirs"]);
+        elsewhere(&dir, |threads| {
+            let its = threads.iter_mut().find(|t| t.text == "Theirs").unwrap();
+            let posting = Remote {
+                state: Sent::Posting,
+                ..Remote::default()
+            };
+            if reply {
+                let mut said = cellix_review::threads::Reply::new("You", "Said under it");
+                said.remote = Some(posting);
+                its.replies.push(said);
+                // On the doc, by its id there, which a reply goes under.
+                let on = its.remote.as_mut().unwrap();
+                (on.id, on.state) = ("c-7".to_string(), Sent::Posted { at: 1 });
+            } else {
+                its.remote = Some(posting);
+            }
+        });
+        let (theirs, file) = cellix_review::threads::read(dir.path());
+        app.take_threads(theirs.unwrap(), file);
+        let words = if reply { "Said under it" } else { "Theirs" };
+        // Its row of buttons: Retry's, under the warning, which says Retry too.
+        let button = |grid: &Grid, label: &str| {
+            let (_, top) = find(grid, words);
+            let (_, warned) = find_from(grid, "twice.", top).unwrap();
+            let (_, y) = find_from(grid, "Retry", warned + 1).unwrap();
+            let row = grid.row_text(y);
+            let byte = row.find(label)?;
+            Some((row[..byte].chars().count() as u16, y))
+        };
+        let fills = |app: &App, label: &str| {
+            let grid = screen(app);
+            button(&grid, label).map(|(x, y)| grid.cell(x, y).style.bg)
+        };
+        let filled = app.view.theme.button;
+        assert_eq!(fills(&app, "Open in Doc"), Some(filled), "reply: {reply}");
+        assert_ne!(fills(&app, "Retry"), Some(filled), "reply: {reply}");
+        let grid = screen(&app);
+        let text = grid.text();
+        assert!(text.contains("Look in the document first"), "{text}");
+        // One on this card, and one on the other person's.
+        assert_eq!(text.matches("Open in Doc").count(), 2, "{text}");
+        let (x, y) = find(&grid, "May have been posted");
+        assert_eq!(grid.cell(x, y).style.fg, app.view.theme.error);
+        let head = if reply {
+            "Yours: 1 posted \u{b7} 1 draft"
+        } else {
+            "Yours: 0 posted \u{b7} 1 unsure \u{b7} 1 draft"
+        };
+        assert!(text.contains(head), "{text}");
+
+        app.system_browser = Vec::new();
+        let (x, y) = button(&screen(&app), "Open in Doc").unwrap();
+        click(&mut app, x + 1, y);
+        assert_eq!(app.clipboard, LINK);
+        assert!(app.remote.posts.is_empty());
+
+        // The doc is read still, and only its link isn't known: Retry posts it.
+        for its in app.remote.docs.values_mut() {
+            its.link.clear();
+        }
+        assert_eq!(fills(&app, "Open in Doc"), None, "reply: {reply}");
+        assert_ne!(fills(&app, "Retry"), Some(filled), "reply: {reply}");
+        assert!(screen(&app).text().contains("Look in the document first"));
+        let (x, y) = button(&screen(&app), "Retry").unwrap();
+        click(&mut app, x + 1, y);
+        assert_eq!(app.remote.posts.len(), 1, "reply: {reply}");
+    }
 }
 
 /// Comments taken in by a tick with nothing else changed are drawn, and until a window has

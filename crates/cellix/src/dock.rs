@@ -564,6 +564,8 @@ pub struct Session {
     own_front: Option<(i32, String, std::time::Instant)>,
     /// The id its agent's hooks give the session in it, once they've said anything.
     pub agent_session: Option<String>,
+    /// Which agent its hooks last spoke for in it, and from which process, until it ends.
+    pub spoke: Option<crate::app::Spoke>,
     /// What its program was last told of the keyboard, once it asked to be told (focus
     /// reporting, DECSET 1004): whether the person's keys come to it. None while it hasn't.
     told_keys: Option<bool>,
@@ -1065,6 +1067,7 @@ impl Session {
             shown_running: None,
             own_front: None,
             agent_session: None,
+            spoke: None,
             told_keys: None,
             rejoined: false,
             watching: false,
@@ -1250,6 +1253,12 @@ impl Session {
         front.filter(|front| *front != shell)
     }
 
+    /// The conversation its agent holds, by its id. None where its hooks gave none: an empty id
+    /// is every such agent's, and tells no two apart.
+    pub fn conversation(&self) -> Option<&str> {
+        self.agent_session.as_deref().filter(|id| !id.is_empty())
+    }
+
     /// Notes the conversation its agent holds now, by its id, as its hooks or Claude Code
     /// itself say it. A new one, as /clear, /resume or a new session in the same tab make, is
     /// named afresh: what named the last one doesn't name it.
@@ -1302,6 +1311,7 @@ impl Session {
             return;
         }
         self.agent_session = None;
+        self.spoke = None;
         self.asked = None;
         self.topic = None;
         self.first_asked = None;
@@ -1621,6 +1631,38 @@ impl Session {
             #[cfg(not(unix))]
             Link::Held(held) => match *held {},
             _ => None,
+        }
+    }
+
+    /// Keeps its record to resume, before Stop and Quit tells it to stop (`Held::keep_to_quit`):
+    /// none where no host holds it.
+    pub fn keep_to_quit(&self) -> Option<Result<(), String>> {
+        #[cfg(unix)]
+        if let Link::Held(held) = &self.link {
+            return Some(held.keep_to_quit());
+        }
+        None
+    }
+
+    /// Whether its host was heard to say its program ended, though its output is still read.
+    pub fn heard_to_end(&self) -> bool {
+        matches!(&self.link, Link::Held(held) if held.program_ended())
+    }
+
+    /// Bytes queued to its host and not yet written.
+    #[cfg(all(test, unix))]
+    pub(crate) fn unwritten(&self) -> usize {
+        match &self.link {
+            Link::Held(held) => held.unwritten(),
+            _ => 0,
+        }
+    }
+
+    /// Its host's connection goes, as where the host lets a viewer go.
+    #[cfg(all(test, unix))]
+    pub(crate) fn cut_off(&self) {
+        if let Link::Held(held) = &self.link {
+            held.leave();
         }
     }
 
@@ -2083,10 +2125,11 @@ impl Session {
             self.exited = true;
             // Its end seen here is what settles a move's word that it may still run here, and
             // the one thing that does (#137).
+            #[cfg(unix)]
             if self.seen_to_end()
-                && let Some(socket) = self.socket()
+                && let Link::Held(held) = &self.link
             {
-                crate::hold::seen_ended(socket);
+                held.settle_seen();
             }
             changed = true;
         }
@@ -3121,7 +3164,7 @@ impl Session {
         }
         match &mut self.link {
             Link::Own { killer, .. } => killer.kill(),
-            Link::Held(held) => held.kill(),
+            Link::Held(held) => held.stop(&self.name),
             Link::Gone => {}
         }
         true

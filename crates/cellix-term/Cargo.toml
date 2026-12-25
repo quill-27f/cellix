@@ -7,10 +7,10 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-cellix-components = { path = "../cellix-components", version = "0.41.4" }
+cellix-components = { path = "../cellix-components", version = "0.41.5" }
 base64 = "0.22"
 flate2 = "1"
-cellix-render = { path = "../cellix-render", version = "0.41.4" }
+cellix-render = { path = "../cellix-render", version = "0.41.5" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

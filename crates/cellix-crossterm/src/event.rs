@@ -270,8 +270,8 @@ pub fn expire_partial() {
 }
 
 // cellix-crossterm
-/// When an Esc that was the last byte read is given as a key, if nothing goes on with it: `poll`
-/// gives it from then on. Only a program that waits for input by other means has to look here,
+/// When an Esc that was the last byte read is given as a key, if nothing goes on with it, or what
+/// began `ESC [ ?` and isn't the start of a report after all: `poll` gives it from then on. Only a program that waits for input by other means has to look here,
 /// as nothing more may come to wake it. Neither reads nor waits.
 pub fn lone_esc() -> Option<std::time::Instant> {
     lock_internal_event_reader().lone_esc()
@@ -963,6 +963,9 @@ bitflags! {
         /// CSI u), which names the key itself: a control byte that stands for two keys (Ctrl+3
         /// and Esc) is not one of those.
         const CSI_U = 0b0000_1000;
+        /// The `?` of an `ESC [ ?` that was read as the start of a terminal's report and wasn't
+        /// one, or had its time: the keys before and behind it were held for that already.
+        const NO_REPORT = 0b0001_0000;
         const NONE = 0b0000_0000;
     }
 }
@@ -1520,6 +1523,10 @@ pub(crate) enum InternalEvent {
     /// Attributes and architectural class of the terminal.
     #[cfg(unix)]
     PrimaryDeviceAttributes,
+    // cellix-crossterm: a mode's report, `CSI ? 1016 ; 2 $ y`, or that of a dark or light system,
+    // `CSI ? 997 ; 1 n`. It's dropped as it's read.
+    #[cfg(unix)]
+    Report,
 }
 
 #[cfg(test)]

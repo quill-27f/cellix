@@ -337,6 +337,59 @@ fn notifications_list_what_waits_everywhere_and_a_press_goes_there() {
     assert_eq!(tab(&spaces), Some(Tab::Notifications), "letting go stays");
 }
 
+/// A finished turn's row in the layer, of the workspace in front and of one behind: while its
+/// tab is open it says it shows the session, and once that has closed that it lists the agents,
+/// as a press does, though another of its name runs beside it (#365).
+#[test]
+fn a_row_whose_tab_closed_says_it_lists_the_agents_in_every_workspace() {
+    let (_dir, roots) = projects();
+    let mut spaces = window(&roots);
+    spaces.switch(0);
+    let own: Vec<usize> = (0..2)
+        .map(|at| {
+            let app = &mut spaces.list[at].space;
+            app.tab_for("Claude Code", "other");
+            app.tab_for("Claude Code", "s1")
+        })
+        .collect();
+    spaces.app_mut().run(Command::ShowInbox);
+    spaces.poll();
+    for project in &mut spaces.list[..2] {
+        let Request::Agent(asked) = asking("Finished") else {
+            unreachable!("an agent's news");
+        };
+        project.space.serve(Request::Agent(AgentEvent {
+            state: AgentState::Idle,
+            ..asked
+        }));
+    }
+    let title = "Claude Code finished its turn";
+    let says = |spaces: &mut Workspaces, words: &str| {
+        let actions: Vec<&str> = (spaces.waiting().iter())
+            .map(|row| row.item.action())
+            .collect();
+        assert_eq!(actions, [words, words]);
+        let rows: Vec<u16> = {
+            let grid = screen(spaces);
+            (0..grid.height())
+                .filter(|y| grid.row_text(*y).contains(title))
+                .collect()
+        };
+        assert_eq!(rows.len(), 2, "{}", screen(spaces).text());
+        for y in rows {
+            let x = find(&screen(spaces), title).0;
+            mouse(spaces, MouseKind::Move, (x, y));
+            let line = screen(spaces).row_text(y);
+            assert!(line.contains(words), "{line:?}");
+        }
+    };
+    says(&mut spaces, "Show Session");
+    for (at, index) in own.into_iter().enumerate() {
+        assert!(spaces.list[at].space.dock_for_test().close(index));
+    }
+    says(&mut spaces, "Show Agents");
+}
+
 /// The chips show what needs the person, or what finished, or every kind; the chooser shows
 /// one workspace's; Clear finished lets go of the finished turns shown, and says how many it
 /// left (#107, 8: it let go of every one, in every workspace, shown or not); then, with every

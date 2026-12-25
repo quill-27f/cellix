@@ -435,6 +435,15 @@ impl Marker {
     }
 }
 
+impl Drop for Marker {
+    /// Lets go of it by saying so: closed alone, it stays locked while a process being started
+    /// here has it open still, and the next to look takes its program for living. One that's
+    /// killed can't say so, and is free once such a process runs its program.
+    fn drop(&mut self) {
+        let _ = self.file.unlock();
+    }
+}
+
 /// Whether this disk is one that has no locks, and not that this one couldn't be had.
 fn no_locks(e: &fs::TryLockError) -> bool {
     matches!(e, fs::TryLockError::Error(e) if e.kind() == io::ErrorKind::Unsupported)
@@ -1445,6 +1454,30 @@ mod tests {
             assert_eq!(left.len(), 1, "changed: {changed}");
             assert_eq!(left[0].name, ".cellix/threads.mine-2.json");
         }
+    }
+
+    /// A marker let go of is free at once, though a process being started has it open still: it
+    /// has all this one's files till it runs its program, and a lock is the file's as it was
+    /// opened, not one process's. A second handle on it stands in for that process (GitHub's
+    /// Linux check of 0.41.4).
+    #[test]
+    fn a_marker_let_go_of_is_free_though_a_child_has_it_still() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let aside = kept_aside(root, &saying("First")).unwrap();
+        let child = aside.marker.file.try_clone().unwrap();
+        assert!(left_aside(root).is_empty(), "its program lives");
+        drop(aside);
+        let left = left_aside(root);
+        assert_eq!(left.len(), 1, "let go of by the program whose it was");
+        let another = left[0].marker.file.try_clone().unwrap();
+        drop(left);
+        assert_eq!(
+            left_aside(root).len(),
+            1,
+            "put off by the one that told of it"
+        );
+        drop((child, another));
     }
 
     /// The next open is told of a copy whose program ended, whichever way, until the person has

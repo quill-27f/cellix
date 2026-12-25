@@ -1933,9 +1933,7 @@ fn needs(kind: Kind) -> bool {
 /// Notifications' title, in the layer's fixed part: what came of the last row's answer pressed
 /// here stands in place of what it says, in the warning colour.
 fn notifications_title(ink: &mut Ink, (x, right): (u16, u16), shown: &Shown) {
-    let finished = (shown.rows.iter())
-        .filter(|r| !r.item.kind.needs_you())
-        .count();
+    let finished = (shown.rows.iter()).filter(|r| r.item.clears()).count();
     let clear = (finished > 0).then_some(("Clear finished", Hit::ClearFinished));
     let Some(said) = shown.said else {
         let what = "From every workspace, what needs you first";
@@ -2192,7 +2190,7 @@ fn notification(
     let allows = crate::app::row_allows();
     // What it wants of the person, in a pill of its colour: its shape and its verb (#127); off,
     // a request says it asks, as nothing here approves.
-    let pill = said_pill(ink.measure, f32::from(x), item.kind.want());
+    let pill = said_pill(ink.measure, f32::from(x), item.want());
     if let Some(y) = ink.y(r)
         && let Some(grid) = ink.grid.as_deref_mut()
     {
@@ -2219,7 +2217,7 @@ fn notification(
     let buttons: u16 = [
         (row.asked.allow_once && allows, ALLOW),
         (row.asked.reject_once, DENY),
-        (true, item.kind.action()),
+        (true, item.action()),
     ]
     .into_iter()
     .filter(|(offered, _)| *offered)
@@ -2284,7 +2282,7 @@ fn notification(
                 Hit::Answer(named.clone(), answer(false)),
             );
         }
-        let action = item.kind.action();
+        let action = item.action();
         let wide = ink.button_width(action);
         let at = end.saturating_sub(wide + 1);
         ink.button((at, r), action, false, Hit::Attend(named.clone()));

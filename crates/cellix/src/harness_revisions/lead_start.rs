@@ -2,9 +2,10 @@
 //! claims the grant before probing or spawning, so losing a reply cannot open two tabs.
 use super::{History, invalid, update};
 use crate::ask::Cli;
+use crate::hold::Locked;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::io::{self, Read};
+use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +34,200 @@ pub(super) struct Receipt {
 
 pub(crate) fn name(revision: &str) -> String {
     format!("harness-lead-{}", &revision[..12])
+}
+
+/// Held by whoever opens a lead, from before its receipt says so until its host is recorded, and
+/// what's in it says how far that came: the token's digest, and once a host is about to be
+/// started, `SPAWNING`. The system lets it go with the process, so the next press can tell where
+/// nothing was started from where something may have been. A server lets go of its folder before
+/// its last launch is over, so holding the folder proves nothing (#347).
+pub(crate) struct Opening {
+    file: Locked,
+    spawning: bool,
+}
+
+const SPAWNING: &str = " spawning";
+const OPENING_NOW: &str = "a harness lead is being opened right now";
+/// How long one that decides a press is waited for: it takes a moment, where an opening may take
+/// much longer.
+const OPENING_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Opening {
+    /// The mark beside the approval record, locked, and what it says. It's Cellix's own: owned by
+    /// the person, one file under one name, holding nothing else. Anything else is left as it is,
+    /// as by a link it's another file, which was emptied (codex-review).
+    fn lock(root: &Path) -> io::Result<(Locked, String)> {
+        Self::lock_within(root, OPENING_WAIT)
+    }
+
+    fn lock_within(root: &Path, wait: std::time::Duration) -> io::Result<(Locked, String)> {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        let path = super::record_file(&super::Workspace::open(root)?, false)?;
+        let path = path.with_extension("opening");
+        let mut options = std::fs::OpenOptions::new();
+        options
+            .read(true)
+            .write(true)
+            .mode(0o600)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        let file = cellix_components::private::open_or_make(&mut options, &path)?;
+        let until = std::time::Instant::now() + wait;
+        loop {
+            match file.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < until => {
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(std::fs::TryLockError::WouldBlock) => return Err(invalid(OPENING_NOW)),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            }
+        }
+        // Unlocked as it's let go of: a process being started here meanwhile has it open still, and
+        // the next press was told that a lead is being opened when none was.
+        let file = Locked(file);
+        let not_ours = || {
+            invalid(format!(
+                "{} isn't Cellix's own mark, so it was left as it is",
+                path.display()
+            ))
+        };
+        let meta = file.metadata()?;
+        // SAFETY: geteuid has no preconditions or side effects.
+        if !meta.is_file() || meta.uid() != unsafe { libc::geteuid() } || meta.nlink() != 1 {
+            return Err(not_ours());
+        }
+        let mut said = Vec::new();
+        (&*file).take(256).read_to_end(&mut said)?;
+        let said = String::from_utf8(said).map_err(|_| not_ours())?;
+        if !said.is_empty() && !is_digest(said.strip_suffix(SPAWNING).unwrap_or(&said)) {
+            return Err(not_ours());
+        }
+        Ok((file, said))
+    }
+
+    /// For the start `token` of `revision`, checked and still the one the record has: one that was
+    /// superseded never writes over what's known of the attempt that came after it.
+    pub(crate) fn begin(root: &Path, revision: &str, token: &str) -> io::Result<Self> {
+        let (file, _) = Self::lock(root)?;
+        let digest = digest(token);
+        if !(History::read(root)?.lead_starts.get(revision))
+            .is_some_and(|r| r.token_hash == digest && r.state == State::Checking)
+        {
+            return Err(invalid("start was superseded"));
+        }
+        file.set_len(0)?;
+        (&*file).rewind()?;
+        (&*file).write_all(digest.as_bytes())?;
+        Ok(Self {
+            file,
+            spawning: false,
+        })
+    }
+
+    /// Said just before a host is started: refused, none is.
+    pub(crate) fn spawns(&mut self) -> io::Result<()> {
+        if let Err(e) = (&*self.file).write_all(SPAWNING.as_bytes()) {
+            self.never_ran();
+            return Err(e);
+        }
+        self.spawning = true;
+        Ok(())
+    }
+
+    /// The host is shown never to have run its program, nor to be able to.
+    pub(crate) fn never_ran(&mut self) {
+        self.spawning = false;
+        let _ = self.file.set_len(64);
+    }
+
+    pub(crate) fn nothing_ran(&self) -> bool {
+        !self.spawning
+    }
+}
+
+/// The lead being moved to another agent to be started there. Held until that's recorded, so that
+/// no lead is opened in between; asked as the person presses, so it waits for nobody.
+pub(crate) struct Move {
+    _held: Locked,
+    said: String,
+}
+
+const EARLIER_OPEN: &str = "an earlier revision has a live or unconfirmed native lead";
+
+impl Move {
+    pub(crate) fn begin(root: &Path) -> io::Result<Self> {
+        let (held, said) = Opening::lock_within(root, std::time::Duration::ZERO)?;
+        Ok(Self { _held: held, said })
+    }
+
+    /// Whether a start there wouldn't be refused, by the very record the move is written to: it
+    /// was refused with the lead moved already, which then led with nothing started.
+    pub(crate) fn may(&self, history: &History) -> io::Result<()> {
+        history.ensure_running()?;
+        if let Some(head) = history.head() {
+            startable(history, head)?;
+        }
+        let boot = boot_id();
+        for (revision, receipt) in &history.lead_starts {
+            if confirmed_ended(receipt, boot.as_deref()) {
+                continue;
+            }
+            match receipt.state {
+                // Cut short before anything was started, as `request` takes it.
+                State::Opening if self.said == receipt.token_hash => {}
+                State::Opening => return Err(invalid(describe(State::Opening, revision))),
+                State::Opened => return Err(invalid(EARLIER_OPEN)),
+                State::Requested | State::Checking | State::Blocked => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+/// What a move that was refused with `why` says in the foot, and what's known of the lead by it
+/// where that's that it may be running: `cli` still leads.
+pub(crate) fn unmoved(why: &str, cli: Cli) -> (String, Option<crate::harness_setup::LeadIssue>) {
+    if why.starts_with("harness paused by") {
+        return (
+            "Not moved: the harness is paused. Resume it first.".into(),
+            None,
+        );
+    }
+    let issue = issue(why, cli);
+    if !issue.unsure {
+        return (format!("Not moved: {}.", why.trim_end_matches('.')), None);
+    }
+    let said = if why.contains(OPENING_NOW) {
+        "Not moved: a lead is being opened right now. Wait a moment, then try again."
+    } else {
+        "Not moved: the lead may be running. Look for its harness-lead tab in the Agents tab."
+    };
+    (said.into(), Some(issue))
+}
+
+/// Leaves the approved revision's lead at opening, with nothing to say how far that came.
+#[cfg(test)]
+pub(crate) fn leave_opening(root: &Path, cli: Cli) {
+    update(root, |record| {
+        let revision = record.head().unwrap().to_string();
+        record.schema_version = record.schema_version.max(8);
+        record.lead_starts.insert(
+            revision,
+            Receipt {
+                provider: cli,
+                token_hash: digest("another window's"),
+                state: State::Opening,
+                attempt: 1,
+                boot: boot_id(),
+                held: None,
+                host_directory: None,
+                pid: None,
+                issue: None,
+            },
+        );
+        Ok(true)
+    })
+    .unwrap();
 }
 
 fn digest(text: &str) -> String {
@@ -93,12 +288,39 @@ pub(crate) fn at_approval(why: &str, cli: Cli) -> crate::harness_setup::LeadIssu
     with_retry(why, cli, "then retry in Manage harness.")
 }
 
+/// Whether what a start said leaves it open whether a lead runs: it's never said to have failed
+/// then.
+fn unsure(why: &str) -> bool {
+    let open = [
+        OPENING_NOW,
+        "Launch of harness-lead",
+        "Opening the native lead is unconfirmed",
+        "broker reply is unconfirmed",
+    ];
+    open.iter().any(|said| why.contains(said)) || earlier(why)
+}
+
+/// Whether what a start said is that a lead from an earlier one may still run.
+fn earlier(why: &str) -> bool {
+    [
+        "already open",
+        "termination is unconfirmed",
+        "Preflight for harness-lead",
+        EARLIER_OPEN,
+    ]
+    .iter()
+    .any(|said| why.contains(said))
+}
+
 fn with_retry(why: &str, cli: Cli, again: &str) -> crate::harness_setup::LeadIssue {
     let mut help = None;
     let said = cause(why, cli, &mut help, again);
     let version = env!("CARGO_PKG_VERSION");
+    let unsure = unsure(why);
     let raw = why.trim();
-    let why = if raw.is_empty() || said.contains(raw) {
+    // Those two say no more than what's said here already.
+    let told = raw.starts_with("Launch of harness-lead") || raw == OPENING_NOW;
+    let why = if raw.is_empty() || told || said.contains(raw) {
         format!("{said} (Cellix {version})")
     } else {
         format!(
@@ -106,7 +328,16 @@ fn with_retry(why: &str, cli: Cli, again: &str) -> crate::harness_setup::LeadIss
             raw.trim_end_matches('.').replace('\n', " ")
         )
     };
-    crate::harness_setup::LeadIssue { why, help }
+    crate::harness_setup::LeadIssue { why, help, unsure }
+}
+
+/// The name of the lead's tab, where `why` has it whole, as `name` gives one.
+fn named(why: &str) -> Option<&str> {
+    let prefix = "harness-lead-";
+    let at = why.find(prefix)?;
+    let name = why.get(at..at + prefix.len() + 12)?;
+    let id = &name.as_bytes()[prefix.len()..];
+    id.iter().all(u8::is_ascii_hexdigit).then_some(name)
 }
 
 /// Keep each remedy with the diagnosis that offers it.
@@ -123,6 +354,18 @@ fn cause(
         "Or open the lead by hand, from the Project lead role in the Agents tab: the harness \
          records {agent} as its lead either way, so work you assign reaches it."
     );
+    // First, as the reason it gives can hold any other's words.
+    if why.contains("Launch of harness-lead")
+        || why.contains("Opening the native lead is unconfirmed")
+    {
+        *help = Some(LeadHelp::Agents);
+        let tab = named(why).map_or("harness-lead tab".into(), |name| format!("tab {name}"));
+        return format!(
+            "The lead's start wasn't confirmed, and Cellix can't tell whether it runs, so it \
+             opens no second one: two leads could do the same work. Look for its {tab} in the \
+             Agents tab. If it isn't there, restart the computer, {again}"
+        );
+    }
     if why.contains("override conflicts with subscription-only launch") {
         *help = Some(LeadHelp::Terminal);
         let key = why
@@ -189,13 +432,10 @@ fn cause(
              {again}"
         );
     }
-    if why.contains("already open")
-        || why.contains("termination is unconfirmed")
-        || why.contains("Launch of harness-lead")
-        || why.contains("Preflight for harness-lead")
-        || why.contains("live or unconfirmed native lead")
-        || why.contains("Opening the native lead is unconfirmed")
-    {
+    if why.contains(OPENING_NOW) {
+        return format!("A lead is being opened right now. Wait a moment, {again}");
+    }
+    if earlier(why) {
         *help = Some(LeadHelp::Agents);
         return format!(
             "A lead from an earlier start may still be running. Find its harness-lead tab in \
@@ -272,7 +512,7 @@ fn describe(state: State, revision: &str) -> String {
             format!("Preflight for {name} is unconfirmed. Inspect the workspace before recovery.")
         }
         State::Opening => format!(
-            "Launch of {name} is unconfirmed. Inspect the existing session and broker before recovery."
+            "Launch of {name} is unconfirmed. Look for its tab in the Agents panel. If it isn't there, restart the computer before you start it again."
         ),
         State::Opened => format!(
             "The broker recorded opening {name}. Consult the Agents panel for current readiness. It was given its role as its first turn."
@@ -379,9 +619,19 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
     let token = format!("{:x}", Sha256::digest(random));
     let mut prior = None;
     let boot = boot_id();
+    // Held until what's decided by it is written, so no lead is opened in between; let go before
+    // the broker is asked, which takes it in its turn.
+    let (opening, said) = Opening::lock(root)?;
     update(root, |record| {
         eligible(record, revision, cli)?;
         startable(record, revision)?;
+        // One cut short before anything was started is as one that never got so far.
+        for receipt in record.lead_starts.values_mut() {
+            if receipt.state == State::Opening && said == receipt.token_hash {
+                receipt.state = State::Blocked;
+                receipt.issue = Some("Cellix ended before it was started".into());
+            }
+        }
         let mut attempt = 1;
         if let Some(receipt) = record.lead_starts.get(revision) {
             attempt = receipt
@@ -405,6 +655,9 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
                     prior = Some(receipt.state);
                     return Ok(false);
                 }
+                if receipt.state == State::Opening && !confirmed_ended(receipt, boot.as_deref()) {
+                    return Err(invalid(describe(State::Opening, revision)));
+                }
                 if receipt.state != State::Checking && !confirmed_ended(receipt, boot.as_deref()) {
                     return Err(invalid(
                         "previous lead termination is unconfirmed; inspect its tab and broker",
@@ -414,14 +667,14 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
         } else if restart {
             return Err(invalid("no previous start to recover"));
         }
-        if record.lead_starts.iter().any(|(rev, receipt)| {
-            rev != revision
-                && matches!(receipt.state, State::Opening | State::Opened)
-                && !confirmed_ended(receipt, boot.as_deref())
-        }) {
-            return Err(invalid(
-                "an earlier revision has a live or unconfirmed native lead",
-            ));
+        let mut others = (record.lead_starts.iter()).filter(|(rev, receipt)| {
+            *rev != revision && !confirmed_ended(receipt, boot.as_deref())
+        });
+        if let Some((rev, _)) = (others.clone()).find(|(_, r)| r.state == State::Opening) {
+            return Err(invalid(describe(State::Opening, rev)));
+        }
+        if others.any(|(_, receipt)| receipt.state == State::Opened) {
+            return Err(invalid(EARLIER_OPEN));
         }
         record.schema_version = record.schema_version.max(8);
         record.lead_starts.insert(
@@ -440,6 +693,7 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
         );
         Ok(true)
     })?;
+    drop(opening);
     if let Some(prior) = prior {
         let status = describe(prior, revision);
         return if prior == State::Opened {
@@ -457,13 +711,13 @@ pub fn request(root: &Path, revision: &str, cli: Cli, restart: bool) -> io::Resu
         }
     })?;
     let message = serde_json::from_str::<Result<String, String>>(&reply)
-        .map_err(|_| invalid("the workspace broker did not confirm the launch; check its version and the launch receipt"))?
+        .map_err(|_| unconfirmed("the workspace broker did not confirm the launch; check its version and the launch receipt"))?
         .map_err(invalid)?;
-    let history = History::read(root)?;
+    let history = History::read(root).map_err(unconfirmed)?;
     if !history.lead_starts.get(revision).is_some_and(|r| {
         r.token_hash == digest(&token) && r.state == State::Opened && r.held.is_some()
     }) {
-        return Err(invalid(
+        return Err(unconfirmed(
             "no matching durable host receipt; inspect the workspace before recovery",
         ));
     }
@@ -545,11 +799,27 @@ pub(crate) fn prepare(
 }
 
 pub(crate) fn blocked(root: &Path, revision: &str, token: &str, reason: &str) -> io::Result<()> {
+    blocked_from(State::Checking, root, revision, token, reason)
+}
+
+/// The start `token` got as far as opening and is shown to have run nothing (`Opening`): it can
+/// be tried again at once.
+pub(crate) fn unopened(root: &Path, revision: &str, token: &str, reason: &str) -> io::Result<()> {
+    blocked_from(State::Opening, root, revision, token, reason)
+}
+
+fn blocked_from(
+    from: State,
+    root: &Path,
+    revision: &str,
+    token: &str,
+    reason: &str,
+) -> io::Result<()> {
     update(root, |record| {
         let receipt = record
             .lead_starts
             .get_mut(revision)
-            .filter(|r| r.token_hash == digest(token) && r.state == State::Checking)
+            .filter(|r| r.token_hash == digest(token) && r.state == from)
             .ok_or_else(|| invalid("start was superseded"))?;
         receipt.state = State::Blocked;
         receipt.issue = Some(
@@ -593,8 +863,18 @@ pub(crate) fn transition(
     provider.ok_or_else(|| invalid("missing start provider"))
 }
 
+/// `why`, of a start whose lead was launched, or may have been: never said to have failed.
+fn unconfirmed(why: impl std::fmt::Display) -> io::Error {
+    invalid(format!("Opening the native lead is unconfirmed: {why}"))
+}
+
 /// Record the host generation observed at launch. Never infer process identity from terminal text.
+/// The lead runs by then, so what fails here leaves it unconfirmed.
 pub(crate) fn opened(root: &Path, revision: &str, token: &str, socket: &Path) -> io::Result<()> {
+    record_opened(root, revision, token, socket).map_err(unconfirmed)
+}
+
+fn record_opened(root: &Path, revision: &str, token: &str, socket: &Path) -> io::Result<()> {
     let held = socket
         .file_stem()
         .and_then(|s| s.to_str())
@@ -628,6 +908,309 @@ pub(crate) fn opened(root: &Path, revision: &str, token: &str, socket: &Path) ->
 mod tests {
     use super::*;
 
+    /// A workspace whose lead's receipt is at `state`, and its token.
+    fn left_at(
+        state: State,
+    ) -> (
+        (tempfile::TempDir, tempfile::TempDir),
+        PathBuf,
+        String,
+        String,
+    ) {
+        let (home, dir, root) = super::super::folders::tests::approved();
+        let revision = History::read(&root).unwrap().head().unwrap().to_string();
+        let token = "a".repeat(64);
+        update(&root, |record| {
+            record.schema_version = record.schema_version.max(8);
+            record.lead_starts.insert(
+                revision.clone(),
+                Receipt {
+                    provider: Cli::Claude,
+                    token_hash: digest(&token),
+                    state,
+                    attempt: 1,
+                    boot: boot_id(),
+                    held: None,
+                    host_directory: None,
+                    pid: None,
+                    issue: (state == State::Blocked).then(|| "why".into()),
+                },
+            );
+            Ok(true)
+        })
+        .unwrap();
+        ((home, dir), root, revision, token)
+    }
+
+    /// The mark of the start `token`, as its broker makes it, with its receipt then at `Opening`.
+    fn begun(root: &Path, revision: &str, token: &str) -> Opening {
+        let opening = Opening::begin(root, revision, token).unwrap();
+        update(root, |record| {
+            record.lead_starts.get_mut(revision).unwrap().state = State::Opening;
+            Ok(true)
+        })
+        .unwrap();
+        opening
+    }
+
+    fn mark(root: &Path) -> PathBuf {
+        let workspace = super::super::Workspace::open(root).unwrap();
+        super::super::record_file(&workspace, false)
+            .unwrap()
+            .with_extension("opening")
+    }
+
+    fn state(root: &Path, revision: &str) -> State {
+        History::read(root).unwrap().lead_starts[revision].state
+    }
+
+    /// A lead whose server ended after its receipt said it was opening, and before a host was
+    /// started, is opened again by the next press; while another process still opens it, no
+    /// press does, however asked (#347).
+    #[test]
+    fn a_lead_cut_short_before_its_start_can_be_opened_again() {
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        let opening = begun(&root, &revision, &token);
+        for restart in [false, true] {
+            let refused = request(&root, &revision, Cli::Claude, restart).unwrap_err();
+            assert!(refused.to_string().contains(OPENING_NOW), "{refused}");
+            assert_eq!(state(&root, &revision), State::Opening);
+        }
+        drop(opening);
+        // It goes as far as looking for the broker, which this folder has none of.
+        let asked = request(&root, &revision, Cli::Claude, false).unwrap_err();
+        assert!(
+            asked.to_string().contains("broker is unavailable"),
+            "{asked}"
+        );
+        assert_eq!(state(&root, &revision), State::Requested);
+    }
+
+    /// One whose host may have been started isn't opened again, and what's known of it stays for
+    /// the next press. So is one an earlier Cellix left, which kept no such mark (#347).
+    #[test]
+    fn a_lead_that_may_run_is_not_opened_again() {
+        for marked in [true, false] {
+            let at = if marked {
+                State::Checking
+            } else {
+                State::Opening
+            };
+            let (_dirs, root, revision, token) = left_at(at);
+            if marked {
+                begun(&root, &revision, &token).spawns().unwrap();
+            }
+            for restart in [false, true, false] {
+                let refused = request(&root, &revision, Cli::Claude, restart).unwrap_err();
+                let issue = issue(&refused.to_string(), Cli::Claude);
+                assert!(issue.unsure, "{refused}");
+                for words in [
+                    "can't tell whether it runs",
+                    "Agents tab",
+                    "restart the computer",
+                ] {
+                    assert!(issue.why.contains(words), "{words}: {}", issue.why);
+                }
+                assert_eq!(state(&root, &revision), State::Opening);
+            }
+        }
+    }
+
+    /// The lead is moved to be started elsewhere only where none is open, being opened or may be:
+    /// one cut short before anything was started stands in no way (claude-1).
+    #[test]
+    fn a_lead_is_moved_only_while_none_may_run() {
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        let asked = || Move::begin(&root)?.may(&History::read(&root)?);
+        let refused = |words: &str| {
+            let (said, issue) = unmoved(&asked().unwrap_err().to_string(), Cli::Claude);
+            assert!(said.contains(words), "{words}: {said}");
+            assert!(issue.unwrap().unsure, "{words}");
+        };
+        asked().unwrap();
+        let mut opening = begun(&root, &revision, &token);
+        refused("being opened right now");
+        opening.spawns().unwrap();
+        drop(opening);
+        refused("may be running");
+        std::fs::write(mark(&root), digest(&token)).unwrap();
+        asked().unwrap();
+        update(&root, |record| {
+            let receipt = record.lead_starts.get_mut(&revision).unwrap();
+            receipt.state = State::Opened;
+            // With no pid, its end can't be told.
+            receipt.held = Some("1-2".into());
+            receipt.host_directory = Some(crate::hold::folder_of(&root));
+            Ok(true)
+        })
+        .unwrap();
+        assert_eq!(state(&root, &revision), State::Opened);
+        refused("may be running");
+    }
+
+    /// A lead's mark is free as soon as it's let go of, though a process being started then still
+    /// has it open: a move, which waits for nobody, was told that a lead is being opened (seen as
+    /// `a_lead_is_moved_only_while_none_may_run` failed beside other tests).
+    #[test]
+    fn a_leads_mark_is_free_once_let_go_though_a_child_has_it_open() {
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        let opening = begun(&root, &revision, &token);
+        // The same open file, as a child has it between its fork and its exec.
+        let _childs = opening.file.try_clone().unwrap();
+        assert!(Move::begin(&root).is_err(), "SET-UP: it isn't held");
+        drop(opening);
+        let moved = Move::begin(&root).map_err(|e| e.to_string()).unwrap();
+        let _childs = moved._held.try_clone().unwrap();
+        drop(moved);
+        Move::begin(&root).map_err(|e| e.to_string()).unwrap();
+    }
+
+    /// A pause from another process once the move has begun is seen all the same, by the record
+    /// the move is written to: it changes neither the revision nor who leads (codex-review).
+    #[test]
+    fn a_pause_as_the_lead_is_moved_keeps_it_where_it_was() {
+        use super::super::{leadership, run_control};
+        let (_dirs, root, revision, _) = left_at(State::Blocked);
+        let to = |provider: &str, sequence| leadership::Request {
+            expected_sequence: sequence,
+            approved_revision: revision.clone(),
+            request_id: format!("to-{provider}"),
+            action: leadership::Action::Transfer {
+                provider: provider.into(),
+            },
+            reason: "The test's".into(),
+        };
+        leadership::record(&root, to("claude", 0)).unwrap();
+        let begun = Move::begin(&root).unwrap();
+        run_control::record(&root, "elsewhere", "Not now", None).unwrap();
+        let moved = leadership::record_if(&root, to("codex", 1), |h| begun.may(h));
+        let why = moved.unwrap_err().to_string();
+        assert_eq!(
+            unmoved(&why, Cli::Claude).0,
+            "Not moved: the harness is paused. Resume it first."
+        );
+        let history = History::read(&root).unwrap();
+        assert_eq!(
+            leadership::status(&history.coordination).lead,
+            Some("claude")
+        );
+    }
+
+    /// A mark that's another file by a link, or that holds what Cellix never wrote, is left as it
+    /// is, also where that could be part of one, and nothing is opened by it (codex-review).
+    #[test]
+    fn a_lead_never_writes_over_a_file_that_isnt_its_mark() {
+        for said in [None, Some("mine"), Some("1234"), Some("deadbeef")] {
+            let (dirs, root, revision, token) = left_at(State::Checking);
+            // By a link even what reads as a mark is another's.
+            let linked = digest(&token);
+            let (theirs, said) = match said {
+                Some(said) => {
+                    std::fs::write(mark(&root), said).unwrap();
+                    (mark(&root), said)
+                }
+                None => {
+                    let theirs = dirs.0.path().join("theirs");
+                    std::fs::write(&theirs, &linked).unwrap();
+                    std::fs::hard_link(&theirs, mark(&root)).unwrap();
+                    (theirs, linked.as_str())
+                }
+            };
+            let refused = [
+                Opening::begin(&root, &revision, &token).err().unwrap(),
+                request(&root, &revision, Cli::Claude, true).unwrap_err(),
+            ];
+            for refused in refused {
+                assert!(refused.to_string().contains("left as it is"), "{refused}");
+            }
+            assert_eq!(std::fs::read_to_string(&theirs).unwrap(), said);
+            assert_eq!(state(&root, &revision), State::Checking);
+        }
+    }
+
+    /// A start that was superseded while it was checked leaves what the later one marked: that
+    /// one may run, and nothing else says so (codex-review).
+    #[test]
+    fn a_superseded_lead_never_writes_over_a_later_ones_mark() {
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        // Each alone is refused: another's token, and its own once it's past being checked.
+        let other = "b".repeat(64);
+        for (at, asks) in [(State::Checking, &other), (State::Opening, &token)] {
+            update(&root, |record| {
+                record.lead_starts.get_mut(&revision).unwrap().state = at;
+                Ok(true)
+            })
+            .unwrap();
+            let said = format!("{}{SPAWNING}", digest(&token));
+            std::fs::write(mark(&root), &said).unwrap();
+            let refused = Opening::begin(&root, &revision, asks);
+            let refused = refused.err().unwrap().to_string();
+            assert!(refused.contains("superseded"), "{refused}");
+            assert_eq!(std::fs::read_to_string(mark(&root)).unwrap(), said);
+        }
+    }
+
+    /// A lead that was launched is never said to have failed where that can't be recorded, nor
+    /// where the record can't be read once the broker has said yes: why is said, and where to
+    /// look (codex-review).
+    #[test]
+    fn a_launched_lead_whose_record_fails_is_not_said_to_have_failed() {
+        use std::io::{BufRead, BufReader};
+        use std::os::unix::fs::DirBuilderExt;
+        let unsure = |failed: io::Error| {
+            let issue = issue(&failed.to_string(), Cli::Claude);
+            assert!(issue.unsure, "{failed}");
+            assert!(issue.why.contains("can't tell whether it runs"), "{failed}");
+            assert_eq!(issue.help, Some(crate::harness_setup::LeadHelp::Agents));
+        };
+        // Recorded just after the launch.
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        begun(&root, &revision, &token).spawns().unwrap();
+        std::fs::write(mark(&root).with_extension("json"), "{").unwrap();
+        unsure(opened(&root, &revision, &token, &root.join("7-7.sock")).unwrap_err());
+
+        // Read once a broker, stood in for here, has said it opened.
+        let (_dirs, root, revision, _) = left_at(State::Blocked);
+        let socket = cellix_agent::socket_path(&root);
+        std::fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(socket.parent().unwrap())
+            .unwrap();
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let record = mark(&root).with_extension("json");
+        let broker = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut asked = String::new();
+            BufReader::new(&stream).read_line(&mut asked).unwrap();
+            assert!(asked.starts_with("harness-start "), "{asked}");
+            std::fs::write(record, "{").unwrap();
+            writeln!(&stream, "{}", reply(Ok("Opened".into()))).unwrap();
+        });
+        unsure(request(&root, &revision, Cli::Claude, false).unwrap_err());
+        broker.join().unwrap();
+        let _ = std::fs::remove_file(socket);
+    }
+
+    /// A failure shown to have run nothing lets the revision be tried again at once (#347).
+    #[test]
+    fn a_lead_that_failed_before_its_start_is_not_left_opening() {
+        use std::os::unix::ffi::OsStringExt;
+        let (_dirs, root, revision, token) = left_at(State::Checking);
+        let prepared = Prepared {
+            revision: revision.clone(),
+            token,
+            cli: Cli::Claude,
+            program: crate::harness_discovery::NativeProgram {
+                executable: std::ffi::OsString::from_vec(b"/nowhere/\xff".to_vec()).into(),
+                search_path: "/usr/bin".into(),
+            },
+        };
+        let refused = crate::broker::open_lead_for_test(&root, prepared).unwrap_err();
+        assert!(refused.to_string().contains("must be UTF-8"), "{refused}");
+        assert_eq!(state(&root, &revision), State::Blocked);
+    }
+
     /// Each way a start fails is said as its cause and the next step: the variable that's set
     /// by name, a broker that didn't answer as that (it read as an earlier lead still running,
     /// from its word "unconfirmed"), a probe's code with what was being read, and anything
@@ -654,9 +1237,30 @@ mod tests {
             "Launch of harness-lead-0123456789ab is unconfirmed. Inspect the existing session.",
             Cli::Claude,
         );
-        assert!(said.contains("may still be running"), "{said}");
-        let said = explain("native_output_unavailable", Cli::Codex);
+        assert!(said.contains("can't tell whether it runs"), "{said}");
         let version = env!("CARGO_PKG_VERSION");
+        // Said once, with the tab's own name: a person can have more than one.
+        assert!(
+            said.contains("Look for its tab harness-lead-0123456789ab in the Agents tab."),
+            "{said}"
+        );
+        assert!(
+            said.ends_with(&format!("press Retry. (Cellix {version})")),
+            "{said}"
+        );
+        let said = explain(OPENING_NOW, Cli::Claude);
+        assert!(
+            said.ends_with(&format!("press Retry. (Cellix {version})")),
+            "{said}"
+        );
+        // A reason of its own is kept.
+        let said = explain(&unconfirmed("disk full").to_string(), Cli::Claude);
+        assert!(
+            said.contains("its harness-lead tab in the Agents tab"),
+            "{said}"
+        );
+        assert!(said.contains("disk full)"), "{said}");
+        let said = explain("native_output_unavailable", Cli::Codex);
         assert!(
             said.starts_with("Cellix couldn't read Codex's sign-in. Check that codex runs")
                 && said.ends_with(&format!("(Cellix {version}: native_output_unavailable)")),

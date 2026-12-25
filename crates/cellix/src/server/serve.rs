@@ -477,9 +477,11 @@ impl Preparing {
 
 /// Says `hello` (a whole frame) to a connected server and takes its answer.
 fn greet((mut reader, mut writer): (UnixStream, UnixStream), hello: &[u8]) -> io::Result<Reached> {
+    // Before the hello, as a server can answer and close at once; one that has closed already
+    // is read for what it said.
+    cellix_agent::route::wait_at_most(&reader, Some(START_MOST))?;
     writer.write_all(hello)?;
     writer.flush()?;
-    reader.set_read_timeout(Some(START_MOST))?;
     let answer = read_raw(&mut reader)?.ok_or_else(|| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -892,7 +894,7 @@ impl io::Read for Until {
             if left.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            let _ = self.stream.set_read_timeout(Some(left.min(ASK)));
+            cellix_agent::route::wait_at_most(&self.stream, Some(left.min(ASK)))?;
             match io::Read::read(&mut self.stream, into) {
                 Err(e)
                     if matches!(
@@ -1006,6 +1008,9 @@ mod tests {
                 let mut line = String::new();
                 reader.read_line(&mut line).unwrap();
                 let _hello = cellix_wire::read(&mut reader);
+                // Before the welcome: an asker that leaves on it has closed by then.
+                let wait = Some(Duration::from_secs(2));
+                reader.get_ref().set_read_timeout(wait).unwrap();
                 let welcome = ServerMsg::Welcome(Welcome {
                     major: cellix_wire::MAJOR,
                     minor,
@@ -1015,8 +1020,6 @@ mod tests {
                     folder: "/".into(),
                 });
                 cellix_wire::write(&mut stream, &welcome, false).unwrap();
-                let wait = Some(Duration::from_secs(2));
-                reader.get_ref().set_read_timeout(wait).unwrap();
                 let stop = matches!(
                     cellix_wire::read(&mut reader),
                     Ok(Incoming::Msg(payload))
@@ -1176,6 +1179,33 @@ mod tests {
                 ),
                 Err(e) => panic!("the answer was lost: {e}"),
             }
+        }
+    }
+
+    /// The same of a server that had closed before the asker got to wait for its answer, as where
+    /// the machine gave the asker no time: refused, a client went on to start a server, or said
+    /// "Invalid argument" (codex-review on #373). What's read and what's written are two
+    /// connections here, so the one that answers is sure to be closed by then.
+    #[test]
+    fn a_greeting_answered_and_closed_before_its_waited_for_is_the_answer() {
+        use std::os::unix::net::UnixStream;
+        let (reader, mut answers) = UnixStream::pair().unwrap();
+        let (writer, _hears) = UnixStream::pair().unwrap();
+        let refused = cellix_wire::ServerMsg::Refused(cellix_wire::Refused {
+            reason: cellix_wire::RefuseReason::TooOld,
+            major: cellix_wire::MAJOR + 1,
+            minor: 0,
+            version: "0.0.0".into(),
+        });
+        cellix_wire::write(&mut answers, &refused, false).unwrap();
+        drop(answers);
+        match super::greet((reader, writer), b"hello") {
+            Ok(reached) => assert!(
+                matches!(reached.said, cellix_wire::ServerMsg::Refused(_)),
+                "answered {:?}",
+                reached.said
+            ),
+            Err(e) => panic!("the answer was lost: {e}"),
         }
     }
 

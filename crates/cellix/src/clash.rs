@@ -17,8 +17,14 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub name: String,
+    /// What names the tab while it runs (`Session::tab_key`), whatever it's called.
+    pub key: String,
     pub pid: u32,
 }
+
+/// One of two that meet: what its tab is called, the command that does it, and what names the
+/// tab (`Tab::key`), as two can be called alike and one renamed.
+pub type Party = (String, String, String);
 
 /// Where two meet.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -27,21 +33,21 @@ pub enum Clash {
     /// command that listens.
     Port {
         port: u16,
-        first: (String, String),
-        second: (String, String),
+        first: Party,
+        second: Party,
     },
     /// One's command names a port the other's process listens on: it will fail to start, or
     /// talk to the other's server. The one that holds it, then the one that wants it.
     Wants {
         port: u16,
-        holder: (String, String),
-        wants: (String, String),
+        holder: Party,
+        wants: Party,
     },
     /// Both have one file open to write: a database, a cache, a lock.
     File {
         path: PathBuf,
-        first: (String, String),
-        second: (String, String),
+        first: Party,
+        second: Party,
     },
 }
 
@@ -55,10 +61,11 @@ impl Clash {
     }
 
     /// Whether `other` is this clash still: the same port or file, met the same way by the same
-    /// two. Where both do the same, whichever is named first; who holds a port and who wants it
-    /// is an order, and swapped it's another clash, with another to go to.
+    /// two tabs, whatever they're called by now. Where both do the same, whichever is named
+    /// first; who holds a port and who wants it is an order, and swapped it's another clash,
+    /// with another to go to.
     pub fn same(&self, other: &Self) -> bool {
-        let (mine, theirs) = (self.agents(), other.agents());
+        let (mine, theirs) = (self.tabs(), other.tabs());
         let ordered = matches!(self, Clash::Wants { .. });
         self.key() == other.key()
             && std::mem::discriminant(self) == std::mem::discriminant(other)
@@ -73,6 +80,16 @@ impl Clash {
                 (&second.0, &first.0)
             }
             Clash::Wants { holder, wants, .. } => (&wants.0, &holder.0),
+        }
+    }
+
+    /// The tabs of `agents`, in its order: the first is the one to go to.
+    pub fn tabs(&self) -> (&str, &str) {
+        match self {
+            Clash::Port { first, second, .. } | Clash::File { first, second, .. } => {
+                (&second.2, &first.2)
+            }
+            Clash::Wants { holder, wants, .. } => (&wants.2, &holder.2),
         }
     }
 
@@ -555,7 +572,10 @@ pub fn clashes(
             }
         }
     }
-    let named = |(index, pid): (usize, u32)| (tabs[index].name.clone(), command(pid));
+    let named = |(index, pid): (usize, u32)| -> Party {
+        let tab = &tabs[index];
+        (tab.name.clone(), command(pid), tab.key.clone())
+    };
     let mut found = Vec::new();
     let mut taken: HashSet<u16> = HashSet::new();
     for (port, holders) in &ports {
@@ -965,6 +985,7 @@ mod tests {
         let home = PathBuf::from("/home/ana");
         let tab = |name: &str, pid| Tab {
             name: name.into(),
+            key: name.into(),
             pid,
         };
         let tabs = [tab("Claude Code", 100), tab("Codex", 200)];
@@ -1275,6 +1296,7 @@ mod tests {
         // One tool's database by a real git: said untracked and tracked, quiet ignored.
         let tab = |name: &str, pid| Tab {
             name: name.into(),
+            key: name.into(),
             pid,
         };
         let tabs = [tab("Claude Code", 10), tab("Codex", 20)];
@@ -1381,6 +1403,7 @@ mod tests {
         let two = top.join("two");
         let tab = |name: &str, pid| Tab {
             name: name.into(),
+            key: name.into(),
             pid,
         };
         let tabs = [tab("Claude Code", 10), tab("Codex", 20)];
@@ -1414,6 +1437,7 @@ mod tests {
     fn git_is_asked_once_for_all_the_files_of_a_folder() {
         let tab = |name: &str, pid| Tab {
             name: name.into(),
+            key: name.into(),
             pid,
         };
         let tabs = [tab("Claude Code", 10), tab("Codex", 20)];
@@ -1451,10 +1475,12 @@ mod tests {
         let tabs = [
             Tab {
                 name: "Claude Code".into(),
+                key: "Claude Code".into(),
                 pid: 10,
             },
             Tab {
                 name: "Codex".into(),
+                key: "Codex".into(),
                 pid: 20,
             },
         ];

@@ -71,6 +71,19 @@ pub(super) struct Remotes {
     pub limit: Option<std::time::Duration>,
 }
 
+impl std::fmt::Debug for Remotes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Remotes({})", self.docs.len())
+    }
+}
+
+impl crate::threads::Docs for Remotes {
+    fn has_link(&self, file: &str) -> bool {
+        let its = doc::slug_of(file).and_then(|slug| self.docs.get(slug));
+        its.is_some_and(|its| !its.link.is_empty())
+    }
+}
+
 impl App {
     /// Takes in the docs this project has read. A post under way when Cellix last closed, or in
     /// another one now, may or may not have reached its doc.

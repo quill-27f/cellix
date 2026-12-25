@@ -1343,6 +1343,8 @@ SyncTeX both ways.
 moving as they do in Excel. Show Source at the top right goes between the table and the file. A
 Jupyter notebook opens as a page with each cell's output under it, and its bar runs cells on a real
 kernel, with Jupyter's keys. It needs `jupyter_client` and `ipykernel` in the project's Python.
+Closing its tab or quitting while cells run asks first, and then stops the cells and asks the
+kernel to end; the output Cellix has received is saved. Restart Kernel stops them without asking.
 
 ## Over SSH
 
@@ -1402,7 +1404,7 @@ A transfer that breaks off leaves no half-written file behind.
 If the server restarts, what was running has stopped. Its tab comes back with what it last showed,
 and Resume picks up the agent's own conversation (Claude Code and Codex), or Start Again opens a
 new terminal in the same folder. Resume in the bar does it for every workspace at once. Quitting
-asks first: Keep Running lets your agents go on working while Cellix is closed, and Stop and Quit
+asks first: Keep Running lets your agents and a notebook's cells go on working while Cellix is closed, and Stop and Quit
 stops them now but keeps each agent's conversation, so the next `cellix` in that folder offers
 Resume for it in the same way. Some Linux
 servers end your programs when you log out; Cellix says so the first time something runs there and

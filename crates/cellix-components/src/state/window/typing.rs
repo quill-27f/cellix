@@ -27,12 +27,13 @@ impl Window {
                 (Some('{'), Some('}')) | (Some('('), Some(')')) | (Some('['), Some(']'))
             );
             let inner = format!("{indent}{}", if opens { INDENT } else { "" });
+            let end = doc.line_end();
             let insert = if closes {
-                format!("\n{inner}\n{indent}")
+                format!("{end}{inner}{end}{indent}")
             } else {
-                format!("\n{inner}")
+                format!("{end}{inner}")
             };
-            let caret = 1 + inner.len();
+            let caret = end.len() + inner.len();
             Some((from, to, insert, caret..caret))
         })
     }

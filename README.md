@@ -94,7 +94,7 @@ shows exactly what will run.
 Cellix runs each folder as a server that every window attaches to: two terminal windows on one
 folder share unsaved edits and agents, and closing or losing a window leaves the workspace
 running for the next one. Quitting the last window keeps your unsaved edits and their undo; only
-**Stop and Quit**, offered where agents run, ends the workspace. After an update, `cellix server restart` (or **Server: Restart Workspace
+**Stop and Quit**, offered where agents or a notebook's cells run, ends the workspace. An agent that may not have got the word is named the next time you open the folder. After an update, `cellix server restart` (or **Server: Restart Workspace
 Server** in the palette) moves a folder to the new Cellix and keeps its agents and unsaved edits;
 `cellix server ls` shows what runs on the machine, and a hung server is replaced once you confirm.
 `cellix server stop` ends a folder's server and asks first; with `--yes` it ends everything in it,

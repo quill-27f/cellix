@@ -159,7 +159,7 @@ fn an_agent_in_several_clashes_says_how_many_more() {
     use crate::clash::Clash;
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (150, 44));
-    let who = |name: &str| (name.to_string(), "python3".to_string());
+    let who = |name: &str| (name.to_string(), "python3".to_string(), name.to_string());
     let file = |name: &str| Clash::File {
         path: dir.path().join(name),
         first: who("Claude Code"),
@@ -192,7 +192,7 @@ fn an_agent_in_several_clashes_says_how_many_more() {
 fn how_many_more_an_agent_meets_is_never_cut() {
     use crate::clash::{Clash, fit};
     use cellix_render::{CellMeasure, Font, FontMeasure, Measure};
-    let who = |name: &str| (name.to_string(), "python3".to_string());
+    let who = |name: &str| (name.to_string(), "python3".to_string(), name.to_string());
     let file = Clash::File {
         path: "/srv/orders-of-the-year.sqlite".into(),
         first: who("Claude Code"),
@@ -294,7 +294,7 @@ fn a_ports_clash_is_new_when_who_meets_or_how_changes() {
     use crate::clash::Clash;
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (150, 44));
-    let who = |name: &str| (name.to_string(), "python3".to_string());
+    let who = |name: &str| (name.to_string(), "python3".to_string(), name.to_string());
     let wants = |holder: &str, wants: &str| Clash::Wants {
         port: 3000,
         holder: who(holder),

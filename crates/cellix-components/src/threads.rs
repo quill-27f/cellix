@@ -309,12 +309,29 @@ pub enum PostState {
     Draft,
     Posting,
     Failed,
+    /// It may be on the doc already, so it's looked for there before it's posted again; and
+    /// whether the doc's link is known, to open it by.
+    Doubted(bool),
     Posted,
     Theirs,
 }
 
+/// What's said of a comment or a reply whose post was left under way.
+const MAYBE_POSTED: &str = "May have been posted";
+
+/// What's known here of the docs comments are on.
+pub trait Docs: std::fmt::Debug {
+    /// Whether the doc this file is the copy of has a link to open.
+    fn has_link(&self, file: &str) -> bool;
+}
+
+/// Whether a comment on this file can be opened on its doc.
+fn linked(view: View, file: &str) -> bool {
+    view.docs.is_some_and(|docs| docs.has_link(file))
+}
+
 /// A remote comment's state as its card shows it.
-fn posting_of(thread: &Thread) -> Option<PostState> {
+fn posting_of(thread: &Thread, view: View) -> Option<PostState> {
     use cellix_wire::review::threads::Sent;
     let remote = thread.remote.as_ref()?;
     if !thread.author.is_empty() {
@@ -323,7 +340,7 @@ fn posting_of(thread: &Thread) -> Option<PostState> {
     Some(match remote.state {
         Sent::Draft => PostState::Draft,
         // Whether it got there isn't known: posted again, or not, by the person.
-        Sent::Posting if remote.doubted => PostState::Failed,
+        Sent::Posting if remote.doubted => PostState::Doubted(linked(view, &thread.file)),
         Sent::Posting => PostState::Posting,
         Sent::Failed { .. } => PostState::Failed,
         Sent::Posted { .. } => PostState::Posted,
@@ -331,13 +348,13 @@ fn posting_of(thread: &Thread) -> Option<PostState> {
 }
 
 /// Where the reviewer's reply on a remote doc stands; none for someone else's, or an agent's.
-fn reply_posting(reply: &Reply) -> Option<PostState> {
+fn reply_posting(reply: &Reply, file: &str, view: View) -> Option<PostState> {
     use cellix_wire::review::threads::Sent;
     let remote = reply.remote.as_ref().filter(|_| reply.author == YOU)?;
     Some(match remote.state {
         Sent::Draft => PostState::Draft,
         // Whether it got there isn't known: posted again, or not, by the person.
-        Sent::Posting if remote.doubted => PostState::Failed,
+        Sent::Posting if remote.doubted => PostState::Doubted(linked(view, file)),
         Sent::Posting => PostState::Posting,
         Sent::Failed { .. } => PostState::Failed,
         Sent::Posted { .. } => PostState::Posted,
@@ -352,9 +369,38 @@ fn reply_post_labels(posting: Option<PostState>) -> &'static [&'static str] {
         None => &[VALIDATE, POLISH],
         Some(PostState::Draft) => &[POST_REPLY, VALIDATE, POLISH, COPY],
         Some(PostState::Failed) => &[RETRY, VALIDATE, POLISH, COPY],
+        // Its words may be the doc's by now, so nothing here changes them.
+        Some(PostState::Doubted(true)) => &[OPEN_IN_DOC, RETRY, COPY],
+        Some(PostState::Doubted(false)) => &[RETRY, VALIDATE, POLISH, COPY],
         Some(PostState::Posted) => &[VALIDATE],
         Some(PostState::Posting | PostState::Theirs) => &POSTING_BUTTONS,
     }
+}
+
+/// Those buttons a row at a time, as many on each as fit a card `width` wide: on one row they
+/// ran past a narrow pane's edge, where nothing could press them (codex-review).
+fn reply_post_rows(
+    posting: Option<PostState>,
+    width: f32,
+    measure: &dyn Measure,
+) -> Vec<Vec<&'static str>> {
+    let gap = f32::from(BUTTON_GAP);
+    let mut rows: Vec<Vec<&'static str>> = Vec::new();
+    let mut used = 0.0;
+    for label in reply_post_labels(posting) {
+        let wide = chip_cells(label, measure).chars().count() as f32;
+        match rows.last_mut() {
+            Some(row) if used + gap + wide <= width => {
+                row.push(label);
+                used += gap + wide;
+            }
+            _ => {
+                rows.push(vec![label]);
+                used = wide;
+            }
+        }
+    }
+    rows
 }
 
 /// The mark a remote card's button has before its words, as the board draws them: a plane
@@ -434,6 +480,9 @@ fn icon_button(
 pub enum Deck {
     Local(&'static str, bool),
     Remote(PostState),
+    /// A remote one's on the doc, with a reply on it that may have been posted: each such reply
+    /// opens the doc beside its own warning and Retry, so the card's own is left out.
+    Opened(PostState),
 }
 
 /// What the reviewer's own card's filled button says: "Send to" the agent its comment goes to,
@@ -479,9 +528,13 @@ fn deck_chips(deck: Deck) -> Vec<&'static str> {
         Deck::Local(send, _) => [send].into_iter().chain(LOCAL_BUTTONS).collect(),
         Deck::Remote(PostState::Draft) => DRAFT_BUTTONS.to_vec(),
         Deck::Remote(PostState::Posting) => POSTING_BUTTONS.to_vec(),
-        Deck::Remote(PostState::Failed) => FAILED_BUTTONS.to_vec(),
+        Deck::Remote(PostState::Failed | PostState::Doubted(false)) => FAILED_BUTTONS.to_vec(),
+        Deck::Remote(PostState::Doubted(true)) => {
+            [OPEN_IN_DOC].into_iter().chain(FAILED_BUTTONS).collect()
+        }
         Deck::Remote(PostState::Posted) => POSTED_BUTTONS.to_vec(),
         Deck::Remote(PostState::Theirs) => THEIRS_BUTTONS.to_vec(),
+        Deck::Opened(posting) => deck_chips(Deck::Remote(posting)),
     }
 }
 
@@ -489,15 +542,16 @@ fn deck_chips(deck: Deck) -> Vec<&'static str> {
 fn deck_menu(deck: Deck) -> &'static [&'static str] {
     match deck {
         Deck::Local(..) => &LOCAL_MENU,
-        Deck::Remote(_) => &[],
+        Deck::Remote(_) | Deck::Opened(_) => &[],
     }
 }
 
 /// The plain ones at its end: the reviewer's Edit and Delete, a posted one's Open in Doc.
 fn deck_ends(deck: Deck) -> &'static [&'static str] {
     match deck {
-        Deck::Local(..) | Deck::Remote(PostState::Draft | PostState::Failed) => &EDITS,
-        Deck::Remote(PostState::Posting) => &[],
+        Deck::Local(..)
+        | Deck::Remote(PostState::Draft | PostState::Failed | PostState::Doubted(_)) => &EDITS,
+        Deck::Remote(PostState::Posting) | Deck::Opened(_) => &[],
         Deck::Remote(PostState::Posted | PostState::Theirs) => &[OPEN_IN_DOC],
     }
 }
@@ -660,6 +714,23 @@ fn deck_flow(deck: Deck, short: bool, width: f32, measure: &dyn Measure) -> Deck
 /// 14 December).
 fn is_boxed(label: &str, deck: Deck) -> bool {
     label == MORE && matches!(deck, Deck::Local(..))
+}
+
+/// Whether a card's button is its one filled one: Send to the agent, Post to Doc or Retry,
+/// or Open in Doc where it may be on the doc already.
+fn is_main(label: &str, deck: Deck, place: (usize, usize)) -> bool {
+    let doubted = matches!(deck, Deck::Remote(PostState::Doubted(_)));
+    place == (0, 0)
+        && ((matches!(label, POST | RETRY) && !doubted)
+            || (label == OPEN_IN_DOC && doubted)
+            || (is_send(label) && matches!(deck, Deck::Local(_, true))))
+}
+
+/// Whether it's painted as what ends the row, at the card's right, and not as a chip.
+fn ends_row(label: &str, deck: Deck, place: (usize, usize)) -> bool {
+    is_boxed(label, deck)
+        || (!is_main(label, deck, place)
+            && (EDITS.contains(&label) || label == MORE || label == OPEN_IN_DOC))
 }
 
 /// A button as its label, its padded cells and the column it starts at.
@@ -946,7 +1017,9 @@ enum Line {
     Resolved(usize, bool),
     /// Over a remote doc's comments: how many of the reviewer's are posted and how many are
     /// drafts, and how many are someone else's.
-    RemoteHead(usize, usize, usize, usize),
+    /// Each row as it's written, with the others' count at its right end, or alone on the last
+    /// where the two don't fit side by side.
+    RemoteHead(String, Option<String>),
     /// A row of a card's buttons, by whose it is and where it stands: which row, the last ending
     /// the card.
     Deck(u32, Deck, usize),
@@ -961,7 +1034,8 @@ enum Line {
     /// it failed, by the reply's place.
     /// Under the reviewer's reply: its buttons, by where it stands; none for one that stays
     /// here.
-    ReplyPost(u32, usize, Option<PostState>),
+    /// Which row of them is last: they flow as a card's do.
+    ReplyPost(u32, usize, Option<PostState>, usize),
     /// A row of why a post failed, small and in the error's colour.
     Failure(String),
     /// At the top of the pane: Validate All, Polish All and Post All Drafts, those that have
@@ -1002,7 +1076,7 @@ fn unposted_why(remote: Option<&cellix_wire::review::threads::Remote>) -> Option
     match &remote.state {
         Sent::Failed { why } => Some(format!("Couldn't post it: {why}")),
         Sent::Posting if remote.doubted => {
-            Some("May have been posted. Check the document before you retry.".to_string())
+            Some("Look in the document first: Retry could post it twice.".to_string())
         }
         _ => None,
     }
@@ -1017,7 +1091,7 @@ fn remote_pill(thread: &Thread, now: u64) -> Option<(String, Words)> {
         .filter(|_| thread.author.is_empty())?;
     Some(match &remote.state {
         Sent::Draft => ("Draft, not posted yet".to_string(), Words::Unposted),
-        Sent::Posting if remote.doubted => ("May have been posted".to_string(), Words::Failed),
+        Sent::Posting if remote.doubted => (MAYBE_POSTED.to_string(), Words::Failed),
         Sent::Posting => ("Posting\u{2026}".to_string(), Words::Unposted),
         Sent::Failed { .. } => ("Not posted".to_string(), Words::Failed),
         Sent::Posted { at } => {
@@ -1273,6 +1347,54 @@ const VERDICT_DROP: f32 = 0.05;
 /// How far a card's buttons are dropped in their row, in rows, so they stand half a row
 /// under the words above them: 13 px was the tightest words-to-button gap left.
 const ACTIONS_DROP: f32 = 0.14;
+/// How far into the row under theirs they reach, dropped, in rows: nothing where a taller
+/// row has air enough under them.
+fn actions_foot(measure: &dyn Measure) -> f32 {
+    if measure.in_cells() {
+        return 0.0;
+    }
+    let (_, foot) = cellix_render::button_in_row(1.0, 1.0 / measure.row_air());
+    let drop = cellix_render::units(ACTIONS_DROP) as f32 / cellix_render::UNIT as f32;
+    (foot + drop - 1.0).max(0.0)
+}
+
+/// How far right of their cells a card's buttons are painted, in columns: two and more where
+/// a cell is 8 px and less.
+fn actions_nudge(area: Rect, view: View, measure: &dyn Measure) -> f32 {
+    across(area, view, measure).text - f32::from(area.x + SIDE + 1)
+}
+
+/// Whether column `x` is on a button laid out in `cells` from column `at` and painted `nudge`
+/// right of them. Drawn, pointed at and pressed by this one place: by its cells, the right
+/// edge of one was nothing's, or the next one's.
+fn on_button(x: f32, (cells, at): (&str, u16), nudge: f32) -> bool {
+    let start = f32::from(at) + nudge;
+    x >= start && x < start + cells.chars().count() as f32
+}
+
+/// How far Check My Review and Send, lifted, reach into the row over theirs, in rows.
+fn lifted_top(measure: &dyn Measure) -> f32 {
+    if measure.in_cells() {
+        return 0.0;
+    }
+    let (top, _) = cellix_render::button_in_row(1.0, 1.0 / measure.row_air());
+    (CHECK_LIFT - top).max(0.0)
+}
+
+/// Whether a row is of a card's buttons, `ACTIONS_DROP` down its row; a box's stand with the
+/// box's words, further down.
+fn is_dropped(line: &Line) -> bool {
+    matches!(
+        line,
+        Line::Deck(..)
+            | Line::Choices(_)
+            | Line::Addressed(_)
+            | Line::Reopen(_)
+            | Line::Send(..)
+            | Line::Rewrite(..)
+            | Line::ReplyPost(..)
+    )
+}
 /// `BOX_PADDING` in columns: how far a rewrite's words stand in from its box's edge. On cells,
 /// where there's no box, nothing.
 fn box_padding(measure: &dyn Measure) -> f32 {
@@ -2057,6 +2179,8 @@ pub struct View<'a> {
     /// The number of the file of their own that has them all meanwhile
     /// (`.cellix/threads.mine-N.json`); none where there's no such file.
     pub kept: Option<u32>,
+    /// Which docs have a link to open.
+    pub docs: Option<&'a dyn Docs>,
     /// What lays out and draws a card's Markdown, as this client has it (`markdown`): the
     /// page's layout in the terminal and on the frame route, words as written without it.
     pub markdown: &'a dyn Markdown,
@@ -2125,6 +2249,13 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
         .map(|(said, key)| (said, key.0.borrow().clone()))
         .hash(&mut hasher);
     (view.unsaved, view.kept).hash(&mut hasher);
+    // Only one that may have been posted is shown by its doc's link.
+    for thread in threads {
+        let replies = thread.replies.iter().filter_map(|r| r.remote.as_ref());
+        if (thread.remote.iter().chain(replies)).any(|remote| remote.doubted) {
+            linked(view, &thread.file).hash(&mut hasher);
+        }
+    }
     // Validate's and Polish's, by comment, in order: a map has none.
     for pending in [view.validate, view.polish] {
         let mut by: Vec<(&(u32, Option<usize>), &Pending)> =
@@ -2274,6 +2405,7 @@ impl Default for View<'_> {
             undo: None,
             unsaved: None,
             kept: None,
+            docs: None,
             markdown: &Plain,
         }
     }
@@ -3081,6 +3213,15 @@ fn head_end(area: Rect, view: View) -> (u16, f32) {
     cell_of(right)
 }
 
+/// How much further right than their cells the head's right-hand buttons are drawn, pointed at
+/// and pressed, in columns: where every letter is a cell, not at all.
+fn head_nudge(area: Rect, view: View, measure: &dyn Measure) -> f32 {
+    match measure.in_cells() {
+        true => 0.0,
+        false => head_end(area, view).1,
+    }
+}
+
 /// How far down its row the control on row `index` is painted: part of a row where it
 /// follows the kinds or a card, and not at all under the words that say no comment is
 /// open, which it's already apart from, or where every letter is a cell.
@@ -3376,10 +3517,16 @@ fn lay_out(
         let drafts = open.iter().filter(|t| t.unposted()).count();
         let posting = open
             .iter()
-            .filter(|t| posting_of(t) == Some(PostState::Posting))
+            .filter(|t| posting_of(t, view) == Some(PostState::Posting))
             .count();
-        let posted = open.len() - others - drafts - posting;
-        out.push(Line::RemoteHead(posted, posting, drafts, others));
+        // Neither posted nor a draft, for all that's known.
+        let unsure = open
+            .iter()
+            .filter(|t| matches!(posting_of(t, view), Some(PostState::Doubted(_))))
+            .count();
+        let posted = open.len() - others - drafts - posting - unsure;
+        let counts = (posted, posting, unsure, drafts, others);
+        out.extend(remote_head(head_width, counts, measure));
         out.extend(bulk_line(head_width, &open, true, view, measure));
         out.push(Line::Gap);
     } else if !open.is_empty() {
@@ -3578,7 +3725,7 @@ fn lay_out(
                 picture_lines(id, &pictures, &mut which, (view, width), &mut out);
             }
         }
-        let posting = posting_of(thread);
+        let posting = posting_of(thread, view);
         // Under its words, what Validate said of it, then Polish's words for it, each in a box
         // with its buttons; or what either is doing, or why it said nothing. Both are said of
         // the words as they are: once they change, neither is shown.
@@ -3595,7 +3742,9 @@ fn lay_out(
         // Where a post failed, why, in the agent's words or a sign-in's, in the error's
         // colour, across the card as small words go. The pill and the bar say a post is under
         // way, so the card doesn't say it a third time.
-        if let Some(said) = unposted_why(thread.remote.as_ref()).filter(|_| !short) {
+        // One that may have been posted says so on a short card too, as its Retry is there.
+        let doubted = matches!(posting, Some(PostState::Doubted(_)));
+        if let Some(said) = unposted_why(thread.remote.as_ref()).filter(|_| !short || doubted) {
             let room = small_width(width, measure);
             out.extend(wrap(&said, room, measure).into_iter().map(Line::Failure));
         }
@@ -3607,6 +3756,8 @@ fn lay_out(
                 .replies
                 .last()
                 .is_some_and(|r| rewrite(&r.text).is_some());
+        // Whether a reply's own buttons, laid out here, open the doc.
+        let mut opened = false;
         for (n, reply) in thread.replies.iter().enumerate().filter(|_| !short) {
             // A verdict reads as one: its word on a chip, who said it, then why.
             let (word, author, body) = reply_parts(reply);
@@ -3620,13 +3771,11 @@ fn lay_out(
             };
             // The reviewer's reply on a remote doc says where it stands, as a comment's
             // pill does.
-            let sent = reply_posting(reply);
+            let sent = reply_posting(reply, &thread.file, view);
             let author = match sent {
                 Some(PostState::Draft) => format!("{author} \u{b7} Draft"),
                 Some(PostState::Posting) => format!("{author} \u{b7} Posting\u{2026}"),
-                Some(PostState::Failed) if reply.remote.as_ref().is_some_and(|r| r.doubted) => {
-                    format!("{author} \u{b7} May have been posted")
-                }
+                Some(PostState::Doubted(_)) => format!("{author} \u{b7} {MAYBE_POSTED}"),
                 Some(PostState::Failed) => format!("{author} \u{b7} Not posted"),
                 Some(PostState::Posted) if reply.author == YOU => format!("{author} \u{b7} Posted"),
                 _ => author,
@@ -3678,7 +3827,9 @@ fn lay_out(
                     polished: reply.polished.as_ref(),
                 };
                 check_boxes(&said, view, width, measure, &mut out);
-                out.push(Line::ReplyPost(id, n, sent));
+                let rows = reply_post_rows(sent, width, measure).len();
+                out.extend((0..rows).map(|row| Line::ReplyPost(id, n, sent, row)));
+                opened |= sent == Some(PostState::Doubted(true));
                 // A posted reply is the doc's: nothing here changes its words there, so
                 // Polish is for it before it's posted.
                 if sent == Some(PostState::Posted) {
@@ -3725,6 +3876,11 @@ fn lay_out(
         let writing = draft.filter(|d| d.thread == Some(id));
         // On a remote doc, by where it stands; resolved there, it's answered still.
         let deck = match posting {
+            // Each reply that may have been posted has its own, beside its warning and its
+            // Retry; the card's plain one, to the same place, gives way (claude-1).
+            Some(posting @ (PostState::Posted | PostState::Theirs)) if opened => {
+                Some(Deck::Opened(posting))
+            }
             Some(posting) => Some(Deck::Remote(posting)),
             None if thread.resolved || suggested || thread.addressed_by().is_some() => None,
             // Send is the card's one filled button until it has gone: while the card waits on
@@ -3760,6 +3916,57 @@ fn lay_out(
     if resolved.0 > 0 && !unfolded {
         out.push(Line::Resolved(resolved.0, false));
         out.push(Line::Gap);
+    }
+    out
+}
+
+/// The head of a remote doc's comments, over `head_width` columns, by how many of the reviewer's
+/// are posted, being posted, maybe posted and drafts, and how many are others': on one row
+/// where both fit with air between them, else the others' on a row of their own. Drawn over
+/// each other, neither count could be read (codex-review).
+fn remote_head(
+    head_width: f32,
+    (posted, posting, unsure, drafts, others): (usize, usize, usize, usize, usize),
+    measure: &dyn Measure,
+) -> Vec<Line> {
+    let mut yours = vec![format!("Yours: {posted} posted")];
+    if posting > 0 {
+        yours.push(format!("{posting} posting"));
+    }
+    if unsure > 0 {
+        yours.push(format!("{unsure} unsure"));
+    }
+    yours.push(format!(
+        "{drafts} {}",
+        if drafts == 1 { "draft" } else { "drafts" }
+    ));
+    // As it's drawn: from a card's words' edge to its other, inside the head's own.
+    let width = head_width - 2.0 * crate::measures::card_inset(measure);
+    let columns = |words: &str| {
+        // The cells hold a letter each, whatever is painted over them.
+        measure
+            .width(words, small())
+            .max(words.chars().count() as f32)
+    };
+    let mut rows: Vec<String> = Vec::new();
+    for count in yours {
+        match rows.last_mut() {
+            Some(row) if columns(&format!("{row} \u{b7} {count}")) <= width => {
+                row.push_str(&format!(" \u{b7} {count}"));
+            }
+            _ => rows.push(count),
+        }
+    }
+    let theirs = format!("Others: {others}");
+    let last = rows.pop().unwrap_or_default();
+    let mut out: Vec<Line> = (rows.into_iter())
+        .map(|row| Line::RemoteHead(row, None))
+        .collect();
+    if columns(&last) + 2.0 + columns(&theirs) <= width {
+        out.push(Line::RemoteHead(last, Some(theirs)));
+    } else {
+        out.push(Line::RemoteHead(last, None));
+        out.push(Line::RemoteHead(String::new(), Some(theirs)));
     }
     out
 }
@@ -4217,15 +4424,16 @@ pub fn input_place(
     Some(start + at)
 }
 
-/// What a press at column `x`, row `y` lands on. `fine_y` is the row with its fraction,
-/// where the terminal says, and the row's middle where it doesn't.
+/// What a press at column `fine_x`, row `y` lands on. `fine_x` is the column with its
+/// fraction, where the terminal says, and `fine_y` the row, its middle where it doesn't.
 pub fn hit(
     area: Rect,
     shown: Shown,
     top: usize,
-    (x, y, fine_y): (u16, u16, f32),
+    (fine_x, y, fine_y): (f32, u16, f32),
     measure: &dyn Measure,
 ) -> Option<Hit> {
+    let x = fine_x as u16;
     let width = text_width(area, shown.4, measure);
     let all = lines(shown, width, measure);
     let top = top.min(last_of(all.len(), area.h));
@@ -4237,6 +4445,32 @@ pub fn hit(
     // A control painted part of a row down is pressed where it's painted: not on the top
     // of its own row, and on the top of the row under it.
     let within = (fine_y - f32::from(y)).clamp(0.0, 1.0);
+    // The foot of a card's button is in the row under its own, where another may stand at the
+    // same columns: a press on the foot of Open in Doc was Retry's under it, and posted what
+    // may have been posted (codex-review). It's the button's over it, or nothing: those of
+    // this row are painted further down.
+    if within < actions_foot(measure) {
+        let over = row.checked_sub(1).and_then(|over| all.get(over));
+        if y > area.y && over.is_some_and(is_dropped) {
+            let middle = (fine_x, y - 1, f32::from(y) - 0.5);
+            if let Some(pressed) = hit(area, shown, top, middle, measure) {
+                return Some(pressed);
+            }
+        }
+        if all.get(row).is_some_and(is_dropped) {
+            return None;
+        }
+    }
+    // The top of one that's lifted is in the row over its own: Send's was Check My Review's.
+    let lifted = matches!(all.get(row + 1), Some(Line::Check(..) | Line::Deliver(_)));
+    if lifted && within > 1.0 - lifted_top(measure) {
+        // Past the pane's foot it isn't drawn, and what's empty there presses nothing: it was
+        // Send's, never shown (codex-review).
+        if y + 1 >= area.bottom() {
+            return None;
+        }
+        row += 1;
+    }
     if within < control_drop(&all, row, measure) {
         return None;
     }
@@ -4247,22 +4481,35 @@ pub fn hit(
     }
     let view = shown.4;
     let a = across(area, view, measure);
+    let nudge = actions_nudge(area, view, measure);
     match all.get(row)? {
         Line::Deck(id, deck, row) => {
             let short = is_short(*id, shown.1, view);
-            let (rows, _) = deck_rows(area, (*deck, short), view, measure);
+            let (rows, at_end) = deck_rows(area, (*deck, short), view, measure);
             let pressed = rows
                 .into_iter()
                 .nth(*row)?
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .enumerate()
+                .find(|(index, (label, cells, at))| {
+                    let by = match ends_row(label, *deck, (*row, *index)) {
+                        true => at_end,
+                        false => nudge,
+                    };
+                    on_button(fine_x, (cells, *at), by)
+                })
+                .map(|(_, placed)| placed);
             Some(deck_hit(pressed?.0, *id))
         }
-        Line::ReplyPost(id, n, posting) => {
-            let pressed = row_of(area, reply_post_labels(*posting), measure)
+        Line::ReplyPost(id, n, posting, row) => {
+            let labels = reply_post_rows(*posting, width, measure)
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .nth(*row)?;
+            let pressed = row_of(area, &labels, measure)
+                .into_iter()
+                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             Some(match pressed?.0 {
+                OPEN_IN_DOC => Hit::OpenInDoc(*id),
                 COPY => Hit::CopyWords(*id, Some(*n)),
                 VALIDATE => Hit::Validate(*id, Some(*n)),
                 POLISH => Hit::Polish(*id, Some(*n)),
@@ -4272,7 +4519,7 @@ pub fn hit(
         Line::BoxChoice(id, boxed, reply) => {
             let pressed = box_row(area, *boxed, measure)
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             Some(match pressed?.0 {
                 USE_THIS => Hit::UsePolish(*id, *reply),
                 DISMISS => Hit::DismissValidation(*id, *reply),
@@ -4283,7 +4530,7 @@ pub fn hit(
         Line::Send(_, label) => {
             let pressed = row_of(area, &[label, CANCEL], measure)
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             match pressed?.0 {
                 CANCEL => Some(Hit::Cancel),
                 _ => Some(Hit::Send),
@@ -4292,7 +4539,7 @@ pub fn hit(
         Line::Choices(id) => {
             let pressed = row_of(area, &CHOICES, measure)
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             match pressed?.0 {
                 "Keep" => Some(Hit::Keep(*id)),
                 "Reply" => Some(Hit::Reply(*id)),
@@ -4305,7 +4552,7 @@ pub fn hit(
                 .nth(*row)?;
             let pressed = row_of(area, &labels, measure)
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             match pressed?.0 {
                 ACCEPT_REWRITE => Some(Hit::AcceptRewrite(*id)),
                 APPLY_REWRITE => Some(Hit::Apply(*id)),
@@ -4314,7 +4561,7 @@ pub fn hit(
         }
         Line::Check(..) => {
             let (cells, at) = check_button(area, view, measure);
-            (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::Check)
+            on_button(fine_x, (&cells, at), head_nudge(area, view, measure)).then_some(Hit::Check)
         }
         line @ (Line::Suggestions(_, _, true) | Line::Settle) => {
             let placed = if matches!(line, Line::Settle) {
@@ -4355,7 +4602,7 @@ pub fn hit(
         }
         Line::Deliver(count) => {
             let (cells, at) = deliver_button(area, (*count, shown.2), view, measure);
-            (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::SendAll)
+            on_button(fine_x, (&cells, at), head_nudge(area, view, measure)).then_some(Hit::SendAll)
         }
         Line::Sort(addressed) => {
             if let Some((cells, at)) = resolve_all(area, (*addressed, view), measure)
@@ -4370,7 +4617,7 @@ pub fn hit(
         Line::Addressed(id) => {
             let pressed = row_of(area, &ADDRESSED_BUTTONS, measure)
                 .into_iter()
-                .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
+                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             match pressed?.0 {
                 "Resolve" => Some(Hit::Resolve(*id)),
                 _ => Some(Hit::NotDone(*id)),
@@ -4427,7 +4674,7 @@ pub fn hit(
         }
         Line::Reopen(id) => {
             let (_, cells, at) = row_of(area, &REOPEN, measure).pop()?;
-            (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::Reopen(*id))
+            on_button(fine_x, (&cells, at), nudge).then_some(Hit::Reopen(*id))
         }
         Line::Resolved(count, shown) => {
             let (cells, at) = resolved_button(area, *count, *shown, measure);
@@ -4719,7 +4966,13 @@ pub fn draw(
                         (card, offered_edge)
                     } else if matches!(
                         line,
-                        Line::Deck(_, Deck::Remote(PostState::Draft | PostState::Failed), _)
+                        Line::Deck(
+                            _,
+                            Deck::Remote(
+                                PostState::Draft | PostState::Failed | PostState::Doubted(_)
+                            ),
+                            _
+                        )
                     ) {
                         // A remote draft is yours to post still: ringed in the accent.
                         (card, theme.accent)
@@ -4743,7 +4996,10 @@ pub fn draw(
     // A card's words are laid out from this cell, and painted from `a.text`; its buttons are
     // laid out in whole cells from it, and painted as far right of them.
     let text_x = side + 1;
-    let nudge = a.text - f32::from(text_x);
+    let nudge = actions_nudge(area, view, measure);
+    let on_its_button = |y: u16, cells: &str, x: u16, nudge: f32| {
+        hover.is_some_and(|h| h.1 == y && on_button(f32::from(h.0) + 0.5, (cells, x), nudge))
+    };
     // What's being written stands in a box with the tools under it, as a field does: on the
     // card's columns, with its words a field's padding inside it.
     let pad = field_pad(measure);
@@ -4899,17 +5155,7 @@ pub fn draw(
             grid.lift_since(from, -note_drop(measure));
             continue;
         }
-        let actions = matches!(
-            line,
-            Line::Deck(..)
-                | Line::Choices(_)
-                | Line::Addressed(_)
-                | Line::Reopen(_)
-                | Line::Send(..)
-                | Line::Rewrite(..)
-                | Line::ReplyPost(..)
-                | Line::BoxChoice(..)
-        );
+        let actions = is_dropped(line) || matches!(line, Line::BoxChoice(..));
         match line {
             Line::Kinds(kinds) => {
                 // As the coverage strip's pills are: outlined and quiet, the one picked in the
@@ -5421,8 +5667,22 @@ pub fn draw(
                     at += name.chars().count() as u16;
                 }
                 let rest = named.map_or(author.as_str(), |(name, _)| &author[name.len()..]);
+                // That a reply may have been posted is in the warning's colour, as a comment's
+                // pill is: grey as its age, it was easily passed over (claude-1).
+                let unsure = rest.strip_suffix(MAYBE_POSTED).filter(|_| *own);
+                let rest = unsure.unwrap_or(rest);
                 grid.label_at(x, at, y, rest, muted, right, SMALL);
                 grid.drop_last(VERDICT_DROP);
+                if unsure.is_some() {
+                    let warned = Style {
+                        fg: theme.error,
+                        ..muted
+                    };
+                    let x = x + measure.width(rest, small());
+                    let at = at + rest.chars().count() as u16;
+                    grid.label_at(x, at, y, MAYBE_POSTED, warned, right, SMALL);
+                    grid.drop_last(VERDICT_DROP);
+                }
                 // Edit and Delete for the reply the pointer is on, plain words at the row's
                 // end as the comment's own are: only Delete for an agent's, whose words aren't
                 // the reviewer's to change.
@@ -5562,7 +5822,8 @@ pub fn draw(
                 grid.panel(ground, 0, Some(body.bg), None);
                 // Quiet, as every button on the pane is: filled, it was a second blue button
                 // in view with a rewrite's Accept Rewrite, the one a card offers first.
-                let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                let by = head_nudge(area, view, measure);
+                let on_it = on_its_button(y, &cells, x, by);
                 let fill = theme.secondary(body.bg, on_it);
                 let style = Style {
                     bg: fill,
@@ -5746,7 +6007,8 @@ pub fn draw(
                 let from = grid.painted_so_far();
                 let (cells, x) = deliver_button(area, (*count, shown_agent), view, measure);
                 let width = cells.chars().count() as u16;
-                let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                let by = head_nudge(area, view, measure);
+                let on_it = on_its_button(y, &cells, x, by);
                 let fill = theme.secondary(body.bg, on_it);
                 let ground = Bounds::cells(f32::from(x), f32::from(y), f32::from(width), 1.0);
                 grid.panel(ground, 0, Some(body.bg), None);
@@ -5819,8 +6081,7 @@ pub fn draw(
                     .into_iter()
                     .nth(*row);
                 for (label, cells, x) in row_of(area, &labels.unwrap_or_default(), measure) {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                    let on_it = on_its_button(y, &cells, x, nudge);
                     // Accept Rewrite is the card's one primary, filled, as the answer a dialog
                     // offers first is; the other two are quiet. All three quiet, Accept Rewrite
                     // read as one choice among equals under a filled Check My Review, which is
@@ -5846,8 +6107,7 @@ pub fn draw(
             Line::Choices(_) => {
                 // Keep, Reply and Dismiss: the first two answer it, the last drops it.
                 for (label, cells, x) in row_of(area, &CHOICES, measure) {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                    let on_it = on_its_button(y, &cells, x, nudge);
                     // Neither is the panel's main action, so both are the one quiet kind, with
                     // its hover: Dismiss was plain words beside a filled Keep.
                     let fill = theme.secondary(card, on_it);
@@ -5862,8 +6122,7 @@ pub fn draw(
             Line::Send(_, label) => {
                 // What's being written is the one thing under way, so its button is filled.
                 for (name, cells, x) in row_of(area, &[label, CANCEL], measure) {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                    let on_it = on_its_button(y, &cells, x, nudge);
                     let main = name != CANCEL;
                     let fill = if main {
                         theme.button
@@ -5880,8 +6139,7 @@ pub fn draw(
             }
             Line::Reopen(_) => {
                 for (label, cells, x) in row_of(area, &REOPEN, measure) {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                    let on_it = on_its_button(y, &cells, x, nudge);
                     let fill = theme.secondary(card, on_it);
                     let style = Style {
                         bg: fill,
@@ -5932,8 +6190,7 @@ pub fn draw(
             }
             Line::Addressed(_) => {
                 for (label, cells, x) in row_of(area, &ADDRESSED_BUTTONS, measure) {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                    let on_it = on_its_button(y, &cells, x, nudge);
                     let fill = theme.secondary(card, on_it);
                     let style = Style {
                         bg: fill,
@@ -5943,16 +6200,9 @@ pub fn draw(
                     grid.button(x, y, &cells, label, fill, style);
                 }
             }
-            Line::RemoteHead(posted, posting, drafts, others) => {
-                let draft_word = if *drafts == 1 { "draft" } else { "drafts" };
-                let mut yours = format!("Yours: {posted} posted");
-                if *posting > 0 {
-                    yours.push_str(&format!(" \u{b7} {posting} posting"));
-                }
-                yours.push_str(&format!(" \u{b7} {drafts} {draft_word}"));
-                grid.label_at(a.text, text_x, y, &yours, dim, right, SMALL);
-                let theirs = format!("Others: {others}");
-                let x = a.end - measure.width(&theirs, small());
+            Line::RemoteHead(yours, theirs) => {
+                grid.label_at(a.text, text_x, y, yours, dim, right, SMALL);
+                let Some(theirs) = theirs else { continue };
                 let quiet = Style {
                     // A step quieter than the head's words, with a 4.5 to 1 floor on the
                     // sidebar's ground: half a step from the words was 3.55 to 1 in light.
@@ -5963,32 +6213,35 @@ pub fn draw(
                     ),
                     ..dim
                 };
+                if yours.is_empty() {
+                    grid.label_at(a.text, text_x, y, theirs, quiet, right, SMALL);
+                    continue;
+                }
+                let x = a.end - measure.width(theirs, small());
                 // Its words end on the card's right edge; its cells, a letter each, end at the
                 // pane's text edge, or the last letters were cut where small words are narrow.
                 let cells = right.saturating_sub(theirs.chars().count() as u16);
                 let cell = (x.floor() as u16).min(cells);
-                grid.label_at(x, cell, y, &theirs, quiet, right, SMALL);
+                grid.label_at(x, cell, y, theirs, quiet, right, SMALL);
             }
             Line::Deck(id, deck, row) => {
                 // All quiet, on the card's own colour, which a lit card's tint is, but Post to
-                // Doc or Retry, the one thing to do with a draft, filled; Edit, Delete and Open
+                // Doc or Retry, the one thing to do with a draft, or Open in Doc where it may be
+                // there already, filled; Edit, Delete and Open
                 // in Doc plain words until pointed at, at the last row's end.
                 let card = card_fill(*id);
                 let short = is_short(*id, draft, view);
                 let (rows, at_end) = deck_rows(area, (*deck, short), view, measure);
                 let placed = rows.into_iter().nth(*row).unwrap_or_default();
-                let first = *row == 0;
                 for (index, (label, cells, x)) in placed.into_iter().enumerate() {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
-                    // Send to the agent is the reviewer's own card's one filled button.
-                    let main = first
-                        && index == 0
-                        && (matches!(label, POST | RETRY)
-                            || (is_send(label) && matches!(deck, Deck::Local(_, true))));
+                    let by = match ends_row(label, *deck, (*row, index)) {
+                        true => at_end,
+                        false => nudge,
+                    };
+                    let on_it = on_its_button(y, &cells, x, by);
+                    let main = is_main(label, *deck, (*row, index));
                     let boxed = is_boxed(label, *deck);
-                    let plain =
-                        !boxed && (EDITS.contains(&label) || label == MORE || label == OPEN_IN_DOC);
+                    let plain = !boxed && ends_row(label, *deck, (*row, index));
                     let fill = match (main, on_it, plain) {
                         (true, true, _) => theme.quiet_button(theme.button),
                         (true, false, _) => theme.button,
@@ -6018,17 +6271,26 @@ pub fn draw(
                     } else {
                         grid.button(x, y, &cells, label, fill, style);
                     }
-                    grid.nudge_since(drawn, if plain || boxed { at_end } else { nudge });
+                    grid.nudge_since(drawn, by);
                 }
             }
-            Line::ReplyPost(_, _, posting) => {
-                for (index, (label, cells, x)) in row_of(area, reply_post_labels(*posting), measure)
-                    .into_iter()
-                    .enumerate()
+            Line::ReplyPost(id, _, posting, row) => {
+                // On the card's own colour, as its other buttons are.
+                let card = card_fill(*id);
+                let rows = reply_post_rows(*posting, width, measure);
+                let labels = rows.into_iter().nth(*row).unwrap_or_default();
+                for (index, (label, cells, x)) in
+                    row_of(area, &labels, measure).into_iter().enumerate()
                 {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
-                    let main = index == 0 && matches!(label, POST_REPLY | RETRY);
+                    let on_it = on_its_button(y, &cells, x, nudge);
+                    let doubted = matches!(posting, Some(PostState::Doubted(_)));
+                    let main = (*row, index) == (0, 0)
+                        && match label {
+                            POST_REPLY => true,
+                            RETRY => !doubted,
+                            OPEN_IN_DOC => doubted,
+                            _ => false,
+                        };
                     let fill = match (main, on_it) {
                         (true, true) => theme.quiet_button(theme.button),
                         (true, false) => theme.button,
@@ -6090,8 +6352,7 @@ pub fn draw(
                 for (index, (label, cells, x)) in
                     box_row(area, *boxed, measure).into_iter().enumerate()
                 {
-                    let width = cells.chars().count() as u16;
-                    let on_it = hover.is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
+                    let on_it = on_its_button(y, &cells, x, nudge);
                     // Use This a quiet button; Keep Mine and Dismiss plain words until pointed
                     // at.
                     let quiet = filled && index == 0;
@@ -6361,12 +6622,618 @@ mod tests {
                         })
                     }
                     .unwrap_or_else(|| panic!("{what}: no ⋯ painted"));
-                    let press = (x, y as u16, y);
+                    let press = (f32::from(x) + 0.5, y as u16, y);
                     assert_eq!(
                         hit(area, shown, 0, press, measure),
                         Some(Hit::More(1)),
                         "{what}"
                     );
+                }
+            }
+        }
+    }
+
+    use cellix_wire::review::threads::Sent;
+
+    #[derive(Debug)]
+    struct Linked(bool);
+    impl Docs for Linked {
+        fn has_link(&self, _: &str) -> bool {
+            self.0
+        }
+    }
+
+    /// One of the reviewer's comments on a remote doc, `state` as its post stands, or its
+    /// reply's.
+    fn on_a_doc(id: u32, state: &str, reply: bool) -> Thread {
+        let posted = r#"{"state":{"is":"posted","at":1}}"#;
+        let (own, replies) = if reply {
+            let said = format!(r#"[{{"author":"{YOU}","text":"Under it","remote":{state}}}]"#);
+            (posted, said)
+        } else {
+            (state, "[]".to_string())
+        };
+        let mut thread: Thread = serde_json::from_str(&format!(
+            r#"{{"id":{id},"file":"a.md","line":1,"quote":"","text":"Mine","remote":{own},"replies":{replies}}}"#
+        ))
+        .unwrap();
+        // Never in the file: it's this program that can't know.
+        let its = thread.replies.iter_mut().map(|r| &mut r.remote);
+        for remote in its.chain([&mut thread.remote]).flatten() {
+            remote.doubted = state == DOUBTED && remote.state == Sent::Posting;
+        }
+        thread
+    }
+
+    const DOUBTED: &str = r#"{ "state": {"is":"posting"} }"#;
+
+    /// A card of a comment that may have been posted says to look in the document first
+    /// wherever it can be posted again, a short one too, whose Retry is on it or behind its
+    /// "\u{22ef}" (codex-review).
+    #[test]
+    fn a_retry_that_could_post_twice_is_never_without_its_warning() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let thread = on_a_doc(1, DOUBTED, false);
+        let threads = [&thread];
+        for measure in measures {
+            for (link, lit) in [
+                (true, None),
+                (false, None),
+                (true, Some(1)),
+                (false, Some(1)),
+            ] {
+                for width in 24..80 {
+                    let docs = Linked(link);
+                    let view = View {
+                        compact: true,
+                        lit,
+                        docs: Some(&docs),
+                        ..View::default()
+                    };
+                    let shown: Shown = (&threads, None, "", (0, false), view);
+                    let area = Rect::new(0, 0, width, 40);
+                    let what = format!("{width} columns, link {link}, {lit:?}");
+                    let all = lines(shown, text_width(area, view, measure), measure);
+                    let deck = all.iter().find_map(|line| match line {
+                        Line::Deck(1, deck, _) => Some(*deck),
+                        _ => None,
+                    });
+                    assert_eq!(deck, Some(Deck::Remote(PostState::Doubted(link))), "{what}");
+                    let said: Vec<&str> = (all.iter())
+                        .filter_map(|line| match line {
+                            Line::Failure(words) => Some(words.trim()),
+                            _ => None,
+                        })
+                        .collect();
+                    let why = "Look in the document first: Retry could post it twice.";
+                    assert_eq!(said.join(" "), why, "{what}");
+                }
+            }
+        }
+    }
+
+    /// The buttons on a card in the pixels, as each is painted: pressed at its edges, at its
+    /// foot and in its middle it does the same, whatever stands beside it or under it, on every
+    /// kind of card, from narrow to wide. A foot reached into the row under it, whose button took
+    /// the press, and an edge past the button's cells.
+    #[test]
+    fn a_cards_button_is_pressed_where_its_painted() {
+        const DRAFT: &str = r#"{"state":{"is":"draft"}}"#;
+        const FAILED: &str = r#"{"state":{"is":"failed","why":"away"}}"#;
+        let local = |more: &str| -> Thread {
+            serde_json::from_str(&format!(
+                r#"{{"id":1,"file":"a.md","line":1,"quote":"","text":"Mine"{more}}}"#
+            ))
+            .unwrap()
+        };
+        let mut under_a_draft = on_a_doc(1, DRAFT, true);
+        under_a_draft.remote = on_a_doc(1, DRAFT, false).remote;
+        let mut two = on_a_doc(1, DOUBTED, true);
+        two.replies.extend(on_a_doc(1, DOUBTED, true).replies);
+        let rewrite = r#","replies":[{"author":"Claude","text":"Rewrite: Said better"}]"#;
+        let cards = [
+            on_a_doc(1, DOUBTED, false),
+            on_a_doc(1, DOUBTED, true),
+            two,
+            on_a_doc(1, DRAFT, false),
+            on_a_doc(1, FAILED, false),
+            on_a_doc(1, DRAFT, true),
+            under_a_draft,
+            local(""),
+            local(rewrite),
+        ];
+        let docs = Linked(true);
+        let mut feet = 0;
+        for (cell, step) in [((17, 37), 4), ((8, 18), 11), ((6, 13), 11)] {
+            let measure = cellix_render::FontMeasure::new(cell.0, cell.1);
+            for (card, thread) in cards.iter().enumerate() {
+                let threads = [thread];
+                let widths = (24..110).step_by(step);
+                for (width, compact) in widths.flat_map(|w| [(w, false), (w, true)]) {
+                    let view = View {
+                        compact,
+                        docs: Some(&docs),
+                        send: Some(2),
+                        ..View::default()
+                    };
+                    let shown: Shown = (&threads, None, "Claude", (0, false), view);
+                    let area = Rect::new(2, 3, width, 60);
+                    let mut grid = Grid::new(width + 4, 66, Style::default());
+                    draw(
+                        &mut grid,
+                        area,
+                        shown,
+                        0,
+                        None,
+                        (&measure, &Theme::default()),
+                    );
+                    let unit = cellix_render::UNIT as f32;
+                    for region in grid.regions() {
+                        if !matches!(region.kind, cellix_render::RegionKind::Button(_)) {
+                            continue;
+                        }
+                        let its = region.bounds;
+                        let (left, wide) = (its.x as f32 / unit, its.w as f32 / unit);
+                        let (top, tall) = (its.y as f32 / unit, its.h as f32 / unit);
+                        let at = |x: f32, y: f32| hit(area, shown, 0, (x, y as u16, y), &measure);
+                        let middle = at(left + wide / 2.0, top + tall / 2.0);
+                        let what = format!("{cell:?}, card {card}, {width}, {compact}, {region:?}");
+                        assert!(middle.is_some(), "{what}");
+                        let foot = top + tall - 0.01;
+                        feet += usize::from(foot as u16 > top as u16);
+                        for x in [left + 0.05, left + wide / 2.0, left + wide - 0.05] {
+                            for y in [top + 0.05, top + tall / 2.0, foot] {
+                                assert_eq!(at(x, y), middle, "{x}, {y}: {what}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(feet > 200, "{feet} reach into the row under theirs");
+    }
+
+    /// Check My Review on the pane's last row, with Send under it and so never drawn: the strip
+    /// at the row's foot, where Send's lifted top would be, presses nothing, and it sent the
+    /// comments (codex-review). A row taller, Send is there and has its press, and both are
+    /// pressed to the edges they're painted to.
+    #[test]
+    fn a_send_that_isnt_drawn_is_never_pressed() {
+        let measure = cellix_render::FontMeasure::new(17, 37);
+        let thread: Thread =
+            serde_json::from_str(r#"{"id":1,"file":"a.md","line":1,"quote":"","text":"Mine"}"#)
+                .unwrap();
+        let threads = [&thread];
+        for edge in [0.0, 0.5] {
+            let view = View {
+                send: Some(1),
+                edge,
+                ..View::default()
+            };
+            let shown: Shown = (&threads, None, "", (0, false), view);
+            let tall = Rect::new(0, 0, 60, 60);
+            let all = lines(shown, text_width(tall, view, &measure), &measure);
+            let check = all.iter().position(|l| matches!(l, Line::Check(..)));
+            let check = check.unwrap() as u16;
+            assert!(matches!(all[check as usize + 1], Line::Deliver(1)));
+            let painted = |rows: u16| {
+                let area = Rect::new(0, 0, 60, rows);
+                let mut grid = Grid::new(60, 60, Style::default());
+                draw(
+                    &mut grid,
+                    area,
+                    shown,
+                    0,
+                    None,
+                    (&measure, &Theme::default()),
+                );
+                let unit = cellix_render::UNIT as f32;
+                let buttons = grid.regions().iter().filter(|region| {
+                    matches!(region.kind, cellix_render::RegionKind::Button(_))
+                        && region.bounds.x as f32 / unit > 20.0
+                        && (region.bounds.y as f32 / unit) < f32::from(check + 2) - 0.3
+                });
+                let place = |b: Bounds| (b.x as f32 / unit, (b.x + b.w) as f32 / unit);
+                buttons.map(|b| place(b.bounds)).collect::<Vec<_>>()
+            };
+            let press = |rows: u16, x: f32, y: f32| {
+                hit(
+                    Rect::new(0, 0, 60, rows),
+                    shown,
+                    0,
+                    (x, y as u16, y),
+                    &measure,
+                )
+            };
+            let strip = f32::from(check) + 0.95;
+            let middle = f32::from(check) + 0.4;
+            let cut = painted(check + 1);
+            assert_eq!(cut.len(), 1, "Check My Review alone, {edge}");
+            let (left, right) = cut[0];
+            let mut x = 0.5;
+            while x < 60.0 {
+                assert_eq!(press(check + 1, x, strip), None, "column {x}, {edge}");
+                x += 0.5;
+            }
+            for x in [left + 0.05, right - 0.05] {
+                assert_eq!(press(check + 1, x, middle), Some(Hit::Check), "{x}, {edge}");
+            }
+            let whole = painted(check + 2);
+            assert_eq!(whole.len(), 2, "and Send under it, {edge}");
+            let (left, right) = whole[1];
+            for x in [left + 0.05, right - 0.05] {
+                for y in [strip, middle + 1.0] {
+                    assert_eq!(
+                        press(check + 2, x, y),
+                        Some(Hit::SendAll),
+                        "{x}, {y}, {edge}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Copy alone on a draft reply's last row, over the wider Post to Doc (codex-review): the
+    /// column past Copy's cells is Copy's still, as it's painted there, and one past what's
+    /// painted is nothing's at its foot. Both posted the comment.
+    #[test]
+    fn the_edge_of_copy_never_posts_whats_under_it() {
+        const DRAFT: &str = r#"{"state":{"is":"draft"}}"#;
+        let measure = cellix_render::FontMeasure::new(8, 18);
+        let mut thread = on_a_doc(1, DRAFT, true);
+        thread.remote = on_a_doc(1, DRAFT, false).remote;
+        let threads = [&thread];
+        let docs = Linked(true);
+        let view = View {
+            docs: Some(&docs),
+            ..View::default()
+        };
+        let shown: Shown = (&threads, None, "", (0, false), view);
+        let area = Rect::new(0, 0, 24, 60);
+        let inside = text_width(area, view, &measure);
+        let all = lines(shown, inside, &measure);
+        let last = |line: &Line| matches!(line, Line::ReplyPost(..));
+        let copy = all.iter().rposition(last).unwrap();
+        let Line::ReplyPost(_, _, posting, row) = &all[copy] else {
+            unreachable!()
+        };
+        let labels = reply_post_rows(*posting, inside, &measure)[*row].clone();
+        assert_eq!(labels, [COPY]);
+        let post = copy + 1;
+        assert!(matches!(all[post], Line::Deck(_, _, 0)), "right under it");
+        let (_, cells, start) = row_of(area, &labels, &measure).remove(0);
+        let past = f32::from(start) + cells.chars().count() as f32;
+        let at = |x: f32, y: f32| hit(area, shown, 0, (x, y as u16, y), &measure);
+        let foot = post as f32 + 0.02;
+        let copied = Some(Hit::CopyWords(1, Some(0)));
+        assert_eq!(at(past + 0.5, foot), copied);
+        assert_eq!(at(past + 0.5, copy as f32 + 0.5), copied);
+        assert_eq!(at(past + 2.5, foot), None);
+        assert_eq!(at(past + 2.5, post as f32 + 0.5), Some(Hit::Post(1, None)));
+        assert_eq!(at(past - 1.0, post as f32 + 0.5), Some(Hit::Post(1, None)));
+    }
+
+    /// The very press that posted it again (codex-review): the foot of Open in Doc at 24
+    /// columns, with Retry in the row under it. And Retry's own middle is Retry's.
+    #[test]
+    fn the_foot_of_open_in_doc_never_posts_again() {
+        let measure = cellix_render::FontMeasure::new(17, 37);
+        for reply in [None, Some(0)] {
+            let thread = on_a_doc(1, DOUBTED, reply.is_some());
+            let threads = [&thread];
+            let docs = Linked(true);
+            let view = View {
+                docs: Some(&docs),
+                ..View::default()
+            };
+            let shown: Shown = (&threads, None, "", (0, false), view);
+            let area = Rect::new(0, 0, 24, 60);
+            let all = lines(shown, text_width(area, view, &measure), &measure);
+            let row = |which: usize| {
+                all.iter().position(|line| match line {
+                    Line::Deck(_, _, row) => reply.is_none() && *row == which,
+                    Line::ReplyPost(_, _, _, row) => reply.is_some() && *row == which,
+                    _ => false,
+                })
+            };
+            let (open, retry) = (row(0).unwrap() as u16, row(1).unwrap() as u16);
+            assert_eq!(retry, open + 1);
+            let at = |y: u16, within: f32| {
+                let press = (f32::from(area.x) + 7.5, y, f32::from(y) + within);
+                hit(area, shown, 0, press, &measure)
+            };
+            assert_eq!(at(open, 0.5), Some(Hit::OpenInDoc(1)));
+            assert_eq!(at(open + 1, 0.02), Some(Hit::OpenInDoc(1)), "{reply:?}");
+            assert_eq!(at(retry, 0.5), Some(Hit::Post(1, reply)));
+        }
+    }
+
+    /// Of two replies that may both have been posted, each has its own warning, its own Open in
+    /// Doc and a Retry that posts it and not the other; the card's own Open in Doc is left out.
+    #[test]
+    fn each_reply_that_may_have_been_posted_is_retried_by_itself() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let mut thread = on_a_doc(1, DOUBTED, true);
+        thread.replies.extend(on_a_doc(1, DOUBTED, true).replies);
+        let threads = [&thread];
+        let docs = Linked(true);
+        for measure in measures {
+            for width in 24..100 {
+                let view = View {
+                    docs: Some(&docs),
+                    ..View::default()
+                };
+                let shown: Shown = (&threads, None, "", (0, false), view);
+                let area = Rect::new(0, 0, width, 60);
+                let inside = text_width(area, view, measure);
+                let mut pressed = Vec::new();
+                let mut warned = Vec::new();
+                for (y, line) in lines(shown, inside, measure).iter().enumerate() {
+                    match line {
+                        Line::Failure(words) => warned.push(words.trim().to_string()),
+                        Line::ReplyPost(_, _, posting, row) => {
+                            let labels = &reply_post_rows(*posting, inside, measure)[*row];
+                            for (label, _, x) in row_of(area, labels, measure) {
+                                let press = (f32::from(x) + 1.5, y as u16, y as f32 + 0.5);
+                                pressed.push((label, hit(area, shown, 0, press, measure)));
+                            }
+                        }
+                        Line::Deck(_, deck, _) => {
+                            assert_eq!(*deck, Deck::Opened(PostState::Posted), "{width}");
+                        }
+                        _ => {}
+                    }
+                }
+                let its = |n| {
+                    [
+                        (OPEN_IN_DOC, Some(Hit::OpenInDoc(1))),
+                        (RETRY, Some(Hit::Post(1, Some(n)))),
+                        (COPY, Some(Hit::CopyWords(1, Some(n)))),
+                    ]
+                };
+                assert_eq!(pressed, [its(0), its(1)].concat(), "{width}");
+                let why = "Look in the document first: Retry could post it twice.";
+                assert_eq!(warned.join(" "), format!("{why} {why}"), "{width}");
+            }
+        }
+    }
+
+    /// A card's own Open in Doc gives way to that of a reply that may have been posted, and
+    /// stands where the reply isn't shown or has none (claude-1).
+    #[test]
+    fn a_cards_open_in_doc_gives_way_to_its_replys() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let mut theirs = on_a_doc(1, DOUBTED, true);
+        theirs.author = "Ann".to_string();
+        for (thread, posting) in [
+            (on_a_doc(1, DOUBTED, true), PostState::Posted),
+            (theirs, PostState::Theirs),
+        ] {
+            let threads = [&thread];
+            for measure in measures {
+                for (link, compact) in [(true, false), (false, false), (true, true)] {
+                    for width in 24..100 {
+                        let docs = Linked(link);
+                        let view = View {
+                            compact,
+                            docs: Some(&docs),
+                            ..View::default()
+                        };
+                        let shown: Shown = (&threads, None, "", (0, false), view);
+                        let area = Rect::new(0, 0, width, 60);
+                        let what = format!("{width}, {posting:?}, link {link}, short {compact}");
+                        let wide = text_width(area, view, measure);
+                        let all = lines(shown, wide, measure);
+                        let deck = all.iter().find_map(|line| match line {
+                            Line::Deck(1, deck, _) => Some(*deck),
+                            _ => None,
+                        });
+                        let deck = deck.unwrap();
+                        let its = link && !compact;
+                        let expected = if its {
+                            Deck::Opened(posting)
+                        } else {
+                            Deck::Remote(posting)
+                        };
+                        assert_eq!(deck, expected, "{what}");
+                        let laid = deck_labels(deck, is_short(1, None, view), wide, measure);
+                        let at_foot = (laid.rows.iter().flatten())
+                            .chain(&laid.ends)
+                            .chain(&laid.more)
+                            .filter(|label| **label == OPEN_IN_DOC)
+                            .count();
+                        let on_reply = (all.iter())
+                            .filter(|line| {
+                                matches!(
+                                    line,
+                                    Line::ReplyPost(_, _, Some(PostState::Doubted(true)), 0)
+                                )
+                            })
+                            .count();
+                        assert_eq!((at_foot, on_reply), (!its as usize, its as usize), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// A reply's plain buttons are filled as the card's own are, on a card that's lit too: they
+    /// had the resting card's fill there, and Retry was hardly seen (claude-1).
+    #[test]
+    fn a_replys_buttons_are_filled_as_their_cards_are() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let thread = on_a_doc(1, DOUBTED, true);
+        let threads = [&thread];
+        let docs = Linked(true);
+        let theme = Theme::default();
+        for measure in measures {
+            let mut fills = Vec::new();
+            for lit in [None, Some(1)] {
+                let view = View {
+                    lit,
+                    docs: Some(&docs),
+                    ..View::default()
+                };
+                let shown: Shown = (&threads, None, "", (0, false), view);
+                let area = Rect::new(0, 0, 100, 40);
+                let wide = text_width(area, view, measure);
+                let mut grid = Grid::new(100, 40, Style::default());
+                draw(&mut grid, area, shown, 0, None, (measure, &theme));
+                let mut on_reply = Vec::new();
+                let mut own = None;
+                for (y, line) in lines(shown, wide, measure).iter().enumerate() {
+                    let fill = |x: u16| grid.cell(x + 1, y as u16).style.bg;
+                    match line {
+                        Line::ReplyPost(_, _, posting, row) => {
+                            let labels = &reply_post_rows(*posting, wide, measure)[*row];
+                            let placed = row_of(area, labels, measure);
+                            on_reply.extend(placed.iter().map(|(label, _, x)| (*label, fill(*x))));
+                        }
+                        Line::Deck(_, deck, 0) => {
+                            let short = is_short(1, None, view);
+                            let (rows, _) = deck_rows(area, (*deck, short), view, measure);
+                            own = Some(fill(rows[0][0].2));
+                        }
+                        _ => {}
+                    }
+                }
+                let own = own.unwrap();
+                assert_eq!(
+                    on_reply,
+                    [(OPEN_IN_DOC, theme.button), (RETRY, own), (COPY, own)],
+                    "{lit:?}"
+                );
+                fills.push(own);
+            }
+            assert_ne!(fills[0], fills[1], "a lit card has a fill of its own");
+        }
+    }
+
+    /// The counts over a remote doc's comments are never drawn over each other: the others'
+    /// takes a row of its own where they don't fit side by side (codex-review).
+    #[test]
+    fn a_remote_docs_counts_never_stand_on_each_other() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let mut theirs = on_a_doc(5, r#"{"state":{"is":"posted","at":1}}"#, false);
+        theirs.author = "Ann".to_string();
+        let mine = [
+            on_a_doc(1, r#"{"state":{"is":"posted","at":1}}"#, false),
+            on_a_doc(2, r#"{"state":{"is":"posting"}}"#, false),
+            on_a_doc(3, DOUBTED, false),
+            on_a_doc(4, r#"{"state":{"is":"draft"}}"#, false),
+        ];
+        let threads: Vec<&Thread> = mine.iter().chain([&theirs]).collect();
+        for measure in measures {
+            let mut heads = Vec::new();
+            for width in 24..120 {
+                let view = View {
+                    compact: width < 60,
+                    ..View::default()
+                };
+                let shown: Shown = (&threads, None, "", (0, false), view);
+                let area = Rect::new(0, 0, width, 60);
+                let a = across(area, view, measure);
+                let all = lines(shown, text_width(area, view, measure), measure);
+                let mut grid = Grid::new(width, 60, Style::default());
+                let look = (measure, &Theme::default());
+                draw(&mut grid, area, shown, 0, None, look);
+                let mut said = Vec::new();
+                for (y, line) in all.iter().enumerate() {
+                    let Line::RemoteHead(yours, theirs) = line else {
+                        continue;
+                    };
+                    let drawn = grid.row_text(y as u16);
+                    for words in [Some(yours), theirs.as_ref()].into_iter().flatten() {
+                        assert!(drawn.contains(words.as_str()), "{width}: {drawn}");
+                        said.extend((!words.is_empty()).then(|| words.clone()));
+                    }
+                    let wide = |words: &str| measure.width(words, small());
+                    let both = wide(yours) + theirs.as_ref().map_or(0.0, |t| wide(t));
+                    assert!(
+                        both <= a.end - a.text + 0.01,
+                        "{width}: {yours}, {theirs:?}"
+                    );
+                }
+                assert_eq!(
+                    said.join(" \u{b7} "),
+                    "Yours: 1 posted \u{b7} 1 posting \u{b7} 1 unsure \u{b7} 1 draft \u{b7} Others: 1",
+                    "{width}"
+                );
+                let rows = all
+                    .iter()
+                    .filter(|line| matches!(line, Line::RemoteHead(..)));
+                heads.push(rows.count());
+            }
+            assert!(heads[0] > 1 && heads.last() == Some(&1), "{heads:?}");
+            assert!(heads.is_sorted_by(|a, b| a >= b), "{heads:?}");
+        }
+    }
+
+    /// A reply's buttons stay on its card, on as many rows as they need, and each is pressed
+    /// where it's drawn: Open in Doc opens, and only Retry posts (codex-review).
+    #[test]
+    fn a_replys_buttons_are_pressed_where_they_stand_on_a_narrow_card() {
+        let pixels = cellix_render::FontMeasure::new(17, 37);
+        let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];
+        let states = [
+            DOUBTED,
+            r#"{"state":{"is":"draft"}}"#,
+            r#"{"state":{"is":"failed","why":"away"}}"#,
+        ];
+        for measure in measures {
+            for (state, link) in states.iter().flat_map(|s| [(s, true), (s, false)]) {
+                let thread = on_a_doc(1, state, true);
+                let threads = [&thread];
+                for width in 24..80 {
+                    let docs = Linked(link);
+                    let view = View {
+                        compact: true,
+                        lit: Some(1),
+                        docs: Some(&docs),
+                        ..View::default()
+                    };
+                    let shown: Shown = (&threads, None, "", (0, false), view);
+                    let area = Rect::new(0, 0, width, 60);
+                    let what = format!("{width} columns, {state}, link {link}");
+                    let inside = text_width(area, view, measure);
+                    let a = across(area, view, measure);
+                    let all = lines(shown, inside, measure);
+                    let mut grid = Grid::new(width, 60, Style::default());
+                    let look = (measure, &Theme::default());
+                    draw(&mut grid, area, shown, 0, None, look);
+                    let mut pressed = Vec::new();
+                    for (y, line) in all.iter().enumerate() {
+                        let Line::ReplyPost(1, 0, posting, row) = line else {
+                            continue;
+                        };
+                        let labels = &reply_post_rows(*posting, inside, measure)[*row];
+                        for (label, cells, x) in row_of(area, labels, measure) {
+                            let wide = cells.chars().count() as u16;
+                            assert!(f32::from(x + wide) <= a.end + 0.01, "{what}: {label}");
+                            assert!(grid.row_text(y as u16).contains(label), "{what}: {label}");
+                            let its = match label {
+                                OPEN_IN_DOC => Hit::OpenInDoc(1),
+                                COPY => Hit::CopyWords(1, Some(0)),
+                                VALIDATE => Hit::Validate(1, Some(0)),
+                                POLISH => Hit::Polish(1, Some(0)),
+                                POST_REPLY | RETRY => Hit::Post(1, Some(0)),
+                                _ => panic!("{what}: {label}"),
+                            };
+                            for x in [x, x + wide - 1] {
+                                let press = (f32::from(x) + 0.5, y as u16, y as f32 + 0.5);
+                                let hit = hit(area, shown, 0, press, measure);
+                                assert_eq!(hit, Some(its), "{what}: {label}");
+                            }
+                            pressed.push(label);
+                        }
+                    }
+                    let posting = reply_posting(&thread.replies[0], &thread.file, view);
+                    assert_eq!(pressed, reply_post_labels(posting), "{what}");
                 }
             }
         }
@@ -6531,7 +7398,7 @@ mod tests {
                 area,
                 shown,
                 0,
-                (area.x + SIDE + 2, fine as u16, fine),
+                (f32::from(area.x + SIDE + 2) + 0.5, fine as u16, fine),
                 measure,
             )
         };

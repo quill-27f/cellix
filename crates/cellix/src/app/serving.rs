@@ -151,6 +151,87 @@ impl App {
         self.dock.stop_all();
     }
 
+    /// Waits for the last words to this workspace's hosts to be written, as the server ends
+    /// (#347): to stop, or that a program was seen to end. For `within` at most, all together: a
+    /// host that's held or stuck doesn't keep the server from ending. An agent the word to stop
+    /// isn't known to have reached, and that isn't known to have ended, is named, in the log and
+    /// as the workspace opens again.
+    pub(crate) fn finish_last_words(&mut self, within: std::time::Duration) {
+        #[cfg(not(unix))]
+        let _ = within;
+        #[cfg(unix)]
+        {
+            let folder = crate::hold::folder_of(self.workspace.root());
+            let said: Vec<String> = (crate::last_words::finish(&folder, within).iter())
+                .map(|(name, launch)| {
+                    let line = format!(
+                        "{} may still be running: Cellix ended before the word to stop is known \
+                         to have reached it",
+                        crate::hold::shown(name)
+                    );
+                    match launch {
+                        Some(launch) => format!("{line}\t{}", launch_digest(launch)),
+                        None => line,
+                    }
+                })
+                .collect();
+            if !said.is_empty() {
+                self.note_ran_on(&said);
+            }
+        }
+    }
+
+    /// Starts `script` in a host that `program` is run as, as a server starts an agent.
+    #[cfg(all(test, unix))]
+    pub(crate) fn start_held(&mut self, program: std::path::PathBuf, name: &str, script: &str) {
+        self.host_program = Some(program);
+        self.start_stand_in(name, script);
+    }
+
+    /// Stop and Quit, where no server holds the workspace.
+    #[cfg(all(test, unix))]
+    pub(crate) fn quit_alone(&mut self) {
+        self.served = false;
+        self.keep_running = false;
+        self.quit_now();
+    }
+
+    /// Resumes what stopped, `agent` standing in for each agent's program in a host that `host`
+    /// is run as.
+    #[cfg(all(test, unix))]
+    pub(crate) fn resume_held(&mut self, host: std::path::PathBuf, agent: String) -> usize {
+        self.host_program = Some(host);
+        self.agent_program = Some(agent);
+        self.revive_all()
+    }
+
+    /// Whether an agent is still being told to stop again.
+    #[cfg(all(test, unix))]
+    pub(crate) fn telling_again(&self) -> bool {
+        let mut told = self.stopping_again.values();
+        told.any(|told| std::sync::Arc::weak_count(&told.again) > 0)
+    }
+
+    /// Presses the row in Notifications whose title begins with `title`: whether a card that can
+    /// resume `agent` then came forward.
+    #[cfg(all(test, unix))]
+    pub(crate) fn row_leads_to_card(&mut self, title: &str, agent: &str) -> bool {
+        let row = (self.inbox.items.iter()).find(|w| w.title.starts_with(title));
+        let Some(key) = row.map(|w| w.key.clone()) else {
+            return false;
+        };
+        self.attend(&key);
+        self.dock.front == crate::dock::Front::Session
+            && (self.dock.session())
+                .is_some_and(|s| s.name == agent && s.stopped.as_ref().is_some_and(|r| !r.unsure))
+    }
+
+    /// The sessions `start_held` started.
+    #[cfg(all(test, unix))]
+    pub(crate) fn held_sessions(&mut self) -> &mut [crate::dock::Session] {
+        &mut self.dock.sessions
+    }
+
     /// Ends what runs in this process itself, an ACP agent's conversation or a terminal no
     /// host holds, as the server ends by a signal: each is said, with the time, in
     /// `server.log` and for the next open (`say_ran_on`), as its text isn't kept. What runs
@@ -178,6 +259,13 @@ impl App {
         }
         if !said.is_empty() {
             self.note_ran_on(&said);
+        }
+    }
+
+    /// Says for the next open what the end of the notebook kernels left (`end_kernels`).
+    pub(super) fn note_kernels(&self, said: &[String]) {
+        if !said.is_empty() {
+            self.note_ran_on(said);
         }
     }
 
@@ -244,12 +332,16 @@ impl App {
         if let Ok(mut file) = open.open(folder.join(RAN_ON))
             && file.metadata().is_ok_and(|m| m.is_file())
         {
+            // One that was there keeps the mode it had, which may be looser: asked to be private
+            // as its folder is, though not refused where that can't be had.
+            #[cfg(unix)]
+            let _ = file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600));
             for line in said {
                 let _ = std::io::Write::write_all(&mut file, format!("{line}\n").as_bytes());
             }
         }
         for line in said {
-            self.log_and_say(line.clone());
+            self.log_and_say(tied(line).0.to_string());
         }
     }
 
@@ -257,7 +349,8 @@ impl App {
     /// once: the file goes as it's read. What ended with the server is a row each in
     /// Notifications, dismissed as a finished turn is, and the status line says only how
     /// many: one sentence each there pushed the file's own words off a narrow bar, and was
-    /// cut short at the second (ui-expert, 0.40). The rest is said there as before.
+    /// cut short at the second (ui-expert, 0.40). So is what may still be running, in words that
+    /// never say it ended: of three on the bar, only the first showed (codex-review on #347).
     pub(crate) fn say_ran_on(&mut self, folder: &std::path::Path) {
         let file = folder.join(RAN_ON);
         let Ok(said) = crate::hold::read_small(&file, 1 << 16) else {
@@ -267,26 +360,46 @@ impl App {
         let _ = std::fs::remove_file(&file);
         let lines: Vec<&str> = said.lines().filter(|l| !l.trim().is_empty()).collect();
         // A 0.39 server said it "was stopped", so its lines are listed too.
-        let (ended, rest): (Vec<&str>, Vec<&str>) = lines
+        // What may still be running first, whatever else its name or its reason says.
+        let (running, rest): (Vec<&str>, Vec<&str>) =
+            (lines.iter()).partition(|l| may_run(tied(l).0).is_some());
+        let (ended, rest): (Vec<&str>, Vec<&str>) = rest
             .iter()
             .partition(|l| l.contains(SERVER_STOPPED) || l.contains("server was stopped"));
-        for line in &ended {
-            let (title, detail) = match line.split_once(". ") {
-                Some((title, detail)) => (title, detail.trim_end_matches('.')),
-                None => (line.trim_end_matches('.'), ""),
-            };
+        const ENDED: &str = cellix_wire::InboxItem::ENDED;
+        const RUNS: &str = cellix_wire::InboxItem::RUNS;
+        let rows = (ended.iter())
+            .map(|line| match line.split_once(". ") {
+                Some((title, detail)) => (ENDED, title, detail.trim_end_matches('.'), None),
+                None => (ENDED, line.trim_end_matches('.'), "", None),
+            })
+            .chain(running.iter().filter_map(|line| {
+                let (line, launch) = tied(line);
+                may_run(line).map(|(title, detail)| (RUNS, title, detail, launch))
+            }));
+        for (what, title, detail, launch) in rows {
+            let key = format!("{what}{}", crate::inbox::occurrence());
+            // Only that launch's own end takes it away again (`App::note_told_again`).
+            if let Some(launch) = launch {
+                self.runs_rows.insert(launch.to_string(), key.clone());
+            }
             self.inbox.note(crate::inbox::Waiting {
                 kind: crate::inbox::Kind::Finished,
-                key: format!("ended:{}", crate::inbox::occurrence()),
+                key,
                 title: title.to_string(),
                 detail: detail.to_string(),
                 since: std::time::Instant::now(),
-                // Its tab is gone: a press lists the agents, which can start another.
+                // No tab here is known to be its: a press lists the agents.
                 target: crate::inbox::Target::Session(String::new()),
                 occurrence: 0,
             });
         }
         let mut words: Vec<String> = rest.iter().map(|l| l.to_string()).collect();
+        match running.len() {
+            0 => {}
+            1 => words.push("1 session may still be running".to_string()),
+            many => words.push(format!("{many} sessions may still be running")),
+        }
         if !ended.is_empty() {
             words.push(ended_pointer(&ended));
         }
@@ -401,13 +514,43 @@ impl App {
 }
 
 /// Beside the folder's sessions, what ran on as Cellix last quit (`App::note_ran_on`).
-const RAN_ON: &str = "ran-on";
+pub(super) const RAN_ON: &str = "ran-on";
 
 /// Why what ran in the server's own process ended, as each line about it says.
 const SERVER_STOPPED: &str = "when Cellix's server stopped";
 
 /// What that leaves: an ACP conversation's text, or a terminal's no host held, isn't kept.
 const NOT_KEPT: &str = "Its text wasn't kept";
+
+/// What names `launch` where words are kept to be shown: never its token, which an earlier Cellix
+/// would put on the screen with the line, yet that launch's alone, as its record's name isn't.
+pub(crate) fn launch_digest(launch: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = format!("{:x}", Sha256::digest(launch.as_bytes()));
+    digest.truncate(16);
+    digest
+}
+
+/// A line of `RAN_ON`, and the launch it's of where it names one, by its digest behind a tab: two agents of one
+/// name are told apart by it alone (codex-review on #360, 4).
+fn tied(line: &str) -> (&str, Option<&str>) {
+    match line.rsplit_once('\t') {
+        Some((line, id)) if id.len() == 16 && id.bytes().all(|b| b.is_ascii_hexdigit()) => {
+            (line, Some(id))
+        }
+        _ => (line, None),
+    }
+}
+
+/// What a line of `RAN_ON` says of a session that may still be running, and why, where it's one.
+fn may_run(line: &str) -> Option<(&str, &str)> {
+    [" may still be running", " ran on as Cellix quit"]
+        .iter()
+        .find_map(|said| {
+            let at = line.find(&format!("{said}: "))? + said.len();
+            Some((&line[..at], &line[at + 2..]))
+        })
+}
 
 /// The status line's word on what ended with the server, its rows being in Notifications:
 /// how many, and when, where every one says the same time. "2 agent conversations ended at

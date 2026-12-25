@@ -146,6 +146,19 @@ impl Selections {
         self.normalize();
     }
 
+    /// Puts each empty one where `place` says.
+    pub fn move_carets(&mut self, place: impl Fn(usize) -> usize) {
+        for s in &mut self.items {
+            if s.is_empty() {
+                let at = place(s.head);
+                if at != s.head {
+                    *s = Selection::cursor(at);
+                }
+            }
+        }
+        self.normalize();
+    }
+
     pub fn clamp(&mut self, len: usize) {
         for s in &mut self.items {
             s.anchor = s.anchor.min(len);
@@ -177,8 +190,39 @@ impl Selections {
             .unwrap_or(self.items.len() - 1);
     }
 
+    /// Takes each edge out of the middle of a `\r\n`: a caret goes before it, and a selection
+    /// that holds one half holds both.
+    pub fn stand_whole(&mut self, rope: &Rope) {
+        let splits = |at| crate::line_end::splits(rope, at);
+        if !self
+            .items
+            .iter()
+            .any(|s| splits(s.anchor) || splits(s.head))
+        {
+            return;
+        }
+        for s in &mut self.items {
+            let (start, end) = (s.start(), s.end());
+            let first = start - usize::from(splits(start));
+            let last = if s.is_empty() {
+                first
+            } else {
+                end + usize::from(splits(end))
+            };
+            (s.anchor, s.head) = if s.anchor <= s.head {
+                (first, last)
+            } else {
+                (last, first)
+            };
+        }
+        self.normalize();
+    }
+
     /// Moves every selection. With `extend`, anchors stay put.
     pub fn apply_motion(&mut self, rope: &Rope, motion: Motion, extend: bool) {
+        // No motion starts or stops between the halves of a line's end.
+        self.stand_whole(rope);
+        let whole = |at: usize| at - usize::from(crate::line_end::splits(rope, at));
         for s in &mut self.items {
             let collapse_to = if !extend && !s.is_empty() {
                 match motion {
@@ -195,6 +239,7 @@ impl Selections {
             );
             let goal = s.goal.unwrap_or_else(|| column(rope, s.head));
             let head = collapse_to.unwrap_or_else(|| step(rope, s.head, goal, motion));
+            let head = whole(head);
             s.head = head;
             if !extend {
                 s.anchor = head;
@@ -227,8 +272,8 @@ fn step(rope: &Rope, at: usize, goal: usize, motion: Motion) -> usize {
     let line = rope.char_to_line(at);
     let last_line = rope.len_lines() - 1;
     match motion {
-        Motion::Left => at.saturating_sub(1),
-        Motion::Right => (at + 1).min(rope.len_chars()),
+        Motion::Left => crate::line_end::before(rope, at),
+        Motion::Right => crate::line_end::after(rope, at),
         Motion::Up if line == 0 => 0,
         Motion::Up => at_line(rope, line - 1, goal),
         Motion::Down if line == last_line => rope.len_chars(),
@@ -318,6 +363,43 @@ pub fn is_word(c: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The next word's start is no place inside a line's end, and from there, where a found
+    /// `\n` leaves a caret, each step is as from before it.
+    #[test]
+    fn no_motion_stops_inside_a_line_end() {
+        let rope = Rope::from_str("a\r\nb");
+        let went = |from, motion| {
+            let mut s = Selections::single(Selection::cursor(from));
+            s.apply_motion(&rope, motion, false);
+            s.primary().head
+        };
+        assert_eq!(went(0, Motion::NextWordStart), 1);
+        assert_eq!(went(1, Motion::NextWordStart), 1);
+        assert_eq!(went(2, Motion::Left), 0);
+        assert_eq!(went(2, Motion::Right), 3);
+        let of = |anchor, head| {
+            Selections::single(Selection {
+                anchor,
+                head,
+                goal: None,
+            })
+        };
+        let mut s = of(3, 2);
+        s.stand_whole(&rope);
+        assert_eq!((s.primary().anchor, s.primary().head), (3, 1));
+        // What's extended begins there too, and half an end selected collapses as the whole.
+        let mut s = of(2, 2);
+        s.apply_motion(&rope, Motion::Left, true);
+        assert_eq!((s.primary().anchor, s.primary().head), (1, 0));
+        for (motion, to) in [(Motion::Left, 1), (Motion::Right, 3)] {
+            for (anchor, head) in [(1, 2), (2, 1), (2, 3)] {
+                let mut s = of(anchor, head);
+                s.apply_motion(&rope, motion, false);
+                assert_eq!(s.primary().head, to, "{anchor}..{head}");
+            }
+        }
+    }
 
     #[test]
     fn next_word_start_and_find_char_stay_where_vim_puts_them() {

@@ -290,7 +290,15 @@ fn read_by(
     use std::io::Read;
     while !buffer.is_empty() {
         let left = by.saturating_duration_since(std::time::Instant::now());
-        if left.is_zero() || host.set_read_timeout(Some(left)).is_err() {
+        if left.is_zero() {
+            return false;
+        }
+        // macOS refuses a timeout once the host has closed, though what it said is there to read.
+        let set = match host.set_read_timeout(Some(left)) {
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => host.set_nonblocking(true),
+            set => set,
+        };
+        if set.is_err() {
             return false;
         }
         match host.read(buffer) {

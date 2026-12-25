@@ -1725,6 +1725,15 @@ fn take_shell_path() {
 }
 
 fn main() -> ExitCode {
+    let code = start();
+    // The notebook kernels let go as it left are gone before it is.
+    for words in cellix::settle_kernels() {
+        eprintln!("cellix: {words}");
+    }
+    code
+}
+
+fn start() -> ExitCode {
     // Capture this before argument parsing and the shell path probe. The
     // process test already times spawn, bind and Welcome on its own clock.
     let entered = std::time::SystemTime::now();

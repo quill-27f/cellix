@@ -43,6 +43,7 @@ use cellix_doc::table::{Align, Edit as TableEdit};
 use serde_json::{Value, json};
 
 use crate::agents::{Agents, Hit as AgentHit};
+use crate::hold::Asked;
 mod acp_tab;
 mod agent_task;
 mod browser_actions;
@@ -100,6 +101,7 @@ mod layer;
 pub(crate) mod layouts;
 mod links;
 mod machine_totals;
+mod news_place;
 mod peek;
 mod port_list;
 mod remote;
@@ -115,6 +117,8 @@ mod start;
 mod state;
 pub(crate) mod state_surfaces;
 mod status_end;
+mod stopping;
+pub(crate) use stopping::CELLS_IN;
 mod team;
 #[cfg(test)]
 pub(crate) use team::CARD_JUST_CAME;
@@ -124,6 +128,7 @@ mod vscode_ui;
 mod worktree;
 mod zooming;
 
+pub use self::news_place::Spoke;
 use self::todos_form::TodoForm;
 use self::view::LetGo;
 pub use self::view::View;
@@ -597,6 +602,8 @@ const PAN_START: f32 = 0.75;
 /// How long the hint on moving a wide page stays, unless a pan sends it away first.
 const PAN_HINT: std::time::Duration = std::time::Duration::from_secs(5);
 const PAN_HINT_TEXT: &str = "Drag to move around · Shift+scroll goes sideways";
+/// Said as the row of a session of an earlier Cellix lists the agents.
+const NONE_KNOWN: &str = "No agent here is known to be it";
 /// What a menu, question or prompt says when what it was opened on went meanwhile (#134).
 const TAB_GONE: &str = "That tab was closed meanwhile, so nothing was done.";
 /// The agents a menu would have moved in the lists aren't those it named as it opened.
@@ -950,6 +957,11 @@ enum Choice {
     Cells(CellEdit),
     Save(Leaving),
     Discard(Leaving),
+    /// Stop the notebook cells that run, and then leave.
+    /// The yes is for these runs and no other.
+    StopCells(Leaving, Vec<usize>),
+    /// Start a kernel though the notebook's last one may still run, and run these cells.
+    NewKernel(PathBuf, Vec<(usize, String)>),
     /// The Explorer's selection, one row or many.
     Delete(Vec<PathBuf>),
     /// Save over a change made on disk.
@@ -1144,15 +1156,21 @@ fn dropped_words(name: &str, codes: &[String]) -> String {
     format!("{words} {cells} {were} dropped, as {name} changed there: run {them} again")
 }
 
-/// What the kernel called `name` is doing with `runs` cells. A long name is cut, and more than
-/// `KERNEL_CELLS` cells are said to be so, since the bar keeps room for these words at their
-/// longest (`kernel_words_width`).
-fn kernel_words(name: &str, started: bool, runs: usize) -> String {
+/// A kernel's name, cut where it's long.
+fn kernel_name(name: &str) -> String {
     let mut shown: String = name.chars().take(KERNEL_NAME).collect();
     if name.chars().nth(KERNEL_NAME).is_some() {
         shown.pop();
         shown.push('…');
     }
+    shown
+}
+
+/// What the kernel called `name` is doing with `runs` cells. A long name is cut, and more than
+/// `KERNEL_CELLS` cells are said to be so, since the bar keeps room for these words at their
+/// longest (`kernel_words_width`).
+fn kernel_words(name: &str, started: bool, runs: usize) -> String {
+    let shown = kernel_name(name);
     match runs {
         0 if started => format!("{shown}, idle"),
         0 => format!("{shown}, not started"),
@@ -1523,6 +1541,7 @@ impl Choice {
             | Choice::Cells(_)
             | Choice::Save(_)
             | Choice::KeepRunning
+            | Choice::NewKernel(..)
             | Choice::ShowText(_)
             // Neither throws anything away: both keep the copy until its edits are kept again.
             | Choice::PutBackKept(_)
@@ -1546,6 +1565,7 @@ impl Choice {
                 }
             }
             Choice::Discard(_)
+            | Choice::StopCells(..)
             | Choice::DiscardFile(..)
             | Choice::Delete(_)
             | Choice::Overwrite
@@ -2434,6 +2454,16 @@ fn said_lines(comments: &[Comment]) -> String {
         .collect()
 }
 
+/// An agent a quit told to stop that's told again (`App::stop_again`), and what was said of it.
+#[cfg(unix)]
+struct ToldAgain {
+    name: String,
+    /// What its record is kept as.
+    key: String,
+    again: std::sync::Arc<crate::hold::Again>,
+    said_ended: bool,
+}
+
 /// Whether the file at `path` is one edited as its own text: not a PDF, by its name or how it
 /// starts, nor a notebook, a picture or one that isn't UTF-8. One that can't be read is left to
 /// its opening to say why.
@@ -2529,16 +2559,25 @@ pub struct App {
     state_symbols_asked: u64,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
-    /// Whether the agents on this machine were looked for, for the welcome page to offer them.
     /// While memory is short, the bytes free where the system says (#381).
     memory_short: Option<Option<u64>>,
     /// Whether the tour's made-up totals were looked for.
     #[cfg(debug_assertions)]
     scene_totals_read: bool,
+    /// Whether the agents on this machine were looked for, for the welcome page to offer them.
     agents_looked: bool,
     /// Reads the machine's totals for the bottom bar. None in tests, whose bar would else be
     /// that of whatever machine they run on, and where that's made up.
     gauge: Option<crate::machine::Gauge>,
+    /// When the cards of agents a quit stopped were last looked at (`settle_quit_cards`).
+    quit_cards_looked: Option<std::time::Instant>,
+    /// The launches a quit told to stop that this Cellix tells again (`hold::stop_again`), for
+    /// as long as it's here.
+    #[cfg(unix)]
+    stopping_again: std::collections::BTreeMap<String, ToldAgain>,
+    /// The rows in Notifications of launches that may still be running, by the launch's digest
+    /// (`serving::launch_digest`).
+    pub(crate) runs_rows: std::collections::BTreeMap<String, String>,
     /// Whether VS Code's user folder was found under the home folder, so the welcome page
     /// offers to bring its settings across.
     pub(crate) vscode_found: bool,
@@ -2701,9 +2740,10 @@ pub struct App {
     /// those edits aren't kept for next time. An edit made since, in one of them or another
     /// file, after Keep Running or a reconnect, is new work and is kept (Codex's batch 3
     /// review, 3).
-    discarded: Vec<(cellix_wire::state::ObjectId, u64)>,
+    /// A notebook's are with the results it was asked about: one that came since is new too (#322).
+    discarded: Vec<stopping::Left>,
     /// The same, answered for while the quit isn't sure yet (`settle_discarded`).
-    discard_agreed: Vec<(cellix_wire::state::ObjectId, u64)>,
+    discard_agreed: Vec<stopping::Left>,
     /// `discarded` goes from the copy on disk too: only once nothing else can refuse the quit
     /// (`throw_discarded`), as that copy is all there is if this process ends before then.
     discard_goes: std::cell::Cell<bool>,
@@ -2745,6 +2785,8 @@ pub struct App {
     /// written again with the rest until the file opens, when they come back into it, so none
     /// is lost or put over another buffer (Codex on #107, 6 to 8).
     kept_aside: Vec<serde_json::Value>,
+    /// Agents proven not to be of the tab their news would have gone to, until they end (#367).
+    outsiders: Vec<news_place::Outsider>,
     /// Copies of the kept tabs and edits that couldn't be proven this folder's, set aside till
     /// the person chooses: those not yet answered first, oldest first (#107).
     kept_waiting: Vec<PathBuf>,
@@ -2940,6 +2982,27 @@ pub struct App {
     pub(crate) turn_at: Option<u8>,
     /// A kernel for each notebook that has run something, by its file.
     kernels: HashMap<PathBuf, Kernel>,
+    /// Those told to stop, until they're known to be gone, and the close or quit that waits.
+    stopping: Vec<stopping::Stopping>,
+    going: Option<stopping::Going>,
+    /// Notebooks whose last kernel nobody saw end, with its number where it's known.
+    unconfirmed: HashMap<PathBuf, stopping::Unconfirmed>,
+    /// The notebook whose new kernel the person has said yes to, while that one attempt lasts.
+    new_kernel_agreed: Option<PathBuf>,
+    /// The notebook that each row of such a kernel in Notifications is about, by its key, and
+    /// the tab it was in.
+    kernel_rows: HashMap<String, (PathBuf, Option<u64>)>,
+    /// How many kernels of a notebook went unseen with no process known, which tells them apart.
+    unsure_ends: HashMap<PathBuf, usize>,
+    /// Those of them no window has shown the person yet.
+    unsure: Vec<stopping::Unsure>,
+    /// The results the question about unsaved files was asked over, and the Don't Save that
+    /// answered it.
+    results_asked: Vec<stopping::Left>,
+    results_agreed: Option<stopping::Agreed>,
+    /// The results a state window was refused a Don't Save over, by window: told of, which is no
+    /// yes of its own.
+    results_told: Vec<(view::ViewId, stopping::Left)>,
     /// The number of the last run sent to a kernel.
     last_run: usize,
     /// The agents here as each other's, and their calls to each other under way.
@@ -3095,6 +3158,7 @@ impl App {
             kept_unread: RefCell::new(None),
             unkept: std::cell::RefCell::new(None),
             kept_aside: Vec::new(),
+            outsiders: Vec::new(),
             kept_waiting: Vec::new(),
             kept_line_at: std::cell::Cell::new(None),
             restoring: false,
@@ -3124,6 +3188,16 @@ impl App {
             comment_changes: None,
             kept_session: None,
             kernels: HashMap::new(),
+            stopping: Vec::new(),
+            going: None,
+            unconfirmed: HashMap::new(),
+            new_kernel_agreed: None,
+            kernel_rows: HashMap::new(),
+            unsure_ends: HashMap::new(),
+            unsure: Vec::new(),
+            results_asked: Vec::new(),
+            results_agreed: None,
+            results_told: Vec::new(),
             last_run: 0,
             team: team::Team::default(),
             #[cfg(unix)]
@@ -3216,6 +3290,10 @@ impl App {
             scene_totals_read: false,
             agents_looked: false,
             gauge: (!cfg!(test) && !crate::machine::made_up()).then(crate::machine::Gauge::default),
+            quit_cards_looked: None,
+            #[cfg(unix)]
+            stopping_again: std::collections::BTreeMap::new(),
+            runs_rows: std::collections::BTreeMap::new(),
             vscode_found: false,
             server_words: Vec::new(),
             state_symbols: VecDeque::new(),
@@ -4482,14 +4560,15 @@ impl App {
             let editor = self.editors.get(self.active())?;
             let name = editor.notebook.as_ref()?.kernel();
             let started = match &self.kernel_command {
-                Some(command) => Kernel::start_command(command, &folder),
+                Some(command) => Kernel::start_command(command, &file),
                 None => {
                     let python = kernel::python_for(&folder, self.workspace.root());
-                    Kernel::start(&python, &folder, &name)
+                    Kernel::start(&python, &file, &name)
                 }
             };
             match started {
-                Ok(kernel) => {
+                Ok(mut kernel) => {
+                    kernel.tab = Some(editor.object);
                     self.kernels.insert(file.clone(), kernel);
                 }
                 Err(e) => {
@@ -4596,6 +4675,11 @@ impl App {
     fn start_cells(&mut self, cells: Vec<(usize, String)>) -> Option<(usize, Vec<String>)> {
         if cells.is_empty() {
             return Some((0, Vec::new()));
+        }
+        if let Some(file) = self.active_file()
+            && !self.may_start_kernel(&file, &cells)
+        {
+            return None;
         }
         let file = self.kernel_for_notebook()?;
         let (mut queued, mut refused) = (0, Vec::new());
@@ -4725,7 +4809,7 @@ impl App {
         let files: Vec<PathBuf> = self.kernels.keys().cloned().collect();
         let mut changed = false;
         for file in files {
-            let events: Vec<KernelEvent> = self.kernels[&file].events.try_iter().collect();
+            let events = (self.kernels.get_mut(&file)).map_or_else(Vec::new, Kernel::said);
             for event in events {
                 changed = true;
                 self.kernel_event(&file, event);
@@ -4751,12 +4835,19 @@ impl App {
 
     fn kernel_event(&mut self, file: &Path, event: KernelEvent) {
         if event == KernelEvent::Gone {
-            self.kernels.remove(file);
+            let kernel = self.kernels.remove(file);
+            let tab = kernel.as_ref().and_then(|kernel| kernel.tab);
+            let ended = kernel.map(Kernel::ended);
             self.stop_cells(
                 file,
                 "The kernel has ended, and starts again with the next cell",
             );
+            self.note_end_of(file, tab, ended);
             return;
+        }
+        // Only now is there another in place of one that may still run.
+        if event == KernelEvent::Ready {
+            self.unconfirmed.remove(file);
         }
         let editor = self
             .editors
@@ -4816,12 +4907,15 @@ impl App {
                 book.stop_runs();
                 let unsaved = editor.save_results();
                 editor.refresh_page();
-                self.kernels.remove(file);
+                let kernel = self.kernels.remove(file);
+                let tab = kernel.as_ref().and_then(|kernel| kernel.tab);
+                let ended = kernel.map(Kernel::ended);
                 if let KernelEvent::Failed(reason) = event {
                     self.say(format!("The kernel wouldn't start: {reason}"));
                 } else {
                     self.offer_jupyter(file);
                 }
+                self.note_end_of(file, tab, ended);
                 if let Some(why) = unsaved {
                     self.say(why);
                 }
@@ -5583,11 +5677,52 @@ impl App {
         // After the rest has run, whatever it said.
         #[cfg(debug_assertions)]
         let changed = changed | scene;
+        let changed = changed | self.settle_quit_cards();
         // A program that has just asked to hear of focus hears where the keyboard is at once.
         self.tell_keys();
         // On the App suite's state route, what this did reaches the window (#134).
         #[cfg(test)]
         crate::server::state_harness::polled(self);
+        changed
+    }
+
+    /// An agent a quit told to stop ends a moment after Cellix, and its host then takes the mark
+    /// away that it may still run: opened again before that, its card says so once it has.
+    /// Says whether one changed.
+    fn settle_quit_cards(&mut self) -> bool {
+        const EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+        if (self.quit_cards_looked).is_some_and(|looked| looked.elapsed() < EVERY) {
+            return false;
+        }
+        self.quit_cards_looked = Some(std::time::Instant::now());
+        let mut changed = false;
+        for session in &mut self.dock.sessions {
+            if let Some(record) = session.stopped.as_mut()
+                && record.unsure
+                && record.asked != Some(Asked::Move)
+            {
+                changed |= record.look_again().is_err();
+            }
+        }
+        #[cfg(unix)]
+        {
+            // One whose mark can be read by now is told from here (codex-review on #360, 5).
+            let due: Vec<_> = (self.dock.sessions.iter())
+                .filter_map(|session| session.stopped.as_ref())
+                .filter(|record| match &record.asked {
+                    Some(Asked::Quit(launch)) => !self.stopping_again.contains_key(launch),
+                    _ => false,
+                })
+                .cloned()
+                .collect();
+            if !due.is_empty() {
+                let folder = crate::hold::folder_of(self.workspace.root());
+                for record in &due {
+                    self.stop_again(&folder, record);
+                }
+            }
+            changed |= self.note_told_again();
+        }
         changed
     }
 
@@ -5697,6 +5832,7 @@ impl App {
             | self.poll_snippets()
             | self.poll_spell()
             | self.poll_kernels()
+            | self.poll_stopping()
             | self.poll_source()
             | self.poll_timeline()
             | self.context.poll()
@@ -6957,6 +7093,7 @@ impl App {
     /// Replaces the word before the cursor with a completion, or what's from `from` on.
     fn insert_completion(&mut self, text: &str, from: Option<usize>) {
         if let Some(editor) = self.editor_mut() {
+            editor.stand_whole();
             let head = editor.selections.primary().head;
             let start = from
                 .unwrap_or_else(|| editor.buffer.word_at(head).0)
@@ -11659,6 +11796,7 @@ impl App {
             [one] => one.clone(),
             many => format!("{} files", many.len()),
         };
+        self.results_asked = self.results_for(leaving);
         self.put_question(Confirm {
             title: format!("Save changes to {what}?"),
             detail: "Your changes will be lost if you don't save them.".to_string(),
@@ -11721,11 +11859,25 @@ impl App {
 
     /// What Quit's Don't Save threw away is thrown away only as the quit happens. Where another
     /// question stands first, or it was refused, those edits are kept on disk as any are, and
-    /// the answer waits for that question's.
+    /// the answer waits for that question's. With none up, that quit is over, its answer too.
     fn settle_discarded(&mut self, went: bool) {
-        if !went {
-            self.discard_agreed = std::mem::take(&mut self.discarded);
+        if went {
+            return;
         }
+        if self.asking.is_some() {
+            self.discard_agreed = std::mem::take(&mut self.discarded);
+        } else {
+            self.forget_quit_answer();
+        }
+    }
+
+    /// Don't Save is good for the one quit it answered: refused, cancelled or begun anew,
+    /// nothing is agreed to be lost, and the copy on disk has it all again (#322).
+    fn forget_quit_answer(&mut self) {
+        self.discard_agreed.clear();
+        self.discarded.clear();
+        self.results_agreed = None;
+        self.keep_discarded();
     }
 
     /// A served window's quit that couldn't put what it leaves on disk: nothing quits and
@@ -11759,6 +11911,7 @@ impl App {
         (self.dock.sessions.iter())
             .filter(|s| !s.exited && !s.browser && !s.runs_on())
             .map(|s| s.name.clone())
+            .chain(self.kernels_busy().into_iter().map(|(name, _)| name))
             .collect()
     }
 
@@ -11768,6 +11921,7 @@ impl App {
         (self.dock.sessions.iter())
             .filter(|s| !s.exited && !s.browser && !s.runs_on())
             .map(|s| format!("s{}", s.local_id))
+            .chain(self.kernels_busy().into_iter().map(|(_, id)| id))
             .collect()
     }
 
@@ -11777,6 +11931,7 @@ impl App {
         (self.dock.sessions.iter())
             .filter(|s| !s.exited && !s.browser && !s.can_outlive())
             .map(|s| s.name.clone())
+            .chain(self.kernels_busy().into_iter().map(|(name, _)| name))
             .collect()
     }
 
@@ -11841,8 +11996,12 @@ impl App {
     /// asked again; what's busy and not agreed to is asked about; then the unsaved files; then
     /// it quits (Codex on #107's Stop fix, 2).
     fn quit_command(&mut self) {
+        self.forget_quit_answer();
         self.save_results();
-        self.discard_agreed.clear();
+        // Asked first, as what a stop leaves unsaved is asked about after it.
+        if !(self.keep_running && self.served) && self.asks_to_stop_cells(Leaving::Quit) {
+            return;
+        }
         // A quit begun in a window that isn't Desktop's is that window's own: no Desktop
         // window's earlier Stop is told of it (claude-desk's review of batch 14's fix 3).
         if !self.view.desktop {
@@ -11894,7 +12053,9 @@ impl App {
     /// chosen from it was chosen knowing (Codex on #107's Stop fix, 1). `why` says what it
     /// asks again for.
     fn put_stop_question(&mut self, why: Option<&str>) {
-        let can_keep = self.dock.sessions.iter().any(Session::can_outlive);
+        let cells = self.kernels_busy();
+        let can_keep = self.dock.sessions.iter().any(Session::can_outlive)
+            || (self.view.steady && !cells.is_empty());
         // What it ends is what's there as the question is drawn: anything started or come
         // after asks again (Codex's recheck of #107, 13).
         let scope = self.stop_scope_now();
@@ -11906,6 +12067,10 @@ impl App {
             _ => (0, 0),
         };
         let mut said = why.map(|why| format!("{why}. ")).unwrap_or_default();
+        if !cells.is_empty() {
+            let names = and_list(cells.iter().map(|(name, _)| name.as_str()));
+            said.push_str(&format!("It stops {names}. "));
+        }
         if !known && !said.contains("couldn't be checked") {
             said.push_str("The other windows showing this workspace couldn't be checked. ");
         }
@@ -12015,13 +12180,17 @@ impl App {
                 self.stop_asked = None;
                 self.keep_running = false;
                 self.stop_by = None;
-                self.discard_agreed.clear();
+                self.forget_quit_answer();
+                // Kernels told to stop still do; what waited for them doesn't go on.
+                self.going = None;
                 #[cfg(unix)]
                 self.browser_question(browser_actions::terminal::Decision::Deny);
             }
             #[cfg(unix)]
             Choice::Browser(decision) => self.browser_question(decision),
             Choice::Cells(edit) => self.edit_cells(edit, true),
+            Choice::StopCells(leaving, agreed) => self.stop_cells_and_leave(leaving, &agreed),
+            Choice::NewKernel(file, cells) => self.start_new_kernel(&file, cells),
             Choice::PutBackKept(asked) => self.put_back_kept(&asked),
             Choice::KeepKeptAside(asked) => self.keep_kept_aside(&asked),
             Choice::OpenLeftComments => self.answer_left_comments(true),
@@ -12108,13 +12277,25 @@ impl App {
                 }
             },
             Choice::Discard(leaving) => {
+                let results = std::mem::take(&mut self.results_asked);
+                // What the question showed: the answer asks again if this changed.
+                let shown = self.shown_unsaved(&results);
+                self.results_agreed = Some(stopping::Agreed {
+                    view: self.views.current,
+                    leaving,
+                    results,
+                });
                 if leaving == Leaving::Quit {
-                    // What the question showed: the answer asks again if this changed.
-                    self.discarded = self.unsaved_now();
+                    self.discarded = shown;
                     let went = self.quit_decided();
                     self.settle_discarded(went);
                 } else {
                     self.leave(leaving);
+                }
+                // A quit may ask about what runs before it's done: it keeps its answer until
+                // another begins (`quit_command`).
+                if leaving == Leaving::CloseTab {
+                    self.results_agreed = None;
                 }
             }
             Choice::Delete(paths) => self.delete_paths(&paths),
@@ -12129,7 +12310,6 @@ impl App {
                 let unanswered =
                     (self.editors.iter()).any(|e| e.buffer.is_dirty() && !self.thrown(e));
                 if unanswered {
-                    self.discarded.clear();
                     self.quit_command();
                 } else {
                     let went = self.quit_decided();
@@ -14479,6 +14659,8 @@ impl App {
     fn run_here(&mut self, command: Command) {
         // Quit from a key, menu or palette belongs to this window while others remain.
         if command == Command::Quit {
+            // Ahead of all that could let the workspace go by an earlier quit's answer.
+            self.forget_quit_answer();
             if self.detach_if_shared() {
                 return;
             }
@@ -14672,6 +14854,7 @@ impl App {
             }
             // The Task page's tab is the one in front while it shows.
             Command::CloseTab if self.task_shown() => self.close_task_page(),
+            Command::CloseTab if self.asks_to_stop_cells(Leaving::CloseTab) => {}
             Command::CloseTab if self.tab_unsaved() => {
                 self.confirm_leaving(Leaving::CloseTab);
             }
@@ -14757,16 +14940,20 @@ impl App {
             Command::ClearOutputs => self.clear_all_outputs(),
             Command::RunAllCells => self.run_all_cells(),
             Command::InterruptKernel => {
-                if let Some(kernel) = self.active_file().and_then(|f| self.kernels.get(&f)) {
-                    kernel.interrupt();
+                match self.active_file().and_then(|f| self.kernels.get(&f)) {
+                    Some(kernel) if kernel.ready => kernel.interrupt(),
+                    Some(_) => self.say("The kernel is still starting: Restart Kernel stops it"),
+                    None => {}
                 }
             }
             Command::RestartKernel => {
                 // What it has said already counts.
                 self.poll_kernels();
-                if let Some(file) = self.active_file() {
-                    self.kernels.remove(&file);
-                    self.stop_cells(&file, "The kernel will start again with the next cell");
+                if let Some(file) = self.active_file().filter(|f| self.kernels.contains_key(f)) {
+                    let until = std::time::Instant::now() + kernel::ENDING;
+                    let note = "The kernel will start again with the next cell";
+                    self.tell_kernel(&file, until, note);
+                    self.say("Stopping the kernel...");
                 }
             }
             Command::ShowGuide => {
@@ -15149,6 +15336,10 @@ impl App {
             Command::Copy => self.copy(),
             Command::PasteLine => self.paste_line(),
             Command::Cut => {
+                // What's copied is what goes.
+                if let Some(editor) = self.editor_mut() {
+                    editor.stand_whole();
+                }
                 self.copy();
                 if !self.file_hidden()
                     && let Some(editor) = self.editor_mut()
@@ -15881,6 +16072,12 @@ impl App {
     /// have sent them. An agent typed at a shell's prompt is known by what Claude Code says and
     /// by its hooks' news, which found its tab by its process.
     fn agent_word(&self, index: usize) -> Option<(String, String, String)> {
+        self.agent_said(index)
+            .or_else(|| self.agent_reported(index))
+    }
+
+    /// `agent_word` from what's known to be of tab `index`: what `tab_of` may go by.
+    fn agent_said(&self, index: usize) -> Option<(String, String, String)> {
         let session = self.dock.sessions.get(index)?;
         let in_front = session.agent_in_front();
         if session.browser || (session.shell && in_front.is_none()) {
@@ -15892,7 +16089,7 @@ impl App {
             return Some(("Claude Code".into(), found.session.clone(), transcript));
         }
         if session.shell {
-            let id = session.agent_session.as_deref()?;
+            let id = session.conversation()?;
             let mut running = self.agents.running.iter().rev().filter(|e| e.session == id);
             let mut said = running.clone().filter(|e| !e.transcript.is_empty());
             let event = said.next().or_else(|| running.next())?;
@@ -15912,24 +16109,33 @@ impl App {
         }
         // Its hooks' news, once they've linked it to the session: with two tabs of one agent,
         // each knows its own transcript.
-        let linked = session.agent_session.as_deref().and_then(|id| {
+        let linked = session.conversation().and_then(|id| {
             let mut running = self.agents.running.iter().rev();
             running.find(|e| e.session == id && !e.transcript.is_empty())
         });
-        if let Some(event) = linked.filter(|_| !session.exited) {
-            return Some((
-                event.agent.clone(),
-                event.session.clone(),
-                event.transcript.clone(),
-            ));
-        }
+        let event = linked.filter(|_| !session.exited)?;
+        Some((
+            event.agent.clone(),
+            event.session.clone(),
+            event.transcript.clone(),
+        ))
+    }
+
+    /// `agent_word` from the news of the one running tab of its agent, where that names no
+    /// transcript. Only news taken for the tab as it came, which linked them (`mark_tab`): the
+    /// last of any agent of that name was another terminal's too (codex-review on #367).
+    fn agent_reported(&self, index: usize) -> Option<(String, String, String)> {
+        let session = self.dock.sessions.get(index)?;
         let alike = self.dock.sessions.iter().filter(|s| s.name == session.name);
-        if session.exited || alike.filter(|s| !s.exited).count() != 1 {
+        let one = alike.filter(|s| !s.exited).count() == 1;
+        if session.browser || session.shell || session.exited || !one {
             return None;
         }
-        let event = self.agents.running.iter().rev().find(|e| {
-            e.agent == session.name && !e.session.is_empty() && !crate::program::reported(e)
-        })?;
+        let id = session.conversation()?;
+        let event =
+            self.agents.running.iter().rev().find(|e| {
+                e.agent == session.name && e.session == id && !crate::program::reported(e)
+            })?;
         Some((
             event.agent.clone(),
             event.session.clone(),
@@ -16453,7 +16659,8 @@ impl App {
         ))
     }
 
-    /// One unhosted job would be lost if Desktop offered Keep Running.
+    /// Whether Desktop may offer Keep Running, whether anything runs, and whether a file is
+    /// unsaved. One unhosted job would be lost if Desktop offered Keep Running.
     pub(crate) fn desktop_work(&self) -> (bool, bool, bool) {
         let mut hosted = false;
         let mut busy = false;
@@ -16466,8 +16673,12 @@ impl App {
                 unhosted_job |= !held;
             }
         }
+        // A notebook's cells are work as well, which a server that outlives its windows keeps.
+        let cells = self.cells_run();
+        let keeps = hosted || (cells && self.view.steady);
+        let lost = unhosted_job || (cells && !self.view.steady);
         let dirty = self.editors.iter().any(|e| e.buffer.is_dirty());
-        (hosted && !unhosted_job, busy, dirty)
+        (keeps && !lost, busy || cells, dirty)
     }
 
     /// Desktop's Keep Running or Stop, chosen in its own question: Stop carries the token of
@@ -16580,6 +16791,10 @@ impl App {
         // Quitting starts nothing: a rerun that waits is dropped, and said to be (7c26929d
         // review, 2).
         self.drop_rerun();
+        // Whichever way it came here.
+        if !(self.keep_running && self.served) && !self.clear_to_quit() {
+            return;
+        }
         if !self.keep_running {
             if self.served {
                 // All it agreed to, windows too, for the last look before it stops (Codex on
@@ -16592,6 +16807,8 @@ impl App {
                     return;
                 }
                 self.stop_for_quit();
+                // As a server does before it goes (`server::Core::end`).
+                self.finish_last_words(crate::server::LAST_WORDS);
             }
         }
         if !self.served {
@@ -16614,8 +16831,7 @@ impl App {
     /// A served quit that didn't happen: nothing of it is left to be done later.
     pub(crate) fn quit_let_go(&mut self) {
         self.quit = false;
-        self.keep_discarded();
-        self.discarded.clear();
+        self.forget_quit_answer();
         self.quit_scope = None;
         self.cancel_desktop_quit();
     }
@@ -16641,10 +16857,19 @@ impl App {
                 }
                 let why = match self.resume_word(session) {
                     Word::Unread => "what resumes it couldn't be read".to_string(),
-                    Word::Resumes => match session.socket().map(crate::hold::keep_to_resume) {
-                        Some(Err(why)) => why,
-                        _ => continue,
-                    },
+                    // Marked as what may still run until it's known to have ended (#360); but
+                    // a tab showing one on another machine runs nothing here.
+                    Word::Resumes => {
+                        let kept = match session.away() {
+                            Some(_) => session.socket().map(crate::hold::keep_to_resume),
+                            None => session.keep_to_quit(),
+                        };
+                        match kept {
+                            // One that has just ended by itself isn't left running.
+                            Some(Err(why)) if !session.heard_to_end() => why,
+                            _ => continue,
+                        }
+                    }
                     Word::Not => continue,
                 };
                 unkept.push((
@@ -16964,9 +17189,11 @@ impl App {
                 .buttons
                 .iter()
                 .any(|(_, choice)| matches!(choice, Choice::Stop | Choice::Save(Leaving::Quit)))
-        }) {
+        }) || self.asks_about_cells()
+        {
             self.asking = None;
         }
+        self.going = None;
         self.cancel_desktop_quit();
         self.closing_workspace = false;
         let folder = crate::hold::folder_of(self.workspace.root());
@@ -16996,6 +17223,7 @@ impl App {
         } else {
             self.report_running(names);
         }
+        self.say_unsure();
         self.say_unread(&folder);
     }
 
@@ -17025,10 +17253,149 @@ impl App {
         self.say(format!("{names} kept running while you were away"));
     }
 
+    /// Tells an agent a quit stopped, which isn't known to have ended, to stop again: the word
+    /// may never have been read, and nothing else here reaches it (#360). One from before
+    /// tokens can't be told from another, and is joined by its notes instead; one that's a live
+    /// tab here is the person's to stop (claude-1).
+    #[cfg(unix)]
+    fn stop_again(&mut self, folder: &Path, record: &crate::hold::Stopped) {
+        let (Some(Asked::Quit(launch)), Some(key)) = (&record.asked, record.key()) else {
+            return;
+        };
+        if self.stopping_again.contains_key(launch) || self.lives_here(&key) {
+            return;
+        }
+        let again = std::sync::Arc::new(crate::hold::Again::default());
+        let (socket, name) = (folder.join(format!("{key}.sock")), record.job.name.clone());
+        // One that couldn't be had is tried again at the next look.
+        if !crate::hold::stop_again(
+            socket,
+            launch.clone(),
+            name.clone(),
+            std::sync::Arc::downgrade(&again),
+        ) {
+            return;
+        }
+        let told = ToldAgain {
+            name: crate::hold::shown(&name),
+            key,
+            again,
+            said_ended: false,
+        };
+        self.stopping_again.insert(launch.clone(), told);
+    }
+
+    /// Whether the session kept as `key` is a live tab here.
+    #[cfg(unix)]
+    fn lives_here(&self, key: &str) -> bool {
+        (self.dock.sessions.iter())
+            .any(|s| !s.exited && s.stopped.is_none() && s.kept_as().as_deref() == Some(key))
+    }
+
+    /// Puts in Notifications what came of telling agents to stop again, each once: one proven to
+    /// have ended since is said to have, never without a word, and to have run on only where
+    /// that's known; one that doesn't answer may still be running. A row that said so goes only
+    /// at its own launch's end, never by a name. Says whether anything changed there.
+    #[cfg(unix)]
+    fn note_told_again(&mut self) -> bool {
+        const RUNS: &str = cellix_wire::InboxItem::RUNS;
+        const ENDED: &str = cellix_wire::InboxItem::ENDED;
+        const STOPPED_SINCE: &str = cellix_wire::InboxItem::STOPPED_SINCE;
+        const CARD: &str = ". Its card can resume its conversation";
+        let mut noted = false;
+        let mut told = std::mem::take(&mut self.stopping_again);
+        // Joined as a tab since, it isn't told again from here.
+        told.retain(|_, it| !self.lives_here(&it.key));
+        for (launch, it) in &mut told {
+            let launch = serving::launch_digest(launch);
+            // Whether its card says it may still run: none where it was resumed or closed.
+            let card = (self.dock.sessions.iter())
+                .filter(|s| s.kept_as().as_ref() == Some(&it.key))
+                .find_map(|s| s.stopped.as_ref().map(|record| record.unsure));
+            let (key, title, detail) = if it.again.over() && !it.said_ended {
+                it.said_ended = true;
+                if let Some(row) = self.runs_rows.remove(&launch) {
+                    self.inbox.drop_key(&row);
+                    noted = true;
+                }
+                // One that was gone before it was told again is only settled.
+                if !it.again.told() {
+                    continue;
+                }
+                let (title, detail) = match it.again.ran_on() {
+                    true => (
+                        format!("{} was still running after you stopped it", it.name),
+                        "It's stopped now",
+                    ),
+                    false => (
+                        format!("{} has stopped", it.name),
+                        "Cellix asked it to stop again when you opened this workspace",
+                    ),
+                };
+                match card {
+                    Some(_) => (
+                        format!("{STOPPED_SINCE}{}", it.key),
+                        title,
+                        format!("{detail}{CARD}"),
+                    ),
+                    None => (
+                        format!("{ENDED}{}", crate::inbox::occurrence()),
+                        title,
+                        detail.to_string(),
+                    ),
+                }
+            } else if it.again.silent()
+                && card == Some(true)
+                && !self.runs_rows.contains_key(&launch)
+            {
+                let key = format!("{RUNS}{}", crate::inbox::occurrence());
+                self.runs_rows.insert(launch, key.clone());
+                (
+                    key,
+                    format!("{} may still be running", it.name),
+                    "You stopped it, and it hasn't answered since".to_string(),
+                )
+            } else {
+                continue;
+            };
+            self.inbox.note(Waiting {
+                kind: Waits::Finished,
+                key,
+                title,
+                detail,
+                since: std::time::Instant::now(),
+                target: WaitTarget::Session(String::new()),
+                occurrence: 0,
+            });
+            noted = true;
+        }
+        self.stopping_again = told;
+        // A card that was closed or resumed since is no longer promised.
+        let cards: Vec<String> = (self.dock.sessions.iter())
+            .filter(|s| s.stopped.is_some())
+            .filter_map(|s| s.kept_as())
+            .collect();
+        for item in &mut self.inbox.items {
+            let card = item.key.strip_prefix(STOPPED_SINCE);
+            if card.is_some_and(|card| !cards.iter().any(|kept| kept == card)) {
+                item.key = format!("{ENDED}{}", crate::inbox::occurrence());
+                if let Some(detail) = item.detail.strip_suffix(CARD) {
+                    item.detail = detail.to_string();
+                }
+                noted = true;
+            }
+        }
+        noted
+    }
+
     /// Reconcile records with existing tabs by host key. A host can die just
     /// before the next attach, while its EOF is still on the way to the dock.
     fn recover_stopped(&mut self, folder: &Path) -> Option<usize> {
         let mut stopped = crate::hold::stopped(folder);
+        #[cfg(unix)]
+        for record in &stopped {
+            self.stop_again(folder, record);
+        }
         // One that may still run here, and does, as its host answers: its tab shows it, and
         // its record waits for its end, never a card in its place, nor a conversation guessed
         // for it (Codex's 4c03eaff review, 2; d5cca529 review, 4).
@@ -17806,13 +18173,19 @@ impl App {
             let there = (stopped.moving.as_ref())
                 .map(|machine| format!(" It may also have started on {machine}."))
                 .unwrap_or_default();
+            let why = match stopped.asked {
+                Some(Asked::Quit(_)) => format!(
+                    "Cellix asked {name} to stop when you quit, and it isn't known to have ended"
+                ),
+                Some(Asked::Move) => format!(
+                    "Cellix asked {name} to end here when its workspace moved to another \
+                     machine, and never saw it end"
+                ),
+                _ => format!("Cellix asked {name} to end here, and it isn't known to have"),
+            };
             return Some((
                 format!("May still be running on {here}"),
-                format!(
-                    "Cellix asked {name} to end here when its workspace moved to another \
-                     machine, and never saw it end{seen}.{there} Look for it first: started \
-                     again, it will run twice."
-                ),
+                format!("{why}{seen}.{there} Look for it first: started again, it will run twice."),
                 vec![again, ("Close", Revive::Close)],
             ));
         }
@@ -18088,10 +18461,16 @@ impl App {
             let seen = (record.last_seen)
                 .map(|at| format!(", last seen running {}", seen_at(at)))
                 .unwrap_or_default();
-            places.push(format!(
-                "It may still be running on {here}: Cellix asked it to end here when its \
-                 workspace moved, and never saw it end{seen}."
-            ));
+            let why = match record.asked {
+                Some(Asked::Quit(_)) => {
+                    "Cellix asked it to stop when you quit, and it isn't known to have ended"
+                }
+                Some(Asked::Move) => {
+                    "Cellix asked it to end here when its workspace moved, and never saw it end"
+                }
+                _ => "Cellix asked it to end here, and it isn't known to have",
+            };
+            places.push(format!("It may still be running on {here}: {why}{seen}."));
             machines.push(here.clone());
         }
         if let Some(machine) = &record.moving {
@@ -18242,6 +18621,14 @@ impl App {
         // Its marks are looked at again first: one made since its card was drawn, as by a move
         // another Cellix began, keeps it from being resumed as though nothing ran anywhere
         // (Codex's 0efc280e review, 5).
+        // One a quit stopped may have ended since its card was drawn: then nothing's asked.
+        if let Some(record) = self.dock.sessions[index].stopped.as_mut()
+            && record.unsure
+            && record.asked != Some(Asked::Move)
+            && !asked
+        {
+            let _ = record.look_again();
+        }
         // One that may be running somewhere is started only on the person's answer to a
         // question that says where, which can't change under them (Codex's d5cca529 review, 1).
         let marked = (self.dock.sessions[index].stopped.as_ref())
@@ -18505,8 +18892,13 @@ impl App {
     /// Agents icon's alert then count one list.
     fn square_asks(&mut self) {
         for (by, ask) in self.asks_not_noted() {
-            self.inbox.asked_by(&ask.key, by);
+            let key = ask.key.clone();
+            self.inbox.asked_by(&key, by);
             self.inbox.note(ask);
+            let tab = self
+                .tab_by_key(&key)
+                .map(|i| self.dock.sessions[i].tab_key());
+            self.inbox.remember_tab(&key, tab);
         }
         let gone: Vec<String> = (self.inbox.items.iter())
             .map(|w| w.key.clone())
@@ -19197,7 +19589,7 @@ impl App {
                 let view = self.comments_view();
                 let threads = (threads.as_slice(), draft, agent.as_str(), resolved, view);
                 let top = self.dock.tops.of(Front::Comments);
-                let at = (x, y, mouse.fine_y);
+                let at = (mouse.fine_x, y, mouse.fine_y);
                 let hit = threads::hit(screen, threads, top, at, &*self.view.measure);
                 let on_words = matches!(hit, Some(ThreadHit::Open(_)))
                     && self.card_spot(screen, mouse, None).is_some();
@@ -19231,7 +19623,7 @@ impl App {
                 }
             }
             if mouse.kind == MouseKind::Right {
-                self.comment_link_menu(screen, (x, y, mouse.fine_y));
+                self.comment_link_menu(screen, (mouse.fine_x, y, mouse.fine_y));
             }
             return true;
         }
@@ -20451,7 +20843,8 @@ impl App {
             let session = &self.dock.sessions[index];
             let name = self.dock.session_label(index);
             let agent = session.name.clone();
-            let key = format!("context:{}", session.tab_key());
+            let tab = session.tab_key();
+            let key = format!("context:{tab}");
             let soon = if percent >= crate::transcript::FULL {
                 "it compacts any moment"
             } else {
@@ -20460,12 +20853,13 @@ impl App {
             self.inbox.note(Waiting {
                 occurrence: 0,
                 kind: Waits::Context,
-                key,
+                key: key.clone(),
                 title: format!("{name}'s context is {percent}% full: {soon}"),
                 detail: "Compacting summarises the chat and loses its detail".to_string(),
                 since: std::time::Instant::now(),
                 target: WaitTarget::Session(agent),
             });
+            self.inbox.remember_tab(&key, Some(tab));
         }
         // Once under again, its warning has nothing more to say.
         let calm: Vec<String> = (self.dock.sessions.iter())
@@ -22438,6 +22832,7 @@ impl App {
         self.comment_unsent.set(self.unsent_threads());
         let grouped = self.comments_grouped();
         threads::View {
+            docs: Some(&self.remote),
             suggestions: self.suggestions_counted().filter(|_| !grouped),
             grouped,
             lit: self.lit_thread,
@@ -24134,6 +24529,10 @@ impl App {
             Request::Agent(mut event) => {
                 // Hooks name an agent as its tab is named.
                 event.agent = crate::agents::tab_name(&event.agent).to_string();
+                // Before anything is changed by it.
+                if self.would_end_anothers_question(&event) {
+                    return;
+                }
                 if !self.agents.settle(&mut event) {
                     return;
                 }
@@ -24150,16 +24549,18 @@ impl App {
                 // An agent outside Cellix, with no tab here, is kept for who hears about
                 // comments, and nothing else: the list doesn't show it, so the bell, its
                 // notifications and the tile don't either.
-                let here = self
-                    .tab_of(&event)
-                    .is_some_and(|i| !self.dock.sessions[i].exited);
+                // Its tab is settled once for all that's done with it: its process can end
+                // meanwhile, and what it proved with it.
+                let tab = self.tab_of(&event);
+                self.note_outsider(&event, tab);
+                let here = tab.is_some_and(|i| !self.dock.sessions[i].exited);
                 if here {
-                    self.note_agent(&event);
+                    self.note_agent(&event, tab);
                 } else {
                     self.inbox.drop_key(&format!("ask:{}", event.session));
                     self.inbox.drop_key(&format!("done:{}", event.session));
                 }
-                self.mark_tab(&event);
+                self.mark_tab(&event, tab);
                 let finished = self.agents.finished;
                 self.agents.update(event);
                 if !here {
@@ -24260,7 +24661,9 @@ impl App {
     }
 
     /// The tab of the side pane an agent's news is about: the one whose agent has that
-    /// session's id, or else the one running tab of that agent.
+    /// session's id, or that the news names, or whose process sent it. News that says none of them
+    /// is taken for the one running tab of that agent, unless it's proven to come from elsewhere:
+    /// an agent in another terminal took over its namesake's tab here (#367).
     fn tab_of(&self, event: &cellix_agent::AgentEvent) -> Option<usize> {
         let sessions = &self.dock.sessions;
         // What a program said of itself names its tab; a part of it (`/id`) is a row of the
@@ -24273,50 +24676,80 @@ impl App {
         // A tab its earlier news has already linked to the session.
         let linked = sessions
             .iter()
-            .position(|s| !s.exited && s.agent_session.as_deref() == Some(event.session.as_str()));
+            .position(|s| !s.exited && s.conversation() == Some(event.session.as_str()));
         if linked.is_some() {
             return linked;
         }
-        // The hooks say which session they run in, by the name Cellix gave it.
+        // The hooks say which session they run in, by the name Cellix gave it. An agent that
+        // one runs inherits the name, and its news is its own.
         if let Some(index) = (!event.name.is_empty())
             .then(|| self.member_index(&event.name))
             .flatten()
         {
-            return Some(index);
+            return (!self.is_anothers(index, event)).then_some(index);
         }
         // The tab its agent runs in, by its process: an agent's tab's own program, or the
-        // command in front of a shell, as `claude` typed at a Terminal's prompt is.
-        if let Some(index) = event
-            .pid
-            .and_then(|pid| sessions.iter().position(|s| s.agent_pid() == Some(pid)))
-        {
-            return Some(index);
+        // command in front of a shell, as `claude` typed at a Terminal's prompt is; or one of
+        // those over it, however many wrappers start the agent.
+        if let Some(pid) = event.pid {
+            let tabs: Vec<(usize, u32)> = (sessions.iter().enumerate())
+                .filter_map(|(index, s)| Some((index, s.agent_pid()?)))
+                .collect();
+            let runs = |over: u32| tabs.iter().find(|(_, own)| *own == over);
+            let found =
+                (std::iter::once(pid).chain(news_place::processes_over(pid))).find_map(runs);
+            if let Some(&(index, _)) = found {
+                return (!self.is_anothers(index, event)).then_some(index);
+            }
         }
         let by_id = (0..sessions.len()).find(|&index| {
-            self.agent_word(index)
+            self.agent_said(index)
                 .is_some_and(|(_, id, _)| !id.is_empty() && id == event.session)
         });
-        by_id.or_else(|| {
-            // One whose conversation Claude Code names is known not to be this one.
-            let alike = |s: &&Session| s.name == event.agent && !s.exited && s.registered.is_none();
-            let mut found = sessions.iter().enumerate().filter(|(_, s)| alike(s));
-            let first = found.next()?.0;
-            found.next().is_none().then_some(first)
-        })
+        by_id.or_else(|| self.tab_guessed(event))
+    }
+
+    /// Whether an agent that tab `index` is known to hold runs the one `event` is from, as
+    /// `claude -p` from its shell: the process it spoke from is over that one's, and is the
+    /// tab's program or under it. Without such word it's the tab's own agent, however deep: a
+    /// wrapper round a launcher is no agent, and its question was dropped as one's. Nor is what
+    /// runs the tab's program: a shell script that runs the hook itself has it name the process
+    /// over the script (codex-review on #367).
+    fn under_its_agent(&self, index: usize, event: &cellix_agent::AgentEvent) -> bool {
+        let session = &self.dock.sessions[index];
+        let held = session.conversation();
+        let spoke = (self.agents.running.iter()).find(|e| Some(e.session.as_str()) == held);
+        let (Some(pid), Some(own), Some(program)) =
+            (event.pid, spoke.and_then(|e| e.pid), session.program_pid())
+        else {
+            return false;
+        };
+        if pid == program {
+            return false;
+        }
+        let mut nested = false;
+        for over in news_place::processes_over(pid) {
+            nested |= over == own;
+            if over == program {
+                return nested;
+            }
+        }
+        false
     }
 
     /// What an agent's news means for its tab's mark: turning while it works, a dot while it
     /// asks, and a green dot when it finishes with its tab behind another, until it's looked
     /// at.
-    fn mark_tab(&mut self, event: &cellix_agent::AgentEvent) {
+    fn mark_tab(&mut self, event: &cellix_agent::AgentEvent, tab: Option<usize>) {
         use cellix_agent::AgentState;
-        let Some(index) = self.tab_of(event) else {
+        let Some(index) = tab else {
             return;
         };
         let front =
             self.dock.open && self.dock.front == Front::Session && self.dock.active == Some(index);
         let session = &mut self.dock.sessions[index];
         session.hold_conversation(&event.session);
+        session.spoke = news_place::Spoke::of(event);
         // The first thing asked in the conversation names its tab while it has no title of its
         // own; a new conversation's first prompt names it afresh.
         let asked_here = (session.asked.as_ref()).is_some_and(|(id, _)| *id == event.session);
@@ -24931,11 +25364,14 @@ impl App {
     }
 
     /// What an agent's news means for what waits here: asking puts it in, and anything else
-    /// it says means it's no longer asking.
-    fn note_agent(&mut self, event: &cellix_agent::AgentEvent) {
+    /// it says means it's no longer asking. `tab` is the one it came from (`tab_of`).
+    fn note_agent(&mut self, event: &cellix_agent::AgentEvent, tab: Option<usize>) {
         use cellix_agent::AgentState;
         let asking = format!("ask:{}", event.session);
         let done = format!("done:{}", event.session);
+        // Which tab says it, kept with the row: once that has closed, another agent of the same
+        // name isn't it (#365).
+        let from = tab.map(|i| self.dock.sessions[i].tab_key());
         let item = |kind, key: String, title: String, detail: String| Waiting {
             occurrence: 0,
             kind,
@@ -24953,7 +25389,6 @@ impl App {
             }
             AgentState::NeedsYou => {
                 self.inbox.drop_key(&done);
-                let tab = self.tab_of(event);
                 // A question let go of is over the moment its asker asks it no more, whatever
                 // the others ask: retired before anything is judged, or asked anew it stayed
                 // hidden.
@@ -24964,14 +25399,16 @@ impl App {
                     self.inbox.drop_key(&asking);
                     return;
                 };
-                let tab = tab.map(|i| format!("ask:tab:{}", self.dock.sessions[i].tab_key()));
-                self.inbox.note_question(asked, tab.as_deref(), by);
+                let generic = from.as_ref().map(|key| format!("ask:tab:{key}"));
+                self.inbox.note_question(asked, generic.as_deref(), by);
+                self.inbox.remember_tab(&asking, from);
             }
             AgentState::Idle if event.detail == "Finished" => {
                 self.inbox.ask_over(&asking);
                 let title = format!("{} finished its turn", event.agent);
                 self.inbox
-                    .note(item(Waits::Finished, done, title, String::new()));
+                    .note(item(Waits::Finished, done.clone(), title, String::new()));
+                self.inbox.remember_tab(&done, from);
             }
             // Compacting as its context filled: news that what it summarises away is gone, as
             // its warning said it would be. Asked for with `/compact`, the person knows.
@@ -24981,7 +25418,9 @@ impl App {
                 let title = format!("{} is compacting its context", event.agent);
                 let detail = "Its context filled; what the summary leaves out is gone".to_string();
                 let key = format!("compacting:{}", event.session);
-                self.inbox.note(item(Waits::Context, key, title, detail));
+                self.inbox
+                    .note(item(Waits::Context, key.clone(), title, detail));
+                self.inbox.remember_tab(&key, from);
             }
             AgentState::Working => {
                 self.inbox.ask_over(&asking);
@@ -25044,11 +25483,12 @@ impl App {
                 if report.id.is_empty() {
                     self.heard_report(index, &event, report.word == crate::program::Word::Clear);
                 }
-                self.mark_tab(&event);
+                let tab = self.tab_of(&event);
+                self.mark_tab(&event, tab);
                 // Said again as a host showed what it kept, a finished turn was seen before.
                 let seen = replayed && report.word == crate::program::Word::Done;
                 if !seen {
-                    self.note_agent(&event);
+                    self.note_agent(&event, tab);
                 }
                 if report.word == crate::program::Word::Done && !report.message.is_empty() {
                     let done = format!("done:{part}");
@@ -25097,7 +25537,8 @@ impl App {
             })
             .collect();
         for event in ended {
-            self.note_agent(&event);
+            let tab = self.tab_of(&event);
+            self.note_agent(&event, tab);
             self.agents.update(event);
         }
     }
@@ -25385,12 +25826,75 @@ impl App {
                 asked: self.list_asked(&item.key),
                 item: crate::inbox::Waiting {
                     key: self.listed_key(&item.key),
+                    target: self.listed_target(item),
                     ..item.clone()
                 },
             })
             .collect();
         rows.extend(self.compass.listed(&root));
         crate::inbox::sorted(rows)
+    }
+
+    /// The tab a row's own key proves, by the kind of news it is: a context's names its tab, and
+    /// an agent's names the tab outright, the program that said it itself, or the session. Any
+    /// other's says what it's about and no tab, however like a session it reads (codex-review on
+    /// #365). An agent's name proves none.
+    fn tab_by_key(&self, key: &str) -> Option<usize> {
+        let (kind, about) = key.split_once(':')?;
+        let keyed = |tab: &str| {
+            let mut sessions = self.dock.sessions.iter();
+            sessions.position(|s| !s.exited && s.tab_key() == tab)
+        };
+        match kind {
+            "context" => keyed(about),
+            "ask" | "done" | "compacting" => {
+                if let Some(tab) = crate::program::tab_of(key) {
+                    return keyed(tab);
+                }
+                // By its session, so of two Claude Code tabs the one that asked comes forward,
+                // not the first of that name (to-do 63).
+                match about.strip_prefix("tab:") {
+                    Some(tab) => keyed(tab),
+                    // News without an id proves no tab: its row has the one it was noted from.
+                    None if about.is_empty() => None,
+                    None => self.agent_tab(about),
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// The tab a press on `item` brings forward: the one its key proves, or the one it was
+    /// noted from, while that's open. Never another's in its place, whatever its name: closing
+    /// the one that came forward closed the wrong agent (#365).
+    fn tab_waiting(&self, item: &Waiting) -> Option<usize> {
+        use cellix_wire::InboxItem;
+        // None here is known to be a session of an earlier Cellix.
+        if InboxItem::of_none_here(&item.key) {
+            return None;
+        }
+        // One that stopped since has its card, which resumes it, or none.
+        if let Some(kept) = item.key.strip_prefix(InboxItem::STOPPED_SINCE) {
+            let mut sessions = self.dock.sessions.iter();
+            return sessions
+                .position(|s| s.stopped.is_some() && s.kept_as().as_deref() == Some(kept));
+        }
+        self.tab_by_key(&item.key).or_else(|| {
+            let tab = self.inbox.tab_of(&item.key)?;
+            let mut sessions = self.dock.sessions.iter();
+            sessions.position(|s| !s.exited && s.tab_key() == tab)
+        })
+    }
+
+    /// Where a row says it goes: an agent's tab without a name where none is known to be its,
+    /// so its button says the agents are listed, in the terminal and in Desktop.
+    pub(crate) fn listed_target(&self, item: &Waiting) -> WaitTarget {
+        match &item.target {
+            WaitTarget::Session(_) if self.tab_waiting(item).is_none() => {
+                WaitTarget::Session(String::new())
+            }
+            target => target.clone(),
+        }
     }
 
     /// Whether what waits under `key` is the card in front, Cellix's own question of whether
@@ -25552,10 +26056,12 @@ impl App {
             self.say(crate::inbox::GONE);
             return;
         };
-        // A question queued behind another shows only once that one is answered: Go to Tab
+        // A question queued behind another shows only once that one is answered: Show Question
         // brings up the one in front, and says so, never another's card without a word
         // (codex-106's recheck of 0.39.2).
-        if item.key.starts_with("start:")
+        let wish = item.key.starts_with(cellix_wire::InboxItem::START);
+        let mut behind = false;
+        if wish
             && self.team.front_card().as_deref() != Some(item.key.as_str())
             && let Some(crate::team_core::Step::Consent(front)) =
                 self.team.asking.front().map(|p| &p.step)
@@ -25566,37 +26072,16 @@ impl App {
                 front.what(),
                 front.name
             ));
+            behind = true;
+        }
+        if item.key.starts_with(cellix_wire::InboxItem::KERNEL) {
+            self.open_kernels_notebook(&item.key);
+            return;
         }
         match &item.target {
-            WaitTarget::Session(agent) => {
-                let live = |s: &Session| s.agent() && !s.exited;
-                // A program that said it itself is in its own tab, a shell's too.
-                let reported = crate::program::tab_of(&item.key).and_then(|tab| {
-                    let mut found = self.dock.sessions.iter();
-                    found.position(|s| !s.exited && s.tab_key() == tab)
-                });
-                // The exact tab the news came from, by its session, so of two Claude Code tabs
-                // the one that asked comes forward, not the first of that name (to-do 63).
-                let session = item.key.split_once(':').map_or("", |(_, s)| s);
-                let exact = match session.strip_prefix("tab:") {
-                    Some(tab) => {
-                        (self.dock.sessions.iter()).position(|s| !s.exited && s.tab_key() == tab)
-                    }
-                    None => self.agent_tab(session).or_else(|| {
-                        (self.dock.sessions.iter())
-                            .position(|s| !s.exited && s.tab_key() == session)
-                    }),
-                };
-                let named = self
-                    .dock
-                    .sessions
-                    .iter()
-                    .position(|s| live(s) && s.name == *agent);
-                match reported
-                    .or(exact)
-                    .or(named)
-                    .or_else(|| self.dock.sessions.iter().position(live))
-                {
+            WaitTarget::Session(_) => {
+                let none_here = cellix_wire::InboxItem::of_none_here(&item.key);
+                match self.tab_waiting(&item) {
                     // A helper has no tab to bring forward: it's looked at in peek.
                     Some(index)
                         if !self.dock.sessions[index].tabbed
@@ -25612,12 +26097,27 @@ impl App {
                         self.dock.front = Front::Session;
                         self.dock.focused = true;
                     }
-                    // Its tab has gone since: the list, and what can be started, said so.
+                    // A wish to start another is asked by its card, whatever is in front: its
+                    // agent's tab, gone or never known, changes nothing of that. Where another
+                    // card comes first, that's been said.
+                    None if wish => {
+                        if !behind {
+                            self.say(crate::inbox::ASKED_IN_CARD);
+                        }
+                    }
+                    // Its tab has gone since, or was never known: the list, and what can be
+                    // started, said so.
                     None => {
                         self.dock.open = true;
                         self.refresh_agents();
                         self.dock.show_list();
-                        self.say(crate::inbox::TAB_GONE);
+                        self.say(if none_here {
+                            format!("{}. {NONE_KNOWN}", item.title)
+                        } else if self.inbox.had_tab(&item.key) {
+                            crate::inbox::TAB_GONE.to_string()
+                        } else {
+                            crate::inbox::TAB_UNKNOWN.to_string()
+                        });
                     }
                 }
             }
@@ -25631,8 +26131,9 @@ impl App {
             // Compass's rows aren't in a workspace's own list, so none is found above.
             WaitTarget::Compass => {}
         }
-        // An answer goes once its words have shown (`read_answer`).
-        if item.kind == Waits::Finished {
+        // An answer goes once its words have shown (`read_answer`), and one that may still be running
+        // is there to be looked for until it's dismissed.
+        if item.kind == Waits::Finished && !item.key.starts_with(cellix_wire::InboxItem::RUNS) {
             self.inbox.drop_key(&item.key);
         }
     }
@@ -25831,7 +26332,8 @@ impl App {
             .iter()
             .filter_map(|editor| {
                 let path = editor.buffer.path()?;
-                let unsaved = (editor.buffer.is_dirty()
+                // The page and its results go together, whichever of them the file lacks.
+                let unsaved = (editor.holds_unsaved()
                     && !editor.buffer.incomplete()
                     && !self.thrown_on_disk(editor))
                 .then(|| editor.buffer.text());
@@ -25844,6 +26346,9 @@ impl App {
                 let history = (unsaved.is_some() && editor.buffer.history_cost() <= KEPT_HISTORY)
                     .then(|| editor.buffer.history());
                 let edited = unsaved.is_some();
+                let results = (editor.notebook.as_ref())
+                    .filter(|_| edited)
+                    .map(Notebook::kept_results);
                 Some(KeptFile {
                     path: self.relative(path),
                     path_bytes: path_bytes(self.workspace.root(), path),
@@ -25854,6 +26359,7 @@ impl App {
                     base: edited.then(|| editor.buffer.disk_hash()).flatten(),
                     conflict: edited && (editor.conflict || editor.buffer.differs_on_disk()),
                     unsaved,
+                    results,
                     history,
                     zoom: Some(editor.zoom_asked()).filter(|z| *z != crate::zoom::NORMAL),
                 })
@@ -25883,7 +26389,7 @@ impl App {
 
     /// Whether `editor`'s unsaved edits are what Quit's Don't Save threw away, unchanged since.
     fn thrown(&self, editor: &Editor) -> bool {
-        (self.discarded.iter()).any(|d| *d == (editor.object, editor.buffer.revision()))
+        self.discarded.iter().any(|shown| shown.covers(editor))
     }
 
     /// Whether they're left out of the copy on disk, the quit being sure.
@@ -25939,10 +26445,12 @@ impl App {
             let Some(path) = editor.buffer.path() else {
                 continue;
             };
-            let unsaved = editor.buffer.is_dirty() && !self.thrown_on_disk(editor);
+            let unsaved = editor.holds_unsaved() && !self.thrown_on_disk(editor);
             // The editor itself, not only its path: one closed and opened again at the same
             // revision holds other text (Codex on #107, 2).
             let text = unsaved.then(|| (editor.object, editor.buffer.revision()));
+            let results = editor.notebook.as_ref().filter(|book| book.unsaved());
+            results.map(Notebook::waiting).hash(&mut mark);
             let place = (editor.selections.primary().head, editor.top);
             (path, place, text, editor.zoom_asked(), editor.conflict).hash(&mut mark);
         }
@@ -25981,7 +26489,7 @@ impl App {
     /// The unsaved tabs a write can't hold whole: one still loading, or one with no file.
     pub(super) fn unkeepable(&self) -> Vec<String> {
         (self.editors.iter())
-            .filter(|e| e.buffer.is_dirty() && !self.thrown(e))
+            .filter(|e| e.holds_unsaved() && !self.thrown(e))
             .filter(|e| e.buffer.incomplete() || e.buffer.path().is_none())
             .map(|e| e.title())
             .collect()
@@ -26001,7 +26509,7 @@ impl App {
         let Some(base) = self.kept_base.borrow().clone() else {
             // Kept tabs and edits that couldn't be read, or kept aside, are never written
             // over; while that stands, unsaved edits here aren't kept.
-            let dirty = (self.editors.iter()).any(|e| e.buffer.is_dirty() && !self.thrown(e));
+            let dirty = (self.editors.iter()).any(|e| e.holds_unsaved() && !self.thrown(e));
             return match &*self.kept_unread.borrow() {
                 Some(why) if dirty => Err(io::Error::other(why.clone())),
                 _ => Ok(()),
@@ -26381,7 +26889,10 @@ impl App {
         if edits && !(fresh && text_tab) {
             return PutBack::Aside;
         }
-        let undo = edits && self.put_unsaved(index, file);
+        let undo = match edits.then(|| self.put_unsaved(index, file)) {
+            Some(None) => return PutBack::Aside,
+            put => put.flatten().is_some_and(|(undo, _)| undo),
+        };
         let editor = &mut self.editors[index];
         let length = editor.buffer.rope().len_chars();
         editor.selections =
@@ -26394,19 +26905,38 @@ impl App {
         } else {
             editor.top = file.top;
         }
+        // Of a notebook's, all may be kept apart (`keep_results_apart`): none are back then.
+        let edits = edits && (editor.notebook.is_none() || editor.buffer.is_dirty());
         PutBack::Opened { index, edits, undo }
     }
 
     /// Puts a kept file's unsaved edits into the tab at `index`, just opened on it, with their
     /// Undo where it leads from what's on disk; says whether Undo came back. A file changed on
     /// disk since the edits began, or one whose base isn't known, is a conflict, kept as one
-    /// until it's resolved (5).
-    fn put_unsaved(&mut self, index: usize, file: &KeptFile) -> bool {
+    /// until it's resolved (5). None where they can't stand there, and stay kept aside. With it,
+    /// what was said of results that were kept apart instead.
+    fn put_unsaved(&mut self, index: usize, file: &KeptFile) -> Option<(bool, Option<String>)> {
         let Some(text) = &file.unsaved else {
-            return false;
+            return Some((false, None));
         };
+        let mut apart = None;
         let path = file.path_in(self.workspace.root());
         let changed = file.conflict || file.base.is_none() || disk_hash(&path) != file.base;
+        // A notebook's page never goes over its file's own text, nor that text over a page: one
+        // that grew too large, or is no notebook now, is open as the other.
+        let paged = file.results.is_some()
+            || (text.lines()).any(|line| cellix_doc::notebook::marker(line).is_some());
+        let book = path.extension().is_some_and(|e| e == "ipynb") || file.results.is_some();
+        if book && paged != self.editors[index].notebook.is_some() {
+            return None;
+        }
+        if let (Some(book), Some(results)) = (&self.editors[index].notebook, &file.results) {
+            let unplaced = book.unplaced(results, text, !changed);
+            if !unplaced.is_empty() {
+                let kept = self.keep_results_apart(&path, &unplaced).ok()?;
+                apart = Some(self.note_results_apart(&path, unplaced.len(), &kept));
+            }
+        }
         let editor = &mut self.editors[index];
         // The history leads from the disk's text to the edits, or it isn't used.
         let history = file.history.clone().filter(|_| !changed);
@@ -26419,8 +26949,57 @@ impl App {
             editor.buffer.restore_unsaved(&mut editor.selections, text);
         }
         editor.buffer.set_disk_hash(file.base);
-        editor.conflict |= changed;
-        restored
+        if let (Some(book), Some(results)) = (editor.notebook.as_mut(), &file.results) {
+            // They aren't in the page, so equal text doesn't make it saved.
+            if book.put_kept(results, text, !changed) {
+                editor.buffer.unsave();
+            }
+            editor.refresh_page();
+        }
+        // Nothing of a notebook's left to write leaves nothing to ask about.
+        editor.conflict |= changed && (editor.notebook.is_none() || editor.buffer.is_dirty());
+        Some((restored, apart))
+    }
+
+    /// Keeps results that have no cell to go back to as a notebook of their own among what's
+    /// kept for this folder, named for what they are so the same ones make one file, never in
+    /// another's place, and gives where: the next keep would otherwise lose the only copy.
+    fn keep_results_apart(
+        &self,
+        path: &Path,
+        results: &[cellix_doc::notebook::KeptResult],
+    ) -> io::Result<PathBuf> {
+        let text = cellix_doc::notebook::of_results(results);
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        let hash = cellix_core::content_hash(text.as_bytes());
+        let folder = crate::hold::folder_of(self.workspace.root());
+        let kept = folder.join(format!("results-{stem}-{hash:016x}.ipynb"));
+        // The person may have opened and changed the one kept before.
+        crate::durable::keep_apart(&kept, text.as_bytes())
+    }
+
+    /// Says where they are, in Notifications too, since what's said as a folder opens is soon
+    /// said over. Gives what it said.
+    fn note_results_apart(&mut self, path: &Path, count: usize, kept: &Path) -> String {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let title = match count {
+            1 => format!("A result kept for {name} has no cell to go back to"),
+            many => format!("{many} results kept for {name} have no cells to go back to"),
+        };
+        let detail = format!("Kept in {}", kept.display());
+        let said = format!("{title}. {detail}");
+        self.log(&said);
+        self.say(said.clone());
+        self.inbox.note(crate::inbox::Waiting {
+            kind: crate::inbox::Kind::Finished,
+            key: format!("results:{}", kept.display()),
+            title,
+            detail,
+            since: std::time::Instant::now(),
+            target: crate::inbox::Target::Session(String::new()),
+            occurrence: 0,
+        });
+        said
     }
 
     /// A file just opened at `index` takes the edits kept aside for it, if there are any:
@@ -26451,11 +27030,19 @@ impl App {
         let Some((file, _)) = KeptFile::read(&record) else {
             return false;
         };
-        self.put_unsaved(index, &file);
-        self.say(format!(
-            "Unsaved edits to {} kept from before are back",
-            file.path
-        ));
+        let Some((_, apart)) = self.put_unsaved(index, &file) else {
+            self.kept_aside.insert(found, record);
+            return false;
+        };
+        // With all of it kept apart, nothing is back, and where it is has been said.
+        let editor = &self.editors[index];
+        if editor.notebook.is_none() || editor.buffer.is_dirty() {
+            let mut said = format!("Unsaved edits to {} kept from before are back", file.path);
+            if let Some(apart) = apart {
+                said = format!("{said}. {apart}");
+            }
+            self.say(said);
+        }
         true
     }
 
@@ -27692,7 +28279,12 @@ impl App {
         if self.close_text(index) {
             return;
         }
-        let closed = self.editors.remove(index);
+        let Some(closed) = self
+            .clear_to_close(index)
+            .and_then(|cleared| self.take_tab(cleared))
+        else {
+            return;
+        };
         self.say_unsent_kept(closed.buffer.path());
         // Closing an unanswered plan hands the question back to the agent's own dialog.
         if let Some(plan) = &self.plan
@@ -29270,10 +29862,19 @@ impl App {
         });
         let plan = self.plan.as_ref().map(|p| p.path.clone());
         let before = self.editors.len();
-        self.editors.retain(|e| {
-            let kept = path.is_some() && e.buffer.path().and_then(Path::to_str) == path.as_deref();
-            kept || e.buffer.is_dirty() || e.buffer.path() == plan.as_deref()
-        });
+        let closing: Vec<usize> = (self.editors.iter().enumerate())
+            .filter(|(_, e)| {
+                let own = e.buffer.path();
+                let kept = path.is_some() && own.and_then(Path::to_str) == path.as_deref();
+                !(kept || self.notebook_busy(e) || e.buffer.is_dirty() || own == plan.as_deref())
+            })
+            .map(|(index, _)| index)
+            .collect();
+        for index in closing.into_iter().rev() {
+            if let Some(cleared) = self.clear_to_close(index) {
+                self.take_tab(cleared);
+            }
+        }
         self.panes = vec![0];
         self.view.focus = 0;
         let unsaved = self
@@ -29281,7 +29882,9 @@ impl App {
             .len()
             .saturating_sub(usize::from(path.is_some()));
         if unsaved > 0 {
-            self.say(format!("{unsaved} tabs with unsaved edits stayed open"));
+            self.say(format!(
+                "{unsaved} tabs with unsaved edits or running cells stayed open"
+            ));
         } else if before > self.editors.len() {
             self.say("Closed");
         }
@@ -31157,6 +31760,7 @@ impl App {
             let set = vec![(0, self.threads_set)];
             self.view.comments_drawn.borrow_mut().note(&record, set);
             self.note_answers_uncovered(grid, &record);
+            self.note_unsure_drawn(grid, &record);
         }
         #[cfg(test)]
         self.show_itself();
@@ -33718,9 +34322,14 @@ impl App {
         let Some(book) = editor.notebook.as_ref() else {
             return String::new();
         };
-        let started = self
-            .active_file()
-            .is_some_and(|f| self.kernels.contains_key(&f));
+        let file = self.active_file();
+        if (self.stopping.iter()).any(|kernel| Some(&kernel.file) == file.as_ref()) {
+            return format!("{}, stopping", kernel_name(&book.kernel()));
+        }
+        let started = (file.as_ref()).is_some_and(|f| self.kernels.contains_key(f));
+        if !started && file.is_some_and(|f| self.unconfirmed_here(&f).is_some()) {
+            return format!("{}, may still run", kernel_name(&book.kernel()));
+        }
         kernel_words(&book.kernel(), started, book.runs())
     }
 
@@ -35661,6 +36270,8 @@ impl App {
         // What Cellix itself waits on stands before the message, and gives way to one that
         // wouldn't fit beside it.
         let short = format!("{waiting} needs you");
+        // A kernel that may still run is said in short where its line would be cut.
+        let kernel = self.unsure_in_short(&message);
         // What is kept at the least beside it: the cursor's place, and the bar's three columns,
         // the dot before the words, and the bell's end.
         let least = right.first().map_or(0, |words| span(words) + 4);
@@ -35675,6 +36286,11 @@ impl App {
                 .unwrap_or(CHANGE_WAITS_SHORT)
         } else if asking && keeps + span(left) > width {
             short.as_str()
+        } else if let Some(kernel) = (kernel.as_deref())
+            .filter(|_| std::ptr::eq(left.as_ptr(), message.as_ptr()))
+            .filter(|_| start + flagged + span(left).max(left.chars().count() as u16) + 2 > end)
+        {
+            kernel
         } else {
             left
         };
@@ -37371,6 +37987,10 @@ struct KeptFile {
     top: usize,
     /// The text, when it had edits that weren't saved.
     unsaved: Option<String>,
+    /// What a notebook's cells printed that isn't in its file, with the unsaved text. There,
+    /// though empty, the text is a notebook's page and not its file's own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    results: Option<Vec<cellix_doc::notebook::KeptResult>>,
     /// Its undo and redo, with the unsaved text, so Undo goes on past a restart.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     history: Option<cellix_core::History>,
@@ -37623,6 +38243,8 @@ mod agents_list_tests;
 #[cfg(test)]
 mod ask_tests;
 #[cfg(test)]
+mod attend_tests;
+#[cfg(test)]
 mod blink_tests;
 #[cfg(test)]
 mod box_tests;
@@ -37673,6 +38295,8 @@ mod motion_tests;
 mod narrow_page_tests;
 #[cfg(test)]
 mod needs_count_tests;
+#[cfg(test)]
+mod news_place_tests;
 #[cfg(test)]
 mod notes_tests;
 #[cfg(test)]
@@ -38641,6 +39265,98 @@ mod tests {
                 assert_eq!(undone, text, "{pasted:?} into {name}, undone");
             }
         }
+    }
+
+    /// Enter ends a line as the file's own lines end, as do the commands that add or move a line,
+    /// and Backspace, Delete, the arrows and Undo take that end as one: with `\n` alone put into
+    /// a CRLF file, git showed the file as mixed, and Backspace left half an end behind (#348).
+    #[test]
+    fn enter_ends_a_line_as_the_files_own_do() {
+        use cellix_input::Direction::{Bottom, Down, Left, LineEnd, Right, Top};
+        let go = |to| Command::Move(to, false);
+        type Case<'a> = (&'a str, &'a [Command], &'a str);
+        let cases: [Case; 20] = [
+            ("a\nb\n", &[go(Down), Command::DeleteLine], "a\nx"),
+            ("a\nb\n", &[go(LineEnd), Command::Newline], "a\nx\nb\n"),
+            ("  a\n", &[go(LineEnd), Command::Newline], "  a\n  x\n"),
+            (
+                "f(){}\n",
+                &[go(LineEnd), go(Left), Command::Newline],
+                "f(){\n    x\n}\n",
+            ),
+            (
+                "a\nb\n",
+                &[go(LineEnd), Command::Newline, Command::DeleteBackward],
+                "ax\nb\n",
+            ),
+            ("a\nb\n", &[go(Down), Command::DeleteBackward], "axb\n"),
+            ("a\nb\n", &[go(LineEnd), Command::DeleteForward], "axb\n"),
+            ("a\nb\n", &[go(LineEnd), go(Right)], "a\nxb\n"),
+            ("a\nb\n", &[go(Down), go(Left)], "ax\nb\n"),
+            (
+                "a\nb\n",
+                &[go(LineEnd), Command::Newline, Command::Undo],
+                "ax\nb\n",
+            ),
+            ("a\nb\n", &[Command::InsertLineBelow], "a\nx\nb\n"),
+            ("a\nb\n", &[go(Down), Command::InsertLineAbove], "a\nx\nb\n"),
+            (
+                "a\nb\n",
+                &[go(LineEnd), Command::DuplicateLine],
+                "a\nax\nb\n",
+            ),
+            ("a\nb\n", &[go(LineEnd), Command::MoveLineDown], "b\nax\n"),
+            ("a\nb", &[go(LineEnd), Command::MoveLineDown], "b\nax"),
+            (
+                "a\nb\n",
+                &[go(Down), go(LineEnd), Command::MoveLineUp],
+                "bx\na\n",
+            ),
+            ("a\nb", &[go(Bottom), Command::DeleteLine], "xa"),
+            ("a\nb\n", &[Command::DeleteLine], "xb\n"),
+            (
+                "a\nb\n",
+                &[Command::SelectAll, Command::ToggleComment, go(Top)],
+                "x// a\n// b\n",
+            ),
+            ("a\nb\n", &[go(Bottom), Command::Newline], "a\nb\n\nx"),
+        ];
+        let (dir, mut app) = project();
+        for (index, (text, keys, wanted)) in cases.into_iter().enumerate() {
+            for end in ["\n", "\r\n"] {
+                let path = dir.path().join(format!("{index}-{}.rs", end.len()));
+                fs::write(&path, text.replace('\n', end)).unwrap();
+                app.open(&path).unwrap();
+                for key in keys {
+                    app.run(*key);
+                }
+                typed(&mut app, "x");
+                let whole = app.active_text().unwrap();
+                assert_eq!(whole, wanted.replace('\n', end), "{index}, with {end:?}");
+            }
+        }
+        // A page's list goes on, too, and in a file of both ends the first line's counts.
+        for (name, text, wanted) in [
+            ("list.md", "- a\r\n", "- a\r\n- x\r\n"),
+            ("text.md", "a\r\n", "a\r\nx\r\n"),
+            ("mixed.txt", "a\r\nb\n", "a\r\nx\r\nb\n"),
+            ("mixed-lf.txt", "a\nb\r\n", "a\nx\nb\r\n"),
+        ] {
+            let path = dir.path().join(name);
+            fs::write(&path, text).unwrap();
+            app.open(&path).unwrap();
+            app.run(go(LineEnd));
+            app.run(Command::Newline);
+            typed(&mut app, "x");
+            assert_eq!(app.active_text().unwrap(), wanted, "{name}");
+        }
+        // Each line keeps the end it had, where the command only rebuilds them.
+        let path = dir.path().join("each.rs");
+        fs::write(&path, "a\r\nb\nc\r\n").unwrap();
+        app.open(&path).unwrap();
+        app.run(Command::SelectAll);
+        app.run(Command::ToggleComment);
+        assert_eq!(app.active_text().unwrap(), "// a\r\n// b\n// c\r\n");
     }
 
     /// A box isn't a file: each pasted line ends as one there, a box of one line takes the first
@@ -50538,6 +51254,53 @@ chmod +x terminal-browser"#,
         );
     }
 
+    /// A press on the row of a session that may still be running, or of one that ended with the
+    /// server, lists the agents and says that none is known to be it, whatever runs here, one of
+    /// its name included: it brought the first agent forward, and closing what came up closed
+    /// the wrong one (codex-review on #347). What may still run stays listed until it's
+    /// dismissed.
+    #[test]
+    #[cfg(unix)]
+    fn a_row_of_an_earlier_session_lists_the_agents_and_picks_none() {
+        let (dir, mut app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        let said = "Codex may still be running: its host held on\n\
+                    Claude Code may still be running: Cellix's server was stopped\n\
+                    Claude Code may still be running: its host held on\n\
+                    Gemini CLI ended at 09:41 when Cellix's server stopped. Its text wasn't kept.\n";
+        fs::write(folder.join("ran-on"), said).unwrap();
+        let sleeps = ["sh".to_string(), "-c".into(), "sleep 20".into()];
+        for name in ["Codex", "Claude Code", "Claude Code"] {
+            app.start_session(name, &sleeps, &[], dir.path());
+        }
+        app.say_ran_on(&folder);
+        let bar = app.message.borrow().clone();
+        assert!(
+            bar.starts_with("3 sessions may still be running; 1 session"),
+            "{bar}"
+        );
+        let rows = app.inbox.items.clone();
+        assert_eq!(rows.len(), 4, "{rows:?}");
+        for row in &rows {
+            app.dock.front = Front::Session;
+            app.dock.active = Some(0);
+            app.dock.focused = true;
+            assert_eq!(row.action(), "Show Agents");
+            app.attend(&row.key);
+            assert_eq!(app.dock.front, Front::Agents, "{}", row.title);
+            assert!(!app.dock.focused, "an agent took the keyboard");
+            let bar = app.message.borrow().clone();
+            assert!(
+                bar.starts_with(&row.title) && bar.contains("No agent here"),
+                "{bar}"
+            );
+            let kept = app.inbox.items.iter().any(|item| item.key == row.key);
+            assert_eq!(kept, row.title.contains("may still"), "{}", row.title);
+        }
+        let _ = fs::remove_dir_all(&folder);
+    }
+
     /// Resume looks at a record's marks again: one marked since its card was drawn, as moving
     /// by a move another Cellix began, isn't resumed, by Resume All nor its own Resume, and its
     /// card then says where it may be running; one that may still run here isn't resumed at
@@ -50834,11 +51597,9 @@ chmod +x terminal-browser"#,
         fs::create_dir_all(&aside).unwrap();
         fs::set_permissions(&aside, fs::Permissions::from_mode(0o700)).unwrap();
         for key in ["1-1", "2-2"] {
-            fs::write(
-                aside.join(format!("{key}.json")),
-                serde_json::to_string(&job).unwrap(),
-            )
-            .unwrap();
+            // As a move leaves it: its host's own notes, with the token that host says.
+            let notes = folder.join(format!("{key}.json"));
+            fs::copy(notes, aside.join(format!("{key}.json"))).unwrap();
             fs::write(aside.join(format!("{key}.unsure")), "").unwrap();
         }
         app.rejoin_sessions();
@@ -51044,6 +51805,217 @@ chmod +x terminal-browser"#,
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
     }
 
+    /// Has the stopped record `notes` be of `launch`, told to stop by a quit a minute ago.
+    #[cfg(unix)]
+    fn asked_to_stop(notes: &Path, launch: &str) {
+        let mut said: Value = serde_json::from_slice(&fs::read(notes).unwrap()).unwrap();
+        said["id"] = launch.into();
+        fs::write(notes, said.to_string()).unwrap();
+        fs::write(notes.with_extension("quit"), "").unwrap();
+        let mark = notes.with_extension("unsure");
+        fs::write(&mark, format!("quit {launch}")).unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        let file = fs::File::options().write(true).open(&mark).unwrap();
+        file.set_modified(old).unwrap();
+    }
+
+    /// Stands in for the host of `launch`, whose record is `notes`: told to stop, it settles the
+    /// record and goes without another word. Says how often it was told, a while after.
+    #[cfg(unix)]
+    fn settles_unheard(notes: &Path, launch: &str) -> std::thread::JoinHandle<usize> {
+        use std::io::Read;
+        let folder = notes.parent().unwrap().parent().unwrap();
+        let socket = (folder.join(notes.file_name().unwrap())).with_extension("sock");
+        let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (mark, launch) = (notes.with_extension("unsure"), launch.to_string());
+        std::thread::spawn(move || {
+            let (mut count, start) = (0, std::time::Instant::now());
+            let mut settled = None::<std::time::Instant>;
+            // A second worker would come within this.
+            while settled.is_none_or(|at| at.elapsed().as_millis() < 1500)
+                && start.elapsed().as_secs() < 30
+            {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    continue;
+                };
+                stream.set_nonblocking(false).unwrap();
+                let mut said = vec![b'n'];
+                said.extend((launch.len() as u32).to_be_bytes());
+                said.extend(launch.as_bytes());
+                // It settles its own record.
+                said.extend([b'e', 0, 0, 0, 0]);
+                std::io::Write::write_all(&mut stream, &said).unwrap();
+                let mut word = [0; 5];
+                if stream.read_exact(&mut word).is_ok() && word[0] == b'k' {
+                    count += 1;
+                    let _ = fs::remove_file(&mark);
+                    settled = Some(std::time::Instant::now());
+                }
+            }
+            count
+        })
+    }
+
+    /// Polls `app` until its Notifications have a row that begins with `title`.
+    #[cfg(unix)]
+    fn until_row(app: &mut App, title: &str) {
+        let start = std::time::Instant::now();
+        while !app.inbox.items.iter().any(|w| w.title.starts_with(title)) {
+            assert!(start.elapsed().as_secs() < 20, "no row {title:?}");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
+    /// A mark nobody could read as the workspace opened says who to tell once it can be read,
+    /// without another open, and that launch is told once. An end its host settled without a word
+    /// is said, in words that claim no more than that, and leads to its card
+    /// (codex-review on #360, 5 and 6).
+    #[test]
+    #[cfg(unix)]
+    fn a_stop_is_said_again_once_its_mark_can_be_read() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, mut app) = project();
+        let notes = left_stopped(dir.path(), "Codex", "Fixed it\r\n", Some("abc-123"));
+        asked_to_stop(&notes, "itstoken");
+        let (mark, mode) = (notes.with_extension("unsure"), fs::Permissions::from_mode);
+        fs::set_permissions(&mark, mode(0o000)).unwrap();
+        app.rejoin_sessions();
+        let start = std::time::Instant::now();
+        while start.elapsed().as_millis() < 1200 {
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let record = app.dock.sessions[0].stopped.as_ref().unwrap();
+        assert!(record.unsure && record.asked == Some(Asked::Unknown));
+        assert!(!app.telling_again(), "told by a mark nobody could read");
+        let host = settles_unheard(&notes, "itstoken");
+        fs::set_permissions(&mark, mode(0o600)).unwrap();
+        until_row(&mut app, "Codex has stopped");
+        let rows = app.inbox.items.iter();
+        assert_eq!(rows.filter(|w| w.title.contains("still")).count(), 0);
+        assert!(app.row_leads_to_card("Codex has stopped", "Codex"));
+        assert_eq!(host.join().unwrap(), 1, "told more than once");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    /// What's left to be said at the next open is asked to be this user's alone to read, also
+    /// where the file was there with a looser mode (codex-review on #360).
+    #[test]
+    #[cfg(unix)]
+    fn what_is_left_to_say_is_private_though_its_file_wasnt() {
+        use std::os::unix::fs::PermissionsExt;
+        let (dir, app) = project();
+        let folder = crate::hold::folder_of(dir.path());
+        fs::create_dir_all(&folder).unwrap();
+        let file = folder.join("ran-on");
+        fs::write(&file, "earlier\n").unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        app.note_ran_on(&["later".to_string()]);
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "earlier\nlater\n");
+        let _ = fs::remove_dir_all(&folder);
+    }
+
+    /// Of two agents of one name, the end of one takes away its own warning alone, whichever
+    /// comes first and whether or not it had one, with a card for the other or none
+    /// (codex-review on #360, 4). Its row promises no card once that's closed.
+    #[test]
+    #[cfg(unix)]
+    fn an_end_takes_away_no_warning_of_another_agent_of_its_name() {
+        let digest = serving::launch_digest;
+        let line = |launch: &str| format!("Codex may still be running: why\t{}\n", digest(launch));
+        for (at, (said, card)) in [
+            (line("atoken"), false),
+            (line("atoken") + &line("btoken"), false),
+            (line("btoken") + &line("atoken"), true),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (dir, mut app) = project();
+            let folder = crate::hold::folder_of(dir.path());
+            let notes = left_stopped(dir.path(), "Codex", "Fixed it\r\n", Some("abc-123"));
+            if card {
+                // The other's record, whose host is gone without a word.
+                let others = notes.with_file_name("1-9.json");
+                for extension in ["json", "log", "agent"] {
+                    let to = others.with_extension(extension);
+                    fs::copy(notes.with_extension(extension), to).unwrap();
+                }
+                asked_to_stop(&others, "atoken");
+            }
+            asked_to_stop(&notes, "btoken");
+            fs::write(folder.join("ran-on"), said).unwrap();
+            app.rejoin_sessions();
+            let bar = app.message.borrow().clone();
+            assert!(!bar.contains(&digest("atoken")), "{bar}");
+            let host = settles_unheard(&notes, "btoken");
+            until_row(&mut app, "Codex has stopped");
+            // Past when one that doesn't answer is said to maybe run: it's said already.
+            let start = std::time::Instant::now();
+            while start.elapsed().as_secs() < if card { 6 } else { 1 } {
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let runs: Vec<_> = (app.inbox.items.iter())
+                .filter(|w| w.title == "Codex may still be running")
+                .map(|w| w.key.clone())
+                .collect();
+            assert_eq!(
+                runs,
+                [app.runs_rows[&digest("atoken")].clone()],
+                "case {at}"
+            );
+            let row = |app: &App| {
+                let mut rows = app.inbox.items.iter();
+                rows.find(|w| w.title == "Codex has stopped")
+                    .unwrap()
+                    .clone()
+            };
+            assert!(row(&app).detail.contains("Its card"));
+            app.dock.sessions.clear();
+            assert!(app.note_told_again());
+            assert!(!row(&app).detail.contains("card"), "{}", row(&app).detail);
+            assert_eq!(row(&app).action(), "Show Agents");
+            assert_eq!(host.join().unwrap(), 1);
+            let _ = fs::remove_dir_all(&folder);
+        }
+    }
+
+    /// One a quit told to stop, not yet known to have ended, says that and no word of a move, is
+    /// never resumed with the rest, and is offered as any other once its host took the mark away
+    /// (#360).
+    #[test]
+    #[cfg(unix)]
+    fn an_agent_a_quit_may_not_have_stopped_says_so_until_it_ended() {
+        let (dir, mut app) = project();
+        let notes = left_stopped(dir.path(), "Codex", "Fixed it\r\n", Some("abc-123"));
+        asked_to_stop(&notes, "itstoken");
+        app.rejoin_sessions();
+        let text = screen(&app).text();
+        assert!(text.contains("May still be running on"), "{text}");
+        assert!(
+            text.contains("Cellix asked Codex to stop when you"),
+            "{text}"
+        );
+        assert!(!text.contains("workspace moved"), "{text}");
+        assert_eq!((app.stopped_count(), app.revive_all()), (0, 0));
+        fs::remove_file(notes.with_extension("unsure")).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app.stopped_count() == 0 {
+            assert!(std::time::Instant::now() < deadline, "its card never said");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let text = screen(&app).text();
+        assert!(text.contains("Stopped when you quit"), "{text}");
+        let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
     #[test]
     fn names_are_listed_once_each_with_and_before_the_last() {
         assert_eq!(and_list(["Codex"].into_iter()), "Codex");
@@ -51153,7 +52125,14 @@ chmod +x terminal-browser"#,
         );
         app.rejoin_sessions();
         let said = app.message.borrow().clone();
-        assert!(said.contains("Codex ran on as Cellix quit"), "{said}");
+        assert!(said.contains("1 session may still be running"), "{said}");
+        let row = (app.inbox.items.iter()).find(|w| w.title == "Codex ran on as Cellix quit");
+        let why = row.map(|w| w.detail.as_str()).unwrap_or_default();
+        assert!(
+            why.starts_with("couldn't write in"),
+            "{:?}",
+            app.inbox.items
+        );
         assert!(!folder.join("ran-on").exists(), "it would be said again");
         let _ = fs::remove_dir_all(&folder);
     }
@@ -57834,6 +58813,176 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.active_text().unwrap(), "one {--two--}{++2++} three\n");
     }
 
+    /// What's pasted or typed over a selection is one step to undo, at every caret, and the
+    /// lines crossed out keep their ends outside the marks, a CRLF whole (#350).
+    #[test]
+    fn a_tracked_edit_is_one_step_at_every_caret_and_splits_no_line_end() {
+        use cellix_core::{Selection, Selections};
+        let select = |app: &mut App, places: &[(usize, usize)]| {
+            let of = |&(anchor, head): &(usize, usize)| Selection {
+                anchor,
+                head,
+                goal: None,
+            };
+            let mut all = Selections::single(of(&places[0]));
+            for place in &places[1..] {
+                all.add(of(place));
+            }
+            let active = app.active();
+            app.editors[active].selections = all;
+        };
+        for end in ["\n", "\r\n"] {
+            let text = format!("one{end}two{end}");
+            let two = 3 + end.len();
+            let (_dir, mut app) = tracking_page(&text);
+            select(&mut app, &[(0, two + 3)]);
+            app.handle(Event::Paste("x\ny".into()));
+            let over = format!("{{--one--}}{{++x{end}y++}}{end}{{--two--}}{end}");
+            assert_eq!(app.active_text().unwrap(), over);
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "one step");
+            app.run(Command::Redo);
+            assert_eq!(app.active_text().unwrap(), over);
+
+            // A line's end goes whole, from either side, and out of a suggestion too.
+            for (at, command) in [(two, Command::DeleteBackward), (3, Command::DeleteForward)] {
+                let (_dir, mut app) = tracking_page(&text);
+                select(&mut app, &[(at, at)]);
+                app.run(command);
+                assert_eq!(app.active_text().unwrap(), format!("onetwo{end}"));
+            }
+            let (_dir, mut app) = tracking_page(&text);
+            select(&mut app, &[(3, 3)]);
+            app.handle(Event::Paste("a\nb".into()));
+            for left in [format!("{{++a{end}++}}"), "{++a++}".into(), String::new()] {
+                app.run(Command::DeleteBackward);
+                let whole = format!("one{left}{end}two{end}");
+                assert_eq!(app.active_text().unwrap(), whole);
+            }
+        }
+        let (_dir, mut app) = tracking_page("one two\n");
+        select(&mut app, &[(0, 3), (4, 7)]);
+        app.handle(Event::Paste("x".into()));
+        let both = "{--one--}{++x++} {--two--}{++x++}\n";
+        assert_eq!(app.active_text().unwrap(), both);
+        typed(&mut app, "y");
+        let more = "{--one--}{++xy++} {--two--}{++xy++}\n";
+        assert_eq!(app.active_text().unwrap(), more);
+        app.run(Command::Undo);
+        assert_eq!(app.active_text().unwrap(), both);
+        app.run(Command::Undo);
+        assert_eq!(app.active_text().unwrap(), "one two\n");
+        assert_eq!(app.editors[app.active()].selections.len(), 2);
+        app.run(Command::Cut);
+        assert_eq!(app.active_text().unwrap(), "{--one--} {--two--}\n");
+
+        // Each is worked out on the text as it was, its hidden marks too, and what two of them
+        // take goes once. Undo gives back the text and every caret.
+        let (back, on) = (Command::DeleteBackward, Command::DeleteForward);
+        type Case<'a> = (&'a str, &'a [(usize, usize)], Command, &'a str);
+        let cases: [Case; 14] = [
+            ("{++a++}", &[(4, 4), (4, 3)], back, ""),
+            ("ab", &[(1, 1), (1, 0)], back, "{--a--}b"),
+            ("a\r\nb\r\nc", &[(3, 3), (6, 6)], back, "abc"),
+            ("a\r\nb\r\nc", &[(1, 1), (4, 4)], on, "abc"),
+            ("{++ab++}", &[(4, 4), (5, 5)], back, ""),
+            ("{++abc++}", &[(4, 4), (6, 6)], back, "{++b++}"),
+            ("abc", &[(1, 1), (2, 2)], back, "{--ab--}c"),
+            ("abc", &[(0, 0), (2, 2)], on, "{--a--}b{--c--}"),
+            ("ab{--c--}", &[(1, 1), (2, 2)], back, "{--abc--}"),
+            ("ab{--c--}", &[(0, 0), (2, 2)], back, "a{--bc--}"),
+            ("abc{--d--}", &[(0, 3), (3, 3)], back, "{--abc--}{--d--}"),
+            // The caret's line end is the selection's too, and stays with it.
+            ("a\r\nb", &[(0, 3), (3, 3)], back, "{--a--}\r\nb"),
+            (
+                "one\r\ntwo",
+                &[(5, 5), (6, 8)],
+                Command::Cut,
+                "one\r\nt{--wo--}",
+            ),
+            (
+                "one\r\ntwo",
+                &[(6, 8), (5, 5)],
+                Command::Cut,
+                "one\r\nt{--wo--}",
+            ),
+        ];
+        for (text, places, command, wanted) in cases {
+            let what = format!("{text:?} at {places:?}, {command:?}");
+            let (_dir, mut app) = tracking_page(text);
+            select(&mut app, places);
+            let carets = app.editors[app.active()].selections.clone();
+            app.run(command);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}");
+            let after = app.editors[app.active()].selections.clone();
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "{what}, undone");
+            assert_eq!(app.editors[app.active()].selections, carets, "{what}");
+            app.run(Command::Redo);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}, again");
+            assert_eq!(app.editors[app.active()].selections, after, "{what}");
+        }
+        // Untracked, the marks a line starts with go whole at each caret behind them.
+        let cases: [Case; 5] = [
+            ("# a\n# b", &[(2, 2), (6, 6)], back, "a\nb"),
+            ("# a\n# b", &[(6, 6), (2, 2)], back, "a\nb"),
+            ("ab\n# c", &[(5, 5), (1, 1)], back, "b\nc"),
+            ("ab\n# c", &[(1, 1), (5, 5)], back, "b\nc"),
+            ("a\r\nb\r\nc", &[(1, 1), (4, 4)], on, "abc"),
+        ];
+        for (text, places, command, wanted) in cases {
+            let what = format!("{text:?} at {places:?}, untracked");
+            let (_dir, mut app) = page_app(text);
+            select(&mut app, places);
+            let carets = app.editors[app.active()].selections.clone();
+            app.run(command);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}");
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "{what}, undone");
+            assert_eq!(app.editors[app.active()].selections, carets, "{what}");
+            app.run(Command::Redo);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}, again");
+        }
+        // A carriage return with no line feed behind it is a character: it's marked, and Reject
+        // gives the file back as it was.
+        let cases = [
+            ("a\rb", (1, 1), "", "a{--\r--}b"),
+            ("a\rb", (1, 2), "x", "a{--\r--}{++x++}b"),
+            ("a\r\nb\rc", (0, 6), "x", "{--a--}{++x++}\r\n{--b\rc--}"),
+            ("a\r\r\nb", (0, 4), "x", "{--a\r--}{++x++}\r\n"),
+        ];
+        for (text, place, words, wanted) in cases {
+            let (_dir, mut app) = tracking_page(text);
+            select(&mut app, &[place]);
+            if words.is_empty() {
+                app.run(on);
+            } else {
+                typed(&mut app, words);
+            }
+            let left = if text.ends_with("\nb") { "b" } else { "" };
+            assert_eq!(app.active_text().unwrap(), format!("{wanted}{left}"));
+            app.run(Command::RejectAllChanges);
+            assert_eq!(app.active_text().unwrap(), text, "rejected");
+        }
+        // Typed at two carets inside one crossing out, it stands after that once.
+        let (_dir, mut app) = tracking_page("a{--bcd--}e");
+        select(&mut app, &[(5, 5), (6, 6)]);
+        typed(&mut app, "x");
+        assert_eq!(app.active_text().unwrap(), "a{--bcd--}{++x++}e");
+        // To the line's end from there takes nothing.
+        let (_dir, mut app) = tracking_page("ab\n");
+        select(&mut app, &[(2, 2)]);
+        app.run(Command::DeleteToLineEnd);
+        assert_eq!(app.active_text().unwrap(), "ab\n");
+        // From before that it takes the rest, and Undo gives back the caret.
+        select(&mut app, &[(1, 1)]);
+        let caret = app.editors[app.active()].selections.clone();
+        app.run(Command::DeleteToLineEnd);
+        assert_eq!(app.active_text().unwrap(), "a{--b--}\n");
+        app.run(Command::Undo);
+        assert_eq!(app.editors[app.active()].selections, caret);
+    }
+
     #[test]
     fn changes_are_accepted_and_rejected_from_their_menu() {
         let (_dir, mut app) = page_app("Keep {++added++} and {--gone--} end\n");
@@ -58294,10 +59443,30 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
 
     /// A stand-in for the kernel's runner that speaks its side of the conversation.
     fn fake_runner(dir: &Path, first: &str) -> Vec<String> {
+        // As the real one does, it reads apart from the cell it runs, and says that its kernel
+        // is gone as it leaves.
+        const BODY: &str = "import atexit, json, os, queue, sys, threading
+jobs, ending = queue.Queue(), threading.Event()
+def read():
+    for line in open(0, closefd=False):
+        jobs.put(line)
+    ending.set()
+    jobs.put(None)
+threading.Thread(target=read, daemon=True).start()
+def leave():
+    atexit._run_exitfuncs()
+    print(json.dumps({'gone': True}), flush=True)
+    os._exit(0)
+print(json.dumps(FIRST), flush=True)
+for line in iter(jobs.get, None):
+    if ending.is_set(): break
+    job = json.loads(line)
+    print(json.dumps({'id': job['id'], 'output': {'output_type': 'stream', 'name': 'stdout', 'text': 'ran: ' + job['code'] + '\\n'}}), flush=True)
+    print(json.dumps({'id': job['id'], 'done': True, 'count': 41}), flush=True)
+leave()
+";
         let script = dir.join("runner.py");
-        let body = format!(
-            "import json, sys\nprint(json.dumps({first}), flush=True)\nfor line in sys.stdin:\n    job = json.loads(line)\n    print(json.dumps({{'id': job['id'], 'output': {{'output_type': 'stream', 'name': 'stdout', 'text': 'ran: ' + job['code'] + '\\n'}}}}), flush=True)\n    print(json.dumps({{'id': job['id'], 'done': True, 'count': 41}}), flush=True)\n"
-        );
+        let body = BODY.replace("FIRST", first);
         fs::write(&script, body).unwrap();
         vec![
             "python3".to_string(),
@@ -58421,7 +59590,8 @@ parent, last = os.getppid(), time.time() + 60
 def held():
     while not os.path.exists('go'):
         if os.getppid() != parent or time.time() > last or not os.path.exists('runner.py'):
-            sys.exit(1)
+            os._exit(1)
+        if ending.is_set(): leave()
         time.sleep(0.01)
 ";
         let script = dir.join("runner.py");
@@ -58660,6 +59830,7 @@ def held():
         assert_eq!(app.editors.len(), 1);
         kept(&app);
         app.run(Command::RestartKernel);
+        kernels_stop(&mut app);
         assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
         kept(&app);
         app.editors[0].refresh_page();
@@ -58898,6 +60069,1309 @@ def held():
         end(&dir, app);
     }
 
+    /// Waits until every kernel told to stop has.
+    fn kernels_stop(app: &mut App) {
+        assert!(app.kernels.is_empty() && !app.stopping.is_empty());
+        poll_until(app, |app| app.stopping.is_empty());
+    }
+
+    fn poll_until(app: &mut App, done: impl Fn(&App) -> bool) {
+        let deadline = std::time::Instant::now() + BACKGROUND;
+        while !done(app) {
+            let text = screen(app).text();
+            assert!(std::time::Instant::now() < deadline, "{text}");
+            app.poll();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// Answers the question about running cells with its yes, which isn't chosen at first.
+    fn stop_them(app: &mut App) {
+        let _ = screen(app);
+        app.dialog_stood();
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        let _ = screen(app);
+        app.dialog_stood();
+        enter(app);
+    }
+
+    /// Closing or quitting asks before it stops a cell, and leaves only once it's stopped, with
+    /// what it had printed saved. Cancel, chosen at first, changes nothing (#322).
+    #[test]
+    fn leaving_asks_before_it_stops_a_cell() {
+        for leave in [Command::CloseTab, Command::Quit] {
+            let cells = [("one()", Some("a")), ("two()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            app.run(leave);
+            let asked = "2 cells are running or waiting in run.ipynb. Stop";
+            let text = screen(&app).text();
+            assert!(text.contains(asked), "{text}");
+            enter(&mut app);
+            assert!(!app.quit && app.asking.is_none() && app.kernels.len() == 1);
+            assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 2);
+            app.run(leave);
+            stop_them(&mut app);
+            assert!(!app.quit && app.editors.len() == 1, "not before it's gone");
+            poll_until(&mut app, |app| app.quit || app.editors.is_empty());
+            assert!(app.kernels.is_empty() && app.stopping.is_empty());
+            let printed = outputs_in(&dir.path().join("run.ipynb"));
+            assert!(printed[0].contains("ran: one()"), "{printed:?}");
+            assert_eq!(printed[1], "[]", "the cell that waited never ran");
+            end(&dir, app);
+        }
+    }
+
+    /// A cell runs on at its kernel though the page that's read again has lost it, so it's
+    /// asked about all the same (#322).
+    #[test]
+    fn a_cell_gone_from_the_page_still_counts_as_running() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        let theirs = book_of(&[("theirs()", Some("c"))]);
+        fs::write(dir.path().join("run.ipynb"), theirs).unwrap();
+        app.editors[0].reload().unwrap();
+        assert_eq!(app.editors[0].notebook.as_ref().unwrap().runs(), 0);
+        app.run(Command::CloseTab);
+        assert!(screen(&app).text().contains("A cell is still running"));
+        assert_eq!(app.editors.len(), 1);
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        end(&dir, app);
+    }
+
+    /// Quitting with two notebooks asks once and stops both. The one whose result can't be
+    /// saved is asked about then, and a Cancel there loses neither's (#322).
+    #[test]
+    fn a_result_that_cant_be_saved_as_cellix_quits_is_asked_about() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        let other = dir.path().join("sub").join("other.ipynb");
+        fs::create_dir(other.parent().unwrap()).unwrap();
+        fs::write(&other, book_of(&[("two()", Some("b"))])).unwrap();
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        fs::copy(
+            dir.path().join("runner.py"),
+            dir.path().join("sub/runner.py"),
+        )
+        .unwrap();
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        app.open(&other).unwrap();
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: two()");
+        block_saves(&other);
+        app.run(Command::Quit);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("2 cells are still running in 2 notebooks"),
+            "{text}"
+        );
+        stop_them(&mut app);
+        poll_until(&mut app, |app| app.stopping.is_empty());
+        let text = screen(&app).text();
+        assert!(text.contains("Save changes to other.ipynb"), "{text}");
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(!app.quit && app.editors.len() == 2);
+        assert!(outputs_in(&path)[0].contains("ran: one()"));
+        assert!(screen(&app).text().contains("ran: two()"));
+        fs::remove_dir(other.with_extension("cellix-tmp")).unwrap();
+        app.set_active(1);
+        app.run(Command::Save);
+        assert!(outputs_in(&other)[0].contains("ran: two()"));
+    }
+
+    /// While a kernel stops the person can stay: that ends the quit, not the stop, and a second Quit doesn't skip the wait (#322).
+    #[test]
+    fn a_quit_that_waits_for_a_kernel_can_be_cancelled() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let slow = "ending.wait(60); time.sleep(1)";
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), slow));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        app.run(Command::Quit);
+        let asked = std::time::Instant::now();
+        stop_them(&mut app);
+        assert!(asked.elapsed() < std::time::Duration::from_millis(900));
+        let text = screen(&app).text();
+        assert!(text.contains("cells are being stopped") && text.contains("Stay Open"));
+        app.run(Command::Quit);
+        assert!(!app.quit && screen(&app).text().contains("Stopping..."));
+        enter(&mut app);
+        assert!(app.asking.is_none() && !app.stopping.is_empty());
+        poll_until(&mut app, |app| app.stopping.is_empty());
+        assert!(!app.quit && app.editors.len() == 1);
+        end(&dir, app);
+    }
+
+    /// Where nobody saw the kernel end, that's said with its number, nothing quits past it, and
+    /// a new one starts only on the person's yes, asked for once (#322).
+    #[test]
+    fn a_kernel_that_may_still_run_isnt_replaced_unasked() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let first = "    if not os.path.exists('again'): print(json.dumps({'kernel': 4242}), flush=True); ending.wait(60); os._exit(1)";
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), first.trim_start()));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        app.run(Command::Quit);
+        stop_them(&mut app);
+        poll_until(&mut app, |app| app.stopping.is_empty());
+        assert!(!app.quit && app.asking.is_none());
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Couldn't confirm that the kernel of run.ipynb ended (process 4242)"),
+            "{said}"
+        );
+        fs::write(dir.path().join("again"), "").unwrap();
+        app.run(Command::RunAllCells);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Start a new kernel for run.ipynb?") && text.contains("4242"),
+            "{text}"
+        );
+        assert!(app.kernels.is_empty());
+        enter(&mut app);
+        assert!(app.kernels.is_empty(), "Cancel is chosen at first");
+        app.run(Command::RunAllCells);
+        stop_them(&mut app);
+        assert_eq!(app.kernels.len(), 1);
+        cell_ran(&mut app, "idle");
+        app.run(Command::RunAllCells);
+        assert!(app.asking.is_none(), "asked once");
+        cell_ran(&mut app, "idle");
+    }
+
+    /// A notebook renamed while its cell runs keeps its tab under the old name: the result goes
+    /// into neither file, nor into another that has the old name by then. It stays in the tab,
+    /// said to be unsaved (#322).
+    #[test]
+    fn a_result_never_goes_into_a_file_renamed_or_put_there_since() {
+        for another in [false, true] {
+            let was = book_of(&[("one()", Some("a"))]);
+            let (dir, mut app) = data_app("run.ipynb", &was);
+            let (path, now) = (dir.path().join("run.ipynb"), dir.path().join("new.ipynb"));
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            let renamed = fs::read_to_string(&path).unwrap();
+            fs::rename(&path, &now).unwrap();
+            let theirs = book_of(&[("theirs()", Some("c"))]);
+            if another {
+                fs::write(&path, &theirs).unwrap();
+            }
+            fs::write(dir.path().join("go"), "").unwrap();
+            poll_until(&mut app, |app| {
+                app.editors[0].notebook.as_ref().unwrap().runs() == 0
+            });
+            assert_eq!(fs::read_to_string(&now).unwrap(), renamed);
+            match another {
+                true => assert_eq!(fs::read_to_string(&path).unwrap(), theirs),
+                false => assert!(!path.exists(), "the old name isn't made again"),
+            }
+            assert!(screen(&app).text().contains("ran: one()"));
+            assert!(app.editors[0].buffer.is_dirty());
+            end(&dir, app);
+        }
+    }
+
+    /// Every way a tab, a window or Cellix goes passes the one check (`clear_to_close`,
+    /// `clear_to_quit`): tabs are taken out in one place, which wants its word. A way out added
+    /// beside it fails here (#322).
+    #[test]
+    fn every_way_out_passes_the_one_check() {
+        fn sources(folder: &Path, found: &mut Vec<PathBuf>) {
+            for entry in fs::read_dir(folder).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_str().unwrap().to_string();
+                if path.is_dir() {
+                    sources(&path, found);
+                } else if name.ends_with(".rs") && !name.ends_with("tests.rs") {
+                    found.push(path);
+                }
+            }
+        }
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![src.join("app.rs"), src.join("server.rs")];
+        sources(&src.join("app"), &mut files);
+        let mut ways = Vec::new();
+        for file in files {
+            let text = fs::read_to_string(&file).unwrap();
+            // Without its tests, and with calls broken over lines put together.
+            let code = text.split("\n#[cfg(test)]\nmod tests {").next().unwrap();
+            let code: String = code.split_whitespace().collect();
+            let name = file.file_name().unwrap().to_str().unwrap();
+            for call in [
+                "remove",
+                "retain",
+                "clear",
+                "truncate",
+                "drain",
+                "swap_remove",
+                "pop",
+            ] {
+                let call = format!("self.editors.{call}(");
+                ways.extend(code.matches(&call).map(|call| format!("{name}: {call}")));
+            }
+            for way in [
+                "self.quit=true",
+                "self.let_go()",
+                "App::let_go",
+                "app.let_go()",
+                "self.keep_running&&self.served",
+            ] {
+                // The whole name: `App::let_go_of_drags` lets no window go.
+                let whole = |at: &usize| {
+                    let after = code[at + way.len()..].chars().next();
+                    !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
+                };
+                let found = code.match_indices(way).map(|(at, _)| at).filter(whole);
+                ways.extend(found.map(|_| format!("{name}: {way}")));
+            }
+        }
+        ways.sort();
+        let known = [
+            // `move_editor`, which puts it in again.
+            "app.rs: self.editors.remove(",
+            // A quit that keeps its workspace running on its server, tabs and kernels and all,
+            // so nothing is cut off: `quit_command` and `quit_now` don't ask then.
+            "app.rs: self.keep_running&&self.served",
+            "app.rs: self.keep_running&&self.served",
+            // `quit_now`, past `clear_to_quit`.
+            "app.rs: self.quit=true",
+            // A window that goes while another stays on the workspace, which keeps it all.
+            "server.rs: App::let_go",
+            // `take_tab`, which wants `clear_to_close`'s word.
+            "stopping.rs: self.editors.remove(",
+            // `detach_if_shared`, as in server.rs; and `detach_served`, where the workspace stays
+            // on its server with nothing running and what's unsaved kept.
+            "view.rs: self.let_go()",
+            "view.rs: self.let_go()",
+        ];
+        assert_eq!(ways, known, "a way out that skips the check?");
+    }
+
+    /// A tab whose kernel is still being stopped stays through Close Others, whether it was
+    /// restarted or a close was called off, and gets its last output (#322).
+    #[test]
+    fn close_others_waits_for_a_kernel_that_is_stopping() {
+        for restart in [true, false] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            let slow = "ending.wait(60); time.sleep(0.5); print(json.dumps({'id': job['id'], 'output': {'output_type': 'stream', 'name': 'stdout', 'text': 'at last\\n'}}), flush=True); leave()";
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), slow));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            if restart {
+                app.run(Command::RestartKernel);
+            } else {
+                app.run(Command::CloseTab);
+                stop_them(&mut app);
+                assert!(screen(&app).text().contains("Stay Open"));
+                enter(&mut app);
+            }
+            let other = dir.path().join("other.txt");
+            fs::write(&other, "words\n").unwrap();
+            app.open(&other).unwrap();
+            app.close_tabs_except(Some(1));
+            assert_eq!((app.editors.len(), app.stopping.len()), (2, 1));
+            poll_until(&mut app, |app| app.stopping.is_empty());
+            let printed = outputs_in(&dir.path().join("run.ipynb"));
+            assert!(printed[0].contains("at last"), "{printed:?}");
+            end(&dir, app);
+        }
+    }
+
+    /// Whether a state window closes a document or discards it, a result that has only just come
+    /// and can't be saved stays: the close says so, and a Don't Save chosen before it was told
+    /// of it is no answer to it (#322).
+    #[test]
+    fn a_state_window_never_drops_a_result_it_wasnt_told_of() {
+        for discard in [false, true] {
+            let cells = [("one()", Some("a")), ("two()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            let path = dir.path().join("run.ipynb");
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            block_saves(&path);
+            let (sender, events) = crate::wake::channel();
+            let second = app.last_run;
+            sender.send(KernelEvent::Done(second - 1, Some(3))).unwrap();
+            app.kernels.values_mut().next().unwrap().hear_from(events);
+            let (id, revision) = (app.editors[0].object, app.editors[0].buffer.revision());
+            let close = |app: &mut App| match discard {
+                true => app.state_discard(id, revision),
+                false => app.state_close(id),
+            };
+            let said = close(&mut app).unwrap_err();
+            assert!(said.contains("run.ipynb has"), "{said}");
+            // The other cell's came after that, which didn't name it: refused once more.
+            sender.send(KernelEvent::Done(second, Some(4))).unwrap();
+            assert!(close(&mut app).is_err());
+            assert_eq!(app.editors.len(), 1);
+            assert!(screen(&app).text().contains("ran: one()"));
+            let told = close(&mut app);
+            assert_eq!(
+                told.is_ok(),
+                discard,
+                "told of both, it's an answer: {told:?}"
+            );
+            assert_eq!(app.editors.is_empty(), discard);
+            end(&dir, app);
+        }
+    }
+
+    /// A Don't Save is an answer for the window it was given in, the tab it was about, and that
+    /// tab's text and results as they were: neither another file's Don't Save nor another
+    /// window's refusal lets a notebook's result go (#322).
+    #[test]
+    fn dont_save_answers_for_one_window_one_tab_and_what_it_showed() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.kernel_command = Some(held_runner(dir.path()));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "Running");
+        block_saves(&dir.path().join("run.ipynb"));
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "aren't saved");
+        // Another file's.
+        let other = dir.path().join("other.txt");
+        fs::write(&other, "words\n").unwrap();
+        app.open(&other).unwrap();
+        typed(&mut app, "x");
+        app.run(Command::CloseTab);
+        app.press_button("Don't Save");
+        assert_eq!(app.editors.len(), 1);
+        let id = app.editors[0].object;
+        let discard = |app: &mut App, view| {
+            let revision = app.editors[0].buffer.revision();
+            app.with_view(view, |app| app.state_discard(id, revision))
+        };
+        let first = app.views.current;
+        let second = app.add_view_sized((100, 30));
+        let refused = |said: Result<(), String>| said.unwrap_err().contains("decide again");
+        assert!(refused(discard(&mut app, first)));
+        // Another window's first.
+        assert!(refused(discard(&mut app, second)));
+        // The first's again, once its text is another.
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        assert!(refused(discard(&mut app, first)));
+        assert_eq!(app.editors.len(), 1);
+        discard(&mut app, first).unwrap();
+        assert!(app.editors.is_empty(), "told of just this, it's an answer");
+        end(&dir, app);
+    }
+
+    /// The yes to stop cells is for those it named. With another started since, in that notebook
+    /// or another, nothing is stopped and it's asked again (#322).
+    #[test]
+    fn a_yes_to_stop_cells_is_only_for_those_it_named() {
+        for elsewhere in [true, false] {
+            let cells = [("one()", Some("a")), ("two()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            fs::create_dir(dir.path().join("sub")).unwrap();
+            let other = dir.path().join("sub/other.ipynb");
+            fs::write(&other, book_of(&[("three()", Some("c"))])).unwrap();
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            fs::copy(
+                dir.path().join("runner.py"),
+                dir.path().join("sub/runner.py"),
+            )
+            .unwrap();
+            app.open(&other).unwrap();
+            app.set_active(0);
+            let (x, y) = find(&screen(&app), "one()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            cell_ran(&mut app, "ran: one()");
+            app.run(Command::Quit);
+            assert!(screen(&app).text().contains("A cell is still running"));
+            // As another window's Run Cell does, under the question.
+            app.set_active(usize::from(elsewhere));
+            app.run(Command::RunAllCells);
+            app.set_active(0);
+            stop_them(&mut app);
+            assert!(app.stopping.is_empty(), "nothing is stopped yet");
+            let text = screen(&app).text();
+            let asked = match elsewhere {
+                true => "2 cells are still running in 2 notebooks",
+                false => "2 cells are running or waiting",
+            };
+            assert!(text.contains(asked), "{text}");
+            stop_them(&mut app);
+            poll_until(&mut app, |app| app.quit);
+        }
+    }
+
+    /// A cell started while the question about unsaved words stands isn't cut off by its answer:
+    /// it's asked about before the tab goes (#322).
+    #[test]
+    fn a_cell_started_under_the_save_question_is_asked_about() {
+        for save in [true, false] {
+            let cells = [("one()", Some("a")), ("two()", Some("b"))];
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            let (x, y) = find(&screen(&app), "two()");
+            app.handle(mouse(MouseKind::Left, x, y));
+            typed(&mut app, "x");
+            app.run(Command::CloseTab);
+            assert!(screen(&app).text().contains("Save changes to run.ipynb"));
+            app.run(Command::RunAllCells);
+            app.press_button(if save { "Save" } else { "Don't Save" });
+            assert_eq!(app.editors.len(), 1);
+            let text = screen(&app).text();
+            assert!(text.contains("2 cells are running or waiting"), "{text}");
+            app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+            end(&dir, app);
+        }
+    }
+
+    /// A window that asked to quit and went takes that with it: the cells still stop and what
+    /// they printed is saved, and nothing quits for the window that comes after (#322).
+    #[test]
+    fn a_quit_goes_with_the_window_that_asked() {
+        for told in [false, true] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            let slow = "ending.wait(60); time.sleep(0.5); leave()";
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), slow));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            app.run(Command::Quit);
+            if told {
+                stop_them(&mut app);
+                assert!(app.going.is_some());
+            }
+            // The last view stays for whoever comes next.
+            app.remove_view(app.views.current);
+            assert!(app.asking.is_none() && app.going.is_none());
+            assert_eq!(app.stopping.len(), usize::from(told));
+            poll_until(&mut app, |app| app.stopping.is_empty());
+            assert!(!app.quit && !app.letting_go() && app.editors.len() == 1);
+            if told {
+                let printed = outputs_in(&dir.path().join("run.ipynb"));
+                assert!(printed[0].contains("ran: one()"), "{printed:?}");
+            }
+            end(&dir, app);
+        }
+    }
+
+    /// A kernel that went by itself while the question to stop it stood, and that nobody saw end,
+    /// isn't a cell that finished: the yes stops there and says so, once. Till a window has
+    /// shown that, it's still to be told, as it is where there's no window (#322).
+    #[test]
+    fn an_end_nobody_saw_holds_a_quit_and_waits_to_be_shown() {
+        let abrupt = "print(json.dumps({'kernel': 4242}), flush=True); held(); open('left', 'w').close(); os._exit(1)";
+        const WORDS: &str = "Couldn't confirm that the kernel of run.ipynb ended (process 4242)";
+        for asked in [true, false] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), abrupt));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            if asked {
+                app.run(Command::Quit);
+                let _ = screen(&app);
+            }
+            let id = app.kernels.values().next().unwrap().id;
+            fs::write(dir.path().join("go"), "").unwrap();
+            let deadline = std::time::Instant::now() + BACKGROUND;
+            while !dir.path().join("left").exists() {
+                assert!(std::time::Instant::now() < deadline, "it never left");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            // Its end waits to be read, and nothing has read it.
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert_eq!(app.kernels.len(), 1);
+            if asked {
+                stop_them(&mut app);
+            } else {
+                app.run(Command::Quit);
+            }
+            assert!(!app.quit && app.asking.is_none(), "held for it");
+            assert!(app.message.borrow().contains(WORDS));
+            assert!(crate::kernel::untold(id), "said, and shown nobody yet");
+            // No window: what's said there is read by none, and is for the one that comes.
+            app.poll();
+            app.say("");
+            assert!(crate::kernel::untold(id));
+            app.welcome_back();
+            assert!(screen(&app).text().contains(WORDS));
+            app.poll();
+            assert!(!crate::kernel::untold(id), "a window has shown it");
+            app.run(Command::Quit);
+            assert!(app.quit, "held once");
+            drop(dir);
+        }
+    }
+
+    /// Two notebooks of one name, whose kernels nobody saw end: a window that showed the line
+    /// about one has told of that one, and the other is said next, and at the exit till then.
+    /// Both were said alike, and one shown retired the two (#322).
+    #[test]
+    fn a_warning_shown_for_one_kernel_leaves_the_other_to_tell() {
+        let end = |number| crate::kernel::End::Unsure(number);
+        let untold = crate::kernel::untold;
+        let (dir, mut app) = data_app("notes.md", "words\n");
+        app.handle(Event::Resize(200, 40));
+        let (a, b) = (
+            dir.path().join("a/run.ipynb"),
+            dir.path().join("b/run.ipynb"),
+        );
+        let (one, two) = (9_322_001, 9_322_002);
+        app.note_end(&a, Some((one, end(None))));
+        app.note_end(&b, Some((two, end(None))));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("the kernel of b/run.ipynb ended: it may still run"),
+            "{text}"
+        );
+        assert!(!text.contains("a/run.ipynb"), "{text}");
+        app.poll();
+        assert!(untold(one) && !untold(two));
+        let said = crate::kernel::said_at_exit(&[one]).join("\n");
+        assert!(
+            said.contains("a/run.ipynb ended: it may still run"),
+            "{said}"
+        );
+        let text = screen(&app).text();
+        assert!(text.contains("the kernel of a/run.ipynb ended"), "{text}");
+        app.poll();
+        assert!(!untold(one) && app.unsure.is_empty());
+        // Another of the same notebook isn't said as the one that was told.
+        let three = 9_322_003;
+        app.note_end(&a, Some((three, end(None))));
+        assert!(
+            screen(&app)
+                .text()
+                .contains("that 2 kernels of a/run.ipynb ended")
+        );
+        app.poll();
+        assert!(!untold(three));
+    }
+
+    /// A window too narrow for the warning says it in short, by its process, which tells the
+    /// person; the exit still says it in full, and so does Notifications (#322).
+    #[test]
+    fn a_narrow_window_says_a_kernel_may_still_run_in_short() {
+        let (dir, mut app) = data_app("notes.md", "words\n");
+        app.handle(Event::Resize(80, 40));
+        let id = 9_322_004;
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&dir.path().join("run.ipynb"), Some((id, end)));
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Kernel may still run (process 4242)"),
+            "{text}"
+        );
+        app.poll();
+        assert!(app.unsure.is_empty(), "no other window is told again");
+        let said = crate::kernel::said_at_exit(&[id]).join("\n");
+        assert!(
+            said.contains("run.ipynb ended (process 4242): it may still run"),
+            "{said}"
+        );
+        assert!(app.inbox.has(&crate::kernel::row_key(id)));
+        crate::kernel::told_of(id);
+    }
+
+    /// In Notifications a kernel nobody saw end is a note, not something done: its process is
+    /// named with what to do, its button opens that notebook and no agent, and it stays through
+    /// that and Clear finished, until it's dismissed (#322).
+    #[test]
+    fn a_kernels_note_opens_its_notebook_and_stays() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let other = dir.path().join("notes.md");
+        fs::write(&other, "words\n").unwrap();
+        app.open(&other).unwrap();
+        app.tab_for("Codex", "an agent");
+        let id = 9_322_005;
+        let key = crate::kernel::row_key(id);
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&dir.path().join("run.ipynb"), Some((id, end)));
+        crate::kernel::told_of(id);
+        let rows = app.inbox_listed();
+        let row = rows.iter().find(|row| row.item.key == key).unwrap();
+        assert_eq!(row.item.want(), cellix_components::want::Want::Notice);
+        assert_eq!(row.item.action(), "Open Notebook");
+        assert!(!row.item.kind.needs_you());
+        assert!(row.item.title.contains("run.ipynb may still run"));
+        let detail = &row.item.detail;
+        assert!(detail.starts_with("Process 4242 wasn't seen to end. If it still runs"));
+        app.dock.focused = true;
+        app.attend(&key);
+        assert_eq!(app.active_file(), Some(dir.path().join("run.ipynb")));
+        assert!(!app.dock.focused, "the keyboard is in the notebook");
+        let shown = [(key.clone(), row.item.occurrence)];
+        assert_eq!(app.clear_shown(&shown), 0, "nothing finished is left");
+        assert!(app.inbox.has(&key));
+        // Its warning is shown first: until then it holds a close, once.
+        let _ = screen(&app);
+        app.poll();
+        app.run(Command::CloseTab);
+        assert_eq!(app.editors.len(), 1);
+        fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+        app.attend(&key);
+        assert!(app.message.borrow().contains("isn't there any more"));
+        assert_eq!(app.editors.len(), 1, "no empty notebook in its place");
+        // Nor is what has its name now opened for it, unless that's a notebook, and no link.
+        let elsewhere = dir.path().join("elsewhere.ipynb");
+        fs::write(&elsewhere, book_of(&[("theirs()", Some("t"))])).unwrap();
+        fs::write(dir.path().join("run.ipynb"), "plain words").unwrap();
+        app.attend(&key);
+        assert_eq!(app.editors.len(), 1, "words are no notebook");
+        #[cfg(unix)]
+        {
+            fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+            std::os::unix::fs::symlink(&elsewhere, dir.path().join("run.ipynb")).unwrap();
+            app.attend(&key);
+            assert_eq!(app.editors.len(), 1, "a link leads to another");
+            assert!(app.message.borrow().contains("isn't there any more"));
+            fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+        }
+        // Nor is a notebook past what's shown as a page, nor words open in a tab already.
+        let padded = format!(
+            "{}{}",
+            book_of(&[("theirs()", Some("t"))]),
+            " ".repeat(crate::editor::LARGE)
+        );
+        fs::write(dir.path().join("run.ipynb"), padded).unwrap();
+        app.attend(&key);
+        assert_eq!(app.editors.len(), 1, "too large to be a page");
+        fs::write(dir.path().join("run.ipynb"), "plain words").unwrap();
+        app.open(&dir.path().join("run.ipynb")).unwrap();
+        app.set_active(0);
+        app.attend(&key);
+        assert_eq!(app.active_file(), Some(other.clone()), "words in a tab");
+        app.set_active(1);
+        app.run(Command::CloseTab);
+        fs::remove_file(dir.path().join("run.ipynb")).unwrap();
+        // Another notebook by that name opens, and has no part in that kernel.
+        fs::copy(&elsewhere, dir.path().join("run.ipynb")).unwrap();
+        app.attend(&key);
+        assert_eq!(app.editors.len(), 2);
+        assert!(app.kernel_status().contains("not started"));
+        assert!(app.inbox.has(&key));
+        assert!(app.dismiss_shown(&key, row.item.occurrence));
+        assert!(!app.inbox.has(&key));
+    }
+
+    /// A kernel that dies by itself in the middle of a cell leaves none running, and the next
+    /// cell starts a new one: through the real runner, which waited for a word of it for good.
+    #[test]
+    #[cfg(unix)]
+    fn a_kernel_that_dies_in_a_cell_leaves_none_running() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        crate::kernel::tests::stand_in(dir.path());
+        let sent = || fs::read_to_string(dir.path().join("sent")).unwrap_or_default();
+        let runs = |app: &App| app.editors[0].notebook.as_ref().unwrap().runs();
+        app.run(Command::RunAllCells);
+        poll_until(&mut app, |_| sent().lines().count() == 1);
+        assert_eq!(runs(&app), 1);
+        fs::write(dir.path().join("enough"), "").unwrap();
+        poll_until(&mut app, |app| app.kernels.is_empty());
+        assert_eq!(runs(&app), 0, "its cell still shows as running");
+        assert!(app.unsure.is_empty(), "it was seen to end");
+        fs::remove_file(dir.path().join("enough")).unwrap();
+        app.run(Command::RunAllCells);
+        assert!(app.asking.is_none(), "nothing to ask about");
+        poll_until(&mut app, |_| sent().lines().count() == 2);
+        assert_eq!((app.kernels.len(), runs(&app)), (1, 1));
+        fs::write(dir.path().join("enough"), "").unwrap();
+        poll_until(&mut app, |app| app.kernels.is_empty());
+    }
+
+    /// The notebook's bar says that its last kernel may still run, not that none was started,
+    /// until another is (#322).
+    #[test]
+    fn the_bar_says_that_a_kernel_may_still_run() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let id = 9_322_006;
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&dir.path().join("run.ipynb"), Some((id, end)));
+        crate::kernel::told_of(id);
+        assert!(screen(&app).text().contains("python3, may still run"));
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        app.run(Command::RunAllCells);
+        stop_them(&mut app);
+        assert!(!app.kernel_status().contains("may still run"));
+        cell_ran(&mut app, "idle");
+    }
+
+    /// A kernel's end belongs to the tab that started it, though it comes once that has closed
+    /// and another notebook has the name: that one gets no warning, question or row (#322).
+    #[test]
+    fn a_late_end_is_never_the_next_notebooks() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let path = dir.path().join("run.ipynb");
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        let silent = "\nimport time; time.sleep(0.5); os._exit(1)\n";
+        holding(dir.path(), "\nleave()\n", silent);
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        let id = app.kernels[&path].id;
+        app.run(Command::CloseTab);
+        assert!(app.editors.is_empty() && app.stopping.len() == 1);
+        fs::write(&path, book_of(&[("theirs()", Some("t"))])).unwrap();
+        app.open(&path).unwrap();
+        poll_until(&mut app, |app| app.stopping.is_empty());
+        let key = crate::kernel::row_key(id);
+        assert!(app.inbox.has(&key), "nobody saw it end");
+        assert!(app.kernel_status().contains("not started"));
+        assert!(app.unconfirmed_here(&path).is_none(), "nothing to ask");
+        assert_ne!(app.kernel_rows[&key].1, Some(app.editors[0].object));
+        crate::kernel::told_of(id);
+    }
+
+    /// The warning of a kernel that may still run goes only once another has started. A yes that
+    /// starts none, as the cell changed or Python is missing, is over with that attempt: the bar
+    /// says it still, and the next Run asks again (#322).
+    #[test]
+    fn a_yes_that_starts_no_kernel_leaves_the_warning() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        let id = 9_322_007;
+        let path = dir.path().join("run.ipynb");
+        let end = crate::kernel::End::Unsure(Some(4242));
+        app.note_end(&path, Some((id, end)));
+        crate::kernel::told_of(id);
+        let asks = |app: &mut App| {
+            assert!(app.kernels.is_empty());
+            assert!(app.kernel_status().contains("may still run"));
+            app.run(Command::RunAllCells);
+            let asked = app.asking.as_ref().map(|asking| asking.title.clone());
+            assert_eq!(asked.as_deref(), Some("Start a new kernel for run.ipynb?"));
+        };
+        asks(&mut app);
+        app.kernel_command = Some(vec![dir.path().join("none").display().to_string()]);
+        stop_them(&mut app);
+        assert!(app.message.borrow().contains("Could not start Python"));
+        asks(&mut app);
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        // Another window changed the cell under the question.
+        app.start_new_kernel(&path, vec![(0, "was()".into())]);
+        assert!(app.message.borrow().contains("changed meanwhile"));
+        asks(&mut app);
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        stop_them(&mut app);
+        cell_ran(&mut app, "idle");
+        assert!(app.unconfirmed.is_empty(), "another has started");
+    }
+
+    /// Where Quit offers Keep Running it says what each button does with the cells; a close,
+    /// which has no such button, doesn't name it (#322).
+    #[test]
+    fn a_quit_says_what_keep_running_does() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.view.steady = true;
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        for (leave, offered) in [(Command::CloseTab, false), (Command::Quit, true)] {
+            app.run(leave);
+            let asking = app.asking.as_ref().unwrap();
+            assert!(asking.title.starts_with("A cell is still running"));
+            let says = "Keep Running closes this window and the cells go on";
+            assert_eq!(asking.detail.contains(says), offered);
+            let button = |(words, _): &(&str, Choice)| *words == "Keep Running";
+            assert_eq!(asking.buttons.iter().any(button), offered);
+            app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        }
+        end(&dir, app);
+    }
+
+    /// A runner that ends abruptly, with no word of its kernel: what was printed is kept as
+    /// partial, without a count, the cell that waited is as it was, and the warning is said
+    /// (#322).
+    #[test]
+    fn a_runner_that_ends_without_a_word_leaves_a_warning() {
+        let mut book: Value =
+            serde_json::from_str(&book_of(&[("one()", Some("a")), ("two()", Some("b"))])).unwrap();
+        for cell in book["cells"].as_array_mut().unwrap() {
+            cell["execution_count"] = serde_json::json!(7);
+        }
+        let (dir, mut app) = data_app("run.ipynb", &book.to_string());
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "os._exit(1)"));
+        app.run(Command::RunAllCells);
+        poll_until(&mut app, |app| app.kernels.is_empty());
+        let said = app.message.borrow().clone();
+        assert!(
+            said.contains("Couldn't confirm that the kernel of run.ipynb ended: it may still run"),
+            "{said}"
+        );
+        let path = dir.path().join("run.ipynb");
+        assert!(outputs_in(&path)[0].contains("ran: one()"));
+        let json: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(json["cells"][0]["execution_count"], Value::Null);
+        assert_eq!(json["cells"][1]["execution_count"], 7, "it never ran");
+    }
+
+    /// What a notebook's cells printed comes back with its unsaved edits after Cellix goes,
+    /// still unsaved: its file isn't written for the person (#322).
+    #[test]
+    fn a_notebooks_unsaved_results_come_back_with_its_edits() {
+        let cells = [("one()", Some("a")), ("two()", Some("b"))];
+        let was = book_of(&cells);
+        let (dir, mut app) = data_app("run.ipynb", &was);
+        let path = dir.path().join("run.ipynb");
+        app.restore_state();
+        app.kernel_command = Some(fake_runner(dir.path(), "{'ready': True}"));
+        let (x, y) = find(&screen(&app), "two()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        let filed = fs::read_to_string(&path).unwrap();
+        assert!(!filed.contains("ran: one()"));
+        app.finish().unwrap();
+        let root = app.workspace.root().to_path_buf();
+        drop(app);
+        let mut app = App::new(root, (120, 40));
+        assert_eq!(app.restore_state(), 1);
+        assert!(app.editors[0].buffer.is_dirty());
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            filed,
+            "not written for them"
+        );
+        assert!(screen(&app).text().contains("ran: one()"));
+        app.run(Command::Save);
+        assert!(outputs_in(&path)[0].contains("ran: one()"));
+    }
+
+    /// `run.ipynb` with cells a and b, closed with a result of a's that couldn't be saved and no
+    /// edit of the page: the folder, its file, and what that holds.
+    fn closed_with_a_result() -> (TempDir, PathBuf, Value) {
+        let was = book_of(&[("one()", Some("a")), ("two()", Some("b"))]);
+        let (dir, mut app) = data_app("run.ipynb", &was);
+        let path = dir.path().join("run.ipynb");
+        app.restore_state();
+        app.kernel_command = Some(held_runner(dir.path()));
+        let (x, y) = find(&screen(&app), "one()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        app.run(Command::RunCell);
+        cell_ran(&mut app, "Running");
+        block_saves(&path);
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "aren't saved");
+        app.finish().unwrap();
+        drop(app);
+        fs::remove_dir(path.with_extension("cellix-tmp")).unwrap();
+        (dir, path, serde_json::from_str(&was).unwrap())
+    }
+
+    fn opened_again(dir: &TempDir) -> App {
+        let mut app = App::new(dir.path().to_path_buf(), (120, 40));
+        app.restore_state();
+        app
+    }
+
+    /// A result alone that comes back makes its notebook unsaved. Where the file changed
+    /// meanwhile, it's kept again as Cellix goes, and neither a quit nor a run saves over that
+    /// file: only the person's answer does (#322).
+    #[test]
+    fn a_result_that_comes_back_never_goes_over_a_newer_file() {
+        let (dir, path, mut book) = closed_with_a_result();
+        book["cells"][1]["outputs"] = serde_json::json!([
+            {"name": "stdout", "output_type": "stream", "text": ["newer\n"]}]);
+        let newer = book.to_string();
+        fs::write(&path, &newer).unwrap();
+        for time in 0..2 {
+            let mut app = opened_again(&dir);
+            assert!(app.editors[0].buffer.is_dirty(), "{time}");
+            assert!(app.editors[0].conflict, "{time}");
+            assert!(screen(&app).text().contains("ran: one()"), "{time}");
+            app.save_results();
+            assert!(app.editors[0].save().is_err(), "the one write refuses");
+            assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+            app.finish().unwrap();
+        }
+        let mut app = opened_again(&dir);
+        app.run(Command::Quit);
+        assert!(!app.quit && screen(&app).text().contains("Save changes to run.ipynb"));
+        app.press_button("Save");
+        assert!(!app.quit);
+        let text = screen(&app).text();
+        assert!(text.contains("run.ipynb changed on disk"), "{text}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), newer);
+    }
+
+    /// A kept result whose cell was replaced by another, of the very same code, goes into a file
+    /// of its own, which is named, and nothing of the notebook changes (#322).
+    #[test]
+    fn a_result_without_its_cell_is_kept_apart() {
+        let (dir, path, mut book) = closed_with_a_result();
+        book["cells"][0]["id"] = serde_json::json!("c");
+        fs::write(&path, book.to_string()).unwrap();
+        let record = crate::hold::folder_of(dir.path()).join("state.json");
+        let recorded = fs::read(&record).unwrap();
+        let app = opened_again(&dir);
+        assert!(!app.editors[0].buffer.is_dirty() && !app.editors[0].conflict);
+        assert!(!screen(&app).text().contains("ran: one()"));
+        let kept = |app: &App| -> Vec<PathBuf> {
+            let folder = crate::hold::folder_of(app.workspace.root());
+            (fs::read_dir(folder).unwrap())
+                .map(|entry| entry.unwrap().path())
+                .filter(|path| path.to_string_lossy().contains("results-run-"))
+                .collect()
+        };
+        let [file] = &kept(&app)[..] else {
+            panic!("{:?}", kept(&app));
+        };
+        assert!(outputs_in(file)[0].contains("ran: one()"));
+        assert!(app.inbox.has(&format!("results:{}", file.display())));
+        app.finish().unwrap();
+        drop(app);
+        let app = opened_again(&dir);
+        assert_eq!(kept(&app).len(), 1, "still there");
+        assert_eq!(fs::read_to_string(&path).unwrap(), book.to_string());
+        // The person makes that notebook their own, and the same record is read again, as after
+        // an open that was cut short: theirs stays, with the result in a file beside it.
+        let file = file.clone();
+        drop(app);
+        fs::write(&file, "the person's own words").unwrap();
+        for _ in 0..2 {
+            fs::write(&record, &recorded).unwrap();
+            let app = opened_again(&dir);
+            let now = kept(&app);
+            assert_eq!(now.len(), 2, "{now:?}");
+            let other = now.iter().find(|other| **other != file).unwrap();
+            assert!(outputs_in(other)[0].contains("ran: one()"));
+        }
+        assert_eq!(fs::read_to_string(&file).unwrap(), "the person's own words");
+    }
+
+    /// A server ended by a second signal goes though nothing can be written: what it leaves for
+    /// the next open says its notebook's results couldn't be kept, never that they were (#322).
+    #[test]
+    fn results_a_signalled_server_couldnt_keep_are_said_so() {
+        for fails in [false, true] {
+            let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+            app.restore_state();
+            app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+            app.run(Command::RunAllCells);
+            cell_ran(&mut app, "ran: one()");
+            block_saves(&dir.path().join("run.ipynb"));
+            let said = crate::hold::folder_of(app.workspace.root()).join(serving::RAN_ON);
+            let mut core = crate::server::Core::new(app, None);
+            let writes = if fails { 1000 } else { 0 };
+            crate::durable::FAIL_WRITES.with(|fail| fail.set(writes));
+            let ended = core.leave_signalled(true);
+            crate::durable::FAIL_WRITES.with(|fail| fail.set(0));
+            assert!(ended.is_ok(), "{ended:?}");
+            let said = fs::read_to_string(said).unwrap();
+            assert!(said.contains("The last results in run.ipynb"), "{said}");
+            assert_eq!(said.contains("couldn't be kept on disk"), fails, "{said}");
+            assert_eq!(
+                said.contains("kept with its unsaved edits"),
+                !fails,
+                "{said}"
+            );
+        }
+    }
+
+    /// Quit's Don't Save throws away the results it was asked about, and none that comes after:
+    /// that one is kept, with no question put for it, and the note for the next open says so of
+    /// it alone (#322).
+    #[test]
+    fn a_result_after_dont_save_is_kept() {
+        let cells = [("one()", Some("a")), ("two()", Some("b"))];
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+        app.restore_state();
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "pass"));
+        block_saves(&dir.path().join("run.ipynb"));
+        let run = |app: &mut App, code: &str| {
+            let (x, y) = find(&screen(app), code);
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            poll_until(app, |app| !app.cells_run());
+            app.save_results();
+        };
+        let recorded = |app: &App| fs::read_to_string(app.state_file()).unwrap();
+        let note = crate::hold::folder_of(app.workspace.root()).join(serving::RAN_ON);
+        run(&mut app, "one()");
+        app.keep_state().unwrap();
+        assert!(recorded(&app).contains("ran: one()"));
+        app.discarded = app.shown_unsaved(&app.results_left());
+        app.throw_discarded().unwrap();
+        assert!(!recorded(&app).contains("ran: one()"));
+        app.note_results(true);
+        assert!(!note.exists(), "it was agreed to go");
+        run(&mut app, "two()");
+        app.keep_state().unwrap();
+        assert!(recorded(&app).contains("ran: two()"));
+        assert!(app.asking.is_none() && app.editors[0].buffer.is_dirty());
+        app.note_results(true);
+        let said = fs::read_to_string(&note).unwrap();
+        assert!(said.contains("kept with its unsaved edits"), "{said}");
+        let app = {
+            end(&dir, app);
+            opened_again(&dir)
+        };
+        assert!(screen(&app).text().contains("ran: two()"));
+    }
+
+    /// The results the notebook in front holds that its file doesn't, as they're kept: cell,
+    /// output and count.
+    fn results_of(app: &App) -> Vec<Value> {
+        let book = app.editors[0].notebook.as_ref().unwrap();
+        let kept = book.kept_results();
+        kept.iter()
+            .map(|r| serde_json::to_value(r).unwrap())
+            .collect()
+    }
+
+    /// A finished result that waits to be saved is in the record though the text is as saved:
+    /// while another cell runs, and once an edit kept with it is undone. Each keep dropped it,
+    /// the last copy with it. The same where the record is kept beside another Cellix's (#322).
+    #[test]
+    fn a_finished_result_is_kept_though_the_text_is_as_saved() {
+        for (undone, beside) in [(false, false), (true, false), (false, true)] {
+            let was = book_of(&[("one()", Some("a")), ("two()", Some("b"))]);
+            let (dir, mut app) = data_app("run.ipynb", &was);
+            app.restore_state();
+            // Before anything here is kept, which a tick does too: a keep with nothing new since
+            // the last one doesn't look at the disk.
+            const THEIRS: &str = r#"{"id": "another's", "files": []}"#;
+            if beside {
+                fs::write(app.state_file(), THEIRS).unwrap();
+            }
+            let page = app.active_text().unwrap();
+            app.kernel_command = Some(runner_held_where(dir.path(), "'two()' in line"));
+            if undone {
+                let (x, y) = find(&screen(&app), "two()");
+                app.handle(mouse(MouseKind::Left, x, y));
+                typed(&mut app, "x");
+                let at = app.active_text().unwrap().find("one()").unwrap();
+                app.editors[0].selections = cellix_core::Selections::single(Selection::cursor(at));
+                app.run(Command::RunCell);
+            } else {
+                app.run(Command::RunAllCells);
+            }
+            poll_until(&mut app, |app| !results_of(app).is_empty());
+            let result = results_of(&app);
+            app.keep_state().unwrap();
+            if undone {
+                app.run(Command::Undo);
+            }
+            assert_eq!(app.active_text().unwrap(), page);
+            assert!(!app.editors[0].buffer.is_dirty());
+            app.keep_state().unwrap();
+            assert_eq!(outputs_in(&dir.path().join("run.ipynb"))[0], "[]");
+            if beside {
+                let ours = app.kept_beside.borrow().clone().unwrap();
+                assert_eq!(fs::read_to_string(app.state_file()).unwrap(), THEIRS);
+                fs::rename(ours, app.state_file()).unwrap();
+            }
+            // As after a crash: nothing was finished or saved first.
+            let next = opened_again(&dir);
+            assert_eq!(results_of(&next), result, "{undone} {beside}");
+            assert_eq!(next.active_text().unwrap(), page);
+            assert!(next.editors[0].buffer.is_dirty() && !next.editors[0].conflict);
+            drop(next);
+            end(&dir, app);
+        }
+    }
+
+    /// Don't Save, then a Cancel at the question about a cell started meanwhile: what that cell
+    /// printed is kept, and is there at the next open (#322).
+    #[test]
+    fn a_cancelled_quit_keeps_what_dont_save_would_have_lost() {
+        let cells = [("one()", Some("a")), ("two()", Some("b"))];
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+        app.restore_state();
+        app.kernel_command = Some(held_runner(dir.path()));
+        let (x, y) = find(&screen(&app), "two()");
+        app.handle(mouse(MouseKind::Left, x, y));
+        typed(&mut app, "x");
+        app.run(Command::Quit);
+        assert!(screen(&app).text().contains("Save changes to run.ipynb"));
+        // As another window's Run Cell does, under the question.
+        let at = app.editors[0].buffer.text().find("one()").unwrap();
+        app.editors[0].selections = cellix_core::Selections::single(Selection::cursor(at));
+        app.run(Command::RunCell);
+        app.press_button("Don't Save");
+        assert!(screen(&app).text().contains("A cell is still running"));
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(app.discarded.is_empty() && app.discard_agreed.is_empty());
+        fs::write(dir.path().join("go"), "").unwrap();
+        poll_until(&mut app, |app| !results_of(app).is_empty());
+        let (edited, result) = (app.active_text().unwrap(), results_of(&app));
+        assert!(
+            edited.contains("two()x") || edited.contains("xtwo()"),
+            "{edited}"
+        );
+        app.finish().unwrap();
+        end(&dir, app);
+        let app = opened_again(&dir);
+        assert_eq!(app.active_text().unwrap(), edited);
+        assert_eq!(results_of(&app), result, "with its output and count");
+        assert!(screen(&app).text().contains("ran: one()"));
+    }
+
+    /// A server's last window whose quit was refused, as what it leaves couldn't be kept: its
+    /// Don't Save isn't the next quit's, which asks again, and what a cell prints after it is
+    /// kept as the server ends, and said to be (#322).
+    #[test]
+    fn a_refused_quits_answer_is_not_the_next_ones() {
+        let cells = [("one()", Some("a")), ("two()", Some("b"))];
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&cells));
+        app.restore_state();
+        app.served = true;
+        app.view.steady = true;
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "pass"));
+        block_saves(&dir.path().join("run.ipynb"));
+        let run = |app: &mut App, code: &str| {
+            let (x, y) = find(&screen(app), code);
+            app.handle(mouse(MouseKind::Left, x, y));
+            app.run(Command::RunCell);
+            poll_until(app, |app| !app.cells_run());
+            app.save_results();
+        };
+        run(&mut app, "one()");
+        app.run(Command::Quit);
+        assert!(screen(&app).text().contains("Save changes to run.ipynb"));
+        crate::durable::FAIL_WRITES.with(|fail| fail.set(1000));
+        app.press_button("Don't Save");
+        crate::durable::FAIL_WRITES.with(|fail| fail.set(0));
+        assert!(!app.quit && !app.letting_go() && app.asking.is_none());
+        app.run(Command::Quit);
+        assert!(!app.letting_go(), "it went by the refused quit's answer");
+        assert!(screen(&app).text().contains("Save changes to run.ipynb"));
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        run(&mut app, "two()");
+        let (state, note) = (
+            app.state_file(),
+            crate::hold::folder_of(app.workspace.root()).join(serving::RAN_ON),
+        );
+        let mut core = crate::server::Core::new(app, None);
+        core.leave_signalled(true).unwrap();
+        let recorded = fs::read_to_string(state).unwrap();
+        assert!(recorded.contains("ran: one()") && recorded.contains("ran: two()"));
+        let said = fs::read_to_string(note).unwrap();
+        assert!(said.contains("kept with its unsaved edits"), "{said}");
+    }
+
+    /// What's kept of a notebook whose file is no notebook now stays aside: its page never
+    /// stands over that file's own text, and it comes back once the file is one again (#322).
+    #[test]
+    fn a_notebooks_page_never_stands_over_a_file_that_is_no_notebook() {
+        let (dir, path, book) = closed_with_a_result();
+        fs::write(&path, "not a notebook\n").unwrap();
+        for _ in 0..2 {
+            let mut app = opened_again(&dir);
+            assert_eq!(app.active_text().unwrap(), "not a notebook\n");
+            assert!(!app.editors[0].buffer.is_dirty());
+            app.handle(Event::Tick);
+            assert_eq!(app.kept_aside.len(), 1);
+            app.finish().unwrap();
+        }
+        fs::write(&path, book.to_string()).unwrap();
+        let mut app = opened_again(&dir);
+        app.handle(Event::Tick);
+        assert!(app.kept_aside.is_empty() && app.editors[0].buffer.is_dirty());
+        assert!(screen(&app).text().contains("ran: one()"));
+    }
+
+    /// A result kept aside whose cell is gone once its notebook opens is kept apart, and that is
+    /// what's said, not that edits are back (#322).
+    #[test]
+    fn a_result_that_only_went_apart_isnt_said_to_be_back() {
+        let (dir, path, mut book) = closed_with_a_result();
+        fs::write(&path, "not a notebook\n").unwrap();
+        let mut app = opened_again(&dir);
+        app.handle(Event::Tick);
+        assert_eq!(app.kept_aside.len(), 1);
+        app.finish().unwrap();
+        drop(app);
+        book["cells"][0]["id"] = serde_json::json!("c");
+        fs::write(&path, book.to_string()).unwrap();
+        let mut app = opened_again(&dir);
+        app.handle(Event::Tick);
+        assert!(app.kept_aside.is_empty() && !app.editors[0].buffer.is_dirty());
+        let text = screen(&app).text();
+        assert!(
+            text.contains("A result kept for run.ipynb has no cell"),
+            "{text}"
+        );
+        assert!(!text.contains("are back"), "{text}");
+    }
+
+    /// The last window on a workspace's server asks about a notebook's cells, though nothing
+    /// else runs, and Desktop is told that they run and can be kept. Results that can't be
+    /// saved are asked about too, and Cancel keeps the window and them (#322).
+    #[test]
+    fn the_last_window_asks_about_a_notebooks_cells_and_results() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.view.steady = true;
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "held()"));
+        assert_eq!(app.desktop_work(), (false, false, false));
+        app.run(Command::RunAllCells);
+        cell_ran(&mut app, "ran: one()");
+        assert_eq!(app.desktop_work(), (true, true, false));
+        assert_eq!(app.stop_shown().0, ["cells in run.ipynb"]);
+        app.run(Command::Quit);
+        let text = screen(&app).text();
+        assert!(
+            text.contains("A cell is still running") && text.contains("Keep Running"),
+            "{text}"
+        );
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(!app.letting_go());
+        block_saves(&dir.path().join("run.ipynb"));
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "aren't saved");
+        app.run(Command::Quit);
+        assert!(screen(&app).text().contains("Save changes to run.ipynb"));
+        app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        assert!(!app.letting_go() && !app.quit);
+        assert!(screen(&app).text().contains("ran: one()"));
+        end(&dir, app);
+    }
+
+    /// The word a stop was listed with stands while its cells go by, and lapses once another is
+    /// sent, though the notebook has been idle between (#322).
+    #[test]
+    fn a_stops_word_lapses_once_another_cell_is_sent() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.kernel_command = Some(held_runner(dir.path()));
+        app.run(Command::RunAllCells);
+        let listed = app.stop_shown().1;
+        app.poll();
+        assert_eq!(app.stop_shown().1, listed);
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        fs::remove_file(dir.path().join("go")).unwrap();
+        app.run(Command::RunAllCells);
+        assert_eq!(app.stop_shown().0, ["cells in run.ipynb"]);
+        assert_ne!(app.stop_shown().1, listed);
+        end(&dir, app);
+    }
+
+    /// An idle kernel is stopped as its tab closes, unasked, and Close Others leaves a tab whose
+    /// cell runs (#322).
+    #[test]
+    fn close_others_leaves_running_cells_and_an_idle_kernel_stops_unasked() {
+        let (dir, mut app) = data_app("run.ipynb", &book_of(&[("one()", Some("a"))]));
+        app.kernel_command = Some(held_runner(dir.path()));
+        app.run(Command::RunAllCells);
+        app.close_tabs_except(None);
+        assert_eq!((app.editors.len(), app.kernels.len()), (1, 1));
+        assert!(app.message.borrow().contains("running cells stayed open"));
+        fs::write(dir.path().join("go"), "").unwrap();
+        cell_ran(&mut app, "ran: one()");
+        cell_ran(&mut app, "idle");
+        app.run(Command::CloseTab);
+        assert!(app.asking.is_none() && app.editors.is_empty());
+        kernels_stop(&mut app);
+        end(&dir, app);
+    }
+
     /// Restarting the kernel saves what its cell had printed by then, and says it's partial. A
     /// copy of the cell's number, even as text, keeps it out of the file (#304).
     #[test]
@@ -58914,7 +61388,7 @@ def held():
                 app.run(Command::Save);
             }
             app.run(Command::RestartKernel);
-            assert!(app.kernels.is_empty());
+            kernels_stop(&mut app);
             let said = app.message.borrow().clone();
             assert!(said.contains("its output is partial"), "{said}");
             for cell in &outputs_in(&dir.path().join("run.ipynb")) {
@@ -58941,7 +61415,7 @@ def held():
             sender
                 .send(KernelEvent::Done(app.last_run, Some(3)))
                 .unwrap();
-            app.kernels.values_mut().next().unwrap().events = events;
+            app.kernels.values_mut().next().unwrap().hear_from(events);
             if let Some(leave) = leave {
                 app.run(leave);
                 let text = screen(&app).text();
@@ -58986,6 +61460,7 @@ def held():
         app.run(Command::RunCell);
         assert!(!screen(&app).text().contains("ran: one()"));
         app.run(Command::RestartKernel);
+        kernels_stop(&mut app);
         assert!(screen(&app).text().contains("ran: one()"));
         app.run(Command::Save);
         assert!(outputs_in(&path)[0].contains("ran: one()"));
@@ -59003,7 +61478,7 @@ def held():
         }
         let (dir, mut app) = data_app("run.ipynb", &book.to_string());
         let path = dir.path().join("run.ipynb");
-        app.kernel_command = Some(runner_that_prints_then(dir.path(), "sys.exit(0)"));
+        app.kernel_command = Some(runner_that_prints_then(dir.path(), "leave()"));
         app.run(Command::RunAllCells);
         cell_ran(&mut app, "ran: one()");
         let deadline = std::time::Instant::now() + BACKGROUND;
@@ -59159,8 +61634,16 @@ def held():
                 assert!(screen(&app).text().contains("ran: second()"));
             }
             app.run(Command::CloseTab);
+            if !last {
+                // The cell that still runs is asked about first (#322), and then what's left.
+                assert!(screen(&app).text().contains("A cell is still running"));
+                stop_them(&mut app);
+                cell_ran(&mut app, "Save changes to run.ipynb");
+                assert_eq!(app.editors.len(), 1);
+            }
             let text = screen(&app).text();
             assert!(text.contains("Save changes to run.ipynb"), "{text}");
+            assert!(text.contains("ran: first()"), "{text}");
             assert_eq!(fs::read_to_string(&path).unwrap(), theirs);
             end(&dir, app);
         }
@@ -69802,6 +72285,142 @@ def held():
         enter(&mut app);
         typed(&mut app, "x");
         assert_eq!(app.active_text().unwrap(), "fn a() {\n    x\n}");
+    }
+
+    /// From between the halves of a line's end, where a found `\n` can leave the caret, each
+    /// command does as from before it, and what's typed next goes where it shows.
+    #[test]
+    fn no_command_splits_a_line_end_of_two_characters() {
+        use cellix_core::{Selection, Selections};
+        use cellix_input::Direction::{Left, Right};
+        let opened = |text: &str, (anchor, head): (usize, usize)| {
+            let (dir, mut app) = code(text);
+            let active = app.active();
+            app.editors[active].selections = Selections::single(Selection {
+                anchor,
+                head,
+                goal: None,
+            });
+            (dir, app)
+        };
+        // Back to the text by Undo, whole.
+        let undone = |app: &mut App, text: &str| {
+            while app.active_text().unwrap() != text {
+                let before = app.active_text().unwrap().to_string();
+                app.run(Command::Undo);
+                assert_ne!(app.active_text().unwrap(), before, "undone to {text:?}");
+            }
+        };
+        let two = "a\r\nb\r\n";
+        type Case<'a> = (&'a str, (usize, usize), &'a [Command], &'a str);
+        let cases: [Case; 14] = [
+            ("a\r\nb", (2, 2), &[Command::MoveLineDown], "b\r\nax"),
+            (two, (5, 5), &[Command::MoveLineUp], "bx\r\na\r\n"),
+            (two, (2, 2), &[Command::DuplicateLine], "a\r\nax\r\nb\r\n"),
+            ("a\r\nb", (2, 2), &[Command::Newline], "a\r\nx\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteBackward], "x\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteForward], "axb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteToLineStart], "x\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::DeleteToLineEnd], "ax\r\nb"),
+            ("a\r\nb", (2, 2), &[Command::Move(Right, true)], "axb"),
+            ("a\r\nb", (2, 2), &[Command::Move(Left, true)], "x\r\nb"),
+            ("a\r\nb", (3, 3), &[Command::Move(Left, true)], "axb"),
+            ("a\r\nb", (1, 2), &[Command::Move(Right, false)], "a\r\nxb"),
+            ("a\r\nb", (2, 3), &[Command::Cut], "axb"),
+            ("a\r\nb", (2, 2), &[], "ax\r\nb"),
+        ];
+        for (text, at, keys, wanted) in cases {
+            let (_dir, mut app) = opened(text, at);
+            for key in keys {
+                app.run(*key);
+            }
+            typed(&mut app, "x");
+            let whole = app.active_text().unwrap();
+            assert_eq!(whole, wanted, "{text:?} at {at:?} {keys:?}");
+            undone(&mut app, text);
+        }
+        // Between brackets, beside the end and around it.
+        for (at, keys, wanted) in [
+            ((2, 2), "(", "a()\r\nb"),
+            ((2, 2), "(x", "a(x)\r\nb"),
+            ((2, 3), "(", "a(\r\n)b"),
+            ((1, 2), "(x", "a(x)b"),
+        ] {
+            let (_dir, mut app) = opened("a\r\nb", at);
+            typed(&mut app, keys);
+            assert_eq!(app.active_text().unwrap(), wanted, "{keys:?} at {at:?}");
+            undone(&mut app, "a\r\nb");
+        }
+        // And a paste, over half of it.
+        let (_dir, mut app) = opened("a\r\nb", (2, 3));
+        let active = app.active();
+        app.editors[active].paste("y");
+        assert_eq!(app.active_text().unwrap(), "ayb");
+    }
+
+    /// A table is rebuilt with its own line ends, and the caret is in the same cell as where
+    /// they're one character long.
+    #[test]
+    fn a_changed_table_keeps_its_line_ends() {
+        use cellix_core::{Selection, Selections};
+        let markdown = "| a |\n| --- |\n| b |\nafter\n";
+        let html = "<table>\n<tr><td>a</td></tr>\n<tr><td>b</td></tr>\n</table>\nafter\n";
+        let latex = "\\begin{tabular}{l}\na \\\\\nb \\\\\n\\end{tabular}\nafter\n";
+        let (dir, mut app) = project();
+        for (name, cell, text, edit) in [
+            ("row.md", "| b", markdown, Some(TableEdit::RowBelow)),
+            ("enter.md", "| b", markdown, None),
+            ("column.md", "| b", markdown, Some(TableEdit::ColumnRight)),
+            ("gone.md", "| b", markdown, Some(TableEdit::Delete)),
+            ("html.md", ">b<", html, Some(TableEdit::RowBelow)),
+            ("html-gone.md", ">b<", html, Some(TableEdit::Delete)),
+            ("rows.csv", "b,", "a,1\nb,2\n", Some(TableEdit::RowBelow)),
+            ("rows.tex", "b \\\\", latex, Some(TableEdit::RowBelow)),
+        ] {
+            let mut after = |end: &str| {
+                let path = dir.path().join(format!("{}-{name}", end.len()));
+                let text = text.replace('\n', end);
+                fs::write(&path, &text).unwrap();
+                app.open(&path).unwrap();
+                let active = app.active();
+                let at = text.find(cell).unwrap() + cell.find('b').unwrap();
+                app.editors[active].selections = Selections::single(Selection::cursor(at));
+                match edit {
+                    Some(edit) => app.editors[active].edit_table(edit),
+                    None => enter(&mut app),
+                }
+                let changed = app.active_text().unwrap().to_string();
+                assert_ne!(changed, text, "{name}: nothing changed");
+                typed(&mut app, "x");
+                let typed = app.active_text().unwrap().to_string();
+                assert!(
+                    edit.is_some() || typed.contains("| x"),
+                    "a new row: {typed:?}"
+                );
+                typed
+            };
+            assert_eq!(after("\r\n"), after("\n").replace('\n', "\r\n"), "{name}");
+        }
+        // Its cells joined, too.
+        let mut merged = |end: &str| {
+            let path = dir.path().join(format!("{}-cells.md", end.len()));
+            let text = "<table>\n<tr><td>a</td><td>b</td></tr>\n</table>\nafter\n";
+            let text = text.replace('\n', end);
+            fs::write(&path, &text).unwrap();
+            app.open(&path).unwrap();
+            let active = app.active();
+            app.editors[active].selections = Selections::single(Selection {
+                anchor: text.find(">a<").unwrap() + 1,
+                head: text.find(">b<").unwrap() + 2,
+                goal: None,
+            });
+            let done = app.editors[active].edit_cells(CellEdit::Merge);
+            assert!(done.is_some(), "merged");
+            let changed = app.active_text().unwrap().to_string();
+            assert_ne!(changed, text);
+            changed
+        };
+        assert_eq!(merged("\r\n"), merged("\n").replace('\n', "\r\n"));
     }
 
     /// Enter stands by each caret's own brackets, and by what's left once a selection has gone:

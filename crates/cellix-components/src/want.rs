@@ -44,6 +44,15 @@ impl Want {
         }
     }
 
+    /// The same for a row, whose key can say that it's a note though its kind is a finished
+    /// turn's (`InboxItem::is_note`).
+    pub fn of_row(name: &str, key: Option<&str>) -> Self {
+        match key.is_some_and(cellix_wire::InboxItem::is_note) {
+            true => Self::Notice,
+            false => Self::of_kind(name),
+        }
+    }
+
     /// The colour it's said in.
     pub fn colour(self, theme: &Theme) -> Rgb {
         match self {
@@ -165,6 +174,8 @@ pub fn listed<T>(items: &[T], needs: impl Fn(&T) -> bool) -> Vec<&T> {
 pub struct Waiting<'a> {
     /// Its kind's name on the wire, as `of_kind` takes it.
     pub kind: &'a str,
+    /// The key it waits under, where the window has it.
+    pub key: Option<&'a str>,
     /// What it says, as its Notifications row says it.
     pub title: &'a str,
     /// The agent that asks, where it's known.
@@ -194,7 +205,7 @@ pub struct Line {
 /// none is, and the row says what it said before. One function, so the sidebar, the bell
 /// and the Notifications page read one list and can't disagree.
 pub fn line(waiting: &[Waiting]) -> Option<Line> {
-    let wants = |w: &Waiting| Want::of_kind(w.kind);
+    let wants = |w: &Waiting| Want::of_row(w.kind, w.key);
     let mut asking: Vec<&Waiting> = (waiting.iter())
         .filter(|w| w.current && wants(w).needs_you())
         .collect();
@@ -363,6 +374,10 @@ mod tests {
         assert_eq!(Want::of_kind("Finished"), Want::Done);
         assert_eq!(Want::of_kind("Reply"), Want::Done);
         assert_eq!(Want::of_kind("Unknown"), Want::Done);
+        // A kernel that may still run is news of its own, though its kind is a finished turn's.
+        assert_eq!(Want::of_row("Finished", Some("kernel:7")), Want::Notice);
+        assert_eq!(Want::of_row("Finished", Some("done:7")), Want::Done);
+        assert_eq!(Want::of_row("Permission", None), Want::Approval);
     }
 
     #[test]
@@ -389,6 +404,7 @@ mod tests {
     fn waiting<'a>(kind: &'a str, title: &'a str, who: Option<&'a str>, age: u64) -> Waiting<'a> {
         Waiting {
             kind,
+            key: None,
             title,
             who,
             age,
