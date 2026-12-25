@@ -15891,6 +15891,42 @@ impl PixelWindow {
         }
     }
 
+    /// The same, whose cells come to be of another size after Cellix has first looked at its
+    /// window and before its loop does: as the last of its first questions comes, which is
+    /// answered only then. From there the terminal says that size when asked, if it `answers`.
+    fn start_changing(folders: (&Path, &Path, &Path), mode: &str, answers: bool) -> Self {
+        let trace = folders.1.join("trace.txt");
+        let _ = std::fs::remove_file(trace);
+        let settings = r#"{"interface_size":100}"#;
+        let mut window = Self::start_answering(folders, mode, settings, "");
+        window.wait("never asked at its start", |w| {
+            let all = w.screen.all.lock().unwrap();
+            all.windows(3).any(|said| said == b"\x1b[c")
+        });
+        window.cell = (20, 40);
+        window.window_has_cells_of(window.cell);
+        // Past the reader's look at the same bytes, for which there was nothing to say.
+        std::thread::sleep(Duration::from_millis(20));
+        window.answers_cells_of(answers.then_some(20));
+        let size = window.says_wide(20);
+        let rest = "\x1b[?1016;2$y\x1b_Gi=31;OK\x1b\\\x1b[?62c";
+        window.screen.send(format!("{size}{rest}").as_bytes());
+        window
+    }
+
+    /// Its trace up to its first frame, whose line is given apart, once there's one.
+    fn first_frame(&self) -> (String, String) {
+        self.wait("no frame", |w| {
+            let trace = w.traced();
+            let at = trace.find("window presented frame");
+            at.is_some_and(|at| trace[at..].contains('\n'))
+        });
+        let trace = self.traced();
+        let at = trace.find("window presented frame").unwrap();
+        let line = trace[at..].lines().next().unwrap().to_owned();
+        (trace[..at].to_owned(), line)
+    }
+
     /// The same as Desktop starts it, in a terminal that answers nothing, which says it's 100 by
     /// 32 as Cellix first looks and 126 by 33 before its loop does: the size is set as the first
     /// question comes, whose answer Cellix then waits for in vain.
@@ -16919,6 +16955,98 @@ enum Resized {
     NoPixels,
     /// Only the signal comes, with every number as it was.
     Signal,
+}
+
+/// A window whose cells changed as Cellix started isn't drawn till the terminal has said how large
+/// they are: that first frame counts a press, where it looked finished and refused it (to-do
+/// #358). Here, with a server that draws it, and with that server found running.
+#[test]
+#[cfg(unix)]
+fn the_first_frame_waits_for_a_window_that_settles() {
+    let dir = project();
+    let root = dir.path().canonicalize().unwrap();
+    // Short, since a socket's path has to fit in about a hundred bytes.
+    let cache = tempfile::tempdir_in("/tmp").unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let env = [
+        ("HOME", home.path()),
+        ("XDG_CACHE_HOME", cache.path()),
+        ("CELLIX_SERVER", Path::new("")),
+    ];
+    let _stop = StopServer::new(&root, &env);
+    for mode in ["local", "", ""] {
+        let folders = (root.as_path(), home.path(), cache.path());
+        let mut window = PixelWindow::start_changing(folders, mode, true);
+        let (before, first) = window.first_frame();
+        let what = format!("{mode:?}: {first}\n{before}");
+        assert!(
+            before.contains("window changed: no press is taken"),
+            "SET-UP: {what}"
+        );
+        let settled = before.rfind("window knows its cells again");
+        let changed = before.rfind("window changed: no press is taken");
+        assert!(settled > changed, "drawn before it was settled: {what}");
+        assert!(first.ends_with(", acked"), "{what}");
+        // The first press there is.
+        window.screen.send(&PixelWindow::press_at(1500, 700));
+        window.wait("the press never came", |w| {
+            w.traced().contains("window takes mouse Up(Left)")
+        });
+        assert_eq!(Taken::each(&window.traced()), [Taken::Settled], "{what}");
+        window.screen.close();
+        let _ = window.screen.wait_end();
+    }
+}
+
+/// It waits for 450 ms from the first change at the most: in a terminal that never answers, and
+/// where the window goes on changing. What it draws then refuses a press till all is settled.
+#[test]
+#[cfg(unix)]
+fn the_first_frame_waits_no_longer_than_its_limit() {
+    for changes in [false, true] {
+        let (dir, home) = (project(), tempfile::tempdir().unwrap());
+        let cache = tempfile::tempdir().unwrap();
+        let folders = (dir.path(), home.path(), cache.path());
+        let mut window = PixelWindow::start_changing(folders, "local", false);
+        if changes {
+            window.wait("never saw it change", |w| {
+                w.traced().contains("window changed: no press is taken")
+            });
+            // Till a while after its frame.
+            let mut after = 0;
+            for n in 0..200 {
+                window.window_has_cells_of((21 + n % 2, 40));
+                after += u32::from(window.traced().contains("window presented frame"));
+                if after == 4 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        }
+        let (before, first) = window.first_frame();
+        let what = format!("changes {changes}: {first}\n{before}");
+        let from = window.said_at(0, "window changed: no press is taken");
+        let drawn = window.said_at(0, "window draws its first frame");
+        // It draws when the limit is there, or as soon as no question can come within it.
+        let least = if changes { 0.2 } else { 0.4 };
+        assert!(drawn - from >= least, "after {}: {what}", drawn - from);
+        assert!(drawn - from < 0.6, "after {}: {what}", drawn - from);
+        if changes {
+            assert!(
+                !before.contains("window knows its cells again"),
+                "SET-UP: it settled between the changes: {what}"
+            );
+            window.screen.send(&PixelWindow::press_at(1500, 700));
+            window.wait("the press never came", |w| {
+                w.traced().contains("window takes mouse Up(Left)")
+            });
+            let each = Taken::each(&window.traced());
+            assert!(!each.contains(&Taken::Guarded), "{each:?}: {what}");
+        }
+        window.taken_since(0, Instant::now());
+        window.screen.close();
+        let _ = window.screen.wait_end();
+    }
 }
 
 /// What the window did with a press, by its trace from just before it changed.

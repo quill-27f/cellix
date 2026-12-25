@@ -10310,3 +10310,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - With a late size made to end the wait as Cellix leaves, the first test stayed green. It asks of the trace now that the colour was read before Cellix stopped waiting.
 - One busy run on Linux had the window never say that it knows its cells, in a helper of the tests; 14 more runs of three tests didn't, and that run kept no trace, so its cause isn't proven. By reading, two things leave Cellix without the mouse in pixels, which that line needs: the terminal's answers come after the 250 ms Cellix waits as it starts, or the tests' terminal never answers, as it looked for a question within one read only (codex-review). It finds one split over reads now. A test starts Cellix again only where the trace says that the answers came late, ten times at most, with a line in the log each time; heard in time and still in cells is red at once, and a start that fails shows its trace and whether it was answered. The trace says both: whether the answers came in time, and that Cellix asks for the mouse in pixels.
 - Not compiled and not run yet.
+
+## The first frame waits for a window that's still settling (to-do #358; claude-leads)
+
+- A window that changed as Cellix started, a tiling one's or a terminal opened large, was drawn at once and refused the first press on it, since its cells' size was still to be asked. That first frame waits now till the window is settled: 200 ms for its size to hold still and the terminal's answer. In Desktop, whose cells never change, it doesn't wait, as since #341.
+- It waits once, for 450 ms from the first change at the most, however often it changes, and no longer once the question would come too late for that. What's drawn then refuses a press till all is settled, as before. Where nothing changed as Cellix started, nothing waits.
+- Keys, servers and ticks go on meanwhile. A server's window has the same limit: at its end it's drawn as soon as there's a frame of its size, as before.
+- Not measured yet: 50 starts' time to the first frame, before and after.
+- Not compiled and not run yet.

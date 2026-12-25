@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use cellix_term::Multiplexer;
 
 /// How long an answer is waited for before Cellix goes on without it.
-const ANSWER: Duration = Duration::from_millis(250);
+pub const ANSWER: Duration = Duration::from_millis(250);
 /// The same through tmux, a round trip further.
 const ANSWER_THROUGH: Duration = Duration::from_millis(750);
 
