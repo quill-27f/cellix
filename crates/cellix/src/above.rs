@@ -80,7 +80,7 @@ impl Tab {
         }
     }
 
-    fn index(self) -> usize {
+    pub fn index(self) -> usize {
         match self {
             Tab::Workspaces => 0,
             Tab::Projects => 1,

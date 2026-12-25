@@ -202,6 +202,8 @@ pub struct Workspaces {
     /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
     /// run on, and where what's shown is made up.
     watch: Option<crate::machine::Watch>,
+    /// How often Machine has come up: which opening its readings are for.
+    openings: u64,
     start: Starter,
     /// Whether the terminal says Cellix is the window in front. Without word from it, it is.
     focused: bool,
@@ -340,6 +342,7 @@ impl Workspaces {
             machine,
             job_stop: None,
             watch: None,
+            openings: 0,
             start,
             focused: true,
             says_back: false,
@@ -1104,12 +1107,13 @@ impl Workspaces {
         let count = self.list.len();
         let active = self.active;
         self.settle();
-        // After what was asked for is done, so Machine is read as it opens.
-        changed |= self.poll_watch(Instant::now());
         // News changes what the tiles say, and with it whether the bar shares the status bar's
         // row: fitted only on the next key or tick, a frame drew the tiles' own row over the
         // status bar.
         if !self.list.is_empty() {
+            // After what was asked for is done, so Machine is read as it opens. With the last
+            // workspace gone the window goes too, and there's nothing to draw it over.
+            changed |= self.poll_watch(Instant::now());
             changed |= self.fit();
         }
         changed || count != self.list.len() || active != self.active
@@ -2858,6 +2862,10 @@ impl Workspaces {
             let by_cpu = layer.machine_page.by_cpu;
             layer.machine_page = Default::default();
             layer.machine_page.by_cpu = by_cpu;
+            layer.tops[Tab::Machine.index()] = 0;
+        }
+        if tab == Tab::Machine && (fresh || layer.tab != tab) {
+            self.openings += 1;
         }
         layer.tab = tab;
         layer.choosing = false;
@@ -2914,7 +2922,9 @@ impl Workspaces {
     /// Asks for a reading where one is due at `now`, which is only while Machine is up, and shows
     /// the one that came, or that none does. It waits for none.
     fn poll_watch(&mut self, now: Instant) -> bool {
-        let open = (self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Machine);
+        let open = (self.layer.as_ref())
+            .is_some_and(|layer| layer.tab == Tab::Machine)
+            .then_some(self.openings);
         let watch = self.watch.as_mut();
         match watch.and_then(|watch| watch.poll(open, now)) {
             Some(Ok(busy)) => self.machine_read(busy),
@@ -7494,6 +7504,7 @@ mod tests {
             machine_name: "dev-box",
             desktop: false,
             cards: &[],
+            counted: true,
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
@@ -7587,6 +7598,7 @@ mod tests {
             machine_name: "dev-box",
             desktop: false,
             cards: &[],
+            counted: true,
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
@@ -7689,6 +7701,7 @@ mod tests {
             machine_name: "dev-box",
             desktop: false,
             cards: &[],
+            counted: true,
             rows: &rows,
             compass: app.compass(),
             here: app.root(),
@@ -7760,6 +7773,7 @@ mod tests {
                 machine_name: "dev-box",
                 desktop: false,
                 cards: &[],
+                counted: true,
                 rows: &rows,
                 compass: app.compass(),
                 here: app.root(),

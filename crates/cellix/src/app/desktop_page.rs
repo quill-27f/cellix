@@ -46,6 +46,7 @@ impl App {
         let shown = Shown {
             desktop: true,
             cards: &[card],
+            counted: true,
             rows: &self.inbox_listed(),
             compass: &self.compass,
             here: root,

@@ -783,6 +783,7 @@ mod tests {
         let load = |gib: u64| Load {
             cpu: Some(0.1),
             memory: Some(gib << 30),
+            resident: None,
             unknown: 0,
             cpu_unknown: 0,
         };

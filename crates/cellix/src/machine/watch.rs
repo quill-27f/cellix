@@ -27,10 +27,11 @@ pub struct Watch {
     worker: Option<Worker>,
     /// When a thread was last started, so one that keeps ending isn't started at every turn.
     tried: Option<Instant>,
-    open: bool,
+    /// Which opening of the page it reads for, while it's up.
+    open: Option<u64>,
     /// When the last reading was due, since the page opened.
     last: Option<Instant>,
-    /// When the last one came, or the page opened.
+    /// When the last one shown was done, or the page opened.
     heard: Instant,
     /// Whether the page was told it can't be read, and no reading has come since.
     failed: bool,
@@ -44,7 +45,7 @@ struct Worker {
     seen: Receiver<(Instant, Busy)>,
     /// Whether one was asked for and hasn't come yet: there are never two.
     waits: bool,
-    /// Whether what's waited for was asked for before the page was shut.
+    /// Whether what's waited for was asked for by an opening before this one.
     old: bool,
 }
 
@@ -95,7 +96,7 @@ impl Watch {
             make,
             worker: None,
             tried: None,
-            open: false,
+            open: None,
             last: None,
             heard: Instant::now(),
             failed: false,
@@ -109,47 +110,86 @@ impl Watch {
         Self::with(Box::new(move || read.take()))
     }
 
+    /// One that can't start a thread.
+    #[cfg(test)]
+    pub(crate) fn without_a_thread() -> Self {
+        Self::with(Box::new(|| None))
+    }
+
+    /// One that waits, in `opening`, for a reading that was `done` and nobody has taken. The
+    /// next hangs.
+    #[cfg(test)]
+    pub(crate) fn holding(busy: Busy, done: Instant, opening: u64) -> Self {
+        let (ask, asked) = channel();
+        let (tell, seen) = crate::wake::channel();
+        tell.send((done, busy)).unwrap();
+        let mut watch = Self::with(Box::new(|| None));
+        (watch.open, watch.last) = (Some(opening), Some(Instant::now()));
+        watch.worker = Some(Worker {
+            ask,
+            seen,
+            waits: true,
+            old: false,
+        });
+        // Both ends stay, as a thread's that hangs do.
+        std::mem::forget((asked, tell));
+        watch
+    }
+
     /// Takes the reading that came, if one did, and asks for the next where it's due at `now`:
-    /// at once as the page opens, then every two seconds while it's `open`. It never waits. Where
-    /// none has come for six seconds, or the thread is gone, it says why, once: what's shown is of
-    /// before then. The next that comes is given as any is.
-    pub fn poll(&mut self, open: bool, now: Instant) -> Option<Result<Busy, &'static str>> {
-        if open && !self.open {
-            (self.heard, self.failed, self.tried) = (now, false, None);
-        }
-        self.open = open;
-        let seen = self.taken(now);
-        if !open {
-            self.last = None;
+    /// at once as the page opens, then every two seconds while it's up. It never waits. Each
+    /// `opening` of the page has a number of its own, so one that was shut and opened again since
+    /// the last call isn't taken for the one before. Where the last reading is six seconds old, or
+    /// the thread is gone, it says why, once: what's shown is of before then. The next that comes
+    /// is given as any is.
+    pub fn poll(
+        &mut self,
+        opening: Option<u64>,
+        now: Instant,
+    ) -> Option<Result<Busy, &'static str>> {
+        let opened = opening != self.open;
+        if opened {
+            self.open = opening;
+            (self.heard, self.failed) = (now, false);
+            (self.last, self.tried) = (None, None);
             if let Some(worker) = &mut self.worker {
                 worker.old = worker.waits;
             }
-            return None;
         }
+        let had = self.worker.is_some();
+        let seen = self.taken(now);
+        // As the page opens there's nothing to give up yet: another thread is started for it.
+        let lost = had && self.worker.is_none() && !opened;
+        opening?;
         self.ask(now, seen.is_some());
         if let Some(busy) = seen {
             self.failed = false;
             return Some(Ok(busy));
         }
-        let why = match &self.worker {
-            None => ENDED,
-            Some(_) if now.saturating_duration_since(self.heard) >= QUIET => HANGS,
-            Some(_) => return None,
+        // Said of a thread that's gone though another is in its place already.
+        let why = if lost || self.worker.is_none() {
+            ENDED
+        } else if now.saturating_duration_since(self.heard) >= QUIET {
+            HANGS
+        } else {
+            return None;
         };
         (!std::mem::replace(&mut self.failed, true)).then_some(Err(why))
     }
 
-    /// The reading that came, but one asked for before the page was shut, which is of then, or one
-    /// nobody took for so long that it's old. A thread that's gone is let go of here.
+    /// The reading that came, but one an opening before this one asked for, which is of then, or
+    /// one nobody took for so long that it's old. A thread that's gone is let go of here.
     fn taken(&mut self, now: Instant) -> Option<Busy> {
         let worker = self.worker.as_mut()?;
         match worker.seen.try_recv() {
             Ok((done, busy)) => {
                 worker.waits = false;
-                if std::mem::take(&mut worker.old) || done.elapsed() >= QUIET {
+                let age = done.elapsed();
+                if std::mem::take(&mut worker.old) || age >= QUIET {
                     return None;
                 }
-                self.heard = now;
+                // It's as old as it is, however late it's taken.
+                self.heard = now.checked_sub(age).unwrap_or(now);
                 Some(busy)
             }
             Err(TryRecvError::Empty) => None,
@@ -221,37 +261,38 @@ mod tests {
     fn taken(watch: &mut Watch, go: &Sender<()>, now: Instant) {
         go.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(20);
-        while watch.poll(true, now).is_none() {
+        while watch.poll(UP, now).is_none() {
             assert!(Instant::now() < deadline, "the reading never came");
             std::thread::sleep(Duration::from_millis(1));
         }
     }
 
     const SECOND: Duration = Duration::from_secs(1);
+    const UP: Option<u64> = Some(1);
 
     #[test]
     fn it_is_read_as_the_page_opens_and_every_two_seconds_and_never_while_shut() {
         let (mut watch, noted, go) = watch();
         let start = Instant::now();
         for n in 0..100 {
-            assert_eq!(watch.poll(false, start + SECOND * n), None);
+            assert_eq!(watch.poll(None, start + SECOND * n), None);
         }
         assert_eq!(began(&noted), None, "shut");
         // The page is opened twice.
         for open in [start + SECOND * 100, start + SECOND * 103] {
             for n in 0..2 {
                 let at = open + SECOND * n;
-                watch.poll(true, at);
+                watch.poll(UP, at);
                 // The second is due two seconds on, not one.
                 assert_eq!(began(&noted), (n == 0).then_some(true), "{n}");
                 if n == 0 {
                     taken(&mut watch, &go, at);
                 }
             }
-            watch.poll(true, open + SECOND * 2);
+            watch.poll(UP, open + SECOND * 2);
             assert_eq!(began(&noted), Some(false));
             taken(&mut watch, &go, open + SECOND * 2);
-            watch.poll(false, open + SECOND * 2);
+            watch.poll(None, open + SECOND * 2);
             assert_eq!(began(&noted), None, "shut again");
         }
     }
@@ -261,16 +302,16 @@ mod tests {
     fn a_reading_from_before_the_page_was_shut_is_let_go() {
         let (mut watch, noted, go) = watch();
         let start = Instant::now();
-        watch.poll(true, start);
+        watch.poll(UP, start);
         assert_eq!(began(&noted), Some(true));
-        watch.poll(false, start + SECOND);
-        watch.poll(true, start + SECOND * 5);
+        watch.poll(None, start + SECOND);
+        watch.poll(UP, start + SECOND * 5);
         assert_eq!(began(&noted), None, "never two at once");
         go.send(()).unwrap();
         // The old one is let go of, and the first of this opening is asked for.
         let deadline = Instant::now() + SECOND * 20;
         while noted.try_recv() != Ok(true) {
-            assert_eq!(watch.poll(true, start + SECOND * 5), None);
+            assert_eq!(watch.poll(UP, start + SECOND * 5), None);
             assert!(Instant::now() < deadline, "none was asked for");
             std::thread::sleep(Duration::from_millis(1));
         }
@@ -283,20 +324,20 @@ mod tests {
     fn a_reading_that_hangs_holds_up_nothing() {
         let (mut watch, noted, go) = watch();
         let start = Instant::now();
-        watch.poll(true, start);
+        watch.poll(UP, start);
         assert_eq!(began(&noted), Some(true));
         let asked = Instant::now();
         for n in 0..1000 {
             let at = start + Duration::from_millis(5) * n;
-            assert_eq!(watch.poll(true, at), None);
+            assert_eq!(watch.poll(UP, at), None);
         }
         assert!(asked.elapsed() < SECOND * 5, "{:?}", asked.elapsed());
         assert_eq!(began(&noted), None, "a second one beside it");
         // It comes after five seconds: those due at two and four are left out.
         taken(&mut watch, &go, start + SECOND * 5);
-        watch.poll(true, start + Duration::from_millis(5900));
+        watch.poll(UP, start + Duration::from_millis(5900));
         assert_eq!(began(&noted), None, "one right behind it");
-        watch.poll(true, start + SECOND * 6);
+        watch.poll(UP, start + SECOND * 6);
         assert_eq!(began(&noted), Some(false));
         // The window goes while this one hangs.
         let left = Instant::now();
@@ -314,39 +355,108 @@ mod tests {
     fn numbers_nobody_renews_are_given_up_and_come_back() {
         let (mut watch, noted, go) = watch();
         let start = Instant::now();
-        watch.poll(true, start);
+        watch.poll(UP, start);
         taken(&mut watch, &go, start);
         assert_eq!(began(&noted), Some(true));
-        assert_eq!(watch.poll(true, start + SECOND * 2), None);
+        assert_eq!(watch.poll(UP, start + SECOND * 2), None);
         assert_eq!(began(&noted), Some(false));
-        assert_eq!(watch.poll(true, start + Duration::from_millis(5900)), None);
-        assert_eq!(watch.poll(true, start + SECOND * 6), Some(Err(HANGS)));
+        assert_eq!(watch.poll(UP, start + SECOND * 4), None);
+        assert_eq!(watch.poll(UP, start + SECOND * 6), Some(Err(HANGS)));
         for n in 7..30 {
-            assert_eq!(watch.poll(true, start + SECOND * n), None, "said once");
+            assert_eq!(watch.poll(UP, start + SECOND * n), None, "said once");
         }
         assert_eq!(began(&noted), None, "a second one beside it");
         taken(&mut watch, &go, start + SECOND * 30);
         // Shut and opened again, it's told anew.
-        watch.poll(false, start + SECOND * 31);
-        assert_eq!(watch.poll(true, start + SECOND * 32), None);
-        assert_eq!(watch.poll(true, start + SECOND * 38), Some(Err(HANGS)));
+        watch.poll(None, start + SECOND * 31);
+        assert_eq!(watch.poll(UP, start + SECOND * 32), None);
+        assert_eq!(watch.poll(UP, start + SECOND * 38), Some(Err(HANGS)));
     }
 
     /// One done long ago that nobody took is as old as one that never came.
     #[test]
     fn a_reading_taken_late_isnt_shown_as_new() {
-        let (mut watch, ..) = watch();
-        let (ask, _asked) = channel();
-        let (tell, seen) = crate::wake::channel();
         let done = Instant::now().checked_sub(QUIET).unwrap();
-        tell.send((done, Busy::default())).unwrap();
-        watch.worker = Some(Worker {
-            ask,
-            seen,
-            waits: true,
-            old: false,
-        });
-        assert_eq!(watch.poll(true, Instant::now()), None);
+        let mut watch = Watch::holding(Busy::default(), done, 1);
+        assert_eq!(watch.poll(UP, Instant::now()), None);
+    }
+
+    /// Taken five seconds after it was done, it's shown for one more, not for six.
+    #[test]
+    fn a_reading_is_as_old_as_when_it_was_done() {
+        let now = Instant::now();
+        let done = now.checked_sub(SECOND * 5).unwrap();
+        let mut watch = Watch::holding(Busy::default(), done, 1);
+        assert_eq!(watch.poll(UP, now), Some(Ok(Busy::default())));
+        assert_eq!(watch.poll(UP, now + SECOND), Some(Err(HANGS)));
+    }
+
+    /// Shut and opened again with no call between: what the opening before asked for isn't shown,
+    /// and where it hangs that's said anew.
+    #[test]
+    fn each_opening_is_its_own() {
+        let (mut watch, noted, go) = watch();
+        let start = Instant::now();
+        assert_eq!(watch.poll(UP, start), None);
+        assert_eq!(watch.poll(UP, start + SECOND * 6), Some(Err(HANGS)));
+        assert_eq!(began(&noted), Some(true));
+        let again = Some(2);
+        assert_eq!(watch.poll(again, start + SECOND * 7), None);
+        let told = watch.poll(again, start + SECOND * 13);
+        assert_eq!(told, Some(Err(HANGS)), "of this one too");
+        // The first's comes at last, is let go of, and another is asked for.
+        go.send(()).unwrap();
+        let deadline = Instant::now() + SECOND * 20;
+        let second = loop {
+            assert_eq!(watch.poll(again, start + SECOND * 13), None, "of before");
+            if let Ok(first) = noted.try_recv() {
+                break first;
+            }
+            assert!(Instant::now() < deadline, "none asked for");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(second, "the first of its opening");
+    }
+
+    /// A thread that ends where the next reading is due has another in its place at once, and the
+    /// page is told all the same.
+    #[test]
+    fn a_thread_replaced_at_once_is_still_told() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let made = Arc::new(AtomicUsize::new(0));
+        let count = made.clone();
+        let mut watch = Watch::with(Box::new(move || {
+            let first = count.fetch_add(1, Ordering::SeqCst) == 0;
+            let mut read = 0;
+            Some(Box::new(move |_| {
+                read += 1;
+                if first && read == 4 {
+                    // As a panic, with nothing printed.
+                    std::panic::resume_unwind(Box::new(()));
+                }
+                Busy::default()
+            }))
+        }));
+        let start = Instant::now();
+        let until = |watch: &mut Watch, at: Instant| {
+            let deadline = Instant::now() + SECOND * 20;
+            loop {
+                if let Some(said) = watch.poll(UP, at) {
+                    return said;
+                }
+                assert!(Instant::now() < deadline, "nothing came of it");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        for n in [0, 2, 4] {
+            assert_eq!(until(&mut watch, start + SECOND * n), Ok(Busy::default()));
+        }
+        assert_eq!(watch.poll(UP, start + SECOND * 6), None, "asked for");
+        assert_eq!(until(&mut watch, start + SECOND * 8), Err(ENDED));
+        assert_eq!(made.load(Ordering::SeqCst), 2, "at once");
+        assert_eq!(until(&mut watch, start + SECOND * 8), Ok(Busy::default()));
     }
 
     /// Its thread gone, the page is told at once, and another is started in its place: after a
@@ -376,7 +486,7 @@ mod tests {
         let until = |watch: &mut Watch, at: Instant| {
             let deadline = Instant::now() + SECOND * 20;
             loop {
-                if let Some(said) = watch.poll(true, at) {
+                if let Some(said) = watch.poll(UP, at) {
                     return said;
                 }
                 assert!(Instant::now() < deadline, "nothing came of it");
@@ -385,7 +495,7 @@ mod tests {
         };
         assert_eq!(until(&mut watch, start), Err(ENDED));
         for n in 1..6 {
-            assert_eq!(watch.poll(true, start + SECOND * n), None, "said once");
+            assert_eq!(watch.poll(UP, start + SECOND * n), None, "said once");
         }
         assert_eq!(made.load(Ordering::SeqCst), 1, "not at every turn");
         assert_eq!(until(&mut watch, start + SECOND * 6), Ok(Busy::default()));
@@ -395,7 +505,7 @@ mod tests {
     /// Where no thread can be started, that's said too.
     #[test]
     fn a_thread_that_cant_be_started_is_told() {
-        let mut watch = Watch::with(Box::new(|| None));
-        assert_eq!(watch.poll(true, Instant::now()), Some(Err(ENDED)));
+        let mut watch = Watch::without_a_thread();
+        assert_eq!(watch.poll(UP, Instant::now()), Some(Err(ENDED)));
     }
 }

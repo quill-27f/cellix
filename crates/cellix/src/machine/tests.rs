@@ -313,6 +313,7 @@ fn used(mut proc: Proc, ms: u64, mib: u64) -> Proc {
     proc.cost = Some(Cost {
         cpu_ns: ms * 1_000_000,
         memory: mib * MIB,
+        resident: None,
     });
     proc
 }
@@ -369,6 +370,56 @@ fn processor_time_is_of_the_time_between_two_readings() {
     assert_eq!(first.elsewhere.cpu, None);
 }
 
+/// Workspaces charged with all that's used or more leave the rest unknown, not nothing: what's
+/// compressed or in swap is in theirs. What they have in memory now is added up beside it.
+#[test]
+fn charges_over_the_whole_leave_the_rest_unknown() {
+    let start = Instant::now();
+    let mut now = reading(start, &tree());
+    for proc in now.procs.values_mut() {
+        let resident = Some(MIB / 4);
+        proc.cost = proc.cost.map(|cost| Cost { resident, ..cost });
+    }
+    let read = |used: u64, now: &Reading| {
+        busy(
+            Machine {
+                cores: 10,
+                memory_total: Some(used + MIB),
+                memory_free: Some(MIB),
+                ..Machine::default()
+            },
+            MemoryIs::Footprint,
+            (None, now),
+            &found(),
+            &mut Ties::default(),
+            &Told::default(),
+        )
+    };
+    let much = read(4000 * MIB, &now);
+    assert!(!much.partial);
+    let ours = 4000 * MIB - much.elsewhere.memory.unwrap();
+    assert!(ours > 0);
+    assert_eq!(read(ours + 1, &now).elsewhere.memory, Some(1));
+    for used in [ours, ours - 1, 0] {
+        let over = read(used, &now);
+        assert_eq!(over.elsewhere.memory, None, "{used} of {ours}");
+        assert!(!over.partial && over.elsewhere.unknown == 0);
+        assert_eq!(over.workspaces, much.workspaces, "theirs stay");
+    }
+
+    let load = much.workspaces[0].load;
+    assert_eq!(load.resident, load.memory.map(|memory| memory / 4));
+    assert_eq!(load.in_memory(), load.resident);
+    // One that doesn't say makes it a part, which isn't told.
+    let of = much.workspaces[0].sessions[0].jobs[0].id;
+    let silent = now.procs.values_mut().find(|proc| proc.id == of).unwrap();
+    silent.cost = silent.cost.map(|cost| Cost {
+        resident: None,
+        ..cost
+    });
+    assert_eq!(read(ours, &now).workspaces[0].load.resident, None);
+}
+
 /// What a compiler used that ended between two readings is in neither, and nothing is guessed of
 /// it: the one that started it is counted by its own time alone.
 #[test]
@@ -398,6 +449,7 @@ fn a_time_that_wasnt_measured_is_not_known() {
     let wanted = Load {
         cpu: None,
         memory: Some(7 * MIB),
+        resident: None,
         unknown: 0,
         cpu_unknown: 1,
     };
@@ -433,6 +485,7 @@ fn what_ours_didnt_say_is_not_put_down_to_the_rest() {
     let rest = Load {
         cpu: None,
         memory: None,
+        resident: None,
         unknown: 1,
         cpu_unknown: 1,
     };

@@ -18,6 +18,7 @@ fn load(memory: f64, cpu: f64) -> Load {
     Load {
         cpu: Some(cpu / 10.0),
         memory: Some(gib(memory)),
+        resident: None,
         unknown: 0,
         cpu_unknown: 0,
     }
@@ -165,6 +166,7 @@ fn busy(name: &str) -> Busy {
             busy.workspaces[3].load = Load {
                 cpu: None,
                 memory: None,
+                resident: None,
                 unknown: 3,
                 cpu_unknown: 3,
             };

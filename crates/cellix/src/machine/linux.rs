@@ -79,6 +79,8 @@ pub fn reading() -> Option<Reading> {
             cost: Some(Cost {
                 cpu_ns: ns(stat.used),
                 memory: stat.pages.saturating_mul(page),
+                // `memory` is that already.
+                resident: None,
             }),
         };
         procs.insert(pid, proc);

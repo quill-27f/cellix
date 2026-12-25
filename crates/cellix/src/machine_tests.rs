@@ -23,6 +23,7 @@ fn load(memory: f64, cpu: f64) -> Load {
     Load {
         cpu: Some(cpu / 10.0),
         memory: Some(gib(memory)),
+        resident: None,
         unknown: 0,
         cpu_unknown: 0,
     }
@@ -272,7 +273,7 @@ fn numbers_nobody_renews_go_and_the_page_says_why() {
     let second = Duration::from_secs(1);
     spaces.poll_watch(start + second * 2);
     assert_eq!(noted.recv_timeout(LONG), Ok(false));
-    spaces.poll_watch(start + second * 5);
+    spaces.poll_watch(start + second * 4);
     assert!(has_numbers(&spaces), "a slow one");
     assert!(spaces.poll_watch(start + second * 6), "drawn again");
     assert!(!has_numbers(&spaces));
@@ -291,6 +292,72 @@ fn numbers_nobody_renews_go_and_the_page_says_why() {
     let text = screen(&spaces).text();
     assert!(text.contains("lantern"), "{text}");
     assert!(!text.contains("Nothing has been read"), "{text}");
+}
+
+/// Right and Left between two turns of the loop leave Machine and open it again: what hung before
+/// doesn't leave it looking for ever, what was asked for before isn't shown as new, and it stands at
+/// its top.
+#[test]
+fn machine_left_and_opened_in_one_turn_starts_anew() {
+    use std::time::Instant;
+
+    let (_dir, mut spaces) = window(170);
+    let away_and_back = |spaces: &mut Workspaces| {
+        spaces.layer.as_mut().unwrap().tops[Tab::Machine.index()] = 9;
+        key(spaces, Key::Right);
+        assert_ne!(spaces.layer.as_ref().unwrap().tab, Tab::Machine);
+        key(spaces, Key::Left);
+        let layer = spaces.layer.as_ref().unwrap();
+        assert_eq!((layer.tab, layer.top()), (Tab::Machine, 0));
+    };
+    let failed = |spaces: &Workspaces| {
+        let layer = spaces.layer.as_ref().unwrap();
+        layer.machine_page.failed().is_some()
+    };
+    let (_noted, _go) = fed(&mut spaces);
+    let (start, second) = (Instant::now(), Duration::from_secs(1));
+    spaces.poll_watch(start);
+    spaces.poll_watch(start + second * 6);
+    assert!(failed(&spaces));
+    away_and_back(&mut spaces);
+    spaces.poll_watch(start + second * 7);
+    assert!(!failed(&spaces), "it's asked again");
+    spaces.poll_watch(start + second * 13);
+    assert!(failed(&spaces), "{}", screen(&spaces).text());
+
+    // One done before the switch and not yet taken.
+    let now = Instant::now();
+    let held = crate::machine::Watch::holding(short(), now, spaces.openings);
+    spaces.watch = Some(held);
+    away_and_back(&mut spaces);
+    spaces.poll_watch(now);
+    assert!(!has_numbers(&spaces), "{}", screen(&spaces).text());
+    // Shut and opened is an opening of its own too.
+    let held = crate::machine::Watch::holding(short(), now, spaces.openings);
+    spaces.watch = Some(held);
+    key(&mut spaces, Key::Esc);
+    spaces.show_tab(Tab::Machine);
+    spaces.poll_watch(now);
+    assert!(!has_numbers(&spaces), "{}", screen(&spaces).text());
+}
+
+/// The last workspace can go in the turn that brings a reading, or that none can be had: there's
+/// nothing left to draw Machine over.
+#[test]
+fn a_reading_that_comes_as_the_last_workspace_goes_is_let_go() {
+    use crate::machine::Watch;
+
+    for reads in [true, false] {
+        let (_dir, mut spaces) = window(170);
+        spaces.watch = Some(if reads {
+            Watch::holding(short(), std::time::Instant::now(), spaces.openings)
+        } else {
+            Watch::without_a_thread()
+        });
+        spaces.app_mut().quit = true;
+        spaces.poll();
+        assert!(spaces.list.is_empty() && spaces.quit, "reads {reads}");
+    }
 }
 
 /// Machine only looks: what Workspaces' cards are of, which asks every project's folder and can put
@@ -482,6 +549,7 @@ fn what_the_system_does_not_say_is_never_nothing() {
     busy.workspaces[0].load = Load {
         cpu: None,
         memory: None,
+        resident: None,
         unknown: 3,
         cpu_unknown: 3,
     };

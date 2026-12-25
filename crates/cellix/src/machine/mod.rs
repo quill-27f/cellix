@@ -50,6 +50,8 @@ pub use watch::Watch;
 pub struct Cost {
     pub cpu_ns: u64,
     pub memory: u64,
+    /// What it has in memory at this moment, where `memory` counts more than that.
+    pub resident: Option<u64>,
 }
 
 /// A process as one reading found it.
@@ -395,12 +397,15 @@ fn spent(before: &Reading, now: &Reading) -> Spent {
 fn load<'a>(spent: Option<&Spent>, procs: impl IntoIterator<Item = &'a Proc>) -> Load {
     let (mut all, mut cpu, mut memory) = (0usize, 0u64, 0u64);
     let (mut unknown, mut cpu_unknown) = (0usize, 0usize);
+    let mut resident = Some(0u64);
     for proc in procs {
         all += 1;
         match proc.cost {
             Some(cost) => memory += cost.memory,
             None => unknown += 1,
         }
+        let now = proc.cost.and_then(|cost| cost.resident);
+        resident = resident.zip(now).map(|(all, now)| all + now);
         match spent.and_then(|spent| *spent.used.get(&proc.id)?) {
             Some(used) => cpu += used,
             None => cpu_unknown += 1,
@@ -413,6 +418,7 @@ fn load<'a>(spent: Option<&Spent>, procs: impl IntoIterator<Item = &'a Proc>) ->
         cpu: (took.filter(|took| says(cpu_unknown) && *took > 0))
             .map(|took| cpu as f64 / took as f64),
         memory: says(unknown).then_some(memory),
+        resident: resident.filter(|_| all > 0),
         unknown,
         cpu_unknown,
     }
@@ -587,7 +593,9 @@ pub fn busy(
         partial,
         workspaces: workspaces(spent, now, places, &whose, clues),
         // What's left is only known where all of ours is: else what ours didn't say would be
-        // in it. The two are read a moment apart, so ours can come out over the whole.
+        // in it. The two are read a moment apart, so ours can come out over the whole. Its memory
+        // can by far: what's compressed or in swap is charged too. Then what's left isn't known,
+        // which is never nothing.
         elsewhere: Load {
             cpu: (machine
                 .cpu
@@ -597,7 +605,9 @@ pub fn busy(
             memory: (used
                 .zip(ours.memory)
                 .filter(|_| ours.unknown == 0 && !partial))
-            .map(|(all, ours)| all.saturating_sub(ours)),
+            .and_then(|(all, ours)| all.checked_sub(ours))
+            .filter(|left| *left > 0),
+            resident: None,
             unknown: ours.unknown,
             cpu_unknown: ours.cpu_unknown,
         },

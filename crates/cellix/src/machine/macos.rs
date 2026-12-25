@@ -102,6 +102,7 @@ fn cost(pid: libc::c_int) -> Option<Cost> {
     (said == 0).then(|| Cost {
         cpu_ns: ns(usage.ri_user_time + usage.ri_system_time),
         memory: usage.ri_phys_footprint,
+        resident: Some(usage.ri_resident_size),
     })
 }
 

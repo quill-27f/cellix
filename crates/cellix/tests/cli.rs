@@ -3926,8 +3926,10 @@ fn the_machines_reader_doesnt_outlive_a_desktop_thats_killed() {
     let mut errors = desktop.0.stderr.take().unwrap();
     let (tell, both_ended) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let _ = std::io::copy(&mut errors, &mut std::io::sink());
-        let _ = tell.send(());
+        // Only its end says both have: a pipe that can't be read says nothing.
+        if std::io::copy(&mut errors, &mut std::io::sink()).is_ok() {
+            let _ = tell.send(());
+        }
     });
     let said = lines_of(desktop.0.stdout.take().unwrap());
     let began = Instant::now();

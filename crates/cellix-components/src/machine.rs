@@ -23,11 +23,25 @@ pub struct Load {
     pub cpu: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<u64>,
+    /// How much they have in memory at this moment, where the system charges them with more than
+    /// that (`MemoryIs::Footprint`): the rest is compressed or in swap. What they share is in it
+    /// for each, so it's said only by `in_memory`. None where any of them doesn't say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resident: Option<u64>,
     /// How many of them the system didn't say the memory of: with any, `memory` is a part.
     pub unknown: usize,
     /// How many of them it isn't known what they used of the processor since the reading before:
     /// with any, `cpu` is a part. All of them at the first reading.
     pub cpu_unknown: usize,
+}
+
+impl Load {
+    /// What's in memory now of `memory`, where that's less than half of it: far enough from it
+    /// to be said beside it.
+    pub fn in_memory(&self) -> Option<u64> {
+        let (resident, memory) = self.resident.zip(self.memory)?;
+        (self.unknown == 0 && resident < memory.div_ceil(2)).then_some(resident)
+    }
 }
 
 /// One thing a session does: the top of what it started, with all under it.
@@ -117,7 +131,9 @@ pub struct Busy {
     /// Some of Cellix's couldn't be told, so `elsewhere` isn't known.
     pub partial: bool,
     /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
-    /// what processes share doesn't add up.
+    /// what processes share doesn't add up. Not known where the workspaces' come to all that's
+    /// used or more: what's compressed or in swap is counted in them, so they can hold more than
+    /// the machine has.
     pub elsewhere: Load,
 }
 
@@ -179,6 +195,7 @@ mod tests {
         Load {
             cpu: Some(cpu),
             memory: Some(memory),
+            resident: Some(memory / 3),
             unknown: 1,
             cpu_unknown: 2,
         }
@@ -256,6 +273,29 @@ mod tests {
             line_of(&busy()).contains("\"swap_used\":0"),
             "none used is known"
         );
+    }
+
+    /// What's in memory is said only where it's less than half of what's charged, and all of it is
+    /// known.
+    #[test]
+    fn what_is_in_memory_is_said_where_its_far_from_whats_charged() {
+        let of = |resident, memory, unknown| {
+            let load = Load {
+                memory,
+                resident,
+                unknown,
+                ..Load::default()
+            };
+            load.in_memory()
+        };
+        assert_eq!(of(Some(3), Some(29), 0), Some(3));
+        assert_eq!(of(Some(14), Some(29), 0), Some(14));
+        assert_eq!(of(Some(15), Some(29), 0), None, "about half");
+        assert_eq!(of(Some(5), Some(10), 0), None, "half");
+        assert_eq!(of(Some(12), Some(10), 0), None, "shared, in each");
+        assert_eq!(of(Some(3), Some(29), 1), None, "a part");
+        assert_eq!(of(None, Some(29), 0), None);
+        assert_eq!(of(Some(0), Some(0), 0), None);
     }
 
     /// Cut anywhere, a line is no reading, nor is the line that says the form.

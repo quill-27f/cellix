@@ -8299,7 +8299,10 @@ path can't be, it isn't known.
 | A process whose environment names a session that isn't known | | The workspace's alone, however old it is: never a session's or a job's, and never proof for a stop |
 | Started after the look | Looked for once more, and then a part | The same |
 
-What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't.
+What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't. Nor is its memory where
+ours come to all that's used or more, which they can: macOS charges a process with what it has compressed
+or in swap too. It's never said to be nothing then. A load also has what's in memory at this moment
+(`resident`, on macOS), said beside the charge where it's less than half of it (`Load::in_memory`).
 All hosts and servers are asked side by side, a host given half a second and a server at most two
 halves, one for what it says and one for who it is. Nothing is stopped from here
 yet, and Cellix ends nothing by itself.
@@ -8307,10 +8310,11 @@ yet, and Cellix ends nothing by itself.
 The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
 only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as
 the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
-second reading beside one that runs, and a slow one skips those that fell due meanwhile. Where none
-has come for six seconds, or the thread is gone, the numbers go with their rows and what can be done to
+second reading beside one that runs, and a slow one skips those that fell due meanwhile. Where the
+last was done six seconds ago, however late it was taken, or the thread is gone, the numbers go with their rows and what can be done to
 them, and the page says it can't be read; the next reading puts it right, and a thread that's gone is
-started again, one at a time. The page only looks: the list Workspaces' cards are of, which asks every
+started again, one at a time. Each time the page comes up is told from the one before, so a reading asked
+for before it was left isn't shown as new. The page only looks: the list Workspaces' cards are of, which asks every
 project's folder and puts aside what a restart ended, is never read on Machine, whose Workspaces tab has no
 number till another was up. The
 workspaces are looked for anew at once where a program of Cellix's runs that the last look didn't
