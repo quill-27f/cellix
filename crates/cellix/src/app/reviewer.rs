@@ -240,6 +240,8 @@ impl App {
     }
 
     fn keep_suggestion_now(&mut self, id: u32) {
+        let named = self.threads.iter().find(|t| t.id == id);
+        let on_plan = named.is_some_and(|t| self.is_waiting_plan(&t.file));
         let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) else {
             return;
         };
@@ -250,6 +252,11 @@ impl App {
         if !code {
             thread.told = None;
         }
+        // On the plan that waits it's for its answer, as any comment there is.
+        if on_plan {
+            thread.for_plan = true;
+            thread.told = Some(thread.replies.len());
+        }
         let comment = Comment {
             file: thread.file.clone(),
             line: thread.line,
@@ -258,7 +265,13 @@ impl App {
             removed: false,
             thread: Some(id),
         };
-        if code {
+        if on_plan {
+            let file = self.comment_file(Path::new(&comment.file));
+            if let Some(plan) = &mut self.plan {
+                plan.notes.retain(|note| note.thread != Some(id));
+                plan.notes.push(Comment { file, ..comment });
+            }
+        } else if code {
             self.put_note(comment);
         }
         self.save_threads();

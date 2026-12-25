@@ -229,10 +229,12 @@ fn yours(thread: &Thread) -> bool {
 }
 
 /// Whether Validate All takes a comment: the reviewer's own, open, with nothing from Validate
-/// for its words as they are.
+/// for its words as they are. Not one set aside for a plan's agent: only its own card's
+/// Validate shows it to another.
 pub fn wants_validation(thread: &Thread) -> bool {
     yours(thread)
         && !thread.resolved
+        && !thread.for_plan
         && thread
             .validation
             .as_ref()
@@ -245,6 +247,7 @@ pub fn wants_polish(thread: &Thread) -> bool {
     let posted = thread.remote.is_some() && !thread.unposted();
     yours(thread)
         && !thread.resolved
+        && !thread.for_plan
         && !posted
         && thread.polished.as_ref().is_none_or(|p| p.on != thread.text)
 }
@@ -1037,7 +1040,7 @@ fn short_note(line: &Line, threads: &[&Thread], agent: &str, view: View) -> Opti
     let unsent = view.unsent.is_some_and(|unsent| unsent.has(*id));
     if waiting && (thread.waiting() || unsent) {
         said.push("Not sent yet".to_string());
-    } else if waiting && thread.told == Some(thread.replies.len()) {
+    } else if waiting && thread.all_told() {
         said.push(format!("Waiting for {agent}\u{2026}"));
     }
     (!said.is_empty()).then(|| said.join(" \u{b7} "))
@@ -3615,13 +3618,13 @@ fn lay_out(
             && !thread.resolved
             && thread.waiting_answer()
             && !(thread.waiting() || unsent)
-            && thread.told == Some(thread.replies.len());
+            && thread.all_told();
         if waiting && (thread.waiting() || unsent) {
             // Asked of an agent outside the pane, it goes with that one's next prompt.
             let goes = if thread.asked { Goes::Later } else { view.goes };
             let note = wrap(&goes_note(goes, agent), width, measure);
             out.extend(note.into_iter().map(Line::Status));
-        } else if waiting && thread.told == Some(thread.replies.len()) && !agent.is_empty() {
+        } else if waiting && thread.all_told() && !agent.is_empty() {
             out.push(Line::Status(format!("Waiting for {agent}…")));
         }
         if let Some(reply) = draft.filter(|d| d.thread == Some(id) && !d.editing) {

@@ -271,6 +271,12 @@ pub struct Thread {
     /// How many replies it had when an agent was last told of it.
     #[serde(default)]
     pub told: Option<usize>,
+    /// It's on a plan, for the agent that asked, until the plan's answer takes it along: it
+    /// waits for no other, whatever is replied. Only a press on its own Send gives it to one.
+    /// `told` counts the person's replies meanwhile, so a Cellix from before this field, which
+    /// leaves it out, gives it to none either.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub for_plan: bool,
     /// Someone pressed Ask Agent, and no agent has it yet.
     #[serde(default)]
     pub asked: bool,
@@ -393,7 +399,13 @@ impl Thread {
         self.remote.is_none()
             && !self.resolved
             && self.told != Some(self.replies.len())
+            && !self.for_plan
             && last.is_none_or(|r| r.author == YOU)
+    }
+
+    /// Whether an agent was told of all that's on it, and not only kept from it (`for_plan`).
+    pub fn all_told(&self) -> bool {
+        !self.for_plan && self.told == Some(self.replies.len())
     }
 
     /// The agent that says it did what the comment asks, while that's the last word on it and

@@ -21934,5 +21934,131 @@
     "title": "Take Theirs changes nothing once the copy of one's own is gone",
     "test": "take_theirs_changes_nothing_once_the_copy_is_gone",
     "passes": true
+  },
+  {
+    "id": "plan-answer-comments-now",
+    "milestone": 17,
+    "title": "A plan's answer has its comments as they are when it goes, wherever the plan is held",
+    "test": "a_plans_answer_has_its_comments_as_they_are_now",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-own",
+    "milestone": 17,
+    "title": "A plan's comments aren't mixed with those of a file of its name",
+    "test": "a_plans_comments_arent_mixed_with_those_of_a_file_of_its_name",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-kept",
+    "milestone": 17,
+    "title": "A plan's comments are kept when it's sent again, and stay on it, told to no one, when it closes unanswered",
+    "test": "a_plans_comments_outlive_its_asking_agent",
+    "passes": true
+  },
+  {
+    "id": "resolve-addressed-notes",
+    "milestone": 17,
+    "title": "Resolve Addressed takes the waiting notes out, and its Undo puts them back",
+    "test": "resolve_addressed_takes_their_notes_out_too",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-no-other-agent",
+    "milestone": 17,
+    "title": "A plan's comments go to no other agent, replied to or not, now or after a restart",
+    "test": "a_plans_comments_go_to_no_other_agent_by_any_way",
+    "passes": true
+  },
+  {
+    "id": "plan-comment-number",
+    "milestone": 17,
+    "title": "A plan's answer never has a later comment's words, nor another set's",
+    "test": "a_plans_answer_never_has_a_later_comments_words",
+    "passes": true
+  },
+  {
+    "id": "plan-other-agent-same-path",
+    "milestone": 17,
+    "title": "Another agent's request for the same plan gets none of what was said before",
+    "test": "another_agents_request_for_the_same_plan_has_no_notes_of_the_first",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-older",
+    "milestone": 17,
+    "title": "A plan's comments stay kept from other agents through an older Cellix",
+    "test": "a_plans_comments_stay_kept_through_an_older_cellix",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-listed",
+    "milestone": 17,
+    "title": "A plan's comments are listed to agents only once its answer has them",
+    "test": "a_plans_comments_are_listed_once_its_answer_has_them",
+    "passes": true
+  },
+  {
+    "id": "plan-comment-typed-request",
+    "milestone": 17,
+    "title": "A comment being typed goes only to the plan request it was begun on",
+    "test": "a_comment_being_typed_goes_only_to_the_request_it_was_begun_on",
+    "passes": true
+  },
+  {
+    "id": "plan-comments-bulk-checks",
+    "milestone": 17,
+    "title": "Bulk checks leave a plan's comments out",
+    "test": "bulk_checks_leave_a_plans_comments_out",
+    "passes": true
+  },
+  {
+    "id": "plan-comment-after-elsewhere",
+    "milestone": 17,
+    "title": "A comment said after a plan went elsewhere stays for its card",
+    "test": "a_comment_said_after_a_plan_went_elsewhere_stays_for_its_card",
+    "passes": true
+  },
+  {
+    "id": "plan-suggestion-kept",
+    "milestone": 17,
+    "title": "A suggestion kept on a plan goes with its answer",
+    "test": "a_suggestion_kept_on_a_plan_goes_with_its_answer",
+    "passes": true
+  },
+  {
+    "id": "plan-approve-settles-told",
+    "milestone": 17,
+    "title": "Approving a plan resolves what an answer before took and says how many",
+    "test": "approve_settles_what_an_answer_before_took_and_says_how_many",
+    "passes": true
+  },
+  {
+    "id": "plan-elsewhere-changed-comment",
+    "milestone": 17,
+    "title": "A comment changed while a plan goes elsewhere isn't settled by it",
+    "test": "a_comment_changed_while_a_plan_goes_elsewhere_isnt_settled_by_it",
+    "passes": true
+  },
+  {
+    "id": "plan-approve-leaves-untaken",
+    "milestone": 17,
+    "title": "Approve leaves open what no answer took",
+    "test": "approve_leaves_open_what_no_answer_took",
+    "passes": true
+  },
+  {
+    "id": "plan-approve-says-where",
+    "milestone": 17,
+    "title": "Approve says where its comments are and that they couldn't be saved",
+    "test": "approve_says_where_its_comments_are_and_that_they_couldnt_be_saved",
+    "passes": true
+  },
+  {
+    "id": "waiting-review-as-now",
+    "milestone": 17,
+    "title": "What waits for an agent goes as the comments are then",
+    "test": "what_waits_for_an_agent_goes_as_the_comments_are_then",
+    "passes": true
   }
 ]

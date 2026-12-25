@@ -42,6 +42,16 @@ enum Note {
     Reworded(u32, String),
 }
 
+impl Note {
+    /// The comment it's for.
+    fn of(&self) -> Option<u32> {
+        match self {
+            Self::Out(_, note) => note.thread,
+            Self::Put(id) | Self::Reworded(id, _) => Some(*id),
+        }
+    }
+}
+
 /// One action, by what it changed.
 struct Undone {
     what: String,
@@ -187,6 +197,10 @@ fn taken_back(
     if was.suggested_by != did.suggested_by {
         back.suggested_by.clone_from(&was.suggested_by);
     }
+    // Set aside for the waiting plan by the action, unless its answer has taken it since.
+    if was.for_plan != did.for_plan && now.for_plan == did.for_plan {
+        back.for_plan = was.for_plan;
+    }
     let at = |on: &Thread, id: ReplyId| on.replies.iter().position(|r| r.id == id);
     let Some(out) = was.replies.iter().position(|r| at(did, r.id).is_none()) else {
         if now.told == did.told {
@@ -220,15 +234,15 @@ fn taken_back(
     back.replies.insert(place, reply.clone());
     // An agent was told of the replies before this many. One it had is one more of those; one
     // it hadn't is told again with those after it, sooner than never.
-    back.told = now.told.map(|told| {
-        if place > told {
+    if let Some(told) = now.told {
+        back.told = Some(if place > told {
             told
         } else if was.told.is_some_and(|told| out < told) {
             told + 1
         } else {
             place
-        }
-    });
+        });
+    }
     Ok(back)
 }
 
@@ -332,10 +346,15 @@ impl App {
         self.comment_undo.lit = !self.comment_undo.stack.is_empty();
         let mut left = Vec::new();
         let mut told = false;
+        let mut back = Vec::new();
         let all = undone.threads.len();
         for touched in undone.threads {
+            let id = touched.was.id;
             match self.take_back(touched) {
-                Ok(since) => told |= since,
+                Ok(since) => {
+                    told |= since;
+                    back.push(id);
+                }
                 Err(why) => left.push(why),
             }
         }
@@ -345,7 +364,10 @@ impl App {
             self.say(format!("{what}: not undone, as {why}"));
             return;
         }
-        told |= self.take_back_notes(undone.notes);
+        // A comment settled or gone since keeps what was done to its note.
+        let mut notes = undone.notes;
+        notes.retain(|note| note.of().is_some_and(|id| back.contains(&id)));
+        told |= self.take_back_notes(notes);
         self.threads_seen = None;
         self.save_threads();
         let mut said = format!("Undid: {what}");
@@ -419,7 +441,8 @@ impl App {
         };
         let find = |waiting: &[Comment], id: u32| waiting.iter().position(|c| c.thread == Some(id));
         let mut told = false;
-        for note in notes {
+        // The last first, so each place is as it was when its note was taken.
+        for note in notes.into_iter().rev() {
             match note {
                 Note::Out(at, note) => {
                     let at = at.min(waiting.len());

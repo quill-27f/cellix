@@ -3214,7 +3214,7 @@ fn undo_leaves_what_someone_else_resolved_or_reopened_since() {
 
     // Approved with its plan, it stays settled.
     app.thread_hit(crate::threads::Hit::Resolve(id));
-    app.settle_plan_threads(&dir.path().join("plan.md"), None);
+    app.settle_plan_threads(&dir.path().join("plan.md"), None, &[id]);
     ctrl_z(&mut app);
     assert!(app.threads[0].resolved);
     assert!(

@@ -616,7 +616,8 @@ enum PromptAction {
     NewFile(PathBuf),
     NewFolder(PathBuf),
     Rename(PathBuf),
-    Comment(String, usize),
+    /// On a line of a file; with the request for a plan that waited there as it was begun.
+    Comment(String, usize, Option<cellix_wire::state::ObjectId>),
     RenameSymbol,
     /// Commit, with what was staged as Review showed it (#193).
     Commit(Option<String>),
@@ -715,6 +716,11 @@ struct WhoseAsked {
     there: cellix_review::threads::Entry,
 }
 
+/// Said where a comment was begun on a plan as one request waited with it, and it isn't that
+/// one there now, or was begun with none.
+const PLAN_MOVED_ON: &str = "This was begun for another request than the one for that file now, \
+                             so it went to no agent. Your words are still here, to copy.";
+
 /// Said where the comments became another set while one waited to be sent.
 const ASK_AGAIN: &str = "The comments changed. Ask again.";
 
@@ -730,6 +736,40 @@ struct Unsaved {
 struct PendingPlan {
     path: PathBuf,
     reply: Sender<Decision>,
+    /// Which request it is: another for the same file is another agent's, for all that's known.
+    request: cellix_wire::state::ObjectId,
+    /// The comments made on it, by their numbers, for its answer: its own, as another plan or
+    /// a file of the project's may have its name, and no other agent is told of them.
+    notes: Vec<Comment>,
+}
+
+/// What a plan's answer takes along: the comments as they are then, and which set they're of.
+/// By the time an answer ends, a number alone may be of a comment changed since, or of another.
+#[derive(Clone, Debug, Default)]
+struct PlanWent {
+    set: u64,
+    comments: Vec<Thread>,
+}
+
+/// A plan on its way to run on another machine, as it was sent.
+struct PlanSent {
+    request: Option<cellix_wire::state::ObjectId>,
+    edited: Option<String>,
+    went: PlanWent,
+}
+
+/// Whether `now` is the comment `then` was, with all that was said under it still there: what
+/// came under it since is `more`, and nothing else of its words has changed.
+fn same_comment(then: &Thread, now: &Thread, more: bool) -> bool {
+    let on = |t: &Thread| {
+        let words = (t.text.clone(), t.quote.clone(), t.suggested_by.clone());
+        (t.id, t.at, t.file.clone(), t.author.clone(), words)
+    };
+    let said = |a: &Reply, b: &Reply| (&a.author, &a.text, a.at) == (&b.author, &b.text, b.at);
+    let (was, are) = (&then.replies, &now.replies);
+    on(then) == on(now)
+        && (was.len() == are.len() || more && was.len() < are.len())
+        && was.iter().zip(are).all(|(a, b)| said(a, b))
 }
 
 /// What takes the window while the rest waits, until it's restored. Kept while running only.
@@ -2436,9 +2476,13 @@ pub struct App {
     /// wrote it. What goes by a comment's number is about its own set's, as the same number may
     /// be another comment's in the next.
     threads_set: u64,
+    /// The comments a plan's answer took, as they were then: the proof that they went.
+    plan_had: Vec<Thread>,
     /// The comment being answered or changed, as it was when that began: what's written outlasts
     /// it (`free_draft`).
     draft_on: Option<Thread>,
+    /// The request for the plan that the new comment being written was begun on (`write_comment`).
+    draft_request: Option<cellix_wire::state::ObjectId>,
     /// The file in the comments' way couldn't be put aside, nor these beside it, when the
     /// person chose: a quit offers to go without them.
     comments_stuck: bool,
@@ -2645,7 +2689,7 @@ pub struct App {
     /// The page that was in front when the project search took the keyboard.
     search_over: Option<&'static str>,
     /// A review check waiting for an agent to be started.
-    pending_review: Option<(String, Vec<u32>)>,
+    pending_review: Option<String>,
     /// The walk under way while Quick Open is open.
     finding: Option<Finding>,
     /// How long Quick Open waits for the walk before it shows what it has, so a small folder
@@ -3046,7 +3090,9 @@ impl App {
             threads_unsaved: RefCell::new(None),
             threads_stamp: None,
             threads_set: 0,
+            plan_had: Vec::new(),
             draft_on: None,
+            draft_request: None,
             comments_stuck: false,
             threads_let_go: None,
             tests: Vec::new(),
@@ -4181,7 +4227,9 @@ impl App {
         const QUIET: std::time::Duration = std::time::Duration::from_millis(1200);
         if self.pending_review.is_some() && self.dock.agent_mut().is_some_and(|s| s.settled(QUIET))
         {
-            let (text, ids) = self.pending_review.take().unwrap_or_default();
+            // As the comments are now, not as they were when it was pressed.
+            let file = self.pending_review.take().unwrap_or_default();
+            let (text, ids, _) = self.review_asked(&file);
             if let Some(session) = self.dock.agent_mut() {
                 session.send_line(&text.replace('\n', " "));
                 self.mark_told(&ids);
@@ -4191,6 +4239,11 @@ impl App {
         let Some(id) = self.pending_ask else {
             return false;
         };
+        if !(self.threads.iter()).any(|t| t.id == id && !t.resolved) {
+            self.pending_ask = None;
+            self.say("The comment was deleted or resolved meanwhile, so nothing was sent");
+            return true;
+        }
         let ready = self.dock.agent_mut().is_some_and(|s| s.settled(QUIET));
         if ready {
             self.pending_ask = None;
@@ -8950,6 +9003,15 @@ impl App {
             }
             draft.reply = now.or(draft.reply);
         }
+        // On a plan it's for the request it was begun on, and goes nowhere where that's gone.
+        if draft.thread.is_none()
+            && !draft.text.trim().is_empty()
+            && self.draft_request != self.request_on(&draft.file)
+        {
+            self.dock.draft = Some(draft);
+            self.say(PLAN_MOVED_ON);
+            return;
+        }
         // Changed words are the one thing a Send loses, so it can be undone.
         match draft.thread {
             Some(id) if draft.editing => {
@@ -9016,13 +9078,30 @@ impl App {
                         reply.remote = Some(cellix_review::threads::Remote::draft());
                     }
                     thread.replies.push(reply);
+                    if thread.for_plan {
+                        thread.told = Some(thread.replies.len());
+                    }
                 }
             }
             None => {
                 let id = self.next_thread_id();
                 new_id = Some(id);
+                // On the plan that waits, it's for its answer, as `add_comment` has it.
+                let of_plan = self.is_waiting_plan(&draft.file);
+                let name = of_plan.then(|| self.comment_file(Path::new(&draft.file)));
+                if let (Some(plan), Some(file)) = (&mut self.plan, name) {
+                    plan.notes.push(Comment {
+                        file,
+                        line: draft.line,
+                        text: text.clone(),
+                        quote: draft.quote.clone(),
+                        thread: Some(id),
+                        ..Comment::default()
+                    });
+                }
                 if draft.code
                     && !draft.ask
+                    && !of_plan
                     && let Ok(mut comments) = self.comments.lock()
                 {
                     // The agent acts on what it's told, so it's told all that was selected.
@@ -9054,7 +9133,8 @@ impl App {
                     text,
                     replies: Vec::new(),
                     resolved: false,
-                    told: draft.code.then_some(0),
+                    told: (draft.code || of_plan).then_some(0),
+                    for_plan: of_plan,
                     asked: false,
                     kind: draft.kind,
                     suggested_by: String::new(),
@@ -10653,6 +10733,7 @@ impl App {
         self.dock.show_comments();
         self.dock.focused = false;
         self.dock.tops.set(Front::Comments, 0);
+        self.draft_request = self.request_on(&draft.file);
         self.dock.draft = Some(draft);
     }
 
@@ -14044,7 +14125,14 @@ impl App {
                 Ok(())
             }
             PromptAction::RenameSymbol => Ok(()),
-            PromptAction::Comment(file, line) => {
+            PromptAction::Comment(file, _, request)
+                if !name.is_empty() && *request != self.request_on(file) =>
+            {
+                self.view.overlay = Overlay::Prompt(prompt);
+                self.say(PLAN_MOVED_ON);
+                return;
+            }
+            PromptAction::Comment(file, line, _) => {
                 if !name.is_empty() {
                     self.add_comment(file.clone(), *line, name.to_string());
                     self.ask_whose_comments();
@@ -20163,12 +20251,7 @@ impl App {
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.
     fn plan_feedback(&self, path: &Path, note: &str) -> String {
-        let file = self.comment_file(path);
-        let mut comments = self
-            .comments
-            .lock()
-            .map_or_else(|_| Vec::new(), |c| c.clone());
-        comments.retain(|c| c.file == file);
+        let comments = self.plan_comments();
         let mut text = String::new();
         if !note.is_empty() {
             text.push_str(note);
@@ -20185,14 +20268,108 @@ impl App {
         text
     }
 
-    /// The reviewer's comments on a plan, one line each with what they're about.
-    fn plan_notes(&self, path: &Path) -> String {
-        let file = self.comment_file(path);
-        let comments = self
-            .comments
-            .lock()
-            .map_or_else(|_| Vec::new(), |c| c.clone());
-        let mut mine: Vec<&Comment> = comments.iter().filter(|c| c.file == file).collect();
+    /// What was said of the waiting plan, as its comments are now: with their words as they
+    /// read, and without those deleted or resolved. Nothing done to a comment has to be done to
+    /// a note too, so Undo and Reopen have it here again by themselves.
+    fn plan_comments(&self) -> Vec<Comment> {
+        let notes = self.plan.iter().flat_map(|plan| &plan.notes);
+        notes
+            .filter_map(|note| {
+                let its = self.threads.iter().find(|t| note.thread == Some(t.id))?;
+                // Undone, a suggestion kept is the agent's again.
+                if its.resolved || !its.suggested_by.is_empty() {
+                    return None;
+                }
+                // What was added to it goes along: no agent hears of it any other way.
+                let added = its.replies.iter().filter(|r| r.author == YOU);
+                let added = added.map(|r| format!("\n  Added: {}", r.text));
+                Some(Comment {
+                    text: its.text.clone() + &added.collect::<String>(),
+                    ..note.clone()
+                })
+            })
+            .collect()
+    }
+
+    /// Whether `file`, as a comment names it, is the plan that waits for an answer.
+    fn is_waiting_plan(&self, file: &str) -> bool {
+        (self.plan.as_ref()).is_some_and(|p| self.relative(&p.path) == file)
+    }
+
+    /// The request for the plan that waits for an answer, where `file` is that plan.
+    fn request_on(&self, file: &str) -> Option<cellix_wire::state::ObjectId> {
+        let plan = self.plan.as_ref().filter(|_| self.is_waiting_plan(file));
+        plan.map(|plan| plan.request)
+    }
+
+    /// The comments the waiting plan's answer has as it goes now.
+    fn plan_answers(&self) -> PlanWent {
+        let ids: Vec<_> = self.plan_comments().iter().map(|c| c.thread).collect();
+        let its = self.threads.iter().filter(|t| ids.contains(&Some(t.id)));
+        PlanWent {
+            set: self.threads_set,
+            comments: its.cloned().collect(),
+        }
+    }
+
+    /// The waiting plan as it's sent to run elsewhere now, for `plan_went_elsewhere`.
+    fn plan_sent(&self) -> PlanSent {
+        PlanSent {
+            request: self.plan.as_ref().map(|plan| plan.request),
+            edited: self.plan_as_approved(),
+            went: self.plan_answers(),
+        }
+    }
+
+    /// Answers the agent whose plan now runs on another machine, `there`, as `name`, and gives
+    /// what there is to say of it. Another request may wait here by then, and this isn't its
+    /// answer.
+    fn plan_went_elsewhere(
+        &mut self,
+        sent: PlanSent,
+        there: &str,
+        name: &str,
+        notes: &[String],
+    ) -> String {
+        let mut said = format!("{name} is carrying out the plan on {there}");
+        for note in notes {
+            said.push_str(". ");
+            said.push_str(note.trim_end_matches('.'));
+        }
+        if self.plan.as_ref().map(|plan| plan.request) != sent.request {
+            said.push_str(". The agent that asked here isn't waiting any more");
+            return said;
+        }
+        let note = format!(
+            "Approved, and sent to {there}, where {name} carries it out. Don't make these \
+             changes here: stop, and say the plan went to {there}."
+        );
+        let news = self.finish_plan_as(Decision::Elsewhere(note), Some(sent.edited), &sent.went);
+        if !news.is_empty() {
+            said.push_str(". ");
+            said.push_str(&news);
+        }
+        said
+    }
+
+    /// Lets the waiting plan go without an answer, as its tab closes. What was said of it was
+    /// for the agent that asked, so no other is told: it stays on the plan, and that's said.
+    /// The person sends one on with its card's own Send.
+    fn let_plan_go(&mut self) {
+        let said = self.plan_comments().len();
+        self.plan = None;
+        match said {
+            0 => {}
+            1 => self.say("1 comment stays on the plan, and no agent was told of it"),
+            n => self.say(format!(
+                "{n} comments stay on the plan, and no agent was told of them"
+            )),
+        }
+    }
+
+    /// The reviewer's comments on the waiting plan, one line each with what they're about.
+    fn plan_notes(&self) -> String {
+        let mut mine = self.plan_comments();
         mine.sort_by_key(|c| c.line);
         mine.iter()
             .map(|c| format!("- {}\n", c.message()))
@@ -20209,7 +20386,7 @@ impl App {
             .iter()
             .find(|e| path.is_some() && e.buffer.path() == path && e.buffer.is_dirty())
             .map(|e| e.buffer.text());
-        let notes = path.map(|p| self.plan_notes(p)).unwrap_or_default();
+        let notes = self.plan_notes();
         if notes.is_empty() {
             return edited;
         }
@@ -20237,8 +20414,11 @@ impl App {
     }
 
     /// An approved plan's threads are settled: resolved, and kept with the plan as approved,
-    /// so the next plan an agent sends starts with none of them.
-    fn settle_plan_threads(&mut self, path: &Path, kept: Option<&Path>) {
+    /// so the next plan an agent sends starts with none of them. Those are the request's `own`,
+    /// and those an answer before is proven to have taken, with nothing said since that no
+    /// agent has: the rest has gone to nobody, and stays open where it is. Says how many were
+    /// open until now.
+    fn settle_plan_threads(&mut self, path: &Path, kept: Option<&Path>, own: &[u32]) -> usize {
         let file = self.relative(path);
         let kept = kept.map(|k| {
             (
@@ -20247,7 +20427,13 @@ impl App {
             )
         });
         let mut settled = Vec::new();
-        for thread in self.threads.iter_mut().filter(|t| t.file == file) {
+        let mut open = 0;
+        let had = &self.plan_had;
+        let took = |t: &Thread| had.iter().any(|then| same_comment(then, t, true));
+        let gone_out = |t: &Thread| !t.for_plan && !t.waiting() && took(t);
+        let settles = |t: &Thread| t.file == file && (own.contains(&t.id) || gone_out(t));
+        for thread in self.threads.iter_mut().filter(|t| settles(t)) {
+            open += usize::from(!thread.resolved);
             thread.resolved = true;
             if let Some((name, text)) = &kept {
                 thread.file.clone_from(name);
@@ -20262,26 +20448,82 @@ impl App {
             self.threads_seen = None;
             self.save_threads();
         }
+        open
     }
 
     /// Answers the waiting agent and closes the plan.
     fn finish_plan(&mut self, decision: Decision) {
         let approved = (decision.approved()).then(|| decision.edited().map(str::to_string));
-        self.finish_plan_as(decision, approved);
+        let went = self.plan_answers();
+        self.finish_plan_as(decision, approved, &went);
     }
 
     /// `finish_plan`, keeping the plan as approved where `approved` says it was, with its
     /// text where it was edited: a plan sent to run elsewhere is approved, though the agent
-    /// here is told not to carry it out.
-    pub(super) fn finish_plan_as(&mut self, decision: Decision, approved: Option<Option<String>>) {
+    /// here is told not to carry it out. The comments that `went` go with the answer, where
+    /// they're still as they went: from then on an agent finds them, and what's replied to one
+    /// is told as any reply is. One changed since, or another of its number, stays as it is.
+    /// Gives what there is to say of an approval, which is said too.
+    fn finish_plan_as(
+        &mut self,
+        decision: Decision,
+        approved: Option<Option<String>>,
+        went: &PlanWent,
+    ) -> String {
         let Some(plan) = self.plan.take() else {
             self.say("No plan is waiting for review");
-            return;
+            return String::new();
         };
         let mut decision = decision;
+        let same = went.set == self.threads_set;
+        let noted = |id: u32| plan.notes.iter().any(|n| n.thread == Some(id));
+        let agreed = (went.comments.iter()).filter(|then| {
+            let now = self.threads.iter().find(|t| t.id == then.id);
+            same && noted(then.id) && now.is_some_and(|now| same_comment(then, now, false))
+        });
+        let agreed: Vec<Thread> = agreed.cloned().collect();
+        let went: Vec<u32> = agreed.iter().map(|t| t.id).collect();
+        let mut parts = Vec::new();
+        let was_approved = approved.is_some();
         if let Some(edited) = approved {
             let kept = self.keep_plan(&plan.path, edited.as_deref());
-            self.settle_plan_threads(&plan.path, kept.as_deref());
+            // Its own that went, and those resolved by hand before.
+            let own = plan.notes.iter().filter_map(|n| n.thread).filter(|id| {
+                let its = self.threads.iter().find(|t| t.id == *id);
+                went.contains(id) || its.is_some_and(|t| t.resolved)
+            });
+            let own: Vec<u32> = own.collect();
+            let file = self.relative(&plan.path);
+            let settled = self.settle_plan_threads(&plan.path, kept.as_deref(), &own);
+            if settled > 0 {
+                let (were, stay) = match settled {
+                    1 => ("1 comment on the plan was resolved".to_string(), "it stays"),
+                    n => (
+                        format!("{n} comments on the plan were resolved"),
+                        "they stay",
+                    ),
+                };
+                parts.push(match &kept {
+                    Some(kept) => format!("{were}, and kept with it in {}", self.relative(kept)),
+                    None => format!(
+                        "{were}. The plan couldn't be kept in .cellix/plans, so {stay} on {}",
+                        self.comment_file(&plan.path)
+                    ),
+                });
+            }
+            let open = |t: &&Thread| t.file == file && !t.resolved && t.suggested_by.is_empty();
+            match self.threads.iter().filter(open).count() {
+                0 => {}
+                1 => parts.push(
+                    "1 comment wasn't in the answer as it is now, and stays open on the plan"
+                        .to_string(),
+                ),
+                n => parts.push(format!(
+                    "{n} comments weren't in the answer as they are now, and stay open on the plan"
+                )),
+            }
+            // What's said from here on is about this answer, and goes after these.
+            self.say("");
             // Its steps to the harness's roles, where they say which wait on which, and the
             // agent that sent it told what went where, so it doesn't do them as well. Not one
             // sent to another machine (`Decision::Elsewhere`): it runs there whole, by the
@@ -20293,12 +20535,14 @@ impl App {
             }
         }
         self.fanout.plan_closed();
-        let _ = plan.reply.send(decision);
-        self.agents.plan_answered();
-        let file = self.comment_file(&plan.path);
-        if let Ok(mut comments) = self.comments.lock() {
-            comments.retain(|c| c.file != file);
+        if plan.reply.send(decision).is_ok() {
+            self.mark_told(&went);
+            if !was_approved {
+                self.plan_had.retain(|then| !went.contains(&then.id));
+                self.plan_had.extend(agreed);
+            }
         }
+        self.agents.plan_answered();
         if let Some(index) = self
             .editors
             .iter()
@@ -20309,12 +20553,20 @@ impl App {
         }
         // The next agent's plan, if one is still waiting for its answer.
         while let Some(next) = self.queued_plans.pop_front() {
-            let PendingPlan { path, reply } = next;
+            let PendingPlan { path, reply, .. } = next;
             if path.is_file() {
                 self.serve(Request::Plan { path, reply });
                 break;
             }
         }
+        if !was_approved {
+            return String::new();
+        }
+        let news = self.message.borrow().clone();
+        parts.extend((!news.is_empty()).then_some(news));
+        // Where the comments couldn't be saved that's what is said, whatever else there is.
+        self.say_done(parts.join(". "));
+        self.message.borrow().clone()
     }
 
     /// Delivers everything no agent has had yet, in one message: the review's comments on
@@ -20798,8 +21050,11 @@ impl App {
     }
 
     fn add_comment(&mut self, file: String, line: usize, text: String) {
-        // A plan's comments are its answer, and `--wait` writes them into the file.
-        let answering = self.plan.is_some() || self.for_another;
+        // A plan's comments are its answer, and `--wait` writes them into the file. One on
+        // another file while a plan waits is that file's.
+        let waited = self.waited_at(&file).is_some();
+        let of_plan = !waited && self.is_waiting_plan(&file);
+        let answering = of_plan || self.for_another;
         // What it's about, from Review's line or the editor's selection or line.
         let (quote, removed) = self.comment_quote.take().unwrap_or_else(|| {
             let quote = self.editors.get(self.active()).map(|editor| {
@@ -20812,11 +21067,11 @@ impl App {
         let quote = quote.lines().next().unwrap_or_default().trim().to_string();
         // A plan lives in a private folder, so it goes by its name, not that folder's path. A
         // file `--wait` was given goes by its path, wherever it is, as `finish` looks for it.
-        let waited = self.waited_at(&file).is_some();
-        let file = if self.plan.is_some() && !waited && Path::new(&file).is_absolute() {
-            self.comment_file(Path::new(&file))
+        let on = file;
+        let file = if of_plan {
+            self.comment_file(Path::new(&on))
         } else {
-            file
+            on.clone()
         };
         let mut comment = Comment {
             file: file.clone(),
@@ -20833,10 +21088,12 @@ impl App {
         }
         // A plan's comment also stays on the plan as a thread, so the next version shows it
         // and whether it was dealt with. The agent hears of it with the plan, so it's told.
-        if let Some(plan) = self.plan.as_ref().map(|p| p.path.clone()) {
-            let (id, on) = (self.next_thread_id(), self.relative(&plan));
-            // One held in a private folder has its notes by its name, and they go as written.
-            comment.thread = (on == file).then_some(id);
+        if of_plan {
+            let id = self.next_thread_id();
+            comment.thread = Some(id);
+            if let Some(plan) = &mut self.plan {
+                plan.notes.push(comment);
+            }
             self.threads.push(Thread {
                 id,
                 file: on,
@@ -20846,6 +21103,7 @@ impl App {
                 replies: Vec::new(),
                 resolved: false,
                 told: Some(0),
+                for_plan: true,
                 asked: false,
                 kind: String::new(),
                 suggested_by: String::new(),
@@ -20859,6 +21117,7 @@ impl App {
                 ..Thread::default()
             });
             self.save_threads();
+            return;
         }
         let Some(editor) = self
             .editors
@@ -21182,11 +21441,10 @@ impl App {
                 let _ = self.ask_whose_again();
             }
             Ok(cellix_review::threads::KeptCopy { name, .. }) => {
-                let waited = self.take_threads(theirs, file);
-                let waited = waited.then(|| format!(". {ASK_AGAIN}"));
+                let news = self.take_threads(theirs, file);
+                let dot = if news.is_empty() { "" } else { ". " };
                 self.say(format!(
-                    "Their comments are shown now. Yours are in {name}{}",
-                    waited.unwrap_or_default()
+                    "Their comments are shown now. Yours are in {name}{dot}{news}"
                 ));
             }
             Err(e) => {
@@ -21223,17 +21481,20 @@ impl App {
             && file != *self.threads_file.borrow();
         if let Ok(theirs) = theirs
             && news
-            && self.take_threads(theirs, file)
         {
-            self.say(ASK_AGAIN);
+            let news = self.take_threads(theirs, file);
+            if !news.is_empty() {
+                self.say(news);
+            }
         }
     }
 
     /// These comments, as the file has them, in place of those here: another set, though a
     /// number may be the same. So all that goes by a number here is let go, or tied anew where
-    /// it's proven, and nothing of it is done to a comment of the new set. Says whether
-    /// something about the old ones waited to be sent to an agent, which is let go with them.
-    fn take_threads(&mut self, theirs: Vec<Thread>, file: cellix_review::threads::Known) -> bool {
+    /// it's proven, and nothing of it is done to a comment of the new set. Says what
+    /// the person has to know: what waited to be sent to an agent, or was said of a plan, and is
+    /// let go with the old ones; nothing where there's none.
+    fn take_threads(&mut self, theirs: Vec<Thread>, file: cellix_review::threads::Known) -> String {
         self.note_numbers();
         let ours = std::mem::replace(&mut self.threads, theirs);
         self.note_numbers();
@@ -21260,13 +21521,45 @@ impl App {
         self.close_menus();
         self.free_draft(&ours);
         self.follow_posts(&ours);
+        let threads = &self.threads;
+        self.plan_had.retain(|then| {
+            let now = threads.iter().find(|t| t.id == then.id);
+            now.is_some_and(|now| same_comment(then, now, true))
+        });
+        // The waiting plan's answer has a comment only where it's the very same here, its words
+        // and what was said under them with it: two made in one second can be alike in the rest.
+        let mut let_go = 0;
+        if let Some(plan) = &mut self.plan {
+            let before = plan.notes.len();
+            plan.notes.retain(|note| {
+                let was = ours.iter().find(|t| note.thread == Some(t.id));
+                let now = self.threads.iter_mut().find(|t| note.thread == Some(t.id));
+                let same = was
+                    .zip(now)
+                    .filter(|(was, now)| same_comment(was, now, false));
+                // An older Cellix's save leaves out whose it is.
+                same.map(|(was, now)| now.for_plan = was.for_plan).is_some()
+            });
+            let_go = before - plan.notes.len();
+        }
+        let mut news = Vec::new();
+        if waited {
+            news.push(ASK_AGAIN.to_string());
+        }
+        match let_go {
+            0 => {}
+            1 => news.push("1 comment on the plan was changed, and isn't in its answer.".into()),
+            n => news.push(format!(
+                "{n} comments on the plan were changed, and aren't in its answer."
+            )),
+        }
         // A note goes to an agent all the same, tied to its comment where that's proven.
         if let Ok(mut waiting) = self.comments.lock() {
             let kept = waiting.iter().map(|note| KeptNote::of(note, &ours));
             let tied = self.find_notes_comments(kept.collect());
             *waiting = tied;
         }
-        waited
+        news.join(" ")
     }
 
     /// What's being written on a comment that's gone stays in its box, as a new
@@ -21274,15 +21567,23 @@ impl App {
     fn free_draft(&mut self, ours: &[Thread]) {
         self.editing_reply = None;
         let on = self.draft_on.take();
+        let Some(id) = self.dock.draft.as_ref().and_then(|draft| draft.thread) else {
+            return;
+        };
+        let its = ours.iter().chain(&on).find(|t| t.id == id);
+        // One set aside for a plan's request is for that one still, there or not.
+        self.draft_request = its.and_then(|its| match &self.plan {
+            Some(plan) if plan.notes.iter().any(|n| n.thread == Some(id)) => Some(plan.request),
+            _ if its.for_plan => Some(crate::editor::next_object()),
+            _ => self.request_on(&its.file),
+        });
         let Some(draft) = &mut self.dock.draft else {
             return;
         };
-        let Some(id) = draft.thread.take() else {
-            return;
-        };
+        draft.thread = None;
         draft.editing = false;
         draft.reply = None;
-        if let Some(its) = ours.iter().chain(&on).find(|t| t.id == id) {
+        if let Some(its) = its {
             draft.file.clone_from(&its.file);
             draft.line = its.line;
             draft.quote.clone_from(&its.quote);
@@ -21683,6 +21984,7 @@ impl App {
     fn mark_told(&mut self, ids: &[u32]) {
         for thread in self.threads.iter_mut().filter(|t| ids.contains(&t.id)) {
             thread.told = Some(thread.replies.len());
+            thread.for_plan = false;
             thread.asked = false;
         }
         if !ids.is_empty() {
@@ -22322,6 +22624,9 @@ impl App {
                         let name = self.agents.outside().unwrap_or_default();
                         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
                             thread.asked = true;
+                            if std::mem::take(&mut thread.for_plan) {
+                                thread.told = None;
+                            }
                         }
                         self.save_threads();
                         self.dock.show_comments();
@@ -22571,11 +22876,16 @@ impl App {
                 let mut count = 0;
                 let what = "Addressed comments resolved";
                 self.undoable(what, &shown, |app| {
+                    let mut done = Vec::new();
                     for thread in app.threads.iter_mut().filter(|t| shown.contains(&t.id)) {
                         if thread.addressed_by().is_some() {
                             thread.resolved = true;
-                            count += 1;
+                            done.push(thread.id);
                         }
+                    }
+                    count = done.len();
+                    for id in done {
+                        app.take_note_out(id);
                     }
                     app.save_threads();
                 });
@@ -22737,6 +23047,17 @@ impl App {
 
     /// Asks the agent to check the reviewer's comments on the document in view, and to
     /// suggest the ones a careful reviewer would add, each through the command line.
+    /// The prompt that asks an agent to check the comments on `file` as they are now, which
+    /// they are, and how many are left out: what was said of a plan is for the agent that
+    /// asked, or goes by its own card.
+    fn review_asked(&self, file: &str) -> (String, Vec<u32>, usize) {
+        let mine = self.threads.iter();
+        let mine = mine.filter(|t| t.file == file && !t.resolved && t.suggested_by.is_empty());
+        let (left, mine): (Vec<&Thread>, Vec<&Thread>) = mine.partition(|t| t.for_plan);
+        let ids = mine.iter().map(|t| t.id).collect();
+        (review_prompt(file, &mine), ids, left.len())
+    }
+
     fn check_review(&mut self) {
         let Some(path) = self
             .editors
@@ -22748,29 +23069,30 @@ impl App {
             return;
         };
         let file = self.relative(&path);
-        let mine: Vec<&Thread> = self
-            .threads
-            .iter()
-            .filter(|t| t.file == file && !t.resolved && t.suggested_by.is_empty())
-            .collect();
-        let text = review_prompt(&file, &mine);
         // The prompt has each of them, asking for a verdict, so they're told: else the prompt
         // hook added them to it again, asking for a plain answer.
-        let ids: Vec<u32> = mine.iter().map(|t| t.id).collect();
+        let (text, ids, left) = self.review_asked(&file);
+        let left = match left {
+            0 => String::new(),
+            1 => ". 1 comment for the plan's own agent was left out".to_string(),
+            n => format!(". {n} comments for the plan's own agent were left out"),
+        };
         // Inside Claude Code, the mod submits it; with an agent in the pane, it's typed there.
         if self.view.in_pane {
             self.view.outgoing_prompt = Some(text);
             self.mark_told(&ids);
-            self.say("Asked the agent to check your review");
+            self.say(format!("Asked the agent to check your review{left}"));
         } else if let Some(session) = self.dock.agent_mut() {
             session.send_line(&text.replace('\n', " "));
             self.mark_told(&ids);
-            self.say("Asked the agent to check your review");
+            self.say(format!("Asked the agent to check your review{left}"));
         } else {
-            self.pending_review = Some((text, ids));
+            self.pending_review = Some(file);
             self.refresh_agents();
             self.dock.show_list();
-            self.say("Pick an agent, and it checks your review when it's ready");
+            self.say(format!(
+                "Pick an agent, and it checks your review when it's ready{left}"
+            ));
         }
     }
 
@@ -23038,7 +23360,9 @@ impl App {
                 text,
                 found,
             } => {
-                let thread = self.threads.iter_mut().find(|t| t.id == id);
+                // One left out of the listing isn't there by its number either.
+                let mut threads = self.threads.iter_mut();
+                let thread = threads.find(|t| t.id == id && !t.for_plan);
                 let _ = found.send(thread.is_some());
                 if let Some(thread) = thread {
                     // A verdict on a comment may say what kind of comment it is.
@@ -23110,7 +23434,9 @@ impl App {
                 let _ = reply.send(json);
             }
             Request::Threads(reply) => {
-                let open: Vec<&Thread> = self.threads.iter().filter(|t| !t.resolved).collect();
+                // A plan's are for the agent it answers, once they've gone out with that answer.
+                let open = self.threads.iter().filter(|t| !t.resolved && !t.for_plan);
+                let open: Vec<&Thread> = open.collect();
                 let json = serde_json::to_string(&open).unwrap_or_else(|_| "[]".to_string());
                 let _ = reply.send(json);
             }
@@ -23174,7 +23500,12 @@ impl App {
             Request::Plan { path, reply }
                 if self.plan.as_ref().is_some_and(|open| open.path != path) =>
             {
-                self.queued_plans.push_back(PendingPlan { path, reply });
+                self.queued_plans.push_back(PendingPlan {
+                    path,
+                    reply,
+                    request: crate::editor::next_object(),
+                    notes: Vec::new(),
+                });
                 self.say("Another agent is waiting with a plan. It opens after this one");
             }
             Request::Plan { path, reply } => {
@@ -23193,9 +23524,23 @@ impl App {
                         self.carry_plan_threads(&path, earlier.max(1));
                         self.note_plan(&path);
                         self.preview_fan_out(&path);
-                        self.plan = Some(PendingPlan { path, reply });
+                        // Nothing in a request says whose it is, so one for the plan that's open
+                        // may be another agent's: it starts with no comments, and those made
+                        // stay on their cards.
+                        let left = self.plan_comments().len();
+                        self.plan = Some(PendingPlan {
+                            path,
+                            reply,
+                            request: crate::editor::next_object(),
+                            notes: Vec::new(),
+                        });
                         self.view.attention = Some("plan");
-                        if earlier == 0 {
+                        if left > 0 {
+                            self.say(
+                                "The plan was asked about again. Your comments from before stay on \
+                                 it and don't go with this answer: send one from its card",
+                            );
+                        } else if earlier == 0 {
                             self.say("An agent is waiting for you to review this plan");
                         } else {
                             self.say(format!(
@@ -24636,9 +24981,10 @@ impl App {
         if quote.is_some() {
             self.comment_quote = quote;
         }
+        let request = self.request_on(&file);
         self.ask(
             &format!("Comment on line {line}"),
-            PromptAction::Comment(file, line),
+            PromptAction::Comment(file, line, request),
         );
     }
 
@@ -26591,7 +26937,7 @@ impl App {
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
         {
-            self.plan = None;
+            self.let_plan_go();
         }
         let last = self.editors.len().saturating_sub(1);
         for pane in &mut self.panes {
@@ -32335,11 +32681,7 @@ impl App {
             }
         }
         let y = self.plan_buttons_row();
-        let file = self.plan.as_ref().map(|p| self.relative(&p.path));
-        let noted = self.comments.lock().map_or(0, |c| {
-            c.iter().filter(|c| Some(&c.file) == file.as_ref()).count()
-        });
-        let words = match noted {
+        let words = match self.plan_comments().len() {
             0 => "No comments".to_string(),
             1 => "1 comment".to_string(),
             count => format!("{count} comments"),
@@ -40099,7 +40441,7 @@ mod tests {
         let approved = app.plan_as_approved().unwrap();
         assert!(approved.contains("of the plan"), "{approved}");
         assert!(!approved.contains("on a.md"), "{approved}");
-        app.finish_plan_as(Decision::SendBack("again".to_string()), None);
+        app.finish_plan(Decision::SendBack("again".to_string()));
         app.finish().unwrap();
         for (file, name) in files.iter().zip(["a.md", "b.md"]) {
             let text = fs::read_to_string(file).unwrap();
@@ -50852,6 +51194,13 @@ chmod +x terminal-browser"#,
                 .map(|t| t.id)
                 .unwrap()
         };
+        app.thread_hit(ThreadHit::Resolve(id_of(&app, "Ship when green")));
+        let (x, y) = find(&screen(&app), SEND_BACK);
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        typed(&mut app, "See comments");
+        enter(&mut app);
+        assert!(matches!(decision.try_recv(), Ok(Decision::SendBack(_))));
+        // An agent finds a plan's comments once the answer has gone out with them, not before.
         let (found, _) = std::sync::mpsc::channel();
         app.serve(Request::Reply {
             id: id_of(&app, "Which tests"),
@@ -50859,12 +51208,6 @@ chmod +x terminal-browser"#,
             text: "The parser's unit tests.".into(),
             found,
         });
-        app.thread_hit(ThreadHit::Resolve(id_of(&app, "Ship when green")));
-        let (x, y) = find(&screen(&app), SEND_BACK);
-        app.handle(mouse(MouseKind::Left, x + 1, y));
-        typed(&mut app, "See comments");
-        enter(&mut app);
-        assert!(matches!(decision.try_recv(), Ok(Decision::SendBack(_))));
 
         let second =
             "# Plan\n\nWrite the tests first.\n\nThen the parser.\n\nKeep the tests.\n\nShip it.\n";
@@ -51205,6 +51548,825 @@ chmod +x terminal-browser"#,
             text.contains("Split it"),
             "the comment goes with it: {text}"
         );
+    }
+
+    /// Adds a comment where the cursor is and gives its number back.
+    fn said_here(app: &mut App, text: &str) -> u32 {
+        app.run(Command::AddComment);
+        typed(app, text);
+        enter(app);
+        let its = app.threads.iter().find(|t| t.text == text);
+        its.expect("a comment of its own").id
+    }
+
+    /// The waiting plan answered from its own bar, and what its agent is told.
+    fn plan_answered(
+        app: &mut App,
+        decision: &std::sync::mpsc::Receiver<Decision>,
+        send_back: bool,
+    ) -> String {
+        if send_back {
+            let (x, y) = find(&screen(app), SEND_BACK);
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            typed(app, "See comments");
+            enter(app);
+        } else {
+            app.run(Command::ApprovePlan);
+        }
+        match decision.try_recv() {
+            Ok(Decision::SendBack(text)) if send_back => text,
+            Ok(Decision::Approve(Some(text))) if !send_back => text,
+            _ => panic!("no answer, sent back: {send_back}"),
+        }
+    }
+
+    fn plan_at(app: &mut App, path: PathBuf) -> std::sync::mpsc::Receiver<Decision> {
+        fs::write(&path, "# Plan\n\nDelete the old function\n").unwrap();
+        let (reply, decision) = std::sync::mpsc::channel();
+        app.serve(Request::Plan { path, reply });
+        decision
+    }
+
+    /// A plan's answer has its comments as they are when it goes, wherever the plan is held:
+    /// one edited goes with its new words, one reopened goes, once, and one deleted or resolved
+    /// doesn't, unless that's undone. Undone after the answer, it's told to no one else (#328).
+    #[test]
+    fn a_plans_answer_has_its_comments_as_they_are_now() {
+        let held = tempfile::tempdir().unwrap();
+        for (private, send_back) in [(true, true), (true, false), (false, true), (false, false)] {
+            let (dir, mut app) = project();
+            let root = if private { held.path() } else { dir.path() };
+            let decision = plan_at(&mut app, root.join("Plan.md"));
+            let edited = said_here(&mut app, "Old words");
+            let resolved = said_here(&mut app, "Resolved one");
+            let reopened = said_here(&mut app, "Reopened one");
+            let closed = said_here(&mut app, "Closed again");
+            let back = said_here(&mut app, "Back again");
+            let deleted = said_here(&mut app, "Deleted one");
+            app.thread_hit(ThreadHit::Edit(edited));
+            app.handle(Event::Key(KeyEvent::ctrl('a')));
+            typed(&mut app, "New words");
+            enter(&mut app);
+            app.thread_hit(ThreadHit::Resolve(resolved));
+            app.thread_hit(ThreadHit::Resolve(reopened));
+            app.thread_hit(ThreadHit::Reopen(reopened));
+            app.thread_hit(ThreadHit::Resolve(closed));
+            app.thread_hit(ThreadHit::Reopen(closed));
+            app.undo_comment();
+            app.thread_hit(ThreadHit::Delete(back));
+            app.press_button("Delete");
+            app.undo_comment();
+            app.thread_hit(ThreadHit::Delete(deleted));
+            app.press_button("Delete");
+            assert!(screen(&app).text().contains("3 comments"));
+            let text = plan_answered(&mut app, &decision, send_back);
+            for (words, times) in [
+                ("New words", 1),
+                ("Reopened one", 1),
+                ("Back again", 1),
+                ("Old words", 0),
+                ("Resolved one", 0),
+                ("Closed again", 0),
+                ("Deleted one", 0),
+            ] {
+                assert_eq!(text.matches(words).count(), times, "{words}: {text}");
+            }
+            app.undo_comment();
+            assert!(app.threads.iter().any(|t| t.id == deleted));
+            assert!(app.comments.lock().unwrap().is_empty(), "told to no one");
+
+            // Nor to the next request, though it's for a plan at the same path.
+            let decision = plan_at(&mut app, root.join("Plan.md"));
+            said_here(&mut app, "Second time");
+            let text = plan_answered(&mut app, &decision, send_back);
+            assert!(text.contains("Second time"), "{text}");
+            assert!(!text.contains("Deleted one"), "{text}");
+        }
+    }
+
+    /// A plan's comments are its own: a file of the project's with its name keeps the notes it
+    /// has waiting, and Undo there puts back one deleted, though the plan was answered since.
+    /// And no other agent is handed the plan's (codex-review on #328).
+    #[test]
+    fn a_plans_comments_arent_mixed_with_those_of_a_file_of_its_name() {
+        let held = tempfile::tempdir().unwrap();
+        for send_back in [true, false] {
+            let (dir, mut app) = project();
+            let path = dir.path().join("Plan.md");
+            fs::write(&path, "# Ours\n\nIts own words\n").unwrap();
+            app.open(&path).unwrap();
+            let waits = said_here(&mut app, "For the project");
+            let gone = said_here(&mut app, "Deleted there");
+            for id in [waits, gone] {
+                let its = app.threads.iter().find(|t| t.id == id).unwrap();
+                let note = Comment {
+                    file: its.file.clone(),
+                    line: its.line,
+                    text: its.text.clone(),
+                    thread: Some(id),
+                    ..Comment::default()
+                };
+                let mut waiting = app.comments.lock().unwrap();
+                if !waiting.iter().any(|c| c.thread == Some(id)) {
+                    waiting.push(note);
+                }
+            }
+            app.thread_hit(ThreadHit::Delete(gone));
+            app.press_button("Delete");
+
+            let decision = plan_at(&mut app, held.path().join("Plan.md"));
+            said_here(&mut app, "For the plan");
+            let queued = |app: &App| -> Vec<String> {
+                let waiting = app.comments.lock().unwrap();
+                waiting.iter().map(|c| c.text.clone()).collect()
+            };
+            assert_eq!(queued(&app), ["For the project"], "all another agent takes");
+            let text = plan_answered(&mut app, &decision, send_back);
+            assert!(text.contains("For the plan"), "{text}");
+            assert!(!text.contains("For the project"), "{text}");
+            assert_eq!(queued(&app), ["For the project"]);
+            app.undo_comment();
+            assert!(app.threads.iter().any(|t| t.id == gone));
+            assert_eq!(queued(&app), ["For the project", "Deleted there"]);
+        }
+    }
+
+    /// What `cellix threads` lists to any agent.
+    fn listed(app: &mut App) -> String {
+        let (reply, listed) = std::sync::mpsc::channel();
+        app.serve(Request::Threads(reply));
+        listed.recv().unwrap()
+    }
+
+    /// Whether an agent that answers comment `id` is told it's there.
+    fn answered_by_number(app: &mut App, id: u32) -> bool {
+        let (found, was_found) = std::sync::mpsc::channel();
+        app.serve(Request::Reply {
+            id,
+            author: "Codex".into(),
+            text: "By its number".into(),
+            found,
+        });
+        was_found.recv().unwrap()
+    }
+
+    /// All another agent could be given or find: what it's handed, and what it lists.
+    fn given_to_another(app: &mut App) -> String {
+        format!("{} {}", handed_to_another(app), listed(app))
+    }
+
+    /// What another agent is handed: what waits, what a prompt takes, and what's in the list the
+    /// review sends.
+    fn handed_to_another(app: &mut App) -> String {
+        let (reply, waiting) = std::sync::mpsc::channel();
+        app.serve(Request::Waiting(reply));
+        let (reply, taken) = std::sync::mpsc::channel();
+        app.serve(Request::TakeThreads(reply));
+        let notes = app.comments.lock().unwrap().clone();
+        let notes = comments_message(&notes);
+        format!(
+            "{} {} {notes}",
+            waiting.recv().unwrap(),
+            taken.recv().unwrap()
+        )
+    }
+
+    /// What's said of a plan is for the agent that asked. No other gets it by any way, replied
+    /// to or not: while the plan waits, once its tab closed with no answer, and after a restart,
+    /// for a plan of the project's as for one held aside. Its card's Send still gives it to the
+    /// one it's sent to, and once answered, a later reply is told as any is (codex-review).
+    #[test]
+    fn a_plans_comments_go_to_no_other_agent_by_any_way() {
+        let held = tempfile::tempdir().unwrap();
+        for private in [true, false] {
+            let (dir, mut app) = project();
+            let root = if private { held.path() } else { dir.path() };
+            let _unanswered = plan_at(&mut app, root.join("Plan.md"));
+            let id = said_here(&mut app, "Only for the asker");
+            app.thread_hit(ThreadHit::Reply(id));
+            typed(&mut app, "And this");
+            enter(&mut app);
+            let nothing = |app: &mut App, when: &str| {
+                let given = given_to_another(app);
+                assert!(!given.contains("Only for"), "{private}, {when}: {given}");
+                assert!(!given.contains("And this"), "{private}, {when}: {given}");
+                let seen = listed(app);
+                assert!(!seen.contains("Only for"), "{private}, {when}: {seen}");
+            };
+            nothing(&mut app, "waiting");
+            app.run(Command::CloseTab);
+            assert!(app.plan.is_none());
+            nothing(&mut app, "unanswered");
+            app.finish().unwrap();
+            let mut next = App::new(dir.path().to_path_buf(), (150, 40));
+            next.restore_unsent();
+            nothing(&mut next, "restarted");
+            let its = next.threads.iter().find(|t| t.id == id).unwrap();
+            assert!(!its.resolved && its.replies.len() == 1, "{its:?}");
+            // Nor by 0.41, which leaves the field out and goes by the count alone.
+            let mut kept = serde_json::to_value(its).unwrap();
+            assert_eq!(
+                kept.as_object_mut().unwrap().remove("for_plan"),
+                Some(true.into())
+            );
+            let older: Thread = serde_json::from_value(kept).unwrap();
+            assert!(!older.for_plan && !older.waiting(), "{older:?}");
+        }
+
+        let (dir, mut app) = project();
+        let decision = plan_at(&mut app, dir.path().join("Plan.md"));
+        let id = said_here(&mut app, "Only for the asker");
+        app.thread_hit(ThreadHit::Reply(id));
+        typed(&mut app, "And this");
+        enter(&mut app);
+        let text = plan_answered(&mut app, &decision, true);
+        assert!(text.contains("Only for the asker"), "{text}");
+        assert!(text.contains("And this"), "{text}");
+        app.thread_hit(ThreadHit::Reply(id));
+        typed(&mut app, "After the answer");
+        enter(&mut app);
+        assert!(given_to_another(&mut app).contains("After the answer"));
+    }
+
+    /// The comments file written here, read and written by 0.41, which drops `for_plan`, and read
+    /// here again: a plan's comments are all there and still go to no other agent. From then on
+    /// one is as any comment, as it was in 0.41: listed, and a new reply to it goes to the next
+    /// agent.
+    #[test]
+    fn a_plans_comments_stay_kept_through_an_older_cellix() {
+        let (dir, mut app) = project();
+        let _unanswered = plan_at(&mut app, dir.path().join("Plan.md"));
+        let alone = said_here(&mut app, "Never replied to");
+        let replied = said_here(&mut app, "Replied to");
+        app.thread_hit(ThreadHit::Reply(replied));
+        typed(&mut app, "And this");
+        enter(&mut app);
+        app.run(Command::CloseTab);
+        app.finish().unwrap();
+        let before = app.threads.clone();
+        drop(app);
+
+        let file = dir.path().join(".cellix/threads.json");
+        let mut kept: Vec<serde_json::Value> =
+            serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        for thread in &mut kept {
+            let dropped = thread.as_object_mut().unwrap().remove("for_plan");
+            assert_eq!(dropped, Some(true.into()));
+        }
+        fs::write(&file, serde_json::to_vec_pretty(&kept).unwrap()).unwrap();
+
+        let mut next = App::new(dir.path().to_path_buf(), (150, 40));
+        next.restore_unsent();
+        let mut same = before;
+        for thread in &mut same {
+            thread.for_plan = false;
+        }
+        assert_eq!(next.threads, same, "changed on the way");
+        let given = handed_to_another(&mut next);
+        for words in ["Never replied", "Replied to", "And this"] {
+            assert!(!given.contains(words), "{words}: {given}");
+        }
+        next.dock.show_comments();
+        next.thread_hit(ThreadHit::Reply(alone));
+        typed(&mut next, "Said since");
+        enter(&mut next);
+        let given = handed_to_another(&mut next);
+        assert!(given.contains("Said since"), "{given}");
+        assert!(!given.contains("And this"), "{given}");
+    }
+
+    /// A comment deleted from a waiting plan, whose Delete has left Undo's list, leaves its
+    /// number to no other: the next comment, on another file too, isn't sent twice or by the
+    /// plan's answer. Nor is a comment of another set that has the number (codex-review).
+    #[test]
+    fn a_plans_answer_never_has_a_later_comments_words() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("Plan.md");
+        let decision = plan_at(&mut app, path.clone());
+        let first = said_here(&mut app, "First");
+        let second = said_here(&mut app, "Second");
+        app.thread_hit(ThreadHit::Delete(second));
+        app.press_button("Delete");
+        for _ in 0..10 {
+            app.thread_hit(ThreadHit::Resolve(first));
+            app.thread_hit(ThreadHit::Reopen(first));
+        }
+        said_here(&mut app, "Third");
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        comment_on(&mut app, "Elsewhere");
+        app.open(&path).unwrap();
+        let text = plan_answered(&mut app, &decision, true);
+        for (words, times) in [("First", 1), ("Second", 0), ("Third", 1), ("Elsewhere", 0)] {
+            assert_eq!(text.matches(words).count(), times, "{words}: {text}");
+        }
+
+        // In the same second, with the same number and on the same words, another process's
+        // comment differs in its words alone, or in what's said under them.
+        for changed in ["words", "replies"] {
+            let decision = plan_at(&mut app, path.clone());
+            said_here(&mut app, "Kept in both");
+            let gone = said_here(&mut app, "Replaced");
+            let mut theirs = app.threads.clone();
+            let other = theirs.iter_mut().find(|t| t.id == gone).unwrap();
+            if changed == "words" {
+                other.text = "Another set's".to_string();
+            } else {
+                other.replies.push(Reply::new(YOU, "Another set's"));
+            }
+            let file = app.threads_file.borrow().clone();
+            let said = app.take_threads(theirs, file);
+            assert!(said.contains("1 comment on the plan was changed"), "{said}");
+            let text = plan_answered(&mut app, &decision, true);
+            assert!(text.contains("Kept in both"), "{changed}: {text}");
+            assert!(
+                !text.contains("Replaced") && !text.contains("Another"),
+                "{changed}: {text}"
+            );
+            assert!(!given_to_another(&mut app).contains("Another"), "{changed}");
+            app.threads.clear();
+            app.save_threads();
+        }
+    }
+
+    /// Nothing says whose a request for a plan is: a hook's folder is named by a session's id
+    /// with letters left out, and `cellix plan` can name the file in it. So another at the very
+    /// same path, a file of the project's or a hook's, starts with none of what was said to the
+    /// first, which stays on its cards and is said to (codex-review).
+    #[test]
+    fn another_agents_request_for_the_same_plan_has_no_notes_of_the_first() {
+        for (of_a_hook, send_back) in [(false, true), (false, false), (true, true), (true, false)] {
+            let (dir, mut app) = project();
+            let mut root = dir.path().to_path_buf();
+            if of_a_hook {
+                let held = cellix_agent::socket_path(app.workspace.root()).with_extension("");
+                root = held.join("s-1");
+                fs::create_dir_all(&root).unwrap();
+            }
+            let path = root.join("Plan.md");
+            let _first = plan_at(&mut app, path.clone());
+            let id = said_here(&mut app, "For the first");
+            app.thread_hit(ThreadHit::Reply(id));
+            typed(&mut app, "And this");
+            enter(&mut app);
+            let decision = plan_at(&mut app, path.clone());
+            let said = app.message.borrow().to_string();
+            assert!(said.contains("stay on it"), "{said}");
+            said_here(&mut app, "For the second");
+            let text = plan_answered(&mut app, &decision, send_back);
+            assert!(text.contains("For the second"), "{text}");
+            for words in ["For the first", "And this"] {
+                assert!(!text.contains(words), "{of_a_hook}, {words}: {text}");
+                assert!(!given_to_another(&mut app).contains(words), "{words}");
+                assert!(!listed(&mut app).contains(words), "{words}");
+            }
+            // Neither answer settles the first's, or moves it with the approved plan.
+            let its = app.threads.iter().find(|t| t.id == id).unwrap();
+            assert!(!its.resolved && its.for_plan, "{its:?}");
+            assert_eq!(its.file, app.relative(&path));
+            let second = app.threads.iter().find(|t| t.text == "For the second");
+            assert_eq!(second.unwrap().resolved, !send_back);
+
+            // Nor does Check My Review take it along: it says how many it left out.
+            app.open(&path).unwrap();
+            app.view.in_pane = true;
+            app.run(Command::CheckReview);
+            let prompt = app.take_outgoing_prompt().unwrap();
+            assert!(!prompt.contains("For the first"), "{prompt}");
+            let said = app.message.borrow().to_string();
+            assert!(
+                said.contains("1 comment for the plan's own agent"),
+                "{said}"
+            );
+            assert!(!given_to_another(&mut app).contains("For the first"));
+            // Its own card's Send does.
+            app.thread_hit(ThreadHit::Ask(id));
+            let prompt = app.take_outgoing_prompt().unwrap();
+            assert!(prompt.contains("For the first"), "{prompt}");
+        }
+    }
+
+    /// Approve settles the comments on that plan's file that went out with an answer before too,
+    /// though another agent had asked then: each has had them. It says how many, not counting
+    /// one resolved already, and they're kept with the plan, where Reopen has them back.
+    #[test]
+    fn approve_settles_what_an_answer_before_took_and_says_how_many() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("Plan.md");
+        let first = plan_at(&mut app, path.clone());
+        let ids = [
+            said_here(&mut app, "Told to the first"),
+            said_here(&mut app, "Resolved since"),
+        ];
+        plan_answered(&mut app, &first, true);
+        app.thread_hit(ThreadHit::Resolve(ids[1]));
+        let second = plan_at(&mut app, path);
+        let own = said_here(&mut app, "For the second");
+        let text = plan_answered(&mut app, &second, false);
+        assert!(!text.contains("Told to the first"), "{text}");
+        let said = app.message.borrow().to_string();
+        assert!(
+            said.starts_with("2 comments on the plan were resolved"),
+            "{said}"
+        );
+        for id in [ids[0], ids[1], own] {
+            let its = app.threads.iter().find(|t| t.id == id).unwrap();
+            assert!(
+                its.resolved && its.file.starts_with(".cellix/plans/"),
+                "{its:?}"
+            );
+        }
+        app.thread_hit(ThreadHit::Reopen(ids[0]));
+        assert!(app.threads.iter().any(|t| t.id == ids[0] && !t.resolved));
+    }
+
+    /// A comment being typed on a plan is for the request it was begun on. With another there by
+    /// Enter, or none, or begun with none, it goes nowhere: the words stay where they're typed,
+    /// and it's said why (codex-review).
+    #[test]
+    fn a_comment_being_typed_goes_only_to_the_request_it_was_begun_on() {
+        for then in ["another", "none"] {
+            let (dir, mut app) = project();
+            let path = dir.path().join("Plan.md");
+            let _first = plan_at(&mut app, path.clone());
+            app.run(Command::AddComment);
+            typed(&mut app, "For the first");
+            let second = (then == "another").then(|| plan_at(&mut app, path.clone()));
+            if second.is_none() {
+                app.let_plan_go();
+            }
+            for _ in 0..2 {
+                enter(&mut app);
+                assert!(app.threads.is_empty(), "{then}");
+                let Overlay::Prompt(prompt) = &app.view.overlay else {
+                    panic!("{then}: the words are gone");
+                };
+                assert_eq!(prompt.input.trim(), "For the first");
+                let said = app.message.borrow().to_string();
+                assert!(said.contains("still here, to copy"), "{said}");
+            }
+            assert!(!given_to_another(&mut app).contains("For the first"));
+            app.view.overlay = Overlay::None;
+            if let Some(decision) = second {
+                said_here(&mut app, "For the second");
+                let text = plan_answered(&mut app, &decision, true);
+                assert!(text.contains("For the second"), "{text}");
+                assert!(!text.contains("For the first"), "{text}");
+            }
+        }
+
+        // Begun in the pane, on the file, before any request for it.
+        let (dir, mut app) = project();
+        let path = dir.path().join("Plan.md");
+        fs::write(&path, "# Plan\n\nDelete the old function\n").unwrap();
+        app.open(&path).unwrap();
+        app.run(Command::AddComment);
+        typed(&mut app, "On the file");
+        let decision = plan_at(&mut app, path);
+        enter(&mut app);
+        assert!(app.threads.is_empty());
+        let draft = app.dock.draft.take().expect("the words are gone");
+        assert_eq!(draft.text.trim(), "On the file");
+        let text = plan_answered(&mut app, &decision, true);
+        assert!(!text.contains("On the file"), "{text}");
+    }
+
+    /// An agent's suggestion on a waiting plan, kept, is the person's comment on it: it goes with
+    /// the plan's answer and to no other agent; with the keeping undone it goes nowhere.
+    #[test]
+    fn a_suggestion_kept_on_a_plan_goes_with_its_answer() {
+        for undone in [false, true] {
+            let (dir, mut app) = project();
+            let path = dir.path().join("Plan.md");
+            let decision = plan_at(&mut app, path.clone());
+            let (made, id) = std::sync::mpsc::channel();
+            app.serve(Request::Suggest {
+                file: app.relative(&path),
+                line: 3,
+                kind: String::new(),
+                quote: "Delete the old function".into(),
+                text: "Suggested there".into(),
+                author: "Codex".into(),
+                made,
+            });
+            let id = id.recv().unwrap();
+            app.thread_hit(ThreadHit::Keep(id));
+            assert!(!given_to_another(&mut app).contains("Suggested there"));
+            if undone {
+                app.undo_comment();
+            }
+            let text = plan_answered(&mut app, &decision, true);
+            assert_eq!(text.contains("Suggested there"), !undone, "{text}");
+        }
+    }
+
+    /// Validate All and Polish All show no other agent what was said of a plan, set aside for
+    /// the one that asked; once its answer has taken it, they do.
+    #[test]
+    fn bulk_checks_leave_a_plans_comments_out() {
+        let (dir, mut app) = project();
+        let decision = plan_at(&mut app, dir.path().join("Plan.md"));
+        let id = said_here(&mut app, "On the plan");
+        let taken = |app: &App| {
+            let its = app.threads.iter().find(|t| t.id == id).unwrap();
+            (threads::wants_validation(its), threads::wants_polish(its))
+        };
+        assert_eq!(taken(&app), (false, false));
+        plan_answered(&mut app, &decision, true);
+        assert_eq!(taken(&app), (true, true));
+    }
+
+    /// What's said of a plan after it was sent to run elsewhere didn't go with it: it isn't
+    /// settled with the rest, nor told to any other agent.
+    #[test]
+    fn a_comment_said_after_a_plan_went_elsewhere_stays_for_its_card() {
+        let (dir, mut app) = project();
+        let _decision = plan_at(&mut app, dir.path().join("Plan.md"));
+        let before = said_here(&mut app, "Went along");
+        let sent = app.plan_sent();
+        let since = said_here(&mut app, "Said since");
+        let said = app.plan_went_elsewhere(sent, "box", "claude-1", &[]);
+        assert!(said.contains("1 comment wasn't in the answer"), "{said}");
+        let its = |id: u32| app.threads.iter().find(|t| t.id == id).unwrap().clone();
+        assert!(its(before).resolved && !its(before).for_plan);
+        assert!(!its(since).resolved && its(since).for_plan);
+        assert!(!given_to_another(&mut app).contains("Said since"));
+    }
+
+    /// The answer of a plan sent elsewhere comes later: a comment edited or replied to by then,
+    /// or another that has its number, didn't go with it. It's neither settled nor told to any
+    /// agent, and that's said (codex-review).
+    #[test]
+    fn a_comment_changed_while_a_plan_goes_elsewhere_isnt_settled_by_it() {
+        for changed in ["edited", "replied to", "replaced"] {
+            let (dir, mut app) = project();
+            let _decision = plan_at(&mut app, dir.path().join("Plan.md"));
+            let id = said_here(&mut app, "Went along");
+            let sent = app.plan_sent();
+            match changed {
+                "replaced" => {
+                    let mut theirs = app.threads.clone();
+                    theirs[0].text = "Went along, and new".to_string();
+                    let file = app.threads_file.borrow().clone();
+                    app.take_threads(theirs, file);
+                }
+                _ => {
+                    app.thread_hit(match changed {
+                        "edited" => ThreadHit::Edit(id),
+                        _ => ThreadHit::Reply(id),
+                    });
+                    typed(&mut app, ", and new");
+                    enter(&mut app);
+                }
+            }
+            let said = app.plan_went_elsewhere(sent, "box", "claude-1", &[]);
+            assert!(
+                said.contains("1 comment wasn't in the answer"),
+                "{changed}: {said}"
+            );
+            assert!(!said.contains("resolved"), "{changed}: {said}");
+            let its = app.threads.iter().find(|t| t.id == id).unwrap();
+            assert!(!its.resolved && its.for_plan, "{changed}: {its:?}");
+            assert_eq!(its.file, "Plan.md");
+            assert!(!given_to_another(&mut app).contains("and new"), "{changed}");
+        }
+    }
+
+    /// Approve settles nothing that no agent has had: not a comment or an agent's suggestion on
+    /// the file from before it was a plan, nor what was said since an answer took the comment
+    /// (codex-review).
+    #[test]
+    fn approve_leaves_open_what_no_answer_took() {
+        let (dir, mut app) = project();
+        let path = dir.path().join("Plan.md");
+        fs::write(&path, "# Plan\n\nDelete the old function\n").unwrap();
+        app.open(&path).unwrap();
+        let before = said_here(&mut app, "Before it was a plan");
+        let (made, suggested) = std::sync::mpsc::channel();
+        app.serve(Request::Suggest {
+            file: "Plan.md".into(),
+            line: 3,
+            kind: String::new(),
+            quote: "Delete the old function".into(),
+            text: "Suggested there".into(),
+            author: "Codex".into(),
+            made,
+        });
+        let suggested = suggested.recv().unwrap();
+        let first = plan_at(&mut app, path.clone());
+        let more = said_here(&mut app, "Told, then more");
+        plan_answered(&mut app, &first, true);
+        app.thread_hit(ThreadHit::Reply(more));
+        typed(&mut app, "No agent has this");
+        enter(&mut app);
+        let second = plan_at(&mut app, path);
+        let own = said_here(&mut app, "Its own");
+        plan_answered(&mut app, &second, false);
+        let said = app.message.borrow().to_string();
+        assert!(
+            said.starts_with("1 comment on the plan was resolved"),
+            "{said}"
+        );
+        assert!(said.contains("2 comments weren't in the answer"), "{said}");
+        for (id, settled) in [
+            (before, false),
+            (suggested, false),
+            (more, false),
+            (own, true),
+        ] {
+            let its = app.threads.iter().find(|t| t.id == id).unwrap();
+            assert_eq!(its.resolved, settled, "{its:?}");
+            assert_eq!(its.file != "Plan.md", settled, "{its:?}");
+        }
+        assert!(given_to_another(&mut app).contains("No agent has this"));
+    }
+
+    /// Where the approved plan couldn't be kept, its comments are where they were, and it's
+    /// said so; and comments that couldn't be saved are said to be so, by Approve and by an
+    /// answer from another machine too (codex-review).
+    #[test]
+    fn approve_says_where_its_comments_are_and_that_they_couldnt_be_saved() {
+        let (dir, mut app) = project();
+        fs::create_dir_all(dir.path().join(".cellix")).unwrap();
+        fs::write(dir.path().join(".cellix/plans"), "in the way").unwrap();
+        let decision = plan_at(&mut app, dir.path().join("Plan.md"));
+        let id = said_here(&mut app, "On the plan");
+        plan_answered(&mut app, &decision, false);
+        let said = app.message.borrow().to_string();
+        assert!(said.contains("couldn't be kept in .cellix/plans"), "{said}");
+        assert!(said.contains("it stays on Plan.md"), "{said}");
+        let its = app.threads.iter().find(|t| t.id == id).unwrap();
+        assert!(its.resolved && its.file == "Plan.md", "{its:?}");
+
+        for elsewhere in [false, true] {
+            let (dir, mut app) = project();
+            let decision = plan_at(&mut app, dir.path().join("Plan.md"));
+            said_here(&mut app, "On the plan");
+            let file = dir.path().join(".cellix/threads.json");
+            fs::remove_file(&file).unwrap();
+            fs::create_dir(&file).unwrap();
+            let said = if elsewhere {
+                let sent = app.plan_sent();
+                app.plan_went_elsewhere(sent, "box", "claude-1", &[])
+            } else {
+                plan_answered(&mut app, &decision, false);
+                app.message.borrow().to_string()
+            };
+            assert!(
+                said.contains("Could not save comments"),
+                "{elsewhere}: {said}"
+            );
+        }
+    }
+
+    /// Check My Review, waiting for an agent to be started, sends the comments as they are when
+    /// it's ready; an Ask whose comment is gone by then sends nothing.
+    #[test]
+    fn what_waits_for_an_agent_goes_as_the_comments_are_then() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        comment_on(&mut app, "Before");
+        let id = app.threads[0].id;
+        app.run(Command::CheckReview);
+        assert_eq!(app.pending_review.as_deref(), Some("alpha.txt"));
+        app.threads[0].text = "After".to_string();
+        let (text, ids, _) = app.review_asked("alpha.txt");
+        assert!(text.contains("After") && !text.contains("Before"), "{text}");
+        assert_eq!(ids, [id]);
+        app.pending_review = None;
+        app.pending_ask = Some(id);
+        app.thread_hit(ThreadHit::Resolve(id));
+        assert!(app.poll_pending_ask());
+        assert_eq!(app.pending_ask, None);
+        assert!(app.message.borrow().contains("nothing was sent"));
+    }
+
+    /// A plan's comments are listed to no agent, nor there for one that answers by number,
+    /// until the plan's answer has gone out with them; then its agent finds them as any. With
+    /// no one there to take the answer, or no answer, they stay out, until the person sends one
+    /// from its card (codex-review, claude-1).
+    #[test]
+    fn a_plans_comments_are_listed_once_its_answer_has_them() {
+        for private in [false, true] {
+            let held = tempfile::tempdir().unwrap();
+            let (dir, mut app) = project();
+            let root = if private { held.path() } else { dir.path() };
+            let path = root.join("Plan.md");
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            comment_on(&mut app, "On a file");
+
+            let hidden = |app: &mut App, id: u32, when: &str| {
+                let seen = listed(app);
+                assert!(!seen.contains("On the plan"), "{when}: {seen}");
+                assert!(seen.contains("On a file"), "{when}: {seen}");
+                assert!(!answered_by_number(app, id), "{when}");
+                assert!(!answered_by_number(app, 999), "one that was never there");
+                let its = app.threads.iter().find(|t| t.id == id).unwrap();
+                assert!(its.replies.is_empty(), "{when}: {its:?}");
+            };
+            let decision = plan_at(&mut app, path.clone());
+            let id = said_here(&mut app, "On the plan");
+            hidden(&mut app, id, "before the answer");
+            plan_answered(&mut app, &decision, true);
+            assert!(listed(&mut app).contains("On the plan"));
+            assert!(answered_by_number(&mut app, id));
+            app.thread_hit(ThreadHit::Delete(id));
+            app.press_button("Delete");
+
+            // Its agent went before the answer came.
+            drop(plan_at(&mut app, path.clone()));
+            let id = said_here(&mut app, "On the plan");
+            app.finish_plan(Decision::SendBack("No".to_string()));
+            hidden(&mut app, id, "answered to no one");
+            app.thread_hit(ThreadHit::Delete(id));
+            app.press_button("Delete");
+
+            let _unanswered = plan_at(&mut app, path);
+            let id = said_here(&mut app, "On the plan");
+            app.run(Command::CloseTab);
+            hidden(&mut app, id, "unanswered");
+            // As its card's Send leaves it.
+            app.mark_told(&[id]);
+            assert!(listed(&mut app).contains("On the plan"));
+            assert!(answered_by_number(&mut app, id));
+        }
+    }
+
+    /// A plan whose tab closes with no answer keeps its comments on it, which no other agent
+    /// is told of, and says so.
+    #[test]
+    fn a_plans_comments_outlive_its_asking_agent() {
+        let held = tempfile::tempdir().unwrap();
+        let (_dir, mut app) = project();
+        let _unanswered = plan_at(&mut app, held.path().join("Plan.md"));
+        let resolved = said_here(&mut app, "Settled");
+        said_here(&mut app, "Still open");
+        app.thread_hit(ThreadHit::Resolve(resolved));
+        app.run(Command::CloseTab);
+        assert!(app.plan.is_none());
+        assert!(app.comments.lock().unwrap().is_empty());
+        assert!(!app.threads.iter().any(Thread::waiting));
+        let open: Vec<&str> = (app.threads.iter())
+            .filter(|t| !t.resolved)
+            .map(|t| t.text.as_str())
+            .collect();
+        assert!(open.contains(&"Still open"), "{open:?}");
+        let said = app.message.borrow().to_string();
+        assert!(said.contains("no agent was told"), "{said}");
+    }
+
+    /// Resolve Addressed takes the notes of what it resolves out of those waiting, as Resolve
+    /// does, and its Undo puts them back as they were (codex-review on #328).
+    #[test]
+    fn resolve_addressed_takes_their_notes_out_too() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        for text in ["First", "Second", "Third"] {
+            comment_on(&mut app, text);
+        }
+        let queued = |app: &App| -> Vec<String> {
+            let waiting = app.comments.lock().unwrap();
+            waiting.iter().map(|c| c.text.clone()).collect()
+        };
+        assert_eq!(queued(&app), ["First", "Second", "Third"]);
+        for thread in app.threads.iter_mut().filter(|t| t.text != "Second") {
+            let said = cellix_review::threads::addressed("Done");
+            thread.replies.push(Reply::new("Codex", said));
+        }
+        app.thread_hit(ThreadHit::ResolveAddressed);
+        assert_eq!(queued(&app), ["Second"]);
+        app.undo_comment();
+        assert_eq!(queued(&app), ["First", "Second", "Third"]);
+
+        // With no file in view it takes every file's. One settled since, as with the plan it's
+        // on, keeps its note out; so does one whose file's comments went (codex-review).
+        for forgotten in [false, true] {
+            let (dir, mut app) = project();
+            for (file, text) in [("alpha.txt", "First"), ("beta.rs", "Second")] {
+                app.open(&dir.path().join(file)).unwrap();
+                comment_on(&mut app, text);
+            }
+            comment_on(&mut app, "Third");
+            app.run(Command::CloseTab);
+            app.run(Command::CloseTab);
+            assert!(app.editors.is_empty());
+            for thread in &mut app.threads {
+                let said = cellix_review::threads::addressed("Done");
+                thread.replies.push(Reply::new("Codex", said));
+            }
+            app.thread_hit(ThreadHit::ResolveAddressed);
+            assert!(queued(&app).is_empty());
+            let first = app.threads.iter().find(|t| t.text == "First").unwrap();
+            let (id, file) = (first.id, first.file.clone());
+            if forgotten {
+                app.comment_undo.forget(&file);
+            } else {
+                app.comment_undo.settled(&[id]);
+            }
+            app.undo_comment();
+            assert_eq!(queued(&app), ["Second", "Third"], "forgotten: {forgotten}");
+            let open = app.threads.iter().filter(|t| !t.resolved);
+            assert_eq!(open.count(), 2, "forgotten: {forgotten}");
+        }
     }
 
     #[test]

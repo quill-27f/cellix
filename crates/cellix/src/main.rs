@@ -669,7 +669,8 @@ fn comment_link(
     let known = cellix_review::threads::load(root)
         .unwrap_or_default()
         .into_iter()
-        .any(|thread| thread.id == comment && thread.file == file);
+        // A plan's comments aren't said to be there until its answer has gone out with them.
+        .any(|thread| thread.id == comment && thread.file == file && !thread.for_plan);
     if !known {
         return Err(format!("no comment {comment} on {file:?}"));
     }
