@@ -40,8 +40,8 @@ pub use msg::{
     ViewFacts, Welcome, WireCommand, WorkspaceAsk, key_event,
 };
 pub use summary::{
-    AboveTab, AgentRow, Elsewhere, InboxItem, InboxKind, InboxTarget, QuitResult, QuitState,
-    StatusRoom, Summary, TileState, Urgency, shown,
+    AboveTab, AgentRow, Elsewhere, InboxItem, InboxKind, InboxTarget, MemoryShort, QuitResult,
+    QuitState, StatusRoom, Summary, TileState, Urgency, shown,
 };
 
 /// The protocol's major version: a change or removal in anything sent bumps it, and peers of

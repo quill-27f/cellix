@@ -16155,6 +16155,7 @@ fn a_press_on_reject_accepts_nothing_as_the_cell_size_changes() {
 /// The bar is drawn by the workspace's server, from its own machine's totals; a press on its
 /// sign asks the window for the Machine tab (#381).
 #[test]
+#[cfg_attr(not(debug_assertions), ignore = "the made-up machine is a debug build's")]
 fn pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("notes.txt"), "notes\n").unwrap();

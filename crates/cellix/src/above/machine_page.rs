@@ -1212,12 +1212,22 @@ fn list(
         }
         false => (ACT_COL, CPU_COL, MEMORY_COL),
     };
+    // A name goes before figures that leave it no room: CPU goes first, then memory.
+    let needed = x + 2 + 3 + LEAST_NAME;
+    let show_cpu = !narrow || right.saturating_sub(act + cpu + memory) >= needed;
+    let show_memory = !narrow || show_cpu || right.saturating_sub(act + memory) >= needed;
+    let cpu = if show_cpu { cpu } else { 0 };
+    let memory = if show_memory { memory } else { 0 };
     let cpu_at = right.saturating_sub(act);
     let memory_at = cpu_at.saturating_sub(cpu);
     let name_end = memory_at.saturating_sub(memory);
     ink.words((x, r), "Workspaces", (quiet, true, NOTE), name_end);
-    ink.words_right((memory_at, r), "Memory", (quiet, NOTE));
-    ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
+    if show_memory {
+        ink.words_right((memory_at, r), "Memory", (quiet, NOTE));
+    }
+    if show_cpu {
+        ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
+    }
     let mut r = r + 1;
     let cores = busy.machine.cores;
     let first = page.readings < 2;
@@ -1315,8 +1325,12 @@ fn list(
             None => "not known".to_string(),
         };
         let dim = |said: &str| if said == "not known" { quiet } else { color };
-        ink.words_right((memory_at, r), &memory, (dim(&memory), 100));
-        ink.words_right((cpu_at, r), &cpu, (dim(&cpu), 100));
+        if show_memory {
+            ink.words_right((memory_at, r), &memory, (dim(&memory), 100));
+        }
+        if show_cpu {
+            ink.words_right((cpu_at, r), &cpu, (dim(&cpu), 100));
+        }
         if let Some((wide, label, act)) = button {
             let edge = if narrow { name_end } else { right };
             let start = edge.saturating_sub(wide);

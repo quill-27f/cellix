@@ -260,6 +260,18 @@ pub struct Summary {
     /// The other windows attached to the workspace, without this one (1.25, #108).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub others: Vec<Elsewhere>,
+    /// Set while memory is short on the machine the workspace runs on; absent from an older
+    /// server, and None, is not short. (1.47)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_short: Option<MemoryShort>,
+}
+
+/// Memory that is short. (1.47)
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryShort {
+    /// The bytes free, where the system says.
+    #[serde(default)]
+    pub free: Option<u64>,
 }
 
 /// Another window attached to the same workspace: its view, what kind of client it is and

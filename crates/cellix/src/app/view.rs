@@ -1237,6 +1237,7 @@ impl App {
             version: env!("CARGO_PKG_VERSION").to_string(),
             title,
             others: self.view.others.clone(),
+            memory_short: (self.memory_short).map(|free| cellix_wire::MemoryShort { free }),
         }
     }
 

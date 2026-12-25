@@ -746,8 +746,8 @@ fn press_on_tab(spaces: &mut Workspaces, name: &str) {
 /// Another workspace with two terminals, the first kept as the made-up Claude 1's socket
 /// names it and the second in front: the window, the machine whose harbor is that workspace,
 /// and the first tab's place.
-fn two_tabs() -> (tempfile::TempDir, Workspaces, Busy, usize) {
-    let (dir, mut spaces) = window(170);
+fn two_tabs(width: u16) -> (tempfile::TempDir, Workspaces, Busy, usize) {
+    let (dir, mut spaces) = window(width);
     let other = dir.path().join("other");
     std::fs::create_dir(&other).unwrap();
     let at = spaces.open(other.clone());
@@ -767,7 +767,7 @@ fn two_tabs() -> (tempfile::TempDir, Workspaces, Busy, usize) {
 #[test]
 fn go_to_tab_leaves_the_layer_for_the_workspace_of_the_session() {
     for button in ["Go to Tab", "Go to Claude 1"] {
-        let (_dir, mut spaces, busy, target) = two_tabs();
+        let (_dir, mut spaces, busy, target) = two_tabs(170);
         spaces.machine_read(busy);
         let grid = screen(&spaces);
         // The headline's button, or the one on Claude 1's row.
@@ -982,9 +982,9 @@ fn the_bar_says_memory_is_short_with_the_page_shut_and_a_press_opens_it() {
 
 #[test]
 fn a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen() {
-    let (dir, mut spaces) = narrow();
-    let mut busy = short();
-    busy.workspaces[1].folder = dir.path().join("harbor");
+    let (_dir, mut spaces, busy, target) = two_tabs(72);
+    let measure = cellix_render::FontMeasure::new(17, 50).with_type_row(36);
+    spaces.space_mut().set_measure(std::rc::Rc::new(measure));
     spaces.machine_read(busy);
     let y = row(&spaces, "Claude 1");
     mouse(&mut spaces, MouseKind::Move, (10, y));
@@ -995,19 +995,47 @@ fn a_narrow_rows_button_takes_no_press_before_it_has_been_on_the_screen() {
     seen(&mut spaces);
     // No move first: the press itself would bring the button up.
     press(&mut spaces, (x, y));
-    assert!(spaces.layer.is_some(), "it picked the row and went nowhere");
+    assert!(spaces.layer.is_some(), "it went nowhere");
+    assert_eq!(
+        picked(&spaces),
+        Some(crate::above::machine_page::Key::Session(PathBuf::from(
+            "/made-up/Claude 1.sock"
+        ))),
+        "it picked the row"
+    );
     seen(&mut spaces);
     press(&mut spaces, (x, y));
     assert!(spaces.layer.is_none(), "shown, it goes");
+    assert_eq!(spaces.active, 1);
+    assert_eq!(spaces.list[1].space.front_tab_for_test(), Some(target));
 }
 
 #[test]
 fn a_very_narrow_row_keeps_its_name_and_goes_by_enter() {
-    let (_dir, mut spaces) = window(40);
-    spaces.machine_read(short());
+    let (_dir, mut spaces, busy, target) = two_tabs(40);
+    spaces.machine_read(busy);
+    let y = row(&spaces, "Claude 1");
     key(&mut spaces, Key::Down);
     key(&mut spaces, Key::Down);
-    let text = screen(&spaces).text();
-    assert!(text.contains("Claude 1"), "{text}");
-    assert!(!text.contains("Go to Tab"), "{text}");
+    let line = screen(&spaces).row_text(y);
+    assert!(line.contains("Claude 1"), "{line}");
+    assert!(!line.contains("Go to Tab"), "{line}");
+    seen(&mut spaces);
+    key(&mut spaces, Key::Enter);
+    assert!(spaces.layer.is_none());
+    assert_eq!(spaces.list[1].space.front_tab_for_test(), Some(target));
+}
+
+#[test]
+fn a_change_of_the_sign_alone_asks_for_a_redraw() {
+    let (_dir, mut spaces) = window(170);
+    let app = spaces.app_mut();
+    for _ in 0..3 {
+        app.poll();
+    }
+    assert!(!app.poll(), "settled");
+    app.scene_for_test = Some("short".to_string());
+    app.scene_totals_read_again();
+    assert!(app.poll());
+    assert!(!app.poll(), "the same totals say nothing new");
 }

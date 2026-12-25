@@ -23022,5 +23022,19 @@
     "title": "A server's status bar says memory is short, and a press opens Machine in its window",
     "test": "pty_a_servers_bar_says_memory_is_short_and_a_press_opens_machine",
     "passes": false
+  },
+  {
+    "id": "machine-tab-sign-redraws",
+    "milestone": 17,
+    "title": "A change of the memory sign alone redraws",
+    "test": "a_change_of_the_sign_alone_asks_for_a_redraw",
+    "passes": false
+  },
+  {
+    "id": "machine-tab-memory-short-on-the-wire",
+    "milestone": 17,
+    "title": "Memory short is said on the wire to old and new peers alike",
+    "test": "a_summary_says_memory_is_short_to_old_and_new_peers_alike",
+    "passes": false
   }
 ]

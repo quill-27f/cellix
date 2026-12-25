@@ -15,7 +15,7 @@ use cellix_wire::{
     StreamOptions, Summary, Tier, TileState, Urgency, ViewFacts, Welcome, WireCommand,
     WorkspaceAsk, armor, frame,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 fn hello() -> Hello {
     Hello {
@@ -201,6 +201,7 @@ fn client_messages() -> Vec<ClientMsg> {
 
 fn summary() -> Summary {
     Summary {
+        memory_short: None,
         announce: Some(vec!["ask:1".into()]),
         title: "api".into(),
         folder: "/home/me/api".into(),
@@ -916,4 +917,31 @@ fn a_tab_from_a_newer_peer_reads_as_unknown() {
     let bytes = rmp_serde::to_vec_named(&Newer::Later).unwrap();
     let read: AboveTab = rmp_serde::from_slice(&bytes).unwrap();
     assert_eq!(read, AboveTab::Unknown);
+}
+
+#[test]
+fn a_summary_says_memory_is_short_to_old_and_new_peers_alike() {
+    use cellix_wire::MemoryShort;
+    // From a server that has no word of it: not short.
+    #[derive(Serialize)]
+    struct Earlier<'a> {
+        title: &'a str,
+    }
+    let old = summary();
+    let mut said = old.clone();
+    said.memory_short = Some(MemoryShort { free: Some(7) });
+    let read: Summary = rmp_serde::from_slice(&cellix_wire::encode(&old).unwrap()).unwrap();
+    assert_eq!(read.memory_short, None);
+    let read: Summary = rmp_serde::from_slice(&cellix_wire::encode(&said).unwrap()).unwrap();
+    assert_eq!(read, said);
+    // To a client that has no word of it: the rest is read as ever.
+    #[derive(Deserialize)]
+    struct Older {
+        title: String,
+    }
+    let older: Older = rmp_serde::from_slice(&cellix_wire::encode(&said).unwrap()).unwrap();
+    assert_eq!(older.title, said.title);
+    let bytes = cellix_wire::encode(&Earlier { title: "api" }).unwrap();
+    let older: Older = rmp_serde::from_slice(&bytes).unwrap();
+    assert_eq!(older.title, "api");
 }
