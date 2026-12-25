@@ -286,6 +286,107 @@ fn a_child_that_changed_after_the_top_was_asked_is_skipped_and_counted() {
     assert_eq!(*stand.0.asked.borrow(), [20, 21]);
 }
 
+/// Does something at a process's nth look, as one that hangs lets time go by.
+struct At<'a> {
+    stand: &'a Stand,
+    pid: u32,
+    nth: usize,
+    does: &'a dyn Fn(&Stand),
+    looks: Cell<usize>,
+    /// How often that one had been looked at as the first signal went.
+    before: Cell<Option<usize>>,
+}
+
+impl<'a> At<'a> {
+    fn the(stand: &'a Stand, (pid, nth): (u32, usize), does: &'a dyn Fn(&Stand)) -> Self {
+        Self {
+            stand,
+            pid,
+            nth,
+            does,
+            looks: Cell::new(0),
+            before: Cell::new(None),
+        }
+    }
+}
+
+impl Processes for At<'_> {
+    type Handle = ();
+    fn look(&self, id: ProcId) -> Looked {
+        if id.pid == self.pid {
+            self.looks.set(self.looks.get() + 1);
+            if self.looks.get() == self.nth {
+                (self.does)(self.stand);
+            }
+        }
+        self.stand.look(id)
+    }
+    fn open(&self, id: ProcId) -> Option<()> {
+        self.stand.open(id)
+    }
+    fn ask(&self, handle: &(), id: ProcId) -> bool {
+        if self.before.get().is_none() {
+            self.before.set(Some(self.looks.get()));
+        }
+        self.stand.ask(handle, id)
+    }
+    fn me(&self) -> u32 {
+        ME
+    }
+    fn now(&self) -> Moment {
+        self.stand.now()
+    }
+    fn pause(&self, wait: Duration) {
+        self.stand.pause(wait);
+    }
+}
+
+/// The top's last look hangs: past the time, or while the window goes. The order can still be
+/// taken back then, and no signal goes when the look comes back (codex-review on e8a27ee80, 2).
+#[test]
+fn a_last_look_that_hangs_leaves_the_order_to_the_window() {
+    const LAST: usize = 3;
+    let (all, plan) = job();
+    let run = |does: &dyn Fn(&Stand, &Order)| {
+        let stand = Stand::of(&all);
+        let order = Order::given(stand.now());
+        let hangs = |stand: &Stand| does(stand, &order);
+        let at = At::the(&stand, (20, LAST), &hangs);
+        let went = send(&at, &order, &plan.agreed, &mut || Ok(plan.clone()));
+        assert_eq!(at.looks.get(), LAST, "it was the last look");
+        let asked = stand.asked.borrow().len();
+        (went, asked, at.before.get())
+    };
+    // Its last look is before it's taken: none between that and the signal.
+    let (went, asked, before) = run(&|_, _| {});
+    assert_eq!((went.is_ok(), asked, before), (true, 3, Some(LAST)));
+
+    let (went, asked, _) = run(&|stand, _| stand.pass(Duration::from_secs(21)));
+    assert_eq!((went, asked), (Err(Nothing::Late), 0), "past the time");
+    // As the window does at five seconds, and as it closes.
+    let (went, asked, _) = run(&|stand, order| {
+        stand.pass(IN_TIME);
+        assert!(order.expire(), "the window can still take it back");
+    });
+    assert_eq!((went, asked), (Err(Nothing::Late), 0));
+    let (went, asked, _) = run(&|_, order| assert!(order.expire(), "closed in time"));
+    assert_eq!((went, asked), (Err(Nothing::Late), 0));
+}
+
+/// After the top was asked, a look at one of the rest that hangs is no reason to ask it later.
+#[test]
+fn nothing_is_asked_long_after_the_answer() {
+    let (all, plan) = job();
+    let stand = Stand::of(&all);
+    let order = Order::given(stand.now());
+    // Twice as the handles are had, once among what was agreed to, then right before it's asked.
+    let hangs = |stand: &Stand| stand.pass(Duration::from_secs(30));
+    let at = At::the(&stand, (21, 4), &hangs);
+    let went = send(&at, &order, &plan.agreed, &mut || Ok(plan.clone())).unwrap();
+    assert_eq!(*stand.asked.borrow(), [20]);
+    assert_eq!((went.asked, went.skipped), (vec![id(20)], 2));
+}
+
 /// The window never looks here: the sender keeps the time by itself.
 #[test]
 fn a_look_that_hangs_past_the_time_sends_nothing() {

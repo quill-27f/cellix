@@ -10,6 +10,8 @@ use super::{ProcId, is_shell};
 
 /// How long an order has from the person's answer to its first signal.
 pub(super) const IN_TIME: Duration = Duration::from_secs(5);
+/// And to its last one: what isn't asked by then is left out, and counted.
+const REST_IN: Duration = Duration::from_secs(10);
 
 /// Tools that do their own work, or start others as processes of their own, which are looked at
 /// by themselves. It's a list of what may be stopped and never of what may not, so a program
@@ -224,9 +226,13 @@ impl Order {
     /// Whether its time is over at `now`. A wall clock set back says nothing of how long it was,
     /// so that's too late as well.
     pub fn late(&self, now: Moment) -> bool {
+        self.over(now, IN_TIME)
+    }
+
+    fn over(&self, now: Moment, most: Duration) -> bool {
         let steady = now.steady.saturating_duration_since(self.given.steady);
         let wall = now.wall.duration_since(self.given.wall);
-        steady >= IN_TIME || wall.map_or(true, |wall| wall >= IN_TIME)
+        steady >= most || wall.map_or(true, |wall| wall >= most)
     }
 
     /// Ends it before anything was sent: the time is over, or the window goes. False where sending
@@ -315,24 +321,23 @@ pub(super) fn send<P: Processes>(
         }
         ends = held(procs, agreed, job.ends, &mut handles)?;
     }
-    for one in agreed {
-        let top = ends.first().is_some_and(|top| top.id == one.id);
+    let (top, rest) = ends.split_first().ok_or(Nothing::Refused)?;
+    let handle = |one: &Seen| handles.iter().find(|(id, _)| *id == one.id);
+    let (_, hold) = handle(top).ok_or(Nothing::Refused)?;
+    for one in agreed.iter().filter(|one| one.id != top.id) {
         same(procs, one).map_err(|why| match why {
             // Only of the top is it said that the job had ended.
-            Nothing::Ended if !top => Nothing::Changed,
+            Nothing::Ended => Nothing::Changed,
             why => why,
         })?;
     }
+    // The last look, and any can hang: it's before the order is taken, so till then the window
+    // can take it back. Between that and the signal nothing is read.
+    same(procs, top)?;
     if !order.claim(procs.now()) {
         return Err(Nothing::Late);
     }
-    let ask = |one: &Seen| {
-        let handle = handles.iter().find(|(id, _)| *id == one.id);
-        handle.is_some_and(|(_, handle)| procs.ask(handle, one.id))
-    };
-    let (top, rest) = ends.split_first().ok_or(Nothing::Refused)?;
-    same(procs, top)?;
-    if !ask(top) {
+    if !procs.ask(hold, top.id) {
         return Err(match procs.look(top.id) {
             Looked::Gone => Nothing::Ended,
             _ => Nothing::Refused,
@@ -344,7 +349,13 @@ pub(super) fn send<P: Processes>(
     };
     for one in rest {
         match same(procs, one) {
-            Ok(()) if ask(one) => sent.asked.push(one.id),
+            // A look that hung is no reason to ask it long after.
+            Ok(())
+                if !order.over(procs.now(), REST_IN)
+                    && handle(one).is_some_and(|(_, hold)| procs.ask(hold, one.id)) =>
+            {
+                sent.asked.push(one.id);
+            }
             // It ended by itself, or with its parent: there was nobody to ask.
             Err(Nothing::Ended) => {}
             _ => sent.skipped += 1,

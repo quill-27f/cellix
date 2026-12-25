@@ -148,7 +148,9 @@ impl Came {
             Self::Nothing(Nothing::Late) => {
                 return nothing("this machine couldn't be read in time.");
             }
-            Self::Unsure => format!("{words} was asked to stop. What came of it can't be told."),
+            Self::Unsure => {
+                format!("{words} may have been asked to stop. What came of it can't be told.")
+            }
             Self::Asked {
                 asked,
                 after,
@@ -345,7 +347,7 @@ mod tests {
             ),
             (
                 Came::Unsure,
-                "make was asked to stop. What came of it can't be told.",
+                "make may have been asked to stop. What came of it can't be told.",
             ),
         ] {
             assert_eq!(came.says("make", false), said);
