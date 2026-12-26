@@ -4,7 +4,9 @@
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
-use super::{Busy, Reader};
+use super::stop::Nothing;
+use super::stopping::Stopping;
+use super::{Busy, Reader, Wanted};
 
 /// How often it's read while the page is up. Shut, nothing is.
 pub(super) const EVERY: Duration = Duration::from_secs(2);
@@ -16,8 +18,23 @@ const HANGS: &str = "Nothing has been read for 6 seconds.";
 /// Said where the thread that reads is gone, or couldn't be started.
 const ENDED: &str = "The reading ended.";
 
+/// The folder a test of the real program names for `Watch::stand_in`.
+#[cfg(debug_assertions)]
+const STAND_IN: &str = "CELLIX_STOP_STAND_IN";
+
+/// Tells such a test that the window's loop has ended and Cellix is on its way out.
+#[cfg(debug_assertions)]
+pub(crate) fn leaving_for_test() {
+    if let Some(at) = std::env::var_os(STAND_IN) {
+        let _ = std::fs::write(std::path::Path::new(&at).join("leaving"), "");
+    }
+}
+
 /// Gives a reading, told whether it's the first since the page opened.
 type Read = Box<dyn FnMut(bool) -> Busy + Send>;
+
+/// Begins a stop the person said yes to, or says why none begins.
+type Stops = Box<dyn Fn(Wanted) -> Result<Stopping, Nothing>>;
 
 /// The readings of one window. They end with it: the thread is let go of, never waited for.
 pub struct Watch {
@@ -35,6 +52,8 @@ pub struct Watch {
     heard: Instant,
     /// Whether the page was told it can't be read, and no reading has come since.
     failed: bool,
+    /// What sends a stop, by the key its reader offers them with. None where nothing can be.
+    stops: Option<Stops>,
 }
 
 /// A thread that reads, and what goes to it and comes back.
@@ -76,10 +95,18 @@ impl Worker {
 impl Watch {
     /// None where what's shown is made up.
     pub fn start() -> Option<Self> {
+        #[cfg(debug_assertions)]
         if super::made_up() {
-            return None;
+            return Self::stand_in();
         }
-        Some(Self::with(Box::new(|| {
+        #[cfg(unix)]
+        let stops = std::sync::Arc::new(super::reader::Stops::new());
+        #[cfg(unix)]
+        let reads = stops.clone();
+        let watch = Self::with(Box::new(move || {
+            #[cfg(unix)]
+            let mut reader = Reader::that_stops(reads.clone());
+            #[cfg(not(unix))]
             let mut reader = Reader::default();
             Some(Box::new(move |first| {
                 if first {
@@ -88,7 +115,102 @@ impl Watch {
                 }
                 reader.read()
             }))
-        })))
+        }));
+        #[cfg(unix)]
+        let watch = Self {
+            stops: Some(Box::new(move |wanted| {
+                Reader::begin_stop(stops.clone(), wanted)
+            })),
+            ..watch
+        };
+        Some(watch)
+    }
+
+    /// Begins the stop the person has just said yes to, one at a time however often the page was
+    /// shut and opened since: this is the window's, and stays.
+    pub fn stop(&self, wanted: Wanted) -> Result<Stopping, Nothing> {
+        let stops = self.stops.as_ref().ok_or(Nothing::Refused)?;
+        stops(wanted)
+    }
+
+    /// One whose stops send nothing. Each `waits`, then `tells` what was wanted and what became of
+    /// the order by then: `sent` where it would have been, `late` where its time was over, and
+    /// `taken back` where neither. It's taken for sending before it waits where `at_once`. How
+    /// what was asked is after that, `how` says.
+    #[cfg(any(test, debug_assertions))]
+    pub(crate) fn that_stops(
+        mut self,
+        at_once: bool,
+        waits: impl Fn() + Send + Sync + 'static,
+        tells: impl Fn(Wanted, &'static str) + Send + Sync + 'static,
+        how: impl Fn(super::ProcId) -> super::stop::After + Send + Sync + 'static,
+    ) -> Self {
+        use super::stop::{Moment, Order, Sent};
+        let one = super::stopping::One::default();
+        let does = std::sync::Arc::new((waits, tells, how));
+        self.stops = Some(Box::new(move |wanted| {
+            let (does, looks, id) = (does.clone(), does.clone(), wanted.id);
+            let send = move |order: &Order| {
+                let taken = at_once && order.claim(Moment::now());
+                (does.0)();
+                let now = Moment::now();
+                let late = order.late(now);
+                let sends = taken || order.claim(now);
+                (does.1)(
+                    wanted,
+                    match (sends, late) {
+                        (true, _) => "sent",
+                        (false, true) => "late",
+                        (false, false) => "taken back",
+                    },
+                );
+                let sent = Sent {
+                    asked: vec![id],
+                    skipped: Vec::new(),
+                    gone: Vec::new(),
+                };
+                sends.then_some(sent).ok_or(Nothing::Late)
+            };
+            one.begin(Moment::now(), send, move |_| (looks.2)(id))
+        }));
+        self
+    }
+
+    /// A made-up machine's, for a test of the real program: its stops send nothing, and speak in
+    /// files of the folder `CELLIX_STOP_STAND_IN` names. `begun` is there once one waits, `go`
+    /// lets it on, and `came` says what became of its order. Where there's a `runs`, the jobs whose
+    /// numbers it has run on and the others end; without it, how they are isn't known.
+    #[cfg(debug_assertions)]
+    fn stand_in() -> Option<Self> {
+        let at = std::path::PathBuf::from(std::env::var_os(STAND_IN)?);
+        let name = std::env::var("CELLIX_SCENE_MACHINE").ok()?;
+        let watch = Self::with(Box::new(move || {
+            let last = super::scene::readings(&name).pop()?;
+            Some(Box::new(move |_| last.clone()))
+        }));
+        let (told, runs) = (at.clone(), at.join("runs"));
+        let how = move |id: super::ProcId| {
+            let mut after = super::stop::After::default();
+            let on = std::fs::read_to_string(&runs);
+            let list = match on.as_deref() {
+                Ok(on) if on.split_whitespace().any(|n| n == id.pid.to_string()) => &mut after.runs,
+                Ok(_) => &mut after.ended,
+                Err(_) => &mut after.unknown,
+            };
+            list.push(id);
+            after
+        };
+        let waits = move || {
+            let _ = std::fs::write(at.join("begun"), "");
+            let until = Instant::now() + Duration::from_secs(60);
+            while !at.join("go").exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let tells = move |_, came: &'static str| {
+            let _ = std::fs::write(told.join("came"), came);
+        };
+        Some(watch.that_stops(false, waits, tells, how))
     }
 
     fn with(make: Box<dyn FnMut() -> Option<Read>>) -> Self {
@@ -100,6 +222,7 @@ impl Watch {
             last: None,
             heard: Instant::now(),
             failed: false,
+            stops: None,
         }
     }
 

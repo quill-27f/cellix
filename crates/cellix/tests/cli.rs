@@ -3942,3 +3942,571 @@ fn the_machines_reader_doesnt_outlive_a_desktop_thats_killed() {
     let ended = both_ended.recv_timeout(READER_MOST);
     assert_eq!(ended, Ok(()), "its reader outlived it");
 }
+
+/// A project with one commit whose next checkpoint hangs in a filter, till `.git/go` is there or
+/// a minute is over. The filter says its process in `.git/hung`.
+#[cfg(unix)]
+fn stuck_project() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join("kept.txt"), "kept\n").unwrap();
+    git(&root, &["add", "kept.txt"]);
+    let who = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    git(&root, &[&who[..], &["commit", "-qm", "init"]].concat());
+    let filter = "echo $$ > .git/hung; n=0; \
+        while [ ! -f .git/go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; cat";
+    git(&root, &["config", "filter.slow.clean", filter]);
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::write(root.join(".git/info/attributes"), "kept.txt filter=slow\n").unwrap();
+    std::fs::write(root.join("kept.txt"), "changed by the person\n").unwrap();
+    (dir, root)
+}
+
+/// What checkpoints a project has, by what each is called.
+#[cfg(unix)]
+fn checkpoints(root: &std::path::Path) -> String {
+    let format = "--format=%(contents:subject)";
+    git(root, &["for-each-ref", format, "refs/cellix/"])
+}
+
+/// The process a hook has its checkpoint taken by, asked for one that's too late at `until`.
+#[cfg(unix)]
+fn checkpointer(root: &std::path::Path) -> KillOnDrop {
+    checkpointer_by(root, None)
+}
+
+/// The same, with the programs in `first` before the others of those names.
+#[cfg(unix)]
+fn checkpointer_by(root: &std::path::Path, first: Option<&std::path::Path>) -> KillOnDrop {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let paths = first.map(std::path::Path::to_path_buf).into_iter();
+    let paths = std::env::join_paths(paths.chain(std::env::split_paths(&path))).unwrap();
+    let child = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .env("PATH", paths)
+        .arg(cellix_agent::checkpoint::SERVE)
+        .current_dir(root)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    KillOnDrop(child)
+}
+
+#[cfg(unix)]
+fn ask_for(child: &mut KillOnDrop, until: std::time::Duration) -> std::process::ChildStdin {
+    use std::io::Write;
+    let mut asking = child.0.stdin.take().unwrap();
+    let asked = serde_json::json!({"label": "Add a page", "until": until.as_millis() as u64});
+    writeln!(asking, "{asked}").unwrap();
+    asking
+}
+
+/// A prompt hook lets its agent begin after a few seconds, and a checkpoint that hangs is never
+/// made after that: it would hold what the agent wrote by then, and Undo leave it in. The hook
+/// itself is back in time, with the comments it carries, and has logged the prompt once, as one
+/// without a checkpoint (#398).
+#[cfg(unix)]
+#[test]
+fn a_hooks_checkpoint_that_hangs_is_never_made_late() {
+    use std::io::Write;
+    use std::sync::{Arc, Mutex};
+    use std::time::{Duration, Instant};
+
+    let (_dir, root) = stuck_project();
+    let comment = cellix_review::Comment {
+        file: "kept.txt".into(),
+        line: 1,
+        text: "why this?".into(),
+        ..Default::default()
+    };
+    let shared = Arc::new(Mutex::new(vec![comment]));
+    let _server = cellix_agent::start(&root, shared).unwrap();
+    let input = format!(
+        r#"{{"prompt":"Add a page","cwd":{:?},"session_id":"s"}}"#,
+        root.to_str().unwrap()
+    );
+    let before = cellix_review::tasks::now();
+    let began = Instant::now();
+    let mut hook = Command::new(env!("CARGO_BIN_EXE_cellix"))
+        .args(["hook", "prompt"])
+        .current_dir(&root)
+        .env_remove("CELLIX_SIDE_QUESTION")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut asking = hook.stdin.take().unwrap();
+    asking.write_all(input.as_bytes()).unwrap();
+    drop(asking);
+    let output = hook.wait_with_output().unwrap();
+    let took = began.elapsed();
+    assert!(output.status.success());
+    assert!(took < Duration::from_secs(9), "{took:?}");
+    let said = String::from_utf8_lossy(&output.stdout);
+    assert!(said.contains("why this?"), "{said}");
+    assert!(root.join(".git/hung").exists(), "the checkpoint never hung");
+
+    // The hook is back, so the agent works; then what hung could get on.
+    std::fs::write(root.join("agents.txt"), "by the agent\n").unwrap();
+    std::fs::write(root.join(".git/go"), "").unwrap();
+    let watched = Instant::now();
+    while watched.elapsed() < Duration::from_secs(3) {
+        assert_eq!(checkpoints(&root), "", "it was made after all");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let events = cellix_review::tasks::load(&root);
+    let prompts: Vec<_> = (events.iter())
+        .filter_map(|event| match event {
+            cellix_review::tasks::Event::Prompt { at, commit, .. } => Some((*at, commit.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(prompts.len(), 1, "{events:?}");
+    assert_eq!(prompts[0].1, None);
+    // By the time it was sent, once the hook had waited, not by when it was asked.
+    assert!(prompts[0].0 >= before + 2_900, "{} {before}", prompts[0].0);
+    filled(&root);
+    assert_eq!(checkpoints(&root), "", "reading for the next made one");
+}
+
+/// The process that takes a hook's checkpoint, stopped before it has done anything and carried on
+/// once the time is over and the agent has written, makes none (#398). In time, it makes one.
+#[cfg(unix)]
+#[test]
+fn a_hooks_checkpoint_carried_on_too_late_is_never_made() {
+    use cellix_agent::checkpoint::clock;
+    use std::io::Read;
+    use std::time::Duration;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join("notes.txt"), "the person's\n").unwrap();
+    // A hook that's gone by then has nothing read for a next prompt either.
+    let slot = root.join(".git/cellix-index2.fill.held");
+    for (late, gone) in [(true, true), (true, false), (false, false)] {
+        let mut child = checkpointer(&root);
+        let pid = child.0.id() as i32;
+        let signal = |signal| {
+            // SAFETY: signals this test's own child, which isn't reaped yet.
+            assert_eq!(unsafe { libc::kill(pid, signal) }, 0);
+        };
+        signal(libc::SIGSTOP);
+        let wait = Duration::from_millis(if late { 300 } else { 60_000 });
+        let mut asking = Some(ask_for(&mut child, clock() + wait));
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(root.join("agents.txt"), "by the agent\n").unwrap();
+        if gone {
+            asking = None;
+        }
+        signal(libc::SIGCONT);
+        let mut said = String::new();
+        let mut out = child.0.stdout.take().unwrap();
+        out.read_to_string(&mut said).unwrap();
+        drop(asking);
+        assert!(!gone || !slot.exists(), "it's read for nobody");
+        assert_eq!(said.contains("Saved"), !late, "{said}");
+        assert_eq!(checkpoints(&root).lines().count(), usize::from(!late));
+    }
+}
+
+/// A hook that goes once its time was up, while git is still being ended, has nothing read for a
+/// next prompt either: by its end of the pipe it asked through, and by the one it's answered
+/// through. With both there, it's read (codex-review on #398).
+#[cfg(unix)]
+#[test]
+fn a_hook_killed_as_its_git_is_ended_has_nothing_read() {
+    use cellix_agent::checkpoint::clock;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let found = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(found.stdout).unwrap();
+    let mut cases = vec!["neither", "hearing", "asking"];
+    // More with each try, for each case anew.
+    let least = Duration::from_secs(3);
+    let mut time = least;
+    while let Some(gone) = cases.last().copied() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        git(&root, &["init", "-q"]);
+        std::fs::write(root.join("notes.txt"), "the person's\n").unwrap();
+        git(&root, &["add", "notes.txt"]);
+        // The git that reads the files hangs, and doesn't go when it's asked to: it says that it
+        // was, and is ended a second later. It hangs once it can hear.
+        let programs = tempfile::tempdir().unwrap();
+        let script = format!(
+            "#!/bin/sh\ncase \" $* \" in *\" add -u \"*)\n\
+             trap 'echo > \"{0}/told\"' TERM; echo > '{0}/hung'; n=0;\n\
+             while [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done; exit 1;; esac\n\
+             exec '{1}' \"$@\"\n",
+            programs.path().display(),
+            real.trim()
+        );
+        let wrapper = programs.path().join("git");
+        std::fs::write(&wrapper, script).unwrap();
+        std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let mut child = checkpointer_by(&root, Some(programs.path()));
+        let mut asking = Some(ask_for(&mut child, clock() + time));
+        let mut hearing = child.0.stdout.take();
+        assert!(hearing.is_some());
+        let began = Instant::now();
+        let (hung, told) = (programs.path().join("hung"), programs.path().join("told"));
+        while !told.exists() && (hung.exists() || child.0.try_wait().unwrap().is_none()) {
+            let most = time + Duration::from_secs(30);
+            assert!(began.elapsed() < most, "hung: {}", hung.exists());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        if !told.exists() {
+            // Looked at again, as it may have hung since, and the child ended without telling it.
+            assert!(!hung.exists(), "it hung and was never told");
+            // On a busy machine its time was up before that git began, which shows nothing.
+            time *= 3;
+            assert!(time < Duration::from_secs(60), "git never came to hang");
+            continue;
+        }
+        // Told to go for its time alone, as both ends are there till now.
+        match gone {
+            "asking" => drop(asking.take()),
+            "hearing" => drop(hearing.take()),
+            _ => {}
+        }
+        while child.0.try_wait().unwrap().is_none() {
+            assert!(began.elapsed() < Duration::from_secs(90), "still there");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let read = root.join(".git/cellix-index2.fill.held").exists();
+        assert_eq!(read, gone == "neither", "gone: {gone}");
+        assert_eq!(checkpoints(&root), "", "gone: {gone}");
+        drop((asking, hearing));
+        cases.pop();
+        time = least;
+    }
+}
+
+/// A hook that's killed takes its checkpoint with it: the process that takes it ends its git and
+/// what that started, and makes nothing, though there would be time (#398).
+#[cfg(unix)]
+#[test]
+fn a_checkpoint_whose_hook_is_gone_is_never_made() {
+    use std::time::{Duration, Instant};
+
+    let (_dir, root) = stuck_project();
+    let mut child = checkpointer(&root);
+    let until = cellix_agent::checkpoint::clock() + Duration::from_secs(600);
+    let asking = ask_for(&mut child, until);
+    let within = |what: &str, done: &mut dyn FnMut() -> bool| {
+        let began = Instant::now();
+        while !done() {
+            assert!(began.elapsed() < Duration::from_secs(30), "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let hung = root.join(".git/hung");
+    let mut filter = 0;
+    within("the checkpoint never hung", &mut || {
+        let said = std::fs::read_to_string(&hung).unwrap_or_default();
+        filter = said.trim().parse().unwrap_or(0);
+        filter != 0
+    });
+    // What the end of the hook's process does.
+    drop(asking);
+    within("it's still there", &mut || {
+        matches!(child.0.try_wait(), Ok(Some(_)))
+    });
+    // SAFETY: signal 0 only asks whether the process is there.
+    within("its filter still runs", &mut || unsafe {
+        libc::kill(filter, 0) != 0
+    });
+    // Nobody holds the index kept for the next one, and nothing of this one's own is left.
+    let held = std::fs::File::open(root.join(".git/cellix-index2.held")).unwrap();
+    held.try_lock().expect("it's held");
+    drop(held);
+    let left: Vec<_> = (std::fs::read_dir(root.join(".git")).unwrap())
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name.starts_with("cellix-index-"))
+        .collect();
+    assert_eq!(left, [""; 0]);
+    std::fs::write(root.join(".git/go"), "").unwrap();
+    assert_eq!(checkpoints(&root), "");
+}
+
+/// A prompt that begins as an option does is a prompt: its checkpoint is called by it (#398).
+#[cfg(unix)]
+#[test]
+fn a_prompt_that_reads_as_an_option_has_its_checkpoint() {
+    use std::io::Write;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    let asked = ["--warm", cellix_agent::checkpoint::SERVE];
+    for prompt in asked {
+        std::fs::write(root.join("notes.txt"), prompt).unwrap();
+        let input = serde_json::json!({"prompt": prompt, "cwd": root, "session_id": "s"});
+        let mut hook = Command::new(env!("CARGO_BIN_EXE_cellix"))
+            .args(["hook", "prompt"])
+            .current_dir(&root)
+            .env_remove("CELLIX_SIDE_QUESTION")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let mut asking = hook.stdin.take().unwrap();
+        asking.write_all(input.to_string().as_bytes()).unwrap();
+        drop(asking);
+        assert!(hook.wait().unwrap().success());
+    }
+    let saved = checkpoints(&root);
+    assert_eq!(saved.lines().collect::<Vec<_>>(), asked);
+}
+
+/// Runs the prompt hook of the program `exe` in `root`, with `path` before the PATH, if given.
+#[cfg(unix)]
+fn prompt_hook(
+    exe: &std::path::Path,
+    root: &std::path::Path,
+    session: &str,
+    path: Option<&std::path::Path>,
+) -> std::process::Child {
+    use std::io::Write;
+    let input = serde_json::json!({"prompt": session, "cwd": root, "session_id": session});
+    let mut command = Command::new(exe);
+    command
+        .args(["hook", "prompt"])
+        .current_dir(root)
+        .env_remove("CELLIX_SIDE_QUESTION")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null());
+    if let Some(first) = path {
+        let rest = std::env::var_os("PATH").unwrap_or_default();
+        let paths = std::iter::once(first.to_path_buf()).chain(std::env::split_paths(&rest));
+        command.env("PATH", std::env::join_paths(paths).unwrap());
+    }
+    let mut hook = command.spawn().unwrap();
+    let mut asking = hook.stdin.take().unwrap();
+    asking.write_all(input.to_string().as_bytes()).unwrap();
+    hook
+}
+
+/// Cellix under another name has the same limits: a copy waited for its checkpoint for ever
+/// (codex-review on #398).
+#[cfg(unix)]
+#[test]
+fn a_renamed_cellixs_hook_isnt_held_by_its_checkpoint() {
+    use std::time::{Duration, Instant};
+    let (_dir, root) = stuck_project();
+    let named = tempfile::tempdir().unwrap();
+    let exe = named.path().join("cellix-next");
+    std::fs::copy(env!("CARGO_BIN_EXE_cellix"), &exe).unwrap();
+    let mut hook = KillOnDrop(prompt_hook(&exe, &root, "one", None));
+    let began = Instant::now();
+    while hook.0.try_wait().unwrap().is_none() {
+        assert!(began.elapsed() < Duration::from_secs(20), "it's held");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(checkpoints(&root), "");
+    filled(&root);
+}
+
+/// Two agents' hooks: the first has its tree, and before it's done the other's is and that agent
+/// has written. The first's turn is logged later, by its line and its time, with a tree from
+/// before the other's work, so it isn't undone to, nor when the log is read again (codex-review
+/// on #398). Here the first's git waits as it makes the commit.
+#[cfg(unix)]
+#[test]
+fn a_hooks_checkpoint_another_hook_went_past_begins_no_turn() {
+    use cellix_review::tasks;
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    std::fs::write(root.join("notes.txt"), "the person's\n").unwrap();
+    let programs = tempfile::tempdir().unwrap();
+    let found = Command::new("sh")
+        .args(["-c", "command -v git"])
+        .output()
+        .unwrap();
+    let real = String::from_utf8(found.stdout).unwrap();
+    // Half a minute at most; by then it's too late for it anyway.
+    let script = format!(
+        "#!/bin/sh\ncase \" $* \" in *\" -t commit \"*) echo > '{0}/held'; n=0;\n\
+         while [ ! -e '{0}/go' ] && [ $n -lt 600 ]; do sleep 0.05; n=$((n+1)); done;; esac\n\
+         exec '{1}' \"$@\"\n",
+        programs.path().display(),
+        real.trim()
+    );
+    let wrapper = programs.path().join("git");
+    std::fs::write(&wrapper, script).unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let mut first = KillOnDrop(prompt_hook(exe, &root, "first", Some(programs.path())));
+    let began = Instant::now();
+    while !programs.path().join("held").exists() {
+        assert!(began.elapsed() < Duration::from_secs(30), "never held");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut other = KillOnDrop(prompt_hook(exe, &root, "other", None));
+    assert!(other.0.wait().unwrap().success());
+    std::fs::write(root.join("b.rs"), "by the other\n").unwrap();
+    std::fs::write(programs.path().join("go"), "").unwrap();
+    assert!(first.0.wait().unwrap().success());
+
+    let turns = || -> Vec<(String, bool)> {
+        let events = tasks::load(&root);
+        let tasks = tasks::tasks(&events, |_| None);
+        let turns = tasks.iter().flat_map(|task| task.turns());
+        let mut turns: Vec<_> = turns
+            .map(|t| (t.at, t.text.clone(), t.can_undo()))
+            .collect();
+        turns.sort();
+        turns
+            .into_iter()
+            .map(|(_, text, can)| (text, can))
+            .collect()
+    };
+    // The case itself: the first has a checkpoint, made in time, without the other's work, and
+    // comes last by its line and by its time.
+    let events = tasks::load(&root);
+    let logged = |name: &str| {
+        let (line, commit) = (events.iter().enumerate())
+            .find_map(|(line, event)| match event {
+                tasks::Event::Prompt { text, commit, .. } if text == name => {
+                    Some((line, commit.clone()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        (line, commit.expect("no checkpoint"))
+    };
+    let (first_line, held) = logged("first");
+    assert!(first_line > logged("other").0);
+    let files = Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["ls-tree", "-r", "--name-only", &held])
+        .output()
+        .unwrap();
+    let files = String::from_utf8(files.stdout).unwrap();
+    assert!(files.lines().any(|file| file == "notes.txt"), "{files}");
+    assert!(files.lines().all(|file| file != "b.rs"), "{files}");
+    let refused = [("other".to_string(), false), ("first".to_string(), false)];
+    assert_eq!(turns(), refused);
+    assert_eq!(turns(), refused, "read again");
+    // One nothing goes past can be undone.
+    let mut last = KillOnDrop(prompt_hook(exe, &root, "last", None));
+    assert!(last.0.wait().unwrap().success());
+    assert_eq!(turns()[2], ("last".to_string(), true));
+}
+
+/// Waits for the reading that follows a checkpoint with too little time to end, letting go of
+/// what holds a stuck project's git.
+#[cfg(unix)]
+fn filled(root: &std::path::Path) {
+    use std::time::{Duration, Instant};
+    std::fs::write(root.join(".git/go"), "").unwrap();
+    let began = Instant::now();
+    // Not looked at as it's made, or this would have it in place of what it waits for.
+    while !root.join(".git/cellix-index2.fill.held").exists() {
+        assert!(began.elapsed() < Duration::from_secs(30), "it never began");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_millis(200));
+    loop {
+        let slot = std::fs::File::open(root.join(".git/cellix-index2.fill.held"));
+        if slot.is_ok_and(|slot| slot.try_lock().is_ok()) {
+            return;
+        }
+        assert!(began.elapsed() < Duration::from_secs(90), "it never ended");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// A project that takes longer to read than a hook may wait has no checkpoint for its first
+/// prompt, and one for the next: it's read once the agent is at work (#398).
+#[cfg(unix)]
+#[test]
+fn a_slow_projects_next_prompt_has_a_checkpoint() {
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "filter.slow.clean", "sleep 0.5; cat"]);
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::write(root.join(".git/info/attributes"), "*.txt filter=slow\n").unwrap();
+    // Unchanged for long, so nothing has git read one twice.
+    let long_ago = SystemTime::now() - Duration::from_secs(3600);
+    for n in 0..16 {
+        let file = std::fs::File::create(root.join(format!("{n}.txt"))).unwrap();
+        file.set_modified(long_ago).unwrap();
+    }
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let mut first = KillOnDrop(prompt_hook(exe, &root, "first", None));
+    assert!(first.0.wait().unwrap().success());
+    filled(&root);
+    assert_eq!(checkpoints(&root), "", "the first had too little time");
+    let mut next = KillOnDrop(prompt_hook(exe, &root, "next", None));
+    assert!(next.0.wait().unwrap().success());
+    assert_eq!(checkpoints(&root).trim(), "next");
+    let tree = git(
+        &root,
+        &["for-each-ref", "--format=%(objectname)", "refs/cellix/"],
+    );
+    let files = git(&root, &["ls-tree", "-r", "--name-only", tree.trim()]);
+    assert_eq!(
+        files.lines().filter(|file| file.ends_with(".txt")).count(),
+        16
+    );
+}
+
+/// The same where there was a checkpoint and every file has changed since: they're read again for
+/// the next, or each prompt from then on would run out of time over them (codex-review on #398).
+#[cfg(unix)]
+#[test]
+fn a_slow_projects_changed_files_are_in_the_checkpoint_after_next() {
+    use std::io::Write;
+    use std::time::{Duration, SystemTime};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "filter.slow.clean", "cat"]);
+    std::fs::create_dir_all(root.join(".git/info")).unwrap();
+    std::fs::write(root.join(".git/info/attributes"), "*.txt filter=slow\n").unwrap();
+    let written = |words: &str, ago: u64| {
+        for n in 0..16 {
+            let mut file = std::fs::File::create(root.join(format!("{n}.txt"))).unwrap();
+            file.write_all(words.as_bytes()).unwrap();
+            let moment = SystemTime::now() - Duration::from_secs(ago);
+            file.set_modified(moment).unwrap();
+        }
+    };
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_cellix"));
+    let prompt = |label: &str| {
+        let mut hook = KillOnDrop(prompt_hook(exe, &root, label, None));
+        assert!(hook.0.wait().unwrap().success());
+    };
+    written("old words\n", 3600);
+    prompt("first");
+    assert_eq!(checkpoints(&root).trim(), "first");
+    git(&root, &["config", "filter.slow.clean", "sleep 0.5; cat"]);
+    written("new words\n", 1800);
+    prompt("second");
+    filled(&root);
+    assert_eq!(checkpoints(&root).trim(), "first", "too little time");
+    prompt("third");
+    let format = "--format=%(objectname) %(contents:subject)";
+    let made = git(&root, &["for-each-ref", format, "refs/cellix/"]);
+    let third = made.lines().find_map(|line| line.strip_suffix(" third"));
+    let third = third.expect("no checkpoint");
+    for n in 0..16 {
+        let words = git(&root, &["show", &format!("{third}:{n}.txt")]);
+        assert_eq!(words.trim(), "new words", "{n}.txt");
+    }
+}

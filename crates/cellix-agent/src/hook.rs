@@ -2,11 +2,11 @@
 //! so with no Cellix running every kind quietly does nothing but keep its checkpoints.
 
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use cellix_review::tasks::{self, Event};
-use cellix_review::{Comment, Thread, threads};
+use cellix_review::{Comment, Saved, Thread, threads};
 use serde_json::{Value, json};
 
 use crate::{AgentEvent, AgentState, TestRun, request, socket_path};
@@ -82,10 +82,10 @@ pub const HELPER_ENDED: &str = "Helper ended";
 pub const COMPACTING: &str = "Compacting its context";
 /// What an agent says while it compacts its context because it was asked to (`/compact`).
 pub const COMPACTING_ASKED: &str = "Compacting its context, as asked";
-/// How long the prompt hook waits for its checkpoint. An agent gives a hook a fixed time and
-/// drops what it says after that, comments included, and a first checkpoint of a large tree
-/// can take longer; past this it finishes on its own.
-const CHECKPOINT_WAIT: Duration = Duration::from_secs(3);
+/// How long the prompt hook waits for the log.
+const LOG_WAIT: Duration = Duration::from_secs(1);
+/// How long a hook waits for git to say where the project's top is.
+const TOP_WAIT: Duration = Duration::from_secs(2);
 
 /// Commands whose results belong beside the diff.
 const TEST_COMMANDS: [&str; 13] = [
@@ -158,23 +158,30 @@ fn roots(input: &Value) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_default();
-    workspaces(&cwd)
+    let cwd = dunce::canonicalize(&cwd).unwrap_or(cwd);
+    let top = cellix_review::top_within(&cwd, TOP_WAIT);
+    folders(cwd, top)
 }
 
 /// The folders a Cellix for `folder` might be serving: it, then its repository's root.
 pub fn workspaces(folder: &std::path::Path) -> Vec<PathBuf> {
     let cwd = dunce::canonicalize(folder).unwrap_or_else(|_| folder.to_path_buf());
-    let mut roots = vec![cwd.clone()];
     let top = Command::new("git")
         .arg("-C")
         .arg(&cwd)
         .args(["rev-parse", "--show-toplevel"])
         .output();
-    if let Ok(output) = top
-        && output.status.success()
-    {
-        let text = String::from_utf8_lossy(&output.stdout);
-        let top = PathBuf::from(text.trim());
+    let top = top
+        .ok()
+        .filter(|output| output.status.success())
+        .map(|output| PathBuf::from(String::from_utf8_lossy(&output.stdout).trim()));
+    folders(cwd, top)
+}
+
+/// The folder an agent works in, then its repository's `top` where that's known.
+fn folders(cwd: PathBuf, top: Option<PathBuf>) -> Vec<PathBuf> {
+    let mut roots = vec![cwd];
+    if let Some(top) = top {
         // git on Windows writes `C:/x`, and the socket is found by the path as Cellix has it.
         let top = if cfg!(windows) {
             dunce::canonicalize(&top).unwrap_or(top)
@@ -738,9 +745,13 @@ fn label(prompt: &str) -> String {
     label
 }
 
-fn on_prompt(roots: &[PathBuf], input: &Value) -> Option<String> {
+fn on_prompt(roots: &[PathBuf], input: &Value, began: Duration) -> Option<String> {
     if let Some(root) = roots.first() {
         let prompt = input["prompt"].as_str().unwrap_or("Prompt");
+        // Its own name: a session, or none, can have several prompts at once.
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        let since = since.unwrap_or_default().as_nanos();
+        let attempt = format!("{}-{since}", std::process::id());
         // The newest thread now, so the task view can tell which were made during this turn.
         let event = project_root(roots).map(|log| {
             let threads = threads::load(&log)
@@ -753,10 +764,25 @@ fn on_prompt(roots: &[PathBuf], input: &Value) -> Option<String> {
                 text: tasks::clip_prompt(prompt),
                 commit: None,
                 threads,
+                attempt: Some(attempt.clone()),
             };
             (log, event)
         });
-        checkpoint_briefly(root, &label(prompt), event);
+        // Said before the checkpoint, so the log tells whether another prompt went past it. With
+        // that not written it can't be told, and a checkpoint that may be too old is none.
+        let begins = event.as_ref().is_none_or(|(log, _)| {
+            let (log, attempt) = (log.clone(), attempt.clone());
+            let at = tasks::now();
+            briefly(move || tasks::record(&log, &Event::Begins { at, attempt }).is_ok())
+        });
+        let saved = if begins {
+            crate::checkpoint::ask(root, &label(prompt), began)
+        } else {
+            Saved::No
+        };
+        if let Some((log, event)) = event {
+            log_briefly(log, event, saved);
+        }
     }
     let prompt = input["prompt"].as_str().unwrap_or("");
     tell_asked(
@@ -849,44 +875,29 @@ fn on_tool_context(roots: &[PathBuf], input: &Value, done: bool) -> Option<Strin
     Some(output.to_string())
 }
 
-/// Checkpoints in a process of its own, waiting at most `CHECKPOINT_WAIT` for it. That process
-/// also logs the prompt for the task view, with the checkpoint it took.
-fn checkpoint_briefly(root: &Path, label: &str, prompt: Option<(PathBuf, Event)>) {
-    // Only the real binary has a `checkpoint` command; a test runs it here instead.
-    let exe = std::env::current_exe()
-        .ok()
-        .filter(|exe| exe.file_stem().is_some_and(|stem| stem == "cellix"));
-    let Some(exe) = exe else {
-        let prompt = prompt.as_ref().map(|(log, e)| (log.as_path(), e.clone()));
-        tasks::checkpoint_prompt(root, label, prompt);
-        return;
+/// Logs a prompt with what came of its checkpoint.
+fn log_briefly(log: PathBuf, prompt: Event, saved: Saved) {
+    // An unsure one is named too: an undo looks for it, and goes by none it can't find.
+    let turn = match saved {
+        Saved::Yes(turn) | Saved::Unsure(turn) => Some(turn),
+        Saved::No => None,
     };
-    let mut command = Command::new(exe);
-    command.args(["checkpoint", label]);
-    if let Some((log, event)) = &prompt {
-        command.env(tasks::ROOT_VAR, log).env(
-            tasks::EVENT_VAR,
-            serde_json::to_string(event).unwrap_or_default(),
-        );
-    }
-    command
-        .current_dir(root)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    // Its own group, so it isn't stopped with the hook that started it.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let Ok(mut child) = command.spawn() else {
-        return;
-    };
-    let started = Instant::now();
-    while started.elapsed() < CHECKPOINT_WAIT {
-        if !matches!(child.try_wait(), Ok(None)) {
-            return;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    briefly(move || {
+        tasks::log_sent(&log, prompt, turn.as_ref());
+        true
+    });
+}
+
+/// Does what writes to the log, and says whether it's done, waiting `LOG_WAIT` at most: a disk
+/// that hangs mustn't hold the prompt, nor the comments that go with it.
+fn briefly(work: impl FnOnce() -> bool + Send + 'static) -> bool {
+    let (done, waits) = std::sync::mpsc::channel();
+    let started = std::thread::Builder::new()
+        .name("prompt-log".into())
+        .spawn(move || {
+            let _ = done.send(work());
+        });
+    started.is_ok() && waits.recv_timeout(LOG_WAIT).unwrap_or(false)
 }
 
 /// Holds a plan until the reviewer decides, and gives back the verdict and any text with it.
@@ -1731,6 +1742,8 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
     if side {
         return None;
     }
+    // A prompt's checkpoint has its time from here, finding the project included.
+    let began = crate::checkpoint::clock();
     // Without its details this can't be told from a stray call, and nothing here should
     // guess which project it's about, least of all from the folder it happens to run in.
     let mut input: Value = serde_json::from_str(stdin).ok()?;
@@ -1761,10 +1774,10 @@ fn handle_as(agent: &str, kind: &str, stdin: &str, side: bool) -> Option<String>
         }
         // Cursor holds the prompt until its hook says it may go on.
         "prompt" if agent == "Cursor" => {
-            on_prompt(&roots, &input);
+            on_prompt(&roots, &input, began);
             return Some(json!({"continue": true}).to_string());
         }
-        "prompt" => return on_prompt(&roots, &input),
+        "prompt" => return on_prompt(&roots, &input, began),
         // OpenCode's plugin says so as it starts on something, and when a question is answered.
         "working" => tell(&roots, &input, AgentState::Working, "Working"),
         "plan" if agent == "Gemini" => return on_gemini_plan(&roots, &input),

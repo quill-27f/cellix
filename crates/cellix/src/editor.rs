@@ -651,6 +651,24 @@ impl Taken {
     }
 }
 
+/// Whether the page of these `rows` hides the marks a line begins with, if there are any.
+fn hides(rows: &[Row], marks: std::ops::Range<usize>) -> bool {
+    let mut shown = rows.iter().flat_map(|row| &row.glyphs);
+    !marks.is_empty() && !shown.any(|g| g.at.is_some_and(|at| marks.contains(&at)))
+}
+
+/// How many characters these ranges cover, in the order they start: one that two of them hold
+/// counts once.
+pub(crate) fn covered(ranges: impl Iterator<Item = (usize, usize)>) -> usize {
+    let (mut count, mut till) = (0, 0);
+    for (from, to) in ranges {
+        let from = from.max(till);
+        count += to.saturating_sub(from);
+        till = till.max(to);
+    }
+    count
+}
+
 /// `text` with `end` for each `\n`, and where the place `at` in it is then.
 fn ending_so(text: &str, at: usize, end: &str) -> (String, usize) {
     let ends = text.chars().take(at).filter(|c| *c == '\n').count();
@@ -1954,12 +1972,19 @@ impl Editor {
         (self.line_text(line), rope.line_to_char(line))
     }
 
-    /// Enter on a page continues lists and quotes, and ends them on an empty item.
-    fn enter_on_page(&mut self) {
+    /// Enter on a page continues lists and quotes, and ends them on an empty item. A line of code
+    /// that begins as one does is neither.
+    fn enter_on_page(&mut self, area: Rect) {
         let (line, start) = self.line_of_head();
+        let marks = start..start + rendered::hidden_prefix(&line);
+        let intent = if hides(&self.page(area), marks) {
+            rendered::enter_intent(&line)
+        } else {
+            Intent::Plain
+        };
         let head = self.selections.primary().head;
         let at_end = head == start + line.chars().count();
-        match rendered::enter_intent(&line) {
+        match intent {
             Intent::Continue(marker) if at_end => {
                 let text = self.with_its_ends(&format!("\n{marker}"));
                 self.buffer.replace(&mut self.selections, &text);
@@ -2013,10 +2038,23 @@ impl Editor {
         places
     }
 
+    /// Where the marks start that a line begins with, if `head` is right behind them and the page
+    /// of these `rows` hides them. In a code block they're the code's own, and shown.
+    fn marks_before(&self, rows: &[Row], head: usize) -> Option<usize> {
+        let rope = self.buffer.rope();
+        // The page's lines end at a line feed alone.
+        let back = rope.chars_at(head).reversed();
+        let start = head - back.take_while(|c| *c != '\n').count();
+        let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
+        let line: String = rest.collect();
+        let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
+        (head == start + hidden && hides(rows, start..head)).then_some(start)
+    }
+
     /// Deletes what's selected `from` each place, or what's next to its caret. Backspace right
     /// after the marks a line starts with, which the page hides, takes those whole: a heading or
     /// a list item becomes a paragraph.
-    fn delete_on_page(&mut self, from: &Selections, forward: bool) {
+    fn delete_on_page(&mut self, rows: &[Row], from: &Selections, forward: bool) {
         let rope = self.buffer.rope();
         let mut ranges: Vec<(usize, usize)> = (from.iter())
             .map(|s| {
@@ -2026,17 +2064,9 @@ impl Editor {
                 if forward {
                     return (s.head, cellix_core::line_end::after(rope, s.head));
                 }
-                // The page's lines end at a line feed alone.
-                let back = rope.chars_at(s.head).reversed();
-                let start = s.head - back.take_while(|c| *c != '\n').count();
-                let rest = rope.slice(start..).chars().take_while(|c| *c != '\n');
-                let line: String = rest.collect();
-                let hidden = rendered::hidden_prefix(line.trim_end_matches('\r'));
-                if hidden > 0 && s.head == start + hidden {
-                    (start, s.head)
-                } else {
-                    (cellix_core::line_end::before(rope, s.head), s.head)
-                }
+                let marks = self.marks_before(rows, s.head);
+                let from = marks.unwrap_or_else(|| cellix_core::line_end::before(rope, s.head));
+                (from, s.head)
             })
             .collect();
         ranges.sort_unstable();
@@ -2092,7 +2122,9 @@ impl Editor {
             return;
         }
         let (line, start) = self.line_of_head();
-        if rendered::hidden_prefix(&line) > 0 {
+        let marks = start..start + rendered::hidden_prefix(&line);
+        // A line of code that begins as a heading or a list item does is neither.
+        if hides(&rows, marks) {
             self.buffer
                 .replace_range(&mut self.selections, start, start, "  ");
             self.selections.set_single(Selection::cursor(head + 2));
@@ -3389,10 +3421,11 @@ impl Editor {
                 Command::DeleteBackward | Command::DeleteForward => {
                     let forward = command == Command::DeleteForward;
                     let from = self.places_on_page(text_area);
+                    let rows = self.page(text_area);
                     if self.tracking {
-                        self.tracked_delete(&from, forward, true);
+                        self.tracked_delete(&from, forward, Some(&rows));
                     } else {
-                        self.delete_on_page(&from, forward);
+                        self.delete_on_page(&rows, &from, forward);
                     }
                     true
                 }
@@ -3409,7 +3442,7 @@ impl Editor {
                     true
                 }
                 Command::Newline => {
-                    self.enter_on_page();
+                    self.enter_on_page(text_area);
                     true
                 }
                 Command::Indent => {
@@ -3999,7 +4032,7 @@ impl Editor {
                 head: end,
                 goal: None,
             });
-            self.tracked_delete(&taken, false, false);
+            self.tracked_delete(&taken, false, None);
             return;
         }
         self.buffer
@@ -4072,25 +4105,47 @@ impl Editor {
         }
     }
 
-    fn toggle_lines(&mut self, format: Format) {
+    /// Makes the selected lines what `format` says, or takes that back. On a page a line of code
+    /// stays as it is: it's no paragraph, and what it begins with is its own. False where all of
+    /// them are code.
+    fn toggle_lines(&mut self, format: Format) -> bool {
         self.stand_whole();
         let primary = self.selections.primary();
         let rope = self.buffer.rope();
         let first = rope.char_to_line(primary.start());
         let last = rope.char_to_line(primary.end());
+        let code = if self.rendered {
+            let lines: Vec<String> = (0..rope.len_lines()).map(|n| self.line_text(n)).collect();
+            let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+            rendered::code_lines(&lines)
+        } else {
+            vec![false; rope.len_lines()]
+        };
+        if code[first..=last].iter().all(|code| *code) {
+            return false;
+        }
         let start = rope.line_to_char(first);
         let end = rope.line_to_char(last) + self.line_text(last).chars().count();
-        let mut text = Vec::new();
-        for line in first..=last {
-            let line = self.line_text(line);
-            let (drop, add) = Self::next_prefix(format, &line);
-            text.push(format!("{add}{}", &line[drop..]));
+        let mut text = String::new();
+        for (index, code) in (first..).zip(&code[first..=last]) {
+            let line = self.line_text(index);
+            let (drop, add) = if *code {
+                (0, String::new())
+            } else {
+                Self::next_prefix(format, &line)
+            };
+            text += &add;
+            text += &line[drop..];
+            // Each keeps the end it had.
+            if index < last {
+                text += &self.end_of_line(index);
+            }
         }
-        let text = text.join("\n");
         self.buffer
             .replace_range(&mut self.selections, start, end, &text);
         let at = start + text.chars().count();
         self.selections.set_single(Selection::cursor(at));
+        true
     }
 
     /// Wraps the word or selection in a command, or takes it back out.
@@ -4202,11 +4257,13 @@ impl Editor {
         }
     }
 
-    pub fn format(&mut self, format: Format, area: Rect) {
+    /// Formats what's selected, or where the caret is. False where that's code, which no format
+    /// of a whole line is for.
+    pub fn format(&mut self, format: Format, area: Rect) -> bool {
         self.prepare_edit(area);
         if self.dialect() == Dialect::Latex {
             self.format_latex(format);
-            return;
+            return true;
         }
         match format {
             Format::Bold => self.toggle_inline("**"),
@@ -4217,8 +4274,9 @@ impl Editor {
             Format::Table => self.insert_table(3, 3),
             Format::Rule => self.insert_block("---", 3),
             Format::Link => self.make_link("https://"),
-            _ => self.toggle_lines(format),
+            _ => return self.toggle_lines(format),
         }
+        true
     }
 
     /// Makes the word or selection a link to `address`.
@@ -4750,7 +4808,7 @@ impl Editor {
         self.stand_whole();
         if self.tracking && self.rendered {
             // Where nothing is selected, nothing was copied either.
-            self.tracked_delete(&self.selections.clone(), false, false);
+            self.tracked_delete(&self.selections.clone(), false, None);
         } else {
             self.buffer.replace(&mut self.selections, "");
         }
@@ -4759,12 +4817,17 @@ impl Editor {
     /// Puts what's pasted, whose lines end in `\n`, at the caret or over what's selected, each
     /// line ending as the file's own do; as a suggestion if changes are being tracked.
     pub fn paste(&mut self, text: &str) {
-        self.stand_whole();
         let text = self.with_its_ends(text);
+        self.paste_as_is(&text);
+    }
+
+    /// The same, letter for letter: a line's end in a file's name is part of the name.
+    pub fn paste_as_is(&mut self, text: &str) {
+        self.stand_whole();
         if self.tracking && self.rendered {
-            self.tracked_type(&text);
+            self.tracked_type(text);
         } else {
-            self.buffer.replace(&mut self.selections, &text);
+            self.buffer.replace(&mut self.selections, text);
         }
     }
 
@@ -4872,10 +4935,11 @@ impl Editor {
         self.track(apart);
     }
 
-    /// Crosses out what's selected `from` each place, and what's next to each caret if they're to
-    /// take that too. The editor's own selections are only what an undo gives back.
-    /// Words a suggestion added simply go, since nobody has seen them yet.
-    fn tracked_delete(&mut self, from: &Selections, forward: bool, at_carets: bool) {
+    /// Crosses out what's selected `from` each place, and what's next to each caret on the page
+    /// of these rows, if there are any: without, a caret takes nothing. The editor's own
+    /// selections are only what an undo gives back. Words a suggestion added simply go, since
+    /// nobody has seen them yet.
+    fn tracked_delete(&mut self, from: &Selections, forward: bool, page: Option<&[Row]>) {
         let changes = self.changes();
         let mut takes: Vec<Take> = (from.iter())
             .map(|s| {
@@ -4888,9 +4952,8 @@ impl Editor {
                         Taken::Selected
                     },
                 };
-                let next = s.is_empty() && at_carets;
-                next.then(|| self.taken_at(s.head, forward, &changes))
-                    .flatten()
+                page.filter(|_| s.is_empty())
+                    .and_then(|rows| self.taken_at(rows, s.head, forward, &changes))
                     .unwrap_or(selected)
             })
             .collect();
@@ -4903,7 +4966,7 @@ impl Editor {
             let to = change.end - added_close.chars().count();
             let of_it =
                 |take: &&Take| take.how == Taken::Gone && from <= take.from && take.to <= to;
-            let gone: usize = takes.iter().filter(of_it).map(|t| t.to - t.from).sum();
+            let gone = covered(takes.iter().filter(of_it).map(|t| (t.from, t.to)));
             if gone > 0 && gone >= to - from {
                 takes.retain(|take| !of_it(&take));
                 takes.push(Take {
@@ -4985,8 +5048,14 @@ impl Editor {
     }
 
     /// What a caret at `head` takes of what's before it, or after it: a character, a line's end,
-    /// or all of an empty suggestion. None at the text's edge.
-    fn taken_at(&self, head: usize, forward: bool, changes: &[Change]) -> Option<Take> {
+    /// the hidden marks a line starts with, or all of an empty suggestion. None at the text's edge.
+    fn taken_at(
+        &self,
+        rows: &[Row],
+        head: usize,
+        forward: bool,
+        changes: &[Change],
+    ) -> Option<Take> {
         // Step over what's already crossed out, as the page shows it as gone.
         let settled = changes.iter().find(|c| {
             c.kind == Kind::Delete
@@ -5006,6 +5075,19 @@ impl Editor {
         let added = changes.iter().find(|c| {
             c.kind == Kind::Insert && (inner(c).contains(&at) || (!forward && head == c.end))
         });
+        // The marks go whole, as they do with nothing tracked: the page shows none of them, and
+        // with the space alone crossed out it's a heading no more, and shows its hashes.
+        if !forward && let Some(from) = self.marks_before(rows, head) {
+            let how = match added {
+                Some(change) if inner(change).contains(&from) => Taken::Gone,
+                _ => Taken::Next,
+            };
+            return Some(Take {
+                from,
+                to: head,
+                how,
+            });
+        }
         let (from, to, how) = match added {
             Some(change) if inner(change).is_empty() => (change.start, change.end, Taken::Gone),
             Some(change) => {

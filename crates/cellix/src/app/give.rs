@@ -443,7 +443,10 @@ impl App {
                         };
                         self.agent_call(asked, reply);
                     }
-                    None => self.dock.sessions[index].send_line(&prompt),
+                    None => {
+                        let sent = self.dock.sessions[index].send_line(&prompt);
+                        sent.map_err(|why| why.said(&name))?;
+                    }
                 }
                 name
             }

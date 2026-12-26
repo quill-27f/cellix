@@ -222,7 +222,8 @@ impl App {
                 MenuAction::Task(Act::ReviewTurn),
             ));
             items.push(
-                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn)).when(turn.can_undo()),
+                MenuItem::new("Undo Turn", MenuAction::Task(Act::UndoTurn))
+                    .when(turn.can_undo() && !page.log_behind),
             );
             // The whole tree back to before it, where anything came after.
             if page.turns_after() > 0 || !page.others_after().is_empty() {
@@ -322,10 +323,14 @@ impl App {
         page.reload();
     }
 
-    fn use_task_hit(&mut self, hit: Hit) {
+    pub(super) fn use_task_hit(&mut self, hit: Hit) {
         let Some(page) = &mut self.task_page else {
             return;
         };
+        // What's undone goes by the turns there are now, not as the page last read them.
+        if matches!(hit, Hit::UndoTurn | Hit::UndoFromHere) {
+            page.catch_up();
+        }
         match hit {
             Hit::Step(index) => page.choose(index),
             Hit::Previous => page.step_by(-1),
@@ -350,11 +355,18 @@ impl App {
                     return;
                 };
                 let Some(commit) = turn.commit.clone() else {
-                    self.say(
-                        "This folder isn't in git, so the turn has no checkpoint to go back to",
-                    );
+                    let why = if page.in_git {
+                        crate::acp::NO_CHECKPOINT
+                    } else {
+                        "This folder isn't in git, so the turn has no checkpoint to go back to"
+                    };
+                    self.say(why);
                     return;
                 };
+                if page.log_behind {
+                    self.say("This turn can't be undone yet: the log isn't written");
+                    return;
+                }
                 if turn.end_unsaved() {
                     self.say("This turn can't be undone: where it ended wasn't saved");
                     return;
@@ -364,6 +376,7 @@ impl App {
                 // The latest turn's work goes up to the tree as it is now, asked about: what
                 // comes while the question stands isn't its own (codex-review).
                 let root = page.root().to_path_buf();
+                let history = page.history();
                 let end = match &turn.until {
                     Some(until) => Some(until.clone()),
                     None => cellix_review::pin(&root, "Before undoing a turn"),
@@ -401,12 +414,14 @@ impl App {
                 if changes.len() > NAMED {
                     detail.push_str(&format!("\n  \u{2026}and {} more", changes.len() - NAMED));
                 }
+                detail.push_str("\n\nAnything you changed by hand in these files during that turn goes back too.");
                 let span = TurnSpan {
                     root,
                     at: turn.at,
                     start: commit,
                     end,
                     latest: turn.until.is_none(),
+                    history,
                 };
                 self.put_question(Confirm {
                     title: format!("Undo turn {}?", turn.number),
@@ -419,15 +434,19 @@ impl App {
                 });
             }
             Hit::UndoFromHere => {
+                let history = page.history();
                 let after = page.turns_after();
                 let others = page.others_after();
                 let Some(turn) = page.chosen_turn().cloned() else {
                     return;
                 };
                 let Some(commit) = turn.commit.clone() else {
-                    self.say(
-                        "This folder isn't in git, so the turn has no checkpoint to go back to",
-                    );
+                    let why = if page.in_git {
+                        crate::acp::NO_CHECKPOINT
+                    } else {
+                        "This folder isn't in git, so the turn has no checkpoint to go back to"
+                    };
+                    self.say(why);
                     return;
                 };
                 let title = match after {
@@ -443,23 +462,25 @@ impl App {
                         n => format!("{}'s {n} turns", crate::agents::tab_name(agent)),
                     })
                     .collect::<Vec<_>>();
-                // The detail has one line, so when other agents' work goes too, that's what
-                // it says.
+                // The person's own work isn't in any turn, so that it goes too is said first.
                 let detail = if also.is_empty() {
                     format!(
-                        "Files go back to how they were before \u{201c}{}\u{201d}. A checkpoint is kept, so you can redo.",
+                        "{ALL_SINCE} Files go back to how they were before \u{201c}{}\u{201d}. A checkpoint is kept, so you can redo.",
                         tasks::name_from(&turn.text)
                     )
                 } else {
                     format!(
-                        "This also undoes {} since then. A checkpoint is kept, so you can redo.",
+                        "{ALL_SINCE} This also undoes {} since then. A checkpoint is kept, so you can redo.",
                         also.join(" and ")
                     )
                 };
                 self.put_question(Confirm {
                     title,
                     detail,
-                    buttons: vec![("Undo", Choice::Undo(commit)), ("Cancel", Choice::Cancel)],
+                    buttons: vec![
+                        ("Undo", Choice::Undo(commit, history)),
+                        ("Cancel", Choice::Cancel),
+                    ],
                     selected: 0,
                 });
             }
@@ -525,7 +546,11 @@ impl App {
             return;
         };
         let Some(commit) = turn.commit else {
-            self.say("This folder isn't in git, so the turn has no checkpoint to compare with");
+            self.say(if page.in_git {
+                "This turn has no checkpoint, so there's nothing to compare it with"
+            } else {
+                "This folder isn't in git, so the turn has no checkpoint to compare with"
+            });
             return;
         };
         let root = page.root().to_path_buf();
@@ -543,6 +568,10 @@ impl App {
     }
 }
 
+/// What a question to put the whole tree back begins with.
+pub(super) const ALL_SINCE: &str =
+    "All file changes since this point will be undone, including yours.";
+
 /// The turn a question to undo it was about, as it stood then: where it began and ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct TurnSpan {
@@ -552,12 +581,23 @@ pub(super) struct TurnSpan {
     /// The next turn's checkpoint, or for the latest one saved as the question was put.
     pub(super) end: String,
     pub(super) latest: bool,
+    /// The prompts there were as it was asked (`tasks::identity`).
+    pub(super) history: u64,
 }
 
 impl TurnSpan {
     /// Whether the log still says so of it. By another turn begun since, it ended elsewhere.
     fn stands(&self) -> bool {
-        let tasks = tasks::tasks(&tasks::load(&self.root), tasks::plan_title);
+        // Its order, or that of one after it, isn't sure till the log is written.
+        if tasks::behind(&self.root) {
+            return false;
+        }
+        let events = tasks::load(&self.root);
+        // Another prompt may have a time before this one's, by another clock or one set back.
+        if self.latest && tasks::identity(&events) != self.history {
+            return false;
+        }
+        let tasks = tasks::tasks(&events, tasks::plan_title);
         let mut turns = tasks.iter().flat_map(|task| task.turns());
         let same =
             |turn: &&TurnStep| turn.at == self.at && turn.commit.as_deref() == Some(&self.start);
@@ -802,6 +842,7 @@ mod tests {
             text: text.into(),
             commit: None,
             threads: 0,
+            attempt: None,
         }
     }
 
@@ -1702,6 +1743,104 @@ mod tests {
         assert!(root.join("unpaid.rs").exists() && root.join("later.rs").exists());
     }
 
+    /// Putting the whole tree back takes what the person did by hand since then, before the
+    /// question and while it stands, and that's what the question begins with, from the page and
+    /// by the command alike (codex-review on #397).
+    #[test]
+    fn a_whole_tree_undo_says_first_that_the_persons_changes_go() {
+        for by_command in [true, false] {
+            let (dir, mut app) = worked_on();
+            let root = dir.path().canonicalize().unwrap();
+            fs::write(root.join("by-hand.rs"), "mine\n").unwrap();
+            app.run(Command::ShowAgentTask);
+            wait_for(&mut app, "Reject a refund");
+            if by_command {
+                app.run(Command::UndoTurn);
+            } else {
+                at_the_latest(&mut app);
+                app.use_task_hit(super::Hit::UndoFromHere);
+            }
+            let asked = app.asking.as_ref().expect("a question");
+            assert!(
+                asked.detail.starts_with(super::ALL_SINCE),
+                "{}",
+                asked.detail
+            );
+            fs::write(root.join("meanwhile.rs"), "mine too\n").unwrap();
+            app.answer_question(if by_command { "Undo Turn" } else { "Undo" });
+            let said = app.message.borrow().to_string();
+            assert!(said.contains("saved a point to redo"), "{said}");
+            for gone in ["by-hand.rs", "meanwhile.rs", "unpaid.rs"] {
+                assert!(!root.join(gone).exists(), "{gone} is there");
+            }
+            // The point to redo has them, and is what the command goes to next.
+            app.run(Command::UndoTurn);
+            app.answer_question("Undo Turn");
+            for back in ["by-hand.rs", "meanwhile.rs", "unpaid.rs"] {
+                assert!(root.join(back).exists(), "{back} isn't back");
+            }
+        }
+    }
+
+    /// A prompt that began once the question stood, and whose hook was killed: its agent works all
+    /// the same, so what it wrote stays and it's asked again, by the command and from the page
+    /// (codex-review on #398). Asked anew, it says that a turn without a checkpoint goes too.
+    #[test]
+    fn a_whole_tree_undo_asks_again_once_a_prompt_has_begun() {
+        for by_command in [true, false] {
+            let (dir, mut app) = worked_on();
+            let root = dir.path().canonicalize().unwrap();
+            app.run(Command::ShowAgentTask);
+            wait_for(&mut app, "Reject a refund");
+            if by_command {
+                app.run(Command::UndoTurn);
+            } else {
+                at_the_latest(&mut app);
+                app.use_task_hit(super::Hit::UndoFromHere);
+            }
+            assert!(app.asking.is_some());
+            let begins = Event::Begins {
+                at: tasks::now(),
+                attempt: "killed".into(),
+            };
+            tasks::record(&root, &begins).unwrap();
+            fs::write(root.join("b.rs"), "by the other agent\n").unwrap();
+            app.answer_question(if by_command { "Undo Turn" } else { "Undo" });
+            let said = app.message.borrow().to_string();
+            assert_eq!(said, "Could not undo: work went on since, so ask again");
+            assert!(root.join("b.rs").exists() && root.join("unpaid.rs").exists());
+            app.run(Command::UndoTurn);
+            let detail = app.asking.take().unwrap().detail;
+            assert!(detail.contains("no checkpoint of its own"), "{detail}");
+        }
+    }
+
+    /// A turn that went without a checkpoint says so where Undo would stand, not that the folder
+    /// isn't in git, and Undo Turn says what it would take with it (#397).
+    #[test]
+    fn a_turn_without_a_checkpoint_says_why_it_cant_be_undone() {
+        let (dir, mut app) = worked_on();
+        let root = dir.path().canonicalize().unwrap();
+        tasks::record(&root, &prompt(tasks::now(), "Went without one")).unwrap();
+        app.run(Command::ShowAgentTask);
+        wait_for(&mut app, "Went without one");
+        let text = wait_for(&mut app, "no undo, it has no checkpoint");
+        assert!(!text.contains("[Undo Turn]"), "{text}");
+        assert!(!text.contains("isn't in git"), "{text}");
+        for hit in [super::Hit::UndoTurn, super::Hit::UndoFromHere] {
+            app.use_task_hit(hit);
+            let said = app.message.borrow().to_string();
+            assert_eq!(said, "This turn has no checkpoint, so it can't be undone");
+            assert!(app.asking.is_none());
+        }
+        app.run(Command::UndoTurn);
+        let detail = app.asking.as_ref().unwrap().detail.clone();
+        assert!(
+            detail.contains("The last turn has no checkpoint of its own"),
+            "{detail}"
+        );
+    }
+
     /// What an undo leaves is listed whole, each file with its reason, where it can be read: the
     /// status line has the count. In a narrow window too; many are opened as text by Show All.
     #[cfg(unix)]
@@ -1783,18 +1922,29 @@ mod tests {
             text: "Add a currency field".into(),
             commit: None,
             threads: 0,
+            attempt: None,
         };
         tasks::record(&root, &codex).unwrap();
         app.run(Command::ShowAgentTask);
         wait_for(&mut app, "1 file +1 -0");
         click_on(&mut app, MouseKind::Right, "1  Add a refund route");
         click_on(&mut app, MouseKind::Left, "Undo From Here");
-        let text = screen(&app).text().replace('\n', " ");
+        // The question's own columns: beside it stands the page.
+        let area = app.confirm_area(app.asking.as_ref().expect("a question"));
+        let grid = screen(&app);
+        let mut text = String::new();
+        for y in area.y..area.bottom() {
+            text.extend((area.x..area.right()).map(|x| grid.cell(x, y).symbol.as_str()));
+            text.push(' ');
+        }
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(text.contains("Undo turn 1 and the one after it?"), "{text}");
-        let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
         assert!(
-            flat.contains("This also undoes Codex's turn since then."),
-            "{flat}"
+            text.contains(
+                "All file changes since this point will be undone, including yours. This also \
+                 undoes Codex's turn since then."
+            ),
+            "{text}"
         );
         press(&mut app, Key::Esc);
     }

@@ -132,7 +132,10 @@ impl App {
         let session = &mut self.dock.sessions[at];
         match action {
             Action::Key { key, mods } => session.key(cellix_wire::key_event(*key, *mods)),
-            Action::Paste(text) => session.paste(text),
+            Action::Paste(text) => {
+                let given = session.paste(text);
+                given.map_err(|why| why.said(&session.name))?;
+            }
             Action::Mouse {
                 kind,
                 column,

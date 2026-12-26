@@ -568,13 +568,16 @@ impl App {
         true
     }
 
-    /// What's pasted goes to the helper while peek is open. Returns whether it took it.
-    pub(super) fn peek_paste(&mut self, text: &str) -> bool {
-        let Some(index) = self.peeked() else {
-            return false;
+    /// What's pasted, files' names or any text, goes to the helper while peek is open, or it's
+    /// why that wasn't given it. None where it isn't for a helper.
+    pub(super) fn peek_paste(&mut self, text: &str, names: bool) -> Option<Result<(), String>> {
+        let index = self.peeked()?;
+        let helper = &mut self.dock.sessions[index];
+        let given = match names {
+            true => helper.paste_names(text),
+            false => helper.paste(text),
         };
-        self.dock.sessions[index].paste(text);
-        true
+        Some(given.map_err(|why| why.said(&helper.name)))
     }
 
     /// The helper gets a tab of its own, in front, and peek closes.

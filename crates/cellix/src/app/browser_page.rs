@@ -51,14 +51,27 @@ impl App {
                 "Review the web element {} on {}. {}",
                 comment.quote, comment.file, comment.text
             );
-            if let Some(tab) = session.acp.as_mut() {
+            let sent = if let Some(tab) = session.acp.as_mut() {
                 if !tab.acp.session.send(&prompt) {
                     tab.queued.push(prompt);
                 }
+                Ok(())
             } else {
-                session.send_line(&prompt);
+                session.send_line(&prompt)
+            };
+            match sent {
+                Ok(()) => self.say(format!("Comment sent to {name}")),
+                // Not lost: it waits as one does with no agent here.
+                Err(crate::dock::Unpasted::Unread) => {
+                    if let Ok(mut pending) = self.comments.lock() {
+                        pending.push(comment);
+                    }
+                    self.say(format!(
+                        "{name} hasn't read what was sent to it: comment queued for the next prompt"
+                    ));
+                }
+                Err(why) => self.say(why.said(&name)),
             }
-            self.say(format!("Comment sent to {name}"));
         } else if let Ok(mut pending) = self.comments.lock() {
             pending.push(comment);
             self.say("Comment queued for the next prompt");

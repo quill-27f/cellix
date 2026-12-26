@@ -99,6 +99,7 @@ pub fn create(at: &Path) -> io::Result<()> {
         text: "Check the methods section against the table it cites.".to_string(),
         commit: None,
         threads: 0,
+        attempt: None,
     };
     cellix_review::tasks::record(at, &prompt)?;
     crate::private::write(

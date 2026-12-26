@@ -357,7 +357,8 @@ impl<T> Default for Reading<T> {
 
 impl<T> Reading<T> {
     fn expired(&self, now: Instant) -> bool {
-        self.begun.is_some_and(|begun| begun + ABANDONED <= now)
+        self.begun
+            .is_some_and(|begun| begun + crate::waits(ABANDONED) <= now)
     }
 
     /// What waits behind an answer's bytes held here, which are dropped: they're no key.
@@ -617,7 +618,7 @@ impl<T> Replies<T> {
                 Step::Hold => {
                     let asked = self.asked.into_iter().chain(self.asked_cell);
                     let until = asked.map(|(until, _)| until).max();
-                    let next = now + PATIENCE;
+                    let next = now + crate::waits(PATIENCE);
                     self.held_at = Some((now, until.map_or(next, |until| until.max(next))));
                     self.top.held.push(item);
                 }
@@ -779,7 +780,7 @@ impl<T> Replies<T> {
         // Of one that has ended so, and whose ESC was another answer's. One end uses up one.
         let to_come = self.top.ended_by.is_none() && !self.top.spent;
         if self.top.state == State::Tail && to_come && bytes == [ESC] {
-            self.top.pressed = Some(now + PATIENCE);
+            self.top.pressed = Some(now + crate::waits(PATIENCE));
             return true;
         }
         let State::Body {
@@ -797,7 +798,7 @@ impl<T> Replies<T> {
         }
         self.whole.extend(self.top.begun);
         self.top.state = State::Tail;
-        self.top.pressed = Some(now + PATIENCE);
+        self.top.pressed = Some(now + crate::waits(PATIENCE));
         true
     }
 
@@ -958,7 +959,7 @@ impl<T> Replies<T> {
     /// to look then (`settle`), as nothing more may come.
     pub fn ends_by(&self) -> Option<Instant> {
         let begun = self.readings().filter_map(|one| one.begun).min();
-        begun.map(|begun| begun + ABANDONED)
+        begun.map(|begun| begun + crate::waits(ABANDONED))
     }
 
     /// Whether an answer's time was up and what has come since is looked through for its end.
@@ -1053,8 +1054,9 @@ impl<T> Replies<T> {
         let Some((at, until)) = self.held_at.filter(|_| self.holding()) else {
             return Duration::ZERO;
         };
-        let next = (at + PATIENCE).saturating_duration_since(now);
-        let next = next.min(PATIENCE).max(self.held_for(now));
+        let patience = crate::waits(PATIENCE);
+        let next = (at + patience).saturating_duration_since(now);
+        let next = next.min(patience).max(self.held_for(now));
         next.min(until.saturating_duration_since(now))
     }
 
@@ -1172,8 +1174,7 @@ pub fn owed() -> Option<Owed> {
 }
 
 /// Whether an earlier question's answers may still come, so a wait now may read them.
-#[cfg(unix)]
-pub(crate) fn owing(now: Instant) -> bool {
+pub fn owing(now: Instant) -> bool {
     OWING
         .lock()
         .is_ok_and(|owing| owing.until.is_some_and(|until| now < until))

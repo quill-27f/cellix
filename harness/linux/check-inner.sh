@@ -19,6 +19,10 @@ fi
 src=${CELLIX_CHECK_SRC:-/home/dev/src}
 out=${CELLIX_CHECK_OUT:-/out}
 cd "$src"
+# Unpacked before the lock was had, the files would be older than what the run before built while
+# this one waited, and cargo would take that run's artifacts as this tree's: an error that isn't
+# in the tree, or a false green. From here on nothing else builds in this target.
+find . -type f -exec touch {} +
 git init -q .
 git add -A
 git -c user.email=t@t -c user.name=t commit -qm tree

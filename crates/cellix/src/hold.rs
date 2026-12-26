@@ -20,8 +20,8 @@ pub(crate) use host::launched_for_test;
 pub(crate) use host::ran;
 #[cfg(unix)]
 pub(crate) use host::{
-    Again, connect_within as reach_host, job_of, left_aside, own_store, seen_ended, start_known,
-    stop_again, token_of,
+    Again, connect_within as reach_host, greets, job_of, left_aside, own_store, seen_ended,
+    start_known, stop_again, token_of,
 };
 pub use host::{
     Held, Keys, Moving, bring_back, claim_move, keep_to_move, keep_to_resume, keep_unsure,

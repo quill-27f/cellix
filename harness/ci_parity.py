@@ -59,8 +59,8 @@ def problems(ci, x):
     rest = [s for s in steps(check) if 'select(.passes and .where != "desktop")' in s]
     if not rest or "test.log" not in rest[0]:
         found.append("CI's check job doesn't prove every feature but Desktop's from its log")
-    if not re.search(r"^\s*- run: cargo test --workspace 2>&1 \| tee test\.log$", check, re.M):
-        found.append("CI's check job doesn't log `cargo test --workspace` whole into test.log")
+    if not re.search(r"^\s*- run: cargo test --workspace --no-fail-fast 2>&1 \| tee test\.log$", check, re.M):
+        found.append("CI's check job doesn't log `cargo test --workspace --no-fail-fast` whole into test.log")
     for name, loop in (("check", rest[:1]), ("desktop", proof[:1])):
         if loop and "exit 1; }" in loop[0]:
             found.append(f"CI's {name} job stops at the first feature missing; name them all")

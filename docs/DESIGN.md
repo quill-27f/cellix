@@ -3280,7 +3280,13 @@ path; a release (a window letting go, `Shutdown`, Restart, the end of a run) alw
 counts as kept only when what it read back holds every unsaved tab's whole text. A tab still
 loading, or one with no file, can't be, so the window keeps its question and the server stays,
 saying why, and a failed write is tried again each tick: a failure clears the mark, so a tick
-with nothing new writes again rather than take the last failure for kept. Only a process that read the folder's
+with nothing new writes again rather than take the last failure for kept. A tick never waits for
+the lock, as the thread it runs on reads the keys and draws: where another Cellix has it, the next
+tick tries again, a server stays till one has written, and after five seconds of that unsaved edits
+are said not to be on disk. A release waits for it, since it says they are. A tick that went
+without the lock is no save under way: where the loop is then stuck before it claims the end, as in
+a write to a terminal that isn't read, the stop's watch ends Cellix after two seconds with the last
+copy that was written. Only a process that read the folder's
 kept edits writes them: a `--wait` editor never does, and a `state.json` that can't be read is
 never taken for none. One that's damaged, or was kept for another folder, is moved aside under
 its own name first, and if that fails nothing is written over it, the read and the move under
@@ -3958,6 +3964,67 @@ name, as a prompt hook does, on a thread, with the prompt held until it's taken 
 what the turn changes falls in its own span and Review puts it down to this agent; a write through
 Cellix is also logged as its change. A message sent while a turn runs waits and goes when it
 ends.
+
+A checkpoint that takes long, as the first of a large project, is worth the wait, as Undo needs
+it; one that never ends, behind a filter or a disk that hangs, must not hold the prompt for ever
+(#397). After 1 s the status line says a checkpoint is being saved, after 3 s it offers Send
+Without It beside Stop, and after 20 s the prompt goes without it by itself. The checkpoint's git
+is then ended, with what it started (`cellix_review::Stop`), and a late one never made: it would
+hold the agent's first changes as if they had been there before. The conversation says once that
+the turn has no checkpoint, so it can't be undone, and the Task page and Undo Turn say the same.
+One whose git was ended as it named it is looked for; not found out about either, it's said to be
+unconfirmed, and logged, as its tree is from before the prompt and Undo goes by none it can't
+find. The tab alone decides that a prompt goes, as it sends it, and the log is written after, in
+order, on a thread of its own (`InOrder`): no disk stands between the decision and the sending.
+A prompt is in the history from the moment the agent's input has it (`tasks::say_sent`), stamped
+then, and `tasks::load` gives it with the log's until the log has it: the turn before it has ended
+for every undo, at the question and at the yes, though the log is slow or can't be written.
+Quitting waits a second for the log, so on a disk that hangs its last lines can be lost.
+An agent in a terminal begins as its prompt hook comes back, which can't wait as long: some give a
+hook 10 s and drop its comments after. So a hook's checkpoint has 3 s from when the hook began, and
+one that isn't done by then is never made (#398). A process of its own takes it
+(`cellix_agent::checkpoint`), as somebody has to stay to end git. It has the moment itself, on a
+clock both read alike, and looks at it before each git, so started late or stopped and carried on it
+makes nothing; nor does it once its hook is gone, whose end of the pipe it watches. The hook logs
+the prompt, once, as it comes back, with that time. Before the checkpoint it logs that it begins
+(`Event::Begins`, with a name both lines have): another prompt's line between the two went past it,
+and then the checkpoint, from before that agent's work, begins no turn, however well it went. One
+that began and has no prompt was killed, and neither turn around it is undone by itself. Finding
+the project's top has 2 s of those 3; what the hook asks Cellix has a limit of its own, and reading
+the comments has none.
+
+A checkpoint has no file that git ignores, or one over 10 MB, unless the project tracks it. Git asks
+for the rules as it begins and then reads, so what it reads for a checkpoint goes to a folder of
+objects of its own (`history.rs`'s `Store`). Once it's read, what's tracked, ignored and too large is
+asked again, and only the words of files that still belong are put among the project's own objects,
+by the index's entries (#406). The index is kept for the next checkpoint only after that.
+
+A checkpoint that runs out of time, a hook's or a tab's, ends its git, and what that had read is
+lost, so a project that takes longer to read would never have one. Once the prompt has gone the
+project is read for the next (`history/fill.rs`): into the index checkpoints keep and nothing else,
+at low priority, up to 1,000 files or 32 MB at a time, each part kept once it's done and dated from
+before it began. What may have changed since the last checkpoint is read again too, and first taken
+out of the index, so that can be dated afresh: by an old date git reads every newer file once more.
+Each part asks git what's tracked and what's ignored once it has the index, and again once it's
+read, and leaves out a file that changed meanwhile, by its size, its dates and when it was last
+touched. What was read before is looked for among git's objects first, as nothing refers to it till
+there's a checkpoint. From then on git goes by size and date: with `core.trustctime` off, a change
+of the same length whose old date was put back is one neither git nor a checkpoint sees. A tracked
+file over 32 MB is a part of its own.
+A prompt gets the index between two parts. A part that takes 2 minutes, with its wait and its
+listings, is ended and the pass with it, and the pass at 10. One runs in a repository at a time,
+all its worktrees counted, never where the system doesn't say how much room there is, nor with
+under 5 GB free to begin or 2 GB to go on.
+
+A checkpoint that another prompt sent from the same Cellix went past begins no turn, however well
+git ended (`tasks::Began`): it can be from before that one's changes. The two turns can't be undone
+one by one then. Nor can one whose order is in doubt: a log's lines are in the order they were
+sent, and where the times say another, as after a clock was set back, a turn's end counts as not
+saved. The log is written strictly in that order, so a prompt that can't be written holds back those
+after it, and while one waits no turn is undone by itself. A question's yes goes by which prompts there are (`tasks::identity`), not by their times. The
+whole tree's undo begins by saying that all file changes since that point go, the person's too.
+Esc or Stop while the prompt is held takes it back unsent: its words are in the box again, then
+those of the messages that waited behind it, in order, then what was being written.
 
 The workspace server owns the conversation, including its draft, pending ask and file review.
 Desktop draws cards, controls and the field in the side pane beside the file. The terminal
@@ -5156,16 +5223,21 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
 - **Machine** (#381): how busy this machine is and whose work it is, from readings taken while
   the page is up. A headline says whether memory is short and which job holds the most; a
   picture gives the machine's memory, or its cores, an area each to every workspace (past six,
-  the small ones are one "N more"), everything that isn't Cellix's, and what's free, the area of
-  the largest job showing what it's made of; then the totals, and a list of workspaces, their
-  agents and jobs. An area too small for its name says it under the pointer, and a press picks
-  its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
+  the small ones are one "N more"), to each Linux box here, to what's in no workspace, to
+  everything else, and to what's free, the workspace with the largest job showing what it's made of,
+  each piece by name and two or more too small for one together as "N more"; then the totals, and a list
+  of workspaces, their agents and jobs, and of all the rest, so that nothing that runs is left out
+  (#390). Of what's held, no piece is drawn wider than one that holds more: each is as wide as its share,
+  and words stand where they fit: its name and size, else its name, else its size, which keeps its
+  "at least" or "about". What's free or idle keeps its true share, so where the sizes add up
+  to more than there is, a held piece can be narrower than it. Inside a workspace the job the headline is about stays out of "N more" while
+  its name fits, and is widened for it only where no part there holds more. An area too small for its
+  name says it under the pointer, and a press picks its row. While the pointer is on the list or a row is picked, its rows stand: an ended one stays,
   greyed, nothing opens by itself and what's new waits, and a press acts only on what the window
   showed at that place. What the system doesn't say is
-  "not known", a part is "at least", what isn't Cellix's is "about", and none of them is 0. Where
-  what the workspaces are charged with comes to all that's used or more, as compressed and swapped
-  memory can, what isn't Cellix's is not known, the free area keeps its true share while the rest
-  share what's left, and where they pass it a line says these sizes add up to more than what's in use, and what can make them: the two are read apart, so no reason is stated as found. A narrow page says the first half alone. A charge more
+  "not known", a part is "at least", the CPU of everything else is "about", and none of them is 0. The
+  free area keeps its true share while the rest share what's left, and where they come to more than
+  what's in use, as compressed and swapped memory can, a line says these sizes add up to more than what's in use, and what can make them: the two are read apart, so no reason is stated as found. A narrow page says the first half alone. A charge more
   than twice what's in memory at the moment says that too, on its row and in the headline. Colour
   says only what's short. A session's row, and the headline where memory is short, has Go to Tab, which goes
   to its workspace and brings its tab forward, by the message the Agents list sends. A job Cellix may stop has Stop…,
@@ -5182,7 +5254,11 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   keyboard, and Stop takes no key or press before the window has shown that question, with Stop
   where it is, as long as other dangerous questions stand; another tab takes it down; where the
   window has no room for all of its words there is no Stop; and a job that has ended, changed its
-  workspace or session, or can no longer be stopped, is left alone and the status bar says which. Up and Down pick a row, Enter opens or shuts a workspace,
+  workspace or session, or can no longer be stopped, is left alone and the status bar says which. A job with no
+  Stop says why on its row while picked or pointed at; where that doesn't fit, as on a narrow page,
+  it's a line of its own under the row, there all the time, so it covers no row and moves none. While rows are held, a new reason too long for the room that's
+  held waits for the next laying out, also on a picked job that had none. Up and Down pick a row,
+  Enter opens or shuts a workspace,
   goes to a session's tab or asks about a job, m and c draw by memory or cores, and Escape lets
   the row go before it goes back. Terminal only so far.
 - **Notifications**: what needs the person (permission, a question, a plan, and what Compass
@@ -8394,8 +8470,7 @@ gives what each workspace, agent and job costs. Two rules stand over it.
   are known by names that begin with `cellix`, and a look for workspaces stands for ten seconds.
 
 Every way a server or a host can be seen, and what's said for it (`machine/seen_tests.rs`, a test a
-row). *A part* means that the page says so, that what isn't Cellix's isn't known, and that it's all
-asked again at the next reading. A process is accounted for only where it's the one that answers:
+row). *A part* means that the page says so, and that it's all asked again at the next reading. A process is accounted for only where it's the one that answers:
 any other that says it serves the same folder or socket makes it a part. Whose cache a server has is
 told once for each process in a look (`Caches`), by what it said itself, else by `HOME` and
 `XDG_CACHE_HOME` in its environment; a host's by its socket's path. Links are followed, and where a
@@ -8425,13 +8500,84 @@ path can't be, it isn't known.
 | A process whose environment names a session that isn't known | | The workspace's alone, however old it is: never a session's or a job's, and never proof for a stop |
 | Started after the look | Looked for once more, and then a part | The same |
 
-What isn't Cellix's is the machine's less all of Cellix's, and isn't known while any of ours isn't. Nor is its memory where
-ours come to all that's used or more, which they can: macOS charges a process with what it has compressed
-or in swap too, and on Linux what processes share is counted in each. It's never said to be nothing then. A load also has what's in memory at this moment
+**Every process has one owner, and what's said to be nobody's is only what's known to be** (#390).
+Each that the table has is counted once (`machine::whose`), by the first of these that says:
+
+1. the Linux box it is or is under, the outermost of them;
+2. the nearest server, host or held program, itself or over it, in a workspace or in none;
+3. whom it, or the nearest over it, was seen to be under at an earlier reading;
+4. the session that its environment names, or that of the nearest over it, where it's no older than
+   that session;
+5. the workspace whose folder it's in, the deepest that holds it.
+
+Where none of them says, and what's at the top of its line was started by a process that's there and
+couldn't be read, it can't be told whose it is. All others are Everything else.
+
+- What's in no workspace that's known has one row: the hosts and servers that run and are in none,
+  with what they run, and what can't be told. Its name says what it holds, "Cellix sessions not
+  placed", or servers, or processes; with any that can't be told it's "Processes not placed", as
+  nothing says those are Cellix's.
+- What was seen under a session is its workspace's after the session or its host has gone, for as
+  long as that workspace is in the list, and else in none. What was under a host in no workspace is
+  its workspace's from when that has one.
+- A name in an environment is less: another session can have the same socket later. The environment
+  is read once for each process, and which session its socket means is asked anew at each reading,
+  by the oldest that was seen to hand the name on. Kept are the socket, that oldest, and where the
+  name last put the process. This is for showing, and never proof for a stop.
+- What's known of a process is kept till a list of all processes lacks it, or its number is
+  another's. One that couldn't be read is still there. One that can never be read, as a hidden one
+  on Linux, keeps nothing of those that are gone.
+- Everything else has the memory its own processes are charged with, added up as a workspace's is.
+  What's in use less all of Cellix's would be wrong: macOS charges a process with what it has
+  compressed or in swap too, and on Linux what's shared is counted in each, so Cellix's alone can
+  come to more than is in use. Its CPU is what's left of the machine's, so programs that ran only a
+  moment are in it, whoever's they were. It isn't known where something couldn't be read, nor where
+  the two, read a moment apart, don't fit.
+
+**A Linux box on this machine**, a Mac, has a row and an area of its own, with what its virtual
+machine costs here, and no Stop. It's told by what its process was started as, and by all of its
+marks at once (`machine/boxes.rs`): Vitrine's by the path in this user's Vitrine folder it was
+started by, its program and its first argument; OrbStack's by its program and its first argument.
+The marks count only where the process is still the same one after they were read. Nothing is run in
+a box or asked of it.
+
+**What's open here and isn't in the reading** is listed too, in Desktop (`desktop/src/away.rs`): each
+with why it has no numbers, and none in any sum. A workspace on this machine that the reading lacks
+stands after the workspaces; one on another machine under "On other machines"; and one in a box here
+under that box, only where the box's ID says so. Desktop asks its own Vitrine for the ID of the
+machine by name (`vitrine inspect --json`, which only reads, 3 s at most), once for each host as a
+bookmark spells it, its user too, each time the page is opened, and only where a Vitrine box shows.
+No name is proof. Open on its row brings its tab forward; a press on the row picks it.
+
+A load also has what's in memory at this moment
 (`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
 All hosts and servers are asked side by side, a host given half a second and a server at most two
-halves, one for what it says and one for who it is. Nothing is stopped from here
-yet, and Cellix ends nothing by itself.
+halves, one for what it says and one for who it is. Cellix ends nothing
+by itself.
+
+**A job can be stopped from the terminal's page**, once the person has said yes to what would end
+(`machine/offer.rs`, `machine/stop.rs`). In doubt nothing is offered, and nothing is sent.
+
+- Stop… stands only where the reading is whole, the job's host has proven itself by its token, the line
+  of parents up to the session's program is there now, and each process of the job is this user's and
+  a known tool, by the file it runs and where that's installed. One host anywhere that can't be proven
+  turns every Stop off. An interpreter, a program cargo built, its tests too, or anything of Cellix's
+  turns it off for the whole job, and the job says why in its place. A Linux without pidfd offers none,
+  and neither does Desktop, whose reader takes no orders.
+- A job is offered whole or not at all, never one of its commands, and all of it has to pass before the
+  first signal. That's no promise that all of it ends: once the top was asked, a process that has
+  changed is skipped, and what's left after 10 seconds isn't asked. Both are counted in what's said.
+- The question names what's asked to end by the files that really run, and is tied to them by a digest:
+  where the job runs something else by the time of the answer, nothing is sent, and the person is told
+  to press Stop again. The compilers under a build are the exception: they're agreed to as a group,
+  "cargo's compilers", and which of them run can change between the question and the answer.
+- The first signal goes within 5 seconds of the answer or not at all. It's SIGTERM, to one process at a
+  time, the top first, each looked at again right before; never to a group, never SIGKILL, and with no
+  second try. What was seen to end, still runs, was skipped or can't be told is counted apart. What
+  isn't known to have ended stays in Notifications.
+- **What stays open:** between that last look and the signal a process can become another program by an
+  exec. On Linux a pidfd holds the process, not what it runs. macOS has no such handle, so in that moment
+  the number could be another process's. What a job starts after the last look isn't asked to end.
 
 The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
 only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as

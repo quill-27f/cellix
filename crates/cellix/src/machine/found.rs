@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
-use super::{Place, Proc, ProcId, Reading, Session, Unknown};
+use super::{Place, Proc, ProcId, Reading, Session, Stray, StrayIs, Unknown};
 
 /// What a look for workspaces found.
 #[derive(Clone, Debug, Default)]
@@ -12,6 +12,10 @@ pub struct Found {
     pub places: Vec<Place>,
     /// Whether every folder that may hold sessions was looked at, and is a workspace's.
     pub whole: bool,
+    /// Something wasn't read that neither a place nor a stray stands for.
+    pub gap: bool,
+    /// Those that say they run and are in no place.
+    pub strays: Vec<Stray>,
     /// Something here couldn't be told by this look alone, so it's no word for the next.
     pub(super) again: bool,
     /// Cellix's processes this look went by.
@@ -19,9 +23,9 @@ pub struct Found {
 }
 
 impl Found {
-    /// Whether a process of Cellix's runs in `now` that this look didn't know, as the host of an
+    /// The processes of Cellix's in `now` that this look didn't know, as the host of an
     /// agent started since. What runs under a host it knew, as a command an agent gives, isn't.
-    pub(super) fn misses(&self, now: &Reading) -> bool {
+    pub(super) fn misses(&self, now: &Reading) -> Vec<ProcId> {
         let hosts = |place: &Place| {
             let sessions = place.sessions.iter().filter_map(|session| session.host);
             let unknown = place.unknown.iter().filter_map(|unknown| unknown.host);
@@ -29,16 +33,16 @@ impl Found {
             hosts.collect::<Vec<_>>()
         };
         let hosts: HashSet<ProcId> = self.places.iter().flat_map(hosts).collect();
-        let mut new = now
-            .procs
-            .values()
-            .filter(|p| cellixs(p) && !self.known.contains(&p.id));
-        new.any(|p| !now.above(p).any(|over| hosts.contains(&over.id)))
+        (now.procs.values())
+            .filter(|p| cellixs(p) && !self.known.contains(&p.id))
+            .filter(|p| !now.above(p).any(|over| hosts.contains(&over.id)))
+            .map(|p| p.id)
+            .collect()
     }
 }
 
 /// Whether `proc` is a program of Cellix's, by its name.
-fn cellixs(proc: &Proc) -> bool {
+pub(super) fn cellixs(proc: &Proc) -> bool {
     proc.name.starts_with("cellix")
 }
 
@@ -66,6 +70,8 @@ pub(super) struct Says {
     pub servers: HashMap<PathBuf, Vec<ProcId>>,
     /// Whether every one of this user's said.
     pub whole: bool,
+    /// Those that didn't.
+    pub unsaid: Vec<ProcId>,
 }
 
 impl Says {
@@ -92,11 +98,15 @@ impl Says {
                 Still::Runs(_) => {}
                 Still::Unsure => {
                     says.whole = false;
+                    says.unsaid.push(proc.id);
                     continue;
                 }
             }
             match args[..] {
-                [] => says.whole = false,
+                [] => {
+                    says.whole = false;
+                    says.unsaid.push(proc.id);
+                }
                 [_, "session-host", socket] => {
                     let hosts = says.hosts.entry(socket.into());
                     hosts.or_default().push(proc.id);
@@ -162,6 +172,8 @@ pub(super) struct Entry {
     pub name: String,
     pub notes: Option<Notes>,
     pub peer: Peer,
+    /// Whether that very process said the token its notes name.
+    pub greets: bool,
 }
 
 /// A workspace's folder, and what came of asking all there.
@@ -241,15 +253,49 @@ pub(super) fn joined(asked: Vec<Asked>, look: &Look) -> Found {
         .collect();
     places.sort_by(|a, b| a.folder.cmp(&b.folder));
     let whole = look.whole() && all_listed;
+    let read = look.folders && now.whole && now.unread.is_empty();
     let told = |place: &Place| place.whole && place.unknown.is_empty();
     Found {
         known: (now.procs.values().filter(|p| cellixs(p)))
             .map(|p| p.id)
             .collect(),
         again: !whole || !places.iter().all(told),
+        gap: !read || !says.whole && says.unsaid.is_empty(),
+        strays: strays(&places, look),
         places,
         whole,
     }
+}
+
+/// Those that say they run, or don't say what they are, and are nowhere in `places`.
+fn strays(places: &[Place], look: &Look) -> Vec<Stray> {
+    let Look { now, says, .. } = look;
+    let placed: HashSet<ProcId> = (places.iter())
+        .flat_map(|place| {
+            let sessions = place.sessions.iter().filter_map(|session| session.host);
+            let unknown = place.unknown.iter().filter_map(|unknown| unknown.host);
+            let hosts = sessions.chain(unknown).chain(place.idle.iter().copied());
+            hosts.chain(place.server).collect::<Vec<_>>()
+        })
+        .collect();
+    let hosts = says.hosts.iter().flat_map(|(socket, ids)| {
+        ids.iter().map(move |id| Stray {
+            id: *id,
+            is: StrayIs::Host {
+                socket: socket.clone(),
+                linked: says.linked.get(id).cloned(),
+            },
+        })
+    });
+    let of = |ids: &ProcId, is| Stray { id: *ids, is };
+    let servers = says.servers.values().flatten();
+    let servers = servers.map(|id| of(id, StrayIs::Server));
+    let unsaid = says.unsaid.iter().map(|id| of(id, StrayIs::Unsaid));
+    hosts
+        .chain(servers)
+        .chain(unsaid)
+        .filter(|stray| !placed.contains(&stray.id) && now.get(stray.id).is_some())
+        .collect()
 }
 
 /// Puts the session of `entry` in `place`, as what's known of it.
@@ -290,9 +336,11 @@ fn entry_in(
                 let parent = now.parent(p);
                 parent.is_some_and(|parent| parent.id == host)
             });
+            let proven = entry.greets && serve.contains(&host) && linked(host).is_none();
             let program = claimed.filter(|p| now.parent(p).is_some_and(|p| p.id == host));
             match (program, entry.notes) {
                 (Some(program), Some(notes)) => place.sessions.push(Session {
+                    proven,
                     socket: entry.socket,
                     name: notes.name,
                     kind: notes.kind,
@@ -303,7 +351,10 @@ fn entry_in(
                 // It runs something, and its notes say another.
                 _ if !look.ended(own.next().is_some()) => place.unknown.push(unknown(Some(host))),
                 // What it ran has ended, and it waits for somebody to see that.
-                _ => place.idle.push(host),
+                _ => {
+                    place.idle.push(host);
+                    place.unproven |= !proven;
+                }
             }
         }
         Peer::Unsaid => place.unknown.push(unknown(None)),

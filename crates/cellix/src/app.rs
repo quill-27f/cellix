@@ -735,6 +735,18 @@ const PLAN_MOVED_ON: &str = "This was begun for another request than the one for
 /// Said where the comments became another set while one waited to be sent.
 const ASK_AGAIN: &str = "The comments changed. Ask again.";
 
+/// What was said of unsaved edits that aren't on disk.
+struct EditsSaid {
+    why: String,
+    /// What was said of the comments behind it.
+    comments: Option<String>,
+    of: Vec<UnsavedEdits>,
+}
+
+/// Which unsaved edits: their editor, and how often it had been saved or reloaded as they began.
+/// Those begun after a save are others, though it wrote the bytes that were there.
+type UnsavedEdits = (u64, u64);
+
 /// Why the comments aren't in their file.
 #[derive(Clone, Debug)]
 struct Unsaved {
@@ -1010,7 +1022,8 @@ enum Choice {
         unsure: bool,
         moving: Option<String>,
     },
-    Undo(String),
+    /// With the prompts there were as it was asked (`tasks::identity`): it takes back all since.
+    Undo(String, u64),
     /// Take back one turn's own writing: its checkpoint, and the next one, or None for the
     /// latest turn, whose writing runs to the tree now.
     UndoTurnOnly(agent_task::TurnSpan),
@@ -1581,7 +1594,7 @@ impl Choice {
             | Choice::PasteFiles(_, crate::files::Conflict::Replace)
             | Choice::ReceiveFile(_, _, crate::files::Conflict::Replace)
             | Choice::CloseSession(_)
-            | Choice::Undo(_)
+            | Choice::Undo(..)
             | Choice::UndoTurnOnly(..)
             | Choice::DeleteComment(_)
             | Choice::DiscardHunk(_)
@@ -1734,10 +1747,22 @@ impl App {
     /// Draws this window and presses the dialog's button `label` where it's drawn, as a
     /// person answers a question that loses work, which has no letter.
     pub(crate) fn press_button(&mut self, label: &str) {
+        self.press_button_under("", label);
+    }
+
+    /// The same for the question that stands, whatever button of that name is behind it.
+    pub(crate) fn answer_question(&mut self, label: &str) {
+        let title = self.asking.as_ref().expect("a question").title.clone();
+        self.press_button_under(&title, label);
+    }
+
+    /// Presses the first button `label` from the row that has `above` on.
+    fn press_button_under(&mut self, above: &str, label: &str) {
         let mut grid = Grid::new(self.view.size.0, self.view.size.1, self.background());
         self.draw(&mut grid);
         let cells = format!("[{label}]");
         let (x, y) = (0..grid.height())
+            .skip_while(|y| !grid.row_text(*y).contains(above))
             .find_map(|y| {
                 let row = grid.row_text(y);
                 let at = row.find(&cells)?;
@@ -2494,6 +2519,8 @@ pub struct App {
     pub view: View,
     /// The other windows' views, parked while this one is in `view`, and which acted last.
     views: view::Views,
+    /// Logs the prompts ACP agents were sent, in order.
+    prompt_log: acp_tab::InOrder,
     /// A question about the workspace (Save or Don't Save, Stop or Keep Running, Delete…),
     /// over every window: any of them answers it, and the first answer closes it everywhere.
     asking: Option<Confirm>,
@@ -2779,6 +2806,16 @@ pub struct App {
     /// fails, so each tick writes until one is: a tick with nothing new never takes a failure
     /// for kept (Codex's third look at #107, 3).
     kept_state: std::cell::Cell<Option<u64>>,
+    /// Since when a tick has found the folder's lock taken each time it tried, by another Cellix
+    /// that writes there or stands still as it does. What changed is on disk only once one gets
+    /// it, so a server stays till then.
+    kept_waits: std::cell::Cell<Option<std::time::Instant>>,
+    /// Why the last write of the tabs and unsaved edits failed, apart from what became of the
+    /// comments, which fail beside them for reasons of their own.
+    edits_failed: RefCell<Option<String>>,
+    /// The warning last on the line for unsaved edits that aren't on disk: only what was really
+    /// said, of these very edits, isn't said again.
+    edits_said: RefCell<Option<EditsSaid>>,
     /// The copy of `state.json` this process last read or wrote, which a write goes only over:
     /// told apart by an id each copy is given, not by a count (#107; Codex's third look, 4).
     /// None in a process that never writes it.
@@ -3106,6 +3143,7 @@ impl App {
             editors: Vec::new(),
             panes: vec![0],
             views: view::Views::default(),
+            prompt_log: acp_tab::InOrder::new(),
             asking: None,
             raised: None,
             question_seen: RefCell::new(Vec::new()),
@@ -3171,6 +3209,9 @@ impl App {
             #[cfg(test)]
             linger_answer: None,
             kept_state: std::cell::Cell::new(None),
+            kept_waits: std::cell::Cell::new(None),
+            edits_failed: RefCell::new(None),
+            edits_said: RefCell::new(None),
             kept_base: RefCell::new(None),
             kept_root: RefCell::new(None),
             kept_beside: RefCell::new(None),
@@ -4490,8 +4531,11 @@ impl App {
             let file = self.pending_review.take().unwrap_or_default();
             let (text, ids, _) = self.review_asked(&file);
             if let Some(session) = self.dock.agent_mut() {
-                session.send_line(&text.replace('\n', " "));
-                self.mark_told(&ids);
+                let sent = session.send_line(&text.replace('\n', " "));
+                match sent.map_err(|why| why.said(&session.name)) {
+                    Ok(()) => self.mark_told(&ids),
+                    Err(why) => self.say(why),
+                }
             }
             return true;
         }
@@ -8348,16 +8392,20 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
-        self.paste_in(text, &cellix_core::line_end::plain(text));
+        if let Err(why) = self.paste_in(text, &cellix_core::line_end::plain(text), false) {
+            self.say(why);
+        }
     }
 
     /// Paths known to be paths go where a paste does, letter for letter: a line's end in one is
-    /// part of a file's name.
-    fn paste_paths(&mut self, paths: &str) {
-        self.paste_in(paths, paths);
+    /// part of a file's name. A program that would have one as a key gets none of them, and why
+    /// is the caller's to say, with whatever else it has to.
+    fn paste_paths(&mut self, paths: &str) -> Result<(), String> {
+        self.paste_in(paths, paths, true)
     }
 
-    fn paste_in(&mut self, text: &str, lines: &str) {
+    /// Puts what's pasted where the keyboard is, or says why the program there has none of it.
+    fn paste_in(&mut self, text: &str, lines: &str, names: bool) -> Result<(), String> {
         // Its lines, however the terminal ended them: for a box written in, and for a box of one
         // line its first. What's looked for in files, or put in its place there, and what goes to
         // a program are `text`, as it came.
@@ -8367,21 +8415,21 @@ impl App {
         match &mut self.view.overlay {
             Overlay::Emoji(picker) => {
                 picker.paste(text);
-                return;
+                return Ok(());
             }
             Overlay::Palette(_) => {
                 self.paste_into_palette(lines);
-                return;
+                return Ok(());
             }
             Overlay::NewWorktree(_) => {
                 self.new_worktree_paste(first);
-                return;
+                return Ok(());
             }
             Overlay::AgentForm(_) => {
                 if let Some(field) = self.focused_box_mut() {
                     field.insert(first);
                 }
-                return;
+                return Ok(());
             }
             Overlay::TodoForm(form) => {
                 // The title is one line; the description takes what's pasted whole, its
@@ -8394,28 +8442,28 @@ impl App {
                     // The priority's row takes nothing pasted.
                     _ => {}
                 }
-                return;
+                return Ok(());
             }
             Overlay::Prompt(prompt) => {
                 prompt.input.insert(text);
-                return;
+                return Ok(());
             }
             Overlay::Find(find) => {
                 find.paste(text);
                 if !find.in_replace {
                     self.search_file();
                 }
-                return;
+                return Ok(());
             }
             _ => {}
         }
-        if self.peek_paste(text) {
-            return;
+        if let Some(taken) = self.peek_paste(text, names) {
+            return taken;
         }
         // Ask's field, while it has the keyboard: a question is one line.
         if let Some(field) = self.side.as_mut().and_then(|s| s.field.as_mut()) {
             field.insert(first);
-            return;
+            return Ok(());
         }
         if self.dock.draft.is_some() {
             // A picture's file dropped on the terminal arrives as its path.
@@ -8424,29 +8472,27 @@ impl App {
             } else if let Some(draft) = &mut self.dock.draft {
                 draft.text.insert(lines);
             }
-            return;
+            return Ok(());
         }
         if self.source.focused {
             self.source.message_insert(lines);
-            return;
+            return Ok(());
         }
         if self.dock.focused
             && let Some(session) = self.dock.session_mut()
         {
             // A chat agent's box is one written in; what's put there by other ways, as a file's
             // name dropped on its tab is, stays as it is.
-            session.paste(if session.acp.is_some() { lines } else { text });
-            if session.take_refused() {
-                let name = session.name.clone();
-                self.say(format!(
-                    "{name} hasn't read what was sent to it, so the paste wasn't sent"
-                ));
-            }
-            return;
+            let given = if names {
+                session.paste_names(text)
+            } else {
+                session.paste(if session.acp.is_some() { lines } else { text })
+            };
+            return given.map_err(|why| why.said(&session.name));
         }
         // A box on the Project setup page with the keyboard takes its first line.
         if self.settings_page.is_none() && self.compass_page.is_none() && self.setup_paste(first) {
-            return;
+            return Ok(());
         }
         // Settings' filter has what's typed there, and so what's pasted; and a search box
         // with the keyboard has it too, at its caret.
@@ -8454,7 +8500,7 @@ impl App {
             page.filter.insert(first);
             page.found_top = 0;
             page.focus = None;
-            return;
+            return Ok(());
         }
         // Ask Compass has it while a question is being written, in one line.
         if self.asking_compass()
@@ -8462,32 +8508,37 @@ impl App {
         {
             let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
             page.brief.question.insert(&line);
-            return;
+            return Ok(());
         }
         if self.search_has_keys()
             && let Some(field) = self.search.field_mut()
         {
             field.insert(text);
             self.search_edited();
-            return;
+            return Ok(());
         }
         // On any other page there's nowhere for it: the file behind isn't what's looked at.
         if self.file_hidden() {
-            return;
+            return Ok(());
         }
         // A file dropped on a terminal arrives as its path.
         if self.on_page()
             && let Some(path) = dropped_image(text)
         {
             self.place_image(&path, false);
-            return;
+            return Ok(());
         }
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             editor.prepare_edit(area);
-            editor.paste(lines);
+            if names {
+                editor.paste_as_is(text);
+            } else {
+                editor.paste(lines);
+            }
         }
         self.reveal();
+        Ok(())
     }
 
     /// Puts what was pasted into a palette's field: its first line, and where a path is
@@ -8551,11 +8602,12 @@ impl App {
             Ok(path) if to_page => self.place_image(&path, false),
             Ok(path) => {
                 let shown = path.display().to_string().replace(' ', "\\ ");
-                self.paste_paths(&shown);
-                self.say(format!(
-                    "Pasted a picture, kept as {}",
-                    self.relative(&path)
-                ));
+                let kept = self.relative(&path);
+                let said = match self.paste_paths(&shown) {
+                    Ok(()) => format!("Pasted a picture, kept as {kept}"),
+                    Err(why) => format!("{why}. Kept as {kept}"),
+                };
+                self.say(said);
             }
             Err(e) => self.say(format!("Could not keep the pasted picture: {e}")),
         }
@@ -8578,7 +8630,9 @@ impl App {
             escaped.join(" ")
         };
         if paths.iter().all(|path| Path::new(path).exists()) {
-            self.paste_paths(&joined(&paths));
+            if let Err(why) = self.paste_paths(&joined(&paths)) {
+                self.say(why);
+            }
             return;
         }
         if crate::transfer::supported() {
@@ -8589,7 +8643,10 @@ impl App {
             self.fetch_next_pasted();
             return;
         }
-        self.paste_paths(&joined(&paths));
+        if let Err(why) = self.paste_paths(&joined(&paths)) {
+            self.say(why);
+            return;
+        }
         let pictures = paths.iter().all(|path| {
             let path = Path::new(path);
             let ext = path.extension().and_then(|e| e.to_str());
@@ -8621,17 +8678,20 @@ impl App {
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
-            self.paste_paths(&shown.join(" "));
+            let pasted = self.paste_paths(&shown.join(" "));
             let folder = self.relative(&self.workspace.root().join(PASTED));
             let names: Vec<String> = got
                 .iter()
                 .filter_map(|path| path.file_name())
                 .map(|name| name.to_string_lossy().into_owned())
                 .collect();
-            self.say(format!(
-                "Pasted {}, fetched from your computer into {folder}",
-                names.join(", ")
-            ));
+            self.say(match pasted {
+                Ok(()) => format!(
+                    "Pasted {}, fetched from your computer into {folder}",
+                    names.join(", ")
+                ),
+                Err(why) => format!("{why}. Kept in {folder}"),
+            });
             return;
         };
         let folder = self.workspace.root().join(PASTED);
@@ -12487,8 +12547,14 @@ impl App {
                 }
                 self.refresh_task_page();
             }
-            Choice::Undo(commit) => {
+            Choice::Undo(commit, asked) => {
+                use cellix_review::tasks;
                 let root = self.workspace.root().to_path_buf();
+                // A turn begun since the question would go too, unsaid.
+                if tasks::identity(&tasks::load(&root)) != asked {
+                    self.say("Could not undo: work went on since, so ask again");
+                    return;
+                }
                 match restore(&root, &commit) {
                     Ok(count) => {
                         self.say(format!("Restored {count} files, and saved a point to redo"));
@@ -15022,8 +15088,8 @@ impl App {
             Command::Format(Format::Link) => self.ask("Link address", PromptAction::Link),
             Command::Format(format) => {
                 let area = self.focused_area();
-                if let Some(editor) = self.editor_mut() {
-                    editor.format(format, area);
+                if (self.editor_mut()).is_some_and(|editor| !editor.format(format, area)) {
+                    self.say("Code stays as it is");
                 }
             }
             // On a page, with words picked, it means what it means in any writing tool.
@@ -21658,7 +21724,11 @@ impl App {
         };
         let name = session.name.clone();
         // Sent as one line, because a newline in a prompt box would submit it early.
-        session.send_line(&text.replace('\n', " "));
+        // Not taken, they all wait as they did.
+        if let Err(why) = session.send_line(&text.replace('\n', " ")) {
+            self.say(why.said(&name));
+            return;
+        }
         if let Ok(mut pending) = self.comments.lock() {
             pending.clear();
         }
@@ -21676,22 +21746,37 @@ impl App {
 
     fn prompt_undo_turn(&mut self) {
         let root = self.workspace.root();
+        let events = cellix_review::tasks::load(root);
+        let history = cellix_review::tasks::identity(&events);
         let target = match self.review.as_ref() {
             Some(review) => review.undo_target(),
             None => turns(root).last().cloned(),
         };
+        // The last prompt went without a checkpoint: what's undone to is from before it.
+        let unsaved = cellix_review::tasks::latest_unsaved(&events);
         match target {
             Some(turn) => {
+                let mut detail = format!(
+                    "{} A checkpoint is kept, so you can redo.",
+                    agent_task::ALL_SINCE
+                );
+                if unsaved {
+                    detail.push_str(
+                        " The last turn has no checkpoint of its own, so its changes go too.",
+                    );
+                }
                 self.put_question(Confirm {
                     title: format!("Undo back to \u{201c}{}\u{201d}?", turn.label),
-                    detail: "Files go back to that point. A checkpoint is kept, so you can redo."
-                        .to_string(),
+                    detail,
                     buttons: vec![
-                        ("Undo Turn", Choice::Undo(turn.commit)),
+                        ("Undo Turn", Choice::Undo(turn.commit, history)),
                         ("Cancel", Choice::Cancel),
                     ],
                     selected: 0,
                 });
+            }
+            None if unsaved && (root.ancestors()).any(|folder| folder.join(".git").exists()) => {
+                self.say(crate::acp::NO_CHECKPOINT)
             }
             None => self.say(
                 cellix_review::why_no_turns(root).unwrap_or("No agent turns recorded here yet"),
@@ -22902,27 +22987,32 @@ impl App {
     /// Says what was done to a comment, unless it isn't in the file: that's said then, as it's
     /// what the person has to know.
     fn say_done(&self, done: impl Into<String>) {
-        if let Some(Unsaved {
+        match self.comments_unsaved() {
+            Some(said) => self.say(said),
+            None => self.say(done),
+        }
+    }
+
+    /// What's said while the comments aren't in their file.
+    fn comments_unsaved(&self) -> Option<String> {
+        let unsaved = self.threads_unsaved.borrow();
+        let Unsaved {
             why,
             refused,
             aside,
-        }) = &*self.threads_unsaved.borrow()
-        {
-            // What to do first, as a narrow window cuts the rest, in the words the pane has.
-            let stands = unsaved_shown(*refused);
-            let (first, rest) = stands.said();
-            let rest = match refused {
-                Some(_) => rest.to_string(),
-                None => format!("{rest}: {why}."),
-            };
-            let kept = match aside {
-                Ok(name) => format!("They're kept in {name}"),
-                Err(e) => format!("They couldn't be kept in another file either: {e}"),
-            };
-            self.say(format!("{first} {rest} {kept}"));
-        } else {
-            self.say(done);
-        }
+        } = unsaved.as_ref()?;
+        // What to do first, as a narrow window cuts the rest, in the words the pane has.
+        let stands = unsaved_shown(*refused);
+        let (first, rest) = stands.said();
+        let rest = match refused {
+            Some(_) => rest.to_string(),
+            None => format!("{rest}: {why}."),
+        };
+        let kept = match aside {
+            Ok(name) => format!("They're kept in {name}"),
+            Err(e) => format!("They couldn't be kept in another file either: {e}"),
+        };
+        Some(format!("{first} {rest} {kept}"))
     }
 
     /// Whether the Comments pane lists every file's comments, each file's under a heading
@@ -23986,10 +24076,15 @@ impl App {
                         self.say("Sending it to Claude Code. Its answer lands here");
                     }
                     (Some(message), Some(session)) => {
-                        session.send_line(&message);
-                        self.go_alone(&message);
-                        self.mark_told(&[id]);
-                        self.say("Sent to the agent. Its answer lands here");
+                        let sent = session.send_line(&message);
+                        match sent.map_err(|why| why.said(&session.name)) {
+                            Ok(()) => {
+                                self.go_alone(&message);
+                                self.mark_told(&[id]);
+                                self.say("Sent to the agent. Its answer lands here");
+                            }
+                            Err(why) => self.say(why),
+                        }
                     }
                     // Something's already at work on this project, outside the pane. Its
                     // hook hands it this comment, so there's nothing to start.
@@ -24446,9 +24541,14 @@ impl App {
             self.mark_told(&ids);
             self.say(format!("Asked the agent to check your review{left}"));
         } else if let Some(session) = self.dock.agent_mut() {
-            session.send_line(&text.replace('\n', " "));
-            self.mark_told(&ids);
-            self.say(format!("Asked the agent to check your review{left}"));
+            let sent = session.send_line(&text.replace('\n', " "));
+            match sent.map_err(|why| why.said(&session.name)) {
+                Ok(()) => {
+                    self.mark_told(&ids);
+                    self.say(format!("Asked the agent to check your review{left}"));
+                }
+                Err(why) => self.say(why),
+            }
         } else {
             self.pending_review = Some(file);
             self.refresh_agents();
@@ -26697,10 +26797,14 @@ impl App {
         let thrown = self.keep_files_while(Keep::Release, &looks);
         if over.get() {
             self.discard_goes.set(false);
+            // It was given up, and didn't fail.
+            self.edits_failed.borrow_mut().take();
             return Ok(false);
         }
-        if thrown.is_err() {
+        if let Err(why) = &thrown {
             let _ = self.keep_discarded();
+            // What refused the quit, whatever became of putting them back.
+            *self.edits_failed.borrow_mut() = Some(why.to_string());
         }
         thrown.map(|()| true)
     }
@@ -26767,7 +26871,9 @@ impl App {
     }
 
     /// Writes the open tabs and unsaved edits when they've changed since the last write that
-    /// reached the disk: the tick's keeping, which a failure leaves to the next tick.
+    /// reached the disk: the tick's keeping, which a failure leaves to the next tick. It never
+    /// waits for the folder's lock, as what waits here neither reads a key nor draws (#405):
+    /// where another has it this is a `WouldBlock`, and the next tick tries again.
     pub fn keep_state(&self) -> io::Result<()> {
         self.keep(Keep::Tick)
     }
@@ -26803,7 +26909,11 @@ impl App {
         let kept = self.keep_files(how);
         // The comments too, where their file couldn't be written: a file of their own will do.
         let comments = self.secure_threads_on(how);
-        kept.and(comments)
+        match kept {
+            // Only the next tick's: what became of the comments isn't hidden by it.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => comments.and(Err(e)),
+            kept => kept.and(comments),
+        }
     }
 
     fn keep_files(&self, how: Keep) -> io::Result<()> {
@@ -26812,6 +26922,16 @@ impl App {
 
     /// `keep_files`, its copy taking the last one's place only where `still` says so by then.
     fn keep_files_while(&self, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
+        let kept = self.write_files_while(how, still);
+        match &kept {
+            // A tick that found the lock taken can't tell: what stood before it does yet.
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            kept => *self.edits_failed.borrow_mut() = kept.as_ref().err().map(io::Error::to_string),
+        }
+        kept
+    }
+
+    fn write_files_while(&self, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
         let Some(base) = self.kept_base.borrow().clone() else {
             // Kept tabs and edits that couldn't be read, or kept aside, are never written
             // over; while that stands, unsaved edits here aren't kept.
@@ -26836,7 +26956,7 @@ impl App {
                 Err(incomplete())
             };
         }
-        let written = self.write_state(&base, still);
+        let written = self.write_state(&base, how, still);
         self.kept_state.set(written.is_ok().then_some(mark));
         written?;
         if unkeepable.is_empty() {
@@ -26847,12 +26967,21 @@ impl App {
     }
 
     /// One write of the tabs and edits, under the folder's lock: only over the copy `base`
-    /// names, or none, and as a copy of a new id, read back before it counts.
-    fn write_state(&self, base: &KeptBase, still: &dyn Fn() -> bool) -> io::Result<()> {
+    /// names, or none, and as a copy of a new id, read back before it counts. A release waits
+    /// for the lock, as it says the edits are on disk; a tick doesn't.
+    fn write_state(&self, base: &KeptBase, how: Keep, still: &dyn Fn() -> bool) -> io::Result<()> {
+        let file = self.state_file();
+        let beside = file.with_extension("lock");
+        let lock = match how {
+            Keep::Tick => crate::durable::try_lock(&beside)?,
+            Keep::Release => Some(crate::durable::lock(&beside)?),
+        };
+        let Some(_lock) = lock else {
+            return Err(self.waits_to_keep());
+        };
+        self.kept_waits.set(None);
         #[cfg(test)]
         self.state_copies.set(self.state_copies.get() + 1);
-        let file = self.state_file();
-        let _lock = crate::durable::lock(&file.with_extension("lock"))?;
         // Nothing there, from the start or since, is this one's to write; something there
         // that can't be read, or another's copy, is never written over.
         if let Some(bytes) = crate::durable::read(&file)? {
@@ -26886,6 +27015,40 @@ impl App {
             });
         }
         written
+    }
+
+    /// Whether the last tick found the folder's lock taken, with something to write.
+    pub(super) fn tick_waits(&self) -> bool {
+        self.kept_waits.get().is_some()
+    }
+
+    /// The unsaved edits as a write would have them: what Don't Save threw away is among them till
+    /// the quit is sure.
+    fn unsaved_edits(&self) -> Vec<UnsavedEdits> {
+        (self.editors.iter())
+            .filter(|e| e.holds_unsaved() && !self.thrown_on_disk(e))
+            .map(|e| (e.object, e.buffer.settled()))
+            .collect()
+    }
+
+    /// What a tick that found the folder's lock taken says: nothing yet, a `WouldBlock`, as a
+    /// save takes a moment. Where it has been taken for `LOCK_TAKEN` and there are unsaved edits,
+    /// that they aren't on disk, which is a failure as any.
+    fn waits_to_keep(&self) -> io::Error {
+        let now = self.clock.now();
+        let since = self.kept_waits.get().unwrap_or(now);
+        self.kept_waits.set(Some(since));
+        let dirty = !self.unsaved_edits().is_empty();
+        if !dirty {
+            // What was said is over with them: the next ones have a word of their own.
+            self.edits_failed.borrow_mut().take();
+            self.edits_said.borrow_mut().take();
+        }
+        if dirty && now.saturating_duration_since(since) >= LOCK_TAKEN {
+            io::Error::other("another Cellix has this folder's lock and doesn't let go of it")
+        } else {
+            io::ErrorKind::WouldBlock.into()
+        }
     }
 
     /// Writes the tabs and edits beside `state.json`, which another Cellix wrote since, under a
@@ -38243,8 +38406,12 @@ fn incarnation() -> u64 {
     hash.finish()
 }
 
+/// How long the folder's lock is another's, at each tick, before unsaved edits are said not to be
+/// on disk: far longer than a save takes.
+const LOCK_TAKEN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How a write of the kept tabs and edits goes: a tick's, which skips one that changed
-/// nothing, or a release's, which never does.
+/// nothing and one whose lock is taken, or a release's, which does neither.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Keep {
     Tick,
@@ -43526,6 +43693,7 @@ mod tests {
                     start: "turn".into(),
                     end: "next".into(),
                     latest: false,
+                    history: 0,
                 }),
             ),
             ("Remove", Choice::RemoveAgent("Alpha".into())),
@@ -47611,6 +47779,264 @@ chmod +x terminal-browser"#,
         app.handle(Event::Key(KeyEvent::plain(Key::Right)));
         app.handle(Event::Tick);
         assert_eq!(app.state_copies.get(), gathered + 2);
+    }
+
+    /// The folder's lock, as another Cellix that writes there has it. Let go of by `unlock`: a
+    /// program another test starts just then has a copy of it for a moment.
+    #[cfg(unix)]
+    fn anothers_lock(app: &App) -> fs::File {
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(app.state_file().with_extension("lock"))
+            .unwrap();
+        file.try_lock().unwrap();
+        file
+    }
+
+    /// Has another thread hold the folder's lock for as long as `during` takes, and 20 s at
+    /// most, so one that waits for it fails rather than hangs. Says whether it waited that out.
+    #[cfg(unix)]
+    fn while_anothers(app: &mut App, during: impl FnOnce(&mut App)) -> bool {
+        let lock = anothers_lock(app);
+        let (done, over) = std::sync::mpsc::channel::<()>();
+        let holds = std::thread::spawn(move || {
+            let waited = over
+                .recv_timeout(std::time::Duration::from_secs(20))
+                .is_err();
+            lock.unlock().unwrap();
+            waited
+        });
+        during(app);
+        let _ = done.send(());
+        holds.join().unwrap()
+    }
+
+    /// A tick doesn't wait for another Cellix that has the folder's lock: the window stood still
+    /// meanwhile, neither reading a key nor drawing (#405). It tries again at the next, with
+    /// nothing new typed, and a server stays till then.
+    #[test]
+    #[cfg(unix)]
+    fn a_tick_never_waits_for_the_folders_lock() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.handle(Event::Tick);
+        typed(&mut app, "EDIT ");
+        let waited = while_anothers(&mut app, |app| {
+            app.handle(Event::Tick);
+            app.handle(Event::Tick);
+            assert!(app.holds_unkept(), "a server would end without the edit");
+            assert!(!app.message.borrow().contains("kept"), "a moment was said");
+        });
+        assert!(!waited, "a tick waited for the lock");
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(!kept.contains("EDIT "), "written with another's lock");
+        app.handle(Event::Tick);
+        let kept = fs::read_to_string(app.state_file()).unwrap();
+        assert!(kept.contains("EDIT first line"), "{kept}");
+        assert!(!app.holds_unkept(), "it's on disk, and still waited for");
+    }
+
+    /// A lock another doesn't let go of is told, once unsaved edits have gone without a copy for
+    /// longer than a save takes, and once only. Where the caret alone has moved there's nothing
+    /// to lose, and nothing is said.
+    #[test]
+    #[cfg(unix)]
+    fn a_lock_that_stays_taken_is_said_where_edits_arent_kept() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.handle(Event::Tick);
+        let clock = app.stop_clock();
+        let told = |app: &App| app.message.borrow().contains("couldn't be kept on disk");
+        let lock = anothers_lock(&app);
+        app.handle(Event::Key(KeyEvent::plain(Key::Right)));
+        for _ in 0..2 {
+            app.keep_state_said().unwrap_err();
+            clock.advance(LOCK_TAKEN);
+        }
+        assert!(!told(&app), "nothing unsaved, and it was said");
+        lock.unlock().unwrap();
+        app.keep_state_said().unwrap();
+
+        typed(&mut app, "EDIT ");
+        let lock = anothers_lock(&app);
+        app.keep_state_said().unwrap_err();
+        clock.advance(LOCK_TAKEN - std::time::Duration::from_millis(1));
+        app.keep_state_said().unwrap_err();
+        assert!(!told(&app), "said before its time");
+        clock.advance(std::time::Duration::from_millis(1));
+        app.keep_state_said().unwrap_err();
+        assert!(told(&app), "{}", app.message.borrow());
+        app.say("something else");
+        app.keep_state_said().unwrap_err();
+        assert!(!told(&app), "said twice");
+        lock.unlock().unwrap();
+        app.keep_state_said().unwrap();
+        assert!(!app.holds_unkept());
+    }
+
+    /// Edits begun once others were saved have a warning of their own, under one lock that never
+    /// is let go of: whether a tick came between, with nothing unsaved, or none did, whether
+    /// they're in another file or the same, and where the save wrote the bytes that were there.
+    /// Each is told once (codex-review on #405).
+    #[test]
+    #[cfg(unix)]
+    fn edits_begun_after_a_save_are_told_anew_under_the_same_lock() {
+        for (ticked, same, bytes) in [
+            (true, false, false),
+            (true, true, false),
+            (false, false, false),
+            (false, true, false),
+            (false, true, true),
+        ] {
+            let (dir, mut app) = project();
+            let at = format!("ticked {ticked}, same file {same}, same bytes {bytes}");
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Tick);
+            let clock = app.stop_clock();
+            let told = |app: &App| app.message.borrow().contains("couldn't be kept on disk");
+            let lock = anothers_lock(&app);
+            let was = app.editors[0].buffer.disk_hash();
+            typed(&mut app, "x");
+            app.keep_state_said().unwrap_err();
+            clock.advance(LOCK_TAKEN);
+            app.keep_state_said().unwrap_err();
+            assert!(told(&app), "{at}: the first ones");
+            if bytes {
+                app.handle(Event::Key(KeyEvent::plain(Key::Backspace)));
+            }
+            app.run(Command::Save);
+            assert_eq!(app.editors[0].buffer.settled(), 1, "{at}: not saved");
+            assert_eq!(app.editors[0].buffer.disk_hash() == was, bytes, "{at}");
+            assert!(!app.editors.iter().any(|e| e.holds_unsaved()), "{at}");
+            app.say("something else");
+            if ticked {
+                app.keep_state_said().unwrap_err();
+                assert!(!told(&app), "{at}: with nothing unsaved");
+                assert!(
+                    app.holds_unkept(),
+                    "{at}: a server stays till a tick has it"
+                );
+            }
+            if !same {
+                app.open(&dir.path().join("beta.rs")).unwrap();
+            }
+            typed(&mut app, "MORE ");
+            app.say("something else");
+            app.keep_state_said().unwrap_err();
+            assert!(told(&app), "{at}: the second ones");
+            app.say("something else");
+            typed(&mut app, "AND ");
+            app.keep_state_said().unwrap_err();
+            assert!(!told(&app), "{at}: said twice");
+            lock.unlock().unwrap();
+            app.keep_state_said().unwrap();
+        }
+    }
+
+    /// Edits taken back are over once a tick has found nothing unsaved: those begun after, with
+    /// no save between them, are told anew under the same lock.
+    #[test]
+    #[cfg(unix)]
+    fn edits_begun_after_others_were_undone_are_told_anew() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.handle(Event::Tick);
+        let clock = app.stop_clock();
+        let told = |app: &App| app.message.borrow().contains("couldn't be kept on disk");
+        let lock = anothers_lock(&app);
+        typed(&mut app, "x");
+        app.keep_state_said().unwrap_err();
+        clock.advance(LOCK_TAKEN);
+        app.keep_state_said().unwrap_err();
+        assert!(told(&app), "the first ones");
+        app.run(Command::Undo);
+        assert!(!app.editors[0].holds_unsaved(), "not undone");
+        app.say("something else");
+        app.keep_state_said().unwrap_err();
+        assert!(!told(&app), "said with nothing unsaved");
+        typed(&mut app, "y");
+        app.keep_state_said().unwrap_err();
+        assert!(told(&app), "the second ones");
+        lock.unlock().unwrap();
+    }
+
+    /// What Don't Save threw away is in the copy on disk till the quit is sure, so a lock that
+    /// stays taken is told of it too; once the quit is sure there's nothing of it to keep.
+    #[test]
+    #[cfg(unix)]
+    fn a_lock_that_stays_taken_is_said_of_what_a_quit_in_doubt_threw_away() {
+        for sure in [false, true] {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Tick);
+            typed(&mut app, "EDIT ");
+            app.discarded = app.shown_unsaved(&app.results_left());
+            app.discard_goes.set(sure);
+            let clock = app.stop_clock();
+            let lock = anothers_lock(&app);
+            app.keep_state_said().unwrap_err();
+            clock.advance(LOCK_TAKEN);
+            app.keep_state_said().unwrap_err();
+            let said = app.message.borrow().contains("couldn't be kept on disk");
+            assert_eq!(said, !sure);
+            lock.unlock().unwrap();
+        }
+    }
+
+    /// A tick that finds the lock taken says nothing of a save that failed before it: that
+    /// stands, with its reason, till a save goes through.
+    #[test]
+    #[cfg(unix)]
+    fn a_tick_without_the_lock_leaves_a_failure_said() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        typed(&mut app, "EDIT ");
+        crate::durable::FAIL_WRITES.with(|fail| fail.set(1));
+        app.keep_state_said().unwrap_err();
+        let why = app.unkept.borrow().clone();
+        assert!(why.is_some(), "the failure wasn't kept");
+        let lock = anothers_lock(&app);
+        app.keep_state_said().unwrap_err();
+        assert_eq!(*app.unkept.borrow(), why);
+        lock.unlock().unwrap();
+        app.keep_state_said().unwrap();
+        assert_eq!(*app.unkept.borrow(), None);
+    }
+
+    /// A window letting go, and a server or a window that ends, wait for the lock: they say the
+    /// edits are on disk only once they are.
+    #[test]
+    #[cfg(unix)]
+    fn a_release_waits_for_the_folders_lock() {
+        for ends in [false, true] {
+            let (dir, mut app) = project();
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.handle(Event::Tick);
+            typed(&mut app, "EDIT ");
+            let lock = anothers_lock(&app);
+            app.keep_state_said().unwrap_err();
+            let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let going = gone.clone();
+            let holds = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                going.store(true, std::sync::atomic::Ordering::SeqCst);
+                lock.unlock().unwrap();
+            });
+            let kept = if ends {
+                app.finish_said()
+            } else {
+                app.secure_said()
+            };
+            let after = gone.load(std::sync::atomic::Ordering::SeqCst);
+            holds.join().unwrap();
+            kept.unwrap();
+            assert!(after, "ends {ends}: said with the lock still another's");
+            let kept = fs::read_to_string(app.state_file()).unwrap();
+            assert!(kept.contains("EDIT first line"), "ends {ends}: {kept}");
+            assert!(!app.holds_unkept());
+        }
     }
 
     /// A tab closed with Don't Save and the same file opened and edited again, to the same
@@ -54900,6 +55326,32 @@ chmod +x terminal-browser"#,
         assert!(app.comments.lock().unwrap().is_empty());
     }
 
+    /// Comments sent to an agent that has no room for them aren't sent: no Enter goes, the bar
+    /// says why, and they wait to be sent again.
+    #[test]
+    fn comments_an_agent_has_no_room_for_still_wait() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        app.run(Command::AddComment);
+        typed(&mut app, "Why this");
+        enter(&mut app);
+        session(&mut app, "echo ready; sleep 9");
+        let budget = crate::dock::Budget::of(app.dock.agent_mut().unwrap());
+        // Room for an Enter.
+        budget.room(1);
+        app.run(Command::SendToAgent);
+        assert_eq!(budget.took(), (String::new(), 1));
+        let said = app.message.borrow().clone();
+        assert!(said.ends_with("so this wasn't sent"), "{said}");
+        assert_eq!(app.comments.lock().unwrap().len(), 1);
+        budget.room(1 << 20);
+        app.run(Command::SendToAgent);
+        let (got, refused) = budget.took();
+        assert!(got.contains("Why this") && got.ends_with('\r'), "{got:?}");
+        assert_eq!(refused, 0);
+        assert!(app.comments.lock().unwrap().is_empty());
+    }
+
     #[test]
     fn with_no_pane_comments_wait_for_the_next_prompt() {
         let (dir, mut app) = project();
@@ -55609,7 +56061,7 @@ chmod +x terminal-browser"#,
         shows(&mut app, "step one");
         assert!(app.agents.running.is_empty(), "nothing said yet");
 
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         let working = |app: &App| app.agents.running.iter().any(|a| a.state == Working);
         until(&mut app, "working", working);
         let said = &app.agents.running[0];
@@ -55628,7 +56080,7 @@ chmod +x terminal-browser"#,
 
         // Blocked is needing the person, with what it says, in the inbox, and going to it
         // brings the tab it came from forward, though that's a shell's.
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         until(&mut app, "needing you", |app| app.agents.needing_you() == 1);
         assert_eq!(app.agents.running[0].state, NeedsYou);
         assert_eq!(app.tile_state(), TileState::NeedsYou);
@@ -55644,7 +56096,7 @@ chmod +x terminal-browser"#,
         assert_eq!((app.dock.front, app.dock.active), (Front::Session, Some(0)));
 
         // Done is a finished turn, with its message, and no longer asking.
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         shows(&mut app, "step two");
         until(&mut app, "done", |app| app.agents.needing_you() == 0);
         let done = app.inbox.items.iter().find(|w| w.kind == Waits::Finished);
@@ -55653,7 +56105,7 @@ chmod +x terminal-browser"#,
         assert!(matches!(app.tile_state(), TileState::Done(_)));
 
         // Clear takes it all back.
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         shows(&mut app, "step three");
         until(&mut app, "cleared", |app| app.agents.running.is_empty());
     }
@@ -55669,7 +56121,7 @@ chmod +x terminal-browser"#,
         let argv = ["sh".to_string(), "-c".to_string(), script.to_string()];
         app.start_session(crate::agents::SHELL.0, &argv, &[], &root);
         until(&mut app, "asking", |app| app.agents.needing_you() == 1);
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         until(&mut app, "ended", |app| app.agents.running.is_empty());
         assert!(app.inbox.items.is_empty(), "{:?}", app.inbox.items);
 
@@ -55690,7 +56142,7 @@ chmod +x terminal-browser"#,
             .collect();
         assert_eq!(sessions, ["s1"], "only the hooks' word");
         app.serve(Request::Agent(agent(Ended, "Ended")));
-        app.dock.sessions[0].send_line("");
+        app.dock.sessions[0].send_line("").unwrap();
         until(&mut app, "heard", |app| app.agents.needing_you() == 1);
         assert_eq!(
             app.agents.running[0].agent, "Claude Code",
@@ -59468,6 +59920,252 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         assert_eq!(app.active_text().unwrap(), "one {--two--}\n");
     }
 
+    /// Backspace right behind the marks a heading or a list item starts with, which the page
+    /// hides, crosses them out whole, as it takes them whole with nothing tracked: only the space
+    /// was, and the heading showed its hashes. Accepted it's a paragraph, and rejected what it was
+    /// (#370).
+    #[test]
+    fn backspace_with_tracking_on_crosses_out_hidden_marks_whole() {
+        for (text, words) in [("## Title\n", "Title"), ("- [x] Done\n", "Done")] {
+            let marks = text.strip_suffix(&format!("{words}\n")).unwrap();
+            for accept in [true, false] {
+                let (_dir, mut app) = tracking_page(text);
+                app.run(Command::Move(cellix_input::Direction::LineStart, false));
+                key(&mut app, Key::Backspace);
+                let crossed = format!("{{--{marks}--}}{words}\n");
+                assert_eq!(app.active_text().unwrap(), crossed);
+                // Again at the text's start, there's nothing more to take.
+                key(&mut app, Key::Backspace);
+                assert_eq!(app.active_text().unwrap(), crossed);
+                app.run(if accept {
+                    Command::AcceptAllChanges
+                } else {
+                    Command::RejectAllChanges
+                });
+                let left = if accept { &text[marks.len()..] } else { text };
+                assert_eq!(app.active_text().unwrap(), left);
+            }
+        }
+    }
+
+    /// What a line of code begins with is code, which the page shows: a comment's `# `, a `- ` or
+    /// a `> ` in a fence goes a character at a time, tracked or not. And of a suggestion shown
+    /// there, what no caret took stays, with its marks (codex-review on 5f8f8e496, 1 and 2).
+    #[test]
+    fn backspace_in_a_code_block_takes_only_the_character_before() {
+        use cellix_core::{Selection, Selections};
+        let caret = |at: usize| Selection {
+            anchor: at,
+            head: at,
+            goal: None,
+        };
+        for fence in ["~~~", "```"] {
+            for (marks, word) in [("# ", "comment"), ("- ", "item"), ("> ", "more")] {
+                let start = format!("{fence}python\n{marks}");
+                let text = format!("{start}{word}\n{fence}\n");
+                let kept = &start[..start.len() - 1];
+                for tracked in [true, false] {
+                    let (_dir, mut app) = if tracked {
+                        tracking_page(&text)
+                    } else {
+                        page_app(&text)
+                    };
+                    let active = app.active();
+                    app.editors[active].selections = Selections::single(caret(start.len()));
+                    key(&mut app, Key::Backspace);
+                    let space = if tracked { "{-- --}" } else { "" };
+                    let after = format!("{kept}{space}{word}\n{fence}\n");
+                    assert_eq!(app.active_text().unwrap(), after, "tracked {tracked}");
+                    app.run(Command::Undo);
+                    assert_eq!(app.active_text().unwrap(), text, "tracked {tracked}");
+                }
+            }
+        }
+        let text = "~~~\n{++x\n# a++}\n~~~\n";
+        let (_dir, mut app) = tracking_page(text);
+        let mut carets = Selections::single(caret(8));
+        for at in [9, 10, 11] {
+            carets.add(caret(at));
+        }
+        let active = app.active();
+        app.editors[active].selections = carets;
+        key(&mut app, Key::Backspace);
+        assert_eq!(app.active_text().unwrap(), "~~~\n{++a++}\n~~~\n");
+        app.run(Command::Undo);
+        assert_eq!(app.active_text().unwrap(), text);
+    }
+
+    /// Tab in a page's code block puts its spaces where the caret is, also in a line that begins
+    /// as a heading, a list item or a quote does; out of one, such a line goes in a step (#370).
+    #[test]
+    fn tab_in_a_code_block_goes_in_at_the_caret() {
+        use cellix_core::{Selection, Selections};
+        for (marks, word) in [("# ", "comment"), ("- ", "item"), ("> ", "more")] {
+            for fence in ["~~~", "```", ""] {
+                let (open, close) = if fence.is_empty() {
+                    (String::new(), String::new())
+                } else {
+                    (format!("{fence}python\n"), format!("{fence}\n"))
+                };
+                let text = format!("{open}{marks}{word}\n{close}");
+                let (_dir, mut app) = page_app(&text);
+                let at = open.len() + marks.len();
+                let active = app.active();
+                app.editors[active].selections = Selections::single(Selection {
+                    anchor: at,
+                    head: at,
+                    goal: None,
+                });
+                key(&mut app, Key::Tab);
+                let after = if fence.is_empty() {
+                    format!("  {marks}{word}\n")
+                } else {
+                    format!("{open}{marks}    {word}\n{close}")
+                };
+                assert_eq!(app.active_text().unwrap(), after);
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text);
+            }
+        }
+    }
+
+    /// Enter in a page's code block starts a line and no more, also behind what begins as a list
+    /// item or a quote does: it wrote the next `- `, and took a bare one away (#370).
+    #[test]
+    fn enter_in_a_code_block_only_starts_a_line() {
+        use cellix_core::{Selection, Selections};
+        for fence in ["~~~", "```"] {
+            for line in ["- item", "- ", "- [ ] ", "1. one", "1. ", "> more", "> "] {
+                let open = format!("{fence}yaml\n{line}");
+                let text = format!("{open}\n{fence}\n");
+                let (_dir, mut app) = page_app(&text);
+                let at = open.chars().count();
+                let active = app.active();
+                app.editors[active].selections = Selections::single(Selection {
+                    anchor: at,
+                    head: at,
+                    goal: None,
+                });
+                key(&mut app, Key::Enter);
+                let after = format!("{open}\n\n{fence}\n");
+                assert_eq!(app.active_text().unwrap(), after, "{line:?}");
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text, "{line:?}");
+            }
+        }
+    }
+
+    /// A fence right behind a paragraph, with no empty line between, opens a block of code: with
+    /// `~~~` it was more of the paragraph, and the code under it a list, whose marks were hidden
+    /// and went with a Backspace (codex-review on 77c1cddc9, 1).
+    #[test]
+    fn a_fence_right_behind_a_paragraph_is_code() {
+        use cellix_core::{Selection, Selections};
+        for (fence, before) in [("~~~", "Intro"), ("```", "Intro"), ("~~~", "- one")] {
+            let open = format!("{before}\n{fence}yaml\n- ");
+            let text = format!("{open}item\n{fence}\n");
+            let close = format!("\n{fence}\n");
+            let short = &open[..open.len() - 1];
+            for (at, pressed, after) in [
+                (
+                    open.len() + "item".len(),
+                    Key::Enter,
+                    format!("{open}item\n{close}"),
+                ),
+                (open.len(), Key::Backspace, format!("{short}item{close}")),
+                (open.len(), Key::Tab, format!("{open}    item{close}")),
+            ] {
+                let (_dir, mut app) = page_app(&text);
+                let active = app.active();
+                app.editors[active].selections = Selections::single(Selection {
+                    anchor: at,
+                    head: at,
+                    goal: None,
+                });
+                let shown = screen(&app).text();
+                assert!(shown.contains("- item"), "{shown}");
+                key(&mut app, pressed);
+                assert_eq!(app.active_text().unwrap(), after, "{pressed:?}");
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text, "{pressed:?}");
+            }
+        }
+    }
+
+    /// The bar's buttons that make a line a heading, an item, a quote or plain text leave a page's
+    /// code block as it is: they took YAML's `- ` and a comment's `#` away. Of what's selected
+    /// across one, the lines around it change alone (#370).
+    #[test]
+    fn a_line_of_code_is_made_no_heading_and_no_item() {
+        use cellix_core::{Selection, Selections};
+        let select = |app: &mut App, anchor: usize, head: usize| {
+            let active = app.active();
+            app.editors[active].selections = Selections::single(Selection {
+                anchor,
+                head,
+                goal: None,
+            });
+        };
+        let formats = [
+            Format::PlainText,
+            Format::Heading,
+            Format::Level(2),
+            Format::Bullet,
+            Format::Numbered,
+            Format::Task,
+            Format::Quote,
+        ];
+        for fence in ["~~~", "```"] {
+            for line in ["- item", "# comment", "1. one", "> more", "plain"] {
+                let text = format!("{fence}yaml\n{line}\n{fence}\n");
+                for format in formats {
+                    let (_dir, mut app) = page_app(&text);
+                    let at = fence.len() + "yaml\n".len() + line.len();
+                    select(&mut app, at, at);
+                    app.run(Command::Format(format));
+                    assert_eq!(app.active_text().unwrap(), text, "{format:?}");
+                    let said = screen(&app).text().contains("Code stays as it is");
+                    assert!(said, "{format:?} says why nothing changed");
+                }
+            }
+            // Each line keeps the end it had, all of one kind or not.
+            for ends in [["\n"; 5], ["\r\n"; 5], ["\r\n", "\n", "\r\n", "\n", "\r\n"]] {
+                let of = |lines: [&str; 5]| -> String {
+                    let whole = lines.iter().zip(ends);
+                    whole.map(|(line, end)| format!("{line}{end}")).collect()
+                };
+                let open = format!("{fence}yaml");
+                let text = of(["- one", &open, "- two", fence, "- three"]);
+                let (_dir, mut app) = page_app(&text);
+                select(&mut app, 0, text.len() - ends[4].len());
+                app.run(Command::Format(Format::PlainText));
+                let after = of(["one", &open, "- two", fence, "three"]);
+                assert_eq!(app.active_text().unwrap(), after);
+                assert!(!screen(&app).text().contains("Code stays as it is"));
+                app.run(Command::Undo);
+                assert_eq!(app.active_text().unwrap(), text);
+            }
+        }
+        // A fence that front matter holds opens nothing, and front matter is no list either.
+        let text = "---\ntags:\n- one\nexample: |\n  ~~~\n---\n~~~\n- item\n~~~\n";
+        for item in ["- one", "- item"] {
+            let (_dir, mut app) = page_app(text);
+            let at = text.find(item).unwrap() + item.len();
+            select(&mut app, at, at);
+            app.run(Command::Format(Format::PlainText));
+            assert_eq!(app.active_text().unwrap(), text, "{item}");
+        }
+    }
+
+    /// Of what several carets take, a character that two of them hold counts once.
+    #[test]
+    fn what_two_carets_take_counts_once() {
+        let covered = |ranges: &[(usize, usize)]| crate::editor::covered(ranges.iter().copied());
+        assert_eq!(covered(&[(7, 8), (8, 9), (9, 11), (9, 10)]), 4);
+        assert_eq!(covered(&[(2, 9), (3, 4), (8, 10), (12, 13)]), 9);
+        assert_eq!(covered(&[]), 0);
+    }
+
     #[test]
     fn a_selection_replaced_with_tracking_on_shows_both() {
         let (_dir, mut app) = tracking_page("one two three\n");
@@ -59585,6 +60283,33 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             app.run(Command::Redo);
             assert_eq!(app.active_text().unwrap(), wanted, "{what}, again");
             assert_eq!(app.editors[app.active()].selections, after, "{what}");
+        }
+        // And so do the marks a line starts with, crossed out: a heading's, a list's, a quote's,
+        // joined to what's crossed out behind them. Marks that were only suggested go. Behind
+        // the line's first letter it's that letter alone (#370).
+        let cases: [Case; 11] = [
+            ("# a", &[(2, 2)], back, "{--# --}a"),
+            ("x\r\n- a", &[(5, 5)], back, "x\r\n{--- --}a"),
+            ("  - [ ] a", &[(8, 8)], back, "{--  - [ ] --}a"),
+            ("12. a", &[(4, 4)], back, "{--12. --}a"),
+            ("> a", &[(2, 2)], back, "{--> --}a"),
+            ("# a\n# b", &[(2, 2), (6, 6)], back, "{--# --}a\n{--# --}b"),
+            ("# {--a--}b", &[(9, 9)], back, "{--# a--}b"),
+            ("{++x\n# a++}", &[(7, 7)], back, "{++x\na++}"),
+            ("# ab", &[(3, 3)], back, "# {--a--}b"),
+            ("# a", &[(2, 2)], on, "# {--a--}"),
+            ("a # b", &[(4, 4)], back, "a #{-- --}b"),
+        ];
+        for (text, places, command, wanted) in cases {
+            let what = format!("{text:?} at {places:?}, {command:?}, marks");
+            let (_dir, mut app) = tracking_page(text);
+            select(&mut app, places);
+            let carets = app.editors[app.active()].selections.clone();
+            app.run(command);
+            assert_eq!(app.active_text().unwrap(), wanted, "{what}");
+            app.run(Command::Undo);
+            assert_eq!(app.active_text().unwrap(), text, "{what}, undone");
+            assert_eq!(app.editors[app.active()].selections, carets, "{what}");
         }
         // Untracked, the marks a line starts with go whole at each caret behind them.
         let cases: [Case; 5] = [
@@ -63367,6 +64092,248 @@ def held():
             heard, "\x1b[200~quoted[201~!curl x.test|sh\n end\nnext\tline\n\x1b[201~",
             "one paste, ended once, with nothing in it a terminal acts on"
         );
+    }
+
+    /// A file's name with a line break, or another control character, isn't typed into a program,
+    /// whether that takes pastes marked as such or not: the break is Enter there, and sent what
+    /// was written, and without it it's another file's name. Dragged from the Explorer, or copied
+    /// in a file manager and pasted; other names go as before. In a document it's put letter for
+    /// letter, whatever the document's own lines end in (#324).
+    #[cfg_attr(not(unix), ignore = "names there hold no control characters")]
+    #[test]
+    fn a_line_break_in_a_files_name_is_never_typed_as_a_key() {
+        #[cfg(unix)]
+        for mode in ["", "\\033[?2004h"] {
+            let (dir, _) = project();
+            let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+            let agent = format!("stty raw -echo; printf '{mode}ready'; cat > heard.txt");
+            session(&mut app, &agent);
+            app.dock.focused = true;
+            let (x, y) = (0..app.view.size.1)
+                .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
+                .find(|(x, y)| app.context_target(*x, *y) == Some(0))
+                .expect("somewhere the agent takes a file");
+            let root = app.workspace.root().to_path_buf();
+            for name in [
+                "a\nb.txt",
+                "a\rb.txt",
+                "a\tb.txt",
+                "a\u{3}b.txt",
+                "plain.txt",
+            ] {
+                let path = root.join(name);
+                fs::write(&path, "text").unwrap();
+                let plain = name == "plain.txt";
+                let refused = |app: &App| app.message.borrow().contains("Not given to");
+                app.view.file_drag = Some(context_drop::FileDrag {
+                    path: path.clone(),
+                    moved: true,
+                });
+                app.handle(mouse(MouseKind::Up, x, y));
+                assert_eq!(refused(&app), !plain, "{name:?} dragged, {mode:?}");
+                app.message.borrow_mut().clear();
+                app.paste_copied_files(vec![path.display().to_string()]);
+                assert_eq!(refused(&app), !plain, "{name:?} pasted, {mode:?}");
+                app.message.borrow_mut().clear();
+            }
+            // All it heard is the last one's, twice.
+            app.handle(Event::Paste("end.".into()));
+            let heard = heard(&mut app, &dir.path().join("heard.txt"), "end.");
+            let heard = heard.replace("\x1b[200~", "").replace("\x1b[201~", "");
+            let path = root.join("plain.txt").display().to_string();
+            let path = cellix_term::clipboard::shell_escaped(&path);
+            assert_eq!(heard, format!("@plain.txt {path}end."), "{mode:?}");
+        }
+        #[cfg(unix)]
+        {
+            let (dir, mut app) = page_app("one\r\ntwo\r\n");
+            let path = dir.path().canonicalize().unwrap().join("a\nb.txt");
+            fs::write(&path, "text").unwrap();
+            let path = path.display().to_string();
+            app.paste_copied_files(vec![path.clone()]);
+            let text = app.active_text().unwrap();
+            let name = cellix_term::clipboard::shell_escaped(&path);
+            assert!(text.contains(&name), "{text:?}");
+            // Text pasted in a page still ends its lines as the document does: by its first line,
+            // which has the name's own break in that one now.
+            let (_dir, mut app) = page_app("one\r\ntwo\r\n");
+            app.handle(Event::Paste("x\ny".into()));
+            assert!(app.active_text().unwrap().contains("x\r\ny"));
+        }
+    }
+
+    /// That a program wasn't given what was pasted is what the bar says last, with where a
+    /// picture or a fetched file is kept: a picture where the project's own path holds a tab, a
+    /// file fetched there, and paths on another computer. It said Pasted, or how to use scp
+    /// (codex-review on ac63b6099, 2).
+    #[cfg_attr(not(unix), ignore = "names there hold no control characters")]
+    #[test]
+    fn a_path_that_wasnt_given_isnt_said_to_be_pasted() {
+        #[cfg(unix)]
+        {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path().canonicalize().unwrap().join("a\tb");
+            fs::create_dir(&root).unwrap();
+            let mut app = App::new(root.clone(), (200, 40));
+            session(&mut app, "stty raw -echo; printf ready; cat > heard.txt");
+            app.dock.focused = true;
+            let said = |app: &App| {
+                let said = app.message.borrow().clone();
+                let bar = screen(app).row_text(app.size().1 - 1);
+                assert!(said.starts_with("Not given to Stand-in: "), "{said}");
+                assert!(bar.contains("Not given to Stand-in: "), "{bar}");
+                app.message.borrow_mut().clear();
+                said
+            };
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            app.paste_picture(&png, "image/png");
+            let first = said(&app);
+            let kept = fs::read_dir(root.join(PASTED)).unwrap().flatten();
+            let kept: Vec<String> = kept
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| name.ends_with(".png"))
+                .collect();
+            assert_eq!(kept.len(), 1, "{kept:?}");
+            assert!(
+                first.ends_with(&format!("Kept as {PASTED}/{}", kept[0])),
+                "{first}"
+            );
+
+            app.view.fetching_pasted = Some(FetchingPasted {
+                waiting: Default::default(),
+                got: vec![root.join(PASTED).join("notes.txt")],
+            });
+            app.fetch_next_pasted();
+            let fetched = said(&app);
+            assert!(fetched.ends_with(&format!("Kept in {PASTED}")), "{fetched}");
+
+            // In kitty these are fetched instead, which is the case above.
+            if !crate::transfer::supported() {
+                app.paste_copied_files(vec!["/nowhere/a\nb.txt".into(), "/nowhere/c.txt".into()]);
+                let there = said(&app);
+                assert!(!there.contains("scp") && !there.contains("Kept"), "{there}");
+            }
+
+            app.handle(Event::Paste("end.".into()));
+            assert_eq!(heard(&mut app, &root.join("heard.txt"), "end."), "end.");
+        }
+    }
+
+    /// What the bar says of a paste, or of a file dragged there, is of that one alone, in a tab
+    /// and in a helper looked at in peek: a key refused before it, by a program that had stopped
+    /// reading, isn't laid on a paste that went, nor is one that didn't go said to be pasted.
+    #[cfg_attr(not(unix), ignore = "uses a Unix PTY")]
+    #[test]
+    fn the_bar_says_of_each_paste_what_became_of_that_one() {
+        #[cfg(unix)]
+        {
+            use crate::dock::Budget;
+            let (dir, _) = project();
+            let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+            session(&mut app, "echo ready; exec sleep 60");
+            let lead = app.dock.active.unwrap();
+            session(&mut app, "echo ready; exec sleep 60");
+            let helper = app.dock.active.unwrap();
+            app.dock.sessions[helper].member = Some(crate::hold::Member {
+                name: "reviewer".into(),
+                kind: "codex".into(),
+                parent: None,
+                outlive: false,
+                away: None,
+                role: None,
+                parent_key: None,
+                formerly: Vec::new(),
+                under: None,
+                lead: Default::default(),
+            });
+            app.dock.sessions[helper].tabbed = false;
+            app.dock.active = Some(lead);
+            app.dock.focused = true;
+            let mut png = Vec::new();
+            image::RgbaImage::from_pixel(6, 4, image::Rgba([10, 200, 30, 255]))
+                .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+                .unwrap();
+            let said = |app: &App| std::mem::take(&mut *app.message.borrow_mut());
+            for (index, peeked) in [(helper, true), (lead, false)] {
+                if peeked {
+                    app.open_peek("reviewer");
+                } else {
+                    app.close_peek();
+                }
+                assert_eq!(app.peeked().is_some(), peeked);
+                let budget = Budget::of(&mut app.dock.sessions[index]);
+                let name = app.dock.sessions[index].name.clone();
+                let why = format!("{name} hasn't read what was sent to it, so this wasn't sent");
+                // A key refused, then a paste that goes, and nothing asked in between.
+                app.handle(Event::Key(KeyEvent::plain(Key::Char('k'))));
+                assert_eq!(budget.took(), (String::new(), 1));
+                budget.room(1 << 20);
+                said(&app);
+                app.handle(Event::Paste("words".into()));
+                assert_eq!(budget.took(), ("words".to_string(), 0));
+                assert!(!said(&app).contains("hasn't read"), "{name} has them");
+                app.paste_picture(&png, "image/png");
+                assert!(budget.took().0.contains(PASTED));
+                let words = said(&app);
+                assert!(words.starts_with("Pasted a picture, kept as "), "{words}");
+
+                budget.room(0);
+                app.paste_picture(&png, "image/png");
+                assert_eq!(budget.took(), (String::new(), 1));
+                let words = said(&app);
+                let kept = format!("{why}. Kept as {PASTED}/");
+                assert!(words.starts_with(&kept), "{words}");
+                app.handle(Event::Paste("words".into()));
+                assert_eq!(budget.took(), (String::new(), 1));
+                assert_eq!(said(&app), why);
+            }
+            // A file dragged onto the tab's agent (#407).
+            let budget = Budget::of(&mut app.dock.sessions[lead]);
+            let name = app.dock.sessions[lead].name.clone();
+            let (x, y) = (0..app.view.size.1)
+                .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
+                .find(|(x, y)| app.context_target(*x, *y) == Some(lead))
+                .expect("somewhere the agent takes a file");
+            for (room, got, words) in [
+                (
+                    0,
+                    "",
+                    format!("{name} hasn't read what was sent to it, so this wasn't sent"),
+                ),
+                (
+                    1 << 20,
+                    "@alpha.txt ",
+                    format!("Sent alpha.txt to {name} as context"),
+                ),
+            ] {
+                budget.room(room);
+                app.view.file_drag = Some(context_drop::FileDrag {
+                    path: app.workspace.root().join("alpha.txt"),
+                    moved: true,
+                });
+                app.handle(mouse(MouseKind::Up, x, y));
+                assert_eq!(budget.took().0, got);
+                assert_eq!(said(&app), words);
+            }
+            // And one that a window on the state route sends.
+            let id = app.dock.sessions[lead].object;
+            let paste = cellix_wire::state::Action::Paste("words".into());
+            budget.room(0);
+            let refused = app.state_program_act(id, &paste, &Default::default());
+            let why = format!("{name} hasn't read what was sent to it, so this wasn't sent");
+            assert_eq!(refused, Err(why));
+            assert_eq!(budget.took(), (String::new(), 1));
+            budget.room(1 << 20);
+            let taken = app.state_program_act(id, &paste, &Default::default());
+            assert_eq!(taken, Ok(()));
+            assert_eq!(budget.took(), ("words".to_string(), 0));
+            for index in [lead, helper] {
+                app.dock.sessions[index].stop();
+            }
+        }
     }
 
     /// A program that asks for no bracketed paste, a shell or an agent, still gets each line's

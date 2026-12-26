@@ -30,12 +30,12 @@ pub fn reading() -> Option<Reading> {
     let ns = |count: u64| count.saturating_mul(1_000_000_000 / ticks);
     let at = Instant::now();
     let mut procs = HashMap::new();
-    let (mut unread, mut whole) = (HashSet::new(), true);
+    let (mut unread, mut whole, mut listed) = (HashSet::new(), true, true);
     // SAFETY: it only reads this process's user.
     let me = unsafe { libc::geteuid() };
     for entry in std::fs::read_dir("/proc").ok()? {
         let Ok(entry) = entry else {
-            whole = false;
+            (whole, listed) = (false, false);
             continue;
         };
         let Some(pid) = entry
@@ -91,6 +91,7 @@ pub fn reading() -> Option<Reading> {
         procs,
         unread,
         whole,
+        listed,
     })
 }
 
@@ -146,6 +147,13 @@ pub struct Asked;
 pub fn sessions(id: ProcId) -> Option<PathBuf> {
     let all = std::fs::read(format!("/proc/{}/environ", id.pid)).ok()?;
     super::sessions_in(all.split(|byte| *byte == 0))
+}
+
+/// All the process `id` was started with, as the system has it, for telling whether it's still the
+/// same: never to be shown or kept. None where it says nothing.
+pub fn whole_args(id: ProcId) -> Option<Vec<u8>> {
+    let all = std::fs::read(format!("/proc/{}/cmdline", id.pid)).ok()?;
+    (!all.is_empty()).then_some(all)
 }
 
 impl Clues for Asked {

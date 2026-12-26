@@ -759,6 +759,11 @@ impl Aim {
         open
     }
 
+    /// The window's last change isn't settled yet.
+    fn open(&self) -> bool {
+        self.doubt == Doubt::Open
+    }
+
     /// Nobody can say where a press is, as things are placed `now`.
     fn astray(&self, now: Placing) -> bool {
         self.mixed || self.seen != now || self.doubt != Doubt::None
@@ -846,6 +851,48 @@ impl Aim {
             }
             _ => (std::mem::take(&mut self.refused[button]), false),
         }
+    }
+}
+
+/// The first frame's wait. A window that changed as Cellix started is still settling as that
+/// frame is due, which looked finished and refused the first press on it, for a change made before
+/// there was anything to press (to-do #358; #341 for Desktop, whose cells never change). It waits
+/// till the window is settled, once and within a limit, and nothing else does.
+#[derive(Default)]
+struct Opening {
+    /// When the window was first seen to change.
+    since: Option<Instant>,
+    /// There's a frame up, or it has waited long enough. A press goes by `Aim` all the same.
+    over: bool,
+}
+
+impl Opening {
+    /// How long it waits in all from the first change, however many come: for the size to hold
+    /// still, and for as long as an answer may take.
+    const LONGEST: Duration = CELL_SETTLE.saturating_add(crate::asked::ANSWER);
+
+    /// The window changed.
+    fn changed(&mut self, now: Instant) {
+        if self.since.is_none() && !self.over {
+            self.since = Some(now);
+            crate::input_trace::note(|| "window's first frame waits from here".into());
+        }
+    }
+
+    /// Until when the frame that's due waits, if it does, for a window that's still `open` to
+    /// doubt, to be asked about at `due`. Not at all once that comes too late for the limit: the
+    /// frame would refuse a press anyway, and the newest one is better than none.
+    fn waits(&mut self, open: bool, due: Option<Instant>, now: Instant) -> Option<Instant> {
+        let since = self.since.filter(|_| open && !self.over)?;
+        let until = since + Self::LONGEST;
+        self.over = now >= until || due.is_some_and(|due| due >= until);
+        if self.over {
+            let waited = now.saturating_duration_since(since).as_millis();
+            crate::input_trace::note(|| {
+                format!("window's first frame waits no longer, unsettled: {waited} ms")
+            });
+        }
+        (!self.over).then_some(until)
     }
 }
 
@@ -1985,6 +2032,11 @@ impl Display {
             .then(|| TileFiles::for_terminal(|k| std::env::var(k).ok()))
             .flatten();
         let env = detect(|k| std::env::var(k).ok(), files.as_ref())?;
+        crate::input_trace::note(|| {
+            let late = cellix_term::replies::owing(Instant::now());
+            let when = if late { "didn't all come" } else { "came" };
+            format!("window starts: the terminal's answers {when} in time")
+        });
         let placement = match select_tier(env, forced) {
             Tier::PixelsDirect => Some(Placement::Direct),
             Tier::PixelsPlaceholder => Some(Placement::Placeholder),
@@ -2905,6 +2957,7 @@ pub fn run(options: Options) -> io::Result<()> {
     // on offer. It's only used with a known cell size to divide by.
     let pixel_mouse = display.pixel_mouse && display.placement.is_some() && display.cell.is_some();
     if pixel_mouse {
+        crate::input_trace::note(|| "window asks for the mouse in pixels".into());
         write!(out, "\x1b[?1016h")?;
     }
     // Under rows of Cellix's own a press is so many of those down, not so many lines.
@@ -2979,6 +3032,7 @@ pub fn run(options: Options) -> io::Result<()> {
     // Whether anything has been written to the screen since the window opened, ever: unlike
     // `shown`, which goes with each new grid, workspace or colour.
     let mut presented_yet = false;
+    let mut opening = Opening::default();
     // The rows' height as last laid out, to tell when Settings asks for another.
     let mut own_rows_before = display.own_rows;
     // The loop's errors still come back, but only after what Quit does: a console closing
@@ -3081,6 +3135,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 if pixel_mouse && aim.change() {
                     spaces.let_go_of_drags();
                 }
+                opening.changed(Instant::now());
             }
             // Desktop's cells never change, and the grid is laid out for the window as it was just
             // seen: before anything has been on the screen there's nothing more to settle, and
@@ -3180,7 +3235,13 @@ pub fn run(options: Options) -> io::Result<()> {
                 redraw = true;
                 causes.add(Cause::Scroll);
             }
-            let frame = frame_now(redraw, turning, shown.is_some(), Instant::now());
+            // The keys, the servers and the ticks go on while the first frame waits.
+            let opens = opening.waits(aim.open(), asked_cell.due, Instant::now());
+            let frame = if opens.is_some() {
+                Frame::Same
+            } else {
+                frame_now(redraw, turning, shown.is_some(), Instant::now())
+            };
             if let (Frame::Step, Some(grid)) = (frame, shown.as_mut()) {
                 // Nothing but a spinner's step: the frame shown, a step on, and nothing laid
                 // out or drawn again. Under a glide the step waits for the glide's frames.
@@ -3219,6 +3280,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 blinking = None;
                 redraw = false;
             } else if frame == Frame::Whole {
+                if !presented_yet {
+                    crate::input_trace::note(|| "window draws its first frame".into());
+                }
                 let (width, height) = spaces.size();
                 let mut grid = Grid::new(width, height, spaces.space().background());
                 let started = Instant::now();
@@ -3250,6 +3314,7 @@ pub fn run(options: Options) -> io::Result<()> {
                 let presented = put_up(&mut *backend, &grid, &mut out, last_present.elapsed())?;
                 if presented {
                     presented_yet = true;
+                    opening.over = true;
                     aim.painted(placing(&display));
                     crate::input_trace::note(|| {
                         format!(
@@ -3365,14 +3430,17 @@ pub fn run(options: Options) -> io::Result<()> {
             // An answer whose end was lost has what's typed till it's given up, and what may be
             // an answer's start its own time, and nothing more may come to say so.
             let held = ends(&osc, &replies, Instant::now());
-            for deadline in [spaces.update_deadline(), cell, asks, woke_state, esc, held]
+            let update = spaces.update_deadline();
+            for deadline in [update, cell, asks, woke_state, esc, held, opens]
                 .into_iter()
                 .flatten()
             {
                 wait = wait.min(deadline.saturating_duration_since(Instant::now()));
             }
-            // Output waiting for its frame is drawn when the frame's time comes.
-            if let Some(left) = pace.until_output(Instant::now()) {
+            // Output waiting for its frame is drawn when the frame's time comes: with the first
+            // one, where that waits itself.
+            let output = pace.until_output(Instant::now());
+            if let Some(left) = output.filter(|_| opens.is_none()) {
                 wait = wait.min(left);
             }
             // And the caret's blink, at the other half's time.
@@ -3630,6 +3698,7 @@ pub fn run(options: Options) -> io::Result<()> {
                         if aim.change() {
                             spaces.let_go_of_drags();
                         }
+                        opening.changed(Instant::now());
                     }
                 }
                 if moved_under(&batch, spaces.timing(), spaces.size(), || {
@@ -3868,6 +3937,9 @@ pub fn run(options: Options) -> io::Result<()> {
                 }
             }
         }
+        // Before anything that can hold the window here: a stop it hasn't sent isn't to go once
+        // it's leaving.
+        spaces.take_stops_back();
         // The end is the loop's from here, before a write to a terminal that isn't read can
         // hold it on its way to keeping each workspace.
         #[cfg(unix)]
@@ -3878,6 +3950,9 @@ pub fn run(options: Options) -> io::Result<()> {
             .ok()
             .and_then(|ms| ms.parse().ok())
         {
+            crate::input_trace::note(|| "window is held up as it leaves".into());
+            #[cfg(debug_assertions)]
+            crate::machine::leaving_for_test();
             std::thread::sleep(Duration::from_millis(ms));
         }
         if spaces.quit && desktop_quit.pending_keep.is_some() {
@@ -3885,6 +3960,8 @@ pub fn run(options: Options) -> io::Result<()> {
         }
         Ok(())
     })();
+    // An error leaves the loop before it took them back itself.
+    spaces.take_stops_back();
     // Each workspace keeps what it must first: comments, tabs and unsaved edits. Then the
     // terminal: a write to one that's gone or not read, or a change of its modes from behind
     // another job, which stops Cellix, comes after them, never before. What a failed keep
@@ -3920,7 +3997,15 @@ pub fn run(options: Options) -> io::Result<()> {
     KEPT.store(true, Ordering::SeqCst);
     // Not from a terminal that has gone, whose end crossterm would read for ever.
     if finished.is_ok() && ended.is_ok() && !STOPPED.load(Ordering::Relaxed) {
+        let waited = asked.out().is_some() || asked_cell.out().is_some();
         read_out(&mut asked, &mut asked_cell, &mut osc, &mut replies);
+        if waited {
+            crate::input_trace::note(|| {
+                let unanswered = asked.out().is_some() || asked_cell.out().is_some();
+                let how = if unanswered { "without" } else { "with" };
+                format!("window has waited, and leaves {how} its answer")
+            });
+        }
     }
     // After a hang-up there's no terminal to tell, and the rest must still happen.
     let _ = write!(out, "\x1b]22;default\x1b\\");
@@ -4047,6 +4132,49 @@ mod tests {
         assert!(aim.misses(down, now).0);
         shown(&mut aim);
         assert!(!aim.misses(down, now).0);
+    }
+
+    /// The first frame waits while the window isn't settled: from its first change on for no
+    /// longer than its limit, however often it changes, not at all once the question comes too
+    /// late for that, and never again.
+    #[test]
+    fn only_the_first_frame_waits_for_the_window_to_settle() {
+        let start = Instant::now();
+        let at = |ms: u64| start + Duration::from_millis(ms);
+        let limit = Some(at(450));
+        // Nothing changed.
+        let mut opening = Opening::default();
+        assert_eq!(opening.waits(false, None, start), None);
+        // Asked at 200 and never answered: its limit, though nothing's settled.
+        opening.changed(start);
+        assert_eq!(opening.waits(true, Some(at(200)), start), limit);
+        assert_eq!(opening.waits(true, None, at(201)), limit);
+        assert_eq!(opening.waits(true, None, at(449)), limit);
+        assert_eq!(opening.waits(true, None, at(450)), None);
+        opening.changed(at(460));
+        assert_eq!(opening.waits(true, Some(at(660)), at(460)), None, "over");
+        // Settled, it's drawn; one more change before that, and it has what was left.
+        let mut opening = Opening::default();
+        opening.changed(start);
+        assert_eq!(opening.waits(false, None, at(210)), None);
+        opening.changed(at(215));
+        assert_eq!(opening.waits(true, Some(at(415)), at(215)), limit);
+        // Changed again and again: from the one that would be asked about too late it's drawn.
+        let mut opening = Opening::default();
+        for ms in (0..250).step_by(50) {
+            opening.changed(at(ms));
+            assert_eq!(opening.waits(true, Some(at(ms + 200)), at(ms)), limit);
+        }
+        opening.changed(at(250));
+        assert_eq!(opening.waits(true, Some(at(450)), at(250)), None);
+        assert_eq!(opening.waits(true, None, at(251)), None, "over");
+        // With a frame up nothing waits.
+        let mut opening = Opening {
+            over: true,
+            ..Opening::default()
+        };
+        opening.changed(start);
+        assert_eq!(opening.waits(true, Some(at(200)), start), None);
     }
 
     /// A window that changed while the workspaces were opened, its signal unheard, is first seen

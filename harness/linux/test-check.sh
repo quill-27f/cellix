@@ -98,11 +98,21 @@ fi
 inner() {
     local said=$1 src=$work/inner-src out=$work/inner-out bin=$work/inner-bin
     rm -rf "$src" "$out" "$bin"
-    mkdir -p "$src/desktop/src" "$src/harness" "$out" "$bin" "$work/inner-target"
+    mkdir -p "$src/desktop/src" "$src/crates/one/src" "$src/harness" "$out" "$bin" "$work/inner-target"
     echo 'fn main() {}' > "$src/desktop/src/main.rs"
     cp "$desktop_sh" "$src/harness/"
-    touch -t 200001010000 "$src/desktop/src/main.rs"
-    printf '#!/bin/sh\n%s\n' "$said" > "$bin/cargo"
+    echo 'pub fn one() {}' > "$src/crates/one/src/lib.rs"
+    touch -t 200001010000 "$src/desktop/src/main.rs" "$src/crates/one/src/lib.rs"
+    # The first call of all notes a file older than this test, as cargo would take it as fresh.
+    rm -f "$work/called" "$work/stale"
+    cat > "$bin/cargo" <<EOF
+#!/bin/sh
+if [ ! -e "$work/called" ]; then
+    echo "\$*" > "$work/called"
+    find "$src/crates" "$src/desktop" -type f ! -newer "$work/passed" > "$work/stale"
+fi
+EOF
+    printf '%s\n' "$said" >> "$bin/cargo"
     printf '#!/bin/sh\n' > "$bin/df"
     chmod +x "$bin/cargo" "$bin/df"
     CELLIX_CHECK_SRC=$src CELLIX_CHECK_OUT=$out CARGO_TARGET_DIR=$work/inner-target \
@@ -160,3 +170,16 @@ test "$(find "$work/inner-src/desktop/src/main.rs" -newer "$work/passed")" != ""
 # And the target was pruned first, under the check's lock, before any build.
 grep -q '^pruned 0: the Mac has 80 GB free' "$work/inner-out/prune.log"
 grep -q '^pruned 0:' "$work/inner.txt"
+
+# A tree is unpacked before the lock on the target is had, so what the run before built meanwhile
+# is newer than its files and passed for theirs: 24 errors that weren't in the tree (2026-12-26).
+# Every file is touched once the lock is held, before the first build.
+test -s "$work/called"
+if [[ -s $work/stale ]]; then echo "older than what a run before may have built:"; cat "$work/stale"; exit 1; fi
+# The two others build only in their images: the line stands in them, before any build.
+for other in windows scenes; do
+    awk '/^find \. -type f -exec touch \{\} \+$/ { touched = 1 }
+        /^ *(check .*)?cargo (build|check) / && !touched { exit 1 }
+        END { if (!touched) exit 1 }' "$(dirname "$runner")/$other-inner.sh" ||
+        { echo "$other-inner.sh builds files it hasn't touched under the lock"; exit 1; }
+done

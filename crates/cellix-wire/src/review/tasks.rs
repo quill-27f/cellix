@@ -24,7 +24,13 @@ pub enum Event {
         /// The highest thread id then, so the threads made during the turn can be told.
         #[serde(default)]
         threads: u32,
+        /// Which `Begins` was its own, where a hook logged one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attempt: Option<String>,
     },
+    /// A hook is about to take the checkpoint for a prompt, which has the same `attempt`. Another
+    /// prompt's line between the two went by meanwhile.
+    Begins { at: u64, attempt: String },
     /// An agent sent a plan for review. `file` is where its text is.
     Plan {
         at: u64,
@@ -99,6 +105,7 @@ impl Event {
     pub fn at(&self) -> u64 {
         match self {
             Event::Prompt { at, .. }
+            | Event::Begins { at, .. }
             | Event::Plan { at, .. }
             | Event::Answer { at, .. }
             | Event::Test { at, .. }

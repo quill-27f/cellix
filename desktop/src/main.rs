@@ -1,4 +1,5 @@
 mod alerts;
+mod away;
 mod bootstrap;
 #[cfg(target_os = "macos")]
 mod browser;

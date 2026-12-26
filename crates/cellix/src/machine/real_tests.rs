@@ -189,3 +189,52 @@ fn a_reading_of_a_thousand_processes_is_quick() {
     );
     assert!(took[10] < Duration::from_millis(100), "{took:?}");
 }
+
+/// What answers at a socket says the token the notes there name, or it isn't taken for its host:
+/// not one that says nothing, another token, or something else, nor where the notes name none.
+#[test]
+fn only_the_token_of_the_notes_is_a_hosts_greeting() {
+    use std::io::Write;
+    use std::os::unix::net::UnixListener;
+    let dir = tempfile::tempdir().unwrap();
+    let wait = Duration::from_millis(300);
+    let says = |kind: u8, token: &str| {
+        let length = u32::try_from(token.len()).unwrap().to_be_bytes();
+        [&[kind][..], &length, token.as_bytes()].concat()
+    };
+    let named = r#"{"id":"abcd"}"#;
+    for (at, notes, said, greets) in [
+        ("same", named, says(b'n', "abcd"), true),
+        ("silent", named, Vec::new(), false),
+        ("another", named, says(b'n', "abce"), false),
+        ("longer", named, says(b'n', "abcde"), false),
+        ("output", named, says(b'o', "abcd"), false),
+        ("half", named, says(b'n', "abcd")[..7].to_vec(), false),
+        ("before-tokens", "{}", says(b'n', "abcd"), false),
+        ("empty", r#"{"id":""}"#, says(b'n', ""), false),
+        ("no-notes", "", says(b'n', "abcd"), false),
+    ] {
+        let socket = dir.path().join(format!("{at}.sock"));
+        if !notes.is_empty() {
+            std::fs::write(socket.with_extension("json"), notes).unwrap();
+        }
+        let listener = UnixListener::bind(&socket).unwrap();
+        let stream = crate::hold::reach_host(&socket, wait).unwrap();
+        let (mut host, _) = listener.accept().unwrap();
+        host.write_all(&said).unwrap();
+        // Set now: macOS refuses it once the other side has closed.
+        host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let begun = Instant::now();
+        assert_eq!(crate::hold::greets(stream, &socket, wait), greets, "{at}");
+        // Far more than the wait, for a busy machine, and far less than for good.
+        assert!(begun.elapsed() < Duration::from_secs(10), "{at}");
+        // It's closed at once, so nothing the host sends after is kept waiting for a reader.
+        let end = std::io::Read::read(&mut host, &mut [0; 1]);
+        // Closed with something unread is an error on Linux, and never something it said.
+        assert!(!matches!(end, Ok(1)), "{at}: it sent the host something");
+        assert!(
+            !end.is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock),
+            "{at}"
+        );
+    }
+}

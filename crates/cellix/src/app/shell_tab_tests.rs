@@ -64,7 +64,9 @@ fn a_shells_tab_names_what_runs_in_it_and_turns_while_it_does() {
     assert!(!grid.spinning);
 
     // A command over within a second leaves the tab as it was the whole time.
-    app.dock.sessions[0].send_line("sleep 0.3; echo qu''ick");
+    app.dock.sessions[0]
+        .send_line("sleep 0.3; echo qu''ick")
+        .unwrap();
     let deadline = Instant::now() + Duration::from_millis(1600);
     while Instant::now() < deadline {
         app.poll();
@@ -80,7 +82,9 @@ fn a_shells_tab_names_what_runs_in_it_and_turns_while_it_does() {
     // One that runs on: its tab is named after it, with a shell's mark before the name and
     // the spinner after it, in the accent, before the ×.
     let sent = Instant::now();
-    app.dock.sessions[0].send_line("sleep 5; echo sl''ow");
+    app.dock.sessions[0]
+        .send_line("sleep 5; echo sl''ow")
+        .unwrap();
     until(&mut app, "named after sleep", |app| {
         tabs(app).2.contains("sleep")
     });
@@ -127,7 +131,9 @@ fn a_tests_terminal_is_bin_sh_whatever_shell_says() {
     assert_eq!(crate::agents::shell_for(|_| None, false), "sh");
     let (_dir, mut app) = project();
     app.run(cellix_input::Command::NewTerminal);
-    app.dock.sessions[0].send_line("echo \"running=$0\"");
+    app.dock.sessions[0]
+        .send_line("echo \"running=$0\"")
+        .unwrap();
     until(&mut app, "said which shell it is", |app| {
         printed(app, "running=/bin/sh") || printed(app, "running=sh")
     });

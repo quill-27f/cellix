@@ -10298,3 +10298,235 @@ argument". An attach that was taken by a server that then went was said to have 
 - The test types one letter now, which can't be read in parts, and waits for it to be read, by the input trace. It fails if the edit was kept with the lock held, which would prove nothing. Five letters were read in two parts once in 5 forced runs on the Mac.
 - Green 10 of 10 on the Mac and on Linux; with that moment forced, 20 of 20 on the Mac and 10 of 10 on Linux. The old test is red with it forced. Where a stop doesn't wait for a save under way, the new one is red 3 of 3.
 - Known: the window stands still for as long as another process holds the folder's `state.lock`, in 0.41.5 too. That's to-do #405, for the next release.
+
+## 2026-12-25 · A tick never waits for another Cellix's lock (#405, claude-stop)
+
+- A window, or the server it shows, stood still for as long as another process had the folder's `state.lock`. A tick only tries for it now, and the next one tries again, with nothing new typed. A release (a window letting go, a stop, the end) waits as before: it says the edits are on disk.
+- A server stays while a tick waits so. Where the lock stays taken for five seconds and there are unsaved edits, it's said once that they aren't on disk. A failure said before stands till a save goes through.
+- The edits' warning and the comments' have room for both on the line, the edits first. The comments' alone was said before where both failed, and the edits' reason was then taken for told: once the comments were saved, edits went without a copy in silence (codex-review on e91dda97a). It's said anew as the comments' part comes or goes. And it's said anew for edits it wasn't said of: with the lock still taken, those begun after a save had no word (codex-review on aca08d1fa).
+- A tick without the lock is no save under way. A loop stuck before it claims the end, as in a write to a terminal that isn't read, can be ended by the stop's watch at two seconds with the last saved copy.
+- The lock is let go of by name: a program being started just then has a copy of its descriptor, which kept it taken for a moment, and a tick that only tries would have found it so.
+- `a_cellix_holding_its_workspace_keeps_an_edit_its_save_was_making_as_the_terminal_went` held a save by that lock, which holds a tick no more. It holds the save itself now, written and not yet in place (`CELLIX_SAVE_HELD_FOR_TEST`, which a release build doesn't have).
+- Left as it is: the save's syncs stay on the drawing thread. They took 8 ms in the median here, 14 at most in 200, and only where something changed. Moving them isn't small: what a write came to decides whose copy is on disk, what's said, and whether a window may let go, so each release would have to wait for the one under way and take over what it found.
+- Known: opening a folder, and letting a kept copy go after its question, still wait for the lock without a limit.
+- Run on the Mac: fmt and Clippy, cellix's lib suite (3304 passed, 0 failed), the server's stop, detach and unsaved-edit PTY tests (18), and the three PTY tests of this five times over. Each of 13 breaks is red on its own test. The whole Linux check is green, and it compiles for Windows (gnu; nothing ran there).
+- **Not run:** `harness/x verify`, and Desktop's tests on the Mac. No person has looked at the two warnings side by side on the line.
+## 2026-12-25 · A prompt isn't held for ever by a checkpoint that hangs (#397; claude-pages; found reading #396's slow test)
+
+- A prompt to an ACP agent waits for its turn's checkpoint, and had no limit: with a git that hung it was never sent, the tab said "Working", and Stop waited in the same queue, so only closing the tab got out.
+- The line says what it waits for, offers Send Without It after 3 s, and after 20 s the prompt goes by itself. Stop keeps its place as the other button comes, so a press meant for it can't send.
+- The checkpoint's git is asked to end first, so it takes its lock with it, and is killed a second later if it hasn't. One that can't be killed, stuck in a dead disk, isn't waited for more than 2 s.
+- One saved in the very moment it was given up counts: it was taken before the agent had begun. One git was ended over while naming it is looked for, and where that can't be found out it's said to be unconfirmed (codex-review).
+- The tab alone decides that a prompt goes, as it sends it. The checkpoint's thread had, and then logged it: with a log that hung, Esc was queued behind the prompt and both went later (codex-review). The log is written after the prompt has gone, in order.
+- A prompt is in the history as it's sent, before the log has it, and by that time, not the time it was asked: the turn before passed for the latest, and undoing it would have taken the new turn's changes (codex-review). A whole-tree undo asked about before another prompt went is refused at the yes too.
+- A prompt whose agent ended while it waited is in the box again, and isn't logged (codex-review).
+- A checkpoint another prompt went past begins no turn, as it can be from before the other's changes (codex-review). Two agents prompted within one checkpoint's time so have no undo turn by turn. Prompts from other programs' hooks aren't seen by this (#403).
+- Where a log's order and its times differ, as after the clock was set back, the turns concerned aren't undone by themselves (codex-review). Nor is any while a prompt sent isn't in the log yet, as on a full disk; the next one is written after it, never before. Not covered: another program's prompt logged while one waits, with the clock set back between them, if the first is written later. An undo of the whole tree says first that all changes since that point go, the person's own too; one of a turn says it of the files it lists.
+- An event logged after a line a full disk cut short is on a line of its own, hooks' too; it was lost with the torn one (codex-review). A tear another program makes between the look at the end and the append isn't covered.
+- Quitting waits a second for the log: on a disk that hangs, its last lines can be lost.
+- Giving up waits for no lock: it took the one gits are started under, which one stuck starting holds (codex-review).
+- A git is reaped only once its pipes are read, so a child it left holding them can still be ended; and one that leaves part of what it was given unread has failed, whatever it says: files would have been left out of the checkpoint, and Undo could have removed them (codex-review).
+- A checkpoint's git runs in a group of its own now, as the editor's other gits do, so a server that stops ends it too.
+- A turn without a checkpoint in a git project was said to be in a folder that isn't in git.
+- Unverified: a disk that hangs; Windows, where a git given up is ended by itself, not with what it started.
+
+## 2026-12-25 · A checkpoint has a file as it is, not as it was a moment before (#404; claude-pages)
+
+- A file changed twice within one second, to words as long, could be in the next checkpoint with the first ones, and an undo would have written those. In what's released, wherever a checkpoint took over a second.
+- Git compares files' times by whole seconds, and makes up for it by looking into any file changed since the index was dated. It dates the index when it's done, though, not when it began to read. No setting of Cellix's or the machine's is behind it: git's own index does the same.
+- Cellix added a way of its own: the first checkpoint begins with a copy of the project's index, and a copy was dated now, so a file changed in the second it was staged was missed too.
+- Every git of a pass works on an index of its own now, dated before the pass began, which only then takes the shared one's place. Killed at any moment, a pass leaves nothing that's dated too late.
+- What's there from before can't be trusted, the project's own index no more than an older version's: one dated too late says nothing of it. So the kept index has a new name (`cellix-index2`), and the first checkpoint looks into every file, once: 1.2 s for 20,000 files of 8 KB here, against 0.03 s after. The old `cellix-index` stays for older versions.
+- Each folder checkpoints are taken in keeps an index of its own: a pass looks only at its own folder's files.
+- The lock on it is the system's, so it ends with whoever has it, and none is ever stale or taken from another (codex-review). What a killed pass leaves is removed by a later one, on Unix, once it's ten minutes old and its process is gone.
+
+## 2026-12-25 · A file ignored since is in no new checkpoint (#399; claude-pages)
+
+- A checkpoint's index is kept for the next, and git takes what's in it for tracked. A small file taken in before it was ignored went on into every checkpoint with its new words, as did one grown past 10 MB. They're taken out before anything is read, so those words don't get into `.git`; #406 closes the case of one ignored while they're read. What the project tracks stays in, ignored or large.
+- A checkpoint writes down what it leaves out, by name only, in a header of its commit, where no prompt's words can pass for one: what git ignores, a folder of which all is ignored as one line, and what's too large. An undo goes by that: such a file is never taken for one that wasn't there, so it's neither taken away nor written back, and it's named as left. Undoing all since a point refuses there and says which file. Review doesn't call one deleted. The rules of then can't be worked out later: they can be ignored themselves.
+- Costs one more git a checkpoint: 15 ms here beside 50,000 files in `node_modules`, and 0.2 to 2.3 KB in this project.
+- A checkpoint from an older version, or with over 512 KB of names, doesn't say, so no undo takes a file away that it hasn't, nor writes one back for its sake: the file is left and named.
+- A new ignored file makes the next checkpoint a new one, though nothing else changed.
+- A folder git can't open is passed over with a warning only: it's in that list now, whole. Whatever else git warns of, there's no checkpoint: with ignore rules it can't read, the project's or the person's own, what they keep out would be in it.
+- Checkpoints already saved keep what they have (#400).
+- A checkpoint with a blank label is titled "Prompt", so git's first line is never one of the names it left out. An older test, `a_turns_words_never_say_where_it_was_taken`, expected it to have no title, and now expects that one.
+
+## 2026-12-25 · A hook's checkpoint is never made late (#398, part 1; claude-pages; found with #397)
+
+- The prompt hook waited 3 s for its checkpoint and let the agent begin while it went on: a file the agent wrote by then was in it, so Undo left that file and Review didn't show it as the turn's. One that isn't done in time is ended now, and the turn says it has none.
+- The time counts from when the hook begins and is one moment, not a length, so a process that starts late, or was stopped, does nothing. It ends its git, by TERM then KILL, and makes nothing once its hook is gone.
+- Two agents' hooks at once: the one that ended last was logged last with a tree from before the other's work, and its undo took that too. The log has a line as each begins, with a name of its own that the prompt's line has too, so it shows (codex-review). A hook that was killed leaves only the first, and neither turn around it is undone by itself. An ACP agent's prompt doesn't write that line yet: a terminal agent's that goes past its checkpoint isn't seen (#403).
+- The hook logs the prompt itself, once, waiting a second at most for the disk, and by the time it's sent.
+- `cellix checkpoint <label>` takes any label as one still; the hook doesn't go through it any more, so a prompt such as `--warm` can't be read as an option.
+- What it costs until part 2: a large project's first checkpoint in a terminal agent may never get done in 3 s, as an ended `git add` keeps nothing of what it had read. Such turns have no undo; it was a wrong one before.
+- Unverified: a disk that hangs; Windows, where two processes compare the day's time, as std has no other clock for it.
+
+## 2026-12-25 · A file ignored while a checkpoint reads stays out (#406; claude-pages; found by codex-review on the pass)
+
+- Git asks for the ignore rules as it begins, and then reads. With one file slow to read, another could be ignored and given private words before its turn came, and those were in the checkpoint: up to 3 seconds long in a hook, 20 in a tab.
+- What's read goes to a folder of objects of its own now, in `.git/objects`. Once it's read, git is asked again what's tracked and ignored, and sizes are looked at. Only the words of files that still belong are put among the project's own. The folder goes, also where the checkpoint fails; what a killed one leaves goes with the next checkpoint after ten minutes, and `git gc` knows it by its name too.
+- Large files are in a pack, several in one: those that stay are packed anew, never the pack as it is.
+- An index is kept for the next checkpoint only once git has said of each new file's words that they're in `.git`, or that one would name words that aren't there.
+- A file taken out in the end is named beside what git lists as ignored, not in that list: there it had its folder's name, which stood for all in it, taken for a folder on the way (codex-review; the same in #399 for a large file).
+- A file changed after it was read stays in as it was read. Its rules were asked before and after, so it's not refused: a log written all the time would leave a project with no checkpoint.
+- A clean filter of the person's own can put words elsewhere, as Git LFS does in `.git/lfs`: that isn't Cellix's to hold back.
+- Asked again also where nothing new was read: a file from an earlier checkpoint can be ignored while git only takes another away, and it's in the index all the same (codex-review).
+- Costs four more gits where nothing was read, and eight where something was, counted at 200 and at 50,000 files. The first checkpoint of 50,000 files written a moment before took some seconds longer with it, by the median of five each, with a wide spread; why isn't known.
+
+## 2026-12-25 · A large project is read for its next prompt (#398; claude-pages)
+
+- A checkpoint is ended when its prompt can wait no longer, and all it had read went with it, so a project that needs longer had no undo for good. It's read in small parts now once the prompt has gone, and a later prompt has its checkpoint. The first turn has none.
+- Not one long `git add` left to run on: one file deleted meanwhile has git take nothing of it all, and it holds the index the whole time.
+- Files changed since the last checkpoint are read too, else a project with one good checkpoint and many changes after it had none again for good (codex-review).
+- Each part goes by the project as it is then: the first version kept its lists for up to ten minutes, and a file taken out of git and ignored meanwhile went in with its private words (codex-review).
+- Known: a prompt sent before the pass is done may have no checkpoint either, and waits its 20 s for that in a tab, 3 s in a terminal agent. The pass waits as long, and goes on after it. With 50,000 files new to git, one run each: in a tab the first prompt had none, nor one sent 30 s into the pass, and the first after it had. In a terminal agent the first after the pass had none either, and the one after that had; why isn't known (#412).
+- Not after a hook that was killed before it had its answer, a prompt that never went, or a checkpoint that failed otherwise.
+- A file changed while its part was read is left to the next one, seen by when it was last touched too: a change as long as before, with its date put back, is one git itself can't see (codex-review).
+- What a pass read has nothing that refers to it till there's a checkpoint, so git may clear it away. The next pass looks whether it's there, and reads it again (codex-review).
+- It outlives the hook, by ten minutes at most. Nothing lists it yet, and Windows has none, as nothing there says how much room is free.
+## 2026-12-25 · Three tests of the terminal's answers go by what happened (to-do #409; claude-leads)
+
+- GitHub's Mac was red in three PTY tests of #314 on 22320c7d7, and nowhere else: `a_colour_asked_as_cellix_leaves_isnt_left_to_the_shell`, `a_colour_cut_by_another_answer_is_whole` and `a_size_said_behind_the_attributes_settles_the_window`.
+- The second and third had to be done within 180 and 450 ms, and said that no try of five was. The first sent the colour about 100 ms after Ctrl+Q by its own clock, and found it left to the shell. Whether that was later than the 250 ms Cellix waits, that run can't say: the test kept no trace. Here it can: with the processors busy the old test is as red on the Mac, 7 of 7, and in the four that were traced Cellix waited all of its 250 ms and left before the colour came. The test was late, and Cellix didn't leave too soon.
+- `CELLIX_ANSWER_TIMES_FOR_TEST` gives the terminal's answers so many times as long to come. The three tests send each piece once the trace says that the one before was read, or that Cellix is leaving and waits. Without it every wait is what it was, and a release build doesn't look for it: there these tests are ignored, with the reason.
+- The trace says when Cellix leaves with its answer or without. The first test shows it when it's red.
+- Known: quit in the moment you come back to the window on a very busy machine, Cellix can leave the terminal's answer about its colour to the shell, as a few odd characters at the prompt. By reading only: a question whose time is up is forgotten at the loop's next pass, though its answer may be there unread. It stays so, since a last look would take what's typed ahead for the shell as well. The trace has the times, should it be seen.
+- The five other tests that could say they were never in time go the same way: `a_frame_drawn_while_an_esc_is_held_waits_for_it`, `an_answer_given_up_settles_no_later_change`, `a_size_said_twice_in_one_read_settles_the_window`, `a_cells_answer_cut_after_its_esc_is_heard_and_not_typed` and `a_size_asked_as_cellix_leaves_isnt_left_to_the_shell`. The first and the third still try again, where what was sent in one write wasn't read in one turn.
+- With a late size made to end the wait as Cellix leaves, the first test stayed green. It asks of the trace now that the colour was read before Cellix stopped waiting.
+- One busy run on Linux had the window never say that it knows its cells, in a helper of the tests; 14 more runs of three tests didn't, and that run kept no trace, so its cause isn't proven. By reading, two things leave Cellix without the mouse in pixels, which that line needs: the terminal's answers come after the 250 ms Cellix waits as it starts, or the tests' terminal never answers, as it looked for a question within one read only (codex-review). It finds one split over reads now. A test starts Cellix again only where the trace says that the answers came late, ten times at most, with a line in the log each time; heard in time and still in cells is red at once, and a start that fails shows its trace and whether it was answered. The trace says both: whether the answers came in time, and that Cellix asks for the mouse in pixels.
+- Run on 07e222ae8. The eight tests, idle and three times with the processors busy, pass on the Mac (12 busy loops, at background priority) and on Linux (4 processors, 16 busy loops), and none had to start Cellix again. Clippy is clean on `cellix` and `cellix-term`. The old tests beside them, run on the Mac and Linux with an earlier commit of this change: green idle, red in every busy run.
+- Forced on the Mac: a late size that ends the wait as Cellix leaves turns the first test red. Hearing too late as it starts, and a question split over two reads, each give the earlier tests the red that Linux had once; which of the two it was there stays unproven. Now the split question is found, and a late start is tried again and logged. Heard in time with the mouse in cells is red at once. The size in time and the rest 600 ms later is red after a minute: it hasn't shown by itself.
+- Not run: the rest of the PTY tests, and these in a release build, where the eight are ignored.
+
+## The first frame waits for a window that's still settling (to-do #358; claude-leads)
+
+- A window that changed as Cellix started, a tiling one's or a terminal opened large, was drawn at once and refused the first press on it, since its cells' size was still to be asked. That first frame waits now till the window is settled: 200 ms for its size to hold still and the terminal's answer. In Desktop, whose cells never change, it doesn't wait, as since #341.
+- It waits once, for 450 ms from the first change at the most, however often it changes, and no longer once the question would come too late for that. What's drawn then refuses a press till all is settled, as before. Where nothing changed as Cellix started, nothing waits.
+- Keys, servers and ticks go on meanwhile. A server's window has the same limit: at its end it's drawn as soon as there's a frame of its size, as before.
+- Not measured yet: 50 starts' time to the first frame, before and after.
+- Its test with a server was red once on a busy Mac: Cellix stood still for half a second, and drew its first frame unsettled 579 ms after the change, past the 450 it waits. 60 busy runs after that were green. The wait says its own age in the trace now, and an unsettled frame is another try only at 450 ms or more of that; a start held still on purpose has to show that case (codex-review on caa815546).
+- Run on 2026-12-26 at 047b4e5d2, by name: green on the Mac, Clippy clean; Desktop's whole suite too. On Linux by name in the whole run of tree 9b30b6307, which has it joined. With the old behaviour put back, the new tests went red.
+
+## With Track Changes on, Backspace crosses out hidden marks whole (to-do #370; claude-leads)
+
+- Right behind the marks that a heading, a list item, a task or a quote starts with, which the page hides, Backspace crossed out only their space: the line was a heading no more and showed its hashes. It crosses out the marks whole now, as it takes them whole with nothing tracked. Accepted, the line is a paragraph; rejected, it's what it was.
+- Marks that were only suggested go, as other suggested words do, and marks before something crossed out join that.
+- After codex-review on 5f8f8e496. Whether marks are hidden was told from the line alone, so in a code block Backspace took a comment's `# ` whole, though it's shown there: with nothing tracked it did so before this as well. It's told from the page now, by whether it shows any of them (`marks_before`).
+- What several carets take of a suggestion was added up, so a character that two of them held counted twice, and the suggestion could go whole with a letter nobody took. It counts once now (`covered`). With the marks told from the page, no carets are known that still take the same twice, so that has a small test of its own.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## Tab in a page's code block goes in at the caret (found with #370; claude-leads)
+
+- Tab made the mistake that Backspace did: a line of code that begins with `# `, `- ` or `> ` was taken for a heading, a list item or a quote, and got two spaces at its start, wherever the caret was. It asks the page now, as Backspace does (`hides`), and code gets its four spaces at the caret.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## Enter in a page's code block only starts a line (found with #370; claude-leads)
+
+- Behind a line of code that begins as a list item or a quote does, such as YAML's `- item`, Enter wrote the next `- `, and it took a bare `- ` away. It asks the page first, as Backspace and Tab do.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## The bar's line buttons leave a page's code block alone (found with #370; claude-leads)
+
+- Text, Heading, Bullet, Numbered, Task and Quote judged each line alone too: in a code block, Text or Bullet took YAML's `- ` off, and Text a comment's `#`. On a page they leave code and its fences as they are now, and change the lines around it where more is selected. Where it's all code the status bar says that code stays as it is. In the source view they do as before.
+- Also judged by the line alone, and left: the table menu on a table written inside a fence, the image menu on an image line there, and the bar's lit heading or list button in code. The menus change what's picked and nothing else; the bar only shows it wrong. A task's box, Tab in a table and Shift+Tab don't, and the counting of numbered lists knows fences.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## A fence right behind a paragraph is code (found with #370; claude-leads)
+
+- After codex-review on 77c1cddc9. With no empty line between, `~~~` was more of the paragraph before it, and only backticks ended one: the code under it was drawn as a list or a heading, with its marks hidden, so Backspace, Tab and Enter took it for one again. Either fence ends a paragraph and an item's text now, as `Fence::open` reads them. A line that starts with code between three backticks, which is no fence, stays in its paragraph.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## The bar's line buttons keep line ends, and know front matter (found with #370; claude-leads)
+
+- After codex-review on 4a6506b74. Across several lines the buttons wrote each line's end anew as LF, also in a CRLF file and in the code they leave alone. Each line keeps the end it had, mixed ones too.
+- The page skips front matter, and the buttons and the count of numbered lists didn't: a fence in a value there opened a block for them that the real fence then closed, so Text took code's `- ` away and code could be numbered anew. All three ask `behind_front` now. Front matter counts as code for the buttons, and holds no numbered list.
+- A file with CRLF ends has its front matter shown as such now; its `---` wasn't known with the CR behind it.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## A file's name is never typed as keys (to-do #324; claude-leads)
+
+- A file dragged onto an agent, or copied in a file manager and pasted, was typed there by its name. A line break in it went as Enter where the program takes no marked pastes, and sent the person's draft; elsewhere other control characters were taken out of it, which names another file. A name with any control character isn't given to a program now, and the bar says why. A chat agent's box takes it, letter for letter, as before.
+- Pasted into a document, such a name is put in as it is: in a file with CRLF ends its line break was made one of those.
+- Known, and left: a file's own line end is read from its first line. Such a name pasted into the first line of a page with CRLF ends leaves a bare LF there, so what's pasted into that page afterwards ends its lines in LF, though every other line ends in CRLF (to-do #416).
+- Text that's pasted is as it was, and so is a path that the terminal itself pastes as text for a file dropped on it: nothing tells that one from words.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## A refused path is what's said last, and Desktop's older way refuses too (to-do #324; claude-leads)
+
+- After codex-review on ac63b6099. A path that a program wasn't given was said to be pasted all the same: after a pasted picture, after a fetch in kitty, and where the bar advises scp. Whoever pastes gets the refusal back now and says it, with where the picture or the fetched file is kept. The same goes for one that it had no room for, not having read what came before.
+- With Draw Cellix directly off, Desktop gives a workspace on this computer copied files as text, so Cellix couldn't tell a line break in a name from Enter. Desktop refuses the whole lot there, before it's text, and its banner says why. Such a name can't be pasted into a document or a chat agent's box that way either; with direct drawing on, it can.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## A marked paste goes whole or not at all (found with #324; claude-leads)
+
+- After codex-review on c982c4dfb. A paste into a program that takes marked ones was three writes: the opening mark, the text and the closing one. Where the program had stopped reading and its queue had room for the first two, the last was refused: the program had the text, and took every key after it for more of the paste. It's one write now, taken or refused whole. Older than #324.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## What the bar says of a paste is of that paste (found with #324, and #407; claude-leads)
+
+- After codex-review on 1858eec7c and c982c4dfb. Whether a program refused something was kept for whoever asked next, and only the tab with the keyboard asked. So with peek open a paste that a helper had no room for was said to be pasted, and a key refused earlier could be laid on a paste that went, which invites a second one. Each paste answers for itself now (`Unpasted`), and what was kept is gone.
+- What was refused, a paste or a key, counts no more as standing in the box: it left a draft that agents' messages waited for, and showed in the chip of the next message sent.
+- In a session that a host runs, that a paste went means it was handed to the host. The host's own queue to the program can be full too, and what it refuses there isn't said. So the bar says that a dragged file was sent, no longer that it was given; Pasted stays.
+- A file dragged onto an agent gets the same answer, where it was always said to be given (#407). A window on the state route gets it as the reason its action was refused, where nothing was said.
+- The bar's words are "so this wasn't sent" now, since they're of a file too.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## A message is entered only behind its own text (found with #324; claude-leads)
+
+- A message to an agent is its text and then an Enter. Where the agent had stopped reading and the text was refused, the Enter was sent all the same: with room come between the two, it sent whatever the person had begun there. No Enter goes now without the text (`send_line`, `deliver`, `submit`).
+- Whoever sends hears what the window's own queue refused. Comments that didn't go keep waiting and the bar says why, where they were marked as sent; a comment on a web page is queued for the next prompt; a to-do isn't marked as given to a tab; `cellix agent send` fails with the reason.
+- Where the text went and only its Enter was refused, the words say to press Enter there. The comments in it still count as waiting, so they can go a second time.
+- A to-do given to an agent with a name goes by `cellix agent send`'s way, whose answer nobody hears there: it's marked as given whatever comes of it, as before.
+- Left for #408: a session that a host runs has a second queue, the host's to the program. What that one refuses nobody hears, and the Enter behind it can still go. A memory in the host of what it refused was tried and taken out: the bytes don't say whose an Enter is.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## A message's Enter stays with its text and its session (found with #324; claude-leads)
+
+- After codex-review on d3dc8c6e5. `cellix agent send` enters a message a moment after typing it, and looked the agent up by name again for that. With the session ended meanwhile, one of the same name got a bare Enter, or the ended one did. The Enter is kept for the session its text went to now, and is dropped, with the sender told, if that one has ended. A message is no longer typed into an ended session either.
+- A message of control characters alone, such as an escape, came to nothing as it was typed, and its Enter went. So did an empty one, which the command refuses but the socket takes. Both are refused before anything is typed, from an agent too, whose message is wrapped in words that say whose it is.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## Two messages sent at once go one by one (found with #324; claude-leads)
+
+- After codex-review on 918883fb0. A message's Enter comes 200 ms after its text. A second one sent to the same agent meanwhile was typed behind the first, so the two went as one, and the second Enter came alone. The second's text waits for the first's Enter now. One that's refused has no Enter, whichever of the two it was.
+- The second is for the session it began to wait for: with that one ended it fails, also where another has the name by then. Its deadline holds as it waits, and is looked at again as its turn comes; the first, once typed, has its Enter whatever its own deadline. And where the first's Enter alone was refused, its text stands there and the second fails, saying so.
+- Left: a message sent after that, not waiting as it happened, still goes behind the text that stands there and is entered with it, as before.
+- Left, by reading: what Cellix sends whole, as comments with Send, doesn't wait: in those 200 ms it still goes behind the message's text and takes both along.
+- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+
+## Left out of 0.41.7: a press made before Cellix shows anything (to-do #359; claude-leads)
+
+- It was joined, and passed `verify` and the whole Linux check. The rehearsal of GitHub's Mac job was then red in one test of 5129, `a_cancelled_save_writes_nothing`: its click on a file, made as soon as the name was drawn, did nothing.
+- By reading: a press was left out till Cellix, with its first frame written, had looked for input that was waiting. So one that came while that frame was being written was lost, and nothing was said of it; the test's terminal shows words before the frame is whole. A person has the same gap where the terminal does too and the frame takes long to write. Not proven by a run: the red one kept no trace.
+- So its code, tests and rows are taken out again. #357 is left out as well: seven of Desktop's closing tests went red in the join that had it.
+
+## 2026-12-25 · Machine leaves nothing out (#390's first commit; claude-count and claude-icons)
+
+- The person's picture showed no word of the workspaces in Vitrine, and pieces with no name. Now every process has one owner. Linux boxes, sessions in no workspace and everything else each have a row, and a piece of the picture where an amount was measured, and Desktop lists each open workspace that the reading lacks, one here on this machine too, with why.
+- The memory of everything else is added up from its own processes; its CPU is still what's left of the machine's. Before, its memory was what's in use less Cellix's, and not known where Cellix's charges passed that. The rule "charges over the whole leave the rest not known" went with it: its test is replaced by `the_rest_is_known_whatever_the_workspaces_come_to`.
+- The row for everything else says "not Cellix's" alone, as the board has it. That its CPU holds programs that ran only a moment is said where its area is pointed at.
+- In the picture, two or more pieces too small for their names stand as one "N more", and what's free keeps its true share. Of what's held, no piece is wider than one that holds more, so a single small one, or a fold, can have no room for its words: the rows are all in the list. What's zero or not known has no piece.
+- Found in review, before any build: work a session left could go to everything else once its host had gone; a process from an earlier launch, and what it started, could pass as a later session's by the name in its environment; one never read on Linux would have kept what was known of every process that ended; held rows moved under the pointer.
+- Run on the Mac, at ea24bc8ce: fmt, Clippy with Desktop, and by name the tests of the machine (248), the components (21), Desktop's page (11), the wire, the hosts (6) and three PTY tests. No failures.
+- Unverified: no whole suite on this base yet; the boxes' marks were compared with the two that ran on this Mac, and with no other version of either; Desktop's page wasn't seen in a window on the Mac; an older process that ended before the first reading can't be known, so what it started can pass as a later session's in the list, never for a stop.
+- Next: Stop goes on once its pictures are all seen. Then numbers for the workspaces on other machines, over their own links (part 4, wire 1.48), on #411's writer.
+
+## 2026-12-26: a Linux run that waited builds its own tree
+
+- The Linux check, the Windows check and Desktop's Linux scenes unpack their tree, then wait for
+  the lock on the target they share. What the run before built meanwhile was newer than the files,
+  so it was taken as theirs: a scenes run failed with 24 errors from an older `cellix-components`,
+  and a false green was as likely. All three now touch every file once they hold the lock.
+- Proven once with two containers on a volume of its own and the scripts' own line: a tree that
+  must not compile, unpacked while another run held the lock, passed without the line and failed
+  with it. `harness/linux/test-check.sh` keeps it so: an old file has to be new by the Linux check's
+  first build, and the other two scripts, which it can't run, have to have the line before theirs.
+
+## 2026-12-26 · A job can be stopped from the terminal's Machine page (#381; claude-count and claude-icons)
+
+- `Job.stops` is on, and is the plan itself: a Stop only where `to_stop` says what would end, else a reason. DESIGN has
+  the rules and what stays open: an exec between the last look and the signal, and on macOS a number taken again.
+- Desktop offers none, as its reader takes no orders; it says where to stop the job instead.
+- Known: a later try that sent nothing leaves the notification of the one before as it was.
+- All of the terminal's pictures were looked at, on 7b7c10073 with made-up readings, where Stop shows.
+- Unverified: no real agent's job was stopped by hand; the tests stop programs they start themselves.

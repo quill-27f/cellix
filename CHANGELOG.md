@@ -2,6 +2,39 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.7] - 2026-12-26
+
+Before you update:
+- **Restart running workspace servers after the update**, or the old version goes on running in them. Let your notebooks' cells finish and save the notebooks first.
+
+### Added
+- **Machine names every workspace you have open**, with its numbers or why it has none: in Desktop those in a Vitrine box and on other machines too. A Linux box has a row of its own with its whole memory and CPU.
+- **Stop a job from Machine**, after a question that says what ends.
+- **Very large projects get their checkpoints ready in the background**, so the prompts after that have theirs at once.
+
+### Fixed
+- **A message no longer waits for ever if git hangs** while Cellix saves a checkpoint before it.
+- **A file you ignore only after a checkpoint has seen it stays out of later ones.**
+- **Undo leaves a file alone where it isn't sure who made it**, and names it.
+- **A window no longer freezes while another Cellix that has the folder open is saving.** If your unsaved edits can't be put on disk for five seconds because of it, Cellix says so once. Opening a folder still waits for the other one.
+- **Code blocks on a page:** Tab goes in at the caret, Enter only starts a line, Backspace takes one character, and the bar's line buttons leave the block alone. They keep a file's line ends and its front matter too.
+- **With Track Changes on, Backspace crosses out hidden marks whole.**
+- **Several messages sent to an agent at once are entered one by one**, each only where its own text was taken, and an empty message is refused.
+- **A file dragged onto an agent goes in whole or not at all**, and Cellix says what became of it. A name with a line break in it is never typed in as keys.
+- **The first picture waits for a window that's still changing its size.**
+
+### Known
+- **Stop** asks a job's programs to end and never forces them, so one can go on running: Machine then says so. It has been tried on programs our tests start, not yet on a real agent's job. Desktop has no Stop yet.
+- A workspace in a box or on another machine doesn't show its own memory and CPU yet.
+- In a very large project whose files are mostly new to git, a prompt sent before the background work is done can have no checkpoint, and in a tab waits up to 20 seconds for that. An agent in a terminal can need one prompt more. Cellix says where a turn has none.
+- The first checkpoint of a very large project that was only just written can take a few seconds longer than before.
+- Undo points from before the update leave new files in place, and name them.
+- A message or paste to an agent that has stopped reading can be lost without a word, and the Enter behind a lost message can still send what stands in its box.
+- On a very busy computer, quitting in the moment you come back to Cellix's window can leave a few odd characters at the shell's prompt: the terminal's answer about its colour.
+- A terminal that takes longer than a quarter of a second to answer as Cellix starts, as over a slow connection, leaves that window without sharp pictures till you start Cellix again.
+- When one window's connection is stuck, as over SSH with the network gone, other windows on the same workspace can stand still for 10 to 15 seconds.
+- `git push --mirror` and a push of all refs take Cellix's checkpoints along.
+
 ## [0.41.6] - 2026-12-25
 
 Before you update:

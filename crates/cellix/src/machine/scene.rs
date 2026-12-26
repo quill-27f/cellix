@@ -5,7 +5,10 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use super::{Busy, Held, Job, Load, Machine, MemoryIs, ProcId, Workspace};
+use super::{
+    BoxKind, Busy, Ends, Held, Job, LinuxBox, Load, Machine, MemoryIs, ProcId, Stop, Unplaced, Why,
+    Workspace,
+};
 
 const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
 
@@ -31,6 +34,18 @@ fn job(pid: u32, words: &str, since: u64, memory: f64, cpu: f64) -> Job {
         since: Duration::from_secs(since),
         load: load(memory, cpu),
         stops: true,
+        stop: Some(Stop::Ends(ends(words))),
+    }
+}
+
+/// What a stop of a made-up job asks to end.
+fn ends(words: &str) -> Ends {
+    let tool = words.split(' ').next().unwrap_or(words).to_string();
+    Ends {
+        offer: 1,
+        compilers_of: Vec::from_iter((tool == "cargo").then(|| tool.clone())),
+        names: vec!["zsh".to_string(), tool],
+        processes: 4,
     }
 }
 
@@ -78,7 +93,7 @@ fn busy(name: &str) -> Busy {
     let test = job(10, "cargo test", 240, 6.1, 31.0);
     // One that may not be stopped from here, as many may not: its row has no Stop.
     let server = Job {
-        stops: false,
+        stop: Some(Stop::Not(Why::Interpreter("node".to_string()))),
         ..job(11, "npm run dev", 7200, 1.1, 0.0)
     };
     let mut harbor = place(
@@ -155,6 +170,17 @@ fn busy(name: &str) -> Busy {
             busy.machine.memory_free = Some(gib(3.4));
             busy.machine.cpu = Some(7.4);
         }
+        // A stop that would end more names than the question says at once.
+        "tools" => {
+            let job = &mut busy.workspaces[0].sessions[0].jobs[0];
+            if let Some(Stop::Ends(ends)) = &mut job.stop {
+                let names = [
+                    "zsh", "cargo", "make", "git", "protoc", "tail", "grep", "sort",
+                ];
+                ends.names = names.map(String::from).to_vec();
+                ends.processes = 14;
+            }
+        }
         // As it first comes out: it shows, and stops nothing.
         "seeing" => {
             for held in busy.workspaces.iter_mut().flat_map(|w| &mut w.sessions) {
@@ -173,6 +199,33 @@ fn busy(name: &str) -> Busy {
             claude.jobs[0].load.resident = Some(gib(2.7));
             busy.elsewhere.memory = None;
             busy.memory_is = MemoryIs::Footprint;
+        }
+        // All of the machine (#390): a Linux box large enough to say its name and one that
+        // isn't, sessions in no workspace, and programs whose memory wasn't read.
+        "whole" => {
+            let linux = |pid, kind, memory, cpu| LinuxBox {
+                id: ProcId { pid, started: 1 },
+                kind,
+                tie: None,
+                load: load(memory, cpu),
+            };
+            // The Vitrine box's ID is made up, as `CELLIX_SCENE_BOX` gives a scene's machine.
+            let tied = LinuxBox {
+                tie: Some("00c0ffee-0000-4000-8000-000000000390".to_string()),
+                ..linux(40, BoxKind::Vitrine, 5.1, 4.0)
+            };
+            busy.boxes = vec![tied, linux(41, BoxKind::OrbStack, 0.3, 0.0)];
+            busy.unplaced = Some(Unplaced {
+                sessions: 2,
+                processes: 7,
+                load: load(0.4, 0.0),
+                ..Unplaced::default()
+            });
+            busy.elsewhere = Load {
+                unknown: 198,
+                // 58% the workspaces', 4% the boxes', and the rest of the machine's 64%.
+                ..load(1.1, 2.0)
+            };
         }
         "unknown" => {
             busy.machine.swap_used = None;

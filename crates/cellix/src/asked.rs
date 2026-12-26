@@ -17,9 +17,13 @@ use std::time::{Duration, Instant};
 use cellix_term::Multiplexer;
 
 /// How long an answer is waited for before Cellix goes on without it.
-const ANSWER: Duration = Duration::from_millis(250);
+pub const ANSWER: Duration = Duration::from_millis(250);
 /// The same through tmux, a round trip further.
 const ANSWER_THROUGH: Duration = Duration::from_millis(750);
+
+fn answer() -> Duration {
+    cellix_term::waits(ANSWER)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Question {
@@ -94,8 +98,11 @@ impl AskedColour {
             return Ok(false);
         };
         let (asks, wait) = match question {
-            Question::Refresh => (cellix_term::REFRESH_TMUX_COLOUR, ANSWER_THROUGH),
-            Question::Colour => (cellix_term::ASK_COLOUR, ANSWER),
+            Question::Refresh => (
+                cellix_term::REFRESH_TMUX_COLOUR,
+                cellix_term::waits(ANSWER_THROUGH),
+            ),
+            Question::Colour => (cellix_term::ASK_COLOUR, answer()),
         };
         write!(out, "{asks}")?;
         out.flush()?;
@@ -153,8 +160,8 @@ impl CellQuestion {
     /// Until when it's waited for the attributes that close it: from its size on, those have as
     /// long as an answer has.
     fn closes_by(&self) -> Instant {
-        let last = self.asked + GIVE_UP;
-        self.sized.map_or(last, |at| last.min(at + ANSWER))
+        let last = self.asked + cellix_term::waits(GIVE_UP);
+        self.sized.map_or(last, |at| last.min(at + answer()))
     }
 }
 
@@ -223,7 +230,7 @@ impl AskedCell {
     pub fn due(&mut self, out: &mut impl Write, now: Instant, clear: bool) -> io::Result<CellStep> {
         let mut step = CellStep::default();
         if let Some(last) = self.out.back_mut()
-            && now >= last.asked + ANSWER
+            && now >= last.asked + answer()
             && !last.waited
         {
             last.waited = true;
@@ -232,7 +239,7 @@ impl AskedCell {
         if self.closes && self.out.front().is_some_and(|q| now >= q.closes_by()) {
             self.unfence();
         }
-        if !self.closes && self.out.front().is_some_and(|q| now >= q.asked + ANSWER) {
+        if !self.closes && self.out.front().is_some_and(|q| now >= q.asked + answer()) {
             let question = self.out.pop_front().expect("just seen");
             self.late |= question.sized.is_none();
             self.owes = question.sized.is_none() || question.closed;
@@ -339,19 +346,19 @@ impl AskedCell {
             if self.closes {
                 question.closes_by()
             } else {
-                question.asked + ANSWER
+                question.asked + answer()
             }
         });
         let guess = self.out.back().filter(|question| !question.waited);
         let asks = !self.asks || clear && self.may_ask();
         let due = self.due.filter(|_| asks);
-        let guess = guess.map(|question| question.asked + ANSWER);
+        let guess = guess.map(|question| question.asked + answer());
         ends.into_iter().chain(guess).chain(due).min()
     }
 
     /// Until when a Cellix that leaves waits for what's out.
     pub fn out(&self) -> Option<Instant> {
-        self.out.back().map(|question| question.asked + ANSWER)
+        self.out.back().map(|question| question.asked + answer())
     }
 }
 

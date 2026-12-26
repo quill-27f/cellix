@@ -536,7 +536,7 @@ fn continues_paragraph(lines: &[(usize, &str)], index: usize) -> bool {
         next.contains('|') && lines.get(index + 2).is_some_and(|n| is_table_rule(n.1));
     !hard_break
         && !next.trim().is_empty()
-        && !next.trim_start().starts_with("```")
+        && cellix_doc::fence::Fence::open(next).is_none()
         && !next.trim_start().starts_with("$$")
         && !next.trim_start().starts_with("\\[")
         && image_line(next).is_none()
@@ -2690,18 +2690,17 @@ fn lay_out_text(
     // The notebook cell the next fence belongs to.
     let mut cell = None;
     // Front matter shows as dimmed text, with its delimiters hidden.
-    if lines[0].1 == "---"
-        && let Some(close) = (1..lines.len()).find(|n| lines[*n].1 == "---")
-    {
+    let front = behind_front(&plain);
+    if front > 0 {
         code_rows(
-            &lines[1..close],
+            &lines[1..front - 1],
             1,
             "",
             &context,
             Some(Tone::Dim),
             &mut rows,
         );
-        i = close + 1;
+        i = front;
     }
     while i < lines.len() {
         let (offset, line) = lines[i];
@@ -3465,6 +3464,17 @@ pub fn cell_range(rows: &[Row], start: usize) -> (usize, usize) {
     (start, last.map_or(start, |at| at + 1))
 }
 
+/// The first line behind the front matter these lines begin with, or 0 where there's none: what
+/// it holds is no Markdown, so no fence and no list.
+fn behind_front(lines: &[&str]) -> usize {
+    let marks = |line: &&str| line.strip_suffix('\r').unwrap_or(line) == "---";
+    if !lines.first().is_some_and(marks) {
+        return 0;
+    }
+    let close = lines.iter().skip(1).position(marks);
+    close.map_or(0, |at| at + 2)
+}
+
 /// The numbers a numbered list shows, as Markdown counts them: on from the first item's,
 /// whatever the others say. For each line that's an item, the line its list starts on and
 /// its number. A line set in no further than an item ends its list, unless it's the next
@@ -3474,7 +3484,7 @@ pub fn list_numbers(lines: &[&str]) -> Vec<Option<(usize, u64)>> {
     let mut open: Vec<(usize, usize, u64)> = Vec::new();
     let mut numbers = vec![None; lines.len()];
     let mut fence: Option<cellix_doc::fence::Fence> = None;
-    for (index, line) in lines.iter().enumerate() {
+    for (index, line) in lines.iter().enumerate().skip(behind_front(lines)) {
         let trimmed = line.trim_start();
         if let Some(open) = fence {
             if open.closes(line) {
@@ -3510,6 +3520,26 @@ pub fn list_numbers(lines: &[&str]) -> Vec<Option<(usize, u64)>> {
         fence = cellix_doc::fence::Fence::open(line).map(|(open, _)| open);
     }
     numbers
+}
+
+/// Which of these lines are a code block's on a page, its fences with it, or front matter.
+pub fn code_lines(lines: &[&str]) -> Vec<bool> {
+    let front = behind_front(lines);
+    let mut fence: Option<cellix_doc::fence::Fence> = None;
+    let code = lines.iter().enumerate().map(|(index, line)| {
+        if index < front {
+            return true;
+        }
+        if let Some(open) = fence {
+            if open.closes(line) {
+                fence = None;
+            }
+            return true;
+        }
+        fence = cellix_doc::fence::Fence::open(line).map(|(open, _)| open);
+        fence.is_some()
+    });
+    code.collect()
 }
 
 /// What to change so the numbered lists with an item near `line` count on from their
@@ -3918,6 +3948,26 @@ mod tests {
         assert_eq!(texts("---\ntitle: x\n---\nbody"), ["title: x", "body"]);
     }
 
+    /// What front matter holds opens no block of code: the real one behind it is counted as the
+    /// page shows it, whichever ends the lines have (codex-review on 4a6506b74, 3).
+    #[test]
+    fn a_fence_in_front_matter_opens_no_code() {
+        let text = "---\nexample: |\n  ~~~\n---\n~~~\n1. a\n3. b\n~~~\n1. c\n3. d\n";
+        for text in [text.to_string(), text.replace('\n', "\r\n")] {
+            let lines: Vec<&str> = text.split('\n').collect();
+            let code = [true, true, true, true, true, true, true, true];
+            assert_eq!(code_lines(&lines)[..8], code);
+            assert_eq!(code_lines(&lines)[8..], [false, false, false]);
+            assert!(renumbering(&lines, 5).iter().all(|(line, ..)| *line > 7));
+            assert_eq!(renumbering(&lines, 9), [(9, 1, 2)]);
+            let shown = page(&text, 60);
+            let shown: Vec<String> = shown.iter().map(row_text).collect();
+            let shows = |words: &str| shown.iter().any(|row| row.contains(words));
+            assert!(shows("3. b") && shows("2. d"), "{shown:?}");
+        }
+        assert_eq!(code_lines(&["---", "a"]), [false, false]);
+    }
+
     #[test]
     fn long_lines_wrap_under_their_text() {
         let rows = page("- one two three four", 12);
@@ -3996,7 +4046,16 @@ body",
 
     #[test]
     fn structure_stops_a_paragraph() {
-        for next in ["# Heading", "- item", "1. item", "> quote", "```", "---"] {
+        for next in [
+            "# Heading",
+            "- item",
+            "1. item",
+            "> quote",
+            "```",
+            "~~~",
+            "~~~yaml",
+            "---",
+        ] {
             let text = format!("para\n{next}\n");
             let rows = page_rows(&text, 60);
             assert_eq!(row_text(&rows[0]), "para", "{next}");

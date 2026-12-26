@@ -5,7 +5,7 @@
 //! line each two seconds. It runs only while the page is up and ends as its stdin closes.
 
 use super::*;
-use cellix_components::machine::{Busy, busy_of, version_of};
+use cellix_components::machine::{Busy, FORM, busy_of, version_of};
 use cellix_components::machine_page::{self as model, Act, Key as Row, Page as Readings};
 use egui::{Align2, FontId, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use std::io::{BufRead, Read as _};
@@ -13,8 +13,6 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-/// The form of the lines this Desktop reads.
-const FORM: u32 = 1;
 /// With no line for this long, the reading is not coming.
 const QUIET: Duration = Duration::from_secs(6);
 /// No line of a reading is near this long.
@@ -173,11 +171,25 @@ fn collect(mut child: Child, grace: Duration) {
     let _ = child.wait();
 }
 
+/// What a scene's picture of the page waits for.
+#[cfg(all(any(test, feature = "visual"), unix))]
+#[derive(Clone, Copy, Default, PartialEq)]
+pub(super) enum Awaits {
+    #[default]
+    Nothing,
+    /// The sidebar's sign, which comes from the workspace's server, in its own time.
+    Sign,
+    /// A workspace standing in its box, by an ID that's asked for on a thread of its own.
+    InItsBox,
+}
+
 /// What a window keeps of its Machine page.
 #[derive(Default)]
 pub(super) struct Monitor {
     readings: Readings,
     reader: Option<Reader>,
+    /// The IDs of the Vitrine machines asked about, for as long as the page is up.
+    ids: crate::away::Ids,
     /// Why there is no reading, until Try Again or the page is opened anew.
     failed: Option<String>,
     /// Whether the pointer was on the list at the last frame, where rows mustn't move.
@@ -187,6 +199,9 @@ pub(super) struct Monitor {
     /// A scene's: the frames drawn since the reader's first line.
     #[cfg(all(feature = "visual", unix))]
     frames: u32,
+    /// A scene's: what its picture waits for beside the reader's first line.
+    #[cfg(all(any(test, feature = "visual"), unix))]
+    pub(super) awaits: Awaits,
     /// A scene's: the page is scrolled to its end.
     #[cfg(all(feature = "visual", unix))]
     pub(super) to_end: bool,
@@ -260,10 +275,23 @@ impl Monitor {
 
     /// Shows why, and none of the numbers read before: they'd pass for new ones.
     fn fail(&mut self, why: String) {
-        *self = Self {
+        let failed = Self {
             failed: Some(why),
             ..Self::default()
         };
+        // A scene still waits for what it pictures: the error page isn't it.
+        #[cfg(all(any(test, feature = "visual"), unix))]
+        let failed = Self {
+            awaits: self.awaits,
+            ..failed
+        };
+        *self = failed;
+    }
+
+    /// Whether a scene's picture can't come any more: it shows what a reading says.
+    #[cfg(all(any(test, feature = "visual"), unix))]
+    fn lost(&self) -> bool {
+        self.failed.is_some() && self.awaits != Awaits::Nothing
     }
 }
 
@@ -320,6 +348,15 @@ impl Desktop {
         }
     }
 
+    /// Brings forward the open workspace that the page knows by `key`.
+    fn go_to_away(&mut self, key: &str) {
+        let mut tabs = self.tabs.iter();
+        let at = tabs.position(|tab| crate::away::key(&tab.entry) == key);
+        if let Some(at) = at {
+            self.select(at);
+        }
+    }
+
     pub(super) fn machine_page(&mut self, ui: &mut Ui) {
         let keys = ui.input_mut(|input| {
             [egui::Key::ArrowDown, egui::Key::ArrowUp, egui::Key::Enter]
@@ -331,6 +368,21 @@ impl Desktop {
             [_, true, _] => self.monitor.reveal = self.monitor.readings.step(-1),
             [_, _, true] => act = self.monitor.readings.entered(),
             _ => {}
+        }
+        // The workspaces open here that run elsewhere: no reading of this machine has them.
+        if let Some(busy) = self.monitor.readings.busy() {
+            let open = self.tabs.iter().map(|tab| crate::away::Open {
+                entry: &tab.entry,
+                machine: self.library.machine_label(&tab.entry),
+                linked: !tab.disconnected && tab.client.live(),
+                folder: tab.client.connected_folder(),
+            });
+            let ctx = ui.ctx().clone();
+            let wake = move || ctx.request_repaint();
+            let ids = &mut self.monitor.ids;
+            let away = crate::away::away(open, busy, ids, crate::away::ask, wake);
+            let held = self.monitor.over_list;
+            self.monitor.readings.open_elsewhere(away, held);
         }
         let mut again = false;
         egui::ScrollArea::vertical()
@@ -358,12 +410,25 @@ impl Desktop {
                 .reader
                 .as_ref()
                 .is_some_and(|reader| reader.said);
+            if self.monitor.lost() {
+                eprintln!(
+                    "no picture: {}",
+                    self.monitor.failed.as_deref().unwrap_or("")
+                );
+                std::process::exit(1);
+            }
             if read || self.monitor.failed.is_some() {
                 self.monitor.frames += 1;
-                // The sidebar's sign comes from the workspace's server, in its own time.
-                let signed = self.tabs.is_empty()
-                    || (self.tabs.iter()).any(|tab| tab.client.memory_short().is_some());
-                if self.monitor.frames > 20 && signed {
+                let come = match self.monitor.awaits {
+                    Awaits::Nothing => true,
+                    Awaits::Sign => {
+                        (self.tabs.iter()).any(|tab| tab.client.memory_short().is_some())
+                    }
+                    Awaits::InItsBox => ui
+                        .ctx()
+                        .data(|data| data.get_temp(egui::Id::unique(BOXED_IN_VIEW)) == Some(true)),
+                };
+                if self.monitor.frames > 20 && come {
                     crate::visual::capture(ui.ctx(), "Machine");
                 }
                 ui.ctx().request_repaint();
@@ -376,7 +441,8 @@ impl Desktop {
         match act {
             Some(Act::Pick(row)) => self.monitor.readings.press(row),
             Some(Act::GoTo(folder, socket)) => self.go_to_session(&folder, &socket),
-            // There is no Stop yet: no job says it can be.
+            Some(Act::Open(key)) => self.go_to_away(&key),
+            // Desktop's reader takes no orders, so no job it lists says it can be stopped.
             Some(Act::AskStop(_)) | None => {}
         }
     }
@@ -466,7 +532,7 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
     figures(ui, &monitor.readings, &busy, narrow);
     let reveal = monitor.reveal.take();
     // Its line is kept when there's nothing to say, so the rows under it stay where they are.
-    let lacks = model::incomplete(&busy);
+    let lacks = busy.gap;
     let said = if lacks { model::INCOMPLETE } else { " " };
     ui.add(egui::Label::new(egui::RichText::new(said).color(weak)).truncate());
     let list = ui.scope(|ui| list(ui, &monitor.readings, &busy, reveal));
@@ -536,6 +602,10 @@ fn mark(ui: &Ui, center: Pos2, icon: cellix_render::Icon, ink: egui::Color32) {
             line(&[(-6., -4.), (-2., 0.), (-6., 4.)]);
             line(&[(0., 4.), (6., 4.)]);
         }
+        cellix_render::Icon::Globe => {
+            p.circle_stroke(center, 5., stroke);
+            line(&[(-5., 0.), (5., 0.)]);
+        }
         cellix_render::Icon::More => {
             for x in [-4.5, 0., 4.5] {
                 p.circle_filled(at(x, 0.), 1.3, ink);
@@ -559,9 +629,13 @@ fn dashed(ui: &Ui, block: Rect, stroke: Stroke) {
     ui.painter().extend(dashes);
 }
 
+/// Whether the row of a workspace standing in its box was drawn in view, for its scene.
+#[cfg(all(feature = "visual", unix))]
+const BOXED_IN_VIEW: &str = "monitor-boxed-in-view";
+
 /// The areas side by side, each as wide as its share; gives the row a press on one picks.
 fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Row> {
-    let Some((whole, areas)) = model::areas(page, busy, narrow) else {
+    let Some((whole, areas)) = model::areas(page, busy) else {
         ui.label("Not known yet");
         return None;
     };
@@ -580,12 +654,16 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
     let raised = fill.lerp_to_gamma(text, 0.08);
     let amber = crate::alerts::approval_colour(ui);
     const GAP: f32 = 2.;
+    let cores = busy.machine.cores;
+    let areas = folded(ui, whole, areas, rect.width(), (page.by_cpu, cores));
     let shares = model::shares(whole, &areas);
     let across = rect.width() - AREA_GAP * areas.len().saturating_sub(1) as f32;
+    // Each as wide as its share and no wider, so none is wider than one that holds more.
+    let wides: Vec<f32> = shares.iter().map(|share| across * *share as f32).collect();
     let mut at = rect.left();
     let mut pressed = None;
-    for (area, share) in areas.iter().zip(shares) {
-        let wide = (across * share as f32).max(0.);
+    for (area, wide) in areas.iter().zip(wides) {
+        let wide = wide.max(0.);
         let block = Rect::from_min_size(pos2(at, rect.top()), vec2(wide, rect.height()));
         at += wide + AREA_GAP;
         let response = ui.interact(
@@ -617,24 +695,44 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
         }
         let room = block.shrink(9.);
         // Whole or not at all: where they don't fit, the pointer and the list say them.
-        // "Everything else" has a short word for where the long one doesn't fit.
-        let name = match area.look {
-            model::Look::Else if width(ui, &area.name, 13.) > room.width() => "Else",
-            _ => &area.name,
+        // "Everything else" keeps its name: on two lines where one has no room for it.
+        let long = width(ui, &area.name, 13.) > room.width();
+        let (name, more) = match area.name.split_once(' ') {
+            Some((first, rest)) if long && area.look == model::Look::Else => (first, Some(rest)),
+            _ => (area.name.as_str(), None),
         };
-        if width(ui, name, 13.) <= room.width() && width(ui, &area.said, 12.) <= room.width() {
-            let ink = if area.look == model::Look::Workspace {
-                text
-            } else {
-                weak
-            };
+        let fits = |words: &str| width(ui, words, 12.) <= room.width();
+        let named = width(ui, name, 13.) <= room.width();
+        // Two lines for the figure where no parts stand under it.
+        let figure = model::figure_rows(&area.said, area.parts.is_empty(), fits);
+        let boxed = format!("{} · Linux box", area.said);
+        let figure = match area.look {
+            model::Look::Box if fits(&boxed) => vec![boxed.as_str()],
+            _ => figure,
+        };
+        let ink = if matches!(area.look, model::Look::Workspace | model::Look::Box) {
+            text
+        } else {
+            weak
+        };
+        let mut down = 0.;
+        if named {
             if area.look == model::Look::Workspace {
                 self::name(ui, block, room.min, name, 13., ink);
             } else {
                 words(ui, block, room.min, Align2::LEFT_TOP, name, 13., ink);
             }
-            let under = room.min + vec2(0., 20.);
-            words(ui, block, under, Align2::LEFT_TOP, &area.said, 12., weak);
+            down = 20.;
+            if let Some(more) = more {
+                let under = room.min + vec2(0., 18.);
+                words(ui, block, under, Align2::LEFT_TOP, more, 13., ink);
+                down = 38.;
+            }
+        }
+        for said in figure {
+            let under = room.min + vec2(0., down);
+            words(ui, block, under, Align2::LEFT_TOP, said, 12., weak);
+            down += 16.;
         }
         let total: f64 = area.parts.iter().map(|p| p.value).sum();
         if total <= 0. || wide < 32. {
@@ -645,10 +743,32 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
             pos2(block.left() + INSET, block.bottom() - INSET - tall),
             block.right_bottom() - vec2(INSET, INSET),
         );
-        let across = foot.width() - GAP * area.parts.len().saturating_sub(1) as f32;
+        // The name, and the size where it's said, with the air inside a piece.
+        let needs = |ui: &Ui, part: &model::Part| {
+            let note = match narrow || part.hot {
+                true => 0.,
+                false => width(ui, &part.note, 12.),
+            };
+            (width(ui, &part.name, 12.).max(note) + 16.).ceil()
+        };
+        let rough = foot.width() - GAP * area.parts.len().saturating_sub(1) as f32;
+        let shows =
+            |part: &model::Part| rough * (part.value / area.value) as f32 >= needs(ui, part);
+        let holds_name = |part: &model::Part| needs(ui, part) <= foot.width();
+        let parts = model::drawn_parts(&area.parts, holds_name, shows, (page.by_cpu, cores));
+        let across = foot.width() - GAP * parts.len().saturating_sub(1) as f32;
+        let wides = model::part_widths(&parts, area.value, across, |part| needs(ui, part));
+        // An area with no room for a word of any piece shows none: the list has them.
+        let says = |(part, wide): (&model::Part, &f32)| {
+            let fits = |words: &str| width(ui, words, 12.) <= *wide - 16.;
+            fits(&part.name) || !model::figure_rows(figure_of(part), !narrow, fits).is_empty()
+        };
+        if !parts.iter().zip(&wides).any(says) {
+            continue;
+        }
         let mut x = foot.left();
-        for part in &area.parts {
-            let wide = (across * (part.value / area.value) as f32).max(0.);
+        for (part, wide) in parts.iter().zip(wides) {
+            let wide = wide.max(0.);
             let piece = Rect::from_min_size(pos2(x, foot.top()), vec2(wide, foot.height()));
             x += wide + GAP;
             let back = if part.hot {
@@ -663,16 +783,68 @@ fn picture(ui: &mut Ui, page: &Readings, busy: &Busy, narrow: bool) -> Option<Ro
                     .rect_stroke(piece, 4., edge, StrokeKind::Inside);
             }
             let room = piece.shrink(8.);
-            if !part.name.is_empty() && width(ui, &part.name, 12.) <= room.width() {
+            let fits = |words: &str| width(ui, words, 12.) <= room.width();
+            if !part.name.is_empty() && fits(&part.name) {
                 words(ui, piece, room.min, Align2::LEFT_TOP, &part.name, 12., text);
-                if !narrow && width(ui, &part.note, 12.) <= room.width() {
+                let note = [part.note.as_str(), figure_of(part)]
+                    .into_iter()
+                    .find(|note| fits(note));
+                if let Some(note) = note.filter(|_| !narrow) {
                     let under = room.min + vec2(0., 18.);
-                    words(ui, piece, under, Align2::LEFT_TOP, &part.note, 12., weak);
+                    words(ui, piece, under, Align2::LEFT_TOP, note, 12., weak);
+                }
+            } else {
+                // Narrow, a part has one line only.
+                let figure = model::figure_rows(figure_of(part), !narrow, fits);
+                for (row, said) in figure.into_iter().enumerate() {
+                    let under = room.min + vec2(0., 16. * row as f32);
+                    words(ui, piece, under, Align2::LEFT_TOP, said, 12., weak);
+                }
+                if !part.name.is_empty() {
+                    let id = egui::Id::unique(("monitor-part", &area.name, &part.name));
+                    ui.interact(piece, id, Sense::hover())
+                        .on_hover_text(format!("{} · {}", part.name, figure_of(part)));
                 }
             }
         }
     }
     pressed
+}
+
+/// A part's size alone, without whose it is.
+fn figure_of(part: &model::Part) -> &str {
+    part.note.rsplit(" · ").next().unwrap_or_default()
+}
+
+/// The workspaces' and boxes' areas, the largest first, with those too narrow to say their
+/// name and size in one; what isn't one of them stays as it is, after them.
+fn folded(
+    ui: &Ui,
+    whole: f64,
+    areas: Vec<model::Area>,
+    total: f32,
+    (by_cpu, cores): (bool, u32),
+) -> Vec<model::Area> {
+    let shares = model::shares(whole, &areas);
+    let across = total - AREA_GAP * areas.len().saturating_sub(1) as f32;
+    // Each area that isn't free has the same width for the same size.
+    let each = (areas.iter().zip(&shares))
+        .find(|(area, _)| area.look != model::Look::Free && area.value > 0.0)
+        .map_or(0.0, |(area, share)| share / area.value);
+    let held = |area: &model::Area| matches!(area.look, model::Look::Workspace | model::Look::Box);
+    let (held, rest): (Vec<_>, Vec<_>) = areas.into_iter().partition(held);
+    let fits = |area: &model::Area| {
+        let room = across * (area.value * each) as f32 - 18.;
+        width(ui, &area.name, 13.) <= room && width(ui, &area.said, 12.) <= room
+    };
+    let mut areas = model::fold(
+        held,
+        |area| area.value,
+        fits,
+        |small| model::more_areas(small, by_cpu, cores),
+    );
+    areas.extend(rest);
+    areas
 }
 
 /// The machine's totals, with the last ten minutes of CPU and memory as small bars.
@@ -777,11 +949,35 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         words(ui, head, at, Align2::RIGHT_CENTER, name, 12., weak);
     }
     let mut act = None;
+    let mut outside = false;
+    // Those of another machine that are in no box here come after Everything else.
+    let mut past = false;
     for (n, line) in page.lines().iter().enumerate() {
+        let away = matches!(line.key, Row::Away(_));
+        // Those that are on other machines and in no box here, under a heading of their own.
+        past |= matches!(line.key, Row::Elsewhere);
+        if past && away && line.depth == 0 && !outside {
+            outside = true;
+            let size = vec2(ui.available_width(), ROW + 8.);
+            let (head, _) = ui.allocate_exact_size(size, Sense::hover());
+            let at = head.left_bottom() - vec2(0., ROW / 2.);
+            let said = "On other machines";
+            words(ui, head, at, Align2::LEFT_CENTER, said, 12., weak);
+        }
         let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
         // By what it shows, not where: a row come to this place is another.
         let id = egui::Id::unique(("monitor-row", format!("{:?}", line.key)));
         let response = ui.interact(row, id, Sense::click());
+        // Desktop stops nothing, and a job says why, or where to, under the pointer.
+        let response = match line.why.as_ref().filter(|_| !away) {
+            Some(why) => response.on_hover_text(why),
+            None => response,
+        };
+        #[cfg(all(feature = "visual", unix))]
+        if away && line.under.is_some() {
+            let seen = ui.clip_rect().contains_rect(row);
+            ui.data_mut(|data| data.insert_temp(egui::Id::unique(BOXED_IN_VIEW), seen));
+        }
         if reveal == Some(n) {
             response.scroll_to_me(None);
         }
@@ -797,7 +993,11 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         }
         let middle = row.center().y;
         let x = row.left() + f32::from(line.depth) * 24.;
-        if matches!(line.key, Row::Place(_)) {
+        let chevron = matches!(
+            line.icon.0,
+            cellix_render::Icon::ChevronDown | cellix_render::Icon::ChevronRight
+        );
+        if chevron {
             let open = line.icon.0 == cellix_render::Icon::ChevronDown;
             let at = pos2(x + 5., middle);
             let points = if open {
@@ -821,11 +1021,12 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
         // Its button stands after the figures; a path that lost bytes names nothing to open.
         let go = line.act.clone().filter(|act| match act {
             Act::GoTo(folder, socket) => whole(folder).is_some() && whole(socket).is_some(),
+            Act::Open(_) => true,
             _ => false,
         });
         let name_end = Rect::from_min_max(row.min, pos2(memory_right - memory_wide, row.max.y));
         let at = pos2(x + 20., middle);
-        if matches!(line.key, Row::Place(_)) {
+        if matches!(line.key, Row::Place(_) | Row::Box(_)) {
             let top = at - vec2(0., 8.);
             self::name(ui, name_end, top, &line.name, 13., ink);
         } else {
@@ -865,6 +1066,19 @@ fn list(ui: &mut Ui, page: &Readings, busy: &Busy, reveal: Option<usize>) -> Opt
                 act = Some(go);
             }
         }
+        // Why it has no number stands under it, in view: there is nothing else to read of it.
+        // The room stays when the reason goes, so no row below moves under the pointer.
+        if away {
+            let size = vec2(ui.available_width(), ROW - 6.);
+            let (under, _) = ui.allocate_exact_size(size, Sense::hover());
+            let at = pos2(
+                under.left() + f32::from(line.depth) * 24. + 20.,
+                under.center().y,
+            );
+            if let Some(why) = &line.why {
+                words(ui, under, at, Align2::LEFT_CENTER, why, 12., weak);
+            }
+        }
     }
     act
 }
@@ -900,7 +1114,7 @@ mod tests {
         unsafe { libc::kill(pid, 0) != 0 }
     }
 
-    const HELLO: &str = r#"echo '{"cellix_machine":1}'"#;
+    const HELLO: &str = r#"echo '{"cellix_machine":2}'"#;
 
     #[test]
     fn desktop_says_why_the_machine_cant_be_read() {
@@ -997,6 +1211,7 @@ mod tests {
                     since: Duration::from_secs(60),
                     load: load(gib),
                     stops: false,
+                    stop: None,
                 }],
             }
         };
@@ -1114,6 +1329,272 @@ mod tests {
         long.workspaces[0].sessions[0].jobs[0].words = "cargo test ".repeat(20);
         monitor.readings.take(long, false, Instant::now());
         assert_eq!(at(&ctx, &mut monitor), before);
+    }
+
+    #[test]
+    fn desktop_heads_only_other_machines_workspaces_as_on_other_machines() {
+        use cellix_components::machine::{Away, Untold};
+        let ctx = Context::default();
+        let away = |name: &str, machine: Option<&str>| Away {
+            key: name.into(),
+            name: name.into(),
+            machine: machine.map(Into::into),
+            within: None,
+            why: Untold::NotListed,
+        };
+        for (open, headed) in [
+            (vec![away("quill", None)], false),
+            (vec![away("atlas", Some("lab")), away("quill", None)], true),
+        ] {
+            let mut monitor = Monitor::default();
+            monitor.readings.take(leads("Ada"), false, Instant::now());
+            monitor.readings.open_elsewhere(open, false);
+            let mut texts = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 2000.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                texts = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(texts.iter().any(|t| t == "quill"), "{texts:?}");
+            let heading = texts.iter().any(|t| t == "On other machines");
+            assert_eq!(heading, headed, "{texts:?}");
+        }
+    }
+
+    #[test]
+    fn desktop_cuts_no_word_of_a_narrow_part_whose_size_is_partial() {
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        busy.workspaces[0].sessions.truncate(1);
+        let job = &mut busy.workspaces[0].sessions[0].jobs[0];
+        job.words = "cargo test --workspace --no-fail-fast -- a_long_name".into();
+        // All its workspace holds, some of it unread: one part, the size "at least" it.
+        job.load.memory = Some(4 << 30);
+        job.load.unknown = 1;
+        let load = job.load;
+        busy.workspaces[0].sessions[0].load = load;
+        busy.workspaces[0].load = load;
+        monitor.readings.take(busy, false, Instant::now());
+        // Narrow widths, so that in one the part has room for "at least" and for the size, and
+        // none for both on a line.
+        for wide in (240..620).step_by(3) {
+            let mut cut = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let size = vec2(wide as f32, 2000.);
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                cut = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => {
+                            let bottom = t.pos.y + t.galley.size().y;
+                            (bottom > shape.clip_rect.bottom() + 0.5)
+                                .then(|| t.galley.text().to_string())
+                        }
+                        _ => None,
+                    })
+                    .collect();
+            }
+            assert!(cut.is_empty(), "{wide}: {cut:?}");
+        }
+    }
+
+    #[test]
+    fn desktop_says_why_a_connected_workspace_in_a_box_has_no_numbers_and_opens_it() {
+        use cellix_components::machine::{Away, BoxKind, LinuxBox, Load, ProcId, Untold};
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        let id = ProcId {
+            pid: 40,
+            started: 1,
+        };
+        busy.boxes = vec![LinuxBox {
+            id,
+            kind: BoxKind::Vitrine,
+            tie: None,
+            load: Load {
+                memory: Some(5 << 30),
+                ..Load::default()
+            },
+        }];
+        monitor.readings.take(busy, false, Instant::now());
+        let maven = Away {
+            key: "maven-key".into(),
+            name: "maven".into(),
+            machine: Some("orchard".into()),
+            within: Some(id),
+            why: Untold::NotRead,
+        };
+        monitor.readings.open_elsewhere(vec![maven], false);
+        let mut frame = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 2000.))),
+                events,
+                ..Default::default()
+            };
+            let mut act = None;
+            let output = crate::tests::headless(&ctx, input, |ui| act = draw(ui, &mut monitor));
+            let texts: Vec<(String, Pos2)> = (output.shapes.iter())
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) => {
+                        Some((t.galley.text().to_string(), t.pos + t.galley.size() / 2.))
+                    }
+                    _ => None,
+                })
+                .collect();
+            (texts, act)
+        };
+        frame(Vec::new());
+        let (texts, _) = frame(Vec::new());
+        // Under Vitrine's row of the list, in this order.
+        let at = |from: usize, word: &str| {
+            let found = texts.iter().skip(from).position(|(text, _)| text == word);
+            from + found.unwrap_or_else(|| panic!("{word:?} after {from} in {texts:?}"))
+        };
+        let list = at(0, "Workspaces");
+        let name = at(at(list, "Vitrine"), "maven");
+        let why = at(name, "This page doesn’t read its numbers yet.");
+        let open = at(name, "Open");
+        // Not further down, under "On other machines".
+        let end = at(name, "Everything else");
+        assert!(why < end && open < end, "{texts:?}");
+        let open = texts[open].1;
+        let button = |pressed| egui::Event::PointerButton {
+            pos: open,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame(vec![egui::Event::PointerMoved(open), button(true)]);
+        let (_, act) = frame(vec![button(false)]);
+        assert!(matches!(&act, Some(Act::Open(key)) if key == "maven-key"));
+    }
+
+    #[test]
+    fn desktop_keeps_a_held_away_row_where_it_was_as_the_one_above_changes() {
+        use cellix_components::machine::{Away, Untold};
+        let ctx = Context::default();
+        let away = |name: &str| Away {
+            key: name.into(),
+            name: name.into(),
+            machine: Some("lab".into()),
+            within: None,
+            why: Untold::NotRead,
+        };
+        let mut monitor = Monitor::default();
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        let open = vec![away("atlas"), away("kite")];
+        monitor.readings.open_elsewhere(open, false);
+        let y = |monitor: &mut Monitor| -> f32 {
+            let mut at = None;
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1024., 2000.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, monitor)));
+                at = output.shapes.iter().find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "kite" => Some(t.pos.y),
+                    _ => None,
+                });
+            }
+            at.expect("kite is drawn")
+        };
+        let before = y(&mut monitor);
+        monitor.readings.open_elsewhere(vec![away("kite")], true);
+        monitor.readings.take(leads("Ada"), true, Instant::now());
+        assert_eq!(y(&mut monitor), before);
+        // And as one open here that the reading lacked, above it, becomes listed.
+        let mut monitor = Monitor::default();
+        monitor.readings.take(leads("Ada"), false, Instant::now());
+        let here = Away {
+            machine: None,
+            why: Untold::NotListed,
+            ..away("quill")
+        };
+        monitor
+            .readings
+            .open_elsewhere(vec![here, away("kite")], false);
+        let before = y(&mut monitor);
+        monitor.readings.open_elsewhere(vec![away("kite")], true);
+        monitor.readings.take(leads("Ada"), true, Instant::now());
+        assert_eq!(y(&mut monitor), before);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn desktop_keeps_what_a_scene_waits_for_when_the_reading_fails() {
+        for awaits in [Awaits::InItsBox, Awaits::Sign] {
+            let mut monitor = Monitor {
+                awaits,
+                ..Monitor::default()
+            };
+            assert!(!monitor.lost());
+            monitor.fail("The reading ended.".into());
+            assert!(monitor.awaits == awaits && monitor.lost());
+        }
+        let mut plain = Monitor::default();
+        plain.fail("The reading ended.".into());
+        assert!(!plain.lost());
+    }
+
+    #[test]
+    fn desktop_folds_small_boxes_in_a_narrow_picture_of_an_idle_machine() {
+        use cellix_components::machine::{BoxKind, LinuxBox, Load, ProcId};
+        let ctx = Context::default();
+        let mut monitor = Monitor::default();
+        let mut busy = leads("Ada");
+        busy.machine.cpu = Some(0.1);
+        busy.elsewhere.cpu = Some(0.0);
+        busy.boxes = (20..23)
+            .map(|pid| LinuxBox {
+                id: ProcId { pid, started: 1 },
+                kind: BoxKind::Vitrine,
+                tie: None,
+                load: Load {
+                    cpu: Some(0.0),
+                    // Three in one have room for their words; one alone has none.
+                    memory: Some(5 << 28),
+                    ..Load::default()
+                },
+            })
+            .collect();
+        monitor.readings.take(busy, false, Instant::now());
+        for by_cpu in [false, true] {
+            monitor.readings.order_by(by_cpu);
+            let mut texts = Vec::new();
+            // Twice: the first frame only measures.
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(640., 720.))),
+                    ..Default::default()
+                };
+                let output = crate::tests::headless(&ctx, input, |ui| drop(draw(ui, &mut monitor)));
+                texts = (output.shapes.iter())
+                    .filter_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) => Some(t.galley.text().to_string()),
+                        _ => None,
+                    })
+                    .collect();
+            }
+            let folded = texts.iter().any(|t| t == "3 more");
+            assert_eq!(folded, !by_cpu, "{by_cpu}: {texts:?}");
+        }
     }
 
     #[test]

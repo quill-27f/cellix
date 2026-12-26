@@ -259,6 +259,24 @@ impl Pending {
     }
 }
 
+/// How far a message on its way in has come. From its first wait for another's Enter it's for
+/// one session, by its `local_id`: its name can be another's by the time it goes in.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Stage {
+    New,
+    /// Another's text went in there and waits for its Enter, or did as this began to wait, with
+    /// so many Enters refused there by then (`Team::cuts`).
+    Waits {
+        session: usize,
+        cuts: u64,
+    },
+    /// Its text went in, and its Enter is due.
+    Typed {
+        session: usize,
+        at: Instant,
+    },
+}
+
 pub(crate) enum Step {
     /// Answered: nothing is left to do.
     Answered,
@@ -279,7 +297,7 @@ pub(crate) enum Step {
         name: String,
         text: String,
         force: bool,
-        typed: Option<Instant>,
+        stage: Stage,
         then: Then,
     },
     /// Waiting for an agent, or the caller's children, to stop working.
@@ -349,12 +367,20 @@ pub(crate) struct Team {
     /// The sessions, by `local_id`, given a tab of their own once their starter was gone,
     /// so one sent to the background after stays there (#199).
     pub(crate) orphans: HashSet<usize>,
+    /// The sessions, by `local_id`, with a message's text typed in and its Enter still to come:
+    /// another message waits for that, or the two would go as one.
+    entering: HashSet<usize>,
+    /// How many times an Enter was refused in each session, by `local_id`, with its message's
+    /// text left standing: what waited for that turn isn't typed behind it.
+    cuts: HashMap<usize, u64>,
 }
 
 impl Default for Team {
     fn default() -> Self {
         Self {
             pending: Vec::new(),
+            entering: HashSet::new(),
+            cuts: HashMap::new(),
             asking: VecDeque::new(),
             heard: HashMap::new(),
             turns: HashMap::new(),
@@ -1124,6 +1150,10 @@ impl Team {
                     let error = "an agent can't send to itself";
                     return answer(&reply, Answer::fail(code::USAGE, error));
                 }
+                // Before it's wrapped for the agent, which says whose it is and isn't blank.
+                if let Some(refused) = refuse_blank(&text) {
+                    return answer(&reply, refused);
+                }
                 let text = as_sent(sessions, &caller, index, &text);
                 let then = if wait {
                     Then::Wait
@@ -1134,7 +1164,7 @@ impl Team {
                     name,
                     text,
                     force,
-                    typed: None,
+                    stage: Stage::New,
                     then,
                 };
                 let until = Instant::now() + Duration::from_secs(timeout);
@@ -1455,9 +1485,9 @@ impl Team {
                 name,
                 text,
                 force,
-                typed,
+                stage,
                 then,
-            } => self.type_message(sessions, pending, (name, text, force, typed), then),
+            } => self.type_message(sessions, pending, (name, text, force, stage), then),
             Step::Wait { on, messages, sent } => {
                 if self.messages_of(&pending.caller) > messages {
                     let note = "a message came for you: it's your next input";
@@ -1501,16 +1531,44 @@ impl Team {
         &mut self,
         sessions: &mut [Session],
         pending: &mut Pending,
-        (name, text, force, typed): (String, String, bool, Option<Instant>),
+        (name, text, force, stage): (String, String, bool, Stage),
         then: Then,
     ) -> Option<Step> {
-        let Some(index) = member_index(sessions, &name) else {
-            let error = format!("{name} closed before the message went in");
+        // Its Enter goes to the session its text went to, never to another that has its name by
+        // now, and nothing goes to one that has ended.
+        let index = match &stage {
+            Stage::New => member_index(sessions, &name),
+            Stage::Waits { session, .. } | Stage::Typed { session, .. } => {
+                sessions.iter().position(|s| s.local_id == *session)
+            }
+        };
+        let Some(index) = index.filter(|index| !sessions[*index].exited) else {
+            let error = match stage {
+                Stage::Typed { session, .. } => {
+                    self.entering.remove(&session);
+                    format!("{name} closed before the message was entered")
+                }
+                _ => format!("{name} closed before the message went in"),
+            };
             answer(&pending.reply, Answer::fail(code::FAILED, error));
             return None;
         };
+        let id = sessions[index].local_id;
         let (quiet, draft) = (self.quiet, self.draft);
-        let Some(at) = typed else {
+        let Stage::Typed { at, .. } = stage else {
+            if let Some(refused) = refuse_blank(&text) {
+                answer(&pending.reply, refused);
+                return None;
+            }
+            let cuts = self.cuts.get(&id).copied().unwrap_or(0);
+            if matches!(stage, Stage::Waits { cuts: before, .. } if before != cuts) {
+                let error = format!(
+                    "{name} has the text of the message before this one but not its Enter, so \
+                     nothing was typed: press Enter there, then send again"
+                );
+                answer(&pending.reply, Answer::fail(code::FAILED, error));
+                return None;
+            }
             // Held while the agent asks the person something, since what's typed would answer
             // it: a helper's report to a lead waiting on leave to run a command arrives once
             // they've answered. Refused if they haven't by the send's deadline.
@@ -1520,7 +1578,7 @@ impl Team {
                         name,
                         text,
                         force,
-                        typed,
+                        stage,
                         then,
                     };
                     return Some(step);
@@ -1528,10 +1586,35 @@ impl Team {
                 answer(&pending.reply, refused);
                 return None;
             }
+            // Another's Enter is to come. One that waited for that has its deadline looked at
+            // again as its turn comes, however soon that is.
+            let taken = self.entering.contains(&id);
+            let waited = matches!(stage, Stage::Waits { .. });
+            if (taken || waited) && Instant::now() >= pending.until {
+                let error = format!(
+                    "{name} was being sent another message until the time was up, so nothing was \
+                     typed; try again later"
+                );
+                answer(&pending.reply, Answer::fail(code::FAILED, error));
+                return None;
+            }
             let session = &mut sessions[index];
-            let typed = if session.typed.hold(quiet, draft).is_zero() {
-                session.deliver(&text);
-                Some(Instant::now())
+            let stage = if taken {
+                match stage {
+                    Stage::New => Stage::Waits { session: id, cuts },
+                    waits => waits,
+                }
+            } else if session.typed.hold(quiet, draft).is_zero() {
+                if let Err(why) = session.deliver(&text) {
+                    let error = format!("{}; try again later", why.said(&name));
+                    answer(&pending.reply, Answer::fail(code::FAILED, error));
+                    return None;
+                }
+                self.entering.insert(id);
+                Stage::Typed {
+                    session: id,
+                    at: Instant::now(),
+                }
             } else if Instant::now() >= pending.until {
                 let error = format!(
                     "the person kept typing in {name}, so nothing was typed; try again later"
@@ -1539,13 +1622,13 @@ impl Team {
                 answer(&pending.reply, Answer::fail(code::FAILED, error));
                 return None;
             } else {
-                None
+                stage
             };
             let step = Step::Message {
                 name,
                 text,
                 force,
-                typed,
+                stage,
                 then,
             };
             return Some(step);
@@ -1555,12 +1638,17 @@ impl Team {
                 name,
                 text,
                 force,
-                typed,
+                stage,
                 then,
             };
             return Some(step);
         }
-        sessions[index].submit();
+        self.entering.remove(&id);
+        if let Err(why) = sessions[index].submit() {
+            *self.cuts.entry(id).or_default() += 1;
+            answer(&pending.reply, Answer::fail(code::FAILED, why.said(&name)));
+            return None;
+        }
         *self.messages.entry(name.clone()).or_default() += 1;
         match then {
             Then::Reply(out) => {
@@ -1676,7 +1764,7 @@ impl Team {
             _ => task,
         };
         pending.until = Instant::now() + self.draft + TAKING;
-        let message = (name, text, false, None);
+        let message = (name, text, false, Stage::New);
         self.type_message(sessions, pending, message, Then::Reply(out))
     }
 
@@ -1982,7 +2070,7 @@ impl Team {
                 name,
                 text: team::note(&text),
                 force: false,
-                typed: None,
+                stage: Stage::New,
                 then: Then::Reply(Value::Null),
             },
         });
@@ -2047,7 +2135,7 @@ impl Team {
                     name: parent,
                     text: notes.join("\n"),
                     force: false,
-                    typed: None,
+                    stage: Stage::New,
                     then: Then::Reply(Value::Null),
                 },
             });
@@ -2399,6 +2487,14 @@ fn parents<'a>(
             Some((member, sessions[parent].called()?.to_string()))
         })
         .collect()
+}
+
+/// Refuses a message that's empty, or blank once what can't be typed is out of it: nothing of
+/// it would go in, and its Enter would send what the person has begun.
+fn refuse_blank(text: &str) -> Option<Answer> {
+    let error = "there's nothing in that message to type: it's blank, or control characters alone";
+    let blank = crate::dock::pasteable(text).trim().is_empty();
+    blank.then(|| Answer::fail(code::USAGE, error))
 }
 
 /// The session other agents call `name`: the running one, where one that has ended goes by

@@ -1070,7 +1070,10 @@ crowded window, To-dos opens as a drawer over the file, as every sidebar view do
 **View: Show Machine** opens Machine, the tab beside Workspaces, All projects and Notifications,
 and Desktop has it in its sidebar. It says whether memory is running short and which job holds the most, and shows the machine's memory or CPU
 by workspace, agent and job, with everything else and what's free. **Go to Tab** opens the agent.
-It reads the machine while it's open and only shows: it ends nothing. When memory runs short, the
+**Stop…** beside a job says what would end and asks first; where Cellix can't end one safely, the row
+says why. In Desktop, stop a job from Cellix in the terminal or from its agent's tab. A Linux box, such as Vitrine's or
+OrbStack's, has a row of its own, and in Desktop the workspaces you have open in it stand under it, and those elsewhere
+under **On other machines**, without numbers of their own yet. When memory runs short, the
 bottom bar says **Memory short**, and a press on it opens Machine. On another machine's workspace
 you get that sign, without the page.
 

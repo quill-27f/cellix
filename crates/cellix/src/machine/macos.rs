@@ -157,6 +157,7 @@ pub fn reading() -> Option<Reading> {
         // The kernel gives the table as one.
         unread: HashSet::new(),
         whole: true,
+        listed: true,
     })
 }
 
@@ -317,7 +318,38 @@ pub fn sessions(id: ProcId) -> Option<PathBuf> {
     super::sessions_in(environment)
 }
 
+/// All the process `id` was started with, as the system has it, for telling whether it's still the
+/// same: never to be shown or kept. None where it isn't sure where that begins and ends.
+pub fn whole_args(id: ProcId) -> Option<Vec<u8>> {
+    let start = start(id.pid)?;
+    let (args, _) = arguments(&start)?;
+    Some(args.join(&0))
+}
+
 impl Clues for Asked {
+    fn boxed(&self, proc: &Proc) -> Option<super::Boxed> {
+        use super::boxes::{Marks, boxed, may_be};
+        use std::os::unix::ffi::OsStrExt;
+        if !may_be(&proc.name) {
+            return None;
+        }
+        let start = start(proc.id.pid)?;
+        let path = start.get(4..)?.split(|byte| *byte == 0).next()?;
+        let (args, _) = arguments(&start)?;
+        let program = crate::hold::program_of(proc.id.pid)?;
+        // Asked after both, so they are this very process's and no other's with its number.
+        // SAFETY: it only reads this process's user.
+        if still(proc.id) != Still::Runs(unsafe { libc::geteuid() }) {
+            return None;
+        }
+        boxed(&Marks {
+            started: std::ffi::OsStr::from_bytes(path).as_ref(),
+            program: &program,
+            first: std::str::from_utf8(args.get(1)?).ok()?,
+            home: &PathBuf::from(std::env::var_os("HOME")?),
+        })
+    }
+
     fn held(&self, id: ProcId) -> Option<PathBuf> {
         use std::os::unix::ffi::OsStrExt;
         let start = start(id.pid)?;

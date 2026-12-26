@@ -54,8 +54,56 @@ pub struct Job {
     #[serde(with = "seconds")]
     pub since: Duration,
     pub load: Load,
-    /// Whether it may be offered to be stopped: not from here yet, none is.
+    /// Whether it may be offered to be stopped: only where `stop` says what would end.
     pub stops: bool,
+    /// What a stop of it would ask to end, or why there's none. None from a reader that doesn't say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop: Option<Stop>,
+}
+
+/// Whether a job may be stopped: one or the other, never both.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Stop {
+    Ends(Ends),
+    Not(Why),
+}
+
+/// What a stop asks to end, all of the job or none of it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Ends {
+    /// What the person agrees to, by a number of this window's own: the order carries it, and
+    /// nothing is sent once the job has another.
+    pub offer: u64,
+    /// The names of the files that run, each once, the job's top first.
+    pub names: Vec<String>,
+    /// Those of `names` whose compilers are ended with them, which come and go by themselves. The
+    /// question has to say so: a build that isn't here has none that may be ended.
+    pub compilers_of: Vec<String>,
+    /// How many processes that is now.
+    pub processes: usize,
+}
+
+/// Why a job has no stop.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Why {
+    /// Not all agents can be read just now, or not all of the machine.
+    Doubt,
+    /// Tests that cargo runs: one can be an agent itself.
+    Tests,
+    /// This runs a script, which can be an agent.
+    Interpreter(String),
+    /// A program that's no known tool, or can't be read.
+    Unknown,
+    /// Something of Cellix's is in it.
+    Cellix,
+    /// It can't be confirmed now which session holds it.
+    Unconfirmed,
+    /// The session's agent isn't found by its name.
+    AgentUnsure,
+    /// This system can't hold on to one process.
+    System,
+    /// Whoever reads this takes no orders, as Desktop's reader.
+    Elsewhere,
 }
 
 /// A session, all that's its own, and its jobs.
@@ -122,23 +170,101 @@ pub enum MemoryIs {
     Rss,
 }
 
+/// What's in no workspace that's known, and isn't known to be somebody else's: Cellix's, and what
+/// may be anybody's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Unplaced {
+    /// The hosts of sessions among them, and the servers, without what they run.
+    pub sessions: usize,
+    pub servers: usize,
+    /// How many processes that is in all.
+    pub processes: usize,
+    /// Those of them that nothing says are Cellix's: what started them couldn't be read.
+    pub untold: usize,
+    pub load: Load,
+}
+
+/// A program that a Linux of its own runs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BoxKind {
+    Vitrine,
+    /// One for all of OrbStack's machines and containers.
+    OrbStack,
+}
+
+/// A Linux box on this machine, as this machine counts it. It's never stopped from here.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LinuxBox {
+    pub id: ProcId,
+    pub kind: BoxKind,
+    /// The box's own ID in lower case: a link that leads to the same one leads to this box, and
+    /// nothing else is proof of that. Never shown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tie: Option<String>,
+    /// All of it, with what runs inside.
+    pub load: Load,
+}
+
+/// A workspace open in this window that the reading of this machine doesn't have: one on another
+/// machine, or one here that isn't found just now. It's in no sum here.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Away {
+    /// What tells it from the others, as a name or a machine's label doesn't. Never shown.
+    pub key: String,
+    pub name: String,
+    /// The machine, as the person named it. None is this one.
+    pub machine: Option<String>,
+    /// The box here it's proven to be in.
+    pub within: Option<ProcId>,
+    pub why: Untold,
+}
+
+/// Why a workspace has no numbers here.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Untold {
+    NotRead,
+    NotConnected,
+    /// It's on this machine, and the reading doesn't list it.
+    NotListed,
+}
+
+impl Untold {
+    pub fn says(self) -> &'static str {
+        match self {
+            Self::NotRead => "This page doesn’t read its numbers yet.",
+            Self::NotConnected => "Not connected.",
+            Self::NotListed => "This reading has nothing of it.",
+        }
+    }
+}
+
 /// How busy the machine is and whose work it is.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Busy {
     pub machine: Machine,
     pub memory_is: MemoryIs,
     pub workspaces: Vec<Workspace>,
-    /// Some of Cellix's couldn't be told, so `elsewhere` isn't known.
+    /// Some of Cellix's couldn't be told, so what's in no row may still run.
     pub partial: bool,
-    /// What isn't Cellix's: the machine's less the workspaces'. Its memory is only about, since
-    /// what processes share doesn't add up. Not known where the workspaces' come to all that's
-    /// used or more, as they can: a footprint counts what's compressed or in swap too, and what
-    /// processes share is counted in each.
+    /// Something couldn't be read that no row stands for, so any of this may be a part.
+    #[serde(default)]
+    pub gap: bool,
+    /// None where all of Cellix's is in a workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unplaced: Option<Unplaced>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub boxes: Vec<LinuxBox>,
+    /// What's neither Cellix's nor a box's. Its memory is its own processes' together, as each
+    /// workspace's is, so it's known whatever theirs come to; those whose memory couldn't be read
+    /// are in `unknown`. Its CPU isn't those processes': it's an estimate, the machine's less all
+    /// the others', with programs in it that came and went between two readings. It isn't known
+    /// where some of that isn't, or where the two don't fit.
     pub elsewhere: Load,
 }
 
 /// The form of the lines, which goes up with any change an older reader would take wrongly.
-pub const FORM: u32 = 1;
+pub const FORM: u32 = 2;
 
 /// The line that comes before any reading, and says their form.
 #[derive(Serialize, Deserialize)]
@@ -211,6 +337,7 @@ mod tests {
             since: Duration::from_secs(240),
             load: load(1.5, 3),
             stops: true,
+            stop: Some(Stop::Not(Why::Interpreter("node".into()))),
         };
         let held = Held {
             socket: "/c/1/claude-1.sock".into(),
@@ -241,6 +368,20 @@ mod tests {
                 folder_other: load(0.25, 7),
             }],
             partial: true,
+            gap: true,
+            unplaced: Some(Unplaced {
+                sessions: 20,
+                servers: 1,
+                processes: 41,
+                untold: 2,
+                load: load(0.75, 9),
+            }),
+            boxes: vec![LinuxBox {
+                id: ProcId { pid: 9, started: 1 },
+                kind: BoxKind::Vitrine,
+                tie: Some("ab12-00aa-bb".into()),
+                load: load(1.25, 10),
+            }],
             elsewhere: load(0.5, 8),
         }
     }
@@ -311,8 +452,8 @@ mod tests {
 
     #[test]
     fn the_first_line_says_the_form() {
-        assert_eq!(version_line(), r#"{"cellix_machine":1}"#);
-        assert_eq!(version_of("{\"cellix_machine\":1}\n"), Some(FORM));
+        assert_eq!(version_line(), r#"{"cellix_machine":2}"#);
+        assert_eq!(version_of("{\"cellix_machine\":2}\n"), Some(FORM));
         assert_eq!(version_of(r#"{"cellix_machine":9}"#), Some(9));
         for other in ["", "{", "{}", "1", &line_of(&busy())] {
             assert_eq!(version_of(other), None, "{other}");

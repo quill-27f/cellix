@@ -609,14 +609,15 @@ fn hook(agent: &str, kind: &str) -> ExitCode {
 }
 
 /// `cellix checkpoint [label]` marks the start of an agent's turn. It needs no running
-/// Cellix, so a hook can call it whenever the agent is given a prompt.
+/// Cellix, so a script can call it whenever an agent is given a prompt. A prompt's own hook has a way of
+/// its own (`cellix_agent::checkpoint`), so every label is a label here.
 fn checkpoint(label: &str) -> ExitCode {
     let label = if label.is_empty() {
         "Checkpoint"
     } else {
         label
     };
-    // The prompt hook passes the prompt, to log with the checkpoint for the task view.
+    // A prompt can be passed too, to log with the checkpoint: the tour's scenes do.
     let prompt: Option<cellix_review::tasks::Event> =
         std::env::var(cellix_review::tasks::EVENT_VAR)
             .ok()
@@ -1835,6 +1836,10 @@ fn start() -> ExitCode {
         }
         ["server", rest @ ..] => return cellix::server_cli::command(rest),
         ["checkpoint", label @ ..] => return checkpoint(&label.join(" ")),
+        [cellix_agent::checkpoint::SERVE] => {
+            cellix_agent::checkpoint::serve(|| workspace_root(None).ok());
+            return ExitCode::SUCCESS;
+        }
         ["agent", rest @ ..] => return agent(rest),
         ["harness", rest @ ..] => return harness_cli::command(rest),
         ["todo", rest @ ..] => return todo(rest),

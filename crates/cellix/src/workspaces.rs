@@ -198,7 +198,21 @@ pub struct Workspaces {
     /// program, as for a commit message.
     pub bar: bool,
     machine: String,
-    job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId)>,
+    /// With what the question offered to end.
+    job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)>,
+    /// The stops that are under way, till it's said what came of each: only one can still send,
+    /// and the one before it may be looking at how those it asked are.
+    stoppings: Vec<(crate::machine::Stopping, Stopped)>,
+    /// How many were asked for, in the order of the answers.
+    stops_begun: u64,
+    /// What came of each, kept after its note is gone: one that's told of late mustn't bring back
+    /// what a later one settled.
+    stops_told: Vec<StopTold>,
+    /// Those that any of them proved to have ended.
+    stops_ended: std::collections::HashSet<crate::machine::ProcId>,
+    /// Run right before a workspace that goes keeps what it must, which can take long.
+    #[cfg(test)]
+    at_finish: Option<Box<dyn FnMut()>>,
     /// Reads this machine while Machine is up. None in tests, whose machine is whatever they
     /// run on, and where what's shown is made up.
     watch: Option<crate::machine::Watch>,
@@ -315,6 +329,106 @@ pub struct Presented {
     pub(crate) workspace: Option<(usize, u64)>,
 }
 
+/// What the question said of a job that's being stopped, for the words on what came of it.
+struct Stopped {
+    words: String,
+    folder: PathBuf,
+    /// The job: its top, and the session that has it.
+    job: (crate::machine::ProcId, PathBuf),
+    /// Which stop it is, of all the window was asked for: a later one has a higher number.
+    nth: u64,
+    /// Whether docker or podman is in it, whose containers aren't processes of the job.
+    containers: bool,
+}
+
+impl Stopped {
+    fn of(asked: &crate::above::machine_page::Asked) -> Self {
+        let runs = |name: &String| ["docker", "podman"].contains(&name.as_str());
+        Self {
+            words: asked.words.clone(),
+            folder: asked.folder.clone(),
+            job: (asked.id, asked.socket.clone()),
+            nth: 0,
+            containers: asked.ends.names.iter().any(runs),
+        }
+    }
+}
+
+/// What came of one stop, by all that's known since.
+struct StopTold {
+    of: Stopped,
+    came: crate::machine::Came,
+    since: Instant,
+    occurrence: u64,
+    /// It's in Notifications no more: the person dismissed it, or it sent nothing and another said
+    /// more as both were known.
+    dropped: bool,
+}
+
+impl StopTold {
+    /// Whether anything was sent, or may have been.
+    fn sent(&self) -> bool {
+        !matches!(self.came, crate::machine::Came::Nothing(_))
+    }
+
+    fn plain(&self) -> bool {
+        self.came.plain(self.of.containers)
+    }
+
+    /// Whether `other` was asked for later, of the same job.
+    fn before(&self, other: &Self) -> bool {
+        other.of.job == self.of.job && other.of.nth > self.of.nth
+    }
+
+    /// Whether `later`, of the same job, says all that this one has to say. Where both sent, it
+    /// has to know of each process this one left open, and of containers.
+    fn settled_by(&self, later: &Self) -> bool {
+        match (self.sent(), later.sent()) {
+            (true, true) => {
+                let containers = later.of.containers || !self.of.containers;
+                containers && later.came.covers(&self.came)
+            }
+            (true, false) => false,
+            (false, _) => true,
+        }
+    }
+
+    fn key(&self) -> String {
+        let (id, socket) = &self.of.job;
+        let (begins, nth) = (cellix_wire::InboxItem::STOP, self.of.nth);
+        format!(
+            "{begins}{}:{}:{nth}:{}",
+            id.pid,
+            id.started,
+            socket.display()
+        )
+    }
+
+    fn title(&self) -> String {
+        let place = cellix_components::machine_page::name_of(&self.of.folder);
+        self.came.title(&self.of.words, &place)
+    }
+
+    fn listed(&self, front: Option<&Path>) -> Listed {
+        Listed {
+            root: self.of.folder.clone(),
+            place: cellix_components::machine_page::name_of(&self.of.folder),
+            here: front == Some(self.of.folder.as_path()),
+            answerable: false,
+            asked: Default::default(),
+            item: crate::inbox::Waiting {
+                kind: crate::inbox::Kind::Finished,
+                key: self.key(),
+                title: self.title(),
+                detail: self.came.detail(self.of.containers),
+                since: self.since,
+                target: crate::inbox::Target::Session(String::new()),
+                occurrence: self.occurrence,
+            },
+        }
+    }
+}
+
 impl Workspaces {
     /// The screen just written is on the terminal: the workspace in front, if nothing covers
     /// it, shows its state window's question (`Space::presented_state`).
@@ -341,6 +455,12 @@ impl Workspaces {
             bar: true,
             machine,
             job_stop: None,
+            stoppings: Vec::new(),
+            stops_begun: 0,
+            stops_told: Vec::new(),
+            stops_ended: Default::default(),
+            #[cfg(test)]
+            at_finish: None,
             watch: None,
             openings: 0,
             start,
@@ -1048,6 +1168,10 @@ impl Workspaces {
     /// Whether anything in any workspace is timed from a moment just past (`App::soon`), or
     /// a notification waits for its gap: the loop looks as often as it did while one is.
     pub fn soon(&self) -> bool {
+        // Its five and twenty seconds are the window's to keep: nothing else wakes it then.
+        if !self.stoppings.is_empty() {
+            return true;
+        }
         self.notifier.waiting() || self.list.iter().any(|w| w.space.soon())
     }
 
@@ -1114,6 +1238,7 @@ impl Workspaces {
             // After what was asked for is done, so Machine is read as it opens. With the last
             // workspace gone the window goes too, and there's nothing to draw it over.
             changed |= self.poll_watch(Instant::now());
+            changed |= self.poll_stops(crate::machine::Moment::now());
             changed |= self.fit();
         }
         changed || count != self.list.len() || active != self.active
@@ -1246,6 +1371,11 @@ impl Workspaces {
                 let count = self.list.len();
                 self.switch((self.active + count - 1) % count);
             }
+            Some(WorkspaceRequest::Attend(_, key))
+                if key.starts_with(cellix_wire::InboxItem::STOP) =>
+            {
+                self.show_tab(Tab::Machine);
+            }
             Some(WorkspaceRequest::Attend(root, key)) => {
                 if let Some(index) = self.find(&root) {
                     self.switch(index);
@@ -1280,6 +1410,14 @@ impl Workspaces {
             let mut gone = self.list.remove(index);
             let root = gone.space.root().to_path_buf();
             // Kept for the next run, as when Cellix quits; any error went to the app already.
+            if self.list.is_empty() {
+                // The window goes with it, and what follows can take long.
+                self.take_stops_back();
+            }
+            #[cfg(test)]
+            if let Some(at_finish) = &mut self.at_finish {
+                at_finish();
+            }
             let finished = gone.space.finish();
             if gone.space.waits_for_another() {
                 let before = std::mem::replace(&mut self.unwritten, Ok(()));
@@ -2941,6 +3079,105 @@ impl Workspaces {
         true
     }
 
+    /// Begins the stop just answered so, at once: its time is counted from the answer. In a window
+    /// that reads no machine it's left, as nothing there could be stopped.
+    fn begin_stop(&mut self, mut of: Stopped) {
+        let Some(watch) = &self.watch else {
+            return;
+        };
+        let Some((_, socket, id, offer)) = self.job_stop.take() else {
+            return;
+        };
+        self.stops_begun += 1;
+        of.nth = self.stops_begun;
+        match watch.stop(crate::machine::Wanted { socket, id, offer }) {
+            Ok(stopping) => self.stoppings.push((stopping, of)),
+            Err(why) => self.tell_came(vec![(of, why.into())]),
+        }
+    }
+
+    /// Says what came of the stops under way, by `now`, whichever page is up. It waits for none.
+    fn poll_stops(&mut self, now: crate::machine::Moment) -> bool {
+        let mut over = Vec::new();
+        for (mut stopping, of) in std::mem::take(&mut self.stoppings) {
+            match stopping.poll(now) {
+                Some(came) => over.push((of, came)),
+                None => self.stoppings.push((stopping, of)),
+            }
+        }
+        if over.is_empty() {
+            return false;
+        }
+        self.tell_came(over);
+        true
+    }
+
+    /// Tells what came of stops. Where not all of a job is known to have ended, that stays in
+    /// Notifications till another stop settles it; the status row says one in passing.
+    fn tell_came(&mut self, over: Vec<(Stopped, crate::machine::Came)>) {
+        use crate::machine::{Came, Nothing};
+        let new = self.stops_told.len();
+        for (of, came) in over {
+            self.stops_ended.extend(came.ended());
+            if came == Came::Nothing(Nothing::Ended) {
+                self.stops_ended.insert(of.job.0);
+            }
+            self.stops_told.push(StopTold {
+                of,
+                came,
+                since: Instant::now(),
+                occurrence: crate::inbox::occurrence(),
+                dropped: false,
+            });
+        }
+        for told in &mut self.stops_told {
+            told.came.know(&self.stops_ended);
+        }
+        // One that sent nothing and isn't shown now never is: not as what's shown in its place is
+        // dismissed either.
+        let hidden: Vec<usize> = (self.stops_told.iter().enumerate())
+            .filter(|(_, told)| !told.sent() && !self.stands(told))
+            .map(|(at, _)| at)
+            .collect();
+        for at in hidden {
+            self.stops_told[at].dropped = true;
+        }
+        // One that's told of after a later one of its job is no news, but for what it left open.
+        let late = |told: &StopTold| {
+            (self.stops_told.iter()).any(|other| told.before(other) && other.sent())
+        };
+        let said = (self.stops_told[new..].iter())
+            .map(|told| (self.stands(told), told))
+            .filter(|(stands, told)| *stands || !late(told))
+            .max_by_key(|(stands, told)| (*stands, told.sent(), told.of.nth));
+        if let Some((_, told)) = said {
+            let detail = told.came.detail(told.of.containers);
+            self.space().say(format!("{}. {detail}", told.title()));
+        }
+    }
+
+    /// Whether what came of a stop is still to be known, and so in Notifications.
+    fn stands(&self, told: &StopTold) -> bool {
+        if told.dropped || told.plain() {
+            return false;
+        }
+        !self.stops_told.iter().any(|other| {
+            // One that sent nothing takes no notice from one that did: neither that all ended,
+            // nor what's still said of it.
+            let same = other.of.job == told.of.job;
+            let silenced = same && !told.sent() && other.sent();
+            (told.before(other) && told.settled_by(other))
+                || silenced && (other.plain() || self.stands(other))
+        })
+    }
+
+    /// Takes back every stop nothing was sent of yet, and begins no more: the window is going for
+    /// good. Not as its page is shut, nor while a quit can still be cancelled.
+    pub(crate) fn take_stops_back(&mut self) {
+        self.stoppings.clear();
+        self.watch = None;
+    }
+
     /// A reading of this machine, for Machine while it's up. The list's order stands while
     /// the pointer is on it.
     pub fn machine_read(&mut self, busy: crate::machine::Busy) {
@@ -3001,21 +3238,23 @@ impl Workspaces {
 
     /// Picks the row `by` rows on in Machine's list, and scrolls to it.
     fn pick_on_machine(&mut self, by: isize) {
-        let Some(at) = self.layer.as_mut().and_then(|l| l.machine_page.step(by)) else {
+        let stepped = self.layer.as_mut().and_then(|l| l.machine_page.step(by));
+        if stepped.is_none() {
             return;
-        };
+        }
         let laid = self.lay_out_layer(None);
         let shown = self.layer_area().h.saturating_sub(2);
-        let Some((layer, list)) = self.layer.as_mut().zip(laid.list) else {
+        let Some((layer, (from, to))) = self.layer.as_mut().zip(laid.picked) else {
             return;
         };
-        // The list's heading is its first row.
-        let row = list + 1 + at as u16;
+        // As it's laid out: a row above with a reason under it takes more than one.
         let top = layer.top();
-        if row < top {
-            layer.scroll(row as isize - top as isize, (laid.rows, shown));
-        } else if row >= top + shown {
-            layer.scroll((row + 1 - shown - top) as isize, (laid.rows, shown));
+        if from < top {
+            layer.scroll(from as isize - top as isize, (laid.rows, shown));
+        } else if to > top + shown {
+            // Its reason in view with it, and its name never scrolled off for that.
+            let by = (to - shown - top).min(from - top);
+            layer.scroll(by as isize, (laid.rows, shown));
         }
     }
 
@@ -3068,6 +3307,9 @@ impl Workspaces {
         if let Some(front) = self.list.get(self.active) {
             rows.extend(front.space.compass().listed(front.space.root()));
         }
+        let front = self.list.get(self.active).map(|w| w.space.root());
+        let notes = self.stops_told.iter().filter(|told| self.stands(told));
+        rows.extend(notes.map(|told| told.listed(front)));
         crate::inbox::sorted(rows)
     }
 
@@ -3400,6 +3642,7 @@ impl Workspaces {
             Key::Esc => {
                 layer.machine_page.answer(false);
             }
+            Key::Down => layer.machine_page.say_all(),
             Key::Left | Key::Right | Key::Tab | Key::BackTab if shows => {
                 layer.machine_page.other_answer()
             }
@@ -3416,10 +3659,12 @@ impl Workspaces {
     }
 
     /// The job the person said to stop, for what ends it: its workspace's folder, its
-    /// session's socket and it.
-    // Nothing ends jobs yet: the reader's side takes it when it lands.
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn take_job_stop(&mut self) -> Option<(PathBuf, PathBuf, crate::machine::ProcId)> {
+    /// session's socket, it, and what was offered.
+    /// Only a window that reads no machine has one left.
+    #[cfg(test)]
+    pub(crate) fn take_job_stop(
+        &mut self,
+    ) -> Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)> {
         self.job_stop.take()
     }
 
@@ -3460,6 +3705,11 @@ impl Workspaces {
                     layer.machine_page.answer(false);
                 }
             }
+            LayerHit::EveryName => {
+                if let Some(layer) = &mut self.layer {
+                    layer.machine_page.say_all();
+                }
+            }
             // By key or by press, only once it has been seen.
             LayerHit::StopJob => {
                 if !self.stop_stood() {
@@ -3469,8 +3719,14 @@ impl Workspaces {
                     return;
                 };
                 use crate::above::machine_page::Refused;
+                let of = layer.machine_page.asked().map(Stopped::of);
                 match layer.machine_page.answer(true) {
-                    Some(Ok(job)) => self.job_stop = Some(job),
+                    Some(Ok(job)) => {
+                        self.job_stop = Some(job);
+                        if let Some(of) = of {
+                            self.begin_stop(of);
+                        }
+                    }
                     Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
                     Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
                     None => {}
@@ -3569,6 +3825,10 @@ impl Workspaces {
                     self.layer_compass(open);
                     return;
                 }
+                if row.item.key.starts_with(cellix_wire::InboxItem::STOP) {
+                    self.show_tab(Tab::Machine);
+                    return;
+                }
                 if let Some(at) = self.find(&row.root) {
                     self.layer = None;
                     self.switch(at);
@@ -3581,6 +3841,12 @@ impl Workspaces {
                 let Some(row) = self.row_named(&named) else {
                     return;
                 };
+                if row.item.key.starts_with(cellix_wire::InboxItem::STOP) {
+                    for told in &mut self.stops_told {
+                        told.dropped |= told.key() == row.item.key;
+                    }
+                    return;
+                }
                 if let Some(at) = self.find(&row.root)
                     && !self.list[at].space.dismiss(&row.item.key, named.occurrence)
                 {

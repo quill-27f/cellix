@@ -14,6 +14,10 @@ if [[ ${1:-} != --take ]]; then
 fi
 shift
 cd /home/dev/src
+# Unpacked before the lock was had, the files would be older than what the run before built while
+# this one waited, and cargo would take that run's artifacts as this tree's: an error that isn't
+# in the tree, or a false green. From here on nothing else builds in this target.
+find . -type f -exec touch {} +
 git init -q . && git add -A && git -c user.email=t@t -c user.name=t commit -qm tree
 # Desktop's scenes start the CLI from the workspace's target, as on the Mac.
 ln -s "$CARGO_TARGET_DIR" target
@@ -40,15 +44,20 @@ for asked in "$@"; do
     old=""
     case "$scene" in offer-*) old=CELLIX_VERSION_FOR_TEST=0.38.0 ;; esac
     machine=""
+    box=""
     case "$scene" in
         monitor-over) machine=CELLIX_SCENE_MACHINE=over ;;
         # More workspaces than the window holds, for its end.
         monitor-end) machine=CELLIX_SCENE_MACHINE=many ;;
+        # A Linux box, with the made-up ID the scene's Vitrine machine `orchard` answers.
+        monitor-whole*)
+            machine=CELLIX_SCENE_MACHINE=whole
+            box=CELLIX_SCENE_BOX=orchard=00c0ffee-0000-4000-8000-000000000390 ;;
         monitor*) machine=CELLIX_SCENE_MACHINE=short ;;
     esac
     # The Machine page's CLI is looked for beside Desktop, which is built apart, then on the PATH.
     [ -z "$machine" ] || path=$PWD/target/debug:$path
-    env PATH="$path" ${old:+"$old"} ${machine:+"$machine"} "$capture=/out/$picture.png" timeout 120 \
+    env PATH="$path" ${old:+"$old"} ${machine:+"$machine"} ${box:+"$box"} "$capture=/out/$picture.png" timeout 120 \
         python3 -I harness/live/scene_home.py "$desktop" --visual="$scene" \
         >"/out/$picture.log" 2>&1 || status=1
 done

@@ -1919,6 +1919,16 @@ impl Terminal {
                 self.warning = Some("The clipboard has nothing to paste".into());
             }
             Copied::Picture(picture) => self.paste_pictures(vec![picture]),
+            // As text a line break in a name would be Enter, and any other control character is
+            // taken out, which names another file: the whole lot stays (#324).
+            Copied::Files(paths)
+                if (self.local || !self.client)
+                    && paths
+                        .iter()
+                        .any(|path| path.display().to_string().contains(char::is_control)) =>
+            {
+                self.warning = Some("Not pasted: a file's path has a control character".into());
+            }
             Copied::Files(paths) if self.local || !self.client => {
                 let escaped: Vec<String> = paths
                     .iter()
@@ -3349,6 +3359,70 @@ fn a_hidden_shell_takes_font_and_interface_changes_live() {
                 assert_eq!(term.size, third);
             }
         }
+        term.disconnect();
+    }
+}
+
+/// Files copied here and pasted with 'Draw Cellix directly' off, where Cellix gets them as text:
+/// a line break in one's name is never an Enter, nor another file's name without it. None of the
+/// lot goes, not a byte, and the banner says why; a lot without one goes as before (#324).
+#[test]
+#[cfg_attr(not(unix), ignore = "uses a Unix PTY")]
+fn a_line_break_in_a_copied_files_name_reaches_no_cellix_as_text() {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (executable, log) = (dir.path().join("cellix"), dir.path().join("heard"));
+        let script = format!(
+            "#!/bin/sh\ncd '{}'\nstty raw -echo\n\
+             printf '\\033]777;cellix;1;ready;1234567890abcdef1234567890abcdef\\033\\\\'\n\
+             printf '\\033]777;cellix;1;inbox;[]\\033\\\\'\nexec cat > heard\n",
+            dir.path().display()
+        );
+        std::fs::write(&executable, script).unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let profile = Profile::Local {
+            executable,
+            directory: dir.path().to_owned(),
+            theme: "dark".into(),
+        };
+        let mut term = Terminal::configured(profile, None, false, None);
+        assert!(term.local && term.view.is_none());
+        let ctx = Context::default();
+        let end = std::time::Instant::now() + Duration::from_secs(30);
+        let wait = |term: &mut Terminal, until: &dyn Fn(&Terminal) -> bool| {
+            while !until(term) {
+                term.tick(&ctx);
+                assert!(
+                    std::time::Instant::now() < end,
+                    "{} {:?}",
+                    term.diagnostics(),
+                    std::fs::read_to_string(&log)
+                );
+                thread::sleep(Duration::from_millis(10));
+            }
+        };
+        let heard =
+            |words: &str| std::fs::read_to_string(&log).is_ok_and(|heard| heard.ends_with(words));
+        wait(&mut term, &|term| term.live());
+        term.paste_copied(pictures::Copied::Text("draft".into()));
+        wait(&mut term, &|_| heard("draft"));
+        let good = dir.path().join("two words.txt");
+        for name in ["a\nb.txt", "a\rb.txt", "a\tb.txt", "a\u{3}b.txt"] {
+            term.warning = None;
+            let files = vec![good.clone(), dir.path().join(name)];
+            pictures::CLIPBOARD.with(|c| c.borrow_mut().0 = files);
+            term.paste(&ctx);
+            let said = term.warning.clone().unwrap_or_default();
+            assert!(said.starts_with("Not pasted"), "{name:?}: {said}");
+        }
+        term.warning = None;
+        pictures::CLIPBOARD.with(|c| c.borrow_mut().0 = vec![good.clone()]);
+        term.paste(&ctx);
+        assert_eq!(term.warning, None);
+        let good = pictures::shell_escaped(&good.display().to_string());
+        wait(&mut term, &|_| heard(&format!("draft{good}")));
         term.disconnect();
     }
 }

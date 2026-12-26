@@ -382,7 +382,7 @@ fn nothing_written_of_the_comments_before_is_sent_after_they_changed() {
             std::thread::sleep(Duration::from_millis(20));
         }
         app.poll();
-        app.dock.agent_mut().unwrap().send_line("The end");
+        app.dock.agent_mut().unwrap().send_line("The end").unwrap();
         let heard = heard(&mut app, &dir.path().join("heard.txt"), "The end");
         assert_eq!(heard.trim(), "The end", "{way}");
     }

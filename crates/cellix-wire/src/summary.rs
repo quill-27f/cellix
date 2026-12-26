@@ -162,10 +162,15 @@ impl InboxItem {
     /// before knows of it.
     pub const KERNEL: &str = "kernel:";
 
+    /// Begins the key of what came of a stop asked for on the Machine page, where not all of it is
+    /// known to have ended (#381). It's the window's own row, in no workspace's list: a press
+    /// opens Machine.
+    pub const STOP: &str = "stop:";
+
     /// Whether the row of `key` is a note rather than something done, whatever its kind: it's
     /// marked so, and stays until the person dismisses it, through a press and Clear finished.
     pub fn is_note(key: &str) -> bool {
-        key.starts_with(Self::KERNEL)
+        key.starts_with(Self::KERNEL) || key.starts_with(Self::STOP)
     }
 
     /// Whether `key` is of a session of an earlier Cellix, which none here is known to be: a
@@ -185,6 +190,8 @@ impl InboxItem {
             Some("Show Question")
         } else if key.starts_with(Self::KERNEL) {
             Some("Open Notebook")
+        } else if key.starts_with(Self::STOP) {
+            Some("Open Machine")
         } else {
             None
         }

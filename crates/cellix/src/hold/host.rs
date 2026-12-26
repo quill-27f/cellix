@@ -193,6 +193,18 @@ pub(crate) fn token_of(socket: &Path) -> io::Result<Option<String>> {
     token_in(&bytes, socket)
 }
 
+/// Whether what answers on `stream`, a connection just made to `socket`, says the token its notes
+/// name, all of it within `wait`. It says nothing itself, and the connection ends here, as a host
+/// sends what it holds after its token. A host from before tokens can't say who it is.
+pub(crate) fn greets(mut stream: UnixStream, socket: &Path, wait: Duration) -> bool {
+    let Ok(Some(id)) = token_of(socket) else {
+        return false;
+    };
+    let deadline = std::time::Instant::now() + wait;
+    let said = read_ident(&mut stream, id.len(), deadline);
+    !id.is_empty() && said.is_ok_and(|said| said == id.as_bytes())
+}
+
 /// `token_of`, of notes already read.
 fn token_in(bytes: &[u8], socket: &Path) -> io::Result<Option<String>> {
     let notes: serde_json::Value = serde_json::from_slice(bytes)?;

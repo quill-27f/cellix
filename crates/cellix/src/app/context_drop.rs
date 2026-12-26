@@ -90,9 +90,12 @@ impl App {
             Some(index) => {
                 let words = self.context_words(&drag.path);
                 let agent = self.dock.sessions[index].name.clone();
-                self.dock.sessions[index].paste(&words);
+                if let Err(why) = self.dock.sessions[index].paste_names(&words) {
+                    self.say(why.said(&agent));
+                    return true;
+                }
                 self.dock.active = Some(index);
-                self.say(format!("Gave {name} to {agent} as context"));
+                self.say(format!("Sent {name} to {agent} as context"));
             }
             None => self.say(format!(
                 "{name} wasn't given to an agent: drop it on an agent's tab"

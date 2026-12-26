@@ -57,8 +57,8 @@ class Parity(unittest.TestCase):
 
     def test_a_check_job_that_filters_its_tests_is_caught(self):
         ci = read(".github/workflows/ci.yml").replace(
-            "- run: cargo test --workspace 2>&1 | tee test.log",
-            "- run: cargo test --workspace --lib 2>&1 | tee test.log")
+            "- run: cargo test --workspace --no-fail-fast 2>&1 | tee test.log",
+            "- run: cargo test --workspace --no-fail-fast --lib 2>&1 | tee test.log")
         self.assertTrue(any("whole into test.log" in p
                             for p in ci_parity.problems(ci, read("harness/x"))))
 

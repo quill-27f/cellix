@@ -95,7 +95,7 @@ fn a_file_dragged_from_the_explorer_onto_an_agents_tab_is_given_to_it_as_context
     assert!(
         app.message
             .borrow()
-            .contains("Gave alpha.txt to Claude Code")
+            .contains("Sent alpha.txt to Claude Code")
     );
     let until = Instant::now() + Duration::from_secs(5);
     while !text(&app).contains("@alpha.txt") && Instant::now() < until {
@@ -185,7 +185,7 @@ fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
     mouse(&mut app, MouseKind::Drag, x, y);
     mouse(&mut app, MouseKind::Up, x, y);
     let said = app.message.borrow().clone();
-    assert!(said.contains("Gave alpha.txt to Codex"), "{said}");
+    assert!(said.contains("Sent alpha.txt to Codex"), "{said}");
 }
 
 /// A selection being dragged past the text's edge as the cells change size stands as it is, and

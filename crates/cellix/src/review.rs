@@ -8,9 +8,9 @@ use cellix_lang::{Registry, Token};
 use cellix_render::Rgb;
 use cellix_review::tasks::Waiting;
 use cellix_review::{
-    Change, FileDiff, Turn, changed_between, changed_files, changed_since, commit, head_text,
-    hunk_patch, numstat, numstat_between, rank_changes, stage_patch, staged_count, staged_tree,
-    text_at, turns,
+    Change, FileDiff, Turn, changed_between, changed_files, changed_from, changed_since, commit,
+    head_text, hunk_patch, numstat, numstat_between, rank_changes, stage_patch, staged_count,
+    staged_tree, text_at, turns,
 };
 
 #[cfg(test)]
@@ -258,7 +258,7 @@ impl Review {
                 })
                 .into_iter()
                 .collect(),
-            Fixed::Branch(work) => changed_since(&root, &work.base),
+            Fixed::Branch(work) => changed_from(&root, &work.base),
         };
         let mut review =
             Self::proposing(root, registry, PathBuf::new(), String::new(), String::new());

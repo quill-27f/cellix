@@ -24,6 +24,7 @@ pub use diff::{
 };
 #[doc(hidden)]
 pub use git::AFTER_REAP;
+pub use git::Stop;
 pub use git::end_helpers;
 #[cfg(unix)]
 pub use git::registered_checkouts;
@@ -32,11 +33,12 @@ pub use git::{
     changed_files, commit, contents, create_branch, current_branch, has_remote, head, head_text,
     ignored, index_text, main_checkout, numstat, publish, pull, push, remove_worktree, stage,
     stage_patch, staged_contents, staged_count, staged_tree, staged_tree_or_why, status_entries,
-    switch_branch, unstage, valid_branch, worktrees,
+    switch_branch, top_within, unstage, valid_branch, worktrees,
 };
 pub use history::{
-    Left, Turn, TurnUndone, changed_between, changed_since, checkpoint, differing, keep,
-    numstat_between, pin, restore, text_at, turns, undo_turn, why_no_turns,
+    Left, Saved, Turn, TurnUndone, changed_between, changed_from, changed_since, checkpoint,
+    checkpoint_told, differing, fill_cache, keep, numstat_between, pin, restore, text_at, turns,
+    undo_turn, why_no_turns,
 };
 pub use log::{
     Commit, GraphRow, age, commit_files, commit_sides, file_history, file_history_within, graph,
