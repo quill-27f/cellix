@@ -6802,12 +6802,19 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   arm for the rest, so a new command doesn't build without its place. `App::run_here` reads it for
   a state window's title, shortcut, raw key or menu alike, and `App::state_command` for its acts.
   Close Tab closes the page in front in that window before any file. A command that opens a page,
-  a list or a picker only frames can draw is refused too (setup and Manage harness, Open Folder,
+  a list or a picker only frames can draw is refused too (Open Folder,
   List Agents, a project's Compass by name), till that has a page on this route: it would be up
   with nothing to show or close it. The Review the frame windows share, and a proposal waiting in
   it, is never put away for a state window (`App::clear_review`), and nor are the App's Compass,
   setup and Task pages, with what's typed into them, as that window opens or closes a file. What refuses a window's own act
   (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
+- **Wire 1.50 gives each state window its own Project setup and Manage harness page (#269).**
+  The window keeps the caret, unsent edits and scroll position. It sends its answers with
+  the control it pressed and the revision it drew. The server checks that the same page
+  still offers that control, keeps launch and approval handles, and checks menu choices
+  against the agents still available. A scan's proposal goes to the window running it.
+  An offer from a terminal follows the last window to use a program. An existing draft
+  there stays put until the person closes it. Earlier peers continue to refuse setup.
 - **Wire 1.49: Review's page (#134).** Review is each state window's own: opening it never
   toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
   closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.

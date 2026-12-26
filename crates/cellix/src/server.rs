@@ -39,6 +39,7 @@ mod state_compass;
 mod state_program;
 mod state_review;
 mod state_settings;
+mod state_setup;
 mod state_tree;
 #[cfg(unix)]
 pub use serve::{
@@ -1630,6 +1631,8 @@ impl Core {
         let view = self.app.add_view(&hello.display);
         self.app.with_view(view, |app| {
             app.view.arriving = true;
+            app.view.draws_setup =
+                state::offered(&hello) && hello.minor >= cellix_wire::state::SETUP_SINCE;
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
             app.view.files_to_client =
@@ -3611,6 +3614,8 @@ mod state_question_tests;
 mod state_review_tests;
 #[cfg(test)]
 mod state_settings_tests;
+#[cfg(test)]
+mod state_setup_tests;
 #[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]

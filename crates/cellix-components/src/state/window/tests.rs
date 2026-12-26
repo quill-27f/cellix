@@ -11,8 +11,8 @@ use cellix_render::{CellMeasure, RegionKind, region};
 mod hidden;
 mod review;
 
-const A: ObjectId = 7;
-const B: ObjectId = 8;
+const A: ObjectId = cellix_wire::state::FIRST_DOCUMENT;
+const B: ObjectId = A + 1;
 
 struct Fixture {
     replica: Replica,

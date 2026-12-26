@@ -14,6 +14,10 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    Setup {
+        revision: u64,
+        row: usize,
+    },
     /// Opens it, as a Ctrl+press on it does.
     Open(Named),
     /// Puts these words on the clipboard, saying so.
@@ -127,6 +131,7 @@ impl Window {
 
     fn pick_from_menu(&mut self, replica: &Replica, pick: LinkPick) -> Vec<Out> {
         match pick {
+            LinkPick::Setup { revision, row } => self.choose_setup(replica, revision, row),
             LinkPick::Open(named) => self.open_from(replica, named),
             LinkPick::Copy(words, copied) => {
                 self.said = Some(copied.into());

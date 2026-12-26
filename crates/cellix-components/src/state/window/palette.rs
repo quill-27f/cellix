@@ -33,8 +33,11 @@ pub const RECENTLY_USED: &str = "RECENTLY USED";
 pub const OTHER_COMMANDS: &str = "OTHER COMMANDS";
 
 /// The commands a state window lists.
-fn offered(command: Command, settings: bool, review: bool) -> bool {
+fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool {
     use Command::*;
+    if crate::commands::on_setup(command) {
+        return setup;
+    }
     on_workspace(command)
         || (settings && on_window(command))
         || (review && on_review(command))
@@ -105,6 +108,7 @@ pub struct Palette {
     used: Vec<Command>,
     /// Whether the server sends the Settings page (1.37), so Open Settings is offered.
     pub settings: bool,
+    pub setup: bool,
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
     pub review: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
@@ -133,7 +137,8 @@ impl Palette {
             .collect();
         let mut rest: Vec<&(&'static str, Command)> = (COMMANDS.iter())
             .filter(|(_, command)| {
-                offered(*command, self.settings, self.review) && !self.used.contains(command)
+                offered(*command, self.settings, self.review, self.setup)
+                    && !self.used.contains(command)
             })
             .collect();
         rest.sort_by_cached_key(|(label, _)| label.to_lowercase());
@@ -414,7 +419,12 @@ impl Window {
         command: Command,
     ) -> Option<Vec<Out>> {
         let review = replica.minor >= REVIEW_SINCE;
-        if !offered(command, replica.minor >= SETTINGS_MINOR, review) {
+        if !offered(
+            command,
+            replica.minor >= SETTINGS_MINOR,
+            review,
+            replica.minor >= cellix_wire::state::SETUP_SINCE,
+        ) {
             return None;
         }
         if let Some(out) = self.kept_from_file(replica, command) {
@@ -446,7 +456,12 @@ impl Window {
                         } else {
                             self.file().unwrap_or(SHELL)
                         };
-                    self.act_on(replica, target, Action::Command(id.into()))
+                    let out = self.act_on(replica, target, Action::Command(id.into()));
+                    if crate::commands::on_setup(command) {
+                        self.opening_setup = Some((self.serial, String::new()));
+                        self.side.focused = false;
+                    }
+                    out
                 }
                 None => Vec::new(),
             },
@@ -464,7 +479,10 @@ mod tests {
     #[test]
     fn the_server_takes_every_command_a_state_window_lists() {
         use Command::*;
-        for (title, command) in COMMANDS.iter().filter(|(_, c)| offered(*c, true, true)) {
+        for (title, command) in COMMANDS
+            .iter()
+            .filter(|(_, c)| offered(*c, true, true, true))
+        {
             let itself = matches!(
                 command,
                 FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab

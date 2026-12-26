@@ -12,10 +12,14 @@ const PAGES: [&str; 3] = ["Settings", "Compass", "Review"];
 
 /// `long.txt` in front of a window, with an edit to undo and to save.
 fn edited() -> (tempfile::TempDir, Core, StateClient, ObjectId) {
+    edited_at(cellix_wire::MINOR)
+}
+
+fn edited_at(minor: u16) -> (tempfile::TempDir, Core, StateClient, ObjectId) {
     let (dir, mut core, _) = repo(40, 10);
     let path = dunce::canonicalize(dir.path()).unwrap().join("long.txt");
     core.app_mut().open(&path).unwrap();
-    let mut client = StateClient::attach(&mut core, (120, 30));
+    let mut client = StateClient::attach_at(&mut core, (120, 30), minor);
     settle(&mut core, &mut [&mut client]);
     client.typed("y");
     settle(&mut core, &mut [&mut client]);
@@ -1187,7 +1191,13 @@ fn a_state_window_opens_nothing_only_frames_can_draw() {
     for what in 0..6 {
         for by in ["Run", "Wire", "Act"] {
             for theirs in ["", "Review", "Compass"] {
-                let (dir, mut core, mut client, id) = edited();
+                // Before 1.50 the three setup commands are frame-only too.
+                let minor = if what < 3 {
+                    cellix_wire::state::SETUP_SINCE - 1
+                } else {
+                    cellix_wire::MINOR
+                };
+                let (dir, mut core, mut client, id) = edited_at(minor);
                 let (command, wire, act) = match what {
                     0 => (
                         Some(C::SetupProjectHarness),

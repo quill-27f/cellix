@@ -539,7 +539,15 @@ pub fn on_review(command: Command) -> bool {
 /// What opens in the window rather than in a file: Settings (1.37). A state window sends it
 /// to the shell, as it does what works on the workspace.
 pub fn on_window(command: Command) -> bool {
-    command == Command::OpenSettings
+    command == Command::OpenSettings || on_setup(command)
+}
+
+/// Commands that need a window able to draw Project setup (1.50).
+pub fn on_setup(command: Command) -> bool {
+    matches!(
+        command,
+        Command::SetupProjectHarness | Command::AdoptProjectHarness | Command::ManageProjectHarness
+    )
 }
 
 /// What a command acts on when a state window sends it, by its id, its title or a key.
@@ -565,7 +573,8 @@ pub enum Runs {
 pub fn runs(command: Command) -> Runs {
     use Command::*;
     match command {
-        OpenDiff | OpenSettings | CloseTab => Runs::Window,
+        OpenDiff | OpenSettings | CloseTab | SetupProjectHarness | AdoptProjectHarness
+        | ManageProjectHarness => Runs::Window,
         Save
         | Undo
         | Redo
@@ -588,9 +597,6 @@ pub fn runs(command: Command) -> Runs {
         // Each opens a page, a list or a picker only frames can draw.
         ListAgents
         | OpenWorkspace
-        | SetupProjectHarness
-        | AdoptProjectHarness
-        | ManageProjectHarness
         | Move(..)
         | Newline
         | Type(..)

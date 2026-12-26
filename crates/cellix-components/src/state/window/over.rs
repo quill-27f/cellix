@@ -15,6 +15,7 @@ use crate::state::replica::Replica;
 /// A page that has the panes' place, all of them, alone on the tab row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Over {
+    Setup,
     /// Settings (1.37), over Compass's page if that's open too: it was opened over it.
     Settings,
     /// Compass's page (1.32).
@@ -28,6 +29,8 @@ impl Window {
     pub fn over(&self) -> Option<Over> {
         if self.settings.is_some() {
             Some(Over::Settings)
+        } else if self.setup.is_some() {
+            Some(Over::Setup)
         } else if self.compass.is_open() {
             Some(Over::Compass)
         } else if self.review.id.is_some() {
@@ -69,6 +72,8 @@ impl Window {
             Over::Review if command == Command::CloseTab => {
                 return Some(self.close_review(replica));
             }
+            Over::Setup if command == Command::CloseTab => return Some(self.close_setup(replica)),
+            Over::Setup => "Project setup",
             Over::Settings => "Settings",
             Over::Compass => "Compass",
             Over::Review => "Review",

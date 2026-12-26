@@ -11,8 +11,8 @@ use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    Refused, Reply, Run, SETTINGS, SHELL, Shell, Snapshot, Start, Suggestion, SuggestionKind,
-    Token, VERSION, Watch, break_ends,
+    Refused, Reply, Run, SETTINGS, SETUP, SHELL, Shell, Snapshot, Start, Suggestion,
+    SuggestionKind, Token, VERSION, Watch, break_ends,
 };
 
 use super::state_compass::CompassLink;
@@ -126,6 +126,7 @@ pub(super) struct Link {
     pub compass: CompassLink,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
+    setup: super::state_setup::SetupLink,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
     /// The pages the window shows over its files.
@@ -159,6 +160,7 @@ pub(super) struct Link {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct Pages {
     settings: Option<bool>,
+    setup: Option<bool>,
     /// Review's page, by its identity: a window that closed one stays closed to it.
     review: Option<Option<ObjectId>>,
 }
@@ -169,6 +171,7 @@ struct Pages {
 #[derive(Debug, Default)]
 struct Shows {
     settings: bool,
+    setup: bool,
     compass: bool,
     review: bool,
     /// What each batch not applied yet carries. One lost is taken in with the snapshot sent
@@ -192,6 +195,7 @@ impl Shows {
         let compass = self.compass || self.news.iter().any(|(_, open)| *open);
         [
             (self.settings, Over::Settings),
+            (self.setup, Over::Setup),
             (compass, Over::Compass),
             (self.review, Over::Review),
         ]
@@ -212,6 +216,7 @@ impl Shows {
     fn applied(&mut self, seq: u64) {
         while let Some((_, pages)) = self.on_the_way.front().filter(|(at, _)| *at <= seq) {
             self.settings = pages.settings.unwrap_or(self.settings);
+            self.setup = pages.setup.unwrap_or(self.setup);
             self.review = pages.review.map_or(self.review, |id| id.is_some());
             self.on_the_way.pop_front();
         }
@@ -516,6 +521,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
@@ -540,6 +546,7 @@ impl Link {
             compass: CompassLink::default(),
             shows: Shows::default(),
             settings: SettingsLink::default(),
+            setup: Default::default(),
             review: ReviewLink::default(),
             bindings: false,
             problems: false,
@@ -571,6 +578,9 @@ impl Link {
         }
         if self.review.on() {
             kinds.push("Diff".into());
+        }
+        if self.setup.on {
+            kinds.push("Setup".into());
         }
         Start {
             version: VERSION,
@@ -675,11 +685,13 @@ impl Link {
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
+        objects.extend(self.setup.object(app));
         objects.extend(self.review.object(app, self.seq + 1, &mut budget));
         self.seq += 1;
         // Whole: a page it doesn't have isn't there.
         let pages = Pages {
             settings: Some(self.settings.shown()),
+            setup: Some(self.setup.shown()),
             review: Some(self.review.shown()),
         };
         self.shows.sent(self.seq, pages);
@@ -766,6 +778,7 @@ impl Link {
             program: None,
             over: self.shows.over(),
             reviews: self.review.on(),
+            setup: self.setup.on,
             running: false,
         }
     }
@@ -1023,6 +1036,10 @@ impl Link {
         changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
         let mut pages = Pages::default();
+        if let Some(change) = self.setup.change(app) {
+            pages.setup = Some(matches!(change, Change::Setup(_)));
+            changes.push(change);
+        }
         if let Some(change) = self.settings.change(app) {
             pages.settings = Some(matches!(change, Change::Settings(_)));
             changes.push(change);
@@ -1097,6 +1114,12 @@ impl Link {
             }
             Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
             // 1.37's Settings page, put away in the window that shows it.
+            Action::Setup(press) if self.setup.on && id == SETUP => {
+                self.setup.act(app, act.revision, Some(*press))
+            }
+            Action::Close if self.setup.on && id == SETUP => {
+                self.setup.act(app, act.revision, None)
+            }
             Action::Close if self.settings.on() && id == SETTINGS => {
                 app.state_settings_close();
                 self.settings.close();
@@ -1313,6 +1336,7 @@ impl Link {
             | Action::OpenFrom { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
+            | Action::Setup(_)
             | Action::Settings(_)
             | Action::Replace { .. }
             | Action::Unknown(_) => {

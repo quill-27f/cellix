@@ -4,7 +4,7 @@ use cellix_wire::state::{
 
 use super::*;
 
-const DOC: ObjectId = 7;
+const DOC: ObjectId = cellix_wire::state::FIRST_DOCUMENT;
 
 fn start() -> Replica {
     Replica::new(&Start {

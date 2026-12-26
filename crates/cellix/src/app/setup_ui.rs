@@ -30,8 +30,18 @@ impl App {
     /// read where it's approved as saved), and otherwise the questions, which an existing
     /// project reaches by its first screen, to scan with an agent or answer them.
     pub(super) fn open_setup_page(&mut self, adopt: bool) {
+        if self.view.behalf.is_some() {
+            self.with_state_setup(|app| app.open_setup_here(adopt));
+        } else {
+            self.open_setup_here(adopt);
+        }
+    }
+
+    fn open_setup_here(&mut self, adopt: bool) {
         self.settings_page = None;
-        self.compass_page = None;
+        if self.view.behalf.is_none() {
+            self.compass_page = None;
+        }
         self.leave_review(super::Until::Page);
         if self.setup_page.is_some() {
             return;
@@ -87,13 +97,23 @@ impl App {
     /// Opens Manage harness: the approved harness as it runs, with what changes it, on the
     /// page in place of the terminal's `cellix harness manage`. Says why where there's none.
     pub(super) fn open_manage_page(&mut self) {
+        if self.view.behalf.is_some() {
+            self.with_state_setup(Self::open_manage_here);
+        } else {
+            self.open_manage_here();
+        }
+    }
+
+    fn open_manage_here(&mut self) {
         #[cfg(unix)]
         {
             let root = self.workspace.root().to_path_buf();
             match crate::harness_revisions::manage::read(&root) {
                 Ok(manage) => {
                     self.settings_page = None;
-                    self.compass_page = None;
+                    if self.view.behalf.is_none() {
+                        self.compass_page = None;
+                    }
                     self.leave_review(super::Until::Page);
                     let mut page = SetupPage::managing(&root, manage);
                     // Approval or an earlier press in Manage already started the
@@ -247,7 +267,7 @@ impl App {
                 // The harness is off: setup's first screen, to read the project with an agent
                 // or answer the questions, saying what was taken away.
                 self.setup_page = None;
-                self.open_setup_page(true);
+                self.open_setup_here(true);
                 if let Some(page) = &mut self.setup_page {
                     page.note = Some((said, false));
                 }
@@ -305,6 +325,9 @@ impl App {
     /// Brings the session at `index` to the front of the side pane: what Open on a role's row
     /// does for a role that's open, a helper without a tab of its own among them.
     pub(super) fn show_role_session(&mut self, index: usize) {
+        if self.show_state_program(index) {
+            return;
+        }
         self.dock.open = true;
         self.dock.active = Some(index);
         self.dock.front = Front::Session;
@@ -1339,11 +1362,47 @@ impl App {
         let mut page = SetupPage::reviewing(&root, proposal, Origin::Offered { saved });
         page.reasons = setup::reasons_beside(&file);
         page.scanner = self.harness_scanner();
+        // The offer names a workspace, not a window. Prefer the one running the
+        // scan. An offer typed in a terminal goes to the window using that program.
+        let scans = self.views_where(|view| {
+            view.state_setup
+                .as_ref()
+                .is_some_and(|p| p.scanning.is_some())
+        });
+        let frame_scan = self
+            .setup_page
+            .as_ref()
+            .is_some_and(|p| p.scanning.is_some());
+        if scans.len() + usize::from(frame_scan) > 1 {
+            return "error: more than one project scan is running. Offer the proposal again with only one scan open".into();
+        }
+        let target = scans
+            .first()
+            .copied()
+            .or(self.views.programs_by)
+            .unwrap_or(self.sizing_view());
+        let opened = "Opened the proposal in Cellix's Project setup, for the person to review";
+        if !frame_scan && self.views_where(|view| view.draws_setup).contains(&target) {
+            return self.with_view(target, |app| {
+                if app
+                    .view
+                    .state_setup
+                    .as_ref()
+                    .is_some_and(|p| p.scanning.is_none())
+                {
+                    return "error: close the current setup draft before opening another proposal"
+                        .into();
+                }
+                app.view.state_setup = Some(page);
+                app.settings_page = None;
+                opened.into()
+            });
+        }
         self.setup_page = Some(page);
         self.settings_page = None;
         self.compass_page = None;
         self.leave_review(super::Until::Page);
-        "Opened the proposal in Cellix's Project setup, for the person to review".into()
+        opened.into()
     }
 
     fn setup_look(&self) -> Look<'_> {
@@ -1767,7 +1826,7 @@ impl App {
                 }
             }
             SetupHit::Approve => self.approve_setup(),
-            SetupHit::Manage => self.open_manage_page(),
+            SetupHit::Manage => self.open_manage_here(),
             SetupHit::Pause => self.ask_manage(Ask::Pause),
             SetupHit::Resume => self.ask_manage(Ask::Resume),
             SetupHit::MoveLead(to) => self.ask_manage(Ask::Lead(to)),
@@ -1892,7 +1951,7 @@ impl App {
             SetupHit::Confirm => self.confirm_manage(),
             SetupHit::OpenReview => {
                 self.setup_page = None;
-                self.open_setup_page(false);
+                self.open_setup_here(false);
             }
         }
         self.settle_setup();
@@ -2345,5 +2404,134 @@ pub(super) fn tab_word(session: &crate::dock::Session) -> &'static str {
         Some(crate::dock::TabMark::Working) => "working",
         Some(crate::dock::TabMark::NeedsYou { .. }) => "needs you",
         _ => "free",
+    }
+}
+
+impl App {
+    /// Lend the existing setup controller this window's page for one synchronous operation.
+    /// The receivers, pending questions and draft return to the same view afterwards.
+    fn with_state_setup<R>(&mut self, run: impl FnOnce(&mut App) -> R) -> R {
+        std::mem::swap(&mut self.setup_page, &mut self.view.state_setup);
+        let result = run(self);
+        std::mem::swap(&mut self.setup_page, &mut self.view.state_setup);
+        result
+    }
+
+    pub(super) fn poll_state_setup(&mut self) -> bool {
+        let mut changed = false;
+        for id in self.views_where(|view| view.state_setup.is_some()) {
+            self.with_view(id, |app| {
+                let old = app.view.behalf.replace(Behalf {
+                    setup: true,
+                    ..Default::default()
+                });
+                changed |= app.with_state_setup(Self::poll_setup);
+                app.view.behalf = old;
+            });
+        }
+        changed
+    }
+
+    pub(crate) fn state_setup(&self) -> Option<cellix_wire::setup::Shown> {
+        self.view.state_setup.as_ref().map(SetupPage::shown)
+    }
+
+    fn setup_menu_items(&mut self, hit: &SetupHit) -> Vec<crate::menu::Item> {
+        match hit {
+            SetupHit::GiveMenu(task) => {
+                self.agents.look_for_agents(
+                    &self.settings.agents,
+                    &self.settings.disabled_agents,
+                    &self.side_path(),
+                );
+                self.give_items(&crate::give::Giving::Todo(task.clone()))
+            }
+            SetupHit::LinkRole(stem) => self.role_link_items(stem),
+            _ => Vec::new(),
+        }
+    }
+
+    pub(crate) fn state_setup_press(
+        &mut self,
+        press: cellix_wire::setup::Press,
+        picked: Option<crate::menu::Action>,
+    ) -> Result<Option<(SetupHit, Vec<crate::menu::Item>)>, String> {
+        use cellix_wire::setup::Gesture;
+        if self.state_front() != Some(Over::Setup) || self.settings_page.is_some() {
+            return Err("Project setup is no longer in front".into());
+        }
+        self.with_state_setup(|app| {
+            let Some(laid) = app.setup_laid() else {
+                return Err("Project setup closed".into());
+            };
+            let stops = laid.stops();
+            let missing = "That control isn't available on this setup page";
+            let page = app.setup_page.as_mut().unwrap();
+            let available = |hit: &SetupHit| {
+                stops.contains(hit)
+                    && (page.ask.is_none()
+                        || matches!(
+                            hit,
+                            SetupHit::Confirm
+                                | SetupHit::CancelAsk
+                                | SetupHit::Field(Field::Reason)
+                                | SetupHit::GiveAs(_)
+                        ))
+            };
+            match &press.gesture {
+                Gesture::Press(hit) if !available(hit) => return Err(missing.into()),
+                Gesture::Enter(field) if !available(&SetupHit::Field(*field)) => {
+                    return Err(missing.into());
+                }
+                Gesture::Choose { from, .. } if !available(from) || picked.is_none() => {
+                    return Err(missing.into());
+                }
+                Gesture::Press(SetupHit::LeadHelp(setup::LeadHelp::Agents)) => {
+                    return Err("Open the agents list in a frame window".into());
+                }
+                _ => {}
+            }
+            if press.edits.len() > 3
+                || press.edits.iter().any(|(field, text)| {
+                    !available(&SetupHit::Field(*field)) || text.contains(['\n', '\r'])
+                })
+            {
+                return Err(missing.into());
+            }
+            for (field, text) in press.edits {
+                page.focus = Some(SetupHit::Field(field));
+                page.field_mut().ok_or(missing)?.set(text);
+            }
+            page.focus = None;
+            match press.gesture {
+                Gesture::Press(hit @ (SetupHit::GiveMenu(_) | SetupHit::LinkRole(_))) => {
+                    let items = app.setup_menu_items(&hit);
+                    return Ok(Some((hit, items)));
+                }
+                Gesture::Choose { from, .. } => {
+                    let action = picked.ok_or(missing)?;
+                    if !app
+                        .setup_menu_items(&from)
+                        .iter()
+                        .any(|item| item.action.as_ref() == Some(&action))
+                    {
+                        return Err("The agents changed. Open the menu again".into());
+                    }
+                    app.menu_action(action);
+                }
+                Gesture::Press(hit) => app.use_setup_hit(hit),
+                Gesture::Escape => app.setup_escape(),
+                Gesture::Enter(field) => {
+                    page.focus = Some(SetupHit::Field(field));
+                    app.setup_enter(field);
+                    app.settle_setup();
+                }
+            }
+            Ok(None)
+        })
+    }
+
+    pub(crate) fn state_setup_close(&mut self) {
+        self.view.state_setup = None;
     }
 }

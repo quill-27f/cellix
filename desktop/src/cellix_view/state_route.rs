@@ -136,6 +136,40 @@ impl CellixView {
         if !self.drawing_state() {
             return false;
         }
+        // Open setup through a numbered act. Keystrokes entered before its first
+        // reply then belong to the form, even over SSH with a file underneath.
+        if let ClientMsg::Command(wire) = msg {
+            use cellix_components::commands::{COMMANDS, goes_by, on_setup};
+            use cellix_input::Command;
+            use cellix_wire::WireCommand;
+            let command = match wire {
+                WireCommand::Run(name) => COMMANDS
+                    .iter()
+                    .find(|(title, c)| on_setup(*c) && goes_by(title, name))
+                    .map(|(_, c)| *c),
+                WireCommand::SetupProjectHarness => Some(Command::SetupProjectHarness),
+                WireCommand::AdoptProjectHarness => Some(Command::AdoptProjectHarness),
+                WireCommand::ManageProjectHarness => Some(Command::ManageProjectHarness),
+                _ => None,
+            };
+            let Some(command) = command else {
+                return false;
+            };
+            self.draw_state();
+            let (Some((_, measure)), Some(client)) = (&self.route.measure, &mut self.route.client)
+            else {
+                return false;
+            };
+            let Some(out) = client
+                .window
+                .command(&mut client.replica, command, &**measure)
+            else {
+                return false;
+            };
+            self.route.dirty = true;
+            self.state_out(out);
+            return true;
+        }
         if !matches!(
             msg,
             ClientMsg::Input(_) | ClientMsg::Paste(_) | ClientMsg::Drop { .. }

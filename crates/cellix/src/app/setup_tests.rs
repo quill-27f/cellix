@@ -54,10 +54,10 @@ fn setup_describes_only_available_role_choices_and_distinguishes_plan_steps_from
 
 /// A home folder of the test's own for what this thread approves and tracks, given back as
 /// it was when the test ends.
-pub(super) struct Home(#[allow(dead_code)] TempDir);
+pub(crate) struct Home(#[allow(dead_code)] TempDir);
 
 impl Home {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let path = dunce::canonicalize(dir.path()).unwrap();
         crate::settings::TEST_HOME.with(|home| *home.borrow_mut() = Some(path));
@@ -76,7 +76,7 @@ impl Drop for Home {
 }
 
 /// A project folder, by its real path, as Cellix opens one.
-pub(super) fn project() -> (TempDir, PathBuf) {
+pub(crate) fn project() -> (TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path())
         .unwrap()
@@ -810,7 +810,7 @@ fn manage_harness_is_a_page_whose_changes_are_asked_in_its_foot() {
 /// draft beside it, and the record's file in the test's home: what Manage harness's Start
 /// over and Remove harness take away.
 #[cfg(unix)]
-pub(super) fn approved_with_roles(root: &Path) {
+pub(crate) fn approved_with_roles(root: &Path) {
     use crate::harness_revisions::History;
     let mut proposal = harness::preview(
         "Check the calibration",
@@ -2608,4 +2608,50 @@ fn setup_answers_draw_and_edit_independently_after_a_trip_over_the_wire() {
         assert_eq!(laid.at(x, y), Some(Hit::Next));
     }
     assert!(app.setup_page.as_ref().unwrap().objective.text().is_empty());
+}
+
+#[test]
+fn the_scan_owns_the_offered_proposal_even_after_another_window_takes_focus() {
+    let (_dir, root) = project();
+    let proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        None,
+    )
+    .unwrap();
+    let path = root.join("proposal.json");
+    fs::write(&path, serde_json::to_vec(&proposal).unwrap()).unwrap();
+    let mut app = App::new(root.clone(), (140, 46));
+    app.open_setup_page(false);
+    typed(&mut app, "Frame draft");
+    let scanning = app.add_view_sized((120, 45));
+    let other = app.add_view_sized((100, 40));
+    for id in [scanning, other] {
+        app.with_view(id, |app| {
+            app.view.draws_setup = true;
+            let mut page = crate::setup_page::Page::new(&root, id == scanning);
+            if id == scanning {
+                page.scanning = Some(7);
+            } else {
+                page.objective.set("Other draft");
+            }
+            app.view.state_setup = Some(page);
+        });
+    }
+    app.views.programs_by = Some(other);
+    let said = app.offer_harness(&path);
+    assert!(said.contains("Opened the proposal"), "{said}");
+    assert!(screen(&app).text().contains("Frame draft"));
+    app.with_view(scanning, |app| {
+        let shown = app.state_setup().unwrap();
+        assert_eq!(shown.origin, cellix_wire::setup::Origin::Offered);
+        assert_eq!(shown.objective, "Check the calibration");
+        assert!(!shown.scanning);
+    });
+    let refused = app.offer_harness(&path);
+    assert!(refused.starts_with("error:"), "{refused}");
+    app.with_view(other, |app| {
+        assert_eq!(app.state_setup().unwrap().objective, "Other draft")
+    });
 }

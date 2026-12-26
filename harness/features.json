@@ -26732,5 +26732,47 @@
     "title": "Project setup explains only the role choices on offer and distinguishes running plan steps from unassigned to-dos (#269)",
     "test": "setup_describes_only_available_role_choices_and_distinguishes_plan_steps_from_todos",
     "passes": true
+  },
+  {
+    "id": "setup-window-answers",
+    "milestone": 17,
+    "title": "Typing while setup opens and working in two windows preserve independent answers and leave covered files alone (#269)",
+    "test": "setup_keeps_early_typing_and_the_two_windows_answers_out_of_each_others_files",
+    "passes": true
+  },
+  {
+    "id": "setup-window-press",
+    "milestone": 17,
+    "title": "Setup refuses controls the window was never offered and clicks from a previous draft (#269)",
+    "test": "setup_refuses_a_control_that_was_never_offered_and_a_press_from_a_closed_draft",
+    "passes": true
+  },
+  {
+    "id": "setup-window-give",
+    "milestone": 17,
+    "title": "Manage offers the approved harness in Give and explains when its lead needs starting (#269)",
+    "test": "the_state_manage_give_menu_offers_the_approved_harness_and_requires_a_running_lead",
+    "passes": true
+  },
+  {
+    "id": "setup-window-approval",
+    "milestone": 17,
+    "title": "Setting aside a recorded approval waits for the question to be presented in that window (#269)",
+    "test": "setting_aside_an_approval_waits_for_the_question_in_this_state_window",
+    "passes": true
+  },
+  {
+    "id": "setup-window-role",
+    "milestone": 17,
+    "title": "The role menu stays over Manage and opens the linked agent in the window that asked (#269)",
+    "test": "managing_a_role_links_and_opens_its_agent_in_only_the_window_that_asked",
+    "passes": true
+  },
+  {
+    "id": "setup-window-offer",
+    "milestone": 17,
+    "title": "The scanning window receives the proposed harness while other windows keep their own drafts (#269)",
+    "test": "the_scan_owns_the_offered_proposal_even_after_another_window_takes_focus",
+    "passes": true
   }
 ]

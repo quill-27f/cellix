@@ -18,6 +18,7 @@ pub(crate) struct Behalf {
     pub over: Option<Over>,
     /// It reads Review's page (1.49), so Review opens in it.
     pub reviews: bool,
+    pub setup: bool,
     /// A command of its own is under way, let through by the table (`App::window_may_run`):
     /// what that runs in turn is the App's.
     pub running: bool,
@@ -26,6 +27,7 @@ pub(crate) struct Behalf {
 /// A page a state window stands over its files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Over {
+    Setup,
     Settings,
     Compass,
     Review,
@@ -61,6 +63,11 @@ impl App {
         use cellix_components::commands::{COMMANDS, Runs, bare, runs};
         let title = (COMMANDS.iter().find(|(_, c)| *c == command)).map(|(title, _)| bare(title));
         let title = title.unwrap_or("That");
+        if cellix_components::commands::on_setup(command)
+            && !self.view.behalf.is_some_and(|window| window.setup)
+        {
+            return Err(format!("{title} isn't something this window can do yet"));
+        }
         match runs(command) {
             Runs::Workspace => Ok(()),
             Runs::Window if command != Command::CloseTab || self.state_front().is_some() => Ok(()),
@@ -133,6 +140,7 @@ impl App {
     pub(super) fn state_close_front(&mut self) -> Result<(), String> {
         match self.state_front() {
             Some(Over::Settings) => self.state_settings_close(),
+            Some(Over::Setup) => self.view.state_setup = None,
             Some(Over::Review) => self.state_close_review(),
             // Desktop's follows the server's view; a terminal's is its window's alone.
             Some(Over::Compass) if self.projects_visible() => self.set_compass_visible(false),

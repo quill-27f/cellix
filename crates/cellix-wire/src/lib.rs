@@ -62,7 +62,8 @@ pub const MAJOR: u16 = 1;
 /// whether the machine's memory is short (#381). In 1.48 a state window asks for
 /// files to be kept without pasting them into the server's view (#264).
 /// 1.49 adds Review's diff pages in a state window (#134).
-pub const MINOR: u16 = 49;
+/// 1.50 adds Project setup and Manage harness in a state window (#269).
+pub const MINOR: u16 = 50;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

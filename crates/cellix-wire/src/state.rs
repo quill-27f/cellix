@@ -40,12 +40,16 @@ pub const REVIEW: ObjectId = 5;
 /// Reserved for the comments' page (0.41): nothing uses it yet.
 pub const COMMENTS: ObjectId = 6;
 
+/// Project setup or Manage harness in this window.
+pub const SETUP: ObjectId = 7;
+pub const SETUP_SINCE: u16 = 50;
+
 /// The first a document or a tree's folder is numbered from: those below it are the fixed
 /// ones above, and the room left for more.
 pub const FIRST_DOCUMENT: ObjectId = 16;
 
 /// Every fixed identity, which a test keeps distinct and below `FIRST_DOCUMENT`.
-pub const FIXED: [ObjectId; 6] = [SHELL, TREE, COMPASS, SETTINGS, REVIEW, COMMENTS];
+pub const FIXED: [ObjectId; 7] = [SHELL, TREE, COMPASS, SETTINGS, REVIEW, COMMENTS, SETUP];
 /// The first minor whose shell carries the view's key bindings.
 pub const BINDINGS_MINOR: u16 = 38;
 /// The first minor whose shell counts the workspace's problems.
@@ -372,6 +376,8 @@ pub enum Object {
         head: Box<DiffHead>,
         fills: Vec<DiffFill>,
     },
+    /// Project setup for this window (1.50).
+    Setup(Box<crate::setup::Page>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -512,6 +518,8 @@ pub enum Change {
         revision: u64,
         rows: Vec<(crate::page::RowId, Vec<Run>, Vec<Run>)>,
     },
+    /// Project setup for this window (1.50).
+    Setup(Box<crate::setup::Page>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -691,6 +699,8 @@ pub enum Action {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         only: Option<(u64, u64)>,
     },
+    /// Project setup for this window (1.50).
+    Setup(Box<crate::setup::Press>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

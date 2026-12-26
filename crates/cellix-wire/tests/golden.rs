@@ -274,6 +274,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_give())
         .chain(golden_problems())
         .chain(golden_review())
+        .chain(golden_setup())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -1410,6 +1411,80 @@ fn golden_problems() -> Vec<Either> {
     }))]
 }
 
+/// The server shows the window its setup draft. The window sends edits with Next.
+fn golden_setup() -> Vec<Either> {
+    use cellix_wire::setup::{
+        Deliverable, Field, Gesture, Hit, Kind, Origin, Page, Press, Seen, Shown, Step,
+    };
+    use cellix_wire::state::{Act, Action, Change, Delta, SETUP};
+    let shown = Shown {
+        folder: "~/invoice".into(),
+        name: "invoice".into(),
+        step: Step::Outcome,
+        origin: Origin::New,
+        state: String::new(),
+        objective: String::new(),
+        kinds: vec![Kind::Engineering],
+        deliverable: Deliverable::Experiments,
+        criteria: vec!["A passing check".into()],
+        lead: None,
+        workflow: String::new(),
+        recommended: String::new(),
+        stages: vec![],
+        proposal: None,
+        criterion: None,
+        editing: None,
+        start_lead: true,
+        focus: Some(Hit::Field(Field::Objective)),
+        note: None,
+        refused: None,
+        set_aside: false,
+        scanning: false,
+        scanner: true,
+        seen: Seen {
+            docs: true,
+            paths: vec!["README.md".into()],
+            hints: vec![],
+        },
+        starting: false,
+        team_note: None,
+        work_note: None,
+        lead_failed: false,
+        lead_why: None,
+        settings_open: false,
+        manage: None,
+        ask: None,
+        reason: String::new(),
+        team: vec![],
+        team_agents: vec![],
+        plan: None,
+        give_as: Default::default(),
+    };
+    vec![
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 2,
+            seq: 3,
+            through: 0,
+            changes: vec![Change::Setup(Box::new(Page {
+                revision: 3,
+                shown,
+                menu: None,
+            }))],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 1,
+            target: SETUP,
+            revision: 3,
+            action: Action::Setup(Box::new(Press {
+                edits: vec![(Field::Objective, "Test the app".into())],
+                gesture: Gesture::Press(Hit::Next),
+            })),
+        })),
+    ]
+}
+
 /// Review's diff page in a state window (1.49, #134): its head offered, the window's watch of
 /// its first rows, the rows, an edit that appends one and cuts what's past it, a watch at the
 /// new revision, its colours, and that it went.
@@ -1695,6 +1770,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_give())
         .chain(golden_problems())
         .chain(golden_review())
+        .chain(golden_setup())
         .chain(restart_refused())
     {
         match msg {

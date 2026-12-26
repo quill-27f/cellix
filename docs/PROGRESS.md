@@ -10811,3 +10811,10 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - Review of the shared renderer found that Single lead explained an agent choice it never offered. The workflow test had required that hint on Single lead. It now checks that the hint appears when adding a reviewer and stays hidden for the lead alone. Manage names unassigned to-dos when plan steps are already running.
 - The shared renderer passed verification (3,787 features) and Windows GNU compilation. The wording changes passed all 35 setup tests and ten tour scenes with no new spacing findings. Next connect the page to each state window and check both lead starts.
+
+## 2026-12-26 · Each state window has its own Project setup and Manage harness (#269)
+
+- Wire 1.50 sends each window its page. Only the server keeps proposals, pending launches and menu actions. It checks the revision and the controls on offer. Typing before the first reply goes into setup. A scan receives its proposal even after focus moves. The old refusal test now exercises the three setup commands at 1.49 and the other frame-only commands at the latest minor.
+- Desktop's local and SSH lead starts pass on the state route. All 42 focused tests, 108 window tests, wire tests and workspace Clippy passed. Review of 41 different state scenes found a clipped checkbox at 72 columns and a role menu over the adjacent terminal. Sharing the page's compact width and aligning the menu to its right edge fixed both. Rechecks found no new spacing issues.
+- Two other scenes stopped at separate missing surfaces. The plan approval prompt (#436) and Show Ports (#437) remain open. A two-window test exercises Open on a linked agent independently of Ports. The agents list still needs its own surface. Next verify this tree and continue state route parity before switching the default.
+- Verification caught a stale document fixture in both the replica and window suites. They used reserved ID 7, now Setup, so closing the fixture document closed setup. Both use the server's `FIRST_DOCUMENT` range now. The close assertions are unchanged.

@@ -198,6 +198,8 @@ pub const LEAST_WIDTH: u16 = 26;
 /// Below this width a window is a side pane, as beside an agent: the sidebar isn't beside
 /// the file.
 pub const COMPACT_WIDTH: u16 = 70;
+/// Reading pages give the space beside them back to the page below this width.
+pub const PAGE_COMPACT_WIDTH: u16 = 90;
 
 /// One row of the tree as a window has it, shown from the tree's first row.
 #[derive(Clone, Copy, Debug)]

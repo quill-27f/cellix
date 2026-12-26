@@ -25,6 +25,7 @@ mod question;
 mod review;
 mod scrollbar;
 mod settings;
+mod setup;
 mod side;
 mod suggesting;
 mod tree;
@@ -106,6 +107,7 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    Setup,
     Tab(ObjectId),
     Close(ObjectId),
     /// A row of the tree, counted from the first shown.
@@ -222,6 +224,8 @@ pub struct Window {
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
+    setup: Option<Box<setup::Part>>,
+    opening_setup: Option<(u64, String)>,
     /// Review's page, while the view's Review shows a file (#134).
     pub review: ReviewPart,
     /// What its client tells it of its foot: the bell, and whether it has Quit and a framed
@@ -332,6 +336,8 @@ impl Window {
             pressed: None,
             suggesting: None,
             settings: None,
+            setup: None,
+            opening_setup: None,
             review: ReviewPart::default(),
             foot: Foot::default(),
             foot_spots: FootSpots::default(),
@@ -494,11 +500,16 @@ impl Window {
         self.prediction.len()
     }
 
+    fn compact(&self) -> bool {
+        self.size.0 < crate::tree::COMPACT_WIDTH
+            || (self.over() == Some(Over::Setup) && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
+    }
+
     /// The tree's columns: a quarter of the window within the sidebar's bounds, as a frame
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
-        if !self.tree_on || w < crate::tree::COMPACT_WIDTH {
+        if !self.tree_on || self.compact() {
             return 0;
         }
         (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH)
@@ -510,7 +521,7 @@ impl Window {
         let (w, h) = self.size;
         let left = self.tree_width();
         // The side pane takes its room off the right first; the editor has what's left.
-        let compact = w < crate::tree::COMPACT_WIDTH;
+        let compact = self.compact();
         let side = self.side.area(self.size, left, compact);
         let right = side.map_or(w, |s| s.divider.x);
         let body = Rect::new(left, 1, right.saturating_sub(left), h.saturating_sub(2));
@@ -607,6 +618,7 @@ impl Window {
         if applied.settings {
             self.take_settings(replica);
         }
+        self.take_setup(replica, applied.setup);
         self.take_review(replica, applied);
         self.go(replica);
         self.found(replica, applied);
@@ -619,6 +631,7 @@ impl Window {
         // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.replay(replica));
+        out.extend(self.continue_setup(replica));
         if applied.compass {
             if replica.compass.is_none() {
                 self.compass.page = None;
@@ -880,6 +893,7 @@ impl Window {
         let over = self.over();
         let page = over.is_some();
         match over {
+            Some(Over::Setup) => self.draw_setup(look, replica, layout.tabs, grid),
             Some(Over::Settings) => _ = self.draw_settings(look, replica, layout.tabs, grid),
             Some(Over::Compass) => _ = self.draw_compass(look, replica, &layout, grid),
             Some(Over::Review) => _ = self.draw_review(look, replica, &layout, grid),
@@ -982,6 +996,17 @@ impl Window {
         (self.chrome).draw_status(look, (&said, &caret), (from, to), y, grid);
         self.draw_foot_end(look, replica, y, grid);
         self.foot_paint = (first, grid.painted_so_far());
+        // Time behind a menu, another page or a question never counts towards
+        // the wait before a person can set aside a recorded approval.
+        if (over != Some(Over::Setup)
+            || self.menu.is_some()
+            || self.palette.is_open()
+            || self.go_to.is_some()
+            || question::asked(replica).is_some())
+            && let Some(part) = &mut self.setup
+        {
+            part.unseen();
+        }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
             self.draw_find(look, grid);
@@ -1060,6 +1085,11 @@ impl Window {
             }
             Some(Hit::Text { .. }) => Pointer::Text,
             // A hand over what a press on the page does, the arrow elsewhere on it.
+            Some(Hit::Setup) => match self.setup.as_ref().and_then(|part| part.hit(x, y)) {
+                Some(cellix_wire::setup::Hit::Field(_)) => Pointer::Text,
+                Some(_) => Pointer::Pointer,
+                None => Pointer::Default,
+            },
             Some(Hit::Settings) => {
                 let area = self.settings_area().unwrap_or_default();
                 let page = self.settings.as_ref().map(|part| &part.page);
@@ -1111,12 +1141,18 @@ impl Window {
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.asking.presented(now);
+        if let Some(part) = &mut self.setup {
+            part.presented(now);
+        }
     }
 
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
         self.asking.unseen();
+        if let Some(part) = &mut self.setup {
+            part.reset_wait();
+        }
     }
 
     /// When the window wants drawing again by itself: its question's button refused for
@@ -1139,12 +1175,16 @@ impl Window {
         } else if self.menu.is_some() {
             // A pasted letter must not choose a menu item either.
             return Vec::new();
+        } else if self.opening_setup.is_some() {
+            self.setup_text(line);
         } else if let Some(part) = &mut self.settings
             && !self.side.focused
         {
             part.page.filter.insert(line);
             part.page.found_top = 0;
             part.page.focus = None;
+        } else if self.setup_text(line) {
+            return Vec::new();
         } else if let Some(page) = &mut self.compass.page {
             if page.brief.typing {
                 page.brief.question.insert(line);
@@ -1196,9 +1236,18 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        if self.opening_setup.is_some() {
+            return self
+                .setup_input(replica, input, measure)
+                .unwrap_or_default();
+        }
         // The Settings page's, where the files stand (1.37), over Compass's if that's open
         // too; the side pane's keys and presses it leaves to the side pane.
         if let Some(mut out) = self.settings_input(replica, input, measure) {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Some(mut out) = self.setup_input(replica, input, measure) {
             out.extend(self.watch(replica));
             return out;
         }
@@ -1581,6 +1630,7 @@ impl Window {
         Some(match command {
             Command::CommandPalette => {
                 self.palette.settings = replica.minor >= SETTINGS_MINOR;
+                self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.open();
                 Vec::new()
@@ -1759,6 +1809,7 @@ impl Window {
                         // The file comes in front of Compass's page or Review's, which closes.
                         Some(Pressed::File(path)) => {
                             let mut out = self.close_compass(replica);
+                            out.extend(self.close_setup(replica));
                             out.extend(self.close_review(replica));
                             out.extend(self.open(replica, path));
                             out
@@ -1786,7 +1837,12 @@ impl Window {
                 // The side pane's own, which `side_input` took first, and the bar's, which
                 // `find_input` did.
                 Some(
-                    Hit::Program(_) | Hit::SideLine | Hit::Find | Hit::Suggest | Hit::Settings,
+                    Hit::Program(_)
+                    | Hit::SideLine
+                    | Hit::Find
+                    | Hit::Suggest
+                    | Hit::Setup
+                    | Hit::Settings,
                 )
                 | None => Vec::new(),
             },

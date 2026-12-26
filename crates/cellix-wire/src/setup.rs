@@ -449,3 +449,42 @@ pub struct Shown {
     pub plan: Option<PlanShown>,
     pub give_as: Mode,
 }
+
+/// A window acts on the revision it last drew. Closing and reopening advances it too.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Page {
+    pub revision: u64,
+    pub shown: Shown,
+    pub menu: Option<Menu>,
+}
+
+/// Edits travel with the press that uses them. No key round trips while typing.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Press {
+    pub edits: Vec<(Field, String)>,
+    pub gesture: Gesture,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub enum Gesture {
+    Choose { from: Hit, row: usize },
+    Press(Hit),
+    Enter(Field),
+    Escape,
+}
+
+/// A menu is part of the revision it was opened on. Its actions stay on the
+/// server, so a client can only pick an agent or a role it was offered.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Menu {
+    pub from: Hit,
+    pub rows: Vec<MenuRow>,
+}
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct MenuRow {
+    pub label: String,
+    pub detail: Option<String>,
+    pub note: Option<String>,
+    pub icon: Option<cellix_render::Icon>,
+    pub heading: bool,
+}

@@ -480,7 +480,7 @@ const COMPACT_WIDTH: u16 = cellix_components::tree::COMPACT_WIDTH;
 /// Below this a page (Settings, Review, Project setup, Compass) is laid out compact as well:
 /// its own columns need the room a sidebar at a quarter of the window would take, so the
 /// sidebar is a drawer there, as it is beside a file in a window under `COMPACT_WIDTH`.
-const PAGE_COMPACT_WIDTH: u16 = 90;
+const PAGE_COMPACT_WIDTH: u16 = cellix_components::tree::PAGE_COMPACT_WIDTH;
 /// Columns for the menu button at the start of the tab bar, in the compact layout.
 const MENU_BUTTON: u16 = 3;
 /// Below this width the window is laid out to be docked, as beside Claude Code's chat: the
@@ -5937,6 +5937,7 @@ impl App {
             | self.poll_briefing()
             | self.poll_fan_out()
             | self.poll_setup()
+            | self.poll_state_setup()
             | self.agents.take_worktrees()
             | self.poll_checks();
         let mut events = Vec::new();
@@ -38897,7 +38898,7 @@ mod select_tests;
 #[cfg(test)]
 mod settings_scope_tests;
 #[cfg(test)]
-mod setup_tests;
+pub(crate) mod setup_tests;
 #[cfg(test)]
 mod shell_tab_tests;
 #[cfg(test)]
