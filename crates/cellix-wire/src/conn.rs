@@ -34,20 +34,49 @@ fn next_message<In: Message>(r: &mut impl Read, decoder: &mut Decoder) -> io::Re
     }
 }
 
-/// Writes `msg` and the bytes that go after it.
-fn put<Out: Message>(
-    w: &mut impl Write,
-    msg: &Out,
-    deflate: bool,
-    encoder: &mut Encoder,
-) -> io::Result<()> {
+/// `msg` as it's written, and the bytes that go after it.
+fn encoded<Out: Message>(msg: &Out, deflate: bool, encoder: &mut Encoder) -> io::Result<Vec<u8>> {
     let mut out = Vec::new();
     encoder.write(&mut out, msg, deflate)?;
     if let Some(bytes) = msg.trailing() {
         write_bytes(&mut out, bytes)?;
     }
-    w.write_all(&out)?;
-    w.flush()
+    Ok(out)
+}
+
+/// What became of a message that was sent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Went {
+    /// Not written yet.
+    Waiting,
+    /// All its bytes were given to the connection, though it may have failed since.
+    Written,
+    /// It surely didn't go whole, or one before it didn't: from the first that fails on, none is
+    /// said to have been written, though after one that couldn't be made into bytes, as a paste
+    /// that's too large, the others are still sent.
+    Failed,
+}
+
+/// What becomes of a message, for whoever sent it to ask. It outlives the connection.
+#[derive(Clone, Debug)]
+pub struct Receipt(Arc<Mutex<Went>>);
+
+impl Receipt {
+    pub fn new(went: Went) -> Self {
+        Self(Arc::new(Mutex::new(went)))
+    }
+
+    pub fn went(&self) -> Went {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Says what became of it. What's settled stays so.
+    pub fn settle(&self, went: Went) {
+        let mut now = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if *now == Went::Waiting {
+            *now = went;
+        }
+    }
 }
 
 /// One direction of a pipe: what's been written and not yet read.
@@ -67,7 +96,23 @@ struct PipeEnd<Out, In> {
     deflate: bool,
     encoder: Encoder,
     decoder: Decoder,
+    /// What became of the last message sent: Written until one fails, and Failed from then on.
+    last: Went,
     kinds: PhantomData<fn(Out) -> In>,
+}
+
+impl<Out, In> PipeEnd<Out, In> {
+    fn give(&mut self, bytes: io::Result<Vec<u8>>) -> io::Result<()> {
+        let so_far = std::mem::replace(&mut self.last, Went::Failed);
+        let bytes = bytes?;
+        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
+        if out.reader_gone {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        out.bytes.extend_from_slice(&bytes);
+        self.last = so_far;
+        Ok(())
+    }
 }
 
 impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
@@ -80,19 +125,18 @@ impl<Out: Message, In: Message> Conn<Out, In> for PipeEnd<Out, In> {
     }
 
     fn send(&mut self, msg: &Out) -> io::Result<()> {
-        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
-        if out.reader_gone {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        }
-        put(&mut out.bytes, msg, self.deflate, &mut self.encoder)
+        let bytes = encoded(msg, self.deflate, &mut self.encoder);
+        self.give(bytes)
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        let mut out = self.out.lock().unwrap_or_else(|e| e.into_inner());
-        if out.reader_gone {
-            return Err(io::ErrorKind::BrokenPipe.into());
-        }
-        write_bytes(&mut out.bytes, bytes).map(|_| ())
+        let mut out = Vec::new();
+        let written = write_bytes(&mut out, bytes);
+        self.give(written.map(|_| out))
+    }
+
+    fn receipt(&self) -> Receipt {
+        Receipt::new(self.last)
     }
 
     fn try_recv(&mut self) -> Option<In> {
@@ -154,6 +198,7 @@ impl Pipe {
             deflate,
             encoder: Encoder::default(),
             decoder: Decoder::default(),
+            last: Went::Written,
             kinds: PhantomData,
         };
         let client = PipeEnd {
@@ -162,6 +207,7 @@ impl Pipe {
             deflate,
             encoder: Encoder::default(),
             decoder: Decoder::default(),
+            last: Went::Written,
             kinds: PhantomData,
         };
         (Box::new(server), Box::new(client))
@@ -187,7 +233,28 @@ pub struct Stream<Out, In> {
     gone: Arc<std::sync::atomic::AtomicBool>,
     options: StreamOptions,
     encoder: Encoder,
+    /// A write failed, half a message or not: nothing more is written, which the other end
+    /// couldn't read, and which would wait as long again (#411).
+    broken: bool,
+    /// What became of the last message sent: Written until one fails, and Failed from then on.
+    last: Went,
     kinds: PhantomData<fn(Out)>,
+}
+
+impl<Out, In> Stream<Out, In> {
+    fn give(&mut self, bytes: io::Result<Vec<u8>>) -> io::Result<()> {
+        let so_far = std::mem::replace(&mut self.last, Went::Failed);
+        if self.broken {
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        let bytes = bytes?;
+        self.broken = true;
+        self.writer.write_all(&bytes)?;
+        self.last = so_far;
+        self.writer.flush()?;
+        self.broken = false;
+        Ok(())
+    }
 }
 
 impl<Out: Message, In: Message> Stream<Out, In> {
@@ -240,6 +307,8 @@ impl<Out: Message, In: Message> Stream<Out, In> {
             gone,
             options,
             encoder: Encoder::default(),
+            broken: false,
+            last: Went::Written,
             kinds: PhantomData,
         }
     }
@@ -276,17 +345,18 @@ impl<Out: Message, In: Message> Conn<Out, In> for Stream<Out, In> {
     }
 
     fn send(&mut self, msg: &Out) -> io::Result<()> {
-        put(
-            &mut self.writer,
-            msg,
-            self.options.deflate,
-            &mut self.encoder,
-        )
+        let bytes = encoded(msg, self.options.deflate, &mut self.encoder);
+        self.give(bytes)
     }
 
     fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()> {
-        write_bytes(&mut self.writer, bytes)?;
-        self.writer.flush()
+        let mut out = Vec::new();
+        let written = write_bytes(&mut out, bytes);
+        self.give(written.map(|_| out))
+    }
+
+    fn receipt(&self) -> Receipt {
+        Receipt::new(self.last)
     }
 
     fn try_recv(&mut self) -> Option<In> {

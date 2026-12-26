@@ -433,6 +433,14 @@ struct Greeting {
     said: Option<(u16, u16)>,
 }
 
+/// A window whose greeting has been sent and isn't known to have been written: nothing of the
+/// workspace changes for it until it is, so one that never gets it takes no other's place (#411).
+struct Arriving {
+    client: Client,
+    /// What becomes of the last of its greeting.
+    greeting: cellix_wire::Receipt,
+}
+
 /// What the server keeps for one attached client.
 struct Client {
     conn: ServerConn,
@@ -547,6 +555,20 @@ impl Client {
         self.disconnected |= self.conn.send(msg).is_err();
         !self.disconnected
     }
+
+    /// How it stands among the connections of its own window, the highest being the one the
+    /// person has: one that lives before one that has gone or failed, then one with its greeting
+    /// before one still waiting for it, then the newer. Every question of which of two stays is
+    /// answered by this alone (#411).
+    fn rank(&self, greeted: bool) -> (bool, bool, u64) {
+        let lives = !self.disconnected && !self.failed() && !self.conn.gone();
+        (lives, greeted, self.number)
+    }
+
+    /// Whether something sent to it surely never went, and so nothing after it does.
+    fn failed(&self) -> bool {
+        self.conn.receipt().went() == cellix_wire::Went::Failed
+    }
 }
 
 /// A workspace's server, with no transport of its own: what it says goes on each client's
@@ -560,6 +582,8 @@ pub struct Core {
     /// Connections held open, unread, until their asker lets go or `LINGER` passes.
     lingering: Vec<(ServerConn, Instant)>,
     clients: Vec<Client>,
+    /// Those to be clients once their greeting is written, in the order they came.
+    arriving: Vec<Arriving>,
     /// Connections so far, and stops: each has a number no other had.
     numbers: u64,
     /// The stops asked over a connection, each waiting its turn.
@@ -628,6 +652,7 @@ impl Core {
             root,
             runtime: runtime.unwrap_or_else(new_runtime),
             greetings: Vec::new(),
+            arriving: Vec::new(),
             lingering: Vec::new(),
             clients: Vec::new(),
             numbers: 0,
@@ -722,7 +747,7 @@ impl Core {
 
     #[cfg(not(unix))]
     pub(crate) fn greeting_pending(&self) -> bool {
-        !self.greetings.is_empty()
+        !self.greetings.is_empty() || !self.arriving.is_empty()
     }
 
     pub fn ended(&self) -> bool {
@@ -762,6 +787,7 @@ impl Core {
     pub fn step(&mut self, now: Instant) -> Step {
         if self.ended.is_none() {
             self.greet(now);
+            self.arrive();
             self.hear();
             self.settle_stops(now);
             self.drop_gone(now);
@@ -1441,10 +1467,14 @@ impl Core {
         for greeting in &mut self.greetings {
             greeting.conn.send(&bye).ok();
         }
-        for _ in 0..self.clients.len() + self.greetings.len() {
+        for coming in &mut self.arriving {
+            coming.client.send(&bye);
+        }
+        for _ in 0..self.clients.len() + self.greetings.len() + self.arriving.len() {
             self.uncount();
         }
         self.clients.clear();
+        self.arriving.clear();
         self.tell_showing();
         self.greetings.clear();
         drop(self.app.ide.take());
@@ -1576,9 +1606,9 @@ impl Core {
         if hello.caps.grid_history {
             conn.enable_grid_history();
         }
-        let previous = self.app.sizing_view();
         let view = self.app.add_view(&hello.display);
         self.app.with_view(view, |app| {
+            app.view.arriving = true;
             app.view.direct_desktop = hello.client == ClientKind::Desktop;
             app.view.native_browser = app.view.direct_desktop && hello.caps.browser;
             app.view.files_to_client =
@@ -1619,42 +1649,10 @@ impl Core {
             }
             link = Some(new);
         }
-        // An App always has one view, even when nobody is attached. Replace that
-        // placeholder only once the first client has received its greeting.
-        if self.clients.is_empty() {
-            self.app.remove_view(previous);
-            if std::mem::take(&mut self.returning) {
-                self.app.welcome_back();
-            }
-        }
-        // Desktop has no workspace bar and never sends Chrome.
-        if hello.client == ClientKind::Desktop {
-            self.app.with_view(view, |app| {
-                app.view.in_front = true;
-                app.place_keys();
-                app.tell_keys();
-            });
-        }
-        if self.resting {
-            self.resting = false;
-            self.app.wake_language_servers();
-        }
-        self.alone_since = None;
         let recoverable =
             hello.client == ClientKind::Desktop && hello.display.link == cellix_wire::Link::Remote;
-        if recoverable {
-            self.waiting_for_remote = false;
-        }
-        // A window attaching again replaces its earlier connection, which may not have
-        // closed yet: it isn't counted twice, nor among its own others (#108).
-        if let Some(window) = hello.display.window {
-            for earlier in &mut self.clients {
-                if earlier.window == Some(window) {
-                    earlier.disconnected = true;
-                }
-            }
-        }
-        self.clients.push(Client {
+        let greeting = conn.receipt();
+        let client = Client {
             linger: false,
             recoverable,
             profile: (recoverable && hello.caps.browser && hello.minor >= 12)
@@ -1702,12 +1700,122 @@ impl Core {
             quit: QuitResult::Idle,
             reads: 0,
             state: link,
-        });
+        };
+        self.arriving.push(Arriving { client, greeting });
+        self.arrive();
+    }
+
+    /// Takes in each window whose greeting is written, and lets go of one whose never will be.
+    fn arrive(&mut self) {
+        use cellix_wire::Went;
+        let mut index = 0;
+        while let Some(coming) = self.arriving.get(index) {
+            match coming.greeting.went() {
+                Went::Written => match self.outranked_by(index) {
+                    Some(lower) => {
+                        let coming = self.arriving.remove(index);
+                        self.admit(coming.client, &lower);
+                        // It may have let go of others that were coming.
+                        index = 0;
+                    }
+                    None => self.turn_back(index),
+                },
+                Went::Waiting if !coming.client.conn.gone() => index += 1,
+                Went::Waiting | Went::Failed => self.turn_back(index),
+            }
+        }
+    }
+
+    /// Which connections of its window the one coming at `index`, which has its greeting, puts
+    /// out, by number; or None where it takes no place, as another ranks higher. Each is looked
+    /// at once, here, before anything changes: one may go at any moment, and what's decided of
+    /// it then holds, or two of a window would both be heard (codex-review on e94f4dd86).
+    fn outranked_by(&self, index: usize) -> Option<Vec<u64>> {
+        let coming = &self.arriving[index].client;
+        let mut lower = Vec::new();
+        if coming.window.is_none() {
+            return Some(lower);
+        }
+        let rank = coming.rank(true);
+        for there in self.clients.iter().filter(|c| c.window == coming.window) {
+            let its = there.rank(true);
+            if its > rank {
+                return None;
+            }
+            // One that has gone goes by itself, once what it sent is heard.
+            let (lives, _, number) = its;
+            if lives {
+                lower.push(number);
+            }
+        }
+        for (at, other) in self.arriving.iter().enumerate() {
+            if at == index || other.client.window != coming.window {
+                continue;
+            }
+            let (lives, _, number) = other.client.rank(false);
+            if (lives, false, number) > rank {
+                return None;
+            }
+            // One that would yield to this one once it has its greeting needn't wait for it.
+            if (lives, true, number) < rank {
+                lower.push(number);
+            }
+        }
+        Some(lower)
+    }
+
+    /// Lets go of a window that was coming, as if it never had.
+    fn turn_back(&mut self, index: usize) {
+        let gone = self.arriving.remove(index);
+        self.app.remove_view(gone.client.view);
+        self.uncount();
+    }
+
+    /// A window has its greeting: it's a client from now, in the place of what stood for it and
+    /// of its connections numbered `lower` (`outranked_by`).
+    fn admit(&mut self, client: Client, lower: &[u64]) {
+        let view = client.view;
+        self.app.with_view(view, |app| app.view.arriving = false);
+        // An App always has one view, even when nobody is attached. Replace that
+        // placeholder only once the first client has received its greeting.
+        if self.clients.is_empty() {
+            self.app.remove_view(self.app.sizing_view());
+            if std::mem::take(&mut self.returning) {
+                self.app.welcome_back();
+            }
+        }
+        // Desktop has no workspace bar and never sends Chrome.
+        if client.kind == ClientKind::Desktop {
+            self.app.with_view(view, |app| {
+                app.view.in_front = true;
+                app.place_keys();
+                app.tell_keys();
+            });
+        }
+        if self.resting {
+            self.resting = false;
+            self.app.wake_language_servers();
+        }
+        self.alone_since = None;
+        if client.recoverable {
+            self.waiting_for_remote = false;
+        }
+        // A window attaching again replaces its earlier connection, which may not have
+        // closed yet: it isn't counted twice, nor among its own others (#108).
+        for earlier in &mut self.clients {
+            earlier.disconnected |= lower.contains(&earlier.number);
+        }
+        while let Some(at) =
+            (self.arriving.iter()).position(|coming| lower.contains(&coming.client.number))
+        {
+            self.turn_back(at);
+        }
         // A key from a window that acknowledges frames as it takes them may have been decided
         // under anything: its buttons answer the question, and Escape (Codex's final recheck, 8).
-        let keys = hello.caps.acks_shown || self.clients.last().is_some_and(|c| c.state.is_some());
-        let stamps = hello.caps.acks_shown;
-        let covered = self.clients.last().is_some_and(|c| c.covered);
+        let keys = client.caps.acks_shown || client.state.is_some();
+        let stamps = client.caps.acks_shown;
+        let covered = client.covered;
+        self.clients.push(client);
         self.app.with_view(view, |app| {
             app.view.keys_answer_dialogs = keys;
             app.view.stamps_input = stamps;
@@ -1878,7 +1986,8 @@ impl Core {
     fn drop_gone(&mut self, now: Instant) {
         let mut index = 0;
         while index < self.clients.len() {
-            if self.clients[index].disconnected || self.clients[index].conn.closed() {
+            let client = &self.clients[index];
+            if client.disconnected || client.failed() || client.conn.closed() {
                 let gone = self.clients.remove(index);
                 if gone.recoverable
                     && !matches!(gone.quit, QuitResult::Kept | QuitResult::Stopped)
@@ -2789,13 +2898,21 @@ impl Core {
             while let Some(client) = self
                 .clients
                 .iter_mut()
-                .filter(|c| !c.disconnected && !c.conn.closed())
+                .filter(|c| !c.disconnected && !c.failed() && !c.conn.closed())
                 .max_by_key(|c| c.last_input)
             {
                 if client.focused {
                     break;
                 }
-                if client.send(&msg) {
+                client.send(&msg);
+                // One it may not have had yet is told to nobody else, unless it surely never
+                // goes: being slow never makes another window the last to act (#105, #411).
+                let receipt = client.conn.receipt();
+                let went = receipt.went();
+                if went == cellix_wire::Went::Waiting {
+                    self.app.inbox.sent(item.clone(), receipt);
+                }
+                if went != cellix_wire::Went::Failed {
                     // Terminal windows consume Notify. Desktop (including
                     // the embedded PTY) coalesces the matching inbox rows.
                     // As the summary names it, with its request (0.39.2).

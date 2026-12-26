@@ -30,7 +30,7 @@ pub mod state;
 pub use rmpv;
 mod summary;
 
-pub use conn::{Pipe, Stream, StreamOptions, armor};
+pub use conn::{Pipe, Receipt, Stream, StreamOptions, Went, armor};
 pub use frames::{BitmapHead, CellRun, Frame, GridMeta, PaintEdit, ScrollHint};
 pub use history::{Decoder, Encoder};
 pub use msg::{
@@ -342,6 +342,9 @@ pub trait Conn<Out, In> {
     fn send(&mut self, msg: &Out) -> io::Result<()>;
     /// Sends raw bytes as a frame of their own.
     fn send_bytes(&mut self, bytes: &[u8]) -> io::Result<()>;
+    /// What becomes of the last message sent, and so of all before it: Written only if every one
+    /// of them was.
+    fn receipt(&self) -> Receipt;
     /// The next message that has come, if one has; never waits. A message this side can't
     /// read comes as the enum's `Unknown`.
     fn try_recv(&mut self) -> Option<In>;

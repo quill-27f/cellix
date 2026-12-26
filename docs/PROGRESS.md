@@ -10530,3 +10530,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - Known: a later try that sent nothing leaves the notification of the one before as it was.
 - All of the terminal's pictures were looked at, on 7b7c10073 with made-up readings, where Stop shows.
 - Unverified: no real agent's job was stopped by hand; the tests stop programs they start themselves.
+
+## 2026-12-26 · Who learns what of a message that was sent (#411, first of two, claude-stop)
+
+- A window that has stopped reading holds up the others: the server's loop writes to its clients itself. Shown by two tests that come with the second commit, red on 0.41.6's code: a key typed in one window waited 10 to 15 s for another that was stalled, and a stop with two stalled windows took 10 s. The second commit gives each client a writer. This one has what took "sent" for "written" ask instead, over today's direct writes.
+- `Conn::receipt` says what became of the last message: waiting, written or surely failed. With direct writes it's known at once, so nothing waits yet.
+- A connection whose write failed is written to no more. Each message of that turn waited its own 5 s before.
+- A window coming is held apart until its greeting is written, and only then takes its earlier connection's place, the stand-in view's, and the welcome back. A notification passes to another window only where it surely never went.
+- Known: a stalled window still holds the others up, 5 s at a time, until the second commit.
+- **Not run:** anything. By writing, for codex-review first.

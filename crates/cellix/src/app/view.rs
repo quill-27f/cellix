@@ -365,6 +365,9 @@ pub struct View {
     /// This window has let go, and stays let go until it's removed: it never counts as
     /// staying again, and what it sends is no longer taken (Codex's recheck of #107, 6).
     leaving: bool,
+    /// Its window's greeting isn't known to have reached it yet (`server::Arriving`): it's no
+    /// window on the workspace for anyone, and never stands in for one that went (#411).
+    pub(crate) arriving: bool,
 }
 
 impl View {
@@ -503,6 +506,7 @@ impl View {
             steady: false,
             detach: false,
             leaving: false,
+            arriving: false,
         }
     }
 }
@@ -689,14 +693,14 @@ impl App {
     }
 
     /// The other windows on this workspace's server that aren't letting go.
-    pub(super) fn other_views_staying(&self) -> usize {
+    pub(crate) fn other_views_staying(&self) -> usize {
         self.other_views_staying_ids().count()
     }
 
     /// Which they are.
     pub(super) fn other_views_staying_ids(&self) -> impl Iterator<Item = ViewId> + '_ {
         (self.views.parked.iter())
-            .filter(|(_, view)| !view.leaving)
+            .filter(|(_, view)| !view.leaving && !view.arriving)
             .map(|(id, _)| *id)
     }
 
@@ -743,8 +747,10 @@ impl App {
         self.retire_leaving(view);
         if let Some(at) = self.views.parked.iter().position(|(id, _)| *id == view) {
             self.views.parked.remove(at);
-        } else if view == self.views.current && !self.views.parked.is_empty() {
-            let (next, parked) = self.views.parked.remove(0);
+        } else if view == self.views.current
+            && let Some(at) = self.views.parked.iter().position(|(_, v)| !v.arriving)
+        {
+            let (next, parked) = self.views.parked.remove(at);
             self.leave_view();
             self.view = parked;
             self.views.current = next;

@@ -163,6 +163,9 @@ pub fn occurrence() -> u64 {
 pub struct Inbox {
     pub items: Vec<Waiting>,
     fresh: Vec<Waiting>,
+    /// What was sent to a window and isn't known to have been written yet. It's kept as what's
+    /// new is, renewed and let go of alike, and is new again if it surely never went (#411).
+    sent: Vec<(Waiting, cellix_wire::Receipt)>,
     /// Asks the person let go of with the row's ×, by their key, while their agent still asks:
     /// kept out until it stops asking, so the list made square with the agents doesn't bring
     /// them back. Each is the question itself: another one under the same key is new.
@@ -296,7 +299,7 @@ impl Inbox {
         }
         self.tabs.remove(&item.key);
         self.items.retain(|w| w.key != item.key);
-        self.fresh.retain(|w| w.key != item.key);
+        self.untell(|w| w.key == item.key);
         self.fresh.push(item.clone());
         self.items.push(item);
     }
@@ -328,7 +331,8 @@ impl Inbox {
             } else {
                 occurrence()
             };
-            if let Some(queued) = self.fresh.iter_mut().find(|row| row.key == prior.key) {
+            let sent = self.sent.iter_mut().map(|(row, _)| row);
+            for queued in (self.fresh.iter_mut().chain(sent)).filter(|row| row.key == prior.key) {
                 *queued = item.clone();
             }
             *prior = item;
@@ -340,7 +344,11 @@ impl Inbox {
     /// Gives what waits under `key` the occurrence `to`, as its owner renews it when the request
     /// changes in what an answer would allow, while its row reads the same (#172).
     pub fn renew(&mut self, key: &str, to: u64) {
-        for item in (self.items.iter_mut()).chain(self.fresh.iter_mut()) {
+        let sent = self.sent.iter_mut().map(|(item, _)| item);
+        for item in (self.items.iter_mut())
+            .chain(self.fresh.iter_mut())
+            .chain(sent)
+        {
             if item.key == key {
                 item.occurrence = to;
             }
@@ -350,13 +358,13 @@ impl Inbox {
     /// Takes away what's been dealt with, before it's told if it hasn't been yet.
     pub fn drop_key(&mut self, key: &str) {
         self.items.retain(|w| w.key != key);
-        self.fresh.retain(|w| w.key != key);
+        self.untell(|w| w.key == key);
     }
 
     /// Clear finished: lets go of all that's news, and keeps what needs the person.
     pub fn clear_finished(&mut self) {
         self.items.retain(|w| !w.clears());
-        self.fresh.retain(|w| !w.clears());
+        self.untell(Waiting::clears);
     }
 
     /// Lets go of what's under `key` at the person's word, only while it's the `occurrence`
@@ -385,18 +393,40 @@ impl Inbox {
             .map(|w| w.key.clone())
             .collect();
         self.items.retain(|w| !gone.contains(&w.key));
-        self.fresh.retain(|w| !gone.contains(&w.key));
+        self.untell(|w| gone.contains(&w.key));
         self.items.iter().filter(|w| w.clears()).count()
     }
 
     pub fn drop_kind(&mut self, kind: Kind) {
         self.items.retain(|w| w.kind != kind);
-        self.fresh.retain(|w| w.kind != kind);
+        self.untell(|w| w.kind == kind);
     }
 
-    /// What's new since this was last asked.
+    /// Nobody is told any more of what `is` names, nor told again.
+    fn untell(&mut self, is: impl Fn(&Waiting) -> bool) {
+        self.fresh.retain(|w| !is(w));
+        self.sent.retain(|(w, _)| !is(w));
+    }
+
+    /// `item` was sent to a window: if that surely never went, it's new again.
+    pub fn sent(&mut self, item: Waiting, receipt: cellix_wire::Receipt) {
+        self.sent.push((item, receipt));
+    }
+
+    /// What's new since this was last asked, first what was sent to a window and never went.
     pub fn take_fresh(&mut self) -> Vec<Waiting> {
-        std::mem::take(&mut self.fresh)
+        use cellix_wire::Went;
+        let mut fresh = Vec::new();
+        self.sent.retain(|(item, receipt)| match receipt.went() {
+            Went::Waiting => true,
+            Went::Written => false,
+            Went::Failed => {
+                fresh.push(item.clone());
+                false
+            }
+        });
+        fresh.append(&mut self.fresh);
+        fresh
     }
 
     pub fn has(&self, key: &str) -> bool {
@@ -634,6 +664,42 @@ mod tests {
         inbox.drop_key("c");
         assert!(inbox.take_fresh().is_empty(), "gone before it was told");
         assert!(!inbox.has("c"));
+    }
+
+    /// What was sent and surely never went is new again as it stands now: renewed, or said
+    /// anew by its agent, and not once it's dealt with (#411).
+    #[test]
+    fn what_never_went_is_new_again_as_it_stands() {
+        use cellix_wire::{Receipt, Went};
+        let send = |inbox: &mut Inbox| {
+            let receipt = Receipt::new(Went::Waiting);
+            for item in inbox.take_fresh() {
+                inbox.sent(item, receipt.clone());
+            }
+            receipt
+        };
+        let mut inbox = Inbox::default();
+        inbox.note(item("a"));
+        inbox.note(item("b"));
+        inbox.note(item("c"));
+        let receipt = send(&mut inbox);
+        assert!(inbox.take_fresh().is_empty(), "nothing is known of it yet");
+        inbox.renew("a", 77);
+        let mut other = item("b");
+        other.title = "b asks another thing".into();
+        inbox.note_question(other, None, None);
+        inbox.drop_key("c");
+        assert!(inbox.take_fresh().is_empty(), "none of that is news");
+        receipt.settle(Went::Failed);
+        let again = inbox.take_fresh();
+        assert_eq!(again.len(), 2, "{again:?}");
+        assert!(again.iter().all(|item| inbox.items.contains(item)));
+        assert_eq!(again[0].occurrence, 77);
+        assert!(inbox.take_fresh().is_empty(), "once");
+
+        inbox.note(item("d"));
+        send(&mut inbox).settle(Went::Written);
+        assert!(inbox.take_fresh().is_empty(), "it went");
     }
 
     #[test]

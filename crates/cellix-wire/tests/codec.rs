@@ -938,3 +938,76 @@ fn a_summary_says_memory_is_short_to_old_and_new_peers_alike() {
     let older: Older = rmp_serde::from_slice(&cellix_wire::encode(&said).unwrap()).unwrap();
     assert_eq!(older.title, said.title);
 }
+
+/// Once a write has failed nothing more is written, which would wait as long again and couldn't
+/// be read; and a message whose bytes all went isn't said to have failed (#411).
+#[test]
+fn a_stream_that_failed_is_written_to_no_more() {
+    use cellix_wire::Went;
+    use std::io::{self, Write};
+    use std::sync::Mutex;
+    #[derive(Default)]
+    struct Tries {
+        writes: usize,
+        writes_fail: bool,
+        flush_fails: bool,
+    }
+    struct Failing(Arc<Mutex<Tries>>);
+    impl Write for Failing {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            let mut tries = self.0.lock().unwrap();
+            tries.writes += 1;
+            match tries.writes_fail {
+                true => Err(io::ErrorKind::WouldBlock.into()),
+                false => Ok(bytes.len()),
+            }
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            match self.0.lock().unwrap().flush_fails {
+                true => Err(io::ErrorKind::BrokenPipe.into()),
+                false => Ok(()),
+            }
+        }
+    }
+    let msg = ServerMsg::Clipboard("copied".into());
+    for flush in [false, true] {
+        let tries = Arc::new(Mutex::new(Tries::default()));
+        let mut server: Stream<ServerMsg, ClientMsg> = Stream::new(
+            std::io::empty(),
+            Failing(tries.clone()),
+            StreamOptions::default(),
+        );
+        server.send(&msg).unwrap();
+        let first = server.receipt();
+        assert_eq!(first.went(), Went::Written);
+        tries.lock().unwrap().writes_fail = !flush;
+        tries.lock().unwrap().flush_fails = flush;
+        server.send(&msg).unwrap_err();
+        let whole = if flush { Went::Written } else { Went::Failed };
+        assert_eq!(server.receipt().went(), whole, "flush {flush}");
+        let writes = tries.lock().unwrap().writes;
+        server.send(&msg).unwrap_err();
+        server.send_bytes(b"more").unwrap_err();
+        assert_eq!(server.receipt().went(), Went::Failed);
+        assert_eq!(tries.lock().unwrap().writes, writes, "written to no more");
+        assert_eq!(first.went(), Went::Written, "what went stays so");
+    }
+
+    // One too large is never written. The next ones are, as a window whose paste was too large
+    // still has its keys taken, but none is said to have gone with all before it.
+    let tries = Arc::new(Mutex::new(Tries::default()));
+    let options = StreamOptions::default();
+    let stream: Stream<ServerMsg, ClientMsg> =
+        Stream::new(std::io::empty(), Failing(tries.clone()), options);
+    let (pipe, _other) = Pipe::pair();
+    let large = vec![0; cellix_wire::MAX_FRAME as usize + 1];
+    for mut conn in [Box::new(stream) as cellix_wire::ServerConn, pipe] {
+        conn.send(&msg).unwrap();
+        assert_eq!(conn.receipt().went(), Went::Written);
+        conn.send_bytes(&large).unwrap_err();
+        assert_eq!(conn.receipt().went(), Went::Failed);
+        conn.send(&msg).unwrap();
+        assert_eq!(conn.receipt().went(), Went::Failed);
+    }
+    assert_eq!(tries.lock().unwrap().writes, 2);
+}

@@ -9012,6 +9012,18 @@ A new window without input ranks behind one the person used. A disconnected
 window falls out of the order. The most recent surviving window gets the
 notification. If it is in front or has notifications off, the inbox suffices.
 The server never posts an operating system banner on the person's behalf.
+A window that's slow to read is still the last one to act: a Notify it may not
+have had yet passes to another only once it surely never went, and only while
+its item stands in the inbox as it was (#411).
+
+A window that attaches is no client until its greeting has been written whole
+(`Core::arrive`). Until then it takes nothing from an earlier connection of its
+own, no other window counts it, and the workspace's stand-in view stays. Of two
+comings of one window the newer connection stays, whichever `Hello` or greeting
+comes first. One that has gone again never takes the place of one that hasn't,
+there or still coming (#411), and what it had sent isn't heard: the live one is
+the one the person has (`Client::rank`). A client that goes after it was let in
+is heard to its end.
 
 Wire 1.10 sends Notify to that connection and marks the corresponding
 keys in its next Summary. Terminal clients use Notify. Desktop coalesces

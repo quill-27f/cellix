@@ -3,9 +3,10 @@
 use super::*;
 use cellix_wire::{ClientConn, Display, Pipe};
 #[cfg(unix)]
+use std::sync::atomic::AtomicBool;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
 };
 
 fn hello(major: u16, runtime: Option<&str>, size: (u16, u16)) -> ClientMsg {
@@ -6934,4 +6935,796 @@ impl Stopping {
         kept.filter_map(|folder| std::fs::read_to_string(folder.path().join("ran-on")).ok())
             .collect()
     }
+}
+
+/// A server's end whose messages reach the client only as the test lets them (`Holder`).
+struct Slow(std::rc::Rc<std::cell::RefCell<SlowEnd>>);
+
+struct SlowEnd {
+    conn: cellix_wire::ServerConn,
+    holds: bool,
+    waiting: std::collections::VecDeque<(ServerMsg, cellix_wire::Receipt)>,
+    last: cellix_wire::Receipt,
+    failed: bool,
+    /// Its input has ended, though it may still read, as the stdio bridge does.
+    gone: bool,
+    /// It goes as soon as it's been asked this many times more whether it has.
+    goes_after: Option<usize>,
+    /// And all it sent before that has been taken.
+    drained: bool,
+    /// The next message goes whole, and what comes after its bytes fails.
+    unsure: bool,
+}
+
+/// What the test holds that end by.
+#[derive(Clone)]
+struct Holder(std::rc::Rc<std::cell::RefCell<SlowEnd>>);
+
+impl Holder {
+    fn hold(&self) {
+        self.0.borrow_mut().holds = true;
+    }
+
+    /// Lets the next `n` messages through.
+    fn through(&self, n: usize) {
+        let mut end = self.0.borrow_mut();
+        for _ in 0..n {
+            let (msg, receipt) = end.waiting.pop_front().expect("SET-UP: a message waits");
+            end.conn.send(&msg).unwrap();
+            receipt.settle(cellix_wire::Went::Written);
+        }
+    }
+
+    /// Lets through all that waits, and what's sent after it.
+    fn release(&self) {
+        let waits = self.waits();
+        self.through(waits);
+        self.0.borrow_mut().holds = false;
+    }
+
+    fn waits(&self) -> usize {
+        self.0.borrow().waiting.len()
+    }
+
+    /// The write under way fails, and so all that waits.
+    fn fail(&self) {
+        let mut end = self.0.borrow_mut();
+        end.failed = true;
+        for (_, receipt) in end.waiting.drain(..) {
+            receipt.settle(cellix_wire::Went::Failed);
+        }
+    }
+
+    fn goes(&self) {
+        self.0.borrow_mut().gone = true;
+    }
+
+    /// It goes right after it has been asked once whether it has.
+    fn goes_once_asked(&self) {
+        self.0.borrow_mut().goes_after = Some(1);
+    }
+
+    fn unsure(&self) {
+        self.0.borrow_mut().unsure = true;
+    }
+}
+
+impl cellix_wire::Conn<ServerMsg, ClientMsg> for Slow {
+    fn set_deflate(&mut self, deflate: bool) {
+        self.0.borrow_mut().conn.set_deflate(deflate);
+    }
+
+    fn enable_grid_history(&mut self) {
+        self.0.borrow_mut().conn.enable_grid_history();
+    }
+
+    fn send(&mut self, msg: &ServerMsg) -> io::Result<()> {
+        use cellix_wire::{Receipt, Went};
+        let mut end = self.0.borrow_mut();
+        if end.failed {
+            end.last = Receipt::new(Went::Failed);
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        if end.holds {
+            end.last = Receipt::new(Went::Waiting);
+            let receipt = end.last.clone();
+            end.waiting.push_back((msg.clone(), receipt));
+            return Ok(());
+        }
+        end.conn.send(msg)?;
+        end.last = end.conn.receipt();
+        if std::mem::take(&mut end.unsure) {
+            end.failed = true;
+            return Err(io::ErrorKind::BrokenPipe.into());
+        }
+        Ok(())
+    }
+
+    fn send_bytes(&mut self, _: &[u8]) -> io::Result<()> {
+        unreachable!("a server sends none by itself")
+    }
+
+    fn receipt(&self) -> cellix_wire::Receipt {
+        self.0.borrow().last.clone()
+    }
+
+    fn try_recv(&mut self) -> Option<ClientMsg> {
+        let mut end = self.0.borrow_mut();
+        let msg = end.conn.try_recv();
+        end.drained = end.gone && msg.is_none();
+        msg
+    }
+
+    fn closed(&self) -> bool {
+        let end = self.0.borrow();
+        end.drained || end.conn.closed()
+    }
+
+    fn gone(&self) -> bool {
+        let mut end = self.0.borrow_mut();
+        let gone = end.failed || end.gone || end.conn.gone();
+        if let Some(left) = end.goes_after {
+            end.goes_after = left.checked_sub(1);
+            end.gone |= left == 1;
+        }
+        gone
+    }
+}
+
+/// Such an end, which holds from the first message if `holds`, its client's, and the test's hold.
+fn slow_pipe(holds: bool) -> (Slow, ClientConn, Holder) {
+    let (conn, client) = Pipe::pair();
+    let end = std::rc::Rc::new(std::cell::RefCell::new(SlowEnd {
+        conn,
+        holds,
+        waiting: Default::default(),
+        last: cellix_wire::Receipt::new(cellix_wire::Went::Written),
+        failed: false,
+        gone: false,
+        goes_after: None,
+        drained: false,
+        unsure: false,
+    }));
+    (Slow(end.clone()), client, Holder(end))
+}
+
+fn say_hello(client: &mut ClientConn, window: Option<u64>, state: bool) {
+    let mut said = hello(cellix_wire::MAJOR, None, (80, 24));
+    if let ClientMsg::Hello(hello) = &mut said {
+        hello.display.window = window;
+        if state {
+            hello.caps.state = cellix_wire::state::VERSION;
+        }
+    }
+    client.send(&said).unwrap();
+}
+
+/// Connects `window` on such an end, its `Hello` said.
+fn connect_slowly(
+    core: &mut Core,
+    window: Option<u64>,
+    state: bool,
+    holds: bool,
+) -> (ClientConn, Holder) {
+    let (end, mut client, holder) = slow_pipe(holds);
+    say_hello(&mut client, window, state);
+    core.connect(Box::new(end)).unwrap();
+    (client, holder)
+}
+
+fn type_in(window: &mut ClientConn, c: char) {
+    let key = cellix_wire::Input::Key {
+        key: cellix_wire::Key::Char(c),
+        mods: cellix_wire::Mods::default(),
+        repeat: false,
+    };
+    window.send(&ClientMsg::Input(key)).unwrap();
+}
+
+/// A core with a file open that keys go to.
+fn core_with_a_file() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = core();
+    let path = dunce::canonicalize(dir.path()).unwrap().join("notes.txt");
+    core.app_mut().open(&path).unwrap();
+    core.app_mut().keep_keys_in_file();
+    (dir, core)
+}
+
+/// Types `c` in `window` and says whether its screen shows `text` after one step.
+fn shows_typed(
+    core: &mut Core,
+    now: Instant,
+    window: &mut ClientConn,
+    held: &mut Held,
+    c: char,
+    text: &str,
+) -> bool {
+    type_in(window, c);
+    assert!(!core.step(now).ended);
+    held.take(window, true);
+    text_of(held.mirror.grid()).contains(text)
+}
+
+/// A window that comes back keeps the place its earlier connection has until its greeting has
+/// reached it whole: one whose greeting fails, at whichever message, takes nothing from the
+/// earlier one, and one that has it takes its place (#411).
+#[test]
+fn a_window_coming_back_replaces_the_earlier_one_only_once_its_greeted() {
+    for (state, messages) in [(false, 2), (true, 4)] {
+        for written in 0..messages {
+            let case = format!("state {state}, {written} written");
+            let (_dir, mut core) = core_with_a_file();
+            let count = Arc::new(AtomicUsize::new(2));
+            core.count_in(count.clone());
+            let now = Instant::now();
+            let (mut earlier, _) = connect_slowly(&mut core, Some(7), false, false);
+            core.step(now);
+            let mut held = Held::default();
+            held.take(&mut earlier, true);
+            let (_coming, holder) = connect_slowly(&mut core, Some(7), state, true);
+            assert_eq!(holder.waits(), messages, "{case}: its greeting");
+            holder.through(written);
+            assert!(!core.step(now + TICK).ended);
+            assert_eq!((core.clients.len(), core.arriving.len()), (1, 1), "{case}");
+            assert_eq!(core.app.other_views_staying(), 0, "{case}: no window yet");
+            holder.fail();
+            let now = now + 2 * TICK;
+            assert!(
+                shows_typed(&mut core, now, &mut earlier, &mut held, 'z', "zone"),
+                "{case}: the earlier one works on"
+            );
+            assert!(core.arriving.is_empty(), "{case}: let go of");
+            assert_eq!(count.load(Ordering::SeqCst), 1, "{case}: counted out");
+        }
+        let (_dir, mut core) = core_with_a_file();
+        let now = Instant::now();
+        let (mut earlier, _) = connect_slowly(&mut core, Some(7), false, false);
+        let (_coming, holder) = connect_slowly(&mut core, Some(7), state, true);
+        holder.through(messages);
+        // Nothing else happens, and the turn takes it in.
+        core.step(now + TICK);
+        assert!(core.arriving.is_empty(), "state {state}: it's in");
+        assert_eq!(core.clients.len(), 1, "state {state}: in its place");
+        assert_eq!(core.clients[0].state.is_some(), state);
+        while earlier.try_recv().is_some() {}
+        assert!(earlier.closed(), "state {state}: the earlier one is let go");
+    }
+}
+
+/// Two comings of one window may have their greetings in the other order: the newer one stays.
+/// A newer one that fails puts out no window that's there (codex-review, #411).
+#[test]
+fn of_two_comings_of_one_window_the_newer_stays() {
+    let (_dir, mut core) = core_with_a_file();
+    let now = Instant::now();
+    let (_older, first) = connect_slowly(&mut core, Some(7), false, true);
+    let (mut newer, _) = connect_slowly(&mut core, Some(7), false, false);
+    let mut held = Held::default();
+    assert!(shows_typed(
+        &mut core, now, &mut newer, &mut held, 'z', "zone"
+    ));
+    assert!(core.arriving.is_empty(), "the older one isn't waited for");
+    first.release();
+    let now = now + TICK;
+    assert!(
+        shows_typed(&mut core, now, &mut newer, &mut held, 'q', "zqone"),
+        "the newer one stays, though the older one's greeting ended after it"
+    );
+    assert_eq!(core.clients.len(), 1);
+
+    let (_newest, third) = connect_slowly(&mut core, Some(7), false, true);
+    third.fail();
+    let now = now + TICK;
+    assert!(
+        shows_typed(&mut core, now, &mut newer, &mut held, 'k', "zqkone"),
+        "one that fails puts out nobody"
+    );
+    assert_eq!((core.clients.len(), core.arriving.len()), (1, 0));
+}
+
+/// A connection that came first and says who it is only once a newer one of its window is there
+/// takes nothing from that one, nor a key it has just sent. A newer one that still waits for its
+/// greeting rules out nobody (codex-review on b1b1a3694).
+#[test]
+fn a_late_hello_never_puts_out_a_newer_connection_of_its_window() {
+    let late = |client: &mut ClientConn| say_hello(client, Some(7), false);
+    let (_dir, mut core) = core_with_a_file();
+    let count = Arc::new(AtomicUsize::new(2));
+    core.count_in(count.clone());
+    let now = Instant::now();
+    let (first, mut older) = Pipe::pair();
+    core.connect(first).unwrap();
+    let (mut newer, _) = connect_slowly(&mut core, Some(7), false, false);
+    core.step(now);
+    let mut held = Held::default();
+    held.take(&mut newer, true);
+    let sizing = core.app.sizing_view();
+    // Both in one turn: the key waits, and the late one is greeted before it's heard.
+    late(&mut older);
+    let now = now + TICK;
+    assert!(
+        shows_typed(&mut core, now, &mut newer, &mut held, 'z', "zone"),
+        "the newer one stays, and its key counts"
+    );
+    assert_eq!((core.clients.len(), core.arriving.len()), (1, 0));
+    assert_eq!(core.app.sizing_view(), sizing);
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    while older.try_recv().is_some() {}
+    assert!(older.closed(), "the late one is let go");
+
+    let (_dir, mut core) = core_with_a_file();
+    let (first, mut older) = Pipe::pair();
+    core.connect(first).unwrap();
+    let (_newer, _holder) = connect_slowly(&mut core, Some(7), false, true);
+    late(&mut older);
+    let mut held = Held::default();
+    assert!(
+        shows_typed(&mut core, now, &mut older, &mut held, 'z', "zone"),
+        "one that isn't there yet rules out nobody"
+    );
+    assert_eq!((core.clients.len(), core.arriving.len()), (1, 1));
+}
+
+/// A window that comes back and has gone again by the time its greeting is written puts out
+/// nobody, whether its end or its greeting was seen first (codex-review on b1b1a3694).
+#[test]
+fn a_coming_back_that_has_gone_again_leaves_the_window_thats_there() {
+    for seen_going in [false, true] {
+        let (_dir, mut core) = core_with_a_file();
+        let count = Arc::new(AtomicUsize::new(2));
+        core.count_in(count.clone());
+        let now = Instant::now();
+        let (mut there, _) = connect_slowly(&mut core, Some(7), false, false);
+        core.step(now);
+        let mut held = Held::default();
+        held.take(&mut there, true);
+        let sizing = core.app.sizing_view();
+        let (_coming, holder) = connect_slowly(&mut core, Some(7), false, true);
+        holder.goes();
+        if seen_going {
+            core.step(now + TICK);
+            assert!(core.arriving.is_empty(), "let go of as it went");
+        } else {
+            holder.release();
+        }
+        let now = now + 2 * TICK;
+        assert!(
+            shows_typed(&mut core, now, &mut there, &mut held, 'z', "zone"),
+            "seen going first {seen_going}: the one that's there works on"
+        );
+        assert_eq!((core.clients.len(), core.arriving.len()), (1, 0));
+        assert_eq!(core.app.sizing_view(), sizing);
+        assert_eq!(count.load(Ordering::SeqCst), 1);
+    }
+}
+
+/// Of two comings of one window with nobody there yet, one that has gone again never takes the
+/// place of the one that hasn't: not where that one's greeting still waits, whichever came first
+/// and whether or not a turn went by between, nor where its `Hello` comes after (codex-review on
+/// 2b9613af7).
+#[test]
+fn one_that_has_gone_never_supersedes_a_live_coming_of_its_window() {
+    for (live_first, turn_between) in [(true, false), (true, true), (false, false), (false, true)] {
+        let case = format!("live first {live_first}, a turn between {turn_between}");
+        let (_dir, mut core) = core_with_a_file();
+        let count = Arc::new(AtomicUsize::new(2));
+        core.count_in(count.clone());
+        let mut now = Instant::now();
+        let mut both = [(); 2].map(|()| connect_slowly(&mut core, Some(7), false, true));
+        let live = usize::from(!live_first);
+        let view = core.arriving[live].client.view;
+        type_in(&mut both[live].0, 'q');
+        both[1 - live].1.goes();
+        if turn_between {
+            now += TICK;
+            core.step(now);
+        }
+        both[1 - live].1.release();
+        now += TICK;
+        core.step(now);
+        assert_eq!((core.clients.len(), core.arriving.len()), (0, 1), "{case}");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{case}");
+        both[live].1.release();
+        now += TICK;
+        let mut held = Held::default();
+        assert!(
+            shows_typed(&mut core, now, &mut both[live].0, &mut held, 'z', "qzone"),
+            "{case}: the key that waited, and the next"
+        );
+        assert_eq!((core.clients.len(), core.arriving.len()), (1, 0), "{case}");
+        assert_eq!(core.clients[0].view, view, "{case}");
+        assert_eq!(core.app.sizing_view(), view, "{case}");
+        assert_eq!(count.load(Ordering::SeqCst), 1, "{case}");
+    }
+
+    // The gone one was let in, as nobody else was there. What it sent is still heard, and the
+    // one whose `Hello` comes only now takes its place.
+    let (_dir, mut core) = core_with_a_file();
+    let count = Arc::new(AtomicUsize::new(2));
+    core.count_in(count.clone());
+    let (first, mut older) = Pipe::pair();
+    core.connect(first).unwrap();
+    let (mut newer, holder) = connect_slowly(&mut core, Some(7), false, false);
+    assert_eq!(core.clients.len(), 1, "SET-UP: let in");
+    type_in(&mut newer, 'q');
+    holder.goes();
+    say_hello(&mut older, Some(7), false);
+    let mut held = Held::default();
+    let now = Instant::now();
+    assert!(
+        shows_typed(&mut core, now, &mut older, &mut held, 'z', "qzone"),
+        "{}",
+        text_of(held.mirror.grid())
+    );
+    assert_eq!((core.clients.len(), core.arriving.len()), (1, 0));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}
+
+/// Which of two connections of a window stays is decided in one look. One that goes right after
+/// it was looked at, before anything came of that, changes nothing: only the one decided for is
+/// ever heard, never both (codex-review on e94f4dd86).
+#[test]
+fn one_that_goes_as_its_decided_never_has_both_of_a_window_heard() {
+    #[derive(Debug, PartialEq)]
+    enum Goes {
+        NewerBefore,
+        NewerAsDecided,
+        OlderAsDecided,
+    }
+    for goes in [
+        Goes::NewerBefore,
+        Goes::NewerAsDecided,
+        Goes::OlderAsDecided,
+    ] {
+        let (_dir, mut core) = core_with_a_file();
+        let count = Arc::new(AtomicUsize::new(3));
+        core.count_in(count.clone());
+        let mut now = Instant::now();
+        let mut watcher = attach(&mut core, (80, 24));
+        let (mut older, first) = connect_slowly(&mut core, Some(7), false, false);
+        core.step(now);
+        let (mut newer, second) = connect_slowly(&mut core, Some(7), false, true);
+        type_in(&mut older, 'q');
+        type_in(&mut newer, 'k');
+        match goes {
+            Goes::NewerBefore => second.goes(),
+            Goes::NewerAsDecided => second.goes_once_asked(),
+            Goes::OlderAsDecided => first.goes_once_asked(),
+        }
+        second.release();
+        let mut held = Held::default();
+        for _ in 0..3 {
+            now += TICK;
+            core.step(now);
+            held.take(&mut watcher, true);
+        }
+        let text = text_of(held.mirror.grid());
+        let (heard, left) = match goes {
+            Goes::NewerBefore => ("qone", 2),
+            Goes::NewerAsDecided => ("kone", 1),
+            Goes::OlderAsDecided => ("kone", 2),
+        };
+        assert!(text.contains(heard), "{goes:?}: {text}");
+        for both in ["qkone", "kqone"] {
+            assert!(!text.contains(both), "{goes:?}: both were heard");
+        }
+        assert_eq!(
+            (core.clients.len(), core.arriving.len()),
+            (left, 0),
+            "{goes:?}"
+        );
+        assert_eq!(count.load(Ordering::SeqCst), left, "{goes:?}");
+    }
+}
+
+/// Two connections of one window, in every order in which each says hello and has its greeting,
+/// and one of them may go: with and without a turn after each step, and with and without an
+/// earlier connection at work. The one left is always the one that lives, or the newer of two
+/// that do, and the key it sent with its `Hello` is heard. Nobody is left only where the newer
+/// one was let in while it lived, with the older one there to be let go of, and went after
+/// (claude-1, #411).
+#[test]
+fn whatever_the_order_the_live_and_newer_connection_of_a_window_stays() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Step {
+        Hello(usize),
+        Greeted(usize),
+        Goes(usize),
+    }
+    use Step::*;
+    // Every order of `left` after `done` in which a connection says hello before all else.
+    fn orders(done: &[Step], left: &[Step], all: &mut Vec<Vec<Step>>) {
+        if left.is_empty() {
+            all.push(done.to_vec());
+        }
+        for (at, step) in left.iter().enumerate() {
+            let (Hello(who) | Greeted(who) | Goes(who)) = *step;
+            if *step == Hello(who) || done.contains(&Hello(who)) {
+                let mut rest = left.to_vec();
+                rest.remove(at);
+                orders(&[done, &[*step]].concat(), &rest, all);
+            }
+        }
+    }
+    let (mut cases, mut nobody) = (0, 0);
+    for goes in [None, Some(0), Some(1)] {
+        let mut steps = vec![Hello(0), Hello(1), Greeted(0), Greeted(1)];
+        steps.extend(goes.map(Goes));
+        let mut all = Vec::new();
+        orders(&[], &steps, &mut all);
+        let stays = if goes == Some(1) { 0 } else { 1 };
+        for (order, turns, earlier) in (all.iter())
+            .flat_map(|order| [false, true].map(|turns| (order, turns)))
+            .flat_map(|(order, turns)| [false, true].map(|there| (order, turns, there)))
+        {
+            cases += 1;
+            let case = format!("{order:?}, a turn after each {turns}, one at work {earlier}");
+            let (_dir, mut core) = core_with_a_file();
+            let count = Arc::new(AtomicUsize::new(2 + usize::from(earlier)));
+            core.count_in(count.clone());
+            let mut now = Instant::now();
+            let _there = earlier.then(|| connect_slowly(&mut core, Some(7), false, false));
+            let mut both = [(); 2].map(|()| {
+                let (end, client, holder) = slow_pipe(true);
+                core.connect(Box::new(end)).unwrap();
+                (client, holder)
+            });
+            for step in order {
+                match *step {
+                    Hello(who) => {
+                        say_hello(&mut both[who].0, Some(7), false);
+                        type_in(&mut both[who].0, ['a', 'b'][who]);
+                    }
+                    Greeted(who) => both[who].1.release(),
+                    Goes(who) => both[who].1.goes(),
+                }
+                if turns {
+                    now += TICK;
+                    core.step(now);
+                }
+            }
+            // Nobody left is right here: the newer one lived as it took the place, so the older one
+            // was let go of then, and a window whose connection goes comes back by itself. Only
+            // a turn between lets the newer one in before it goes.
+            let at = |step| order.iter().position(|s| *s == step).unwrap();
+            let let_in = at(Hello(1)).max(at(Greeted(1)));
+            let lost = turns
+                && goes == Some(1)
+                && let_in < at(Goes(1))
+                && (at(Hello(0)) < let_in || at(Greeted(0)) < at(Goes(1)));
+            if lost {
+                now += TICK;
+                core.step(now);
+                assert_eq!((core.clients.len(), core.arriving.len()), (0, 0), "{case}");
+                assert_eq!(count.load(Ordering::SeqCst), 0, "{case}");
+                nobody += 1;
+                continue;
+            }
+            let mut held = Held::default();
+            for _ in 0..2 {
+                now += TICK;
+                core.step(now);
+                held.take(&mut both[stays].0, true);
+            }
+            now += TICK;
+            let c = ['a', 'b'][stays];
+            type_in(&mut both[stays].0, 'z');
+            core.step(now);
+            held.take(&mut both[stays].0, true);
+            let text = text_of(held.mirror.grid());
+            let line = text
+                .lines()
+                .find(|l| l.contains("zone"))
+                .unwrap_or_default();
+            assert!(line.contains(c), "{case}: the key {c} and then z: {text}");
+            assert_eq!((core.clients.len(), core.arriving.len()), (1, 0), "{case}");
+            assert_eq!(core.clients[0].view, core.app.sizing_view(), "{case}");
+            assert_eq!(core.app.other_views_staying(), 0, "{case}");
+            assert_eq!(count.load(Ordering::SeqCst), 1, "{case}");
+        }
+    }
+    assert_eq!(cases, (6 + 20 + 20) * 4, "every order was tried");
+    assert_eq!(nobody, 8 * 2, "with and without one at work");
+}
+
+/// While a window is coming it counts for nothing: the last one that goes leaves the workspace's
+/// own view, not the coming one's, and nobody is welcomed back before it's there (#411).
+#[test]
+fn a_window_coming_never_stands_in_for_one_that_went() {
+    let (_dir, mut core) = core_with_a_file();
+    let now = Instant::now();
+    let last = attach(&mut core, (80, 24));
+    core.step(now);
+    let (_coming, holder) = connect_slowly(&mut core, None, false, true);
+    let view = core.arriving[0].client.view;
+    let sizing = core.app.sizing_view();
+    drop(last);
+    core.step(now + TICK);
+    assert!(
+        core.clients.is_empty() && core.returning,
+        "the last one went"
+    );
+    assert_eq!(
+        core.app.sizing_view(),
+        sizing,
+        "its view stays the workspace's"
+    );
+    assert_ne!(core.app.sizing_view(), view);
+    holder.fail();
+    core.step(now + 2 * TICK);
+    assert!(core.arriving.is_empty() && core.returning);
+    assert_eq!(core.app.sizing_view(), sizing, "there's always one");
+
+    let (mut next, holder) = connect_slowly(&mut core, None, false, true);
+    let view = core.arriving[0].client.view;
+    holder.release();
+    let mut held = Held::default();
+    let now = now + 3 * TICK;
+    assert!(shows_typed(
+        &mut core, now, &mut next, &mut held, 'z', "zone"
+    ));
+    assert!(!core.returning, "welcomed back");
+    assert_eq!(core.app.sizing_view(), view, "and the stand-in went");
+    assert_eq!(core.app.other_views_staying(), 0);
+}
+
+/// A server that ends says so to a window that's coming too, and counts it out (#411).
+#[test]
+fn a_server_that_ends_says_goodbye_to_a_window_that_is_coming() {
+    let (_dir, mut core) = core();
+    let count = Arc::new(AtomicUsize::new(2));
+    core.count_in(count.clone());
+    let _there = attach(&mut core, (80, 24));
+    let (mut coming, holder) = connect_slowly(&mut core, None, false, true);
+    core.end(ByeReason::Shutdown);
+    holder.release();
+    let mut held = Held::default();
+    held.take(&mut coming, false);
+    assert!(matches!(held.said.last(), Some(ServerMsg::Bye { .. })));
+    assert_eq!(count.load(Ordering::SeqCst), 0);
+}
+
+fn finished(key: &str, title: &str) -> crate::inbox::Waiting {
+    crate::inbox::Waiting {
+        occurrence: 0,
+        kind: crate::inbox::Kind::Finished,
+        key: key.into(),
+        title: title.into(),
+        detail: String::new(),
+        since: Instant::now(),
+        target: crate::inbox::Target::Session(key.into()),
+    }
+}
+
+/// What `window` was notified of, and what its summaries say is its to announce.
+fn told(window: &mut ClientConn) -> (Vec<String>, Vec<String>) {
+    let (mut told, mut announced) = (Vec::new(), Vec::new());
+    while let Some(msg) = window.try_recv() {
+        match msg {
+            ServerMsg::Notify { body, .. } => told.push(body),
+            ServerMsg::Summary(summary) => announced.extend(summary.announce.unwrap_or_default()),
+            _ => {}
+        }
+    }
+    (told, announced)
+}
+
+/// Two windows out of sight, of which the second was used last and is slow from now.
+fn a_slow_one_used_last(core: &mut Core, now: Instant) -> (ClientConn, ClientConn, Holder) {
+    let mut first = attach(core, (80, 24));
+    let (mut slow, holder) = connect_slowly(core, None, false, false);
+    for window in [&mut first, &mut slow] {
+        window.send(&ClientMsg::Focus(false)).unwrap();
+        window
+            .send(&ClientMsg::Input(cellix_wire::Input::Text("x".into())))
+            .unwrap();
+        core.step(now);
+    }
+    told(&mut first);
+    told(&mut slow);
+    holder.hold();
+    (first, slow, holder)
+}
+
+/// A notification stays with the last window to act, however slow it is, and another is told
+/// only where it surely never went, once, if it still stands (#105, #411).
+#[test]
+fn a_notification_passes_on_only_when_it_surely_never_went() {
+    let none = (Vec::<String>::new(), Vec::<String>::new());
+    let one = |body: &str, key: &str| (vec![body.to_string()], vec![key.to_string()]);
+
+    // Slow, and then written: nobody else hears.
+    let (_dir, mut core) = core();
+    let mut now = Instant::now();
+    let (mut first, mut slow, holder) = a_slow_one_used_last(&mut core, now);
+    core.app.inbox.note(finished("a", "A is done"));
+    for _ in 0..4 {
+        now += TICK;
+        core.step(now);
+    }
+    assert_eq!(told(&mut first), none, "it waits with the last to act");
+    holder.release();
+    now += TICK;
+    core.step(now);
+    assert_eq!(told(&mut slow), one("A is done", "a"));
+    assert_eq!(told(&mut first), none);
+
+    // It surely never went: the next one is told, once.
+    let (_dir, mut core) = self::core();
+    let mut now = Instant::now();
+    let (mut first, _slow, holder) = a_slow_one_used_last(&mut core, now);
+    core.app.inbox.note(finished("a", "A is done"));
+    now += TICK;
+    core.step(now);
+    assert_eq!(told(&mut first), none);
+    holder.fail();
+    for _ in 0..4 {
+        now += TICK;
+        core.step(now);
+    }
+    assert_eq!(told(&mut first), one("A is done", "a"), "once");
+
+    // Dealt with meanwhile, and another under the same key: only that one is told.
+    let (_dir, mut core) = self::core();
+    let mut now = Instant::now();
+    let (mut first, _slow, holder) = a_slow_one_used_last(&mut core, now);
+    core.app.inbox.note(finished("a", "A is done"));
+    now += TICK;
+    core.step(now);
+    core.app.inbox.drop_key("a");
+    core.app.inbox.note(finished("a", "A is done again"));
+    holder.fail();
+    for _ in 0..4 {
+        now += TICK;
+        core.step(now);
+    }
+    assert_eq!(told(&mut first), one("A is done again", "a"));
+
+    // Dealt with meanwhile, and nothing else: nobody is told.
+    let (_dir, mut core) = self::core();
+    let mut now = Instant::now();
+    let (mut first, _slow, holder) = a_slow_one_used_last(&mut core, now);
+    core.app.inbox.note(finished("a", "A is done"));
+    now += TICK;
+    core.step(now);
+    core.app.inbox.drop_key("a");
+    holder.fail();
+    now += TICK;
+    core.step(now);
+    assert_eq!(told(&mut first), none);
+
+    // All its bytes went, and what came after them failed: it may have been read.
+    let (_dir, mut core) = self::core();
+    let mut now = Instant::now();
+    let (mut first, mut slow, holder) = a_slow_one_used_last(&mut core, now);
+    now += TICK;
+    core.step(now);
+    holder.release();
+    now += TICK;
+    core.step(now);
+    told(&mut slow);
+    core.app.inbox.note(finished("a", "A is done"));
+    holder.unsure();
+    for _ in 0..4 {
+        now += TICK;
+        core.step(now);
+    }
+    assert_eq!(told(&mut slow).0, ["A is done"], "SET-UP: it's what went");
+    assert_eq!(told(&mut first), none);
+}
+
+/// A slow window that's in front is still the one the person looks at: its inbox suffices, and
+/// nobody else is told (#105, #411).
+#[test]
+fn a_slow_window_in_front_leaves_the_others_quiet() {
+    let (_dir, mut core) = core();
+    let mut now = Instant::now();
+    let (mut first, mut slow, _holder) = a_slow_one_used_last(&mut core, now);
+    slow.send(&ClientMsg::Focus(true)).unwrap();
+    core.app.inbox.note(finished("a", "A is done"));
+    for _ in 0..4 {
+        now += TICK;
+        core.step(now);
+    }
+    assert_eq!(told(&mut first), (vec![], vec![]));
 }
