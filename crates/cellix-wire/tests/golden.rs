@@ -273,6 +273,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_replace())
         .chain(golden_give())
         .chain(golden_problems())
+        .chain(golden_review())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -375,6 +376,7 @@ fn golden_state() -> Vec<Either> {
             ranges: vec![Lines::new(0, 40)],
             need: vec![Lines::new(0, 40)],
             resolution: 0,
+            revision: 0,
         })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
@@ -499,6 +501,7 @@ fn golden_tree() -> Vec<Either> {
             ranges: vec![Lines::new(0, u32::MAX)],
             need: vec![Lines::new(0, u32::MAX)],
             resolution: 0,
+            revision: 0,
         })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
@@ -683,6 +686,7 @@ fn golden_program() -> Vec<Either> {
             ranges: vec![Lines::new(100, 144)],
             need: vec![Lines::new(100, 144)],
             resolution: 0,
+            revision: 0,
         })),
         Either::Server(ServerMsg::Snapshot(Snapshot {
             epoch: 9,
@@ -1406,6 +1410,156 @@ fn golden_problems() -> Vec<Either> {
     }))]
 }
 
+/// Review's diff page in a state window (1.49, #134): its head offered, the window's watch of
+/// its first rows, the rows, an edit that appends one and cuts what's past it, a watch at the
+/// new revision, its colours, and that it went.
+fn golden_review() -> Vec<Either> {
+    use cellix_wire::page::{Edit, Edits, Fill, Head};
+    use cellix_wire::review::{Basis, DiffHead, Hunk, HunkHead, Row, RowKind, Side};
+    use cellix_wire::state::{Change, Delta, Lines, Run, Token, Watch};
+    const PAGE: u64 = 40;
+    let side = |number, text: &str| Side {
+        number,
+        text: text.into(),
+        changed: vec![(0, 3)],
+        moved: false,
+    };
+    let head = |revision, rows, drawn| Head {
+        id: PAGE,
+        revision,
+        rows,
+        of: DiffHead {
+            carried: true,
+            path: "src/main.rs".into(),
+            basis: Basis::Turn {
+                commit: "abc123".into(),
+                until: None,
+            },
+            title: "Since the agent's turn".into(),
+            hunks: vec![HunkHead {
+                hunk: Hunk {
+                    old_start: 0,
+                    old_len: 1,
+                    new_start: 0,
+                    new_len: 2,
+                },
+                label: "fn main() {".into(),
+                kept: false,
+            }],
+            new_lines: 3,
+            drawn,
+        },
+    };
+    let delta = |seq, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: seq - 1,
+            seq,
+            through,
+            changes: vec![change],
+        }))
+    };
+    let watch = |generation, revision| {
+        Either::Client(ClientMsg::Watch(Watch {
+            id: PAGE,
+            generation,
+            ranges: vec![Lines::new(0, 40)],
+            need: vec![Lines::new(0, 40)],
+            resolution: 0,
+            revision,
+        }))
+    };
+    let changed = Row::Line {
+        left: Some(side(1, "    old();")),
+        right: Some(side(1, "    new();")),
+        kind: RowKind::Changed,
+    };
+    let added = Row::Line {
+        left: None,
+        right: Some(side(2, "    more();")),
+        kind: RowKind::Added,
+    };
+    vec![
+        delta(20, 9, Change::DiffHead(Box::new(head(1, 2, 4)))),
+        watch(1, 1),
+        delta(
+            21,
+            9,
+            Change::DiffRows(Fill {
+                reset: 0,
+                id: PAGE,
+                revision: 1,
+                generation: 1,
+                first: 0,
+                rows: vec![(1, Row::Header(0)), (2, changed)],
+            }),
+        ),
+        delta(
+            22,
+            9,
+            Change::DiffEdits(Box::new(Edits {
+                from: 1,
+                edits: vec![Edit::Truncate { rows: 2 }, Edit::Append(vec![(3, added)])],
+                head: head(2, 3, 5),
+            })),
+        ),
+        watch(2, 2),
+        delta(
+            23,
+            10,
+            Change::DiffColours {
+                id: PAGE,
+                revision: 2,
+                rows: vec![(
+                    3,
+                    Vec::new(),
+                    vec![Run {
+                        start: 4,
+                        end: 8,
+                        token: Token::Function,
+                    }],
+                )],
+            },
+        ),
+        delta(24, 10, Change::Gone(PAGE)),
+    ]
+}
+
+/// Rows of a diff page that name the snapshot they follow (1.49, `Fill::reset`), which
+/// `golden_review` leaves out: a server names it in every one it sends.
+#[test]
+fn rows_that_name_their_snapshot_are_written_as_1_49_wrote_them() {
+    use cellix_wire::page::Fill;
+    use cellix_wire::review::Row;
+    use cellix_wire::state::{Change, Delta};
+    let msg = ServerMsg::Delta(Delta {
+        epoch: 9,
+        base: 20,
+        seq: 21,
+        through: 9,
+        changes: vec![Change::DiffRows(Fill {
+            id: 40,
+            revision: 1,
+            generation: 1,
+            reset: 19,
+            first: 0,
+            rows: vec![(1, Row::Header(0))],
+        })],
+    });
+    let mut bytes = Vec::new();
+    cellix_wire::write(&mut bytes, &msg, false).unwrap();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/wire-1.49-reset.bin");
+    if std::env::var("CELLIX_WIRE_BLESS").as_deref() == Ok("1") {
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    let held = std::fs::read(&path).expect("blessed with CELLIX_WIRE_BLESS=1");
+    assert!(held == bytes, "the bytes of `Fill::reset` changed");
+    let cellix_wire::Incoming::Msg(payload) = cellix_wire::read(&mut &held[..]).unwrap() else {
+        panic!("not a message");
+    };
+    assert_eq!(cellix_wire::decode::<ServerMsg>(&payload).unwrap(), msg);
+}
+
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
 /// press on it that changes a setting, another with a word, one on a row by its place with the
 /// revision of the list as it was painted (1.43), its close, and that it went.
@@ -1540,6 +1694,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_replace())
         .chain(golden_give())
         .chain(golden_problems())
+        .chain(golden_review())
         .chain(restart_refused())
     {
         match msg {

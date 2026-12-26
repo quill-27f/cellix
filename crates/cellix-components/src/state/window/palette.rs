@@ -15,10 +15,10 @@ use std::collections::HashMap;
 use cellix_input::{Command, Format as F, Key as InputKey, KeyEvent};
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::settings::SETTINGS_MINOR;
-use cellix_wire::state::{Action, SHELL};
+use cellix_wire::state::{Action, REVIEW_SINCE, SHELL};
 use cellix_wire::{Input, MouseKind};
 
-use crate::commands::{COMMANDS, id_of, on_window, on_workspace};
+use crate::commands::{COMMANDS, id_of, on_review, on_window, on_workspace};
 use crate::field::TextBox;
 use crate::palette::{self, Row, Shown, command_parts, command_rank};
 use crate::theme::Theme;
@@ -33,10 +33,11 @@ pub const RECENTLY_USED: &str = "RECENTLY USED";
 pub const OTHER_COMMANDS: &str = "OTHER COMMANDS";
 
 /// The commands a state window lists.
-fn offered(command: Command, settings: bool) -> bool {
+fn offered(command: Command, settings: bool, review: bool) -> bool {
     use Command::*;
     on_workspace(command)
         || (settings && on_window(command))
+        || (review && on_review(command))
         || matches!(
             command,
             Save | CloseTab
@@ -104,6 +105,8 @@ pub struct Palette {
     used: Vec<Command>,
     /// Whether the server sends the Settings page (1.37), so Open Settings is offered.
     pub settings: bool,
+    /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
+    pub review: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -129,7 +132,9 @@ impl Palette {
             .map(|(label, command)| Entry::Command(label, command))
             .collect();
         let mut rest: Vec<&(&'static str, Command)> = (COMMANDS.iter())
-            .filter(|(_, command)| offered(*command, self.settings) && !self.used.contains(command))
+            .filter(|(_, command)| {
+                offered(*command, self.settings, self.review) && !self.used.contains(command)
+            })
             .collect();
         rest.sort_by_cached_key(|(label, _)| label.to_lowercase());
         let mut items = Vec::new();
@@ -408,14 +413,18 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
-        if !offered(command, replica.minor >= SETTINGS_MINOR) {
+        let review = replica.minor >= REVIEW_SINCE;
+        if !offered(command, replica.minor >= SETTINGS_MINOR, review) {
             return None;
+        }
+        if let Some(out) = self.kept_from_file(replica, command) {
+            return Some(out);
         }
         Some(match command {
             Command::FindInFile => self.open_find(replica),
             Command::ReplaceInFile => self.open_replace(replica),
             Command::SelectAll => {
-                match self.active().map(|id| self.shown(replica, id)) {
+                match self.file().map(|id| self.shown(replica, id)) {
                     Some(Some(doc)) if doc.known => self.panes[self.focus].select_all(&doc),
                     // Its head isn't here yet: Select All waits for it, as typing does.
                     Some(_) => self.blocked = true,
@@ -431,15 +440,38 @@ impl Window {
             }
             _ => match id_of(command) {
                 Some(id) => {
-                    let target = if on_workspace(command) || on_window(command) {
-                        SHELL
-                    } else {
-                        self.active().unwrap_or(SHELL)
-                    };
+                    let target =
+                        if on_workspace(command) || on_window(command) || on_review(command) {
+                            SHELL
+                        } else {
+                            self.file().unwrap_or(SHELL)
+                        };
                     self.act_on(replica, target, Action::Command(id.into()))
                 }
                 None => Vec::new(),
             },
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::{Runs, runs};
+
+    /// What the palette lists, the window does itself or the server's table lets through: one
+    /// listed that the server refuses would be a row that never works.
+    #[test]
+    fn the_server_takes_every_command_a_state_window_lists() {
+        use Command::*;
+        for (title, command) in COMMANDS.iter().filter(|(_, c)| offered(*c, true, true)) {
+            let itself = matches!(
+                command,
+                FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab
+            );
+            let runs = runs(*command);
+            assert_eq!(itself, runs == Runs::Nowhere, "{title}");
+            assert_ne!(runs, Runs::Unseen, "{title}");
+        }
     }
 }

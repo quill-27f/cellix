@@ -1136,3 +1136,188 @@ fn keeps_up_with_a_fast_wheel_run() {
         report.iter().map(|(_, line)| line).collect::<Vec<_>>()
     );
 }
+
+/// Desktop's Compass page follows the server's view by what a summary says anew (#134's 23).
+/// The view hands each summary on, so an unchanged one that was on its way when the person
+/// closed the page doesn't bring it back; over a new link it follows the server again. While
+/// the page is up a picture, a path or a drop is kept from the file, and said.
+#[cfg(unix)]
+#[test]
+fn desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_it() {
+    use cellix_wire::{Dropped, Input, Key, Mods, Paste, Picture, Summary, WireCommand};
+    use std::os::unix::net::UnixStream;
+    let ctx = Context::default();
+    let mut view = offering();
+    let connect = |view: &mut CellixView, generation: u64| {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let link = Link::over(
+            client.try_clone().unwrap(),
+            client,
+            generation,
+            view.options(false),
+            view.waker(),
+        );
+        view.connect(link, None);
+        assert!(matches!(next(&server), ClientMsg::Hello(_)));
+        use cellix_wire::state::{Chunk, Head, Tab};
+        let shell = Object::Shell(Shell {
+            revision: 1,
+            tabs: vec![Tab {
+                id: 7,
+                label: "a.txt".into(),
+                path: "a.txt".into(),
+                ..Tab::default()
+            }],
+            active: Some(7),
+            ..Shell::default()
+        });
+        let file = Object::Document {
+            id: 7,
+            generation: 0,
+            head: Head {
+                revision: 1,
+                lines: 1,
+                bytes: 6,
+            },
+            chunks: vec![Chunk {
+                first: 0,
+                start: 0,
+                text: "target".into(),
+            }],
+        };
+        let compass = Object::Compass(Box::default());
+        server
+            .write_all(&fake::bytes(&[
+                fake::welcome(&"a".repeat(32)),
+                ServerMsg::StateStart(Start {
+                    version: cellix_wire::state::VERSION,
+                    epoch: generation,
+                    kinds: vec!["Shell".into(), "Compass".into()],
+                    minor: cellix_wire::MINOR,
+                }),
+                ServerMsg::Snapshot(Snapshot {
+                    epoch: generation,
+                    seq: 1,
+                    objects: vec![shell, file, compass],
+                    through: 0,
+                }),
+            ]))
+            .unwrap();
+        server
+    };
+    // Sends a summary, has the view take it, and hands it on as Desktop does.
+    let hear = |view: &mut CellixView, server: &mut UnixStream, compass: bool, mark: &str| {
+        let summary = Summary {
+            compass,
+            ..Summary::default()
+        };
+        server
+            .write_all(&fake::bytes(&[
+                ServerMsg::Summary(summary),
+                ServerMsg::Said(mark.into()),
+            ]))
+            .unwrap();
+        fake::until(view, &ctx, |_, heard| {
+            heard.contains(&Heard::Said(mark.into()))
+        });
+        assert!(view.take_summary().is_some());
+    };
+    let up = |view: &CellixView| {
+        let client = view.route.client.as_ref().unwrap();
+        client.window.over().is_some()
+    };
+    // What reaches the server of `msg`.
+    let sent = |view: &mut CellixView, server: &UnixStream, msg: &ClientMsg| {
+        let mark = ClientMsg::Command(WireCommand::Say("mark".into()));
+        view.send(msg);
+        view.send(&mark);
+        let mut out = Vec::new();
+        loop {
+            match next(server) {
+                msg if msg == mark => return out,
+                msg => out.push(msg),
+            }
+        }
+    };
+    let close = ClientMsg::Input(Input::Key {
+        key: Key::Char('w'),
+        mods: Mods {
+            ctrl: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    let pastes = [
+        ClientMsg::Paste(Paste::Paths(vec!["/tmp/a.png".into()])),
+        ClientMsg::Paste(Paste::Picture(Picture {
+            mime: "image/png".into(),
+            bytes: vec![1, 2, 3],
+        })),
+        ClientMsg::Drop {
+            x: 3.0,
+            y: 3.0,
+            items: vec![Dropped::Path("/tmp/a.png".into())],
+        },
+    ];
+    let mut server = connect(&mut view, 1);
+    fake::until(&mut view, &ctx, |v, _| v.route.shown);
+    hear(&mut view, &mut server, true, "one");
+    assert!(up(&view), "the summary opens it");
+    let mut wrong = Vec::new();
+    for paste in &pastes {
+        let out = sent(&mut view, &server, paste);
+        let said = (view.route.client.as_mut()).and_then(|c| c.window.said.take());
+        if out.contains(paste) || !said.is_some_and(|s| s.contains("nothing was pasted")) {
+            wrong.push(format!("sent from behind the page: {paste:?}"));
+        }
+    }
+    sent(&mut view, &server, &close);
+    assert!(!up(&view), "closed here");
+    hear(&mut view, &mut server, true, "two");
+    if up(&view) {
+        wrong.push("a summary with nothing new brought it back".into());
+        sent(&mut view, &server, &close);
+    }
+    view.draw_state();
+    let (row, col) = find(&view, "target").unwrap();
+    let drop = ClientMsg::Drop {
+        x: col as f32 + 0.5,
+        y: row as f32 + 0.5,
+        items: vec![Dropped::Path("/tmp/a.png".into())],
+    };
+    for paste in [&pastes[0], &pastes[1], &drop] {
+        let out = sent(&mut view, &server, paste);
+        assert!(!out.contains(paste), "untargeted paste {out:?}");
+        assert!(
+            out.iter().any(|msg| match (paste, msg) {
+                (
+                    ClientMsg::Paste(Paste::Picture(p)),
+                    ClientMsg::StorePaste {
+                        paste: Paste::Picture(stored),
+                        ..
+                    },
+                ) => p == stored,
+                (
+                    ClientMsg::Paste(Paste::Paths(_)) | ClientMsg::Drop { .. },
+                    ClientMsg::Act(act),
+                ) => act.target == 7,
+                _ => false,
+            }),
+            "{paste:?} sent {out:?}"
+        );
+    }
+    hear(&mut view, &mut server, false, "three");
+    assert!(!up(&view), "still closed");
+    hear(&mut view, &mut server, true, "four");
+    assert!(up(&view), "asked for again");
+    sent(&mut view, &server, &close);
+    let mut server = connect(&mut view, 2);
+    fake::until(&mut view, &ctx, |v, _| v.route.shown && v.drawing_state());
+    assert!(!up(&view), "nothing of the old link's opens it");
+    hear(&mut view, &mut server, true, "five");
+    assert!(up(&view), "over a new link it follows the server");
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}

@@ -10598,3 +10598,199 @@ argument". An attach that was taken by a server that then went was said to have 
 - With both views connected, a drop on one file used to edit the frame window's other.txt. The state window now picks the file and caret or the program under the pointer. Wire 1.48 lets it ask the server to store files and pictures without acting on another window's focus. Older servers still take paths. Uploads require an update.
 - The server, window and Desktop tests cover both views together, changed tabs, multiple uploads, older peers and program paths with control characters. The wire suite passed. Six tour scenes had no new spacing findings. Next verify this tree and check what is left of #268.
 - The wheel change passed verification and Windows GNU compilation on 445c9b081. Published 0.41.8 from d5f3ed5a3 by dispatch after the Mac CI retries were cancelled. Checked the release hashes, Homebrew and all twelve crates.
+
+## 2026-12-23 · Wire 1.47: a state window is sent Review's diff page (#134, claude-surfaces)
+
+- The server keeps one diff page per window for the file the App's Review shows, and sends its head
+  (`Change::DiffHead`) to a window at 1.47 or over (`REVIEW_SINCE`); a window before 1.47 is sent
+  none, and `a_window_before_1_47_is_never_sent_a_diff_page` holds it. Rows go only to a watch at
+  the page's revision, at most 512 a batch; a watch of an older revision gets none.
+- A change is the rows kept before it, then a Truncate and an Append of up to 256 rows, or else an
+  Invalidate, which keeps the IDs of the rows after the change for the window's anchor. A change
+  only to the head's facts (a hunk kept, a label) goes as the head at the same revision.
+- The 1.44 golden is unchanged; 1.47's adds the page's conversation. Comments and the foot's
+  facts build on it.
+- Unverified: colours (`DiffColours`) are never sent yet; `is_accepted` reads git's index each poll.
+
+## 2026-12-23 · A state window draws Review from its diff page (#134, claude-surfaces)
+
+- The window watches the rows around what it shows, a screen either side, and draws Review's cards
+  from them as the frame route draws the diff; a row not yet held draws as one empty line, never as
+  a row of another revision. The head's drawn-line count sizes the scroll, and the scroll keeps to
+  (row, line within it), so a fill above or below doesn't move what's in view.
+- Git: Review Changes is in the palette of a window whose server is at 1.47 or later, and runs on
+  the workspace, as the agents and the terminal do (#217's OpenDiff); before 1.47 it isn't offered.
+- Tests through a server at 40 and 88 columns: the cards match the frame route's, a 400-row diff
+  scrolled end to end keeps the cache to its ranges, and a watch of an older revision gets no rows
+  while the window fills again at the new one with no holes.
+- Unverified: presses on the page (keep, discard, a hunk's place) wait for 1.47's presses; the
+  title's basis isn't drawn yet; `View.measure` is unset in a state window. Not yet in the tour.
+- Next: colours, then the presses.
+
+## 2026-12-24 · codex-review's findings on Review's page (#134, claude-pages)
+
+- A page over the panes let keys, palette commands, Find and suggestions reach the file it hides
+  (Settings and Compass since 0.40.0, with CELLIX_STATE=on). One rule holds them all now, in the
+  window and again in the server, on 0.40.1's `App::file_hidden()`.
+- Review in a state window ran the App's toggle, which could answer a proposal nobody had seen, and
+  showed in every window. It's the window's own now and only opens. A window before 1.47 is refused.
+- A snapshot starts a page again; a scroll into rows not yet here stays there; rows added outside the
+  watch aren't kept; git's index is read once for each state of it, where ten requests on 100 hunks
+  read it 1000 times; batches count rows in bytes, and a huge line is cut and says its length.
+- Changed tests: a state window's Review ends in "End of this file's changes.", so two tests that
+  looked for "every change" look for that. The server's Review test opens it in its window.
+- Proven: 22 of the new and changed tests failed on the code before, then 301 server, Review and
+  state tests, all 294 of cellix-components, cellix-wire's and Clippy passed (guard jobs
+  pages-134-red, -green, -last). `a_page_sent_again_by_a_snapshot_is_asked_for_again` passed before too.
+- The whole `cellix` suite (pages-134-each) failed once: the wire's page tests, from the first slice,
+  ran without a stand-in home. They have one now, and `every_test_build_stands_in_a_home_of_its_own` passes.
+- Unverified: `harness/x verify` and Linux haven't run on it, and it isn't in the tour. The basis of a
+  diff that isn't the working tree's still isn't drawn (finding 2's other half). The 1.47 golden
+  doesn't cover `Fill.reset`. Don't Save still closes a file a page hides, as its question names it.
+- Next: the palette test, colours, then the presses.
+
+## 2026-12-24 · codex-review's findings 11 to 18 on Review's page (#134, claude-pages)
+
+- What a state window may do follows what it last showed, and the server holds that in one place for
+  every message and batch (`App::stand_for`, `Link::behalf`). Before, only its actions did: a paste or
+  drop on Desktop changed the file under Review, its Undo could put back a frame window's discarded
+  hunk, and a page on its way out stopped hiding the file before the window had heard.
+- Discard is only the answer to a question put to that window. Nothing in the window sends a bare one.
+- A Review with nothing to show is a page that says so. One closed and opened at once is a new page.
+- The title row says what the diff is compared with, at 40 to 140 columns, and offers only what that
+  allows (finding 2's other half). `Fill.reset` has a golden of its own; the 1.47 golden is unchanged.
+- Found on the way: a watch that began past a page's end panicked in `Rows::missing`. Fixed.
+- Changed tests: `a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere` sent rows in a
+  snapshot under another reset and took them; it names the snapshot now. Two tests that sent a bare
+  Discard ask first. The page test that compares with the frame's compares the cards, not the title.
+- Proven: 17 tests failed on the code before (guard job pages-134-r3-red). After, the whole `cellix`
+  suite: 2635 passed, 6 ignored, with Clippy (pages-134-r3-whole); cellix-components' 297 and the
+  wire's goldens (pages-134-r3-green). The late-answer test's first failure was partly its own, so it was
+  corrected and seen to fail with only its fix taken out.
+- Unverified: `harness/x verify`, Linux, Windows, Desktop's build and tests, and the tour. A paste in a
+  window with no page over its file still goes by the App's own focus, a frame's draft or terminal
+  among it, as before. The proof that the asker's own page drops a late answer never failed on old code.
+- To-do, not here: a batch's budget lets one row past it, and rows and heads are worked out again for
+  every batch. Next: the palette test, colours, then the presses.
+
+## 2026-12-24: #134, codex-review's 19 to 22, and Review's pictures
+
+- One record (`Shows`) says what a state window shows, changed only by the batches it applied or a
+  page it closed itself (20, 21). A state window's commands go through one table,
+  `commands::runs`, with no arm for the rest (19). Review's title is cut by whole letters (22).
+- Each finding's test failed on the old code for its reason (pages-134-r4-red). 17's second half
+  is settled too: with only its line taken out, the late-answer test fails (pages-134-r4-whole).
+- The table first refused Import VS Code Settings, which Desktop sends: its state tests found it.
+- The pictures found what no test had: added rows ran on into the terminal's right padding in
+  every state window, and Review's page was drawn as on cells. Both fixed, with ui-expert's
+  empty CHANGES column and half line. Its other points are for the lead: a heading and a second
+  line on the empty page, the title's height, and the first file row 11 px off "Change 1".
+- `harness/x desktop-state` fails two tests, on f0a1f1907 as well:
+  `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` and
+  `over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it`.
+- Unverified: `harness/x verify`, Linux, Windows, Desktop's frame-route tests, and a picture of a
+  path cut at 40 columns (tests only). A paste in the moment between Desktop taking the summary
+  that opens Compass and applying the batch after it isn't refused by the record.
+- Next: the palette test, the diff's colours, then the presses.
+
+## 2026-12-24: #134, codex-review's 23 and 24, and the older server's Review Changes
+
+- 23: Compass on Desktop counts as shown from the summary that opens it until the window has applied
+  its close, or closed the page itself. Before, a paste, a path or a drop between that summary and
+  the batch after it went into the file behind the page. Desktop also stops those itself, and an
+  unchanged summary on its way no longer brings back a page the person closed.
+- 24: Settings opened in a state window put away the Review every frame window shares, and an
+  agent's proposal in it was left unanswered for good. Nothing done for a state window touches it now.
+- What opens something only frames can draw is refused from a state window, in words: the three
+  harness commands, Open Folder, List Agents, and a project's Compass by name. Open Folder and
+  List Agents weren't in the finding: the audit of the allowed commands found them.
+- Changed tests: the random-order test has no exemption for Compass opening, and sends unchanged
+  summaries. The proposal test binds a key, as its Shortcut arm did nothing without one; that arm
+  passes on the code before too, so the rule already held there.
+- A state window on a server before 1.47 doesn't offer Review Changes: the test for it.
+- Proven: each new test failed on the code before (guard jobs pages-134-r6-red, -r6), and the random-order
+  test fails with the old record or with a window that reopens on an unchanged summary (-r6, -r6-whole).
+  After, the whole `cellix` lib suite: 2645 passed, 6 ignored, with Clippy and fmt (-r6-whole2);
+  cellix-components' 305. `harness/x desktop-state`: 395 passed, and the same two failed as on f0a1f1907.
+- Unverified: `harness/x verify`, Linux, Windows and Desktop's frame-route tests. Compass closed by
+  its × and asked for again before the server's next summary doesn't open: nothing it says is new.
+- Left as they were: a file opened from a state window puts a frame's Compass, setup and Task page
+  away, as from any window, and looking at an agent opens a peek only frames draw.
+- Next: why two Desktop tests fail on the state route, the diff's colours, then the presses.
+
+## 2026-12-24: #134, what codex-review left on 23 and 24, and the two Desktop tests
+
+- A refusal of a state window's own act is said in that window alone; the bar the frame windows
+  share keeps its words. Refusals were in both.
+- A file opened or closed in a state window leaves the App's Compass, setup and Task pages, with
+  what's typed into setup. Close Tab sent for a file closed that page in place of the file, which
+  the audit of 24 had called harmless.
+- Compass asked for again right after its × opens on that press, where the last entry said it didn't.
+- `over_ssh_an_older_servers_bar_offers_desktops_cellix_and_a_press_restarts_into_it` failed because a
+  state window drew before Desktop had said which machine it's on, so the offer read as this
+  computer's for a draw. The offer waits for that now, on both routes, and the test passes.
+- `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces` still fails on the state
+  route: it sets a project up, and a state window has no setup page. It needs a page of its own per
+  window, its drawing in cellix-components, a wire object with its acts, and two menus. Not built.
+- Proven: each new check failed on the code before (guard jobs pages-134-r7-red, -r8-red). After, the
+  whole `cellix` lib suite: 2647 passed, 6 ignored; Desktop's suite on the state route: 396 passed,
+  that one failed; Clippy and fmt for both (pages-134-r8).
+- Unverified: `harness/x verify`, Linux, Windows, and Desktop's suite on the frame route.
+- Next: the empty page's words on the canvas, the diff's colours, then the presses.
+
+## 2026-12-24: #134, Review with nothing to show, Compass asked for again, and the diff's colours
+
+- A Review with nothing to show says so as the canvas has it (ReviewEmpty134): a clear row, a bold
+  line, and a quiet one that follows what it's compared with, a turn by its name. The same on both
+  routes, under Undo where a frame shows what was discarded last. The person hasn't picked yet:
+  claude-1 had it built as drawn. `reviews_title_is_drawn_by_the_clients_measure_with_one_close`
+  asserted quiet words beside the title there, and asserts the new look now.
+- Desktop's Compass closed by its × reads as closed at once, not at the server's next summary, so
+  one asked for again stays when the server's "it went" and "it's open" are read by separate polls.
+- A diff's rows are coloured as code on the state route, each side by its own file. The colours go
+  after the rows, once each and again only as they change. A page is marked as changed only when
+  something of it did.
+- Proven: each new test red on the old code and green on the new (-r9); 24 pictures of the
+  page with and without changes, no new air finding (tour). The whole `cellix` lib suite 2652 passed,
+  6 ignored, cellix-components' 307; Desktop 397 passed and one failed on the state route, 398 passed
+  and none failed on frames (-r9-whole). Clippy then refused one closure in `Sent::colours`; it and
+  each commit alone were checked after (-r9-each).
+- Unverified: `harness/x verify`, Linux and Windows.
+- Still red on the state route: `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces`.
+  It sets a project up, and a state window has no setup page (#269).
+- Left as they were: a wide frame keeps its empty CHANGES column beside the page, which the board
+  hasn't. No picture shows code's colours on a changed line yet: the scenes' file is Markdown. A
+  "Compass went" already on its way as the person comes back to it without closing it there can
+  still put the page away.
+- Next: Review's presses, Keep first, with these two for the look.
+
+## 2026-12-24: #134 on 0.41.0, and codex-review's five points on the diff's colours
+
+- The line stands on 0.41.0 (7b563d31e). Review's pages are wire 1.47 in all of it, and not 1.45 as
+  they were made: 0.41.0 calls itself 1.46 and has none, so a gate at 45 would have had a new window
+  offer Review on a 0.41 server, and a new server send its page to a 0.41 window. Three tests hold
+  the gate against 46 by its number. The presses go into 1.47 too; #195 is to take 1.48.
+- A run of colour counts by the most it takes on the wire, its fields' names too: 14 long lines of
+  code went out as one batch of 1,035,437 bytes, past the 786,432 a test allows.
+- The server lets go of the colours of rows a change cut off: a small file changed in place kept
+  them for good. After an `Invalidate` it sends none before the window has watched again.
+- Colours that come for a row scrolled away since, or that it has already, change nothing.
+- Two tests proved less than they said. The plain text one stopped before any line had come; the
+  scrolling one would have held if nothing had scrolled or no snapshot had come.
+- Proven: each test red with its fix taken back, then green (-r12). On that tree (-r12-whole): the `cellix`
+  lib suite 2681 passed, 6 ignored; cellix-components 309; cellix-wire's all; Desktop 398 passed and
+  none failed on frames, 397 and one failed on the state route; Clippy and fmt clean.
+- Unverified: `harness/x verify`, Linux and Windows. No pictures again after the rebase.
+- Still red on the state route: `desktop_starts_the_approved_project_lead_in_local_and_ssh_workspaces`
+  (#269).
+- Next: Review's presses, Keep first.
+
+## 2026-12-26 · Review in each state window (#134, part of #268)
+
+- Integrated Claude's Review work through ded87848d with the current proposal, comment and notebook behavior. Review uses wire 1.49. The earlier branch called it 1.47, now taken by Machine and Stop. Tests keep 1.46, 1.47 and 1.48 peers off Review. A path for display alone offers no hunk actions.
+- The branch's paste tests expected raw messages to reach a file. That would reintroduce #264. They now exercise the client's actual file and program destinations, with separate checks for refused raw messages. The proposal fixture keeps its caller alive and the comment fixture resolves a real thread so Undo has an edit to undo.
+- Wire tests, 143 state window tests, 140 server tests, Desktop's Compass test and workspace Clippy passed. All 24 Review pictures cleared 8 px. The file-open and close test protects a frame's setup, Compass and Task pages. The previous upload tree passed 5,769 Linux tests.
+- Next verify the merge. #268 still needs the two ways to open an agent. The state route remains opt-in while the Review buttons and project setup (#269) are unfinished.
+- The tour compared the same repository on both routes. A state window shows one changed file of 27 (#434). The frame status still describes the code behind Review and one directory name is cut short (#435). Both remain open.
+- Full verification caught the empty message painted over a real last line on frames. Now rows supplied directly by a frame still show without a path. A state page with no path is empty even when its previous row count remains. All 15 focused Review tests passed after both fixes.
+- The 24 new pictures match the reviewed ones exactly. Three imported tests passed under Desktop and needed their location marked in the ledger. The cross-platform test caught those entries.

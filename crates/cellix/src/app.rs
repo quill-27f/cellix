@@ -107,6 +107,7 @@ mod port_list;
 mod remote;
 mod report;
 mod review_place;
+pub(crate) mod review_state;
 mod reviewer;
 mod roles_ui;
 mod serving;
@@ -115,6 +116,7 @@ mod setup_ui;
 mod side;
 mod start;
 mod state;
+pub(crate) use state::{Behalf, Over};
 pub(crate) mod state_surfaces;
 mod status_end;
 mod stopping;
@@ -2549,6 +2551,9 @@ pub struct App {
     pending_give: Option<(String, crate::give::GiveTo, std::time::Instant)>,
     registry: Rc<Registry>,
     message: RefCell<String>,
+    /// What was said last refused a state window something, which is that window's alone to
+    /// hear (`App::refuse`).
+    refused: std::cell::Cell<bool>,
     clipboard: String,
     /// The files copied or cut in the Explorer, waiting for a folder to paste into.
     file_clip: Option<crate::files::Clip>,
@@ -3153,6 +3158,7 @@ impl App {
             pending_give: None,
             registry: Rc::default(),
             message: RefCell::new(String::new()),
+            refused: std::cell::Cell::new(false),
             clipboard: String::new(),
             file_clip: None,
             ticks: 0,
@@ -3674,8 +3680,9 @@ impl App {
         self.text_over.take_if(|over| !over.is_of(front));
         // A tab chosen brings the strip of tabs back to it, wherever the wheel had turned it.
         self.view.strip_first.set(None);
-        // A file brought to the front stands where the Task page was.
-        self.task_shown = false;
+        // A file brought to the front stands where the Task page was, which a state window
+        // doesn't show.
+        self.task_shown &= self.view.behalf.is_some();
         let path = self.editors.get(index).and_then(|e| e.buffer.path());
         if let Some(path) = path.map(Path::to_path_buf) {
             self.looked_at.retain(|seen| *seen != path);
@@ -3766,8 +3773,7 @@ impl App {
             return Ok(());
         }
         self.settings_page = None;
-        self.compass_page = None;
-        self.setup_page = None;
+        self.clear_pages();
         if let Some(i) = self
             .editors
             .iter()
@@ -5890,7 +5896,9 @@ impl App {
             }
         }
         let searched = self.search.poll();
-        let reviewed = self.review.as_mut().is_some_and(Review::poll) | self.poll_task_page();
+        let reviewed = self.review.as_mut().is_some_and(Review::poll)
+            | self.poll_state_reviews()
+            | self.poll_task_page();
         let installed = self.poll_install()
             | self.poll_browser()
             | self.poll_browser_socket()
@@ -6314,6 +6322,11 @@ impl App {
     /// Takes Review from view. A change an agent waits on is put aside, never dropped:
     /// nothing could show or accept it then, and the agent went on waiting (#267).
     fn leave_review(&mut self, until: Until) {
+        // A state window's Review belongs to that window. Leave any proposal
+        // or Review shown by frame windows where it was.
+        if self.view.behalf.is_some() {
+            return;
+        }
         if self.review.leave(until) && *self.message.borrow() == PROPOSING {
             self.message.borrow_mut().clear();
         }
@@ -7205,9 +7218,13 @@ impl App {
     }
 
     /// Whether the file in front is behind a page (`on_page_view`, or the Task page): nothing
-    /// typed, pasted or run then may change it, since the person can't see it change.
+    /// typed, pasted or run then may change it, since the person can't see it change. A state
+    /// window draws its own pages, not the App's: for its acts it's what that window showed.
     pub(crate) fn file_hidden(&self) -> bool {
-        self.on_page_view() || self.task_shown()
+        match self.view.behalf {
+            Some(window) => window.over.is_some(),
+            None => self.on_page_view() || self.task_shown(),
+        }
     }
 
     /// Whether a question is being written in Ask Compass's box, on its page.
@@ -8235,6 +8252,9 @@ impl App {
             Event::Mouse(mouse) => mouse.kind != MouseKind::Move,
             _ => acts,
         };
+        if theirs && self.refused_anothers_page() {
+            return;
+        }
         self.blink_on(&event);
         let bidden = self.bid(self.bidden || theirs);
         let paged = self.desktop_page_input(&event);
@@ -8392,6 +8412,9 @@ impl App {
     }
 
     fn paste(&mut self, text: &str) {
+        if self.refused_paste() {
+            return;
+        }
         if let Err(why) = self.paste_in(text, &cellix_core::line_end::plain(text), false) {
             self.say(why);
         }
@@ -8579,6 +8602,9 @@ impl App {
     /// Mac screenshot can be, is kept as PNG.
     pub fn paste_picture(&mut self, bytes: &[u8], mime: &str) {
         self.view.asking_clipboard = None;
+        if self.refused_paste() {
+            return;
+        }
         // Into the comment being written, where it stands on the card once it's sent.
         if self.dock.draft.is_some() && self.nothing_over() {
             let folder = self.workspace.root().join(PASTED);
@@ -8622,7 +8648,7 @@ impl App {
     /// pasted as the terminal would have, and the bar says what does cross.
     pub fn paste_copied_files(&mut self, paths: Vec<String>) {
         use cellix_term::clipboard::shell_escaped;
-        if paths.is_empty() {
+        if paths.is_empty() || self.refused_paste() {
             return;
         }
         let joined = |paths: &[String]| {
@@ -8678,8 +8704,14 @@ impl App {
                 .iter()
                 .map(|path| cellix_term::clipboard::shell_escaped(&path.display().to_string()))
                 .collect();
-            let pasted = self.paste_paths(&shown.join(" "));
             let folder = self.relative(&self.workspace.root().join(PASTED));
+            if self.refused_paste() {
+                self.say(format!(
+                    "A page is over the file, so nothing was pasted: what was fetched is in {folder}"
+                ));
+                return;
+            }
+            let pasted = self.paste_paths(&shown.join(" "));
             let names: Vec<String> = got
                 .iter()
                 .filter_map(|path| path.file_name())
@@ -8909,6 +8941,7 @@ impl App {
             if let Some(review) = self.review.as_mut().filter(|r| !r.is_reading()) {
                 review.refresh_later();
             }
+            self.refresh_state_reviews();
             self.refresh_task_page();
         }
     }
@@ -14838,6 +14871,11 @@ impl App {
     }
 
     fn run_here(&mut self, command: Command) {
+        // A state window's own command, however it came: what it may do is in one table.
+        if self.view.behalf.is_some_and(|window| !window.running) {
+            self.run_from_window(command);
+            return;
+        }
         // Quit from a key, menu or palette belongs to this window while others remain.
         if command == Command::Quit {
             // Ahead of all that could let the workspace go by an earlier quit's answer.
@@ -14858,17 +14896,26 @@ impl App {
                 LetGo::Unkept | LetGo::NotServed => {}
             }
         }
+        // A state window's Review is its own, and only opens (`state_open_review`), however
+        // it's asked for.
+        if cellix_components::commands::on_review(command)
+            && let Some(window) = self.view.behalf
+        {
+            if window.reviews {
+                self.state_open_review();
+            } else {
+                self.refuse("This window can't show Review");
+            }
+            return;
+        }
         // Ctrl+Z with the comments in hand undoes their last action, not the document's.
-        if command == Command::Undo && self.comments_have_undo() {
+        if command == Command::Undo && self.undoes_comments() {
             self.undo_comment();
             return;
         }
         // Ctrl+Z in Review, after a discard, puts the hunk back: Review has no text of its own
         // to undo.
-        if command == Command::Undo
-            && !self.dock.focused
-            && self.review.as_ref().is_some_and(|r| r.discarded.is_some())
-        {
+        if command == Command::Undo && !self.dock.focused && self.undoes_discard() {
             self.undo_discard();
             return;
         }
@@ -14914,12 +14961,15 @@ impl App {
             return;
         }
         let area = self.focused_area();
+        // Whether the window is one the App draws, with the App's own pages.
+        let own = self.view.behalf.is_none();
         match command {
             Command::Quit => self.quit_command(),
             // Settings shows as the only tab, so closing a tab closes it, not the file behind.
             Command::CloseTab if self.settings_page.is_some() => self.settings_page = None,
-            Command::CloseTab if self.compass_page.is_some() => self.compass_page = None,
-            Command::CloseTab if self.setup_page.is_some() => self.setup_page = None,
+            // Nor for a state window, which shows neither: it closes the file it named.
+            Command::CloseTab if own && self.compass_page.is_some() => self.compass_page = None,
+            Command::CloseTab if own && self.setup_page.is_some() => self.setup_page = None,
             // The Runs view's chart, by the keys: the pointer's place moves one sample, the
             // ends jump to them.
             Command::Move(cellix_input::Direction::Left, _)
@@ -15035,7 +15085,7 @@ impl App {
                 }
             }
             // The Task page's tab is the one in front while it shows.
-            Command::CloseTab if self.task_shown() => self.close_task_page(),
+            Command::CloseTab if own && self.task_shown() => self.close_task_page(),
             Command::CloseTab if self.asks_to_stop_cells(Leaving::CloseTab) => {}
             Command::CloseTab if self.tab_unsaved() => {
                 self.confirm_leaving(Leaving::CloseTab);
@@ -41889,6 +41939,48 @@ mod tests {
             "first line\nsecond line\n"
         );
         assert!(screen(&app).text().contains("No changes"));
+    }
+
+    /// With nothing left to review a frame says so as a state window does, a clear row under
+    /// what stays above it: Undo for what was just discarded. A turn it compares with is named,
+    /// and an agent's work in the list is pointed to.
+    #[test]
+    fn a_review_with_nothing_left_says_so_under_undo_and_names_its_turn() {
+        for width in [50, 120] {
+            let (_dir, mut app) = reviewed();
+            app.handle(Event::Resize(width, 30));
+            app.run(Command::OpenDiff);
+            let (x, y) = find(&screen(&app), "[Discard]");
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            enter(&mut app);
+            let grid = screen(&app);
+            let (x, y) = find(&grid, "No changes to review");
+            assert_eq!(find(&grid, "Undo").1 + 2, y, "{}", grid.text());
+            let clear: String = grid
+                .row_text(y - 1)
+                .chars()
+                .skip(x.into())
+                .take(20)
+                .collect();
+            assert_eq!(clear.trim(), "", "{}", grid.text());
+            let under = find(&grid, "Edits since the last commit");
+            assert_eq!(under, (x, y + 1), "{}", grid.text());
+            let review = app.review.as_mut().unwrap();
+            review.discarded = None;
+            review.turns = vec![cellix_wire::review::Turn {
+                commit: "a".repeat(40),
+                number: 1,
+                label: "fix it".into(),
+            }];
+            review.base = Some(0);
+            let grid = screen(&app);
+            find(&grid, "Edits since \u{201c}fix it\u{201d} show up");
+            let title = grid
+                .text()
+                .lines()
+                .position(|l| l.contains("No changes to review"));
+            assert_eq!(title, Some(usize::from(y) - 2), "{}", grid.text());
+        }
     }
 
     #[test]

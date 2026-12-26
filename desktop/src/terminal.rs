@@ -348,7 +348,7 @@ struct Snapshot {
     may_run_on: Vec<cellix_wire::MayRunOn>,
     /// Why its server let the last Stop go, as the last summary said (wire 1.34, #107).
     refused: Option<String>,
-    /// Set while memory is short where the workspace runs, as the last summary said (1.47).
+    /// Set while memory is short where the workspace runs, as the last summary said (1.49).
     memory_short: Option<cellix_wire::MemoryShort>,
     /// What a test's quit asked of the workspace: keep, and the token of what it may stop.
     #[cfg(test)]
@@ -1325,6 +1325,16 @@ impl Terminal {
         view.connect(link, None);
         server
     }
+    /// Has it offer the state route when it connects.
+    #[cfg(all(test, unix))]
+    pub(crate) fn fake_state(&mut self) {
+        self.view.as_mut().unwrap().offer_state();
+    }
+    /// When its server's last summary was read.
+    #[cfg(all(test, unix))]
+    pub(crate) fn summary_read_at(&self) -> Option<std::time::Instant> {
+        self.inbox.at
+    }
     /// Its connection goes, as when the Mac sleeps: it isn't live, its rows are last known.
     #[cfg(all(test, unix))]
     pub(crate) fn fake_away(&mut self) {
@@ -1371,8 +1381,11 @@ impl Terminal {
     pub(super) fn stop_refused(&self) -> Option<&str> {
         self.inbox.refused.as_deref()
     }
+    /// Whether Compass is open in its window, once it's known: as its server last said, or
+    /// closed where the person has closed it there since.
     pub(super) fn compass_state(&self) -> Option<bool> {
-        self.client_state().filter(|_| self.live())?.compass
+        let open = self.client_state().filter(|_| self.live())?.compass?;
+        Some(open && !self.view.as_ref().is_some_and(|view| view.closed_compass()))
     }
     pub(super) fn scoped_settings(&self) -> bool {
         self.view.as_ref().is_some_and(|view| {

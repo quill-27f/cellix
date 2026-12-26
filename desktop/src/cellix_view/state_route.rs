@@ -7,7 +7,7 @@
 
 use cellix_components::state;
 use cellix_components::theme::Theme;
-use cellix_render::{FontMeasure, Grid};
+use cellix_render::{FontMeasure, Grid, Measure};
 use cellix_wire::{ClientMsg, ServerMsg};
 
 use super::{CellixView, Heard};
@@ -33,7 +33,10 @@ pub(super) struct Route {
     /// Something changed what the window draws since it last drew.
     pub(super) dirty: bool,
     /// Desktop's own measure, made for the cell and font it's for.
-    measure: Option<(Key, FontMeasure)>,
+    measure: Option<(Key, std::rc::Rc<dyn Measure>)>,
+    /// Compass, as the last summary on this link said, kept apart from `CellixView::summary`,
+    /// which is handed on: only a change opens or closes the window's page.
+    compass: Option<bool>,
 }
 
 /// What a measure is made for: the cell's width, row and line in pixels, and the family.
@@ -78,6 +81,7 @@ impl CellixView {
             .or_else(|| self.route.kept.take().map(|(kept, _)| kept));
         self.route.kept = kept.zip(minor);
         self.route.dirty = false;
+        self.route.compass = None;
     }
 
     /// Whether the window draws from the workspace's data.
@@ -105,7 +109,7 @@ impl CellixView {
         let problems = client.problems.len();
         let out = client.take(msg);
         // A new window, which opens Compass's page where the server's view has it open.
-        if start && self.summary.as_ref().is_some_and(|s| s.compass) {
+        if start && route.compass == Some(true) {
             client.window.show_compass(&client.replica, true);
         }
         if snapshot && client.started() && client.problems.len() == problems {
@@ -147,11 +151,11 @@ impl CellixView {
             return true;
         };
         let out = match msg {
-            ClientMsg::Input(input) => client.input(input, measure),
+            ClientMsg::Input(input) => client.input(input, &**measure),
             ClientMsg::Paste(paste) => {
                 client
                     .window
-                    .paste_data(&mut client.replica, paste.clone(), measure)
+                    .paste_data(&mut client.replica, paste.clone(), &**measure)
             }
             ClientMsg::Drop { x, y, items } => {
                 client
@@ -182,12 +186,32 @@ impl CellixView {
     }
 
     /// Opens or closes the window's Compass page as the server's view has it, as Desktop's
-    /// Show Compass left it there.
+    /// Show Compass left it there, where a summary says so anew: one with nothing new of it,
+    /// on its way as the person closed the page, doesn't bring it back.
     pub(super) fn state_compass(&mut self, open: bool) {
+        if self.route.compass.replace(open) == Some(open) {
+            return;
+        }
         if let Some(client) = &mut self.route.client {
             client.window.show_compass(&client.replica, open);
             self.route.dirty = true;
         }
+    }
+
+    /// Whether the person closed the window's Compass page since the last summary, which still
+    /// says it's open. It stays closed till a summary says anew that it's open, so what asks
+    /// for it meanwhile goes on waiting, and one that says it went, read on its own, is no
+    /// answer to that.
+    pub(crate) fn closed_compass(&self) -> bool {
+        self.route.compass == Some(true)
+            && (self.route.client.as_ref())
+                .is_some_and(|client| client.started() && !client.window.compass.is_shown())
+    }
+
+    /// Has it offer the state route, as `CELLIX_STATE=on` does.
+    #[cfg(all(test, unix))]
+    pub(crate) fn offer_state(&mut self) {
+        self.route.offer = cellix_wire::state::VERSION;
     }
 
     /// The window's new size, and the lines it now wants.
@@ -279,7 +303,7 @@ impl CellixView {
             return;
         }
         let measure = FontMeasure::for_family(key.0, key.1, &key.3).with_type_row(key.2);
-        self.route.measure = Some((key, measure));
+        self.route.measure = Some((key, std::rc::Rc::new(measure)));
         self.route.dirty = true;
     }
 

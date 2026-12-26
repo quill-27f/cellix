@@ -38,6 +38,8 @@ pub struct Review {
     pub commit_draft: Option<String>,
     /// Counts a proposal's text as it changes (`proposed_revision`).
     revision: u64,
+    /// How many readings it has taken in.
+    reads: u64,
 }
 
 impl std::ops::Deref for Review {
@@ -239,6 +241,7 @@ impl Review {
             wanted: None,
             commit_draft: None,
             revision: 0,
+            reads: 0,
         };
         review.refresh();
         review
@@ -296,6 +299,7 @@ impl Review {
             wanted: None,
             commit_draft: None,
             revision: 0,
+            reads: 0,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -366,6 +370,11 @@ impl Review {
         });
     }
 
+    /// How many readings it has taken in: what it knows of git is as of the last.
+    pub fn reads(&self) -> u64 {
+        self.reads
+    }
+
     /// Whether a background read is still out.
     pub fn is_reading(&self) -> bool {
         self.reading.is_some()
@@ -382,6 +391,7 @@ impl Review {
     }
 
     fn apply(&mut self, reading: Reading) {
+        self.reads += 1;
         let current = self
             .wanted
             .take()

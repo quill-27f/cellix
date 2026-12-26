@@ -3,7 +3,7 @@
 //! says where a press lands.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
 use cellix_render::{
@@ -15,6 +15,8 @@ use cellix_wire::review::{
 };
 
 use crate::theme::Theme;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 /// A test command an agent ran, as Review lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -174,6 +176,8 @@ pub enum Stacked<'a> {
     Discarded,
     /// Over the cards: which agents changed this file, where more than one did.
     Shared,
+    /// A line of a page's row that hasn't come yet (#134): an empty line of its card.
+    Hole,
 }
 
 /// A hunk the person discarded, kept so Undo can put it back: the file, its text before and
@@ -265,6 +269,96 @@ impl Fixed {
 /// Colour spans for one line: start, end and kind, in chars.
 pub type LineTokens<K> = Vec<(usize, usize, K)>;
 
+/// Review's diff as a state window holds it (#134): the rows that have come, by their place,
+/// with holes between, and what the page's head says of its hunks. Where it's set the view
+/// draws from it in place of `diff`, `old`, `new` and `tokens`, which a state window never
+/// has; the frame route leaves it unset.
+pub struct Page<K> {
+    /// What it compares the file with, in the title row's words.
+    pub compared: String,
+    /// What can be done with it.
+    pub offers: Offers,
+    /// Rows the page has, come or not.
+    pub len: usize,
+    pub rows: BTreeMap<usize, Row>,
+    pub hunks: Vec<cellix_wire::review::HunkHead>,
+    /// Lines in the new side.
+    pub new_lines: usize,
+    /// Lines the rows draw as cards, come or not, without the gaps over them.
+    pub drawn: usize,
+    /// Each side's tokens by its line number: the old side's, then the new side's.
+    pub tokens: (HashMap<usize, LineTokens<K>>, HashMap<usize, LineTokens<K>>),
+}
+
+/// What can be done with a page's changes, by what they're compared with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Offers {
+    /// The working tree's: kept or discarded.
+    Keep,
+    /// A change an agent proposes: accepted or rejected.
+    Accept,
+    /// A commit, a stash, a past turn, another file, or something this side doesn't know:
+    /// only read.
+    Nothing,
+}
+
+/// How many columns `text` is drawn in: the grid places it letter by whole letter, so one of
+/// several characters, a flag or a keycap, is measured as one.
+fn columns(text: &str) -> usize {
+    text.graphemes(true).map(UnicodeWidthStr::width).sum()
+}
+
+/// `text` in at most `room` columns, an ellipsis where it was cut: at its start where `tail`
+/// is what tells it apart, as a path's name does, else at its end.
+fn cut_to(text: &str, room: usize, tail: bool) -> String {
+    if columns(text) <= room {
+        return text.to_string();
+    }
+    let Some(room) = room.checked_sub(1) else {
+        return String::new();
+    };
+    let mut used = 0;
+    let mut fits = |letter: &&str| {
+        used += letter.width();
+        used <= room
+    };
+    if tail {
+        let end: Vec<&str> = (text.graphemes(true).rev()).take_while(&mut fits).collect();
+        std::iter::once("\u{2026}")
+            .chain(end.into_iter().rev())
+            .collect()
+    } else {
+        let start: String = text.graphemes(true).take_while(&mut fits).collect();
+        start + "\u{2026}"
+    }
+}
+
+impl<K> Page<K> {
+    /// How many lines each hole draws as, in order: what the head says all the rows draw as,
+    /// less those that have come, shared evenly, so the page scrolls as far before its rows
+    /// come as after. A line each at the least.
+    fn hole_lines(&self) -> impl Iterator<Item = usize> + use<K> {
+        let holes = self.len.saturating_sub(self.rows.len());
+        let come: usize = self.rows.values().map(row_lines).sum();
+        let left = (self.drawn + self.hunks.len())
+            .saturating_sub(come)
+            .max(holes);
+        (0..holes).map(move |n| left * (n + 1) / holes - left * n / holes)
+    }
+}
+
+/// Lines a row draws as cards, a header's gap with it.
+fn row_lines(row: &Row) -> usize {
+    match row {
+        Row::Header(_) => 2,
+        Row::Line {
+            kind: RowKind::Same,
+            ..
+        } => 1,
+        Row::Line { left, right, .. } => usize::from(left.is_some()) + usize::from(right.is_some()),
+    }
+}
+
 /// A hunk as the person saw it: its file, its place in both versions (old start and length, new
 /// start and length), the lines it takes out and puts in, and whether it's a proposed edit's.
 /// A press or an answer acts on the hunk that still matches it, unchanged, or on none: a list
@@ -327,6 +421,8 @@ pub struct View<K> {
     pub diff: FileDiff,
     pub old: String,
     pub new: String,
+    /// The diff as a state window holds it, drawn in place of the four above (#134).
+    pub page: Option<Page<K>>,
     pub top: usize,
     pub turns: Vec<Turn>,
     /// The index into `turns` being compared against, or None for HEAD.
@@ -440,6 +536,7 @@ impl<K> View<K> {
             diff: FileDiff::default(),
             old: String::new(),
             new: String::new(),
+            page: None,
             top: 0,
             turns: Vec::new(),
             base: None,
@@ -477,6 +574,11 @@ impl<K: Copy> View<K> {
     /// Hunk `hunk` of the file shown as the person sees it: what a press on its buttons, and
     /// an answer to what they ask, act on.
     pub fn hunk_seen(&self, hunk: usize) -> Option<HunkSeen> {
+        // A state window has neither side's text: its presses name the page's revision
+        // instead, from wire 1.49.
+        if self.page.is_some() {
+            return None;
+        }
         let h = self.diff.hunks.get(hunk)?;
         let lines = |text: &str, start: usize, len: usize| -> String {
             text.split_inclusive('\n').skip(start).take(len).collect()
@@ -539,6 +641,35 @@ impl<K: Copy> View<K> {
 
     pub fn is_proposal(&self) -> bool {
         self.proposal.is_some()
+    }
+
+    /// Whether what's shown is a change an agent proposes, on the frame route or a page.
+    fn proposes(&self) -> bool {
+        self.is_proposal() || self.offers(Offers::Accept)
+    }
+
+    /// Whether what's shown is only to read: a fixed change, or a past turn's.
+    fn only_read(&self) -> bool {
+        self.fixed.is_some() || self.until.is_some() || self.offers(Offers::Nothing)
+    }
+
+    fn offers(&self, offers: Offers) -> bool {
+        self.page.as_ref().is_some_and(|page| page.offers == offers)
+    }
+
+    /// What the diff is compared with, as the title row says it beside the file.
+    pub fn compared(&self) -> String {
+        if let Some(page) = &self.page {
+            return page.compared.clone();
+        }
+        match (&self.fixed, self.base.and_then(|b| self.turns.get(b))) {
+            (Some(fixed), _) => fixed.describe(),
+            (None, Some(turn)) if self.until.is_some() => {
+                format!("in the turn \u{201c}{}\u{201d}", turn.label)
+            }
+            (None, Some(turn)) => format!("since \u{201c}{}\u{201d}", turn.label),
+            (None, None) => "since the last commit".to_string(),
+        }
     }
 
     /// The proposed text, as the reviewer has left it.
@@ -613,10 +744,21 @@ impl<K: Copy> View<K> {
         if let Some(kept) = &self.proposal {
             return kept.get(hunk).copied().unwrap_or(false);
         }
-        let (Some(path), Some(h)) = (self.current_path(), self.diff.hunks.get(hunk)) else {
+        // A state window is told, never reads the index.
+        if let Some(page) = &self.page {
+            return page.hunks.get(hunk).is_some_and(|h| h.kept);
+        }
+        let Some(path) = self.current_path() else {
             return false;
         };
-        let index = (self.index)(&self.root, path);
+        self.staged_in(hunk, &(self.index)(&self.root, path))
+    }
+
+    /// Whether a hunk's new text is in `index`, the file as staged.
+    pub fn staged_in(&self, hunk: usize, index: &str) -> bool {
+        let Some(h) = self.diff.hunks.get(hunk) else {
+            return false;
+        };
         if index == self.new {
             return true;
         }
@@ -629,8 +771,13 @@ impl<K: Copy> View<K> {
 
     pub fn list_rows(&self) -> Vec<ListRow> {
         let mut rows = Vec::new();
-        if self.is_proposal() {
+        if self.proposes() {
             rows.extend([ListRow::Heading("PROPOSED CHANGE"), ListRow::Space]);
+            rows.extend((0..self.changes.len()).map(ListRow::File));
+            return rows;
+        }
+        if self.offers(Offers::Nothing) {
+            rows.extend([ListRow::Heading("COMPARED"), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
             return rows;
         }
@@ -934,6 +1081,22 @@ impl<K: Copy> View<K> {
     /// The diff as cards, one to a hunk: an old line, then its replacement under it, and
     /// any comment after the line it's on.
     pub fn stacked<'a>(&'a self, comments: &'a [Comment]) -> Vec<Stacked<'a>> {
+        self.stack(comments, None)
+    }
+
+    /// Which of the diff's rows each line of `stacked` comes from, by its place; None for a
+    /// line that isn't one of them, as the gap and the end words after the last card.
+    pub fn rows_at(&self, comments: &[Comment]) -> Vec<Option<usize>> {
+        let mut from = Vec::new();
+        self.stack(comments, Some(&mut from));
+        from
+    }
+
+    fn stack<'a>(
+        &'a self,
+        comments: &'a [Comment],
+        mut from: Option<&mut Vec<Option<usize>>>,
+    ) -> Vec<Stacked<'a>> {
         let file = self
             .current_path()
             .map(|p| p.to_string_lossy().into_owned());
@@ -959,7 +1122,31 @@ impl<K: Copy> View<K> {
             let found = suggested.iter().enumerate().filter(theirs);
             rows.extend(found.map(|(i, _)| Stacked::Suggested(i)));
         };
-        for row in &self.diff.rows {
+        // A state page with no file is explicitly empty, even if its
+        // previous row count is still present. A frame can supply rows
+        // directly, without a file list.
+        let len = match &self.page {
+            Some(_) if file.is_none() => 0,
+            Some(page) => page.len,
+            None => self.diff.rows.len(),
+        };
+        let mut holes = self.page.as_ref().map(Page::hole_lines);
+        for index in 0..len {
+            let row = match &self.page {
+                Some(page) => page.rows.get(&index),
+                None => self.diff.rows.get(index),
+            };
+            if let Some(from) = from.as_deref_mut() {
+                from.resize(rows.len(), None);
+            }
+            let Some(row) = row else {
+                let lines = holes.as_mut().and_then(Iterator::next).unwrap_or(1);
+                rows.extend((0..lines).map(|_| Stacked::Hole));
+                if let Some(from) = from.as_deref_mut() {
+                    from.resize(rows.len(), Some(index));
+                }
+                continue;
+            };
             match row {
                 // A gap before every card, the first too: the card's top edge reaches into it,
                 // so its header has air above as well as below.
@@ -987,10 +1174,17 @@ impl<K: Copy> View<K> {
                     }
                 }
             }
+            // Its lines, the notes under it too, are the row's.
+            if let Some(from) = from.as_deref_mut() {
+                from.resize(rows.len(), Some(index));
+            }
         }
-        if !self.diff.rows.is_empty() {
+        if len > 0 {
             rows.push(Stacked::Gap);
             rows.push(Stacked::End);
+        }
+        if let Some(from) = from {
+            from.resize(rows.len(), None);
         }
         rows
     }
@@ -1000,6 +1194,10 @@ impl<K: Copy> View<K> {
     pub fn end_words(&self) -> String {
         if let Some(next) = self.changes.get(self.selected + 1) {
             return format!("End of this file. Next: {}", next.path.display());
+        }
+        // A state window holds this file's page alone: others may have changed.
+        if self.page.is_some() {
+            return "End of this file's changes.".to_string();
         }
         // A turn's review is a comparison of checkpoints: there's nothing on it to commit,
         // and its page has no commit control to point at. The working tree's changes do
@@ -1025,6 +1223,9 @@ impl<K: Copy> View<K> {
     /// What code surrounds a hunk: the nearest line above that sits further out.
     pub fn hunk_label(&self, hunk: usize) -> String {
         let fallback = format!("Change {}", hunk + 1);
+        if let Some(page) = &self.page {
+            return page.hunks.get(hunk).map_or(fallback, |h| h.label.clone());
+        }
         let Some(h) = self.diff.hunks.get(hunk) else {
             return fallback;
         };
@@ -1045,9 +1246,11 @@ impl<K: Copy> View<K> {
         })
     }
 
-    /// Where the list and the cards go. The list makes way in a narrow pane.
+    /// Where the list and the cards go. The list makes way in a narrow pane, and in a state
+    /// window's page with no files to list.
     pub fn layout(&self, area: Rect) -> (Option<Rect>, Rect) {
-        if area.w < MIN_SIDE_BY_SIDE || self.beside_panel {
+        let no_files = self.page.is_some() && self.changes.is_empty();
+        if area.w < MIN_SIDE_BY_SIDE || self.beside_panel || no_files {
             return (None, area);
         }
         let list = Rect::new(area.x, area.y, self.list_width.get().min(area.w), area.h);
@@ -1069,7 +1272,7 @@ impl<K: Copy> View<K> {
     /// A hunk's two buttons, as (the one that takes it, the one that drops it): Keep and
     /// Discard in the working tree, Accept and Reject on a proposed edit.
     pub fn hunk_words(&self) -> (&'static str, &'static str) {
-        if self.is_proposal() {
+        if self.proposes() {
             (ACCEPT_HUNK, REJECT_HUNK)
         } else {
             (KEEP_HUNK, DISCARD_HUNK)
@@ -1132,7 +1335,7 @@ impl<K: Copy> View<K> {
         }
         let row = (y - body.y - 1) as usize;
         match self.stacked(comments).get(self.top + row)? {
-            Stacked::Header(_) if self.fixed.is_some() || self.until.is_some() => None,
+            Stacked::Header(_) if self.only_read() => None,
             Stacked::Header(hunk) => {
                 let (accept, reject) = self.button_spots(body);
                 let width = |label: &str| self.cells_of(label).chars().count() as u16;
@@ -1174,7 +1377,7 @@ impl<K: Copy> View<K> {
                 let (cells, at) = self.undo_button(body);
                 (x >= at && x < at + cells.chars().count() as u16).then_some(Hit::UndoDiscard)
             }
-            Stacked::Gap | Stacked::Note(_) | Stacked::Shared => None,
+            Stacked::Gap | Stacked::Note(_) | Stacked::Shared | Stacked::Hole => None,
         }
     }
 
@@ -1229,15 +1432,24 @@ impl<K: Copy> View<K> {
             .current_path()
             .map(|p| p.to_string_lossy().into_owned())
         else {
-            // Nothing changed here, but an agent's worktree has work: the list has it.
-            let said = if self.branches.is_empty() {
-                "No changes"
-            } else {
-                "No changes in the project · an agent's work is in the list"
-            };
-            grid.label(body.x + 2, y, said, dim, body.right());
+            // Said under this row, where the cards would be (`draw_nothing`).
             return;
         };
+        if self.page.is_some() {
+            // A state window holds this file alone, so there's no count of files. What it's
+            // compared with always stands beside it, at any width: a long path gives way
+            // first, from its start, down to a few letters of its name.
+            // Its tab, over this row, has the × and the line that says it's in front.
+            let room = body.right().saturating_sub(2);
+            let all = usize::from(room.saturating_sub(body.x + 4));
+            let compared = self.compared();
+            let least = columns(&file).min(all / 3);
+            let compared = cut_to(&compared, all.saturating_sub(least), false);
+            let file = cut_to(&file, all.saturating_sub(columns(&compared)), true);
+            let parts = [(file.as_str(), strong), (compared.as_str(), dim)];
+            self.title_line(grid, (body.x + 2, y), &parts, room);
+            return;
+        }
         if self.is_proposal() {
             let (accept, reject) = self.button_spots(body);
             let primary = Style {
@@ -1316,14 +1528,7 @@ impl<K: Copy> View<K> {
             return;
         }
         let room = body.right().saturating_sub(3);
-        let described = match (&self.fixed, self.base.and_then(|b| self.turns.get(b))) {
-            (Some(fixed), _) => fixed.describe(),
-            (None, Some(turn)) if self.until.is_some() => {
-                format!("in the turn \u{201c}{}\u{201d}", turn.label)
-            }
-            (None, Some(turn)) => format!("since \u{201c}{}\u{201d}", turn.label),
-            (None, None) => "since the last commit".to_string(),
-        };
+        let described = self.compared();
         let end = self.title_line(
             grid,
             (body.x + 2, y),
@@ -1466,7 +1671,7 @@ impl<K: Copy> View<K> {
             reject.saturating_sub(1),
         );
         // A fixed change, or a past turn's, is only to read.
-        if self.fixed.is_some() || self.until.is_some() {
+        if self.only_read() {
             return Vec::new();
         }
         if self.is_accepted(hunk) {
@@ -1474,7 +1679,7 @@ impl<K: Copy> View<K> {
                 fg: theme.git_added,
                 ..theme.text
             };
-            let word = if self.is_proposal() { "Kept" } else { "Staged" };
+            let word = if self.proposes() { "Kept" } else { "Staged" };
             grid.label_right(card.right().saturating_sub(2), y, word, done, 90);
             return Vec::new();
         }
@@ -1710,6 +1915,62 @@ impl<K: Copy> View<K> {
         }
     }
 
+    /// Why there's nothing to show, and when there will be, by what Review compares with.
+    fn nothing(&self) -> (&'static str, String) {
+        // Nothing changed here, but an agent's worktree has work: the list has it.
+        if self.page.is_none() && !self.branches.is_empty() {
+            let work = "An agent's work is in the list";
+            return ("No changes in the project", work.into());
+        }
+        let compared = self.compared();
+        let line = if compared.starts_with("since ") {
+            format!("Edits {compared} show up here")
+        } else if compared.starts_with("in ") {
+            format!("Nothing changed {compared}")
+        } else {
+            compared
+        };
+        ("No changes to review", line)
+    }
+
+    /// Says there's nothing to show where the cards would be: a clear row, a bold line, and a
+    /// quiet one that wraps, under the `above` rows that stay whatever file is shown, such as
+    /// what was discarded last. A state window's own title row, which says nothing here, is
+    /// the clear row.
+    fn draw_nothing(&self, grid: &mut Grid, body: Rect, above: usize, theme: &Theme) {
+        let (heading, line) = self.nothing();
+        let strong = Style {
+            bold: true,
+            fg: theme.heading,
+            ..theme.sidebar
+        };
+        let quiet = Style {
+            fg: theme.status.fg,
+            ..theme.sidebar
+        };
+        let (left, right) = (body.x + 2, body.right().saturating_sub(2));
+        let room = f32::from(right.saturating_sub(left));
+        let clear = usize::from(above > 0 || self.page.is_none());
+        let mut y = usize::from(body.y) + 1 + above + clear;
+        for (text, style) in [(heading, strong), (line.as_str(), quiet)] {
+            let font = cellix_render::Font {
+                bold: style.bold,
+                ..cellix_render::Font::default()
+            };
+            let measure: &dyn cellix_render::Measure = match &self.measure {
+                Some(measure) => &**measure,
+                None => &cellix_render::CellMeasure,
+            };
+            for row in crate::wrap::wrap_in(text, room, font, measure) {
+                if y >= usize::from(body.bottom()) {
+                    return;
+                }
+                grid.label(left, y as u16, &row, style, right);
+                y += 1;
+            }
+        }
+    }
+
     pub fn draw_cards(&self, grid: &mut Grid, body: Rect, theme: &Theme, comments: &[Comment]) {
         let rows = self.stacked(comments);
         let mut hunks = Vec::new();
@@ -1754,6 +2015,7 @@ impl<K: Copy> View<K> {
                 Stacked::Discarded => self.draw_discarded(grid, body, (y, y == top), theme),
                 Stacked::Shared => self.draw_shared(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
+                Stacked::Hole => grid.fill(row, theme.text),
                 Stacked::Line(side, kind) => {
                     if let Some((_, last)) = spans.last_mut() {
                         *last = y;
@@ -1766,12 +2028,13 @@ impl<K: Copy> View<K> {
                     // Readable on the line's own tint: on the added green the gutter's grey
                     // was 3.6 to 1 (the ui-expert, 28 November).
                     let number_fg = crate::theme::readable(theme.gutter.fg, bg, 5.0);
-                    let lines = if *kind == RowKind::Removed {
-                        &self.tokens.0
-                    } else {
-                        &self.tokens.1
+                    let removed = *kind == RowKind::Removed;
+                    let tokens = match &self.page {
+                        Some(page) if removed => page.tokens.0.get(&side.number),
+                        Some(page) => page.tokens.1.get(&side.number),
+                        None if removed => self.tokens.0.get(side.number - 1),
+                        None => self.tokens.1.get(side.number - 1),
                     };
-                    let tokens = lines.get(side.number - 1);
                     let wrapped = Some((*side).clone());
                     let look = self.side_style(&wrapped, bg, tokens, number_fg, theme);
                     draw_side(grid, body, y, Some(side), look, theme);
@@ -1802,6 +2065,15 @@ impl<K: Copy> View<K> {
                 }
             }
         }
+        // A missing path alone doesn't mean the cards are empty. Never
+        // paint the empty message over a diff or its last line.
+        if self.current_path().is_none()
+            && rows
+                .iter()
+                .all(|row| matches!(row, Stacked::Gap | Stacked::Discarded | Stacked::Shared))
+        {
+            self.draw_nothing(grid, body, rows.len().saturating_sub(self.top), theme);
+        }
         self.hunks_drawn.replace(hunks);
         self.hunk_spans.replace(spans);
     }
@@ -1830,7 +2102,10 @@ impl<K: Copy> View<K> {
                     _ => None,
                 });
                 let at = match next_new {
-                    Some(usize::MAX) | None => self.new.lines().count(),
+                    Some(usize::MAX) | None => match &self.page {
+                        Some(page) => page.new_lines,
+                        None => self.new.lines().count(),
+                    },
                     Some(at) => at,
                 };
                 let undo = LineUndo::Removed {
@@ -2257,17 +2532,20 @@ impl<K: Copy> View<K> {
             // The strip's row over the list, with the line the editor's tab strip has under
             // it, at the same height.
             grid.fill(Rect::new(list.x, list.y, list.w, 1), theme.tab);
-            grid.panel(
-                Bounds::cells(
-                    f32::from(list.x),
-                    f32::from(list.y) + 1.0 - LIST_LINE,
-                    f32::from(list.w),
-                    LIST_LINE,
-                ),
-                0,
-                Some(theme.border),
-                None,
-            );
+            // A state window's page has its tab row's line just above.
+            if self.page.is_none() {
+                grid.panel(
+                    Bounds::cells(
+                        f32::from(list.x),
+                        f32::from(list.y) + 1.0 - LIST_LINE,
+                        f32::from(list.w),
+                        LIST_LINE,
+                    ),
+                    0,
+                    Some(theme.border),
+                    None,
+                );
+            }
             for (i, row) in self.list_rows().iter().enumerate() {
                 let y = list.y + i as u16;
                 if y >= list.bottom() {
@@ -2325,6 +2603,35 @@ mod tests {
         assert!(cut.trim_end().chars().count() <= 48, "{cut}");
     }
 
+    /// A cut is never wider than its room, as the grid measures it, whatever letters it's of,
+    /// and cuts no letter in two (codex-review on f0a1f1907, 22).
+    #[test]
+    fn a_cut_fits_its_room_in_whole_letters() {
+        let family = "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}";
+        for letter in [
+            "a",
+            "#\u{fe0f}",
+            "\u{1f1eb}\u{1f1f7}",
+            family,
+            "e\u{301}",
+            "\u{6f22}",
+        ] {
+            let text = letter.repeat(40);
+            for (room, tail) in (0..50).flat_map(|room| [(room, false), (room, true)]) {
+                let cut = cut_to(&text, room, tail);
+                assert!(columns(&cut) <= room, "{letter:?} in {room}: {cut:?}");
+                let kept = cut.replace('\u{2026}', "");
+                assert_eq!(
+                    kept.replace(letter, ""),
+                    "",
+                    "{letter:?} in {room}: {cut:?}"
+                );
+                let least = room.saturating_sub(1).min(columns(&text)) / 2 * 2;
+                assert!(room < 3 || columns(&cut) >= least, "{room}: {cut:?}");
+            }
+        }
+    }
+
     /// A client draws Review from what it was given, with no repository: an agent's proposed
     /// change to a file shows the file, its lines and the buttons that answer it, and a press
     /// on Accept lands on it.
@@ -2380,5 +2687,166 @@ mod tests {
         let x = row[..row.find(ACCEPT_HUNK).unwrap()].chars().count() as u16;
         let pressed = view.hit(area, x + 1, y as u16, &[]);
         assert_eq!(pressed, Some(Hit::AcceptProposal), "{text}");
+    }
+
+    fn side(number: usize, text: &str) -> Side {
+        Side {
+            number,
+            text: text.to_string(),
+            changed: Vec::new(),
+            moved: false,
+        }
+    }
+
+    /// A file with two changes, shown against the tree as the frame route has it: both texts,
+    /// the diff and each side's tokens.
+    fn framed() -> View<u8> {
+        let colour = |theme: &Theme, kind: u8| {
+            if kind == 1 {
+                theme.accent
+            } else {
+                theme.text.fg
+            }
+        };
+        let mut view = View::new(PathBuf::from("/nowhere"), colour, |_, _| String::new());
+        view.changes = vec![Change {
+            path: PathBuf::from("src/a.rs"),
+            status: 'M',
+            carried: true,
+        }];
+        view.old = "fn a() {\n    one();\n}\nfn b() {\n    two();\n}\n".to_string();
+        view.new = "fn a() {\n    uno();\n}\nfn b() {\n    two();\n    three();\n}\n".to_string();
+        view.diff = FileDiff {
+            rows: vec![
+                Row::Header(0),
+                Row::Line {
+                    left: Some(side(2, "    one();")),
+                    right: Some(side(2, "    uno();")),
+                    kind: RowKind::Changed,
+                },
+                Row::Header(1),
+                Row::Line {
+                    left: Some(side(5, "    two();")),
+                    right: Some(side(5, "    two();")),
+                    kind: RowKind::Same,
+                },
+                Row::Line {
+                    left: None,
+                    right: Some(side(6, "    three();")),
+                    kind: RowKind::Added,
+                },
+            ],
+            hunks: vec![
+                cellix_wire::review::Hunk {
+                    old_start: 1,
+                    old_len: 1,
+                    new_start: 1,
+                    new_len: 1,
+                },
+                cellix_wire::review::Hunk {
+                    old_start: 4,
+                    old_len: 1,
+                    new_start: 4,
+                    new_len: 2,
+                },
+            ],
+        };
+        let lines = |text: &str| -> Vec<LineTokens<u8>> {
+            text.lines().map(|l| vec![(0, l.len().min(6), 1)]).collect()
+        };
+        view.tokens = (lines(&view.old), lines(&view.new));
+        view
+    }
+
+    /// The same diff as a state window holds it: rows by place, the hunks' labels and kept
+    /// flags from the page's head, tokens by line number, and no text.
+    fn paged(framed: &View<u8>, missing: &[usize]) -> View<u8> {
+        let mut view = View::new(PathBuf::from("/nowhere"), framed.colour, |_, _| {
+            panic!("a state window never reads git's index")
+        });
+        view.changes = framed.changes.clone();
+        let by_number = |tokens: &[LineTokens<u8>]| -> HashMap<usize, LineTokens<u8>> {
+            (tokens.iter().enumerate())
+                .map(|(i, t)| (i + 1, t.clone()))
+                .collect()
+        };
+        view.page = Some(Page {
+            compared: framed.compared(),
+            offers: Offers::Keep,
+            len: framed.diff.rows.len(),
+            rows: (framed.diff.rows.iter().cloned().enumerate())
+                .filter(|(i, _)| !missing.contains(i))
+                .collect(),
+            hunks: (0..framed.diff.hunks.len())
+                .map(|h| cellix_wire::review::HunkHead {
+                    hunk: framed.diff.hunks[h],
+                    label: framed.hunk_label(h),
+                    kept: false,
+                })
+                .collect(),
+            new_lines: framed.new.lines().count(),
+            // Without the gap over each hunk's header.
+            drawn: (framed.diff.rows.iter().map(row_lines).sum::<usize>())
+                - framed.diff.hunks.len(),
+            tokens: (by_number(&framed.tokens.0), by_number(&framed.tokens.1)),
+        });
+        view
+    }
+
+    fn drawn(view: &View<u8>, width: u16) -> Grid {
+        drawn_to(view, width, 16)
+    }
+
+    fn drawn_to(view: &View<u8>, width: u16, rows: u16) -> Grid {
+        let area = Rect::new(0, 0, width, rows);
+        let mut grid = Grid::new(width, rows, Style::default());
+        view.draw(&mut grid, area, None, &Theme::default(), &[]);
+        grid
+    }
+
+    /// #134: rows arrive unwrapped, and a window draws them as the frame route does, at both
+    /// widths; a row that hasn't come is an empty line of its card, not a row of another.
+    #[test]
+    fn a_page_of_rows_draws_as_the_frame_routes_diff_and_a_hole_as_an_empty_line() {
+        let framed = framed();
+        for width in [40, 88] {
+            let page = paged(&framed, &[]);
+            let whole = drawn(&framed, width).text();
+            let at = |text: &str, words: &str| text.lines().position(|l| l.contains(words));
+            // Up to the end words, which a window says of its one file alone.
+            let end = at(&whole, "every change").expect("the end words") as u16;
+            // Under the title row, which in a window always says what it's compared with.
+            let cards = |view: &View<u8>| {
+                let grid = drawn_to(view, width, end);
+                let cell = |x, y| grid.cell(x, y).clone();
+                (1..end)
+                    .map(|y| (0..width).map(|x| cell(x, y)).collect::<Vec<_>>())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(cards(&page), cards(&framed), "at {width} columns");
+            let title = drawn(&page, width).text();
+            let title = title.lines().next().unwrap_or_default();
+            assert!(title.contains("src/a.rs"), "{title}");
+            assert!(title.contains("since the last commit"), "{title}");
+            let holed = paged(&framed, &[4]);
+            let text = drawn(&holed, width).text();
+            assert!(!text.contains("three();"), "{text}");
+            assert_eq!(at(&text, "two();"), at(&whole, "two();"), "{text}");
+            // It holds one file of what may be many: it speaks for that one only, and gives
+            // no advice on committing (codex-review on #134's first slice, 2).
+            assert!(!text.contains("every change"), "{text}");
+            assert!(!text.contains("Commit"), "{text}");
+            assert_eq!(
+                at(&text, "End of this file's changes."),
+                Some(usize::from(end)),
+                "the card keeps its height"
+            );
+            let hole = at(&whole, "three();").unwrap();
+            let line = text.lines().nth(hole).unwrap();
+            assert!(
+                line.trim().is_empty(),
+                "an empty line where the row goes: {line:?}"
+            );
+        }
     }
 }

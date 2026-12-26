@@ -13,7 +13,7 @@ impl Window {
     /// edge where the line past it isn't held yet, rather than wait for a line nobody asked
     /// for; the next press goes on once it's here.
     pub(super) fn move_far(&mut self, replica: &Replica, direction: Direction, extend: bool) {
-        let Some(id) = self.active() else {
+        let Some(id) = self.file() else {
             return;
         };
         let Some(doc) = self.shown(replica, id) else {

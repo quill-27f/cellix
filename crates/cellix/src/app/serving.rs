@@ -608,6 +608,9 @@ impl App {
     /// in the project's pasted folder, out of git, as a picture pasted over SSH is, and pasted
     /// by its path here. One larger than `PASTED_FILE_MOST` is left out and said.
     pub(crate) fn paste_files(&mut self, files: Vec<cellix_wire::FileItem>) {
+        if self.refused_paste() {
+            return;
+        }
         let (paths, warning) = self.keep_pasted_files(files);
         if let Some(why) = warning {
             self.say(why);

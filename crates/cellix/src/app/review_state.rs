@@ -1,0 +1,345 @@
+//! Review on the state route (#134): the diff page of the file this view's Review shows, as a
+//! window is sent it: what its head says of the file and its hunks, and its rows. The files'
+//! texts and git's index stay here.
+
+use super::*;
+use cellix_components::review::{Fixed, LineTokens};
+use cellix_lang::Token;
+use cellix_wire::review::{Basis, DiffHead, HunkHead, Row, RowKind, Side};
+
+/// The file as git's index held it at one state of the index.
+pub(crate) struct Staged {
+    path: PathBuf,
+    /// The index's tree as the Review last read it, and, where git can't say, as in a merge,
+    /// which reading that was.
+    tree: Result<String, u64>,
+    text: String,
+}
+
+/// The longest line sent whole: past it a line is cut and says how long it is. Cards don't
+/// wrap or scroll sideways, so nobody reads this far, and a batch holds several.
+const LINE_MOST: usize = 64 * 1024;
+
+/// The most runs of colour a side is sent: a card shows no more of a line than its width, and a
+/// minified one has tens of thousands.
+const RUNS_MOST: usize = 2048;
+
+/// The words before a cut line, which say its true length.
+fn cut_words(long: usize) -> String {
+    format!("(a line of {long} bytes, its start) ")
+}
+
+/// A side's kinds of code by byte within the text the window is sent of it (`sent`).
+fn side_runs(side: &Side, tokens: Option<&LineTokens<Token>>) -> Vec<(u32, u32, Token)> {
+    let Some(tokens) = tokens.filter(|t| !t.is_empty()) else {
+        return Vec::new();
+    };
+    let long = side.text.len();
+    let (by, text) = match long <= LINE_MOST {
+        true => (0, side.text.as_str()),
+        false => (
+            cut_words(long).len(),
+            &side.text[..side.text.floor_char_boundary(LINE_MOST)],
+        ),
+    };
+    let bytes: Vec<usize> = (text.char_indices().map(|(at, _)| at))
+        .chain([text.len()])
+        .collect();
+    let last = bytes.len() - 1;
+    (tokens.iter())
+        .take(RUNS_MOST)
+        .filter(|(from, to, _)| *from < last && from < to)
+        .map(|(from, to, token)| {
+            let (start, end) = (bytes[*from] + by, bytes[(*to).min(last)] + by);
+            (start as u32, end as u32, *token)
+        })
+        .collect()
+}
+
+/// A row as a window is sent it: each side's text cut where it's too long to send whole,
+/// after words that say its true length.
+fn sent(row: &Row) -> Row {
+    let cut = |side: &Side| {
+        let long = side.text.len();
+        if long <= LINE_MOST {
+            return side.clone();
+        }
+        let start = &side.text[..side.text.floor_char_boundary(LINE_MOST)];
+        let said = cut_words(long);
+        let (by, end) = (said.chars().count(), start.chars().count());
+        Side {
+            number: side.number,
+            text: said + start,
+            changed: (side.changed.iter())
+                .filter(|(from, _)| *from < end)
+                .map(|(from, to)| (from + by, (*to).min(end) + by))
+                .collect(),
+            moved: side.moved,
+        }
+    };
+    match row {
+        Row::Header(hunk) => Row::Header(*hunk),
+        Row::Line { left, right, kind } => Row::Line {
+            left: left.as_ref().map(cut),
+            right: right.as_ref().map(cut),
+            kind: *kind,
+        },
+    }
+}
+
+/// Lines a row draws as cards: a header one, a paired row one a side, an unchanged line one.
+pub(crate) fn drawn(row: &Row) -> u32 {
+    match row {
+        Row::Header(_) => 1,
+        Row::Line {
+            kind: RowKind::Same,
+            ..
+        } => 1,
+        Row::Line { left, right, .. } => u32::from(left.is_some()) + u32::from(right.is_some()),
+    }
+}
+
+impl App {
+    /// Opens Review in this state window, over the workspace's changes. It only opens: with
+    /// Review open here already it stays as it is, and a change an agent proposed goes on
+    /// waiting for its answer.
+    pub(crate) fn state_open_review(&mut self) {
+        if self.view.state_review.is_none() {
+            let review = self.new_review(self.workspace.root().to_path_buf());
+            self.view.state_review = Some(review);
+        }
+    }
+
+    /// Closes Review in this state window alone. Nothing it showed is answered or changed.
+    pub(crate) fn state_close_review(&mut self) {
+        self.view.state_review = None;
+        *self.view.state_index.borrow_mut() = None;
+    }
+
+    /// Takes in what the state windows' Reviews read in the background; says whether anything
+    /// came.
+    pub(super) fn poll_state_reviews(&mut self) -> bool {
+        self.state_reviews()
+            .fold(false, |came, review| came | review.poll())
+    }
+
+    /// Has each state window's Review read again, as the workspace's does.
+    pub(super) fn refresh_state_reviews(&mut self) {
+        for review in self.state_reviews().filter(|r| !r.is_reading()) {
+            review.refresh_later();
+        }
+    }
+
+    fn state_reviews(&mut self) -> impl Iterator<Item = &mut Review> {
+        std::iter::once(&mut self.view)
+            .chain(self.views.parked_views_mut())
+            .filter_map(|view| view.state_review.as_mut())
+    }
+
+    /// The file `review` shows as staged, read again only once the index has changed: it's a
+    /// git process, and a page of a hundred hunks asked for one each, for every row request.
+    fn state_staged(&self, review: &Review) -> Option<std::cell::Ref<'_, Option<Staged>>> {
+        let path = review.current_path()?;
+        let tree = review.staged_tree.clone().ok_or(review.reads());
+        let held = &self.view.state_index;
+        let same = (held.borrow().as_ref()).is_some_and(|s| s.path == path && s.tree == tree);
+        if !same {
+            let text = (review.index)(&review.root, path);
+            let path = path.to_path_buf();
+            *held.borrow_mut() = Some(Staged { path, tree, text });
+        }
+        Some(held.borrow())
+    }
+
+    /// The Review this state window shows: a change an agent proposes while one waits, else its
+    /// own, where it's open.
+    fn state_review_shown(&self) -> Option<&Review> {
+        let own = self.view.state_review.as_ref()?;
+        Some(
+            (self.review.as_ref())
+                .filter(|r| r.is_proposal())
+                .unwrap_or(own),
+        )
+    }
+
+    /// The kinds of code of row `index` of the page `state_review` gives, its old side's then
+    /// its new side's, by byte within the text sent.
+    pub(crate) fn state_review_runs(&self, index: usize) -> [Vec<(u32, u32, Token)>; 2] {
+        let Some(review) = self.state_review_shown() else {
+            return Default::default();
+        };
+        let Some(Row::Line { left, right, .. }) = review.diff.rows.get(index) else {
+            return Default::default();
+        };
+        let runs = |side: &Option<Side>, tokens: &[LineTokens<Token>]| {
+            (side.as_ref()).map_or_else(Vec::new, |side| {
+                side_runs(side, side.number.checked_sub(1).and_then(|n| tokens.get(n)))
+            })
+        };
+        [runs(left, &review.tokens.0), runs(right, &review.tokens.1)]
+    }
+
+    /// The file this state window's Review shows, as its diff page's head and rows: a change
+    /// an agent proposes while one waits, else the workspace's. One with nothing to show has a
+    /// head that names no file, so the window has a page that says so and can be closed. None
+    /// where Review isn't open in this window.
+    pub(crate) fn state_review(&self) -> Option<(DiffHead, Vec<Row>)> {
+        let review = self.state_review_shown()?;
+        let basis = if review.is_proposal() {
+            Basis::Proposal
+        } else {
+            match &review.fixed {
+                Some(Fixed::Commit(commit)) => Basis::Commit(commit.hash.clone()),
+                Some(Fixed::Stash(hash, _)) => Basis::Stash(hash.clone()),
+                Some(Fixed::File { .. }) => Basis::File,
+                Some(Fixed::Branch(work)) => Basis::Branch {
+                    agent: work.record.agent.clone(),
+                },
+                None => match review.base_commit() {
+                    Some(commit) => Basis::Turn {
+                        commit,
+                        until: review.until.clone(),
+                    },
+                    None => Basis::Tree,
+                },
+            }
+        };
+        let title = match &basis {
+            Basis::Tree | Basis::Proposal => String::new(),
+            _ => review.compared(),
+        };
+        let Some(path) = review.current_path() else {
+            let nothing = DiffHead {
+                carried: false,
+                path: String::new(),
+                basis,
+                title,
+                hunks: Vec::new(),
+                new_lines: 0,
+                drawn: 0,
+            };
+            return Some((nothing, Vec::new()));
+        };
+        let carried = !review.is_unnameable() && path.to_str().is_some();
+        let path = path.to_string_lossy().into_owned();
+        // A proposal's kept hunks are its own, and what's fixed is never staged.
+        let live = carried && !review.is_proposal() && review.fixed.is_none();
+        let staged = live.then(|| self.state_staged(review)).flatten();
+        let staged = staged.as_ref().and_then(|s| s.as_ref());
+        let hunks = (review.diff.hunks.iter().enumerate())
+            .map(|(h, hunk)| HunkHead {
+                hunk: *hunk,
+                label: review.hunk_label(h),
+                kept: match staged {
+                    Some(staged) => review.staged_in(h, &staged.text),
+                    None => review.is_accepted(h),
+                },
+            })
+            .collect();
+        let rows: Vec<Row> = review.diff.rows.iter().map(sent).collect();
+        Some((
+            DiffHead {
+                carried,
+                path,
+                title,
+                basis,
+                hunks,
+                new_lines: review.new.lines().count() as u32,
+                drawn: rows.iter().map(drawn).sum(),
+            },
+            rows,
+        ))
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn index_reads() -> usize {
+    INDEX_READS.get()
+}
+
+#[cfg(test)]
+impl App {
+    /// This state window's Review, comparing with where a turn began, `commit`.
+    pub(crate) fn state_review_since(&mut self, commit: &str, label: &str) {
+        let review = self.view.state_review.as_mut().unwrap();
+        review.turns = vec![cellix_wire::review::Turn {
+            commit: commit.into(),
+            number: 1,
+            label: label.into(),
+        }];
+        review.base = Some(0);
+    }
+
+    /// A change Claude Code proposes to `file`, as its openDiff call brings one, and where its
+    /// answer goes. Keep the proposing connection alive until the test drops it.
+    pub(crate) fn propose_to(
+        &mut self,
+        file: &Path,
+        new: &str,
+    ) -> (std::sync::Arc<()>, std::sync::mpsc::Receiver<Vec<String>>) {
+        let caller = std::sync::Arc::new(());
+        let (reply, answer) = std::sync::mpsc::channel();
+        let path = self.workspace.root().join(file);
+        self.ide_call(cellix_agent::ide::IdeCall {
+            from: std::sync::Arc::downgrade(&caller),
+            tool: "openDiff".into(),
+            args: serde_json::json!({
+                "old_file_path": path,
+                "new_file_path": path,
+                "new_file_contents": new,
+                "tab_name": "proposed",
+            }),
+            reply,
+        });
+        (caller, answer)
+    }
+
+    /// Whether the shortcut `name` has a key here, so that sending it does something.
+    pub(crate) fn has_shortcut(&self, name: &str) -> bool {
+        self.workflow.keys.resolve(name).is_some()
+    }
+
+    /// Counts each reading of git's index the state windows' Review makes from here on
+    /// (`index_reads`).
+    pub(crate) fn count_index_reads(&mut self) {
+        INDEX_READS.set(0);
+        if let Some(review) = &mut self.view.state_review {
+            review.index = |root, path| {
+                INDEX_READS.set(INDEX_READS.get() + 1);
+                cellix_review::index_text(root, path)
+            };
+        }
+    }
+
+    /// This window asked for its terminal's clipboard, as Paste from Clipboard does.
+    pub(crate) fn ask_for_clipboard(&mut self) {
+        self.view.asking_clipboard = Some(std::time::Instant::now());
+    }
+
+    /// An action on the comments that Undo would take back, the comments having the keyboard.
+    pub(crate) fn do_to_comments(&mut self) {
+        self.threads.push(Thread {
+            id: 1,
+            file: "long.txt".into(),
+            line: 1,
+            text: "kept".into(),
+            ..Thread::default()
+        });
+        self.thread_hit(ThreadHit::Resolve(1));
+        assert!(self.comments_have_undo());
+    }
+
+    pub(crate) fn comments_wait_for_undo(&self) -> bool {
+        self.comments_have_undo()
+    }
+
+    /// Whether the workspace's own Review shows, as a frame window draws it.
+    pub(crate) fn frame_review_open(&self) -> bool {
+        self.review.is_some()
+    }
+}

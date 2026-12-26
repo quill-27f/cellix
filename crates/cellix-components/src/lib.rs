@@ -20,6 +20,7 @@ pub mod machine_page;
 pub mod markdown;
 pub mod measures;
 pub mod menu;
+pub mod page;
 pub mod palette;
 pub mod ports;
 pub mod private;

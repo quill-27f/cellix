@@ -1181,6 +1181,78 @@ fn a_word_only_the_language_server_knows_comes_though_typed_on_before_it_answers
     assert_eq!(items[0].kind, SuggestionKind::Symbol);
 }
 
+/// A language server's late answer is judged by the window that asked (codex-review on
+/// 09adc8a0c, 17): a Review open in a frame window doesn't drop it, and the asker's own page
+/// does.
+#[test]
+fn a_late_language_server_answer_goes_by_the_window_that_asked() {
+    use cellix_wire::state::{Action, Change, SHELL};
+    for (over, comes) in [("a frame's Review", true), ("its own Settings", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("server.py"), OFFERING_SERVER).unwrap();
+        std::fs::write(root.join("delay.txt"), "0.4").unwrap();
+        std::fs::create_dir(root.join(".cellix")).unwrap();
+        let settings = serde_json::json!({"language_servers": {
+            "Rust": ["python3", "-I", root.join("server.py")]
+        }});
+        std::fs::write(root.join(".cellix/settings.json"), settings.to_string()).unwrap();
+        std::fs::write(root.join("main.rs"), "fn main() {\n    let x = 1;\n}\n").unwrap();
+        let mut app = App::new(root.clone(), (100, 30));
+        app.open(&root.join("main.rs")).unwrap();
+        let mut core = Core::new(app, None);
+        let mut client = StateClient::attach(&mut core, (80, 12));
+        settle(&mut core, &mut [&mut client]);
+        let area = client.state.window.layout().panes[0];
+        client.input(Input::Mouse {
+            kind: MouseKind::Left,
+            steps: 1,
+            x: f32::from(area.x + 5) + 0.5,
+            y: f32::from(area.y + 2) + 0.5,
+            mods: Mods::default(),
+        });
+        client.typed("qzx");
+        settle(&mut core, &mut [&mut client]);
+        if comes {
+            core.app_mut().run(cellix_input::Command::OpenDiff);
+        } else {
+            let replica = &client.state.replica;
+            let act = Action::Command("open_settings".into());
+            let out = client.state.window.act_on(replica, SHELL, act);
+            client.out(out);
+            settle(&mut core, &mut [&mut client]);
+            assert!(client.state.window.settings.is_some());
+        }
+        // What the server sent of it, whatever the window would do with it.
+        let mut sent = false;
+        let deadline = Instant::now() + Duration::from_secs(30);
+        // Each letter asks, and it answers one at a time: the last answer is the window's.
+        let mut answers = (0, Instant::now());
+        while answers.0 == 0 || answers.1.elapsed() < Duration::from_millis(1500) {
+            assert!(Instant::now() < deadline, "{over}: it never answered");
+            core.step(Instant::now());
+            let now = core.app().state_symbols.len();
+            if now != answers.0 {
+                answers = (now, Instant::now());
+            }
+            while let Some(msg) = client.conn.try_recv() {
+                if let ServerMsg::Delta(delta) = &msg {
+                    sent |= (delta.changes.iter()).any(|c| {
+                        matches!(c, Change::Suggestions { .. })
+                            && format!("{c:?}").contains("qzx_rows")
+                    });
+                }
+                if cellix_components::state::Client::wants(&msg) {
+                    let out = client.state.take(msg);
+                    client.out(out);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(sent, comes, "{over}");
+    }
+}
+
 /// A press on a state window's scrollbar, through the server: the pane jumps to the place of
 /// the file the press stands for, and the lines there, never sent before, come and show.
 #[test]

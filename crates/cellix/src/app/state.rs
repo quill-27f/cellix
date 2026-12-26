@@ -2,10 +2,209 @@
 //! the shell lists them, a document's text by its identity, and the edits, saves and closes
 //! a window sends as actions. Nothing here draws.
 
+use super::view::ViewId;
 use super::*;
 use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 
+/// The state window the App acts for. What a window may do follows what that window last
+/// showed: its server link says that here (`server::state::Link::behalf`), once, as a message
+/// of the window's comes in and as its next batch is made, and everything the App then does or
+/// refuses for it reads it, never what another window, or the workspace itself, shows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Behalf {
+    /// The page of its own that stood over its files.
+    pub over: Option<Over>,
+    /// It reads Review's page (1.49), so Review opens in it.
+    pub reviews: bool,
+    /// A command of its own is under way, let through by the table (`App::window_may_run`):
+    /// what that runs in turn is the App's.
+    pub running: bool,
+}
+
+/// A page a state window stands over its files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Over {
+    Settings,
+    Compass,
+    Review,
+}
+
 impl App {
+    /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
+    /// where that's None. Gives what it stood for before, to put back.
+    pub(crate) fn stand_for(&mut self, view: ViewId, behalf: Option<Behalf>) -> Option<Behalf> {
+        let held = if self.views.current == view {
+            &mut self.view
+        } else {
+            let mut parked = self.views.parked.iter_mut();
+            &mut parked.find(|(id, _)| *id == view)?.1
+        };
+        std::mem::replace(&mut held.behalf, behalf)
+    }
+
+    /// Whether this state window may run `command`, by the one table of what its commands act
+    /// on (`commands::runs`), or why not, in words. `named` is whether it named the file, at
+    /// the revision it has of it.
+    pub(super) fn window_may_run(&self, command: Command, named: bool) -> Result<(), String> {
+        use cellix_components::commands::{COMMANDS, Runs, bare, runs};
+        let title = (COMMANDS.iter().find(|(_, c)| *c == command)).map(|(title, _)| bare(title));
+        let title = title.unwrap_or("That");
+        match runs(command) {
+            Runs::Workspace => Ok(()),
+            Runs::Window if command != Command::CloseTab || self.state_front().is_some() => Ok(()),
+            Runs::Window | Runs::File if named => Ok(()),
+            Runs::Window | Runs::File => {
+                Err(format!("{title} works on a file: send it to the file"))
+            }
+            Runs::Unseen => Err(format!(
+                "{title} is for the window that shows it, so nothing was answered"
+            )),
+            Runs::Nowhere => Err(format!("{title} isn't something this window can do yet")),
+        }
+    }
+
+    /// Puts Compass's and setup's pages away, as a file opened over them does. Never for a state
+    /// window, which shows neither: what's typed into setup stays.
+    pub(super) fn clear_pages(&mut self) {
+        if self.view.behalf.is_none() {
+            self.compass_page = None;
+            self.setup_page = None;
+        }
+    }
+
+    /// Says why a state window's own act was refused: to that window alone, never in place of
+    /// what the bar every frame window shares says (`Core::take`).
+    pub(crate) fn refuse(&self, why: impl Into<String>) {
+        self.say(why);
+        self.refused.set(true);
+    }
+
+    /// Whether the App refused a state window something since this was last asked.
+    pub(crate) fn take_refused(&self) -> bool {
+        self.refused.take()
+    }
+
+    /// The page in front in the state window acted for.
+    pub(super) fn state_front(&self) -> Option<Over> {
+        self.view.behalf.and_then(|window| window.over)
+    }
+
+    /// Does `run` as a command of a state window's that the table lets through.
+    pub(super) fn as_let_through<R>(&mut self, run: impl FnOnce(&mut App) -> R) -> R {
+        let set = |app: &mut App, running| {
+            (app.view.behalf.as_mut()).is_some_and(|w| std::mem::replace(&mut w.running, running))
+        };
+        let was = set(self, true);
+        let done = run(self);
+        set(self, was);
+        done
+    }
+
+    /// Runs a command a state window sent by its title or a key, or that a key or press of its
+    /// raw input came to, as the table says. Close Tab closes its page in front.
+    pub(super) fn run_from_window(&mut self, command: Command) {
+        if let Err(why) = self.window_may_run(command, false) {
+            self.refuse(why);
+            return;
+        }
+        if command == Command::CloseTab {
+            if let Err(why) = self.state_close_front() {
+                self.refuse(why);
+            }
+            return;
+        }
+        self.as_let_through(|app| app.run_here(command));
+    }
+
+    /// Closes the page in front in the state window acted for. The window counts as showing it
+    /// till it has applied that, as with any page the server takes away.
+    pub(super) fn state_close_front(&mut self) -> Result<(), String> {
+        match self.state_front() {
+            Some(Over::Settings) => self.state_settings_close(),
+            Some(Over::Review) => self.state_close_review(),
+            // Desktop's follows the server's view; a terminal's is its window's alone.
+            Some(Over::Compass) if self.projects_visible() => self.set_compass_visible(false),
+            Some(Over::Compass) => return Err("Close Compass with its ×".into()),
+            None => return Err("No page is open here".into()),
+        }
+        Ok(())
+    }
+
+    /// Whether Undo now takes back the last action on the comments: they had the keyboard, in
+    /// a window the App draws. A state window's Undo is of the file it shows.
+    pub(super) fn undoes_comments(&self) -> bool {
+        self.view.behalf.is_none() && self.comments_have_undo()
+    }
+
+    /// Whether Undo now puts back the hunk discarded last in the workspace's own Review, which
+    /// only the windows the App draws show.
+    pub(super) fn undoes_discard(&self) -> bool {
+        self.view.behalf.is_none() && (self.review.as_ref()).is_some_and(|r| r.discarded.is_some())
+    }
+
+    /// Refuses raw input from a state window while a page of the workspace's own is up, which
+    /// that window doesn't show: it would act on the page. Says which page, and that it's
+    /// another window's. Says whether it did. It goes once raw input has the window's own scope.
+    pub(super) fn refused_anothers_page(&self) -> bool {
+        // As they stand over one another.
+        let pages = [
+            (self.review.is_some(), "Review"),
+            (self.setup_page.is_some(), "Set Up"),
+            (self.compass_page.is_some(), "Compass"),
+            (self.task_shown(), "Task"),
+        ];
+        let up = pages.iter().find(|(up, _)| *up);
+        let Some((_, page)) = up.filter(|_| self.view.behalf.is_some()) else {
+            return false;
+        };
+        self.refuse(format!(
+            "{page} is open in another window, so nothing was done: close it there first"
+        ));
+        true
+    }
+
+    /// Refuses what a state window pastes or drops while a page of its own hides its file, and
+    /// says so: nothing is kept on disk of what was put nowhere. Says whether it did.
+    pub(super) fn refused_paste(&self) -> bool {
+        let refused = self.view.behalf.is_some_and(|b| b.over.is_some());
+        if refused {
+            let front = self.editors.get(self.active()).map(Editor::title);
+            let name = front.unwrap_or_else(|| "The file".into());
+            self.refuse(format!("{name} is behind a page, so nothing was pasted"));
+        }
+        refused
+    }
+
+    /// Whether what's pasted or dropped goes nowhere because of a page: a state window's own,
+    /// or one of Desktop's in this view, which that window may not have heard of yet. A state
+    /// window is told why, always.
+    pub(crate) fn page_keeps_paste(&self) -> bool {
+        if self.refused_paste() {
+            return true;
+        }
+        let up = self.view.page.is_some();
+        if up && self.view.behalf.is_some() {
+            self.refuse("A page is opening over the file, so nothing was pasted");
+        }
+        up
+    }
+
+    /// What the status bar says, taken from it.
+    pub(crate) fn take_said(&self) -> String {
+        std::mem::take(&mut *self.message.borrow_mut())
+    }
+
+    /// Refuses, in words to show, what acts on the file `index` while a page hides it.
+    pub(super) fn state_in_view(&self, index: usize) -> Result<(), String> {
+        if !self.file_hidden() {
+            return Ok(());
+        }
+        let name = self.editors[index].title();
+        Err(format!(
+            "{name} is behind a page, so nothing was done to it"
+        ))
+    }
+
     /// The open documents, with the one in front of the current view as the hint.
     pub(crate) fn state_shell(&self) -> Shell {
         let root = self.workspace.root();
@@ -237,6 +436,7 @@ impl App {
         insert: &str,
     ) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let editor = &mut self.editors[index];
         if editor.buffer.read_only || editor.pdf.is_some() {
             return Err(format!("{} is read only", editor.title()));
@@ -278,6 +478,7 @@ impl App {
         only: Option<(u64, u64)>,
     ) -> Result<usize, String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let matcher = options.matcher(query)?;
         let editor = &self.editors[index];
         let text = editor.buffer.text();
@@ -327,6 +528,7 @@ impl App {
     /// what follows a save. The current view's pane shows it for that moment only.
     pub(crate) fn state_save(&mut self, id: ObjectId) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let focus = self.view.focus.min(self.panes.len().saturating_sub(1));
         let Some(slot) = self.panes.get_mut(focus) else {
             return Err("No pane to save from".into());
@@ -343,6 +545,7 @@ impl App {
     /// to ask yet, and closing it would lose them.
     pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         // What has come from its kernel is saved first, or makes it unsaved.
         self.save_results();
         if self.editors[index].buffer.is_dirty() {
@@ -417,6 +620,7 @@ impl App {
         symbols: &[String],
     ) -> Result<(Vec<cellix_lang::complete::Candidate>, usize), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
         let buffer = &self.editors[index].buffer;
         let rope = buffer.rope();
         let at = usize::try_from(at).unwrap_or(usize::MAX);

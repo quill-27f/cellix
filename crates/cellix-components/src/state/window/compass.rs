@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use cellix_input::{Key as InputKey, KeyEvent};
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect};
 use cellix_wire::compass::{Press, Since};
-use cellix_wire::state::{Action, COMPASS};
+use cellix_wire::state::{Action, COMPASS, REVIEW_SINCE};
 use cellix_wire::{ClientMsg, Input, MouseKind, WireCommand};
 
 use super::super::replica::Replica;
@@ -47,6 +47,11 @@ pub struct CompassPart {
 impl CompassPart {
     pub fn is_open(&self) -> bool {
         self.page.is_some()
+    }
+
+    /// Whether the page is to be open, as this window last said it or was told.
+    pub fn is_shown(&self) -> bool {
+        self.shown
     }
 }
 
@@ -92,28 +97,46 @@ impl Window {
         }
     }
 
+    /// Keeps a picture, a path or a drop, which the server would put in the file, from behind
+    /// a page of this window's, and says so. Says whether it did.
+    pub fn keeps_paste(&mut self) -> bool {
+        let kept = self.over().is_some();
+        if kept {
+            self.said = Some("The file is behind a page, so nothing was pasted".into());
+        }
+        kept
+    }
+
     /// The status row's button: opens All projects, or closes the page, and says so to the
     /// server's view.
     pub(super) fn press_compass_button(&mut self, replica: &Replica) -> Vec<Out> {
-        let open = !self.compass.is_open();
-        if open && replica.compass.is_none() {
+        if self.compass.is_open() {
+            return self.close_compass(replica);
+        }
+        if replica.compass.is_none() {
             return Vec::new();
         }
-        self.show_compass(replica, open);
+        self.show_compass(replica, true);
         vec![Out::Send(ClientMsg::Command(WireCommand::ShowCompass(
-            open,
+            true,
         )))]
     }
 
     /// Closes the page, as its tab's × does, and says so to the server's view.
-    pub(super) fn close_compass(&mut self) -> Vec<Out> {
+    ///
+    /// Desktop's Show Compass sends the same command from outside the window, which goes on
+    /// showing the page till it's told: only this says that the page has gone here (1.49).
+    pub(super) fn close_compass(&mut self, replica: &Replica) -> Vec<Out> {
         self.compass.shown = false;
         if self.compass.page.take().is_none() {
             return Vec::new();
         }
-        vec![Out::Send(ClientMsg::Command(WireCommand::ShowCompass(
-            false,
-        )))]
+        let hidden = ClientMsg::Command(WireCommand::ShowCompass(false));
+        let mut out = vec![Out::Send(hidden)];
+        if replica.minor >= REVIEW_SINCE {
+            out.extend(self.act_on(replica, COMPASS, Action::Close));
+        }
+        out
     }
 
     /// The page's area: where the panes are, side by side.
@@ -281,7 +304,7 @@ impl Window {
         }
         // The file comes to the front where the page stood, as the tree's file does.
         if opens {
-            out.extend(self.close_compass());
+            out.extend(self.close_compass(replica));
             return out;
         }
         out.extend(self.compass_wants(replica));
@@ -423,7 +446,7 @@ impl Window {
         {
             match self.hit(x.max(0.0) as u16, y.max(0.0) as u16) {
                 Some(Hit::CompassButton) => return Some(self.press_compass_button(replica)),
-                Some(Hit::CompassClose) => return Some(self.close_compass()),
+                Some(Hit::CompassClose) => return Some(self.close_compass(replica)),
                 Some(Hit::CompassTab) => return Some(Vec::new()),
                 Some(Hit::Compass(i)) => {
                     // A menu it opens, as Give's, stands under the press.
@@ -487,7 +510,7 @@ impl Window {
             return Vec::new();
         }
         match key.key {
-            InputKey::Esc => self.close_compass(),
+            InputKey::Esc => self.close_compass(replica),
             _ => Vec::new(),
         }
     }

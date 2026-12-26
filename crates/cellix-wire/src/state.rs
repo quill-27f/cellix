@@ -50,6 +50,9 @@ pub const FIXED: [ObjectId; 6] = [SHELL, TREE, COMPASS, SETTINGS, REVIEW, COMMEN
 pub const BINDINGS_MINOR: u16 = 38;
 /// The first minor whose shell counts the workspace's problems.
 pub const PROBLEMS_MINOR: u16 = 42;
+/// The first minor whose window is sent Review's diff pages (#134). A window before it is
+/// sent none.
+pub const REVIEW_SINCE: u16 = 49;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -155,6 +158,12 @@ pub struct Watch {
     pub need: Vec<Lines>,
     /// For pictures and pages, the size bucket wanted; 0 for text.
     pub resolution: u16,
+    /// For a page (0.41, #134), the revision its ranges count rows of: what the window holds
+    /// of it. The server sends rows only at that revision, and to a watch of an older one only
+    /// the edits since, or `Invalidate`. 0 for a page the window holds nothing of, and for
+    /// documents and programs, whose ranges count lines as before.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub revision: u64,
 }
 
 /// A document tab's facts, as the shell lists it.
@@ -355,9 +364,22 @@ pub enum Object {
     Compass(Box<crate::compass::Shown>),
     /// The Settings page open in this window, whole (1.37).
     Settings(Box<crate::settings::Shown>),
+    /// A diff page Review shows (#134): its head, and the rows the window watches, each fill
+    /// for the watch it answers.
+    Diff {
+        head: Box<DiffHead>,
+        fills: Vec<DiffFill>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
+
+/// A diff page's head (#134).
+pub type DiffHead = crate::page::Head<crate::review::DiffHead>;
+/// Rows of a diff page (#134).
+pub type DiffFill = crate::page::Fill<crate::review::Row>;
+/// Changes to a diff page (#134).
+pub type DiffEdits = crate::page::Edits<crate::review::Row, crate::review::DiffHead>;
 
 /// A self-contained picture of what a window watches, sent first and to repair a gap.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -472,6 +494,21 @@ pub enum Change {
     },
     /// The Settings page, whole, as it changed (1.37); `Gone(SETTINGS)` once it's closed.
     Settings(Box<crate::settings::Shown>),
+    /// A diff page's head, sent before the window watches it, or on its own where the window
+    /// holds a page of another revision, which then goes (#134).
+    DiffHead(Box<DiffHead>),
+    /// Rows of a diff page the window watched (#134).
+    DiffRows(DiffFill),
+    /// A diff page changed: the edits from the window's revision, and the head they make
+    /// (#134). One from another revision is a gap, and what's held of the page goes.
+    DiffEdits(Box<DiffEdits>),
+    /// How rows of a diff page are coloured at `revision`, each row's two sides, by byte
+    /// within the side's text (#134). Dropped at another revision; rows draw plain till then.
+    DiffColours {
+        id: ObjectId,
+        revision: u64,
+        rows: Vec<(crate::page::RowId, Vec<Run>, Vec<Run>)>,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -682,6 +719,8 @@ pub enum Outcome {
 /// The answer to an `Act` that a delta doesn't answer by itself.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Reply {
+    /// The `Act`'s serial. 0 means nobody's request: no `Act` has it, since they count from 1,
+    /// so a window shows the words and takes them for the answer to nothing it asked.
     pub serial: u64,
     pub outcome: Outcome,
     /// The target's revision after it.

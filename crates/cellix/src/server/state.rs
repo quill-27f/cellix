@@ -11,15 +11,17 @@ use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    Refused, Reply, Run, SETTINGS, Shell, Snapshot, Start, Suggestion, SuggestionKind, Token,
-    VERSION, Watch, break_ends,
+    Refused, Reply, Run, SETTINGS, SHELL, Shell, Snapshot, Start, Suggestion, SuggestionKind,
+    Token, VERSION, Watch, break_ends,
 };
 
 use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
+use super::state_review::ReviewLink;
 use super::state_settings::SettingsLink;
 use super::state_tree::{Asking, Folders, TreeLink};
 use crate::App;
+use crate::app::Over;
 use crate::app::state_surfaces::Stood;
 
 /// The first minor whose clients read folders and questions.
@@ -54,7 +56,7 @@ pub(super) struct Shared {
 }
 
 /// Batches a state client may have unapplied, as frames.
-const IN_FLIGHT: u64 = 3;
+pub(super) const IN_FLIGHT: u64 = 3;
 /// The most text one chunk carries; a longer range is sent in parts as asked.
 const CHUNK_MOST: usize = 256 * 1024;
 /// The most text of lines one batch carries, well within a frame (`cellix_wire::MAX_FRAME`):
@@ -124,6 +126,10 @@ pub(super) struct Link {
     pub compass: CompassLink,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
+    /// The diff page of the file its view's Review shows (#134).
+    pub review: ReviewLink,
+    /// The pages the window shows over its files.
+    shows: Shows,
     /// Its client reads its view's key bindings in the shell (1.38).
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
@@ -147,6 +153,115 @@ pub(super) struct Link {
     pub replaces: bool,
     /// Its last such ask that the language server hasn't answered yet.
     symbols_owed: Option<SymbolsOwed>,
+}
+
+/// What a batch says of the pages: each open or gone, or nothing of it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Pages {
+    settings: Option<bool>,
+    /// Review's page, by its identity: a window that closed one stays closed to it.
+    review: Option<Option<ObjectId>>,
+}
+
+/// The pages a state window shows over its files. Each changes only as the window applies
+/// the batch that carried it, or as the window says it opened or closed the page itself.
+/// How many batches may be on their way (`Link::acked`) is another matter, and never read here.
+#[derive(Debug, Default)]
+struct Shows {
+    settings: bool,
+    compass: bool,
+    review: bool,
+    /// What each batch not applied yet carries. One lost is taken in with the snapshot sent
+    /// in its place, so nothing here goes but by being applied.
+    on_the_way: VecDeque<(u64, Pages)>,
+    /// Compass, as Desktop's window was last told in a summary: it opens or closes the page
+    /// by one that says something new.
+    told: Option<bool>,
+    /// The window closed the page itself since a summary last said: asked for again, a summary
+    /// that says it's open is no news, till one says it went.
+    closed: bool,
+    /// Those summaries, in order, each with the batch sent after it once there is one: the
+    /// window has heard of it by the time it applies that. One that opens the page counts as
+    /// shown from its sending, whatever was asked or said since.
+    news: VecDeque<(Option<u64>, bool)>,
+}
+
+impl Shows {
+    /// The page in front, as the window stands them over one another.
+    fn over(&self) -> Option<Over> {
+        let compass = self.compass || self.news.iter().any(|(_, open)| *open);
+        [
+            (self.settings, Over::Settings),
+            (compass, Over::Compass),
+            (self.review, Over::Review),
+        ]
+        .into_iter()
+        .find_map(|(open, page)| open.then_some(page))
+    }
+
+    fn sent(&mut self, seq: u64, pages: Pages) {
+        for (after, _) in self.news.iter_mut().filter(|(after, _)| after.is_none()) {
+            *after = Some(seq);
+        }
+        if pages != Pages::default() {
+            self.on_the_way.push_back((seq, pages));
+        }
+    }
+
+    /// The window has applied batch `seq`, and all it had to before it.
+    fn applied(&mut self, seq: u64) {
+        while let Some((_, pages)) = self.on_the_way.front().filter(|(at, _)| *at <= seq) {
+            self.settings = pages.settings.unwrap_or(self.settings);
+            self.review = pages.review.map_or(self.review, |id| id.is_some());
+            self.on_the_way.pop_front();
+        }
+        while let Some((Some(after), open)) = self.news.front().copied()
+            && after <= seq
+        {
+            self.compass = open;
+            self.news.pop_front();
+        }
+    }
+
+    /// The window closed Review's page `id` itself: what's on its way of that page doesn't
+    /// bring it back there, and what's on its way of another does.
+    fn closed_review(&mut self, id: ObjectId) {
+        self.review = false;
+        for (_, pages) in &mut self.on_the_way {
+            if pages.review == Some(Some(id)) {
+                pages.review = None;
+            }
+        }
+    }
+
+    /// The window closed Compass's page itself. Where it's not known to have applied a batch
+    /// since it opened, the first summary that opened it is the one it closed; any later one
+    /// still counts.
+    fn closed_compass(&mut self) {
+        self.closed = true;
+        if !std::mem::take(&mut self.compass)
+            && let Some(at) = self.news.iter().position(|(_, open)| *open)
+        {
+            self.news.remove(at);
+        }
+    }
+
+    /// Desktop's window was sent a summary that says whether Compass is open. Says whether a
+    /// batch is to follow for it.
+    fn told_compass(&mut self, open: bool) -> bool {
+        self.closed = false;
+        let new = self.told.replace(open) != Some(open);
+        let coming = self.news.back().map_or(self.compass, |(_, last)| *last);
+        if new && (open || coming) {
+            self.news.push_back((None, open));
+        }
+        self.awaits_batch()
+    }
+
+    /// Whether a summary's news of Compass still has no batch after it.
+    fn awaits_batch(&self) -> bool {
+        self.news.iter().any(|(after, _)| after.is_none())
+    }
 }
 
 /// A window's ask for what completes a word that the language server answers later: its words
@@ -331,8 +446,8 @@ fn matches_in(buffer: &Buffer, query: &str, options: Options) -> (Vec<Match>, Op
     (matches, None)
 }
 
-fn hash_of(runs: &Vec<Run>) -> u64 {
-    use std::hash::{Hash, Hasher};
+pub(super) fn hash_of(runs: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     runs.hash(&mut hasher);
     hasher.finish()
@@ -355,7 +470,7 @@ fn move_colours(held: &mut BTreeMap<u32, u64>, first: u32, before: u32, after: u
 }
 
 /// The wire's name for a kind of code.
-fn token(token: cellix_lang::Token) -> Token {
+pub(super) fn token(token: cellix_lang::Token) -> Token {
     use cellix_lang::Token as T;
     match token {
         T::Keyword => Token::Keyword,
@@ -401,6 +516,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
     }
@@ -422,7 +538,9 @@ impl Link {
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
             compass: CompassLink::default(),
+            shows: Shows::default(),
             settings: SettingsLink::default(),
+            review: ReviewLink::default(),
             bindings: false,
             problems: false,
             rows_checked: false,
@@ -450,6 +568,9 @@ impl Link {
         }
         if self.settings.on() {
             kinds.push("Settings".into());
+        }
+        if self.review.on() {
+            kinds.push("Diff".into());
         }
         Start {
             version: VERSION,
@@ -554,7 +675,14 @@ impl Link {
         objects.extend(self.programs.objects(app, &mut budget));
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
+        objects.extend(self.review.object(app, self.seq + 1, &mut budget));
         self.seq += 1;
+        // Whole: a page it doesn't have isn't there.
+        let pages = Pages {
+            settings: Some(self.settings.shown()),
+            review: Some(self.review.shown()),
+        };
+        self.shows.sent(self.seq, pages);
         // A snapshot starts the count again: nothing sent before it is waited for.
         self.acked = self.seq - 1;
         self.told_through = self.through;
@@ -575,6 +703,9 @@ impl Link {
             .flat_map(|s| s.programs.iter().map(|p| p.id))
             .collect();
         if self.programs.watch(&programs, &watch) {
+            return;
+        }
+        if self.review.watch(&watch) {
             return;
         }
         if watch.ranges.is_empty() {
@@ -627,8 +758,55 @@ impl Link {
         }
     }
 
+    /// What the App goes by as it acts for this window: what the window last showed, as far
+    /// as it has said. A page the server opened or took away counts once the window has
+    /// applied the batch that says so; one the window opened or closed itself, at once.
+    pub fn behalf(&self) -> crate::app::Behalf {
+        crate::app::Behalf {
+            over: self.shows.over(),
+            reviews: self.review.on(),
+            running: false,
+        }
+    }
+
     pub fn applied(&mut self, seq: u64) {
-        self.acked = self.acked.max(seq.min(self.seq));
+        let seq = seq.min(self.seq);
+        self.acked = self.acked.max(seq);
+        self.shows.applied(seq);
+    }
+
+    /// A terminal's window opened or closed Compass's page itself. Desktop's only asks, and
+    /// goes by its summary (`told_compass`).
+    pub fn show_compass(&mut self, open: bool) {
+        self.shows.compass = open;
+    }
+
+    /// Desktop's window was sent a summary, ahead of the next batch, by which it opens or
+    /// closes Compass's page. Says whether a batch is to follow for it.
+    pub fn told_compass(&mut self, open: bool) -> bool {
+        self.shows.told_compass(open)
+    }
+
+    /// Whether the window closed Compass's page itself since it was last told of it.
+    pub fn closed_compass(&self) -> bool {
+        self.shows.closed
+    }
+
+    /// Tells the window something its own action's reply doesn't: what the App said as it
+    /// took what else the window sent.
+    pub fn tell(&mut self, words: String) {
+        self.replies.push(Reply {
+            serial: 0,
+            outcome: Outcome::Rejected,
+            revision: 0,
+            correction: Some(words),
+            // Of no file's lines, so nothing that waits for lines is dropped.
+            refused: Some(Refused {
+                id: SHELL,
+                generation: 0,
+                lines: Lines::new(0, 0),
+            }),
+        });
     }
 
     pub fn resync(&mut self) {
@@ -692,7 +870,9 @@ impl Link {
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         self.counted = (0, 0, 0);
         // Lines past a batch's budget are still owed.
-        let owed = self.watched.values().any(|w| !w.need.is_empty()) || self.programs.owed();
+        let owed = self.watched.values().any(|w| !w.need.is_empty())
+            || self.programs.owed()
+            || self.review.owed();
         (out, owed)
     }
 
@@ -841,13 +1021,27 @@ impl Link {
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
         changes.extend(self.compass.change(app, Instant::now()));
-        changes.extend(self.settings.change(app));
-        if changes.is_empty() && self.through == self.told_through {
+        let mut pages = Pages::default();
+        if let Some(change) = self.settings.change(app) {
+            pages.settings = Some(matches!(change, Change::Settings(_)));
+            changes.push(change);
+        }
+        for change in self.review.changes(app, &mut budget) {
+            match &change {
+                Change::DiffHead(head) => pages.review = Some(Some(head.id)),
+                Change::Gone(_) => pages.review = Some(None),
+                _ => {}
+            }
+            changes.push(change);
+        }
+        let compass = self.shows.awaits_batch();
+        if changes.is_empty() && self.through == self.told_through && !compass {
             return None;
         }
         self.told_through = self.through;
         let base = self.seq;
         self.seq += 1;
+        self.shows.sent(self.seq, pages);
         Some(Delta {
             epoch: self.epoch,
             base,
@@ -874,7 +1068,8 @@ impl Link {
     }
 
     /// Takes an action under this client's view. Edits are moved past others' edits made
-    /// since the revision it was composed against.
+    /// since the revision it was composed against. One on a file is refused while a page this
+    /// window last showed hides it (`App::file_hidden`).
     pub fn act(&mut self, app: &mut App, shared: &mut Shared, act: Act) {
         let origins = &mut shared.origins;
         if act.epoch != self.epoch || act.serial <= self.through {
@@ -903,6 +1098,21 @@ impl Link {
             // 1.37's Settings page, put away in the window that shows it.
             Action::Close if self.settings.on() && id == SETTINGS => {
                 app.state_settings_close();
+                self.settings.close();
+                self.shows.settings = false;
+                Ok(())
+            }
+            // 1.49's Review, closed in the window that shows it.
+            Action::Close if self.review.shows(id) => {
+                app.state_close_review();
+                self.review.close();
+                self.shows.closed_review(id);
+                Ok(())
+            }
+            // Compass's page, closed in the window that shows it (1.49).
+            Action::Close if self.compass.on() && id == COMPASS => {
+                app.set_compass_visible(false);
+                self.shows.closed_compass();
                 Ok(())
             }
             Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),
@@ -919,11 +1129,27 @@ impl Link {
             {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
+            // 1.49's Review, for a window that reads its page.
+            Action::Command(command)
+                if !self.review.on()
+                    && cellix_components::commands::by_id(&command)
+                        .is_some_and(cellix_components::commands::on_review) =>
+            {
+                Err((Outcome::Rejected, "Not something this server does".into()))
+            }
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
-            Action::Discard => app
-                .state_discard(id, act.revision)
+            // Only ever the answer to a question this window was told of.
+            Action::Discard => (app.state_discard_request(id, act.revision))
+                .and_then(|asked| match asked {
+                    None => Ok(()),
+                    Some((question, button)) => {
+                        let told = self.tree.sent(question);
+                        let told = told.ok_or("You haven't been asked about that file yet")?;
+                        app.state_answer(question, button, Stood::SentAt(Some(told)))
+                    }
+                })
                 .map_err(|why| (Outcome::Rejected, why)),
             // Timed by the server's clock from when this window was told of the question.
             Action::Answer(index) => app

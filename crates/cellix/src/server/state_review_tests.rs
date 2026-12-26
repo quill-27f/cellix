@@ -1,0 +1,876 @@
+//! Review on the state route (#134, wire 1.49): a window at 49 is offered the diff page
+//! of the file its view's Review shows, watches its rows around what it shows and draws them
+//! as the frame route's view does; one before 49 is never sent a page. A page's rows change
+//! by edits from the revision the window holds, and a watch of an older one gets no rows.
+
+use super::state::{self, Link, Shared};
+use super::state_harness::*;
+use super::*;
+use cellix_components::state::Client;
+use cellix_render::CellMeasure;
+use cellix_wire::review::Row;
+use cellix_wire::state::{Action, Change, Lines, Object, REVIEW_SINCE, SHELL, Watch};
+use cellix_wire::{Input, Mods, MouseKind};
+
+pub(super) fn git(dir: &Path, args: &[&str]) {
+    let done = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(done.status.success(), "git {args:?}: {done:?}");
+}
+
+/// `long.txt` of `rows` lines committed, then changed every `every` lines: as many cards.
+pub(super) fn repo(rows: usize, every: usize) -> (tempfile::TempDir, Core, String) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let old: String = (0..rows).map(|n| format!("row {n:03}\n")).collect();
+    std::fs::write(root.join("long.txt"), &old).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Tester"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "base"]);
+    let mut new = old.clone();
+    for n in (0..rows).step_by(every) {
+        new = new.replace(&format!("row {n:03}\n"), &format!("row {n:03} changed\n"));
+    }
+    std::fs::write(root.join("long.txt"), &new).unwrap();
+    let app = App::new(root, (100, 30));
+    (dir, Core::new(app, None), new)
+}
+
+/// Opens Review from the window's palette, as the person does, and waits for its page.
+fn open_review(core: &mut Core, client: &mut StateClient) {
+    client.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    client.typed("Git: Review Changes");
+    client.key(Key::Enter, false);
+    settle_until(core, &mut [client], |c| {
+        let window = &c[0].state.window;
+        (window.review.id).is_some_and(|id| c[0].state.replica.diff(id).is_some())
+            && text_of(&c[0].grid).contains("changed")
+    });
+}
+
+fn page(client: &StateClient) -> &cellix_components::state::replica::Diff {
+    let id = client.state.window.review.id.expect("a page shown");
+    client.state.replica.diff(id).expect("held")
+}
+
+/// Takes what came as `StateClient::take` does, and says what it was.
+fn take_noting(client: &mut StateClient) -> Vec<ServerMsg> {
+    let mut seen = Vec::new();
+    while let Some(msg) = client.conn.try_recv() {
+        seen.push(msg.clone());
+        if Client::wants(&msg) {
+            let out = client.state.take(msg);
+            client.out(out);
+        }
+    }
+    let cells: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(CellMeasure);
+    client.state.draw(&mut client.grid, &cells);
+    seen
+}
+
+fn diff_changes(msgs: &[ServerMsg]) -> Vec<Change> {
+    (msgs.iter())
+        .filter_map(|m| match m {
+            ServerMsg::Delta(delta) => Some(delta.changes.clone()),
+            _ => None,
+        })
+        .flatten()
+        .filter(|c| {
+            matches!(
+                c,
+                Change::DiffHead(_)
+                    | Change::DiffRows(_)
+                    | Change::DiffEdits(_)
+                    | Change::DiffColours { .. }
+            )
+        })
+        .collect()
+}
+
+/// What Cellix 0.41.0 calls itself: it has no Review on the state route, though its minor is
+/// past 1.45, which this was before it came out. By its number, not by `REVIEW_SINCE`, so a gate
+/// put back under it fails.
+const V0_41: u16 = 46;
+
+/// claude-1's condition on the gate: a window before 49 is never sent a page, though Review
+/// shows a file; one at 49 is, from its first snapshot.
+#[test]
+fn a_window_before_1_49_is_never_sent_a_diff_page() {
+    let (_dir, mut core, _) = repo(40, 10);
+    core.app_mut().state_open_review();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while core.app().state_review().is_none() {
+        assert!(Instant::now() < deadline, "Review never read the change");
+        core.step(Instant::now());
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let mut shared = Shared::default();
+    for (minor, offered) in [
+        (V0_41, false),
+        (47, false),
+        (48, false),
+        (REVIEW_SINCE, true),
+    ] {
+        let mut link = Link::for_minor(1, 1, minor, cellix_wire::Link::default());
+        let kinds = link.start().kinds;
+        assert_eq!(
+            kinds.iter().any(|k| k == "Diff"),
+            offered,
+            "{minor}: {kinds:?}"
+        );
+        let first = link.first(core.app(), &mut shared, 30);
+        let mut sent = (first.objects.iter())
+            .filter(|o| matches!(o, Object::Diff { .. }))
+            .count();
+        for _ in 0..4 {
+            core.step(Instant::now());
+            let (msgs, _) = link.due(core.app(), &mut shared);
+            sent += diff_changes(&msgs).len();
+            for msg in &msgs {
+                if let ServerMsg::Delta(delta) = msg {
+                    link.applied(delta.seq);
+                }
+            }
+        }
+        assert_eq!(sent > 0, offered, "at minor {minor}");
+    }
+}
+
+/// #134's slice, test 3: rows come unwrapped and a window draws Review's cards from them at
+/// both widths, the changed lines where the frame route has them; the cards' rows it hasn't
+/// been sent draw empty, never as rows of another revision.
+#[test]
+fn a_state_window_draws_review_from_its_page_at_40_and_88_columns() {
+    for width in [40, 88] {
+        let (_dir, mut core, _) = repo(60, 15);
+        let mut client = StateClient::attach_at(&mut core, (width, 30), REVIEW_SINCE);
+        settle(&mut core, &mut [&mut client]);
+        open_review(&mut core, &mut client);
+        let shown = text_of(&client.grid);
+        assert!(shown.contains("long.txt"), "{width}: {shown}");
+        assert!(shown.contains("row 000 changed"), "{width}: {shown}");
+        assert!(shown.contains("row 015 changed"), "{width}: {shown}");
+        let diff = page(&client);
+        assert_eq!(diff.head.hunks.len(), 4, "{width}");
+        assert!(!diff.rows.is_empty());
+        // What it holds is what it watches: no more than a screen either side of a screen.
+        assert!(diff.rows.held().count() <= 3 * 30, "{width}");
+    }
+}
+
+/// #134's slice, test 2b: scrolling a long diff end to end keeps what's held to the rows
+/// around what's shown and the anchor, and every row shown has come by the time it settles.
+#[test]
+fn scrolling_a_long_diff_end_to_end_keeps_the_cache_to_its_ranges() {
+    let (_dir, mut core, _) = repo(400, 8);
+    let rows = 24;
+    let mut client = StateClient::attach_at(&mut core, (88, rows), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let total = page(&client).rows.len();
+    assert!(
+        total > 3 * u32::from(rows),
+        "a page longer than the cache: {total}"
+    );
+    let area = client.state.window.review.area;
+    let wheel = Input::Mouse {
+        kind: MouseKind::ScrollDown,
+        steps: 4,
+        x: f32::from(area.x + area.w / 2),
+        y: f32::from(area.y + area.h / 2),
+        mods: Mods::default(),
+    };
+    let mut most = 0;
+    for _ in 0..400 {
+        client.input(wheel.clone());
+        settle(&mut core, &mut [&mut client]);
+        most = most.max(page(&client).rows.held().count());
+        if text_of(&client.grid).contains("End of this file's changes.") {
+            break;
+        }
+    }
+    let shown = text_of(&client.grid);
+    assert!(
+        shown.contains("End of this file's changes."),
+        "never reached the end:\n{shown}"
+    );
+    assert!(shown.contains("row 392 changed"), "{shown}");
+    assert!(
+        most <= 3 * usize::from(rows) + 1,
+        "held {most} rows of {total}: the cache grew with the scroll"
+    );
+}
+
+/// #134's slice, tests 1 and 2a over the server: the file changes under a window, and its
+/// page moves on by edits from the revision it holds; a watch naming the revision before,
+/// sent before those edits came, gets no rows, and the window's own watch after them fills
+/// what it shows at the new revision, so it never draws a row of one beside the other.
+#[test]
+fn a_watch_of_an_older_revision_gets_no_rows_and_the_window_refills_at_the_new_one() {
+    let (dir, mut core, new) = repo(60, 15);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let id = client.state.window.review.id.unwrap();
+    let before = page(&client).rows.revision();
+
+    // A change in the first card: the rows from it on are cut and added again.
+    let edited = new.replace("row 001\n", "row 001 edited\n");
+    std::fs::write(root.join("long.txt"), edited).unwrap();
+    let mut edits = Vec::new();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while page(&client).rows.revision() == before {
+        assert!(Instant::now() < deadline, "the page never moved on");
+        core.step(Instant::now());
+        edits.extend(diff_changes(&take_noting(&mut client)));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        edits
+            .iter()
+            .any(|c| matches!(c, Change::DiffEdits(e) if e.from == before)),
+        "{edits:?}"
+    );
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 001 edited")
+    });
+
+    // A watch made before those edits came: it names the revision before.
+    let generation = page(&client).rows.generation() + 1;
+    client.send(&ClientMsg::Watch(Watch {
+        id,
+        generation,
+        ranges: vec![Lines::new(0, 40)],
+        need: vec![Lines::new(0, 40)],
+        resolution: 0,
+        revision: before,
+    }));
+    let mut late = Vec::new();
+    for _ in 0..6 {
+        core.step(Instant::now());
+        late.extend(diff_changes(&take_noting(&mut client)));
+    }
+    assert!(
+        !late
+            .iter()
+            .any(|c| matches!(c, Change::DiffRows(f) if f.generation == generation)),
+        "rows for a watch of revision {before}: {late:?}"
+    );
+    let shown = text_of(&client.grid);
+    assert!(shown.contains("row 001 edited"), "{shown}");
+    let diff = page(&client);
+    let holes = (0..diff.rows.len().min(20)).filter(|i| diff.rows.row(*i).is_none());
+    assert_eq!(
+        holes.count(),
+        0,
+        "what's shown came at the new revision:\n{shown}"
+    );
+}
+
+/// Sends the command the palette's Review Changes sends, once more.
+pub(super) fn ask_for_review(client: &mut StateClient) {
+    let replica = &client.state.replica;
+    let act = Action::Command("open_diff".into());
+    let out = client.state.window.act_on(replica, SHELL, act);
+    client.out(out);
+}
+
+/// Opening Review never decides anything (codex-review on #134's first slice, 8): a change an
+/// agent proposed while the command was on its way still waits for its answer, however often
+/// Review is opened and closed, and the window that opens Review is shown it.
+#[test]
+fn opening_review_in_a_state_window_never_answers_a_proposal() {
+    let (_dir, mut core, _) = repo(40, 10);
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    // The person asks as the proposal comes: the window hasn't shown it.
+    let (_caller, answer) =
+        (core.app_mut()).propose_to(Path::new("long.txt"), "row 000 proposed\n");
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 000 proposed")
+    });
+    assert_eq!(
+        page(&client).head.basis,
+        cellix_wire::review::Basis::Proposal
+    );
+    assert!(answer.try_recv().is_err(), "opening it answered it");
+    ask_for_review(&mut client);
+    settle(&mut core, &mut [&mut client]);
+    assert!(answer.try_recv().is_err(), "opening it again answered it");
+    assert!(client.state.window.review.id.is_some(), "it stays open");
+    client.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.state.window.review.id.is_none(), "closed");
+    assert!(answer.try_recv().is_err(), "closing it answered it");
+}
+
+/// Which window has Review open is that window's own (codex-review, 8): another isn't given
+/// the page, nor a frame window the workspace's; opened again it stays; and Esc, or its tab's
+/// x, closes it there alone, the file back in front, and late rows don't bring it back.
+#[test]
+fn review_opens_in_the_window_that_asked_and_closes_there() {
+    let (_dir, mut core, _) = repo(60, 15);
+    let mut a = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    let mut b = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    open_review(&mut core, &mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.state.window.review.id.is_none(), "B was given A's page");
+    assert!(
+        !core.app().frame_review_open(),
+        "a frame window was given it"
+    );
+
+    ask_for_review(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.review.id.is_some(), "opening closed it");
+
+    open_review(&mut core, &mut b);
+    let (pages, first) = (page(&b).rows.revision(), a.state.window.review.id);
+    a.key(Key::Esc, false);
+    assert!(a.state.window.review.id.is_none(), "closed at once");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.review.id.is_none(), "it came back");
+    assert!(first.is_some_and(|id| a.state.replica.diff(id).is_none()));
+    assert!(b.state.window.review.id.is_some(), "A's Esc closed B's");
+    assert_eq!(page(&b).rows.revision(), pages);
+
+    // Its tab's x, in B.
+    let row: String = (0..88)
+        .map(|x| b.grid.cell(x, 0).symbol.as_str().to_string())
+        .collect();
+    let x = row.chars().position(|c| c == '\u{d7}').expect("its x") as f32;
+    b.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: x + 0.5,
+        y: 0.5,
+        mods: Mods::default(),
+    });
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.state.window.review.id.is_none(), "{row}");
+    // And again, a page of its own.
+    open_review(&mut core, &mut a);
+    assert_ne!(a.state.window.review.id, first);
+}
+
+/// Review opens for a window that reads its page (codex-review, 9): one from before 1.49 that
+/// asks is refused, and no Review opens on the server for it.
+#[test]
+fn a_window_before_1_49_is_refused_review() {
+    for (minor, refused) in [(V0_41, true), (47, true), (48, true), (REVIEW_SINCE, false)] {
+        let (_dir, mut core, _) = repo(40, 10);
+        let mut client = StateClient::attach_at(&mut core, (88, 30), minor);
+        settle(&mut core, &mut [&mut client]);
+        ask_for_review(&mut client);
+        settle(&mut core, &mut [&mut client]);
+        let why: Vec<_> = (client.replies.iter())
+            .filter_map(|r| r.correction.clone())
+            .collect();
+        assert_eq!(!why.is_empty(), refused, "{minor}: {why:?}");
+        assert!(!core.app().frame_review_open(), "{minor}");
+    }
+}
+
+/// What git's index holds of the file is read once for each state of the index, not once a
+/// hunk each time a window asks for rows (codex-review on #134's first slice, 10): it's a git
+/// process each time, on the server's own thread.
+#[test]
+fn a_page_of_100_hunks_reads_gits_index_once() {
+    let (_dir, mut core, _) = repo(800, 8);
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    assert_eq!(page(&client).head.hunks.len(), 100);
+    core.app_mut().count_index_reads();
+    let area = client.state.window.review.area;
+    for _ in 0..10 {
+        client.input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            steps: 8,
+            x: f32::from(area.x + 5),
+            y: f32::from(area.y + 5),
+            mods: Mods::default(),
+        });
+        core.step(Instant::now());
+        client.take();
+    }
+    let reads = crate::app::review_state::index_reads();
+    assert!(reads <= 1, "{reads} readings for ten watches");
+}
+
+/// A batch of rows is counted in bytes with the files' lines beside it, and a line too long
+/// to send whole is cut and says how long it is (codex-review, 10): one of many MiB would
+/// otherwise pass what a frame may hold, and end the window's connection.
+#[test]
+fn a_huge_line_in_a_diff_is_cut_and_says_its_length() {
+    let (dir, mut core, new) = repo(40, 10);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let long = 4 * state::BATCH_TEXT_MOST;
+    let many: String = (0..60)
+        .map(|n| format!("{n} {}\n", "y".repeat(60 * 1024)))
+        .collect();
+    let text = format!("{}\n{many}{new}", "x".repeat(long));
+    std::fs::write(root.join("long.txt"), text).unwrap();
+    let mut client = StateClient::attach_at(&mut core, (120, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    client.largest = 0;
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("59 yyy")
+            || text_of(&c[0].grid).contains(&format!("{long} bytes"))
+    });
+    settle(&mut core, &mut [&mut client]);
+    let shown = text_of(&client.grid);
+    assert!(shown.contains(&format!("{long} bytes")), "{shown}");
+    assert!(shown.contains("xxxx"), "its start: {shown}");
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 256 * 1024,
+        "a message of {} bytes",
+        client.largest
+    );
+    let rows = &page(&client).rows;
+    assert!((0..20).all(|i| rows.row(i).is_some()), "all it shows came");
+}
+
+/// A watch gets the rows it looks at: any others it says it needs aren't sent (codex-review,
+/// 10).
+#[test]
+fn a_need_outside_what_a_watch_looks_at_is_passed_over() {
+    let (_dir, mut core, _) = repo(400, 8);
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let generation = page(&client).rows.generation() + 1;
+    client.send(&ClientMsg::Watch(Watch {
+        id: client.state.window.review.id.unwrap(),
+        generation,
+        ranges: vec![Lines::new(100, 104)],
+        need: vec![Lines::new(90, 102), Lines::new(200, 300)],
+        resolution: 0,
+        revision: page(&client).rows.revision(),
+    }));
+    let mut sent = Vec::new();
+    for _ in 0..6 {
+        core.step(Instant::now());
+        while let Some(msg) = client.conn.try_recv() {
+            sent.push(msg);
+        }
+    }
+    let rows: Vec<Lines> = (diff_changes(&sent).into_iter())
+        .filter_map(|c| match c {
+            Change::DiffRows(fill) if fill.generation == generation => Some(fill.lines()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(rows, [Lines::new(100, 102)]);
+}
+
+/// A proposal's page says it's one, at every width, with a proposal's buttons and not the
+/// working tree's, and the tree's says what it's since: nobody acts on a diff whose basis
+/// they can't see (claude-1's ruling on finding 2).
+#[test]
+fn a_state_window_says_whether_its_diff_is_a_proposal_or_the_working_tree() {
+    for width in [40, 88, 140] {
+        let (_dir, mut core, _) = repo(40, 10);
+        let mut client = StateClient::attach_at(&mut core, (width, 30), REVIEW_SINCE);
+        settle(&mut core, &mut [&mut client]);
+        open_review(&mut core, &mut client);
+        let shown = text_of(&client.grid);
+        assert!(shown.contains("since the last commit"), "{width}: {shown}");
+        assert!(shown.contains("[Keep]"), "{width}: {shown}");
+        let _answer = (core.app_mut()).propose_to(Path::new("long.txt"), "row 000 proposed\n");
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("row 000 proposed")
+        });
+        let shown = text_of(&client.grid);
+        assert!(shown.contains("a proposed change"), "{width}: {shown}");
+        assert!(!shown.contains("since the last commit"), "{width}: {shown}");
+        assert!(shown.contains("[Accept]"), "{width}: {shown}");
+        assert!(!shown.contains("[Keep]"), "{width}: {shown}");
+    }
+}
+
+/// A Review with nothing to show is a page that says so, with its tab and × (14): opened on
+/// a clean folder and as the last change goes, at any width. Closed, it never comes by itself
+/// over the person's work when something changes later; open, it shows what changed.
+#[test]
+fn a_review_with_nothing_to_show_says_so_and_stays_closed_once_closed() {
+    for width in [40, 88, 140] {
+        let (dir, mut core, new) = repo(40, 10);
+        let long = dir.path().join("long.txt");
+        git(dir.path(), &["checkout", "-q", "long.txt"]);
+        let mut client = StateClient::attach_at(&mut core, (width, 30), REVIEW_SINCE);
+        settle(&mut core, &mut [&mut client]);
+        ask_for_review(&mut client);
+        let empty = |client: &StateClient| {
+            let shown = text_of(&client.grid);
+            let tabs = shown.lines().next().unwrap_or_default().to_string();
+            assert!(client.state.window.review.id.is_some(), "no page: {shown}");
+            assert!(shown.contains("No changes to review"), "{width}: {shown}");
+            assert!(tabs.contains("Review") && tabs.contains('\u{d7}'), "{tabs}");
+        };
+        settle(&mut core, &mut [&mut client]);
+        empty(&client);
+        // Something changes while it's open: it shows it, and that nothing's left again.
+        std::fs::write(&long, &new).unwrap();
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("row 000 changed")
+        });
+        git(dir.path(), &["checkout", "-q", "long.txt"]);
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("No changes to review")
+        });
+        empty(&client);
+        client.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut client]);
+        std::fs::write(&long, &new).unwrap();
+        let view = core.clients[0].view;
+        let end = Instant::now() + Duration::from_secs(4);
+        while Instant::now() < end {
+            settle(&mut core, &mut [&mut client]);
+            assert!(client.state.window.review.id.is_none(), "it came back");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let open = (core.app_mut()).with_view(view, |app| app.state_review());
+        assert!(open.is_none(), "it goes on being read");
+    }
+}
+
+/// With nothing to show, the window still says what Review compares with: a turn, by its name.
+#[test]
+fn a_review_with_nothing_since_a_turn_names_the_turn() {
+    let (dir, mut core, _) = repo(40, 10);
+    git(dir.path(), &["checkout", "-q", "long.txt"]);
+    let head = std::process::Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(dir.path())
+        .output()
+        .unwrap();
+    let commit = String::from_utf8(head.stdout).unwrap();
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("Edits since the last commit show up here")
+    });
+    let view = core.clients[0].view;
+    (core.app_mut()).with_view(view, |app| {
+        app.state_review_since(commit.trim(), "fix the queue")
+    });
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("Edits since \u{201c}fix the queue\u{201d} show up here")
+    });
+}
+
+/// A folder whose `code.rs` was `old` at its last commit and is `new` now.
+fn code_repo(old: &str, new: &str) -> (tempfile::TempDir, Core) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("code.rs"), old).unwrap();
+    git(&root, &["init", "-q"]);
+    git(&root, &["config", "user.email", "t@example.com"]);
+    git(&root, &["config", "user.name", "Tester"]);
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-q", "-m", "base"]);
+    std::fs::write(root.join("code.rs"), new).unwrap();
+    let app = App::new(root, (100, 30));
+    (dir, Core::new(app, None))
+}
+
+/// The pieces of the rows held that are coloured as `kind`, the old sides' then the new's.
+fn pieces(client: &StateClient, kind: cellix_wire::state::Token) -> [Vec<String>; 2] {
+    let diff = page(client);
+    let mut out = [Vec::new(), Vec::new()];
+    for index in diff.rows.held() {
+        let Some((id, Row::Line { left, right, .. })) = diff.rows.row(index) else {
+            continue;
+        };
+        let Some((old, new)) = diff.colours(*id) else {
+            continue;
+        };
+        for (out, (side, runs)) in out.iter_mut().zip([(left, old), (right, new)]) {
+            for piece in runs.iter().filter(|r| r.token == kind) {
+                let text = &side.as_ref().expect("a side with colours").text;
+                out.push(text[piece.start as usize..piece.end as usize].to_string());
+            }
+        }
+    }
+    out
+}
+
+/// A diff's rows are coloured as code on the state route, each side by its own file, as frames
+/// colour them; again as the file changes, a comment put round them included; and nothing is
+/// sent twice while nothing changes.
+#[test]
+fn a_state_window_colours_a_diffs_code_and_again_as_it_changes() {
+    use cellix_wire::state::Token as Kind;
+    let old = "fn one() {\n    let a = 1;\n    let b = 2;\n    let c = 3;\n}\n";
+    let new = old.replace("let b = 2", "let \u{e9}b = 22");
+    let (dir, mut core) = code_repo(old, &new);
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("b = 22") && !pieces(c[0], Kind::Keyword)[1].is_empty()
+    });
+    let words = ["fn", "let", "let", "let"].map(String::from).to_vec();
+    assert_eq!(pieces(&client, Kind::Keyword), [words.clone(), words]);
+    let theme = client.state.window.theme;
+    let shown = |client: &StateClient, words: &str| {
+        let text = text_of(&client.grid);
+        let (y, line) = (text.lines().enumerate())
+            .find(|(_, line)| line.contains(words))
+            .unwrap_or_else(|| panic!("no {words:?}: {text}"));
+        let x = line[..line.find(words).unwrap()].chars().count();
+        client.grid.cell(x as u16, y as u16).style.fg
+    };
+    assert_eq!(shown(&client, "let \u{e9}b"), theme.keyword);
+    // Nothing more comes while nothing changes.
+    for _ in 0..5 {
+        core.step(Instant::now());
+        let more = diff_changes(&take_noting(&mut client));
+        assert!(more.is_empty(), "{more:?}");
+    }
+    // A comment put round them takes the new side's lines, and the old side keeps its own.
+    let commented = (new.replace("    let a", "    /* let a")).replace("c = 3;", "c = 3; */");
+    std::fs::write(dir.path().join("code.rs"), commented).unwrap();
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("/* let a") && !pieces(c[0], Kind::Comment)[1].is_empty()
+    });
+    let [was, now] = pieces(&client, Kind::Keyword);
+    assert!(was.iter().any(|w| w == "let"), "{was:?}");
+    assert!(!now.iter().any(|w| w == "let"), "{now:?}");
+}
+
+/// Rows scrolled away and back are coloured each time they come, and every row held is; a
+/// snapshot, which carries no colours, is followed by them.
+#[test]
+fn a_diffs_colours_come_with_rows_scrolled_to_and_after_a_snapshot() {
+    use cellix_wire::state::Token as Kind;
+    let line = |n: usize, by: &str| format!("let a{n} = {n}{by};\n");
+    let old: String = (0..400).map(|n| line(n, "")).collect();
+    let new: String = (0..400)
+        .map(|n| line(n, if n % 8 == 0 { "0" } else { "" }))
+        .collect();
+    let (_dir, mut core) = code_repo(&old, &new);
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    let coloured = |client: &StateClient| {
+        let diff = page(client);
+        let mut lines = 0;
+        for index in diff.rows.held() {
+            if let Some((id, Row::Line { .. })) = diff.rows.row(index) {
+                let runs = diff.colours(*id);
+                if runs.is_none_or(|(old, new)| old.is_empty() && new.is_empty()) {
+                    return false;
+                }
+                lines += 1;
+            }
+        }
+        lines > 10
+    };
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.review.id.is_some() && coloured(c[0])
+    });
+    let area = client.state.window.review.area;
+    let second = |client: &StateClient| page(client).rows.row(1).map(|(id, _)| *id);
+    let before = second(&client);
+    assert!(before.is_some());
+    for kind in [MouseKind::ScrollDown, MouseKind::ScrollUp] {
+        for _ in 0..40 {
+            client.input(Input::Mouse {
+                kind,
+                steps: 4,
+                x: f32::from(area.x + area.w / 2),
+                y: f32::from(area.y + area.h / 2),
+                mods: Mods::default(),
+            });
+            settle(&mut core, &mut [&mut client]);
+            assert!(
+                coloured(&client),
+                "rows without colours:\n{}",
+                text_of(&client.grid)
+            );
+        }
+        // The row went as it was scrolled away, and is the same one back.
+        let back = matches!(kind, MouseKind::ScrollUp)
+            .then_some(before)
+            .flatten();
+        assert_eq!(second(&client), back);
+    }
+    let last_good = client.state.replica.seq;
+    client.send(&ClientMsg::Resync(cellix_wire::state::Resync {
+        last_good,
+        ids: Vec::new(),
+    }));
+    let mut again = false;
+    for _ in 0..6 {
+        core.step(Instant::now());
+        again |= (take_noting(&mut client).iter())
+            .any(|m| matches!(m, ServerMsg::Snapshot(s) if s.seq > last_good));
+    }
+    assert!(again, "no snapshot came");
+    assert!(coloured(&client), "after a snapshot");
+    assert!(!pieces(&client, Kind::Keyword)[0].is_empty());
+}
+
+/// A line cut for its length is coloured in the place its start was moved to, by no more runs
+/// than a card could use, and a file that isn't code is sent no colours.
+#[test]
+fn a_cut_lines_colours_stand_on_its_words_and_plain_text_has_none() {
+    use cellix_wire::state::Token as Kind;
+    let old = "let a = 1;\n";
+    let long = "let \u{e9} = 1; ".repeat(80 * 1024);
+    let (_dir, mut core) = code_repo(old, &format!("{long}\n"));
+    let mut client = StateClient::attach_at(&mut core, (120, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    client.largest = 0;
+    ask_for_review(&mut client);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("bytes, its start")
+            && !pieces(c[0], Kind::Keyword)[1].is_empty()
+    });
+    let words = &pieces(&client, Kind::Keyword)[1];
+    assert!(words.iter().all(|w| w == "let"), "{words:?}");
+    assert!((100..=2048).contains(&words.len()), "{}", words.len());
+    assert!(client.largest < state::BATCH_TEXT_MOST + 256 * 1024);
+    let (_dir, mut core, _) = repo(40, 10);
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    let deadline = Instant::now() + Duration::from_secs(60);
+    // Its lines have come, and then nothing more for a few steps.
+    let (mut lines, mut quiet) = (false, 0);
+    while !lines || quiet < 5 {
+        core.step(Instant::now());
+        let sent = diff_changes(&take_noting(&mut client));
+        let colours = |c: &Change| matches!(c, Change::DiffColours { .. });
+        assert!(!sent.iter().any(colours), "{sent:?}");
+        lines |= sent.iter().any(|c| {
+            matches!(c, Change::DiffRows(fill)
+                if fill.rows.iter().any(|(_, row)| matches!(row, Row::Line { .. })))
+        });
+        quiet = if sent.is_empty() { quiet + 1 } else { 0 };
+        assert!(Instant::now() < deadline, "no lines came");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Colours past what a batch has room for follow in the next ones: each run is counted by what
+/// it takes on the wire, names and all, so no batch goes over (codex-review on b539e5502).
+#[test]
+fn more_colours_than_a_batch_holds_follow_in_the_next_ones() {
+    let old = "fn main() {}\n";
+    let long = format!("{}\n", "let a = 1; ".repeat(1000));
+    let (_dir, mut core) = code_repo(old, &format!("{old}{}", long.repeat(14)));
+    let mut client = StateClient::attach_at(&mut core, (120, 40), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    client.largest = 0;
+    let before = client.down[0];
+    ask_for_review(&mut client);
+    let coloured = |client: &StateClient| {
+        let diff = page(client);
+        (diff.rows.held())
+            .filter_map(|index| diff.colours(diff.rows.row(index)?.0))
+            .filter(|(_, new)| new.len() >= 2000)
+            .count()
+    };
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.window.review.id.is_some() && coloured(c[0]) == 14
+    });
+    assert!(
+        client.down[0] - before > state::BATCH_TEXT_MOST,
+        "it fits one"
+    );
+    assert!(
+        client.largest < state::BATCH_TEXT_MOST + 256 * 1024,
+        "{} bytes in one batch",
+        client.largest
+    );
+}
+
+/// A small file that changes in place again and again is never watched again, its new rows
+/// coming with the edits: what's kept of its colours stays with the rows it has.
+#[test]
+fn a_file_changed_in_place_keeps_colours_of_its_own_rows_only() {
+    use cellix_wire::state::Token as Kind;
+    let old = "fn one() {\n    let a = 1;\n    // plain\n    let b = 2;\n}\n";
+    let new = |n: usize| old.replace("a = 1", &format!("a = {}", 100 + n));
+    let (dir, mut core) = code_repo(old, &new(0));
+    let mut client = StateClient::attach_at(&mut core, (88, 30), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    for n in 0..8 {
+        std::fs::write(dir.path().join("code.rs"), new(n)).unwrap();
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains(&format!("a = {}", 100 + n))
+                && !pieces(c[0], Kind::Keyword)[1].is_empty()
+        });
+        let kept = core.clients[0].state.as_ref().unwrap().review.coloured();
+        let rows = page(&client).rows.held().count();
+        assert!(
+            kept <= rows,
+            "change {n}: colours of {kept} rows, {rows} held"
+        );
+    }
+}
+
+/// After a change that has the window let go of every row, no colours come before the rows
+/// they're of: they were sent at once, for rows it had just dropped, and again after them.
+#[test]
+fn colours_wait_for_the_rows_after_a_page_is_let_go_of() {
+    use cellix_wire::page::Edit;
+    let line = |n: usize, by: &str| format!("let a{n} = {n}{by};\n");
+    let text = |by: &str| -> String {
+        (0..400)
+            .map(|n| line(n, if n % 4 == 0 { by } else { "" }))
+            .collect()
+    };
+    let (dir, mut core) = code_repo(&text(""), &text("0"));
+    let mut client = StateClient::attach_at(&mut core, (88, 24), REVIEW_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    ask_for_review(&mut client);
+    let any = |client: &StateClient| {
+        client.state.window.review.id.is_some()
+            && !pieces(client, cellix_wire::state::Token::Keyword)[1].is_empty()
+    };
+    settle_until(&mut core, &mut [&mut client], |c| any(c[0]));
+    std::fs::write(dir.path().join("code.rs"), text("7")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let (mut let_go, mut rows, mut colours) = (false, false, false);
+    while !colours {
+        core.step(Instant::now());
+        for change in diff_changes(&take_noting(&mut client)) {
+            match change {
+                Change::DiffEdits(e) if e.edits.contains(&Edit::Invalidate) => let_go = true,
+                Change::DiffRows(_) if let_go => rows = true,
+                Change::DiffColours { .. } if let_go => {
+                    assert!(rows, "colours of rows the window let go of");
+                    colours = true;
+                }
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline, "{let_go} {rows}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(any(&client));
+}

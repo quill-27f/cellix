@@ -106,7 +106,7 @@ impl Window {
     /// Asks the server what completes the word before the caret: as it's typed, or with
     /// Ctrl+Space (`forced`), as Complete asks on frames.
     pub(super) fn ask_suggestions(&mut self, replica: &Replica, forced: bool) -> Vec<Out> {
-        let Some(id) = self.active() else {
+        let Some(id) = self.file() else {
             return Vec::new();
         };
         if replica.minor < SUGGEST_MINOR {
@@ -216,7 +216,7 @@ impl Window {
     pub(super) fn suggest_area(&self) -> Option<Rect> {
         let suggesting = self.suggesting.as_ref().filter(|s| !s.items.is_empty())?;
         let pane = &self.panes[self.focus];
-        if pane.doc != Some(suggesting.id) {
+        if self.file() != Some(suggesting.id) {
             return None;
         }
         let caret = pane.caret_cell()?;

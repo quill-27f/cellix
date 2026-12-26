@@ -45,8 +45,7 @@ impl Window {
         if self.side.focused && self.layout().side.is_some() {
             return self.side.active.map(Target::Program);
         }
-        if self.settings.is_some()
-            || self.compass.page.is_some()
+        if self.over().is_some()
             || self.finding.as_ref().is_some_and(|f| f.focused)
             || !self.waiting.is_empty()
         {
@@ -74,6 +73,9 @@ impl Window {
         if let Paste::Text(text) = paste {
             return self.paste(replica, &text, measure);
         }
+        if self.keeps_paste() {
+            return Vec::new();
+        }
         let Some(target) = self.paste_target(replica) else {
             if let Paste::Paths(paths) = paste {
                 return self.paste(replica, &joined(&paths), measure);
@@ -93,6 +95,7 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         if items.is_empty()
+            || self.keeps_paste()
             || question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
@@ -115,9 +118,7 @@ impl Window {
             {
                 self.side.active.map(Target::Program)
             }
-            Some(Hit::Text { pane, line, column })
-                if self.settings.is_none() && self.compass.page.is_none() =>
-            {
+            Some(Hit::Text { pane, line, column }) => {
                 self.focus = pane;
                 self.side.focused = false;
                 if let Some(find) = &mut self.finding {

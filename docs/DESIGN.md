@@ -6766,6 +6766,72 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   against the lists its page last drew (`SettingsPage::paint_rows`). Shortcuts name a command
   of the fixed list, which never moves. A layout's Delete, which can't be undone, asks first,
   naming it, and the answer deletes it by its name (`Choice::DeleteLayout`).
+- Nothing that acts on a file gets through unless that file's pane is drawn (#134). Settings,
+  Compass and Review take the panes' place, and `Window::file()` is the document in front only
+  while none of them does: keys, clicks, the palette, Find, suggestions, input that waited for
+  lines and answers that come late all ask it. Ctrl+W there closes the page, not the file.
+- **What a window may do follows what that window last showed (#134).** The server holds the same
+  rule on its own, whatever a window sends. `Core::take`, which every message passes, and
+  `Core::state_for`, which makes each batch, have the App stand for the window
+  (`App::stand_for`) with what its link says of it (`Link::behalf`). `file_hidden()`, Undo,
+  Review's command, a paste or drop and a language server's late answer all read that, never
+  the App's own pages or another window's. There's one record of what a window shows (`Shows`):
+  each batch notes the pages it carries, and a page changes there only as the window applies that
+  batch, or as the window says it closed the page itself. A snapshot adds to what's on its way
+  and never clears it, and how many batches may be on their way (`Link::acked`) is a separate
+  number. Desktop opens and closes Compass by its summary, ahead of the batch after it. One sent as open
+  counts as shown from its sending till the window has applied the batch after the summary that
+  closes it, or says it closed the page itself (`Action::Close` on `COMPASS`, 1.49): Show Compass
+  from outside the window is only a request. Desktop's window follows only what a summary says
+  anew, so one on its way as the person closes the page doesn't bring it back, and over a new
+  link it follows the server again. Asked for again since the window closed it itself, it's told
+  first that the page went, so one press opens it. Desktop's own Compass page reads it as closed
+  from the press on its × (`CellixView::closed_compass`), so the two words read by polls of their
+  own don't put away the page asked for meanwhile. It stops a picture, a path or a drop behind a page itself.
+  What was typed before a page reached the window lands, and what was sent from under one that
+  is going is refused. A paste or drop refused says so and keeps no copy. Raw input is refused
+  while a page only frame windows show is up, naming the page, since it would act on that page:
+  this goes once raw input has the window's own scope. Undo in a state window
+  is of its file, never a frame Review's discarded hunk or the comments' last action.
+  `Action::Discard` throws a changed file away only as the answer to the question put to that
+  window about that file at that revision; with nothing unsaved it closes, as Close does.
+- **A state window's commands go through one table (#134).** `commands::runs` says what each acts
+  on: what that window shows, a file it names at a revision, or the workspace. The rest is
+  refused in words: what the window does itself or can't yet, and what settles something only
+  another window may show, as an agent's proposal, a plan or an agent's work. The table has no
+  arm for the rest, so a new command doesn't build without its place. `App::run_here` reads it for
+  a state window's title, shortcut, raw key or menu alike, and `App::state_command` for its acts.
+  Close Tab closes the page in front in that window before any file. A command that opens a page,
+  a list or a picker only frames can draw is refused too (setup and Manage harness, Open Folder,
+  List Agents, a project's Compass by name), till that has a page on this route: it would be up
+  with nothing to show or close it. The Review the frame windows share, and a proposal waiting in
+  it, is never put away for a state window (`App::clear_review`), and nor are the App's Compass,
+  setup and Task pages, with what's typed into them, as that window opens or closes a file. What refuses a window's own act
+  (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
+- **Wire 1.49: Review's page (#134).** Review is each state window's own: opening it never
+  toggles and answers no proposal, and Esc, its tab's ×, Ctrl+W or opening a file from the tree
+  closes it there alone. Leaving a proposal is to be an act of its own that names the proposal.
+  Review requires wire 1.49 on both sides. A name the server cannot represent exactly is
+  only for display. It offers no actions and the server skips the index read for that path.
+  A snapshot starts every page again, with no row, range or anchor kept, and a `Fill` names the
+  snapshot it follows (`Fill.reset`): one from before is dropped, inside a snapshot too.
+  A window holds one file's page, so its end words speak for that file only. A Review with
+  nothing to show has a head that names no file but says what it's compared with. Both routes draw
+  it as a clear row, "No changes to review" in bold and a quiet line by that, "Edits since the last
+  commit show up here" or a turn by its name (`View::draw_nothing`), under what stays above the
+  cards, as Undo for the last discard.
+  The title row always says what the diff is compared with, beside the file, whose long path
+  gives way first, both cut in whole letters by the columns they draw. The page is drawn by the client's own
+  measure (`state::Client::draw`), and its tab has the one × and the line that says it's in front. Only the working tree's hunks offer Keep and Discard, a proposal's Accept
+  and Reject, and the rest none (`review::Offers`), a basis this side doesn't know among them.
+  Rows share the batch's byte budget with the documents' lines, a watch is sent nothing outside
+  its ranges, and a side of a line over 64 KiB is cut after words that say its length.
+  A row's colours follow it (`Change::DiffColours`), each side's by its own file's highlighting and
+  by byte within the text sent: once for each row looked at, again as they change, after a
+  snapshot, which carries none, and for a row asked for again. A side is sent 2048 runs at most.
+  Each run counts against the batch by the most it can take on the wire (`RUN_BYTES`), and after
+  an `Invalidate` none go before the window has watched again. Review starts at 1.49. Cellix 0.41.8 uses
+  1.47 and upload support arrived at 1.48.
 - What stays open after a press, a menu, a question or a prompt, names what it was opened on by
   what it is, never by its place in a list that can change meanwhile (frame route, #134): a
   file's tab by its editor (`menu::TabOf`), a side pane's tab by its session's number

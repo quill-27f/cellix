@@ -8,6 +8,9 @@ use super::pane::MOST_AHEAD;
 use super::*;
 use cellix_render::{CellMeasure, RegionKind, region};
 
+mod hidden;
+mod review;
+
 const A: ObjectId = 7;
 const B: ObjectId = 8;
 
@@ -1565,7 +1568,7 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
     };
     let drawn = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, Theme::named(None).text);
-        client.draw(&mut grid, &CellMeasure);
+        client.draw(&mut grid, &cells());
         (0..grid.height())
             .map(|y| {
                 (0..grid.width())
@@ -1714,7 +1717,7 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
     };
     let status = |client: &mut Client| {
         let mut grid = Grid::new(1, 1, Theme::named(None).text);
-        client.draw(&mut grid, &CellMeasure);
+        client.draw(&mut grid, &cells());
         let y = grid.height() - 1;
         (0..grid.width())
             .map(|x| grid.cell(x, y).symbol.clone())
@@ -2493,6 +2496,64 @@ fn the_palette_sends_the_agents_and_the_terminal_to_the_shell() {
     }
 }
 
+/// Git: Review Changes is offered, and sent to the shell, only by a window whose server sends
+/// Review's diff pages (1.49, #134): before it, the palette doesn't list it, and neither the
+/// palette nor its key sends it, so the window says nothing it can't do. Cellix 0.41.0 is such
+/// a server, and calls itself 1.46.
+#[test]
+fn review_changes_is_offered_only_by_a_server_that_sends_diff_pages() {
+    use cellix_wire::state::{REVIEW_SINCE, SHELL};
+    let mut f = fixture("one\n");
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.draw();
+    for (minor, offered) in [(46, false), (47, false), (48, false), (REVIEW_SINCE, true)] {
+        f.replica.minor = minor;
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        // Not its whole name, which the field would show whatever the list has.
+        f.input(Input::Text("review chan".into()));
+        let shown = (0..24).map(|y| f.row(y)).collect::<Vec<_>>().join("\n");
+        assert_eq!(
+            shown.contains("Git: Review Changes"),
+            offered,
+            "{minor}: {shown}"
+        );
+        f.sent.clear();
+        f.key(Key::Enter, false);
+        f.key(Key::Esc, false);
+        let review = |f: &Fixture| {
+            (f.acts().iter())
+                .filter(|a| a.target == SHELL && a.action == Action::Command("open_diff".into()))
+                .count()
+        };
+        assert_eq!(
+            review(&f),
+            usize::from(offered),
+            "{minor}: from the palette"
+        );
+        // And as the key that runs it, where the palette isn't open.
+        f.sent.clear();
+        let ran = f.window.command(
+            &mut f.replica,
+            cellix_input::Command::OpenDiff,
+            &CellMeasure,
+        );
+        assert_eq!(ran.is_some(), offered, "{minor}: by its key");
+        if let Some(out) = ran {
+            f.take(out);
+        }
+        assert_eq!(review(&f), usize::from(offered), "{minor}: by its key");
+    }
+}
+
 /// A refusal that says what it's about (1.30) drops only what waited for those lines of that
 /// document under that watch: typing, Save and a copy waiting in another file, or for other
 /// lines, go on once their lines come (Codex's batch 7 review, 5).
@@ -3206,6 +3267,11 @@ fn a_pane_shows_how_much_of_its_file_it_shows_with_a_scrollbar() {
     assert!(thumb(&f).is_empty(), "a file that fits");
 }
 
+/// The terminal's cells as a client's own measure.
+fn cells() -> std::rc::Rc<dyn cellix_render::Measure> {
+    std::rc::Rc::new(CellMeasure)
+}
+
 /// A measure with pictures that lays words out as cells do.
 struct Pictures;
 
@@ -3260,6 +3326,17 @@ fn the_editor_and_the_side_pane_are_sheets_on_the_frame() {
     assert_eq!(f.grid.cell(side.divider.x, 3).style.bg, theme.activity.bg);
     f.draw();
     assert!(edges(&f).is_empty(), "none on cells");
+}
+
+/// Past the grid's right edge, where a terminal lets a row's picture run on over its padding,
+/// is the frame's colour, as on the frame route: an added row of Review's ran on past the
+/// sheet's line to the window's edge (108-state-review-88).
+#[test]
+fn past_a_state_windows_right_edge_is_the_frames_colour() {
+    let mut f = with_program();
+    let theme = f.window.theme;
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    assert_eq!(f.grid.edge, Some(theme.activity.bg));
 }
 
 /// The commands the window sent its server, in order.

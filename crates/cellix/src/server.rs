@@ -37,6 +37,7 @@ mod serve;
 mod state;
 mod state_compass;
 mod state_program;
+mod state_review;
 mod state_settings;
 mod state_tree;
 #[cfg(unix)]
@@ -2046,7 +2047,52 @@ impl Core {
         }
     }
 
+    /// Takes a client's message, whatever it is. For a state window everything it does to the
+    /// App goes by what that window last showed (`App::stand_for`), said here once, so no
+    /// message can go round it; what the App says of one that isn't an action, whose reply
+    /// says it, goes to the window that sent it.
     fn take(&mut self, index: usize, msg: ClientMsg) {
+        let view = self.clients[index].view;
+        let Some(behalf) = self.clients[index].state.as_ref().map(state::Link::behalf) else {
+            return self.take_message(index, msg);
+        };
+        let told = matches!(
+            msg,
+            ClientMsg::Input(_)
+                | ClientMsg::Paste(_)
+                | ClientMsg::Drop { .. }
+                | ClientMsg::ClipboardAnswer { .. }
+                | ClientMsg::Transfer(_)
+                | ClientMsg::Command(
+                    WireCommand::Run(_)
+                        | WireCommand::Shortcut(_)
+                        | WireCommand::OpenWorkspace
+                        | WireCommand::SetupProjectHarness
+                        | WireCommand::AdoptProjectHarness
+                        | WireCommand::ManageProjectHarness
+                        | WireCommand::OpenProjectCompass(_)
+                )
+        );
+        let before = told.then(|| self.app.take_said());
+        self.app.take_refused();
+        let was = self.app.stand_for(view, Some(behalf));
+        self.take_message(index, msg);
+        self.app.stand_for(view, was);
+        let Some(before) = before else {
+            return;
+        };
+        let said = self.app.take_said();
+        // A refusal is that window's alone: the bar the frame windows share says what it did.
+        let shared = !said.is_empty() && !self.app.take_refused();
+        self.app.say(if shared { &said } else { &before });
+        if !said.is_empty()
+            && let Some(link) = &mut self.clients[index].state
+        {
+            link.tell(said);
+        }
+    }
+
+    fn take_message(&mut self, index: usize, msg: ClientMsg) {
         // Once a window has let go, or the workspace's last quit is decided, nothing changes
         // it: what was kept as it let go is what there is, by keys or the state route alike
         // (Codex's recheck of #107, 6, and its third look, 9). Only what changes nothing is
@@ -2361,11 +2407,24 @@ impl Core {
             // A state window's selection and program live on the client.
             // Never route an older client's unaddressed paste through App.
             ClientMsg::Paste(_) | ClientMsg::Drop { .. } | ClientMsg::ClipboardAnswer { .. }
-                if self.clients[index].state.is_some() => {}
+                if self.clients[index].state.is_some() =>
+            {
+                self.app.with_view(view, |app| {
+                    if !app.page_keeps_paste() {
+                        app.refuse("No destination was given, so nothing was pasted");
+                    }
+                });
+            }
             ClientMsg::StorePaste { number, paste } => {
                 let client = &mut self.clients[index];
                 if client.state.is_some() && client.minor >= cellix_wire::STORE_PASTE_SINCE {
-                    let (paths, warning) = self.app.store_paste(paste);
+                    let (paths, warning) = self.app.with_view(view, |app| {
+                        if app.page_keeps_paste() {
+                            (Vec::new(), Some(app.take_said()))
+                        } else {
+                            app.store_paste(paste)
+                        }
+                    });
                     client.send(&ServerMsg::StoredPaste {
                         number,
                         paths,
@@ -2387,7 +2446,7 @@ impl Core {
                 };
                 self.app.with_view(view, |app| {
                     app.as_person(|app| {
-                        if app.view.page.is_some() {
+                        if app.page_keeps_paste() {
                             return;
                         }
                         for event in input::events(to, size) {
@@ -2603,9 +2662,16 @@ impl Core {
             WireCommand::OpenSettings(scope) => self
                 .app
                 .with_view(view, |app| app.open_settings_scope(scope)),
-            WireCommand::ShowCompass(show) => self
-                .app
-                .with_view(view, |app| app.set_compass_visible(show)),
+            WireCommand::ShowCompass(show) => {
+                let client = &mut self.clients[index];
+                if let Some(link) = &mut client.state
+                    && client.kind != ClientKind::Desktop
+                {
+                    link.show_compass(show);
+                }
+                self.app
+                    .with_view(view, |app| app.set_compass_visible(show))
+            }
             WireCommand::Say(text) => self.app.with_view(view, |app| app.say(text)),
             WireCommand::LookAtAgent(session) | WireCommand::ShowAgent { session, .. } => {
                 self.app.with_view(view, |app| app.look_at_agent(&session))
@@ -2657,6 +2723,12 @@ impl Core {
             WireCommand::ReviveAll => {
                 self.app.with_view(view, App::revive_all);
             }
+            // A project's page, which only frames can draw from here: a state window opens its
+            // own.
+            WireCommand::OpenProjectCompass(_) if self.clients[index].state.is_some() => {
+                let why = "Opening a project's Compass isn't something this window can do yet";
+                self.app.with_view(view, |app| app.refuse(why));
+            }
             WireCommand::OpenProjectCompass(root) => self
                 .app
                 .with_view(view, |app| app.open_project_compass(root.into())),
@@ -2682,6 +2754,9 @@ impl Core {
                     .find(|(label, _)| *label == name)
                 {
                     self.app.with_view(view, |app| app.run(*cmd));
+                } else if self.clients[index].state.is_some() {
+                    let unknown = format!("This workspace doesn't know the command {name}");
+                    self.app.with_view(view, |app| app.refuse(unknown));
                 }
             }
             WireCommand::OpenWorkspace => self
@@ -3259,6 +3334,8 @@ impl Core {
         let Some(link) = client.state.as_mut() else {
             return;
         };
+        // What comes late, as a language server's answer, goes by what the window shows too.
+        let was = app.stand_for(view, Some(link.behalf()));
         let (out, owed) = app.with_view(view, |app| {
             for (id, text) in app.take_program_copies(view) {
                 link.programs
@@ -3267,6 +3344,7 @@ impl Core {
             }
             link.due(app, shared)
         });
+        app.stand_for(view, was);
         client.stale = owed;
         for msg in &out {
             if !client.send(msg) {
@@ -3307,8 +3385,14 @@ impl Core {
             // then report the current ages only if something actually changed.
             let minor = client.minor;
             let answers = client.answers_from_list();
+            // Desktop's window closed Compass itself: asked for again since, the page is news,
+            // though the last summary said it was open too.
+            let closed = client.kind == ClientKind::Desktop
+                && (client.state.as_ref()).is_some_and(state::Link::closed_compass);
             let update = self.app.with_view(client.view, |app| {
-                if let Some(at) = client.summary_at {
+                if let Some(at) = client.summary_at
+                    && !closed
+                {
                     let mut previous = app.summary_at(at);
                     for_peer(&mut previous, minor);
                     for_answers(&mut previous, answers);
@@ -3324,6 +3408,22 @@ impl Core {
                 Some(own)
             });
             if let Some(mut summary) = update {
+                let again = closed && summary.compass;
+                if client.kind == ClientKind::Desktop
+                    && let Some(link) = &mut client.state
+                {
+                    if again {
+                        link.told_compass(false);
+                    }
+                    client.stale |= link.told_compass(summary.compass);
+                }
+                if again {
+                    // Told first that it went, as the window opens it only by a change.
+                    let mut went = summary.clone();
+                    went.compass = false;
+                    went.announce = Some(Vec::new());
+                    client.send(&ServerMsg::Summary(went));
+                }
                 // Delivery is an effect, excluded from snapshot equality so
                 // consuming it never schedules another wake or summary.
                 client.summary = Some(summary.clone());
@@ -3444,7 +3544,7 @@ pub(crate) fn read_raw(r: &mut impl io::Read) -> io::Result<Option<Vec<u8>>> {
 }
 
 fn paste_into(app: &mut App, paste: Paste) {
-    if app.view.page.is_some() {
+    if app.page_keeps_paste() {
         return;
     }
     match paste {
@@ -3487,11 +3587,15 @@ mod state_explorer_tests;
 #[cfg(test)]
 pub(crate) mod state_harness;
 #[cfg(test)]
+mod state_hidden_tests;
+#[cfg(test)]
 mod state_palette_tests;
 #[cfg(test)]
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;
+#[cfg(test)]
+mod state_review_tests;
 #[cfg(test)]
 mod state_settings_tests;
 #[cfg(test)]

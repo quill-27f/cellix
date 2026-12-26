@@ -89,9 +89,7 @@ impl App {
         use Command as C;
         // Undo in Review puts a discarded hunk back, and a comment's last action is undone
         // from any page: those aren't the file's.
-        let elsewhere = command == C::Undo
-            && (self.comments_have_undo()
-                || self.review.as_ref().is_some_and(|r| r.discarded.is_some()));
+        let elsewhere = command == C::Undo && (self.undoes_comments() || self.undoes_discard());
         let files = changes_file(command) || matches!(command, C::Save | C::ShowContextMenu);
         if files && !elsewhere && self.file_hidden() {
             return false;

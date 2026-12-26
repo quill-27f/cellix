@@ -48,6 +48,12 @@ pub struct Finding {
 }
 
 impl Finding {
+    /// As if its words had just changed: the next matches to come take the bar to one.
+    #[cfg(test)]
+    pub(super) fn fresh(&mut self) {
+        self.fresh = true;
+    }
+
     /// What the bar's count says.
     pub fn count(&self) -> String {
         find::count_of(self.current, self.matches.len(), self.invalid.is_some())
@@ -59,7 +65,7 @@ impl Window {
     /// words where they're on one line, as the frame route's opens. Pressed again while it
     /// shows, its words are selected, so typing replaces them.
     pub(super) fn open_find(&mut self, replica: &Replica) -> Vec<Out> {
-        let Some(id) = self.active() else {
+        let Some(id) = self.file() else {
             return Vec::new();
         };
         if replica.minor < SEARCH_MINOR {
@@ -248,6 +254,7 @@ impl Window {
     /// Takes the matches a batch brought for the bar's file, once the server has taken the
     /// search they answer.
     pub(super) fn found(&mut self, replica: &Replica, applied: &Applied) {
+        let hidden = self.over().is_some();
         let Some(finding) = &mut self.finding else {
             return;
         };
@@ -261,6 +268,11 @@ impl Window {
         finding.matches = searched.matches;
         finding.invalid = searched.invalid;
         let last = finding.matches.len().saturating_sub(1);
+        if hidden {
+            // Under a page nothing moves the file's caret or selection.
+            finding.current = finding.current.min(last);
+            return;
+        }
         if let Some((_, after)) = finding.replaced.filter(|(at, _)| revision > *at) {
             finding.replaced = None;
             finding.current = (finding.matches.iter())
@@ -309,9 +321,10 @@ impl Window {
     }
 
     /// Where the bar stands: at the top right of the pane with the keyboard, as the frame
-    /// route's stands in the file.
+    /// route's stands in the file. None while a page hides the file.
     pub(super) fn find_area(&self) -> Option<Rect> {
         self.finding.as_ref()?;
+        self.file()?;
         let pane = *self.layout().panes.get(self.focus)?;
         let replacing = self.finding.as_ref()?.find.replace.is_some();
         Some(find::bar_area(pane, 1, replacing))
@@ -347,6 +360,7 @@ impl Window {
         input: &Input,
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
+        self.file()?;
         let finding = self.finding.as_ref()?;
         let focused = finding.focused;
         match input {

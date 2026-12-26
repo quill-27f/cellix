@@ -124,6 +124,18 @@ impl App {
         let title = (cellix_components::commands::COMMANDS.iter())
             .find(|(_, c)| *c == command)
             .map_or(id, |(title, _)| title);
+        self.window_may_run(command, target != cellix_wire::state::SHELL)?;
+        // Close Tab closes what's in front in that window, so its page before any file.
+        if command == Command::CloseTab && self.state_front().is_some() {
+            return self.state_close_front();
+        }
+        // Review opens in this window, whatever the workspace's own shows and whatever the
+        // window aimed it at: it never toggles, so asking twice doesn't close it, and it
+        // answers no proposal.
+        if cellix_components::commands::on_review(command) {
+            self.state_open_review();
+            return Ok(());
+        }
         if target == cellix_wire::state::SHELL {
             // The agents and the terminal work on the workspace, with no file open as well,
             // and Settings opens in the window.
@@ -134,7 +146,7 @@ impl App {
             }
             return self.in_front(None, |app| {
                 if app.can_run(command) {
-                    app.run_here(command);
+                    app.as_let_through(|app| app.run_here(command));
                     Ok(())
                 } else {
                     Err(format!("{title} can't run here now"))
@@ -142,6 +154,13 @@ impl App {
             });
         }
         let index = self.state_index(target).ok_or("That file was closed")?;
+        // An older window sends the workspace's commands to the file in front.
+        if !cellix_components::commands::on_workspace(command)
+            && !cellix_components::commands::on_window(command)
+            && !cellix_components::commands::on_review(command)
+        {
+            self.state_in_view(index)?;
+        }
         if self.editors[index].buffer.revision() != revision {
             let name = self.editors[index].title();
             return Err(format!("{name} changed before {title} came: send it again"));
@@ -151,7 +170,7 @@ impl App {
         }
         self.in_front(Some(index), |app| {
             if app.can_run(command) {
-                app.run(command);
+                app.as_let_through(|app| app.run(command));
                 Ok(())
             } else {
                 Err(format!("{title} can't run here now"))
@@ -162,7 +181,7 @@ impl App {
     /// Closes a document without saving it, as Don't Save does, where it is still at the
     /// `revision` the window decided at: what another window typed since isn't thrown away
     /// unseen, and the window asks again.
-    pub(crate) fn state_discard(&mut self, id: ObjectId, revision: u64) -> Result<(), String> {
+    pub(super) fn state_discard(&mut self, id: ObjectId, revision: u64) -> Result<(), String> {
         let index =
             (self.editors.iter().position(|e| e.object == id)).ok_or("That file was closed")?;
         let editor = &self.editors[index];
@@ -172,6 +191,7 @@ impl App {
                 editor.title()
             ));
         }
+        self.state_in_view(index)?;
         let cleared = self.clear_to_discard(index)?;
         let Some(closed) = cleared.and_then(|cleared| self.take_tab(cleared)) else {
             return Ok(());
@@ -189,5 +209,40 @@ impl App {
             *pane = (*pane).min(last);
         }
         Ok(())
+    }
+
+    /// A window's Discard of document `id`, as it was at `revision`. One with nothing unsaved
+    /// closes, as Close does. One with changes is thrown away only as the answer to the
+    /// question put to this window about that file at that revision: this gives the question
+    /// and its Don't Save, to answer as any question is (`state_answer`). With no such
+    /// question it's refused, and nothing is lost.
+    pub(crate) fn state_discard_request(
+        &mut self,
+        id: ObjectId,
+        revision: u64,
+    ) -> Result<Option<(ObjectId, u32)>, String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        let editor = &self.editors[index];
+        let title = editor.title();
+        if editor.buffer.revision() != revision {
+            return Err(format!(
+                "{title} changed since you chose Don't Save: decide again"
+            ));
+        }
+        if !editor.buffer.is_dirty() {
+            return self.state_discard(id, revision).map(|()| None);
+        }
+        let raised = (self.raised.as_ref())
+            .filter(|r| r.view == self.views.current && r.target == Some((id, revision)));
+        let button = (self.asking.as_ref()).and_then(|confirm| {
+            let mut choices = confirm.buttons.iter().map(|(_, choice)| choice);
+            choices.position(|choice| matches!(choice, Choice::Discard(Leaving::CloseTab)))
+        });
+        match (raised, button) {
+            (Some(raised), Some(button)) => Ok(Some((raised.id, button as u32))),
+            _ => Err(format!(
+                "{title} has unsaved changes: close it, and choose when you're asked"
+            )),
+        }
     }
 }

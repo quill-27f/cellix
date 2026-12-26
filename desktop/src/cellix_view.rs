@@ -212,7 +212,8 @@ pub struct CellixView {
     /// The machine the workspace is on, as Desktop names it, or none for this one: what the
     /// offer of a newer Cellix says it's ready on (#109).
     pub(crate) offer_machine: Option<String>,
-    /// No offer while the workspace's server is being restarted.
+    /// No offer while the workspace's server is being restarted, nor till Desktop has said
+    /// where the workspace is (`offer_machine`).
     pub(crate) offer_paused: bool,
     /// Where the offer stands on the bar as last drawn.
     offer_at: Option<offer::Placed>,
@@ -290,7 +291,7 @@ impl CellixView {
             remote,
             route: state_route::Route::new(),
             offer_machine: None,
-            offer_paused: false,
+            offer_paused: true,
             offer_at: None,
             restart_asked: false,
             offer_pressed: false,
@@ -848,14 +849,7 @@ impl CellixView {
                     }
                     // Show Compass, as the server's view now has it: a window drawn from
                     // data opens or closes its own page to match (#115 step 5).
-                    let compass = summary.compass;
-                    if self
-                        .summary
-                        .as_ref()
-                        .is_none_or(|prior| prior.compass != compass)
-                    {
-                        self.state_compass(compass);
-                    }
+                    self.state_compass(summary.compass);
                     self.summary = Some(summary);
                 }
                 ServerMsg::Said(said) => self.heard.push(Heard::Said(said)),
@@ -1279,7 +1273,8 @@ mod tests {
     use egui::vec2;
 
     /// The offer waits while the server is being restarted, and while the link to it is stale:
-    /// its words would be the server that's going's (#109 review).
+    /// its words would be the server that's going's (#109 review). And till Desktop has said
+    /// where the workspace is: one over SSH was offered for a draw as if it were here (#134).
     #[test]
     fn the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale() {
         let mut view = CellixView::new(Some("dark".into()), false);
@@ -1292,6 +1287,8 @@ mod tests {
             folder: "/orchard".into(),
         });
         view.stale = false;
+        assert!(!view.offers_newer(), "offered before it's said where");
+        view.offer_paused = false;
         assert!(view.offers_newer());
         view.offer_paused = true;
         assert!(!view.offers_newer(), "offered while its server restarts");

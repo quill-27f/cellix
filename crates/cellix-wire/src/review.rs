@@ -225,3 +225,59 @@ pub enum LineUndo {
     /// the new text's line `at`.
     Removed { old: usize, at: usize },
 }
+
+/// What a diff page compares the file with (0.41, #134): the window says it in the title row,
+/// and names it again to show another file against the same.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Basis {
+    /// The working tree against the last commit.
+    Tree,
+    /// The working tree against a turn's checkpoint, or only what that turn changed, up to the
+    /// checkpoint it ended at.
+    Turn {
+        commit: String,
+        until: Option<String>,
+    },
+    /// A commit against its first parent.
+    Commit(String),
+    /// A stash against the commit it was made on.
+    Stash(String),
+    /// One file against a branch, a commit or the clipboard.
+    File,
+    /// What an agent did in a worktree of its own.
+    Branch { agent: String },
+    /// A change an agent proposes.
+    Proposal,
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
+/// One hunk of a diff page, with what its card says that isn't in its rows.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HunkHead {
+    pub hunk: Hunk,
+    /// What code surrounds it, as its header says.
+    pub label: String,
+    /// Kept: staged, or a proposal's hunk accepted.
+    pub kept: bool,
+}
+
+/// A diff page's own facts, in its head: the file, what it's compared with and its hunks. The
+/// rows are `Row`s, and the files' texts never cross.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DiffHead {
+    /// Whether this name identifies the actual file. A display-only name
+    /// must never offer hunk actions or be used to open a path.
+    pub carried: bool,
+    /// From the workspace's folder.
+    pub path: String,
+    pub basis: Basis,
+    /// What the title row says beside the file, for a basis other than the tree.
+    pub title: String,
+    pub hunks: Vec<HunkHead>,
+    /// Lines in the new side, where an undone removal goes back at the end.
+    pub new_lines: u32,
+    /// Lines the rows draw as cards, without gaps and notes: a paired row is one line a side,
+    /// a header one. What the scrollbar measures before every row has come.
+    pub drawn: u32,
+}

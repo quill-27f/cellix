@@ -26092,5 +26092,624 @@
     "test": "desktop_state_window_drops_a_path_at_the_pointer_and_pastes_after_it",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "diff-page-wire",
+    "milestone": 17,
+    "title": "A diff page's head, rows, edits and colours, and a watch by revision, read back as written (#134)",
+    "test": "a_diff_pages_head_rows_edits_and_colours_read_back_as_written",
+    "passes": true
+  },
+  {
+    "id": "diff-page-older-peer",
+    "milestone": 17,
+    "title": "A peer without diff pages reads each of their changes as unknown and the rest of the batch stands, and an edit of a newer kind reads as unknown beside those known (#134)",
+    "test": "a_peer_without_pages_reads_them_as_unknown_and_the_rest_of_the_batch_stands",
+    "passes": true
+  },
+  {
+    "id": "watch-of-lines-as-1-44",
+    "milestone": 17,
+    "title": "A watch of lines, with no page revision, is written byte for byte as 1.44 wrote it, and reads both ways (#134)",
+    "test": "a_watch_of_lines_is_written_as_1_44_wrote_it_and_read_both_ways",
+    "passes": true
+  },
+  {
+    "id": "page-rows-late-fill",
+    "milestone": 17,
+    "title": "A page's rows sent before an edit fill nothing after it, so no rows of two versions mix (#134)",
+    "test": "a_late_fill_after_an_edit_fills_nothing_and_leaves_no_mixed_versions",
+    "passes": true
+  },
+  {
+    "id": "page-rows-refused",
+    "milestone": 17,
+    "title": "Rows of a revision not yet headed, past the page's end or of a generation not yet asked are refused (#134)",
+    "test": "rows_of_a_revision_not_yet_headed_or_past_the_end_or_unasked_are_refused",
+    "passes": true
+  },
+  {
+    "id": "page-rows-older-watch",
+    "milestone": 17,
+    "title": "An older watch's rows are kept where the newest watch still looks, as documents' are (#111, #134)",
+    "test": "an_older_watchs_rows_are_kept_where_the_newest_still_looks",
+    "passes": true
+  },
+  {
+    "id": "page-rows-gap",
+    "milestone": 17,
+    "title": "Edits from a revision the window doesn't hold are a gap, and everything held of the page goes (#134)",
+    "test": "edits_from_another_revision_are_a_gap_and_everything_held_goes",
+    "passes": true
+  },
+  {
+    "id": "page-rows-edits",
+    "milestone": 17,
+    "title": "Appends, truncates and an invalidate give the head's row count, or change nothing (#134)",
+    "test": "appends_truncates_and_invalidates_make_the_heads_count_or_nothing_changes",
+    "passes": true
+  },
+  {
+    "id": "page-rows-evict",
+    "milestone": 17,
+    "title": "Scrolling a long page keeps the rows of its ranges and the anchor, and lets the rest go (#134)",
+    "test": "scrolling_a_long_page_keeps_its_ranges_and_the_anchor_and_nothing_else",
+    "passes": true
+  },
+  {
+    "id": "page-rows-anchor",
+    "milestone": 17,
+    "title": "A page's scroll anchor is found by its row, then by where it was (#134)",
+    "test": "the_anchor_is_found_by_its_row_then_by_where_it_was",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-watch",
+    "milestone": 17,
+    "title": "A state window's replica watches an offered diff page by rows at its revision, with the object's one watch generation, and fills it (#134)",
+    "test": "an_offered_page_is_watched_by_rows_at_its_revision_and_fills",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-bad-fill",
+    "milestone": 17,
+    "title": "A batch with a bad fill of a diff page changes nothing of the page (#134)",
+    "test": "a_batch_with_a_bad_fill_changes_nothing_of_the_page",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-gap",
+    "milestone": 17,
+    "title": "Edits from a revision the replica doesn't hold drop the page's rows and the window watches again (#134)",
+    "test": "edits_from_a_revision_not_held_drop_the_rows_and_the_window_watches_again",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-colours",
+    "milestone": 17,
+    "title": "A diff page's colours are taken only for rows held at the revision held (#134)",
+    "test": "colours_come_for_rows_held_at_the_revision_held",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-gone",
+    "milestone": 17,
+    "title": "A diff page that goes, or is left out of a whole snapshot, is let go (#134)",
+    "test": "a_page_gone_or_left_out_of_a_whole_snapshot_is_let_go",
+    "passes": true
+  },
+  {
+    "id": "replica-diff-snapshot",
+    "milestone": 17,
+    "title": "A snapshot restarts a diff page, and a fill from before it lands nowhere (#134)",
+    "test": "a_snapshot_restarts_the_page_and_an_older_fill_after_it_lands_nowhere",
+    "passes": true
+  },
+  {
+    "id": "review-view-from-page",
+    "milestone": 17,
+    "title": "Review's view draws a page of rows as the frame route draws the diff, and a row not yet held as one empty line (#134)",
+    "test": "a_page_of_rows_draws_as_the_frame_routes_diff_and_a_hole_as_an_empty_line",
+    "passes": true
+  },
+  {
+    "id": "review-page-older-window",
+    "milestone": 17,
+    "title": "A state window before 1.49 is never sent Review's diff page, and one at 1.49 is offered it (wire 1.49, #134)",
+    "test": "a_window_before_1_49_is_never_sent_a_diff_page",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-draws",
+    "milestone": 17,
+    "title": "A state window at 1.49 draws Review from its diff page at 40 and 88 columns, the changed lines where the frame route has them (#134)",
+    "test": "a_state_window_draws_review_from_its_page_at_40_and_88_columns",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-scroll",
+    "milestone": 17,
+    "title": "Scrolling a long diff in a state window reaches its end and keeps the cache to the rows around what's shown (#134)",
+    "test": "scrolling_a_long_diff_end_to_end_keeps_the_cache_to_its_ranges",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-stale-watch",
+    "milestone": 17,
+    "title": "A state window's watch of an older diff revision gets no rows, and the window fills again at the new one with no holes (#134)",
+    "test": "a_watch_of_an_older_revision_gets_no_rows_and_the_window_refills_at_the_new_one",
+    "passes": true
+  },
+  {
+    "id": "state-window-hidden-file",
+    "milestone": 17,
+    "title": "Nothing typed, pressed, pasted or run in a state window reaches a file that Settings, Compass or Review hides (#134)",
+    "test": "nothing_typed_pressed_or_run_reaches_a_file_a_page_hides",
+    "passes": true
+  },
+  {
+    "id": "state-window-hidden-find",
+    "milestone": 17,
+    "title": "Find's bar and its late matches do nothing to a file a page hides in a state window (#134)",
+    "test": "finds_bar_does_nothing_under_a_page",
+    "passes": true
+  },
+  {
+    "id": "state-window-hidden-suggestions",
+    "milestone": 17,
+    "title": "The suggestion list, shown or answered late, puts nothing in a file a page hides in a state window (#134)",
+    "test": "suggestions_do_nothing_under_a_page",
+    "passes": true
+  },
+  {
+    "id": "state-server-refuses-hidden-file",
+    "milestone": 17,
+    "title": "The server refuses an edit, a save, a close or a command on a file a page hides in the state window that sent it (#134)",
+    "test": "the_server_refuses_what_acts_on_a_file_a_page_hides_in_that_window",
+    "passes": true
+  },
+  {
+    "id": "state-server-takes-edits-in-flight",
+    "milestone": 17,
+    "title": "An edit sent before a page reached the state window still lands (#134)",
+    "test": "an_edit_sent_before_the_page_reached_the_window_lands",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-opens-only",
+    "milestone": 17,
+    "title": "Opening Review in a state window answers no proposed change (#134)",
+    "test": "opening_review_in_a_state_window_never_answers_a_proposal",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-own",
+    "milestone": 17,
+    "title": "Review opens in the state window that asked for it and closes there alone (#134)",
+    "test": "review_opens_in_the_window_that_asked_and_closes_there",
+    "passes": true
+  },
+  {
+    "id": "state-window-other-page",
+    "milestone": 17,
+    "title": "Another window's Settings, Compass or Review keeps nothing from a file this state window draws (#134)",
+    "test": "another_windows_page_keeps_nothing_from_a_file_this_one_draws",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-reset",
+    "milestone": 17,
+    "title": "Rows made before a snapshot never land on the page it sends, though it's named the same (#134)",
+    "test": "a_fill_from_before_a_snapshot_never_lands_though_the_page_is_named_the_same",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-scroll-hole",
+    "milestone": 17,
+    "title": "A scroll into diff rows not yet here stays there once they come (#134)",
+    "test": "a_scroll_into_rows_not_yet_here_stays_there_once_they_come",
+    "passes": true
+  },
+  {
+    "id": "review-page-append-bounds",
+    "milestone": 17,
+    "title": "Rows added to a diff page past what the window watches aren't kept (#134)",
+    "test": "rows_added_past_what_the_window_watches_are_not_kept",
+    "passes": true
+  },
+  {
+    "id": "review-page-index-once",
+    "milestone": 17,
+    "title": "A diff page of 100 hunks reads git's index once, not once a hunk for each request (#134)",
+    "test": "a_page_of_100_hunks_reads_gits_index_once",
+    "passes": true
+  },
+  {
+    "id": "review-page-huge-line",
+    "milestone": 17,
+    "title": "A line too long to send whole is cut in a diff page and says its length (#134)",
+    "test": "a_huge_line_in_a_diff_is_cut_and_says_its_length",
+    "passes": true
+  },
+  {
+    "id": "state-server-every-message",
+    "milestone": 17,
+    "title": "Whatever a state window sends, Desktop's paste and drop too, changes nothing in a file its page hides, and says so (#134)",
+    "test": "nothing_a_window_sends_changes_a_file_its_page_hides",
+    "passes": true
+  },
+  {
+    "id": "state-server-paste-lands",
+    "milestone": 17,
+    "title": "What a state window pastes or drops lands in a file it shows (#134)",
+    "test": "what_a_window_pastes_and_drops_lands_in_a_file_it_shows",
+    "passes": true
+  },
+  {
+    "id": "review-by-name-own",
+    "milestone": 17,
+    "title": "Review run by its name or key opens in the state window that asked and leaves the workspace's alone (#134)",
+    "test": "review_run_by_its_name_or_key_is_that_windows_own",
+    "passes": true
+  },
+  {
+    "id": "state-raw-key-frame-review",
+    "milestone": 17,
+    "title": "A raw key from a state window never acts on a frame window's Review (#134)",
+    "test": "a_raw_key_never_reaches_the_workspaces_own_review",
+    "passes": true
+  },
+  {
+    "id": "state-page-going-hides",
+    "milestone": 17,
+    "title": "A page the server takes away hides the file until the state window has applied that (#134)",
+    "test": "a_page_taken_away_hides_the_file_until_the_window_has_applied_it",
+    "passes": true
+  },
+  {
+    "id": "state-page-reopened",
+    "milestone": 17,
+    "title": "Settings or Review closed and opened again at once shows, closes and opens again in a state window (#134)",
+    "test": "a_page_closed_and_opened_again_in_one_breath_shows_and_closes",
+    "passes": true
+  },
+  {
+    "id": "state-compass-desktop-hides",
+    "milestone": 17,
+    "title": "Compass on Desktop hides the file from when its window has heard it opened to when it heard it closed (#134)",
+    "test": "compass_on_desktop_hides_the_file_as_its_window_heard",
+    "passes": true
+  },
+  {
+    "id": "state-undo-frame-discard",
+    "milestone": 17,
+    "title": "Undo in a state window leaves a hunk discarded in a frame window's Review (#134)",
+    "test": "undo_in_a_state_window_leaves_a_frames_discarded_hunk",
+    "passes": true
+  },
+  {
+    "id": "state-undo-comments",
+    "milestone": 17,
+    "title": "Undo in a state window leaves the comments' last action (#134)",
+    "test": "undo_in_a_state_window_leaves_the_comments_as_they_are",
+    "passes": true
+  },
+  {
+    "id": "state-late-symbols-scope",
+    "milestone": 17,
+    "title": "A language server's late answer goes by the state window that asked (#134)",
+    "test": "a_late_language_server_answer_goes_by_the_window_that_asked",
+    "passes": true
+  },
+  {
+    "id": "state-discard-asked",
+    "milestone": 17,
+    "title": "A state window's Discard is refused unless that window was asked about that file at that revision (#134)",
+    "test": "a_discard_with_no_question_put_to_that_window_is_refused",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-empty",
+    "milestone": 17,
+    "title": "A state window's Review with nothing to show says so, and once closed never comes back by itself (#134)",
+    "test": "a_review_with_nothing_to_show_says_so_and_stays_closed_once_closed",
+    "passes": true
+  },
+  {
+    "id": "review-emptied-hides",
+    "milestone": 17,
+    "title": "A Review whose last change went hides the file till it's closed (#134)",
+    "test": "a_review_whose_last_change_goes_hides_the_file_till_its_closed",
+    "passes": true
+  },
+  {
+    "id": "review-snapshot-own-rows",
+    "milestone": 17,
+    "title": "Diff rows inside a snapshot are taken only where they name that snapshot (#134)",
+    "test": "a_snapshots_own_rows_are_taken_only_under_its_own_reset",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-basis",
+    "milestone": 17,
+    "title": "A state window's Review says what its diff is compared with at any width and offers only what that allows (#134)",
+    "test": "a_diff_says_what_its_compared_with_and_offers_only_what_that_allows",
+    "passes": true
+  },
+  {
+    "id": "review-state-window-basis-served",
+    "milestone": 17,
+    "title": "A proposal and the working tree's changes are told apart in a state window's Review (#134)",
+    "test": "a_state_window_says_whether_its_diff_is_a_proposal_or_the_working_tree",
+    "passes": true
+  },
+  {
+    "id": "review-watch-bounds",
+    "milestone": 17,
+    "title": "A window needs and waits for only the diff rows its watch covers, a watch past the page's end too (#134)",
+    "test": "a_watch_never_needs_or_awaits_a_row_outside_its_ranges",
+    "passes": true
+  },
+  {
+    "id": "wire-fill-reset-golden",
+    "milestone": 17,
+    "title": "Diff rows that name their snapshot keep the bytes 1.49 wrote (#134)",
+    "test": "rows_that_name_their_snapshot_are_written_as_1_49_wrote_them",
+    "passes": true
+  },
+  {
+    "id": "state-raw-key-names-page",
+    "milestone": 17,
+    "title": "A raw key refused in a state window names the page of another window that's in the way (#134)",
+    "test": "a_refused_raw_key_says_which_page_of_another_window_is_in_the_way",
+    "passes": true
+  },
+  {
+    "id": "state-pages-by-applied",
+    "milestone": 17,
+    "title": "A state window's page counts by the batch it applied, not one sent since (#134)",
+    "test": "a_page_counts_by_the_snapshot_the_window_took_in_not_by_a_later_one",
+    "passes": true
+  },
+  {
+    "id": "state-compass-asked-away",
+    "milestone": 17,
+    "title": "Show Compass put away on Desktop hides the file till its window heard (#134)",
+    "test": "compass_asked_away_on_desktop_hides_the_file_till_the_window_heard",
+    "passes": true
+  },
+  {
+    "id": "state-paste-over-compass",
+    "milestone": 17,
+    "title": "A paste or drop over Desktop's Compass says why it went nowhere (#134)",
+    "test": "a_paste_over_desktops_compass_says_why_it_went_nowhere",
+    "passes": true
+  },
+  {
+    "id": "state-pages-any-order",
+    "milestone": 17,
+    "title": "No order of pages, lost batches and snapshots opens a hidden file to edits or shuts one for good (#134)",
+    "test": "no_order_of_pages_and_batches_opens_a_hidden_file_or_shuts_one_for_good",
+    "passes": true
+  },
+  {
+    "id": "state-proposal-unseen",
+    "milestone": 17,
+    "title": "A state window never answers an agent's proposal by a command (#134)",
+    "test": "a_state_window_never_answers_a_proposal",
+    "passes": true
+  },
+  {
+    "id": "state-close-tab-page",
+    "milestone": 17,
+    "title": "Close Tab from a state window closes its page, not the file behind (#134)",
+    "test": "close_tab_from_a_state_window_closes_its_page_not_the_file_behind",
+    "passes": true
+  },
+  {
+    "id": "state-command-table",
+    "milestone": 17,
+    "title": "Every command says what a state window may run it on (#134)",
+    "test": "every_command_says_what_a_state_window_may_run_it_on",
+    "passes": true
+  },
+  {
+    "id": "state-palette-table",
+    "milestone": 17,
+    "title": "The server takes every command a state window lists (#134)",
+    "test": "the_server_takes_every_command_a_state_window_lists",
+    "passes": true
+  },
+  {
+    "id": "review-title-letters",
+    "milestone": 17,
+    "title": "Review's title in a state window is cut by the columns its letters draw (#134)",
+    "test": "a_title_of_joined_letters_is_cut_by_the_columns_it_draws",
+    "passes": true
+  },
+  {
+    "id": "review-title-cut",
+    "milestone": 17,
+    "title": "A cut title fits its room in whole letters (#134)",
+    "test": "a_cut_fits_its_room_in_whole_letters",
+    "passes": true
+  },
+  {
+    "id": "state-window-edge",
+    "milestone": 17,
+    "title": "Past a state window's right edge is the frame's colour (#134)",
+    "test": "past_a_state_windows_right_edge_is_the_frames_colour",
+    "passes": true
+  },
+  {
+    "id": "review-title-measure",
+    "milestone": 17,
+    "title": "Review's title in a state window is drawn by the client's measure, with one × (#134)",
+    "test": "reviews_title_is_drawn_by_the_clients_measure_with_one_close",
+    "passes": true
+  },
+  {
+    "id": "review-list-with-files",
+    "milestone": 17,
+    "title": "Review's list in a state window goes with its files, with no half line (#134)",
+    "test": "reviews_list_goes_with_its_files_and_draws_no_half_line",
+    "passes": true
+  },
+  {
+    "id": "state-palette-review-gate",
+    "milestone": 17,
+    "title": "A state window offers Review Changes, by palette or key, only where its server sends diff pages (#134)",
+    "test": "review_changes_is_offered_only_by_a_server_that_sends_diff_pages",
+    "passes": true
+  },
+  {
+    "id": "state-compass-counts-from-summary",
+    "milestone": 17,
+    "title": "Compass counts as shown on Desktop from the summary that opens it, and a paste under it reaches no file (#134)",
+    "test": "compass_counts_on_desktop_from_the_summary_that_opens_it",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-compass-news",
+    "milestone": 17,
+    "title": "Desktop's window opens Compass only by what a summary says anew, and keeps pastes from behind a page (#134)",
+    "test": "desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_it",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "state-window-leaves-frames-review",
+    "milestone": 17,
+    "title": "Settings in a state window leaves a frame window's Review and its proposal (#134)",
+    "test": "settings_in_a_state_window_leaves_a_frame_windows_review_and_proposal",
+    "passes": true
+  },
+  {
+    "id": "state-window-opens-no-frame-page",
+    "milestone": 17,
+    "title": "A state window opens nothing only frames can draw, and says so (#134)",
+    "test": "a_state_window_opens_nothing_only_frames_can_draw",
+    "passes": true
+  },
+  {
+    "id": "offer-waits-for-the-machine",
+    "milestone": 17,
+    "title": "Desktop offers its newer Cellix once it has said where the workspace is (#134)",
+    "test": "the_offer_waits_while_the_server_restarts_and_while_the_link_is_stale",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "state-window-leaves-frames-pages",
+    "milestone": 17,
+    "title": "A file opened or closed in a state window leaves the page a frame window shows, and what's typed there (#134)",
+    "test": "a_file_opened_or_closed_in_a_state_window_leaves_a_frames_page",
+    "passes": true
+  },
+  {
+    "id": "compass-opens-again-at-once",
+    "milestone": 17,
+    "title": "Compass asked for again right after its × opens on that one press (#134)",
+    "test": "compass_asked_for_again_right_after_its_close_opens",
+    "passes": true
+  },
+  {
+    "id": "review-nothing-to-show",
+    "milestone": 17,
+    "title": "A Review with nothing to show says so and what it waits for, on both routes (#134)",
+    "test": "a_review_with_nothing_left_says_so_under_undo_and_names_its_turn",
+    "passes": true
+  },
+  {
+    "id": "state-review-nothing-since-a-turn",
+    "milestone": 17,
+    "title": "A state window's Review with nothing to show names the turn it compares with (#134)",
+    "test": "a_review_with_nothing_since_a_turn_names_the_turn",
+    "passes": true
+  },
+  {
+    "id": "compass-reopen-split-reads",
+    "milestone": 17,
+    "title": "Compass asked for again stays when the server's two answers are read apart (#134)",
+    "test": "compass_asked_for_again_stays_when_the_servers_two_answers_are_read_apart",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "diff-page-changed-only-when-it-did",
+    "milestone": 17,
+    "title": "A diff page is said to change only when it did (#134)",
+    "test": "a_page_is_said_to_change_only_when_it_did",
+    "passes": true
+  },
+  {
+    "id": "state-review-colours",
+    "milestone": 17,
+    "title": "A state window's diff is coloured as code, again as it changes (#134)",
+    "test": "a_state_window_colours_a_diffs_code_and_again_as_it_changes",
+    "passes": true
+  },
+  {
+    "id": "state-review-colours-scrolled",
+    "milestone": 17,
+    "title": "A diff's colours come with rows scrolled to and after a snapshot (#134)",
+    "test": "a_diffs_colours_come_with_rows_scrolled_to_and_after_a_snapshot",
+    "passes": true
+  },
+  {
+    "id": "state-review-colours-cut",
+    "milestone": 17,
+    "title": "A cut line's colours stand on its words, and plain text has none (#134)",
+    "test": "a_cut_lines_colours_stand_on_its_words_and_plain_text_has_none",
+    "passes": true
+  },
+  {
+    "id": "review-colours-budget",
+    "milestone": 17,
+    "title": "A run of colour is counted by the most it takes on the wire (#134)",
+    "test": "a_run_of_colour_never_takes_more_than_its_budget",
+    "passes": true
+  },
+  {
+    "id": "review-colours-over-batches",
+    "milestone": 17,
+    "title": "More colours than a batch holds follow in the next ones, none over its size (#134)",
+    "test": "more_colours_than_a_batch_holds_follow_in_the_next_ones",
+    "passes": true
+  },
+  {
+    "id": "review-colours-own-rows",
+    "milestone": 17,
+    "title": "A diff changed in place again and again keeps colours of its own rows only (#134)",
+    "test": "a_file_changed_in_place_keeps_colours_of_its_own_rows_only",
+    "passes": true
+  },
+  {
+    "id": "review-colours-after-rows",
+    "milestone": 17,
+    "title": "After a diff page is let go of, no colours come before its rows (#134)",
+    "test": "colours_wait_for_the_rows_after_a_page_is_let_go_of",
+    "passes": true
+  },
+  {
+    "id": "review-colours-row-gone",
+    "milestone": 17,
+    "title": "Colours of a diff's row scrolled away since change nothing (#134)",
+    "test": "colours_of_a_row_scrolled_away_change_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-refused-0-41",
+    "milestone": 17,
+    "title": "Review stays closed in state windows on wire 1.46, 1.47 and 1.48 (#134)",
+    "test": "a_window_before_1_49_is_refused_review",
+    "passes": true
+  },
+  {
+    "id": "state-review-display-only-name",
+    "milestone": 17,
+    "title": "Review offers no hunk actions for a file whose name can only be displayed (#134)",
+    "test": "a_display_only_diff_name_offers_no_hunk_actions",
+    "passes": true
   }
 ]

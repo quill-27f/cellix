@@ -21,6 +21,7 @@ pub mod grid;
 mod history;
 pub mod ledger;
 mod msg;
+pub mod page;
 pub mod profile;
 pub mod review;
 pub mod settings;
@@ -59,7 +60,8 @@ pub const MAJOR: u16 = 1;
 /// 1.47 which of what a Stop is shown for may run on after it (#347), and the Machine tab and
 /// whether the machine's memory is short (#381). In 1.48 a state window asks for
 /// files to be kept without pasting them into the server's view (#264).
-pub const MINOR: u16 = 48;
+/// 1.49 adds Review's diff pages in a state window (#134).
+pub const MINOR: u16 = 49;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).
