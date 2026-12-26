@@ -332,6 +332,20 @@ fn server_messages() -> Vec<ServerMsg> {
     ]
 }
 
+/// `came` is what was `sent`. A picture's bytes are deflated by a connection that deflates, as it
+/// writes them (#411): it comes saying so, and they inflate to those that were sent.
+fn came_as_sent(came: Option<ServerMsg>, sent: ServerMsg, deflate: bool) {
+    match (came, sent) {
+        (Some(ServerMsg::Bitmap(mut came)), ServerMsg::Bitmap(sent)) if deflate => {
+            assert!(came.deflated, "{came:?}");
+            came.deflated = false;
+            came.bytes = Arc::new(cellix_wire::inflate(&came.bytes).unwrap());
+            assert_eq!(came, sent);
+        }
+        (came, sent) => assert_eq!(came, Some(sent)),
+    }
+}
+
 #[test]
 fn every_message_crosses_a_pipe_unchanged() {
     for deflate in [false, true] {
@@ -342,7 +356,7 @@ fn every_message_crosses_a_pipe_unchanged() {
         }
         for msg in server_messages() {
             server.send(&msg).unwrap();
-            assert_eq!(client.try_recv(), Some(msg));
+            came_as_sent(client.try_recv(), msg, deflate);
         }
         assert_eq!(client.try_recv(), None);
         assert!(!client.closed());
@@ -496,7 +510,7 @@ fn a_stream_carries_messages_both_ways_plain_and_armored() {
         }
         for msg in server_messages() {
             server.send(&msg).unwrap();
-            assert_eq!(client.recv_timeout(Duration::from_secs(10)), Some(msg));
+            came_as_sent(client.recv_timeout(Duration::from_secs(10)), msg, true);
         }
         server.send(&ServerMsg::Said("x".repeat(5000))).unwrap();
         assert_eq!(
