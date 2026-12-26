@@ -32,6 +32,7 @@ fn page_head() -> Box<PageHead<DiffHead>> {
         revision: 1,
         rows: ROWS,
         of: DiffHead {
+            files: None,
             carried: true,
             path: "long.txt".into(),
             basis: Basis::Tree,

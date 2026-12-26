@@ -280,4 +280,15 @@ pub struct DiffHead {
     /// Lines the rows draw as cards, without gaps and notes: a paired row is one line a side,
     /// a header one. What the scrollbar measures before every row has come.
     pub drawn: u32,
+    /// Absent on single-file pages and before 1.51. Rows are still sent only for this file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Files>,
+}
+
+/// The list a Review window saw. Its revision is independent of changes to the rows of the diff.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Files {
+    pub revision: u64,
+    pub selected: u32,
+    pub changes: Vec<Change>,
 }

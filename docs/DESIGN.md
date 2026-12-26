@@ -6808,6 +6808,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it, is never put away for a state window (`App::clear_review`), and nor are the App's Compass,
   setup and Task pages, with what's typed into them, as that window opens or closes a file. What refuses a window's own act
   (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
+- **Wire 1.51 adds file navigation to Review (#434).** A state window receives the ordered
+  file names and status alongside the selected diff. The file list scrolls separately from the
+  cards. Either half of the title steps through the files, including where the list won't fit.
+  A choice names a page, a list revision and a row. The server checks all three against that
+  window's current comparison, then loads the file by its original name. Proposals stay on the
+  file awaiting an answer. Earlier windows continue to receive one file at a time.
 - **Wire 1.50 gives each state window its own Project setup and Manage harness page (#269).**
   The window keeps the caret, unsent edits and scroll position. It sends its answers with
   the control it pressed and the revision it drew. The server checks that the same page

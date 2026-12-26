@@ -27,6 +27,7 @@ fn put_over(f: &mut Fixture, over: Over, through: u64) {
             revision: 1,
             rows: 0,
             of: DiffHead {
+                files: None,
                 carried: true,
                 path: "a.txt".into(),
                 basis: Basis::Tree,

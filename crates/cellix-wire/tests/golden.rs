@@ -1504,6 +1504,17 @@ fn golden_review() -> Vec<Either> {
         revision,
         rows,
         of: DiffHead {
+            files: Some(cellix_wire::review::Files {
+                revision: 4,
+                selected: 0,
+                changes: ["src/main.rs", "src/lib.rs"]
+                    .map(|path| cellix_wire::review::Change {
+                        path: path.into(),
+                        status: 'M',
+                        carried: true,
+                    })
+                    .into(),
+            }),
             carried: true,
             path: "src/main.rs".into(),
             basis: Basis::Turn {
@@ -1596,7 +1607,14 @@ fn golden_review() -> Vec<Either> {
                 )],
             },
         ),
-        delta(24, 10, Change::Gone(PAGE)),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 11,
+            target: PAGE,
+            revision: 2,
+            action: cellix_wire::state::Action::ReviewFile { list: 4, index: 1 },
+        })),
+        delta(24, 11, Change::Gone(PAGE)),
     ]
 }
 

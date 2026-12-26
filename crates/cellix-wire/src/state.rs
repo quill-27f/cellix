@@ -57,6 +57,8 @@ pub const PROBLEMS_MINOR: u16 = 42;
 /// The first minor whose window is sent Review's diff pages (#134). A window before it is
 /// sent none.
 pub const REVIEW_SINCE: u16 = 49;
+/// Review can select a file from its own list.
+pub const REVIEW_FILES_SINCE: u16 = 51;
 /// The first window that can bring a program forward on `Change::Opened`.
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
 
@@ -701,6 +703,11 @@ pub enum Action {
     },
     /// Project setup for this window (1.50).
     Setup(Box<crate::setup::Press>),
+    /// Select a file by its position in the list shown with this page. No path is accepted from a window.
+    ReviewFile {
+        list: u64,
+        index: u32,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

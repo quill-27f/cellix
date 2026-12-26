@@ -874,3 +874,97 @@ fn colours_wait_for_the_rows_after_a_page_is_let_go_of() {
     }
     assert!(any(&client));
 }
+
+/// Only the selected diff's rows travel, but the list, count and the file after
+/// it belong to the same window and every changed file must be reachable.
+#[test]
+fn state_review_lists_and_reaches_every_changed_file_in_the_window_that_asked() {
+    let (dir, mut core, _) = repo(4, 4);
+    for n in 1..=26 {
+        std::fs::write(
+            dir.path().join(format!("part-{n:02}.txt")),
+            format!("changed part {n:02}\n"),
+        )
+        .unwrap();
+    }
+    git(dir.path(), &["add", "--", "part-*.txt"]);
+    let mut wide = StateClient::attach(&mut core, (160, 19));
+    let mut narrow = StateClient::attach(&mut core, (40, 26));
+    let mut old = StateClient::attach_at(&mut core, (152, 30), 50);
+    settle(&mut core, &mut [&mut wide, &mut narrow, &mut old]);
+    for client in [&mut wide, &mut narrow, &mut old] {
+        open_review(&mut core, client);
+    }
+    settle(&mut core, &mut [&mut wide, &mut narrow, &mut old]);
+    assert_eq!(old.state.window.review.view.changes.len(), 1);
+    assert_eq!(
+        wide.state.window.review.view.changes.len(),
+        27,
+        "{}",
+        wide.grid.text()
+    );
+    assert!(text_of(&wide.grid).contains("1/27"));
+    assert!(text_of(&narrow.grid).contains("1/27"));
+    assert!(
+        text_of(&narrow.grid).contains("since last commit"),
+        "{}",
+        narrow.grid.text()
+    );
+    let mouse = |client: &mut StateClient, kind, x: u16, y: u16, steps| {
+        client.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.4,
+            y: f32::from(y) + 0.5,
+            steps,
+            mods: Default::default(),
+        });
+    };
+    let area = wide.state.window.review.area;
+    mouse(&mut wide, MouseKind::ScrollDown, area.x + 2, area.y + 4, 20);
+    assert_eq!(wide.state.window.review.view.top, 0);
+    let y = (0..wide.grid.height())
+        .find(|y| wide.grid.row_text(*y).contains("part-26.txt"))
+        .unwrap_or_else(|| panic!("{}", wide.grid.text()));
+    mouse(&mut wide, MouseKind::Left, area.x + 2, y, 1);
+    settle_until(&mut core, &mut [&mut wide, &mut narrow], |c| {
+        text_of(&c[0].grid).contains("changed part 26")
+    });
+    assert!(text_of(&wide.grid).contains("27/27"));
+    assert_eq!(page(&narrow).head.path, "long.txt");
+    let body = narrow.state.window.review.area;
+    mouse(&mut narrow, MouseKind::Left, body.right() - 3, body.y, 1);
+    settle_until(&mut core, &mut [&mut wide, &mut narrow], |c| {
+        text_of(&c[1].grid).contains("changed part 01")
+    });
+    assert!(text_of(&narrow.grid).contains("2/27"));
+    mouse(&mut narrow, MouseKind::Left, body.x + 2, body.y, 1);
+    settle_until(&mut core, &mut [&mut wide, &mut narrow], |c| {
+        page(c[1]).head.path == "long.txt"
+    });
+    assert_eq!(page(&wide).head.path, "part-26.txt");
+    assert_eq!(page(&old).head.path, "long.txt");
+    assert!(wide.replies.is_empty() && narrow.replies.is_empty());
+
+    // Even when the page revision is right, a stale list or an out-of-range
+    // row cannot select another file.
+    let list = page(&wide).head.files.as_ref().unwrap().revision;
+    for (list, index) in [(list + 1, 0), (list, 27)] {
+        let id = wide.state.window.review.id.unwrap();
+        let mut out =
+            wide.state
+                .window
+                .act_on(&wide.state.replica, id, Action::ReviewFile { list, index });
+        let cellix_components::state::Out::Send(cellix_wire::ClientMsg::Act(act)) = &mut out[0]
+        else {
+            panic!()
+        };
+        act.revision = page(&wide).rows.revision();
+        wide.out(out);
+        settle(&mut core, &mut [&mut wide]);
+        assert_eq!(
+            wide.replies.pop().unwrap().outcome,
+            cellix_wire::state::Outcome::Conflict
+        );
+        assert_eq!(page(&wide).head.path, "part-26.txt");
+    }
+}

@@ -196,6 +196,10 @@ impl Sent {
 /// What a state window was sent of Review.
 #[derive(Debug, Default)]
 pub(crate) struct ReviewLink {
+    pub lists: bool,
+    list_revision: u64,
+    // Preserve the exact names when any had to be made printable for the wire.
+    originals: Option<Vec<cellix_wire::review::Change>>,
     on: bool,
     sent: Option<Sent>,
     /// Pages the window closed, whose going it hasn't been sent.
@@ -222,6 +226,40 @@ impl ReviewLink {
     /// The page the window has been sent that's still there.
     pub fn shown(&self) -> Option<ObjectId> {
         self.sent.as_ref().map(|sent| sent.id)
+    }
+
+    /// A delayed press must not select the row that replaced the one it named.
+    pub fn select(
+        &self,
+        app: &mut App,
+        id: ObjectId,
+        revision: u64,
+        list: u64,
+        index: u32,
+    ) -> Result<(), String> {
+        let moved = "Review changed. Pick the file again";
+        let sent = self
+            .sent
+            .as_ref()
+            .filter(|s| s.id == id && s.revision == revision)
+            .ok_or(moved)?;
+        let files = sent
+            .head
+            .files
+            .as_ref()
+            .filter(|f| f.revision == list)
+            .ok_or(moved)?;
+        let (selected, current) = app.state_review_files().ok_or(moved)?;
+        if self.originals.as_ref().unwrap_or(&files.changes) != current
+            || selected != files.selected as usize
+            || index as usize >= current.len()
+        {
+            return Err(moved.into());
+        }
+        if selected != index as usize {
+            app.state_review_select(index as usize);
+        }
+        Ok(())
     }
 
     /// Whether `id` is a page of the Review open in this window.
@@ -317,9 +355,46 @@ impl ReviewLink {
     fn edits(&mut self, app: &App, budget: &mut usize) -> Vec<Change> {
         let mut out: Vec<Change> = self.gone.drain(..).map(Change::Gone).collect();
         let same = |sent: &Sent, head: &DiffHead| {
-            sent.head.path == head.path && sent.head.basis == head.basis
+            sent.head.path == head.path
+                && sent.head.basis == head.basis
+                && sent.head.carried == head.carried
+                && (head.carried || sent.head.files == head.files)
         };
-        match app.state_review() {
+        let mut current = app.state_review();
+        if self.lists
+            && let Some((head, _)) = &mut current
+            && let Some((selected, changes)) = app.state_review_files()
+        {
+            if self
+                .sent
+                .as_ref()
+                .and_then(|s| s.head.files.as_ref())
+                .is_none_or(|old| self.originals.as_ref().unwrap_or(&old.changes) != changes)
+            {
+                self.list_revision += 1;
+                self.originals = changes
+                    .iter()
+                    .any(|change| change.path.to_str().is_none())
+                    .then(|| changes.to_vec());
+            }
+            let mut shown = changes.to_vec();
+            if self.originals.is_some() {
+                for change in &mut shown {
+                    if change.path.to_str().is_none() {
+                        change.carried = false;
+                        change.path = change.path.to_string_lossy().into_owned().into();
+                    }
+                }
+            }
+            head.files = Some(cellix_wire::review::Files {
+                revision: self.list_revision,
+                selected: selected as u32,
+                changes: shown,
+            });
+        } else {
+            self.originals = None;
+        }
+        match current {
             // The same file against the same: what changed in it.
             Some((head, rows)) if self.sent.as_ref().is_some_and(|s| same(s, &head)) => {
                 if let Some(sent) = &mut self.sent {

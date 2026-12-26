@@ -19,6 +19,7 @@ fn start() -> Replica {
 
 fn of() -> DiffHead {
     DiffHead {
+        files: None,
         carried: true,
         path: "src/lib.rs".into(),
         basis: Basis::Tree,

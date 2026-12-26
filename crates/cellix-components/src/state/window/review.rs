@@ -35,6 +35,8 @@ pub struct ReviewPart {
     anchor: Option<(u32, usize)>,
     /// The rows asked for last.
     asked: Vec<Lines>,
+    /// Page, rows and file list the window drew. Never interpret a click on newer data.
+    painted: Option<(ObjectId, u64, u64)>,
     /// Where the cards were drawn.
     pub area: Rect,
 }
@@ -60,6 +62,7 @@ impl Default for ReviewPart {
             anchor: None,
             asked: Vec::new(),
             area: Rect::default(),
+            painted: None,
         }
     }
 }
@@ -224,15 +227,35 @@ impl Window {
         let Some(diff) = replica.diff(id) else {
             return;
         };
-        // A head that names no file is a Review with nothing to show, and draws as one.
-        let path = Some(PathBuf::from(&diff.head.path)).filter(|p| !p.as_os_str().is_empty());
-        let changes = path.map(|path| Change {
-            path,
-            status: 'M',
-            carried: diff.head.carried,
-        });
-        self.review.view.changes = changes.into_iter().collect();
-        self.review.view.selected = 0;
+        if let Some(files) = diff
+            .head
+            .files
+            .as_ref()
+            .filter(|f| (f.selected as usize) < f.changes.len())
+        {
+            let view = &mut self.review.view;
+            let selected = files.selected as usize;
+            if view.selected != selected || view.changes != files.changes {
+                view.changes.clone_from(&files.changes);
+                view.selected = selected;
+                let rows = usize::from(self.review.area.h.saturating_sub(2)).max(1);
+                view.first_file = view
+                    .first_file
+                    .min(selected)
+                    .max((selected + 1).saturating_sub(rows));
+            }
+        } else {
+            // A head that names no file is a Review with nothing to show, and draws as one.
+            let path = Some(PathBuf::from(&diff.head.path)).filter(|p| !p.as_os_str().is_empty());
+            let changes = path.map(|path| Change {
+                path,
+                status: 'M',
+                carried: diff.head.carried,
+            });
+            self.review.view.changes = changes.into_iter().collect();
+            self.review.view.selected = 0;
+            self.review.view.first_file = 0;
+        }
         self.review.view.page = Some(page_of(diff));
         self.review.place(replica);
         // The row it stands on by its place has come: from now on it's found by who it is.
@@ -315,6 +338,19 @@ impl Window {
         self.hits.push((close, Hit::Close(id)));
         self.hits.push((tab, Hit::Tab(id)));
         self.review.area = area;
+        self.review.painted = replica.diff(id).and_then(|d| {
+            d.head
+                .files
+                .as_ref()
+                .map(|files| (id, d.rows.revision(), files.revision))
+        });
+        let last = self
+            .review
+            .view
+            .changes
+            .len()
+            .saturating_sub(usize::from(area.h.saturating_sub(2)).max(1));
+        self.review.view.first_file = self.review.view.first_file.min(last);
         let hover = self.hover.filter(|(x, y)| area.contains(*x, *y));
         (self.review.view).draw(grid, area, hover, look.theme, &[]);
         true
@@ -335,8 +371,8 @@ impl Window {
     }
 
     /// Esc, or a press on its tab's x, closes the page. The wheel over the cards scrolls them;
-    /// the scroll stays on the row at their top as the page changes. A press on them does
-    /// nothing yet (1.49). None for the window.
+    /// the list scrolls independently. File choices name the page and list last drawn.
+    /// None for the window.
     pub(super) fn review_input(
         &mut self,
         replica: &mut Replica,
@@ -344,6 +380,8 @@ impl Window {
     ) -> Option<Vec<Out>> {
         let id = self.review.id?;
         let area = self.review.area;
+        let view = &self.review.view;
+        let (list, body) = view.layout(area);
         match input {
             Input::Key { key: Key::Esc, .. } if !self.side.focused => {
                 Some(self.close_review(replica))
@@ -367,6 +405,46 @@ impl Window {
                 }
             }
             Input::Mouse {
+                kind: MouseKind::Left,
+                x,
+                y,
+                ..
+            } if area.contains(x.max(0.) as u16, y.max(0.) as u16) && view.changes.len() > 1 => {
+                use crate::review::Hit as Pick;
+                let (x, y) = (x.max(0.) as u16, y.max(0.) as u16);
+                let pick = if y == body.y && body.contains(x, y) {
+                    view.title_hit(body, x)
+                } else {
+                    view.hit(area, x, y, &[])
+                };
+                let n = view.changes.len();
+                let index = match pick {
+                    Some(Pick::File(index)) => index,
+                    Some(Pick::NextFile) => (view.selected + 1) % n,
+                    Some(Pick::PreviousFile) => (view.selected + n - 1) % n,
+                    _ => return Some(Vec::new()),
+                };
+                if let Some((drawn, revision, list)) = self.review.painted
+                    && drawn == id
+                    && replica.diff(id).is_some_and(|d| {
+                        d.rows.revision() == revision
+                            && d.head.files.as_ref().is_some_and(|f| f.revision == list)
+                    })
+                {
+                    self.serial += 1;
+                    return Some(vec![self.send(
+                        id,
+                        revision,
+                        Action::ReviewFile {
+                            list,
+                            index: index as u32,
+                        },
+                    )]);
+                }
+                self.said = Some("Review changed. Pick the file again".into());
+                Some(Vec::new())
+            }
+            Input::Mouse {
                 kind: kind @ (MouseKind::ScrollDown | MouseKind::ScrollUp),
                 x,
                 y,
@@ -375,6 +453,20 @@ impl Window {
             } if area.contains(x.max(0.0) as u16, y.max(0.0) as u16) => {
                 let lines = (WHEEL_LINES * usize::from((*steps).max(1))) as isize;
                 let down = *kind == MouseKind::ScrollDown;
+                if let Some(list) = list
+                    && list.contains(x.max(0.) as u16, y.max(0.) as u16)
+                    && view.changes.len() > 1
+                {
+                    let max = view
+                        .changes
+                        .len()
+                        .saturating_sub(usize::from(list.h.saturating_sub(2)).max(1));
+                    self.review.view.first_file = view
+                        .first_file
+                        .saturating_add_signed(if down { lines } else { -lines })
+                        .min(max);
+                    return Some(Vec::new());
+                }
                 self.review
                     .view
                     .scroll_by(if down { lines } else { -lines });

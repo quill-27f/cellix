@@ -24,6 +24,7 @@ fn head(revision: u64, rows: u32) -> Head<DiffHead> {
         revision,
         rows,
         of: DiffHead {
+            files: None,
             carried: true,
             path: "src/lib.rs".into(),
             basis: Basis::Turn {

@@ -523,6 +523,7 @@ impl Link {
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
+        new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
         new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
     }
@@ -1113,13 +1114,20 @@ impl Link {
                 }
             }
             Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
-            // 1.37's Settings page, put away in the window that shows it.
+            Action::ReviewFile { list, index }
+                if self.review.lists && self.shows.over() == Some(Over::Review) =>
+            {
+                self.review
+                    .select(app, id, act.revision, list, index)
+                    .map_err(|why| (Outcome::Conflict, why))
+            }
             Action::Setup(press) if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, Some(*press))
             }
             Action::Close if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, None)
             }
+            // 1.37's Settings page, put away in the window that shows it.
             Action::Close if self.settings.on() && id == SETTINGS => {
                 app.state_settings_close();
                 self.settings.close();
@@ -1336,6 +1344,7 @@ impl Link {
             | Action::OpenFrom { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
+            | Action::ReviewFile { .. }
             | Action::Setup(_)
             | Action::Settings(_)
             | Action::Replace { .. }

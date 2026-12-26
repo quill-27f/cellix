@@ -502,7 +502,8 @@ impl Window {
 
     fn compact(&self) -> bool {
         self.size.0 < crate::tree::COMPACT_WIDTH
-            || (self.over() == Some(Over::Setup) && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
+            || (matches!(self.over(), Some(Over::Setup | Over::Review))
+                && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
     }
 
     /// The tree's columns: a quarter of the window within the sidebar's bounds, as a frame

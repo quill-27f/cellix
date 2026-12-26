@@ -26774,5 +26774,19 @@
     "title": "The scanning window receives the proposed harness while other windows keep their own drafts (#269)",
     "test": "the_scan_owns_the_offered_proposal_even_after_another_window_takes_focus",
     "passes": true
+  },
+  {
+    "id": "review-window-files",
+    "milestone": 17,
+    "title": "Each Review window lists the changed files and switches between them by list or title, rejecting stale choices (#434)",
+    "test": "state_review_lists_and_reaches_every_changed_file_in_the_window_that_asked",
+    "passes": true
+  },
+  {
+    "id": "review-file-name",
+    "milestone": 17,
+    "title": "Long paths preserve the filename and status in the Review list (#434)",
+    "test": "review_keeps_the_filename_and_status_on_a_long_row",
+    "passes": true
   }
 ]

@@ -179,6 +179,21 @@ impl App {
         [runs(left, &review.tokens.0), runs(right, &review.tokens.1)]
     }
 
+    /// File names come from this window's Review, in its own order. A proposal
+    /// stays on the file it asks about until the person has answered.
+    pub(crate) fn state_review_files(&self) -> Option<(usize, &[cellix_wire::review::Change])> {
+        let review = self.state_review_shown()?;
+        (!review.is_proposal() && review.changes.len() > 1)
+            .then_some((review.selected, &review.changes))
+    }
+
+    pub(crate) fn state_review_select(&mut self, index: usize) {
+        if let Some(review) = &mut self.view.state_review {
+            review.select(index);
+            *self.view.state_index.borrow_mut() = None;
+        }
+    }
+
     /// The file this state window's Review shows, as its diff page's head and rows: a change
     /// an agent proposes while one waits, else the workspace's. One with nothing to show has a
     /// head that names no file, so the window has a page that says so and can be closed. None
@@ -210,6 +225,7 @@ impl App {
         };
         let Some(path) = review.current_path() else {
             let nothing = DiffHead {
+                files: None,
                 carried: false,
                 path: String::new(),
                 basis,
@@ -239,6 +255,7 @@ impl App {
         let rows: Vec<Row> = review.diff.rows.iter().map(sent).collect();
         Some((
             DiffHead {
+                files: None,
                 carried,
                 path,
                 title,

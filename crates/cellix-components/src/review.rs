@@ -418,6 +418,8 @@ pub struct View<K> {
     pub root: PathBuf,
     pub changes: Vec<Change>,
     pub selected: usize,
+    /// First file shown below the list heading in a state window.
+    pub first_file: usize,
     pub diff: FileDiff,
     pub old: String,
     pub new: String,
@@ -533,6 +535,7 @@ impl<K> View<K> {
             root,
             changes: Vec::new(),
             selected: 0,
+            first_file: 0,
             diff: FileDiff::default(),
             old: String::new(),
             new: String::new(),
@@ -771,6 +774,16 @@ impl<K: Copy> View<K> {
 
     pub fn list_rows(&self) -> Vec<ListRow> {
         let mut rows = Vec::new();
+        if self.page.is_some() && self.changes.len() > 1 {
+            let heading = if self.offers(Offers::Nothing) {
+                "COMPARED"
+            } else {
+                "CHANGES"
+            };
+            rows.extend([ListRow::Heading(heading), ListRow::Space]);
+            rows.extend((self.first_file..self.changes.len()).map(ListRow::File));
+            return rows;
+        }
         if self.proposes() {
             rows.extend([ListRow::Heading("PROPOSED CHANGE"), ListRow::Space]);
             rows.extend((0..self.changes.len()).map(ListRow::File));
@@ -1436,18 +1449,31 @@ impl<K: Copy> View<K> {
             return;
         };
         if self.page.is_some() {
-            // A state window holds this file alone, so there's no count of files. What it's
-            // compared with always stands beside it, at any width: a long path gives way
-            // first, from its start, down to a few letters of its name.
-            // Its tab, over this row, has the × and the line that says it's in front.
-            let room = body.right().saturating_sub(2);
-            let all = usize::from(room.saturating_sub(body.x + 4));
+            // Keep the page position and the comparison visible when the path is long.
+            let mut start = body.x + 2;
+            let mut room = body.right().saturating_sub(2);
+            if self.changes.len() > 1 && body.w >= 18 {
+                let count = format!("◂ {}/{}", self.selected + 1, self.changes.len());
+                start = grid.label(start, y, &count, dim, room).saturating_add(2);
+                grid.label(room, y, "▸", dim, body.right());
+                room = room.saturating_sub(1);
+            }
+            let all = usize::from(room.saturating_sub(start + 2));
             let compared = self.compared();
             let least = columns(&file).min(all / 3);
-            let compared = cut_to(&compared, all.saturating_sub(least), false);
+            let available = all.saturating_sub(least);
+            let comparison = if self.changes.len() > 1
+                && compared == "since the last commit"
+                && available < columns(&compared)
+            {
+                "since last commit"
+            } else {
+                &compared
+            };
+            let compared = cut_to(comparison, available, false);
             let file = cut_to(&file, all.saturating_sub(columns(&compared)), true);
             let parts = [(file.as_str(), strong), (compared.as_str(), dim)];
-            self.title_line(grid, (body.x + 2, y), &parts, room);
+            self.title_line(grid, (start, y), &parts, room);
             return;
         }
         if self.is_proposal() {
@@ -2486,10 +2512,38 @@ impl<K: Copy> View<K> {
                 ..style
             };
             let named = format!("{name}  {UNNAMEABLE}");
-            grid.label(list.x + 2, y, &named, quiet, end);
+            self.list_words(grid, (list.x + 2, y, f32::from(end)), &named, quiet);
             return;
         }
-        grid.label(list.x + 2, y, &name, style, end);
+        // Long paths give way from the left so the filename stays readable.
+        // Measure the suffix with the ellipsis, including any kerning.
+        let room = end.saturating_sub(list.x + 2);
+        let shown = match self.measure.as_ref().filter(|m| !m.in_cells()) {
+            None => cut_to(&name, usize::from(room), true),
+            Some(measure) => {
+                let font = cellix_render::Font {
+                    bold: style.bold,
+                    ..Default::default()
+                };
+                let fits = |text: &str| measure.width(text, font) <= f32::from(room);
+                if fits(&name) {
+                    name
+                } else if fits("…") {
+                    let mut shown = "…".to_string();
+                    for (at, _) in name.grapheme_indices(true).rev() {
+                        let tried = format!("…{}", &name[at..]);
+                        if !fits(&tried) {
+                            break;
+                        }
+                        shown = tried;
+                    }
+                    shown
+                } else {
+                    String::new()
+                }
+            }
+        };
+        grid.label(list.x + 2, y, &shown, style, end);
         // The letter Source Control shows for it, in the same colours.
         let letter = match change.status {
             '?' => 'U',
@@ -2570,6 +2624,37 @@ impl<K: Copy> View<K> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn review_keeps_the_filename_and_status_on_a_long_row() {
+        let theme = Theme::default();
+        let view = View::new(
+            PathBuf::from("/nowhere"),
+            |theme: &Theme, _: u8| theme.accent,
+            |_, _| String::new(),
+        );
+        let mut grid = Grid::new(23, 1, theme.sidebar);
+        let change = Change {
+            path: "samples/paper/figures/loss.png".into(),
+            status: '?',
+            carried: true,
+        };
+        view.file_row(
+            &mut grid,
+            (Rect::new(0, 0, 23, 1), 0),
+            &change,
+            None,
+            theme.sidebar,
+            &theme,
+        );
+        let row = grid.row_text(0);
+        assert!(
+            row.trim_start().starts_with('…')
+                && row.contains("loss.png")
+                && row.trim_end().ends_with('U'),
+            "{row}"
+        );
+    }
 
     /// What the row after the last change says ends with a "…" where the pane is too narrow for
     /// it, clear of the edge: it was cut through a word (#333).
