@@ -10317,7 +10317,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - It waits once, for 450 ms from the first change at the most, however often it changes, and no longer once the question would come too late for that. What's drawn then refuses a press till all is settled, as before. Where nothing changed as Cellix started, nothing waits.
 - Keys, servers and ticks go on meanwhile. A server's window has the same limit: at its end it's drawn as soon as there's a frame of its size, as before.
 - Not measured yet: 50 starts' time to the first frame, before and after.
-- Run on 2026-12-26 at 5e9783644, by name: green on the Mac and on Linux, Clippy clean. With the old behaviour put back, the new tests went red. The whole suites haven't been run on it.
+- Its test with a server was red once on a busy Mac: Cellix stood still for half a second, and drew its first frame unsettled 579 ms after the change, past the 450 it waits. 60 busy runs after that were green. The wait says its own age in the trace now, and an unsettled frame is another try only at 450 ms or more of that; a start held still on purpose has to show that case (codex-review on caa815546).
+- Run on 2026-12-26 at 047b4e5d2, by name: green on the Mac, Clippy clean; Desktop's whole suite too. On Linux by name in the whole run of tree 9b30b6307, which has it joined. With the old behaviour put back, the new tests went red.
 
 ## With Track Changes on, Backspace crosses out hidden marks whole (to-do #370; claude-leads)
 
