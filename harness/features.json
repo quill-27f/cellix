@@ -26021,5 +26021,19 @@
     "title": "The server waits once for all stalled windows on shutdown and says goodbye to a window that reads",
     "test": "a_stop_waits_for_no_stalled_window_in_turn",
     "passes": true
+  },
+  {
+    "id": "state-paste-command-and-line",
+    "milestone": 17,
+    "title": "Commands and Go to Line in a state window take the first pasted line and wait for Enter",
+    "test": "a_single_line_paste_waits_for_enter_in_commands_and_go_to_line",
+    "passes": true
+  },
+  {
+    "id": "state-paste-settings-and-compass",
+    "milestone": 17,
+    "title": "Settings and Ask Compass in a state window take the first pasted line as text",
+    "test": "a_single_line_paste_edits_only_the_settings_filter_or_compass_question",
+    "passes": true
   }
 ]

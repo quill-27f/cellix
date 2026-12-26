@@ -830,6 +830,12 @@
   "34-hover-header": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
   },
+  "349-state-paste-commands": {
+    "'outrun its consumer.' right of a line": 2
+  },
+  "349-state-paste-line": {
+    "'outrun its consumer.' right of a line": 2
+  },
   "351-harness-approval-refused-72": {
     "'led×er' above a line": 5
   },

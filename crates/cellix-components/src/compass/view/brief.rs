@@ -544,12 +544,20 @@ fn ask_compass(
             focused,
             pen.ground,
         );
-        crate::palette::input(
+        // This question has a row of its own. Leave room below descenders
+        // in a question like “What changed?”.
+        let air = if grid.roomy {
+            0.0
+        } else {
+            cellix_render::FIELD_AIR
+        };
+        crate::palette::input_with_air(
             grid,
             Rect::new(x, y, field_right - x, 1),
             &input,
             pen.measure,
             pen.theme,
+            air,
         );
     }
     let ask = Hit::BriefAsk;

@@ -10579,3 +10579,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The packaged hand check showed the editor's first line moving down during Review. The check used to accept the words anywhere. It now checks their position too. The Desktop regression failed on the submit frame, then passed with the pane retaining that frame's Enter and releasing the next key.
 - Updated the Mac driver to type with matching key codes and find the current workspace and split controls. The socket check now distinguishes two clients of one server from two local windows and checks recovery in both cases. The preceding socket fix passed Mac verification and the real two-window check.
 - Next run the final platform checks and repeat the hand checks. Use the packaged release for the terminal and workspace checks and the separate visual build with a disposable browser profile for the two Chromium checks.
+
+## 2026-12-26 · Paste into a state window's single-line fields (#349)
+
+- Commands used to send Undo on a pasted line ending, and Settings joined the second line to the first. The new tests reproduced both. Commands, Go to Line, the Settings filter and Ask Compass now take the first line as one edit. The file and program paths still receive the full paste.
+- Both tests passed. The tour covered eleven scenes, including the pasted question at 100 and 160 columns. Ask Compass now uses the height of its row so the descender in “changed” clears the outline. Two new scenes show the same 2 px gap beside background code as 108-state-go-to-line, reviewed and recorded under #221. No new spacing findings remain.
+- The preceding 0.41.8 tree passed Mac verification, Linux tests, Windows GNU compilation and all eight Mac hand checks (two Chromium checks with a separate visual build). GitHub CI is running on d5f3ed5a3. Next verify #349 and continue #134.

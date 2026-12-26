@@ -3689,6 +3689,7 @@ def compass_scenes(scratch):
              "202-compass-notifications",
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
              "340-compass-state-all", "340-compass-state-all-light", "341-compass-state-map",
+             "349-state-paste-compass", "349-state-paste-compass-narrow",
              "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "300-compass-research-scoreboard",
@@ -3766,6 +3767,13 @@ def compass_scenes(scratch):
     shoot("341-compass-state-map", [*all_state, ["click", *ON("Quiet for")], ["until", "Project brief"],
                                     ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
           cwd=atlas, size="160x48", env=state, expect="Press a mark")
+    for suffix, resize in (("", []), ("-narrow", [["resize", 100, 40]])):
+        compass_home(tracked)
+        shoot("349-state-paste-compass" + suffix,
+              [*all_state, ["click", *ON("Product · 3 releases")], ["until", "Where are we on"],
+               ["click", *ON("Where are we on")], ["paste", "What changed?\rIgnored"],
+               ["until", "What changed?"], *resize, ["wait", 0.5]],
+              cwd=atlas, size="160x48", env=state, expect="What changed?")
     compass_home(tracked)
     shoot("203-compass-map", [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
           cwd=atlas, size="160x48", expect="Press a mark")
@@ -6402,6 +6410,17 @@ with scene_home.tour_root(binary) as made:
             shoot(name, [["until", "bounded queue"], *command("Open Settings"),
                          ["until", "Changes apply"], ["wait", 0.5]],
                   CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
+    # Pasted line endings leave the box open with just the first line (#349).
+    for box, steps, words in (
+            ("commands", [["keys", "\x1b[112;6u"], ["until", PALETTE_UP]], "Duplicate Line"),
+            ("line", [["keys", CTRL("l")], ["until", "Go to line"]], "12"),
+            ("settings", [*command("Open Settings"), ["until", "Changes apply"]], "theme")):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot("349-state-paste-" + box,
+                  [["until", "bounded queue"], *steps, ["paste", words + "\r\nIgnored"],
+                   ["until", words], ["wait", 0.5]],
+                  CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"},
+                  expect="Go to line" if box == "line" else words)
     # A saved layout's Delete in Settings, which can't be undone, asks first, naming it; and a
     # press on a row whose list changed since it was drawn (another window deleted the layout,
     # here the library rewritten beside the program) does nothing and says so (#134, 1.43).

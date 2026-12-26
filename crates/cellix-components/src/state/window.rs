@@ -1113,13 +1113,35 @@ impl Window {
         self.asking.wake()
     }
 
-    /// Text pasted: typed into the file, but never an answer to the question, as a frame
-    /// window's dialog takes no paste (Codex's batch 8 review, 6).
+    /// A one-line box takes the first line as one edit. Replaying a paste as
+    /// keys could run a command on Enter or press a Settings control on Space.
     pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
         if question::asked(replica).is_some() {
             return Vec::new();
         }
-        self.input(replica, &Input::Text(text.to_string()), measure)
+        let line = text.split(['\r', '\n']).next().unwrap_or_default();
+        if self.palette.is_open() {
+            self.palette.paste(line);
+        } else if let Some(field) = &mut self.go_to {
+            field.insert(line);
+        } else if self.menu.is_some() {
+            // A pasted letter must not choose a menu item either.
+            return Vec::new();
+        } else if let Some(part) = &mut self.settings
+            && !self.side.focused
+        {
+            part.page.filter.insert(line);
+            part.page.found_top = 0;
+            part.page.focus = None;
+        } else if let Some(page) = &mut self.compass.page {
+            if page.brief.typing {
+                page.brief.question.insert(line);
+            }
+        } else {
+            return self.input(replica, &Input::Text(text.to_string()), measure);
+        }
+        self.said = None;
+        self.watch(replica)
     }
 
     pub fn input(

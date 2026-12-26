@@ -115,6 +115,12 @@ impl Fixture {
         self.draw();
     }
 
+    fn paste(&mut self, text: &str) {
+        let out = self.window.paste(&mut self.replica, text, &CellMeasure);
+        self.take(out);
+        self.draw();
+    }
+
     fn key(&mut self, key: Key, ctrl: bool) {
         self.input(Input::Key {
             key,
@@ -1133,6 +1139,68 @@ fn only_the_question_on_the_screen_is_answered() {
         [(51, Action::Answer(1))],
         "shown: n answers"
     );
+}
+
+#[test]
+fn a_single_line_paste_waits_for_enter_in_commands_and_go_to_line() {
+    for end in ["\n", "\r", "\r\n"] {
+        let mut f = fixture("one\ntwo\nthree\n");
+        let out = f.window.resize(&mut f.replica, (80, 24));
+        f.take(out);
+        f.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Mods::default()
+            },
+            repeat: false,
+        });
+        f.sent.clear();
+        f.paste(&format!("undo{end}redo"));
+        assert!(f.acts().is_empty(), "paste ran a command: {:?}", f.acts());
+        assert!(f.grid.text().contains("Edit: Undo"));
+        assert!(!f.grid.text().contains("Duplicate Line"));
+        f.key(Key::Enter, false);
+        assert_eq!(f.acts().len(), 1);
+        assert_eq!(f.acts()[0].action, Action::Command("undo".into()));
+
+        f.key(Key::Char('l'), true);
+        f.paste(&format!("3{end}1"));
+        assert!(f.grid.text().contains("Go to line"));
+        assert_eq!(f.window.panes[f.window.focus].view().caret, (0, 0));
+        f.key(Key::Enter, false);
+        assert_eq!(f.window.panes[f.window.focus].view().caret, (2, 0));
+    }
+}
+
+#[test]
+fn a_single_line_paste_edits_only_the_settings_filter_or_compass_question() {
+    let mut f = fixture("alpha\n");
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.batch(0, vec![Change::Settings(Box::default())]);
+    f.sent.clear();
+    f.paste("font size\r\nignored");
+    assert_eq!(
+        f.window.settings.as_ref().unwrap().page.filter.text(),
+        "font size"
+    );
+    assert!(f.acts().is_empty());
+
+    let mut f = fixture("alpha\n");
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    let (shown, _) = crate::compass::tests::shown();
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    f.window.show_compass(&f.replica, true);
+    f.window.compass.page.as_mut().unwrap().brief.typing = true;
+    f.sent.clear();
+    f.paste("what changed?\rignored");
+    let brief = &f.window.compass.page.as_ref().unwrap().brief;
+    assert_eq!(brief.question.text(), "what changed?");
+    assert!(brief.typing);
+    assert!(f.acts().is_empty());
 }
 
 /// What's pasted here goes to the file with the file's own line ends, whichever way each came,

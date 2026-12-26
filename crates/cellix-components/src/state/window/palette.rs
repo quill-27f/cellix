@@ -113,6 +113,13 @@ impl Palette {
         self.open.is_some()
     }
 
+    pub(super) fn paste(&mut self, line: &str) {
+        if let Some(open) = &mut self.open {
+            open.query.insert(line);
+            open.filter();
+        }
+    }
+
     /// Opens it, its field empty: the commands picked lately first, under their heading, and
     /// every other by name, as VS Code lists them.
     pub fn open(&mut self) {
