@@ -608,11 +608,45 @@ impl App {
     /// in the project's pasted folder, out of git, as a picture pasted over SSH is, and pasted
     /// by its path here. One larger than `PASTED_FILE_MOST` is left out and said.
     pub(crate) fn paste_files(&mut self, files: Vec<cellix_wire::FileItem>) {
+        let (paths, warning) = self.keep_pasted_files(files);
+        if let Some(why) = warning {
+            self.say(why);
+        }
+        self.paste_copied_files(paths);
+    }
+
+    /// Store the bytes without consulting any window's keyboard focus.
+    pub(crate) fn store_paste(&self, paste: cellix_wire::Paste) -> (Vec<String>, Option<String>) {
+        use cellix_wire::Paste;
+        match paste {
+            Paste::Files(files) => self.keep_pasted_files(files),
+            Paste::Picture(picture) if picture.bytes.len() <= PASTED_FILE_MOST => {
+                let folder = self.workspace.root().join(PASTED);
+                match keep_pasted(&folder, &picture.bytes, &picture.mime, true) {
+                    Ok(path) => (vec![path.display().to_string()], None),
+                    Err(e) => (
+                        Vec::new(),
+                        Some(format!("Could not keep the pasted picture: {e}")),
+                    ),
+                }
+            }
+            Paste::Picture(_) => (Vec::new(), Some("The picture is over 20 MB".into())),
+            Paste::Text(_) | Paste::Paths(_) => {
+                (Vec::new(), Some("Expected a picture or files".into()))
+            }
+        }
+    }
+
+    fn keep_pasted_files(
+        &self,
+        files: Vec<cellix_wire::FileItem>,
+    ) -> (Vec<String>, Option<String>) {
         let folder = self.workspace.root().join(PASTED);
         let mut paths = Vec::new();
+        let mut warning = None;
         for file in files {
             if file.bytes.len() > PASTED_FILE_MOST {
-                self.say(format!("{} is over 20 MB, so it wasn't pasted", file.name));
+                warning = Some(format!("{} is over 20 MB, so it wasn't pasted", file.name));
                 continue;
             }
             let name = Path::new(&file.name)
@@ -631,10 +665,10 @@ impl App {
             });
             match kept {
                 Ok(path) => paths.push(path.display().to_string()),
-                Err(e) => self.say(format!("Could not keep {}: {e}", file.name)),
+                Err(e) => warning = Some(format!("Could not keep {}: {e}", file.name)),
             }
         }
-        self.paste_copied_files(paths);
+        (paths, warning)
     }
 }
 

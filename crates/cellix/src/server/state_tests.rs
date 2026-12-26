@@ -5,6 +5,130 @@ use super::state_harness::*;
 use super::*;
 use cellix_wire::Pipe;
 
+#[test]
+fn a_state_window_pastes_paths_files_and_pictures_into_its_own_document() {
+    let (dir, mut core) = two_files();
+    let mut frame = FrameClient::attach(&mut core, (80, 14));
+    let mut state = StateClient::attach(&mut core, (80, 14));
+    settle(&mut core, &mut [&mut state]);
+    frame.take();
+    state.press_tab("other.txt");
+    let mut picture = Vec::new();
+    image::RgbImage::new(4, 3)
+        .write_to(
+            &mut std::io::Cursor::new(&mut picture),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    let client = &mut state.state;
+    let out = client.window.paste_data(
+        &mut client.replica,
+        Paste::Paths(vec!["first file".into()]),
+        &cellix_render::CellMeasure,
+    );
+    state.out(out);
+    settle(&mut core, &mut [&mut state]);
+    assert_eq!(buffer_text(&core, "other.txt"), "first\\ filealpha\n");
+    let client = &mut state.state;
+    let out = client.window.paste_data(
+        &mut client.replica,
+        Paste::Picture(cellix_wire::Picture {
+            mime: "image/png".into(),
+            bytes: picture,
+        }),
+        &cellix_render::CellMeasure,
+    );
+    state.out(out);
+    settle(&mut core, &mut [&mut state]);
+    let text = buffer_text(&core, "other.txt");
+    let saved = text
+        .strip_prefix("first\\ file")
+        .unwrap()
+        .strip_suffix("alpha\n")
+        .unwrap();
+    assert!(saved.ends_with(".png"), "{text}");
+    assert_eq!(image::open(saved).unwrap().width(), 4);
+
+    // Drop a remote file at the start of the row, away from the caret.
+    let client = &mut state.state;
+    let y = client.window.layout().panes[0].y;
+    let left = (0..client.window.size.0)
+        .find(|&at| {
+            matches!(
+                client.window.hit(at, y),
+                Some(cellix_components::state::Hit::Text { column: 0, .. })
+            )
+        })
+        .unwrap();
+    let file = cellix_wire::FileItem {
+        name: "kept.txt".into(),
+        bytes: b"kept bytes".to_vec(),
+    };
+    let out = client.window.drop_items(
+        &mut client.replica,
+        (left.into(), y.into()),
+        &[Dropped::File(file)],
+    );
+    state.out(out);
+    settle(&mut core, &mut [&mut state]);
+    let after = buffer_text(&core, "other.txt");
+    let path = after.strip_suffix(&text).unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"kept bytes");
+    assert!(dir.path().join(".cellix/pasted/.gitignore").exists());
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\n");
+    assert!(state.state.problems.is_empty());
+}
+
+#[test]
+fn a_state_window_never_pastes_an_upload_reply_into_a_new_tab() {
+    let (_dir, mut core) = two_files();
+    let mut state = StateClient::attach(&mut core, (80, 14));
+    settle(&mut core, &mut [&mut state]);
+    let client = &mut state.state;
+    let file = cellix_wire::FileItem {
+        name: "delayed.txt".into(),
+        bytes: vec![1, 2, 3],
+    };
+    let out = client.window.paste_data(
+        &mut client.replica,
+        Paste::Files(vec![file]),
+        &cellix_render::CellMeasure,
+    );
+    state.out(out);
+    state.press_tab("other.txt");
+    settle(&mut core, &mut [&mut state]);
+    assert!(
+        state
+            .state
+            .window
+            .said
+            .as_deref()
+            .is_some_and(|s| s.contains("selection changed"))
+    );
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\n");
+    assert_eq!(buffer_text(&core, "other.txt"), "alpha\n");
+}
+
+#[test]
+fn a_state_windows_untargeted_paste_and_drop_never_use_a_frame_views_focus() {
+    let (_dir, mut core) = two_files();
+    let mut frame = FrameClient::attach(&mut core, (60, 12));
+    let mut state = StateClient::attach(&mut core, (60, 12));
+    settle(&mut core, &mut [&mut state]);
+    frame.take();
+    state.send(&ClientMsg::Paste(Paste::Paths(vec!["other.txt".into()])));
+    state.send(&ClientMsg::Drop {
+        x: 8.0,
+        y: 1.0,
+        items: vec![Dropped::Text("dropped".into())],
+    });
+    settle(&mut core, &mut [&mut state]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\n");
+    assert_eq!(buffer_text(&core, "other.txt"), "alpha\n");
+    frame.typed(&mut core, "frame");
+    assert_eq!(buffer_text(&core, "notes.txt"), "frameone\ntwo\nthree\n");
+}
+
 /// A client that offers state is sent the workspace's data and draws it itself: the file's
 /// lines and the tabs are in its own grid, a typed letter shows there before the server has
 /// answered, and in all of it the server draws no grid and sends no frame.

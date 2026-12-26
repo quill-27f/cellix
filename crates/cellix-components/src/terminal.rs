@@ -10,6 +10,20 @@ use unicode_width::UnicodeWidthStr;
 
 use crate::theme::{Theme, readable};
 
+/// A path as a shell reads it pasted, as Ghostty pastes a copied file's: each character a
+/// shell treats specially has a backslash before it.
+pub fn shell_escaped(path: &str) -> String {
+    const SPECIAL: &str = "\\ ()[]{}<>\"'`!#$&;|*?\t";
+    let mut out = String::with_capacity(path.len());
+    for c in path.chars() {
+        if SPECIAL.contains(c) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// The sixteen a program names, as the pane draws them on dark: graphite's, herdr's default
 /// dark terminal colours, chosen to read on the sheet.
 pub const DARK: [Rgb; 16] = [

@@ -26049,5 +26049,48 @@
     "title": "A state window still requests the next lines when it reduces how far ahead it looks",
     "test": "a_wheel_run_does_not_spend_its_lead_twice_before_asking_again",
     "passes": true
+  },
+  {
+    "id": "state-paste-uploads",
+    "milestone": 17,
+    "title": "A state window checks server support and matches each upload reply to its request (#264)",
+    "test": "a_state_window_matches_uploads_to_the_request_and_checks_the_server_version",
+    "passes": true
+  },
+  {
+    "id": "state-drop-program",
+    "milestone": 17,
+    "title": "Dropping a path on a program pastes it only into that program and refuses control characters (#264)",
+    "test": "a_state_window_drops_paths_only_on_the_named_program_and_never_as_keys",
+    "passes": true
+  },
+  {
+    "id": "state-paste-document",
+    "milestone": 17,
+    "title": "A state window pastes paths, uploaded files and pictures into its own file (#264)",
+    "test": "a_state_window_pastes_paths_files_and_pictures_into_its_own_document",
+    "passes": true
+  },
+  {
+    "id": "state-paste-after-switch",
+    "milestone": 17,
+    "title": "Changing tabs during an upload leaves the new file untouched (#264)",
+    "test": "a_state_window_never_pastes_an_upload_reply_into_a_new_tab",
+    "passes": true
+  },
+  {
+    "id": "state-paste-frame",
+    "milestone": 17,
+    "title": "An untargeted paste or drop from a state window never reaches a frame window (#264)",
+    "test": "a_state_windows_untargeted_paste_and_drop_never_use_a_frame_views_focus",
+    "passes": true
+  },
+  {
+    "id": "desktop-state-drop",
+    "milestone": 17,
+    "title": "Desktop drops a path under the pointer and pastes at the resulting caret (#264)",
+    "test": "desktop_state_window_drops_a_path_at_the_pointer_and_pastes_after_it",
+    "passes": true,
+    "where": "desktop"
   }
 ]

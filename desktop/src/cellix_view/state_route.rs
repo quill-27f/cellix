@@ -8,7 +8,7 @@
 use cellix_components::state;
 use cellix_components::theme::Theme;
 use cellix_render::{FontMeasure, Grid};
-use cellix_wire::{ClientMsg, Input, Paste, ServerMsg};
+use cellix_wire::{ClientMsg, ServerMsg};
 
 use super::{CellixView, Heard};
 
@@ -132,21 +132,33 @@ impl CellixView {
         if !self.drawing_state() {
             return false;
         }
-        let (input, pasted) = match msg {
-            ClientMsg::Input(input) => (input.clone(), None),
-            ClientMsg::Paste(Paste::Text(text)) => (Input::Text(text.clone()), Some(text)),
-            _ => return false,
-        };
+        if !matches!(
+            msg,
+            ClientMsg::Input(_) | ClientMsg::Paste(_) | ClientMsg::Drop { .. }
+        ) {
+            return false;
+        }
         // Presses land where the window last drew, so it has drawn what's shown.
         self.draw_state();
         self.restart_blink();
         let (measure, client) = (&self.route.measure, &mut self.route.client);
         let (Some((_, measure)), Some(client)) = (measure, client) else {
-            return false;
+            // No frame view may take input meant for a state window.
+            return true;
         };
-        let out = match pasted {
-            Some(text) => client.paste(text, measure),
-            None => client.input(&input, measure),
+        let out = match msg {
+            ClientMsg::Input(input) => client.input(input, measure),
+            ClientMsg::Paste(paste) => {
+                client
+                    .window
+                    .paste_data(&mut client.replica, paste.clone(), measure)
+            }
+            ClientMsg::Drop { x, y, items } => {
+                client
+                    .window
+                    .drop_items(&mut client.replica, (*x, *y), items)
+            }
+            _ => unreachable!(),
         };
         // The window takes the mouse's moves itself, so it, not the server, says the
         // pointer's shape for where the mouse now is.

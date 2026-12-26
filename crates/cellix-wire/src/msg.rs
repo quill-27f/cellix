@@ -625,6 +625,12 @@ pub enum ClientMsg {
     /// time; uncovered, it starts with the next frame it acknowledges. Acks go on as before,
     /// for the frames' flow (#185, 1.44).
     Covered(bool),
+    /// Keep a picture or uploaded files for this state window (1.48).
+    /// The window alone knows where the resulting paths belong.
+    StorePaste {
+        number: u64,
+        paste: Paste,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -884,6 +890,12 @@ pub enum ServerMsg {
     ListAnswered {
         press: u64,
         outcome: ListOutcome,
+    },
+    /// The reply to this connection's StorePaste (1.48).
+    StoredPaste {
+        number: u64,
+        paths: Vec<String>,
+        warning: Option<String>,
     },
     #[serde(other)]
     Unknown,

@@ -10592,3 +10592,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - A pane that outran its link now leaves two thirds of its lead for the next answer. It uses the original threshold to decide whether to ask and the new range for what to ask for. The cache bound and the first screen either side are unchanged. The six-row and 21-row regressions now show no missing lines after warm-up.
 - All 82 state-window tests and six Desktop state checks passed. Three more Desktop wheel runs over all three links had no late frames after warm-up. The 10.4 MB trace still used 39 remote bytes per notch and 90 per key. Four editor captures had no new spacing findings.
 - Next verify this tree, follow the 0.41.8 release on main and continue the state-window work in #134. The 0.42 paste fix passed verification and Windows GNU compilation on 4a4e3fd83.
+
+## 2026-12-26 · Paste and drop in the window that received the files (#264)
+
+- With both views connected, a drop on one file used to edit the frame window's other.txt. The state window now picks the file and caret or the program under the pointer. Wire 1.48 lets it ask the server to store files and pictures without acting on another window's focus. Older servers still take paths. Uploads require an update.
+- The server, window and Desktop tests cover both views together, changed tabs, multiple uploads, older peers and program paths with control characters. The wire suite passed. Six tour scenes had no new spacing findings. Next verify this tree and check what is left of #268.
+- The wheel change passed verification and Windows GNU compilation on 445c9b081. Published 0.41.8 from d5f3ed5a3 by dispatch after the Mac CI retries were cancelled. Checked the release hashes, Homebrew and all twelve crates.

@@ -12,6 +12,45 @@ use egui::{Context, Event, Modifiers, Pos2, Rect, vec2};
 use crate::cellix_view::{CellixView, Heard, fake};
 use crate::wire_link::Link;
 
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn desktop_state_window_drops_a_path_at_the_pointer_and_pastes_after_it() {
+    #[cfg(feature = "cli-smoke")]
+    {
+        use cellix_wire::{Dropped, Paste};
+        let bench = Bench::new();
+        let _served = crate::tests::Served::new(&crate::tests::repo_cli(), &[&bench.folder])
+            .env("HOME", bench.dir.path())
+            .env("XDG_CACHE_HOME", bench.dir.path());
+        let mut view = offering();
+        bench.frame(&mut view);
+        let (link, mut child) = bench.slow(&view, 1, Arc::new(AtomicBool::new(false)));
+        view.connect(link, None);
+        bench.open(&mut view);
+        let (y, x) = find(&view, "row 005").unwrap();
+        assert!(view.send(&ClientMsg::Drop {
+            x: x as f32 + 3.5,
+            y: y as f32 + 0.5,
+            items: vec![Dropped::Path("two words".into())],
+        }));
+        assert!(view.send(&ClientMsg::Paste(Paste::Paths(vec![".txt".into()]))));
+        view.draw_state();
+        assert!(
+            rows(&view)[y].contains("rowtwo\\ words.txt 005"),
+            "{:?}",
+            rows(&view)
+        );
+        bench.until(&mut view, "both edits accepted", &|v| {
+            v.state_pending() == 0
+        });
+        assert!(rows(&view)[1].contains("row 001"));
+        assert!(rows(&view)[y].contains("rowtwo\\ words.txt 005"));
+        drop(view);
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
 /// One frame at 60 Hz: what a scroll or a typed letter may take to reach the window's grid
 /// (REVIEW-115's target).
 const FRAME: Duration = Duration::from_micros(16_700);

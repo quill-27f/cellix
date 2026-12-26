@@ -17,6 +17,7 @@ mod link_menu;
 mod moves;
 mod palette;
 mod pane;
+mod paste;
 mod prediction;
 mod program;
 mod question;
@@ -183,6 +184,7 @@ pub struct Window {
     pub theme: Theme,
     /// A copy waiting for lines of its selection that aren't held yet.
     copying: Option<Copying>,
+    pastes: paste::Pastes,
     pub tree: Tree,
     /// Whether the server sends the tree's folders (1.16).
     pub tree_on: bool,
@@ -308,6 +310,7 @@ impl Window {
             pointer: (0.0, 0.0),
             theme: Theme::default(),
             copying: None,
+            pastes: paste::Pastes::default(),
             tree: Tree::default(),
             tree_on: false,
             opening: None,
@@ -1199,6 +1202,10 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        self.document_input(replica, input)
+    }
+
+    fn document_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
         let mut out = Vec::new();
         if self.waiting.is_empty() {
             self.blocked = false;

@@ -2816,6 +2816,81 @@ fn a_window_shows_its_side_panes_program_beside_the_editor() {
     assert!(sized, "{:?}", f.acts());
 }
 
+#[test]
+fn a_state_window_matches_uploads_to_the_request_and_checks_the_server_version() {
+    use cellix_wire::{FileItem, Paste, STORE_PASTE_SINCE};
+    let mut f = fixture("text");
+    let request = |f: &mut Fixture| {
+        f.window.paste_data(
+            &mut f.replica,
+            Paste::Files(vec![FileItem {
+                name: "notes".into(),
+                bytes: vec![1],
+            }]),
+            &CellMeasure,
+        )
+    };
+    f.replica.minor = STORE_PASTE_SINCE - 1;
+    assert!(request(&mut f).is_empty());
+    assert!(
+        f.window
+            .said
+            .as_deref()
+            .unwrap()
+            .contains("Update the server")
+    );
+    f.replica.minor = STORE_PASTE_SINCE;
+    let number = |f: &mut Fixture| match request(f).as_slice() {
+        [Out::Send(ClientMsg::StorePaste { number, .. })] => *number,
+        other => panic!("expected an upload, got {other:?}"),
+    };
+    let first = number(&mut f);
+    let second = number(&mut f);
+    assert_ne!(first, second);
+    let receive = |f: &mut Fixture, id, name: &str| {
+        let out = f
+            .window
+            .stored_paste(&mut f.replica, id, vec![name.into()], None);
+        f.take(out);
+        f.draw();
+    };
+    receive(&mut f, first, "first");
+    receive(&mut f, first, "duplicate");
+    receive(&mut f, second, "second");
+    assert_eq!(f.shown(0), "firstsecondtext");
+}
+
+#[test]
+fn a_state_window_drops_paths_only_on_the_named_program_and_never_as_keys() {
+    use cellix_wire::Dropped;
+    let mut f = with_program();
+    f.press(8, 2);
+    assert!(!f.window.side.focused);
+    let body = f.window.layout().side.unwrap().body;
+    let at = (f32::from(body.x + 2), f32::from(body.y + 1));
+    f.sent.clear();
+    let out = f
+        .window
+        .drop_items(&mut f.replica, at, &[Dropped::Path("two words".into())]);
+    f.take(out);
+    let acts = f.acts();
+    assert_eq!(acts.len(), 1);
+    assert_eq!(acts[0].target, PROGRAM);
+    assert_eq!(acts[0].action, Action::Paste("two\\ words".into()));
+    assert!(!f.window.side.focused);
+    let out = f
+        .window
+        .drop_items(&mut f.replica, at, &[Dropped::Path("name\n".into())]);
+    assert!(out.is_empty());
+    assert!(
+        f.window
+            .said
+            .as_deref()
+            .unwrap()
+            .contains("control character")
+    );
+}
+
 /// A press in the side pane gives it the keyboard: keys go to the program, never into the
 /// file, and the file's caret is drawn as unfocused. A press in the file takes it back.
 /// Ctrl+J puts the pane away from the program and brings it back with the keyboard, as the

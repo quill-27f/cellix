@@ -878,6 +878,7 @@ impl CellixView {
                 | ServerMsg::Snapshot(_)
                 | ServerMsg::Delta(_)
                 | ServerMsg::Reply(_)
+                | ServerMsg::StoredPaste { .. }
                 | ServerMsg::Transfer(_)
                 | ServerMsg::Workspace(_)
                 // It answers nothing from its Notifications in 0.40 (#172).

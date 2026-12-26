@@ -66,6 +66,7 @@ impl Client {
                 | ServerMsg::Snapshot(_)
                 | ServerMsg::Delta(_)
                 | ServerMsg::Reply(_)
+                | ServerMsg::StoredPaste { .. }
         )
     }
 
@@ -115,6 +116,15 @@ impl Client {
                 }
             },
             ServerMsg::Reply(reply) => self.window.reply(&self.replica, &reply),
+            ServerMsg::StoredPaste {
+                number,
+                paths,
+                warning,
+            } => {
+                out = self
+                    .window
+                    .stored_paste(&mut self.replica, number, paths, warning);
+            }
             _ => {}
         }
         out

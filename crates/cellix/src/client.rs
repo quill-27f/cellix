@@ -1853,15 +1853,18 @@ impl Remote {
             return Some(msg);
         }
         let measure = self.measure.clone();
-        let out =
-            match msg {
-                ClientMsg::Input(input) => (self.state.get_mut().as_mut())
-                    .map(|state| state.input(&input, measure.as_ref())),
-                ClientMsg::Paste(wire::Paste::Text(text)) => (self.state.get_mut().as_mut())
-                    .map(|state| state.paste(&text, measure.as_ref())),
-                other => return Some(other),
+        let out = match msg {
+            ClientMsg::Input(input) => {
+                (self.state.get_mut().as_mut()).map(|state| state.input(&input, measure.as_ref()))
             }
-            .unwrap_or_default();
+            ClientMsg::Paste(paste) => (self.state.get_mut().as_mut()).map(|state| {
+                state
+                    .window
+                    .paste_data(&mut state.replica, paste, measure.as_ref())
+            }),
+            other => return Some(other),
+        }
+        .unwrap_or_default();
         self.state_out(out);
         // The window says its pointer, where a frame window's server would send it.
         if let Some(state) = self.state.get_mut().as_ref() {
@@ -2837,6 +2840,7 @@ impl Remote {
             | ServerMsg::Snapshot(_)
             | ServerMsg::Delta(_)
             | ServerMsg::Reply(_)
+            | ServerMsg::StoredPaste { .. }
             | ServerMsg::NotStopped { .. }
             // A terminal client forwards no ports of its own, and copies no files.
             | ServerMsg::StopForward(_)

@@ -2080,7 +2080,10 @@ impl Core {
                 kind: cellix_wire::MouseKind::Move,
                 ..
             }) => false,
-            ClientMsg::Input(_) | ClientMsg::Paste(_) | ClientMsg::Drop { .. } => true,
+            ClientMsg::Input(_)
+            | ClientMsg::Paste(_)
+            | ClientMsg::Drop { .. }
+            | ClientMsg::StorePaste { .. } => true,
             ClientMsg::Command(command) => matches!(
                 command,
                 WireCommand::Shortcut(_)
@@ -2355,6 +2358,21 @@ impl Core {
             // A paste, a drop, the clipboard's answer to a paste and a kitty transfer are the
             // person's own acts, by routes of their own: a question one puts stands in front
             // (`App::put_question`).
+            // A state window's selection and program live on the client.
+            // Never route an older client's unaddressed paste through App.
+            ClientMsg::Paste(_) | ClientMsg::Drop { .. } | ClientMsg::ClipboardAnswer { .. }
+                if self.clients[index].state.is_some() => {}
+            ClientMsg::StorePaste { number, paste } => {
+                let client = &mut self.clients[index];
+                if client.state.is_some() && client.minor >= cellix_wire::STORE_PASTE_SINCE {
+                    let (paths, warning) = self.app.store_paste(paste);
+                    client.send(&ServerMsg::StoredPaste {
+                        number,
+                        paths,
+                        warning,
+                    });
+                }
+            }
             ClientMsg::Paste(paste) => self
                 .app
                 .with_view(view, |app| app.as_person(|app| paste_into(app, paste))),

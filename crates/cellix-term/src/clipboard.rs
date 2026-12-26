@@ -175,19 +175,7 @@ pub fn copied_paths(mime: &str, bytes: &[u8]) -> Vec<String> {
         .collect()
 }
 
-/// A path as a shell reads it pasted, as Ghostty pastes a copied file's: each character a
-/// shell treats specially has a backslash before it.
-pub fn shell_escaped(path: &str) -> String {
-    const SPECIAL: &str = "\\ ()[]{}<>\"'`!#$&;|*?\t";
-    let mut out = String::with_capacity(path.len());
-    for c in path.chars() {
-        if SPECIAL.contains(c) {
-            out.push('\\');
-        }
-        out.push(c);
-    }
-    out
-}
+pub use cellix_components::terminal::shell_escaped;
 
 fn percent_decoded(text: &str) -> String {
     let bytes = text.as_bytes();

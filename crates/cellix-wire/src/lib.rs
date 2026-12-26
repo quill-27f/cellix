@@ -57,8 +57,10 @@ pub const MAJOR: u16 = 1;
 /// research paper's figures in a state window's Compass; 1.44 a window that says when it's
 /// covered (#185); 1.46 a lead's colour and its helpers' folding in the lists of agents (#250);
 /// 1.47 which of what a Stop is shown for may run on after it (#347), and the Machine tab and
-/// whether the machine's memory is short (#381).
-pub const MINOR: u16 = 47;
+/// whether the machine's memory is short (#381). In 1.48 a state window asks for
+/// files to be kept without pasting them into the server's view (#264).
+pub const MINOR: u16 = 48;
+pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).
 pub const LEADS_SINCE: u16 = 46;

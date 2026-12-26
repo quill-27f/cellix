@@ -5377,6 +5377,15 @@ path on the person's computer and to open the picture and copy it (or copy a scr
 crosses as a picture; or `scp`). A copied file that is here too, and any copied file run
 locally, pastes as its path as before.
 
+On the state route the window owns the selection and knows which program is under a
+drop. A local path goes straight to that window. For pictures and uploaded files,
+wire 1.48 adds a numbered `StorePaste` request. The server keeps the bytes in the
+project's ignored pasted folder and returns the paths only to that connection.
+The window sends the resulting edit or program paste to the chosen object. If a
+different file or selection has taken its place, the files stay in the folder and
+the window says why it left the text alone. An older server must be updated before
+this window can upload files. A frame window keeps its own clipboard handling.
+
 Both the clipboard's messages and kitty's file transfer's (`ESC ] 5113 ;`) are read from the keys
 crossterm makes of them, and a kind ruled out by a byte stays out: both starts end in `;`, and
 up to 0.33.1 a transfer's reply checked a byte at a time against both came out as the
