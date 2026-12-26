@@ -10806,3 +10806,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - Desktop on the state route refused Set up project before Next. Extracted the page's layout and hit testing into cellix-components. The server projects the harness and its reasons into the words and choices the layout uses. Roles' prompts, launch handles and approval records stay on the server. Each copy can borrow independent text boxes and focus.
 - The new test sends the description through the codec, draws two different answers and finds Next on both grids. All 34 setup tests and workspace Clippy passed. The narrow sign-in scene used the same folder as the refused approval, so the two groups failed when run together. Separate projects let all 43 scenes run with no new spacing findings.
 - #268 passed verification (3,786 features), Windows GNU compilation and 5,868 Linux tests. Next verify this extraction, then connect a page per state window to the server and check the local and SSH lead starts. #269 stays open.
+
+## 2026-12-26 · Project setup explains the chosen workflow (#269)
+
+- Review of the shared renderer found that Single lead explained an agent choice it never offered. The workflow test had required that hint on Single lead. It now checks that the hint appears when adding a reviewer and stays hidden for the lead alone. Manage names unassigned to-dos when plan steps are already running.
+- The shared renderer passed verification (3,787 features) and Windows GNU compilation. The wording changes passed all 35 setup tests and ten tour scenes with no new spacing findings. Next connect the page to each state window and check both lead starts.

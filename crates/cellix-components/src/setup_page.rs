@@ -2042,7 +2042,7 @@ fn review(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     // Roles.
     pen.heading((x, r), "Roles it adds to this project", right);
     r += 1;
-    if editable {
+    if editable && proposal.roles.iter().any(|role| role.id != "lead") {
         // What a role's agent choices do, once for them all.
         let quiet = pen.quiet();
         r += pen.para(
@@ -2404,7 +2404,8 @@ fn manage(pen: &mut Pen, page: &Page, (x, right): (u16, u16)) -> u16 {
     r = reported(pen, m, (x, right), r);
     r = team_rows(pen, page, &state, (x, right), r);
     r = work_rows(pen, page, m, (x, right), r, pressed);
-    r = going(pen, m, (x, right), r);
+    let active_steps = page.plan.as_ref().is_some_and(|p| !p.out.is_empty());
+    r = going(pen, m, active_steps, (x, right), r);
     settings(pen, page, m, &state, (x, right), r)
 }
 
@@ -2906,7 +2907,7 @@ fn team_rows(
 
 /// How it's going, in a line: how many to-dos are done, its reviews and its cost, and under
 /// it what the evaluation suggests. Gives the row after it.
-fn going(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
+fn going(pen: &mut Pen, m: &Manage, active_steps: bool, (x, right): (u16, u16), mut r: u16) -> u16 {
     pen.heading((x, r), "How it's going", right);
     r += 1;
     let fg = pen.theme.text.fg;
@@ -2916,7 +2917,12 @@ fn going(pen: &mut Pen, m: &Manage, (x, right): (u16, u16), mut r: u16) -> u16 {
     let done = format!("Done {} of {}", m.accepted, m.pinned);
     let (ink, cell) = pen.say((f32::from(x), x), r, &done, (fg, false, 100), right);
     let rest = if m.out.is_empty() && assigned == 0 && m.accepted == 0 {
-        "· nothing given out yet".to_string()
+        if active_steps {
+            "· no to-dos assigned yet"
+        } else {
+            "· nothing given out yet"
+        }
+        .to_owned()
     } else {
         let reviews = if assigned == 1 {
             "1 review".to_string()

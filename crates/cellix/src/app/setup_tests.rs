@@ -14,6 +14,44 @@ use super::App;
 use crate::harness::{self, FILE_NAME};
 use crate::setup_page::Hit;
 
+#[test]
+fn setup_describes_only_available_role_choices_and_distinguishes_plan_steps_from_todos() {
+    use crate::setup_page::{Manage, Origin, Page, PlanShown};
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let mut app = App::new(root.clone(), (150, 60));
+    let mut proposal = harness::preview(
+        "Check the calibration",
+        &["engineering"],
+        &["A passing check"],
+        None,
+    )
+    .unwrap();
+    harness::workflow::select(&mut proposal, "single-lead").unwrap();
+    app.setup_page = Some(Page::reviewing(&root, proposal, Origin::New));
+    let text = screen(&app).text();
+    assert!(text.contains("ROLES IT ADDS"));
+    assert!(!text.contains("Same as lead"));
+
+    let mut managed = Page::managing(
+        &root,
+        Manage {
+            pinned: 1,
+            ..Default::default()
+        },
+    );
+    managed.plan = Some(PlanShown {
+        lines: vec!["Step 1 · Tester tab".into()],
+        out: vec![1],
+        caption: String::new(),
+    });
+    app.setup_page = Some(managed);
+    let text = screen(&app).text();
+    assert!(text.contains("Tester tab"));
+    assert!(text.contains("no to-dos assigned yet"));
+    assert!(!text.contains("nothing given out yet"));
+}
+
 /// A home folder of the test's own for what this thread approves and tracks, given back as
 /// it was when the test ends.
 pub(super) struct Home(#[allow(dead_code)] TempDir);
@@ -217,20 +255,25 @@ fn a_new_project_is_set_up_on_the_page_saved_and_approved() {
         );
     }
     assert!(!text.contains("Reviewer"), "a single lead adds no reviewer");
-    // The Review's choices say what they do as the Team step's do, and the roles' once.
+    // The Review explains the choices available in this workflow.
     assert!(text.contains("Codex: starts Codex as the lead."), "{text}");
     assert!(
         text.contains("Lead + reviewer: starts a second agent"),
         "{text}"
     );
     assert!(
-        text.contains("Same as lead uses the lead's agent"),
+        !text.contains("Same as lead uses the lead's agent"),
         "{text}"
     );
     // The workflow changes in place, and adds its reviewer, whose agent changes too.
     press(&mut app, "Lead + reviewer");
     let grid = screen(&app);
     assert!(grid.text().contains("Workflow changed."), "{}", grid.text());
+    assert!(
+        grid.text().contains("Same as lead uses the lead's agent"),
+        "{}",
+        grid.text()
+    );
     // A reviewer that names no agent runs on the lead's, and says so.
     // Which agent that is, by name (to-do #71), on a row under its work where both don't
     // fit on one.
