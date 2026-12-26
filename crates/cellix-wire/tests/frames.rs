@@ -378,7 +378,7 @@ fn pair(deflate: bool, budget: usize) -> (Server, Client) {
         Server {
             conn: server,
             sender: Sender::new(),
-            sent: Sent::with_budget(budget, deflate),
+            sent: Sent::with_budget(budget),
         },
         Client {
             conn: client,
@@ -557,7 +557,7 @@ fn a_scroll_sends_only_the_rows_that_came_into_view() {
 
     // Without the hint every row of the file goes again.
     let mut base = Sender::new();
-    let mut sent = Sent::with_budget(1 << 20, false);
+    let mut sent = Sent::with_budget(1 << 20);
     base.frame(&editor(0), None, &mut sent);
     let (plain, _) = base.frame(&editor(3), None, &mut sent).unwrap();
     let unhinted = cellix_wire::encode(&ServerMsg::Frame(plain)).unwrap().len();
@@ -737,7 +737,7 @@ fn a_new_control_does_not_hide_the_known_one_beside_it() {
     grid.tag_since(0, cellix_render::RegionKind::Tab { closable: true }, b, 8);
     let mut server = Sender::new();
     let (frame, _) = server
-        .frame(&grid, None, &mut Sent::with_budget(1 << 20, false))
+        .frame(&grid, None, &mut Sent::with_budget(1 << 20))
         .unwrap();
     let mut bytes = rmp_serde::to_vec_named(&frame).unwrap();
     let pos = bytes.windows(3).position(|w| w == b"Tab").unwrap();

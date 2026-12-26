@@ -988,6 +988,14 @@ impl App {
         mine.into_iter().map(|(_, id, text)| (id, text)).collect()
     }
 
+    /// Bytes of what programs copied for state window `view`, not taken yet.
+    pub(crate) fn program_copies_waiting(&self, view: ViewId) -> usize {
+        (self.views.program_copies.iter())
+            .filter(|(by, ..)| *by == view)
+            .map(|(.., text)| text.len())
+            .sum()
+    }
+
     /// What goes back to `view`'s client, taken.
     pub fn take_outgoing(&mut self, view: ViewId) -> Outgoing {
         self.with_view(view, |app| Outgoing {

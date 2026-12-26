@@ -81,7 +81,7 @@ impl CompassLink {
         Self {
             on,
             pictures,
-            bitmaps: ledger::Sent::with_budget(budget, remote),
+            bitmaps: ledger::Sent::with_budget(budget),
             budget,
             ..Self::default()
         }

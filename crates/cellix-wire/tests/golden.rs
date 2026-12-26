@@ -197,7 +197,7 @@ fn golden_bytes() -> Vec<u8> {
         cellix_wire::write(&mut out, &task, false).unwrap();
     }
     let mut sender = Sender::new();
-    let mut sent = Sent::with_budget(1 << 20, false);
+    let mut sent = Sent::with_budget(1 << 20);
     let setting = ServerMsg::Display(cellix_wire::DisplayChange {
         motion: Some(false),
         font: Some(Default::default()),
@@ -1781,7 +1781,7 @@ fn an_unknown_message_or_paint_from_a_newer_peer_is_skipped() {
         span_centred: false,
     };
     let mut sender = Sender::new();
-    let mut sent = Sent::with_budget(1 << 20, false);
+    let mut sent = Sent::with_budget(1 << 20);
     let (mut frame, _) = sender.frame(&grid, None, &mut sent).unwrap();
     frame.paint = PaintEdit {
         keep_front: 0,

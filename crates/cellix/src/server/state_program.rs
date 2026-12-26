@@ -69,16 +69,14 @@ pub(super) struct ProgramLink {
 
 /// Bytes of pictures a state window holds at most: the frame route's budget for its link,
 /// and in tests a small one, to find a picture past it.
-fn picture_budget(link: cellix_wire::Link) -> (usize, bool) {
-    let remote = link == cellix_wire::Link::Remote;
-    let budget = if cfg!(test) {
+fn picture_budget(link: cellix_wire::Link) -> usize {
+    if cfg!(test) {
         64 << 10
-    } else if remote {
+    } else if link == cellix_wire::Link::Remote {
         ledger::REMOTE_BUDGET
     } else {
         ledger::LOCAL_BUDGET
-    };
-    (budget, remote)
+    }
 }
 
 fn screen(head: &Head) -> Lines {
@@ -135,10 +133,10 @@ fn size(row: &Row) -> usize {
 
 impl ProgramLink {
     pub fn new(on: bool, link: cellix_wire::Link) -> Self {
-        let (budget, remote) = picture_budget(link);
+        let budget = picture_budget(link);
         Self {
             on,
-            bitmaps: ledger::Sent::with_budget(budget, remote),
+            bitmaps: ledger::Sent::with_budget(budget),
             budget,
             ..Self::default()
         }

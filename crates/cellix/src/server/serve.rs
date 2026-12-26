@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use cellix_wire::{ClientMsg, ServerMsg, Stream, StreamOptions};
+use cellix_wire::{ClientMsg, ServerMsg, Stream};
 
 use super::{Core, START_MOST, read_raw};
 use crate::App;
@@ -129,17 +129,23 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
     let running = Arc::new(AtomicBool::new(false));
     let stop = Arc::new(AtomicBool::new(false));
     let (conns, incoming) = std::sync::mpsc::channel::<Stream<ServerMsg, ClientMsg>>();
+    // Each client's writer, so one that has stopped reading holds up nobody (#411).
+    let writers = cellix_wire::Writers::default();
     let views: cellix_agent::route::Views = {
-        let count = count.clone();
-        Box::new(move |reader, writer| {
+        let (count, writers) = (count.clone(), writers.clone());
+        Box::new(move |reader, writer, shut| {
             count.fetch_add(1, Ordering::SeqCst);
-            let stream = Stream::<ServerMsg, ClientMsg>::waking(
+            let room = cellix_wire::Room::default();
+            // None as the process ends: it's closed, as the ones after it aren't taken either.
+            let stream = Stream::<ServerMsg, ClientMsg>::queued(
                 reader,
                 writer,
-                StreamOptions::default(),
+                shut,
+                room,
+                &writers,
                 crate::wake::poke,
             );
-            if conns.send(stream).is_err() {
+            if stream.is_none_or(|stream| conns.send(stream).is_err()) {
                 count.fetch_sub(1, Ordering::SeqCst);
             }
             crate::wake::poke();
@@ -220,10 +226,19 @@ pub fn run_after(root: &Path, wait: Option<Duration>) -> io::Result<()> {
     cellix_review::end_helpers();
     // The route lets the socket go with the server, whoever is still attached to it.
     stop.store(true, Ordering::SeqCst);
+    // What was said last to the clients, to all together and beside the route's letting go: the
+    // loop has let go of them all, and doesn't wait for one.
+    let last = if super::headless::stopped() {
+        super::LAST_WORDS_SIGNALLED
+    } else {
+        super::LAST_WORDS
+    };
+    let written = std::thread::spawn(move || writers.finish(last));
     let deadline = Instant::now() + LET_GO;
     while !route.is_finished() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
+    let _ = written.join();
     if route.is_finished() {
         let routed = route
             .join()

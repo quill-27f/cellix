@@ -20,8 +20,6 @@ pub const REMOTE_BUDGET: usize = 64 << 20;
 #[derive(Debug, Default)]
 pub struct Sent {
     budget: usize,
-    /// Deflate bitmaps' bytes: over a remote link.
-    deflate: bool,
     /// Bytes each holds, by id.
     sizes: HashMap<u64, usize>,
     /// Ids from the one used longest ago to the last.
@@ -34,15 +32,14 @@ pub struct Sent {
 impl Sent {
     pub fn new(link: Link) -> Self {
         match link {
-            Link::Remote => Self::with_budget(REMOTE_BUDGET, true),
-            _ => Self::with_budget(LOCAL_BUDGET, false),
+            Link::Remote => Self::with_budget(REMOTE_BUDGET),
+            _ => Self::with_budget(LOCAL_BUDGET),
         }
     }
 
-    pub fn with_budget(budget: usize, deflate: bool) -> Self {
+    pub fn with_budget(budget: usize) -> Self {
         Self {
             budget,
-            deflate,
             ..Self::default()
         }
     }
@@ -60,9 +57,7 @@ impl Sent {
     /// Forgets everything sent: a client that asked for a whole frame may have lost what it
     /// held, so every picture goes again.
     pub fn clear(&mut self) {
-        let budget = self.budget;
-        let deflate = self.deflate;
-        *self = Self::with_budget(budget, deflate);
+        *self = Self::with_budget(self.budget);
     }
 
     /// The ids the client is to let go of, for `ServerMsg::ForgetBitmaps`, sent before the
@@ -84,7 +79,7 @@ impl Sent {
             if self.sizes.contains_key(&bitmap.id) {
                 self.order.retain(|id| *id != bitmap.id);
             } else {
-                let head = self.head(bitmap);
+                let head = head(bitmap);
                 let size = bitmap.pixels.len();
                 self.sizes.insert(bitmap.id, size);
                 self.total += size;
@@ -104,21 +99,18 @@ impl Sent {
         }
         heads
     }
+}
 
-    fn head(&self, bitmap: &Bitmap) -> BitmapHead {
-        let deflated = self.deflate.then(|| crate::deflate(&bitmap.pixels).ok());
-        let (bytes, deflated) = match deflated.flatten() {
-            Some(bytes) => (Arc::new(bytes), true),
-            None => (bitmap.pixels.clone(), false),
-        };
-        BitmapHead {
-            id: bitmap.id,
-            width: bitmap.width,
-            height: bitmap.height,
-            kind: bitmap.kind,
-            deflated,
-            bytes,
-        }
+/// A picture as it is, its bytes shared: the connection deflates them as they're written, over a
+/// remote link (`Message::packed`).
+fn head(bitmap: &Bitmap) -> BitmapHead {
+    BitmapHead {
+        id: bitmap.id,
+        width: bitmap.width,
+        height: bitmap.height,
+        kind: bitmap.kind,
+        deflated: false,
+        bytes: bitmap.pixels.clone(),
     }
 }
 

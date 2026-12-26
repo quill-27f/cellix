@@ -9032,6 +9032,27 @@ windows see an empty list. A missing list retains older servers' behaviour.
 Desktop applies its own Settings and keeps remote text off the lock screen.
 A terminal supplies its preference on attach and persists changes locally.
 
+### A writer for each client (#411)
+
+The server's loop writes to no client. Each connection the folder's route hands over has a
+thread that only writes (`cellix_wire::Writers`), with one queue in the order sent. The loop
+encodes a message, so a remote link's grid history sees that order, puts it in and goes on.
+A picture waits by reference, and the writer deflates it for a remote link.
+
+A client with 1 MiB unsent is behind. Nothing that can be made later is begun for it: no
+frame, no state batch, no summary. One that's begun goes in whole. As it comes under the mark
+the loop is woken, and it's drawn for as things are then. What's said once (a clipboard, an
+answer, a file's reply) always goes in, with the state route's replies and copies that wait for
+a batch counted; past a largest message and 1 MiB of these the client is let go of.
+
+A write fails if it takes no byte for 5 s, so a slow reader that gets on is kept. `Conn::gone`
+knows it at once. One let go of is still written what it's owed, as the stdio bridge shuts its
+writing half and reads on, for 5 s at most however it gets on; then its socket is shut from
+outside the write. A stop hands every client its goodbye, and `serve::run_after` waits for all
+writers together, 2 s at most and 1 s for a signal. No writer begins after that count.
+
+In-process pipes and a window's own side write as they did.
+
 ### Desktop draws the workspace grid (#79)
 
 Desktop uses the server's grid and the same software rasterizer as the terminal's

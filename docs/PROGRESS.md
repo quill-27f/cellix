@@ -10539,3 +10539,14 @@ argument". An attach that was taken by a server that then went was said to have 
 - A window coming is held apart until its greeting is written, and only then takes its earlier connection's place, the stand-in view's, and the welcome back. A notification passes to another window only where it surely never went.
 - Known: a stalled window still holds the others up, 5 s at a time, until the second commit.
 - **Not run:** anything. By writing, for codex-review first.
+
+## 2026-12-26 · A window that has stopped reading holds up no other (#411, second of two, claude-stop)
+
+- Each client of a folder's server has a writer: a thread that only writes, and a queue. The loop hands a message over and never waits. The rules are in DESIGN, "A writer for each client".
+- A client with 1 MiB unsent gets no new frame, state batch or summary until it has read. What's said once is always kept for it, up to 65 MiB, with the state route's replies and copies counted: those had no limit before.
+- A client let go of is still written what it's owed, for 5 s at most. A stop waits once for all writers, 2 s at most.
+- Pictures for a remote link are deflated by the writer, not on the loop. `ledger::Sent` no longer deflates, and the connection does, in-process pipes too.
+- An older Cellix held open after a refused stop is told goodbye if the server then ends.
+- The two tests that showed the fault come with this. They use a client with a writer now, as the server gives it, and the stop's counts the wait for the writers too.
+- Known: a window that takes nothing misses its goodbye and loses its connection instead, as before.
+- **Not run:** anything. By writing, for codex-review first.

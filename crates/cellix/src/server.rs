@@ -1470,6 +1470,9 @@ impl Core {
         for coming in &mut self.arriving {
             coming.client.send(&bye);
         }
+        for (conn, _) in &mut self.lingering {
+            conn.send(&bye).ok();
+        }
         for _ in 0..self.clients.len() + self.greetings.len() + self.arriving.len() {
             self.uncount();
         }
@@ -1477,6 +1480,7 @@ impl Core {
         self.arriving.clear();
         self.tell_showing();
         self.greetings.clear();
+        self.lingering.clear();
         drop(self.app.ide.take());
         // The App's link to the folder's route goes, so nothing more is passed to it.
         drop(self.server.take());
@@ -1652,6 +1656,7 @@ impl Core {
         let recoverable =
             hello.client == ClientKind::Desktop && hello.display.link == cellix_wire::Link::Remote;
         let greeting = conn.receipt();
+        greeting.watch();
         let client = Client {
             linger: false,
             recoverable,
@@ -2908,6 +2913,7 @@ impl Core {
                 // One it may not have had yet is told to nobody else, unless it surely never
                 // goes: being slow never makes another window the last to act (#105, #411).
                 let receipt = client.conn.receipt();
+                receipt.watch();
                 let went = receipt.went();
                 if went == cellix_wire::Went::Waiting {
                     self.app.inbox.sent(item.clone(), receipt);
@@ -2944,6 +2950,20 @@ impl Core {
     /// Draws for one client and sends the change, if it's due and the client can take it.
     /// Gives when it's due next, if it waits on the pace.
     fn draw_for(&mut self, index: usize, now: Instant) -> Option<Instant> {
+        let client = &mut self.clients[index];
+        if let Some(link) = client.state.as_mut() {
+            // It may go on asking while it reads nothing: past what's kept for it, it's let go.
+            let waits = link.waits_once() + self.app.program_copies_waiting(client.view);
+            if client.conn.over(waits) {
+                client.disconnected = true;
+                return None;
+            }
+        }
+        // Behind, nothing is begun for it: it stays stale, and is drawn for as things are once
+        // it has read what waits, which wakes the loop.
+        if client.conn.behind() {
+            return None;
+        }
         if self.clients[index].state.is_some() {
             self.state_for(index);
             return None;
@@ -3218,6 +3238,9 @@ impl Core {
         let mut next = None;
         let mut needs_you = None;
         for client in &mut self.clients {
+            if client.conn.behind() {
+                continue;
+            }
             if let Some(at) = client.summary_at
                 && now < at + SUMMARY_GAP
                 && let Some(previous) = &client.summary

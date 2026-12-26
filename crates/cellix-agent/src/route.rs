@@ -208,8 +208,12 @@ pub enum Own {
 pub type Owns = Box<dyn Fn(&str, Option<u32>) -> Option<Own> + Send + Sync>;
 
 /// What a server does with a client that attached to it with `VIEW`: the connection's reading
-/// half, with what was read past the first line still in it, and its writing half.
-pub type Views = Box<dyn Fn(Box<dyn io::Read + Send>, Box<dyn Write + Send>) + Send + Sync>;
+/// half, with what was read past the first line still in it, its writing half, and what shuts it
+/// both ways from any thread, as a write may stand in it for good (#411).
+pub type Views = Box<dyn Fn(Box<dyn io::Read + Send>, Box<dyn Write + Send>, Shut) + Send + Sync>;
+
+/// Shuts a connection both ways.
+pub type Shut = Arc<dyn Fn() + Send + Sync>;
 
 /// What a broker answers or takes in itself, and where it hears from windows.
 pub struct Desk {
@@ -715,7 +719,7 @@ pub fn serve_after(
     }
 }
 
-/// A view is read on a worker and written from the workspace loop. Closing
+/// A view is read on a worker and written on another (`cellix_wire::Writers`). Closing
 /// the writer must also wake a read blocked on its duplicate descriptor.
 #[cfg(unix)]
 struct ViewWriter(std::os::unix::net::UnixStream);
@@ -787,7 +791,11 @@ fn connection(
                 state.reached = true;
             }
             out.set_write_timeout(Some(START_TIME))?;
-            views(Box::new(reader), Box::new(ViewWriter(out)));
+            let end = out.try_clone()?;
+            let shut = Arc::new(move || {
+                let _ = end.shutdown(std::net::Shutdown::Both);
+            });
+            views(Box::new(reader), Box::new(ViewWriter(out)), shut);
         }
         return Ok(());
     }

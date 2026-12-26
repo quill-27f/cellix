@@ -811,6 +811,44 @@ fn the_folder_socket_hands_a_view_the_same_workspace_a_passive_window_finds() {
     }
 }
 
+/// A window that goes on asking and reads no answer holds up nobody and loses nothing: another
+/// types and sees it, and once the first reads, every answer is there, in order (#411). Before,
+/// the server's loop stood in a write to it, and let go of it after five seconds.
+#[test]
+fn a_window_that_reads_nothing_holds_up_no_other_and_loses_nothing() {
+    use std::os::unix::net::UnixStream;
+    const ASKED: u64 = 20_000;
+    let place = Place::new();
+    let mut client = Client::attach(&place, &[], &[], cellix_wire::MAJOR);
+    type_into_notes(&mut client, &place, "a");
+    let mut late = UnixStream::connect(place.socket()).unwrap();
+    late.set_read_timeout(Some(WAIT)).unwrap();
+    let mut said = format!("{}\n", cellix_wire::GREETING).into_bytes();
+    cellix_wire::write(&mut said, &hello((92, 29), cellix_wire::MAJOR), false).unwrap();
+    for id in 0..ASKED {
+        let request = cellix_wire::files::Request::Upload {
+            id,
+            name: "../no".into(),
+            size: 0,
+        };
+        cellix_wire::write(&mut said, &ClientMsg::Files(request), false).unwrap();
+    }
+    late.write_all(&said).unwrap();
+    for (c, shown) in [('b', "abone"), ('c', "abcone")] {
+        client.key(c);
+        client.wait_for(shown);
+    }
+    let mut answered = 0;
+    while answered < ASKED {
+        if let ServerMsg::Files(cellix_wire::files::Reply::UploadFailed { id, .. }) =
+            next(&mut late).unwrap()
+        {
+            assert_eq!(id, answered);
+            answered += 1;
+        }
+    }
+}
+
 /// A listener that gives no view response might already have been replaced
 /// by the time the client looks again. Only retire an identified older broker.
 #[test]

@@ -25,6 +25,7 @@ pub mod profile;
 pub mod review;
 pub mod settings;
 pub mod state;
+mod writer;
 
 /// The MessagePack value an unknown state change carries.
 pub use rmpv;
@@ -43,6 +44,7 @@ pub use summary::{
     AboveTab, AgentRow, Elsewhere, InboxItem, InboxKind, InboxTarget, MayRunOn, MemoryShort,
     QuitResult, QuitState, StatusRoom, Summary, TileState, Urgency, shown,
 };
+pub use writer::{Room, Shut, Writers};
 
 /// The protocol's major version: a change or removal in anything sent bumps it, and peers of
 /// different majors don't talk past the handshake.
@@ -281,6 +283,23 @@ pub trait Message: Serialize + DeserializeOwned + Send + 'static {
 
     /// Gives it the bytes that came after it.
     fn attach(&mut self, _bytes: Vec<u8>) {}
+
+    /// Itself, where what it holds is shared and large, as a picture: a writer keeps it so, and
+    /// makes its bytes as its turn comes.
+    fn later(&self) -> Option<Self> {
+        None
+    }
+
+    /// The same with the bytes after it deflated, where it says that they are.
+    fn packed(&self) -> Option<Self> {
+        None
+    }
+
+    /// Whether it's said once, so what waits of such is all kept: not what the screen shows,
+    /// which is made anew from what is then.
+    fn once(&self) -> bool {
+        true
+    }
 }
 
 impl Message for ClientMsg {
@@ -321,6 +340,38 @@ impl Message for ServerMsg {
         }
     }
 
+    fn later(&self) -> Option<Self> {
+        matches!(self, Self::Bitmap(_)).then(|| self.clone())
+    }
+
+    fn packed(&self) -> Option<Self> {
+        let Self::Bitmap(head) = self else {
+            return None;
+        };
+        if head.deflated {
+            return None;
+        }
+        let bytes = std::sync::Arc::new(deflate(&head.bytes).ok()?);
+        Some(Self::Bitmap(BitmapHead {
+            deflated: true,
+            bytes,
+            ..head.clone()
+        }))
+    }
+
+    fn once(&self) -> bool {
+        !matches!(
+            self,
+            Self::Frame(_)
+                | Self::Bitmap(_)
+                | Self::ForgetBitmaps(_)
+                | Self::StateStart(_)
+                | Self::Snapshot(_)
+                | Self::Delta(_)
+                | Self::Summary(_)
+        )
+    }
+
     fn wants_bytes(&self) -> bool {
         matches!(self, Self::Bitmap(_))
     }
@@ -345,6 +396,16 @@ pub trait Conn<Out, In> {
     /// What becomes of the last message sent, and so of all before it: Written only if every one
     /// of them was.
     fn receipt(&self) -> Receipt;
+    /// Whether so much waits to be written that nothing is to be made for it that can be made
+    /// later. Whoever sends is woken once it isn't.
+    fn behind(&self) -> bool {
+        false
+    }
+    /// Whether what's said once and waits here, with `more` bytes of it that wait elsewhere, is
+    /// too much to keep for it.
+    fn over(&self, _more: usize) -> bool {
+        false
+    }
     /// The next message that has come, if one has; never waits. A message this side can't
     /// read comes as the enum's `Unknown`.
     fn try_recv(&mut self) -> Option<In>;

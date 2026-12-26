@@ -125,6 +125,11 @@ impl StateClient {
         }
         conn.send(&said).unwrap();
         core.connect(server).unwrap();
+        Self::over(conn, size)
+    }
+
+    /// The window at `conn`, which has said hello.
+    pub(crate) fn over(conn: ClientConn, size: (u16, u16)) -> Self {
         Self {
             conn,
             state: Client::new(size),

@@ -112,6 +112,8 @@ pub(super) struct Link {
     shell_revision: u64,
     watched: HashMap<ObjectId, Watched>,
     replies: Vec<Reply>,
+    /// How many of `replies` and of `programs.pending` were counted, and their bytes.
+    counted: (usize, usize, usize),
     /// A snapshot was asked for.
     resync: bool,
     /// The tree's folders and the questions this client was told of (1.16).
@@ -415,6 +417,7 @@ impl Link {
             shell_revision: 0,
             watched: HashMap::new(),
             replies: Vec::new(),
+            counted: (0, 0, 0),
             resync: false,
             tree: TreeLink::default(),
             programs: ProgramLink::default(),
@@ -632,6 +635,25 @@ impl Link {
         self.resync = true;
     }
 
+    /// Bytes of what's said to it once and waits here for a batch to go with: answers to what it
+    /// asked, which it may go on asking while it reads nothing. Each is counted as it's first
+    /// seen.
+    pub fn waits_once(&mut self) -> usize {
+        fn size(it: &impl serde::Serialize) -> usize {
+            cellix_wire::encode(it).map_or(0, |bytes| bytes.len())
+        }
+        let (replies, pending) = (&self.replies, &self.programs.pending);
+        let (r, p, _) = self.counted;
+        if replies.len() < r || pending.len() < p {
+            self.counted = (0, 0, 0);
+        }
+        let (r, p, bytes) = self.counted;
+        let more = replies[r..].iter().map(size).sum::<usize>()
+            + pending[p..].iter().map(size).sum::<usize>();
+        self.counted = (replies.len(), pending.len(), bytes + more);
+        self.counted.2
+    }
+
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
     /// the last batch. Replies go after the batch they follow. With too many batches
     /// unapplied nothing goes, and it says it's still owed.
@@ -651,6 +673,7 @@ impl Link {
         pictures.extend(self.compass.take_bitmaps());
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
+        self.counted = (0, 0, 0);
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty()) || self.programs.owed();
         (out, owed)

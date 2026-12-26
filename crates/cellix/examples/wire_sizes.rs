@@ -75,9 +75,12 @@ impl Wire {
         }
         for head in heads {
             pictures += 1;
-            let bytes = head.bytes.clone();
-            cellix_wire::write(&mut out, &ServerMsg::Bitmap(head), self.deflate).unwrap();
-            cellix_wire::write_bytes(&mut out, &bytes).unwrap();
+            // As a connection writes it: deflated over a remote link.
+            let raw = ServerMsg::Bitmap(head);
+            let packed = self.deflate.then(|| raw.packed()).flatten();
+            let msg = packed.unwrap_or(raw);
+            cellix_wire::write(&mut out, &msg, self.deflate).unwrap();
+            cellix_wire::write_bytes(&mut out, msg.trailing().unwrap()).unwrap();
         }
         let cells: usize = frame.runs.iter().map(|run| run.cells.len()).sum();
         let what = format!(

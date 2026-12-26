@@ -7728,3 +7728,166 @@ fn a_slow_window_in_front_leaves_the_others_quiet() {
     }
     assert_eq!(told(&mut first), (vec![], vec![]));
 }
+
+/// A window that says hello on a real socket and never reads, with the time the route gives a
+/// write (`route.rs`). Gives its end, to keep open, and the server's, to fill (`fill`).
+#[cfg(unix)]
+fn one_that_reads_nothing(
+    core: &mut Core,
+    now: Instant,
+    state: bool,
+    writers: &cellix_wire::Writers,
+) -> [std::os::unix::net::UnixStream; 2] {
+    use std::os::fd::AsRawFd as _;
+    let (a, mut b) = std::os::unix::net::UnixStream::pair().unwrap();
+    a.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+    // Room for its greeting and first frame, which nobody reads: a Mac's holds 8 KB.
+    for (end, which) in [(&a, libc::SO_SNDBUF), (&b, libc::SO_RCVBUF)] {
+        let room: libc::c_int = 1 << 20;
+        // SAFETY: an open socket, and a value of the size that's said, for the one call.
+        let set = unsafe {
+            libc::setsockopt(
+                end.as_raw_fd(),
+                libc::SOL_SOCKET,
+                which,
+                (&raw const room).cast(),
+                size_of_val(&room) as libc::socklen_t,
+            )
+        };
+        assert_eq!(set, 0, "SET-UP: room");
+    }
+    let full = a.try_clone().unwrap();
+    core.connect(Box::new(writer_tests::queued(
+        a,
+        cellix_wire::Room::default(),
+        writers,
+    )))
+    .unwrap();
+    let mut said = hello(cellix_wire::MAJOR, None, (80, 24));
+    if state && let ClientMsg::Hello(hello) = &mut said {
+        hello.caps.state = cellix_wire::state::VERSION;
+    }
+    cellix_wire::write(&mut b, &said, false).unwrap();
+    let (before, began) = (core.clients.len(), Instant::now());
+    while core.clients.len() == before {
+        assert!(
+            began.elapsed() < Duration::from_secs(4),
+            "SET-UP: never came"
+        );
+        assert!(!core.step(now).ended);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let client = core.clients.last().unwrap();
+    assert_eq!(client.state.is_some(), state, "SET-UP: the route it's on");
+    assert!(client.in_flight() < IN_FLIGHT, "SET-UP: may have a frame");
+    [b, full]
+}
+
+/// Fills that socket, so the next byte the server writes to it waits.
+#[cfg(unix)]
+fn fill(full: &std::os::unix::net::UnixStream) {
+    use std::os::fd::AsRawFd as _;
+    for piece in [4096, 1] {
+        let bytes = vec![0u8; piece];
+        // SAFETY: a live buffer of that length and an open socket, for the one call.
+        while unsafe {
+            libc::send(
+                full.as_raw_fd(),
+                bytes.as_ptr().cast(),
+                piece,
+                libc::MSG_DONTWAIT,
+            )
+        } > 0
+        {}
+    }
+}
+
+/// One window that has stopped reading never holds up the others, whatever is on its way to it:
+/// a key typed in another is on that one's screen at once (#411).
+#[cfg(unix)]
+#[test]
+fn a_window_that_reads_nothing_holds_up_no_other() {
+    let mut slow = Vec::new();
+    let writers = cellix_wire::Writers::default();
+    for (case, state) in [("a frame", false), ("a clipboard", false), ("state", true)] {
+        let (dir, mut core) = core();
+        let path = dunce::canonicalize(dir.path()).unwrap().join("notes.txt");
+        core.app_mut().open(&path).unwrap();
+        core.app_mut().keep_keys_in_file();
+        let now = Instant::now();
+        let mut window = attach(&mut core, (80, 24));
+        core.step(now);
+        let mut held = Held::default();
+        held.take(&mut window, true);
+        let stalled = one_that_reads_nothing(&mut core, now, state, &writers);
+        core.step(now);
+        held.take(&mut window, true);
+        fill(&stalled[1]);
+        assert_eq!(core.clients.len(), 2, "SET-UP: both are there");
+        assert!(!core.clients[1].disconnected, "SET-UP: it's still there");
+        assert!(
+            core.clients[1].in_flight() < IN_FLIGHT,
+            "SET-UP: a frame may go"
+        );
+        if case == "a clipboard" {
+            let view = core.clients[1].view;
+            core.app.with_view(view, |app| {
+                app.view.outgoing_clipboard = Some("copied".into());
+            });
+        }
+        core.app_mut().say("a word for every window");
+        let key = cellix_wire::Input::Key {
+            key: cellix_wire::Key::Char('z'),
+            mods: cellix_wire::Mods::default(),
+            repeat: false,
+        };
+        window.send(&ClientMsg::Input(key)).unwrap();
+        let began = Instant::now();
+        assert!(!core.step(now + TICK).ended);
+        held.take(&mut window, true);
+        let took = began.elapsed();
+        let text = text_of(held.mirror.grid());
+        assert!(text.contains("zone"), "{case}: {text}");
+        if took >= Duration::from_secs(1) {
+            slow.push((case, took));
+        }
+    }
+    assert!(slow.is_empty(), "held up: {slow:?}");
+}
+
+/// A stop doesn't wait for the windows that have stopped reading, one after another: the one
+/// that reads has its goodbye, and the server's loop is done, within the time all its last words
+/// have together (#411).
+#[cfg(unix)]
+#[test]
+fn a_stop_waits_for_no_stalled_window_in_turn() {
+    let (_dir, mut core) = core();
+    let now = Instant::now();
+    let writers = cellix_wire::Writers::default();
+    let stalled = [(); 2].map(|()| one_that_reads_nothing(&mut core, now, false, &writers));
+    let mut window = attach(&mut core, (80, 24));
+    let mut held = Held::default();
+    core.step(now);
+    held.take(&mut window, true);
+    stalled.iter().for_each(|ends| fill(&ends[1]));
+    assert_eq!(core.clients.len(), 3, "SET-UP: all are there");
+    let began = Instant::now();
+    core.end(ByeReason::Shutdown);
+    assert!(began.elapsed() < LAST_WORDS, "the loop waits for nobody");
+    // As `serve::run_after` ends: once for all of them, the loop done.
+    writers.finish(LAST_WORDS);
+    let took = began.elapsed();
+    held.take(&mut window, false);
+    assert!(
+        held.said.iter().any(|m| matches!(m, ServerMsg::Bye { .. })),
+        "its goodbye"
+    );
+    assert!(
+        took < LAST_WORDS + Duration::from_secs(2),
+        "it took {took:?}"
+    );
+}
+
+#[cfg(unix)]
+#[path = "writer_tests.rs"]
+mod writer_tests;
