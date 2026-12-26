@@ -1717,16 +1717,21 @@ impl App {
             }
             SetupHit::Lead(lead) => {
                 if page.step == Step::Review {
-                    self.change_setup(Change::Lead(lead.map(str::to_string)));
+                    self.change_setup(Change::Lead(lead));
                 } else {
-                    page.lead = lead;
+                    page.lead = page_view::LEADS
+                        .iter()
+                        .find_map(|(id, _)| (*id == lead.as_deref()).then_some(*id))
+                        .flatten();
                 }
             }
             SetupHit::Workflow(id) => {
                 if page.step == Step::Review {
                     self.change_setup(Change::Workflow(id.to_string()));
                 } else {
-                    page.workflow = Some(id);
+                    page.workflow = setup::WORKFLOWS
+                        .iter()
+                        .find_map(|(known, _)| (*known == id).then_some(*known));
                 }
             }
             SetupHit::RoleAgent(role, agent) => self.change_setup(Change::RoleAgent {
@@ -1767,7 +1772,11 @@ impl App {
             SetupHit::Resume => self.ask_manage(Ask::Resume),
             SetupHit::MoveLead(to) => self.ask_manage(Ask::Lead(to)),
             SetupHit::Available(id, on) => self.ask_manage(Ask::Available(id, on)),
-            SetupHit::TeamAgent(stem, agent) => self.pick_team_agent(stem, agent),
+            SetupHit::TeamAgent(stem, agent) => {
+                if let Some(id) = page.team_agents.iter().copied().find(|id| *id == agent) {
+                    self.pick_team_agent(stem, id);
+                }
+            }
             SetupHit::OpenTeam => self.open_team(),
             SetupHit::LeadHelp(help) => match help {
                 setup::LeadHelp::Terminal => self.run_here(Command::NewTerminal),

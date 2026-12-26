@@ -7924,8 +7924,12 @@ it; it saves and approves nothing.
 
 ### The Project setup page
 
-Setting up a harness is a page, a tab of its own as Settings is (`setup_page.rs`, its window
-glue in `app/setup_ui.rs`), laid out from the approved Setup and Adopt boards. **Harness: Set
+Setting up a harness is a page, a tab of its own as Settings is, laid out from the approved
+Setup and Adopt boards. The server's `setup_page::Page` keeps the proposal, launch handles
+and records needed to approve a change. It gives the renderer the words and choices in
+`cellix_wire::setup::Shown`. The shared layout in `cellix_components::setup_page` borrows the
+window's text boxes, focus and scroll position for drawing and hit testing. The frame window
+handles input in `app/setup_ui.rs`. **Harness: Set
 up project**, **Workspace: Adopt harness**, New Workspace's "Set up a project harness" tick
 (a choice of its own beside "Start a git repository", each saying what it does, with the whole path
 the folder will be made at shown under the offer) and an agent's `cellix harness offer` all open it; `cellix harness setup` stays the

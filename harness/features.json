@@ -26718,5 +26718,12 @@
     "title": "Choosing a helper or its notification opens its terminal in the requesting state window and leaves frame previews alone (#268)",
     "test": "a_state_window_opens_a_helper_in_its_own_terminal_and_leaves_peek_alone",
     "passes": true
+  },
+  {
+    "id": "setup-shared-form",
+    "milestone": 17,
+    "title": "Project setup draws from its wire data with independent answers and live controls in each copy (#269)",
+    "test": "setup_answers_draw_and_edit_independently_after_a_trip_over_the_wire",
+    "passes": true
   }
 ]

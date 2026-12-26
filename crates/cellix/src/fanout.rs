@@ -16,33 +16,7 @@
 
 use std::collections::BTreeSet;
 
-/// How a piece of work's roles work together.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// Each role reports only to the lead, and doesn't message the others.
-    #[default]
-    Subagents,
-    /// The roles message each other directly, and tell the lead when they're done.
-    Team,
-}
-
-impl Mode {
-    /// Its name on a choice.
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Subagents => "Subagents",
-            Mode::Team => "Team",
-        }
-    }
-
-    /// What choosing it changes, in a line.
-    pub fn line(self) -> &'static str {
-        match self {
-            Mode::Subagents => "Each role reports only to the lead.",
-            Mode::Team => "Roles message each other directly.",
-        }
-    }
-}
+pub use cellix_wire::setup::Mode;
 
 /// A step of a plan, as it's numbered there.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -425,14 +399,7 @@ pub struct Run {
 }
 
 /// Numbers in words: "2", "2 and 3", "1, 2 and 4".
-pub fn listed(numbers: &[u32]) -> String {
-    let words: Vec<String> = numbers.iter().map(u32::to_string).collect();
-    match words.as_slice() {
-        [] => String::new(),
-        [one] => one.clone(),
-        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
-    }
-}
+pub use cellix_components::setup_page::listed;
 
 /// What the person reads as steps start: "Steps 2 and 3 started together: they don't depend
 /// on each other."

@@ -10800,3 +10800,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Choosing an agent left the lead's terminal in front in the state client. Now the agent list, direct agent links and waiting notifications tell that window which program to show. The window opens its side pane and gives the program the keyboard. This uses the existing Opened change with a program ID on wire 1.49. Older clients get an update message.
 - The regression reads both live screens, types into the helper, checks that the other window stays on the lead, then checks a 1.48 client and a frame preview. All 12 state program tests passed. Eight preview and terminal scenes had no spacing findings.
 - The page isolation part of #268 passed with the Review merge at 9202a6e2d (3,785 features and Windows GNU compilation). Next verify the agent fix, then #269, project setup per window.
+
+## 2026-12-26 · Project setup draws from a portable description (#269, first part)
+
+- Desktop on the state route refused Set up project before Next. Extracted the page's layout and hit testing into cellix-components. The server projects the harness and its reasons into the words and choices the layout uses. Roles' prompts, launch handles and approval records stay on the server. Each copy can borrow independent text boxes and focus.
+- The new test sends the description through the codec, draws two different answers and finds Next on both grids. All 34 setup tests and workspace Clippy passed. The narrow sign-in scene used the same folder as the refused approval, so the two groups failed when run together. Separate projects let all 43 scenes run with no new spacing findings.
+- #268 passed verification (3,786 features), Windows GNU compilation and 5,868 Linux tests. Next verify this extraction, then connect a page per state window to the server and check the local and SSH lead starts. #269 stays open.

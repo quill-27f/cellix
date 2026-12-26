@@ -6,37 +6,7 @@
 use crate::harness::Proposal;
 use crate::harness::workflow::{Execution, StageOutcome};
 
-/// Where the person can resolve a blocked start on this machine.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum LeadHelp {
-    Terminal,
-    Agents,
-    Settings,
-}
-
-impl LeadHelp {
-    pub(crate) fn label(self) -> &'static str {
-        match self {
-            Self::Terminal => "Open terminal",
-            Self::Agents => "Open Agents",
-            Self::Settings => "Open Settings",
-        }
-    }
-}
-
-pub struct LeadIssue {
-    pub why: String,
-    pub help: Option<LeadHelp>,
-    /// It can't be told whether a lead runs: it's not said to have failed.
-    pub unsure: bool,
-}
-
-/// What a person picks among, in the order shown.
-pub const WORKFLOWS: [(&str, &str); 3] = [
-    ("single-lead", "Single lead"),
-    ("independent-review", "Lead + reviewer"),
-    ("native-design", "Lead + designer"),
-];
+pub use cellix_wire::setup::{LeadHelp, LeadIssue, WORKFLOWS};
 
 /// The workflow's name as a person reads it.
 pub fn workflow_name(proposal: &Proposal) -> String {
@@ -220,13 +190,12 @@ pub fn copy(proposal: &Proposal) -> Proposal {
 }
 
 /// A role's agent when it names none of its own: the lead's.
-pub const AS_LEAD: &str = "lead";
+pub use cellix_components::setup_page::AS_LEAD;
 
 /// What a person does about an approval record that can't be matched to its folder. Here, not
 /// in `harness_revisions`, which is built only on unix: the harness page says it on every system,
 /// and Windows didn't compile with it there.
-pub(crate) const SET_ASIDE: &str = "`cellix harness set-aside` keeps the old record aside, then approve the \
-                         harness again";
+pub use cellix_components::setup_page::SET_ASIDE;
 
 /// The kinds of work a person picks among, as the catalog names them.
 pub const KINDS: [&str; 5] = ["engineering", "ui", "science", "publication", "production"];
@@ -496,16 +465,7 @@ pub fn workflow_id(proposal: &Proposal) -> &str {
 }
 
 /// A kind of work as a person reads it.
-pub fn kind_name(id: &str) -> &str {
-    match id {
-        "engineering" => "Engineering",
-        "ui" => "UI",
-        "science" => "Science",
-        "publication" => "Publication",
-        "production" => "Production",
-        other => other,
-    }
-}
+pub use cellix_components::setup_page::kind_name;
 
 /// The built-in checks, each in a few words, with the kind of work it comes from. A check a
 /// catalog of the project's own adds is its own words, under no kind.
@@ -653,14 +613,7 @@ pub fn role_work(proposal: &Proposal, id: &str) -> String {
 }
 
 /// An agent's program as a person reads it.
-pub fn agent_name(program: &str) -> &str {
-    match program {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        "recommended" => "Recommended",
-        other => other,
-    }
-}
+pub use cellix_components::setup_page::agent_name;
 
 /// The agent a role other than the lead runs on, when the proposal names one.
 pub fn role_agent(proposal: &Proposal, id: &str) -> Option<String> {
@@ -698,11 +651,7 @@ pub fn reason(reasons: Option<&serde_json::Value>, key: &str) -> Option<String> 
 }
 
 /// Whether a reason is a guess the proposer marked as one.
-pub fn is_guess(reason: &str) -> bool {
-    reason
-        .get(..8)
-        .is_some_and(|start| start.eq_ignore_ascii_case("a guess:"))
-}
+pub use cellix_components::setup_page::is_guess;
 
 /// Tracks the saved harness in Compass, a research project as research. `reviewed`, when
 /// given, is what the person saw, which the saved file must still be.

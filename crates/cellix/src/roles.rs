@@ -102,13 +102,7 @@ fn body(text: &str) -> &str {
 }
 
 /// A file's name as a role's: words parted by `-` or `_`, the first capitalised.
-pub(crate) fn title(stem: &str) -> String {
-    let words = stem.replace(['-', '_'], " ");
-    let mut chars = words.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
+pub(crate) use cellix_components::setup_page::role_title as title;
 
 impl Source {
     /// Where a role lives, as its row in the Agents tab says it, quietly.

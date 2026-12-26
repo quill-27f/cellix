@@ -25,6 +25,7 @@ pub mod page;
 pub mod profile;
 pub mod review;
 pub mod settings;
+pub mod setup;
 pub mod state;
 mod writer;
 

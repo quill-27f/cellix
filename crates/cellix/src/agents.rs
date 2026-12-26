@@ -161,13 +161,7 @@ pub fn resume_args(name: &str, session: &str) -> Option<Vec<String>> {
     Some(args)
 }
 
-/// The mark an agent's rows carry, and its colour: the one its tab has in the side pane,
-/// Cellix's own and never a vendor's logo. A terminal is its prompt.
-pub fn mark(program: &str, theme: &Theme) -> (Icon, Rgb) {
-    let shell = program == SHELL.1;
-    let icon = crate::dock::program_icon(display_name(program), shell, false);
-    (icon, crate::dock::icon_colour(icon, theme))
-}
+pub use cellix_components::agents::mark;
 
 /// What a click in the panel lands on.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -34,3 +34,14 @@ pub fn display_name(program: &str) -> &'static str {
     let named = AGENTS.iter().find(|(_, p)| *p == program);
     named.map_or(SHELL.0, |(name, _)| name)
 }
+
+/// The mark an agent's rows carry, and its colour: the one its tab has in the side pane,
+/// Cellix's own and never a vendor's logo. A terminal is its prompt.
+pub fn mark(
+    program: &str,
+    theme: &crate::theme::Theme,
+) -> (cellix_render::Icon, cellix_render::Rgb) {
+    let shell = program == SHELL.1;
+    let icon = crate::icons::program_icon(display_name(program), shell, false);
+    (icon, crate::icons::icon_colour(icon, theme))
+}

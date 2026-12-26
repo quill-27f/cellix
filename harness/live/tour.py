@@ -3612,7 +3612,9 @@ def refused_approval_scenes(scratch, binary):
         return
     import pty
     import threading
-    root = os.path.join(scratch, "ledger")
+    # The narrow sign-in scene has already saved a harness in scratch/ledger
+    # when both groups run together. Give this approval its own project.
+    root = os.path.join(scratch, "approval", "ledger")
     os.makedirs(os.path.join(root, ".cellix"))
     env = {**os.environ, "HOME": HOME}
     cli = [os.path.abspath(binary), "harness"]

@@ -526,9 +526,9 @@ fn a_narrow_page_keeps_every_control_reachable() {
     for wanted in [
         Hit::EditObjective,
         Hit::AddCriterion,
-        Hit::Workflow("native-design"),
-        Hit::Lead(Some("codex")),
-        Hit::RoleAgent("reviewer".into(), "codex"),
+        Hit::Workflow("native-design".into()),
+        Hit::Lead(Some("codex".into())),
+        Hit::RoleAgent("reviewer".into(), "codex".into()),
         Hit::StartLead,
         Hit::SaveDraft,
         Hit::Approve,
@@ -2522,4 +2522,47 @@ fn enter_in_the_box_for_why_never_sets_an_approval_aside() {
         "set aside by Enter in the box"
     );
     crate::harness_revisions::as_before_a_restart();
+}
+
+/// Only the words and choices travel. A client draws the step and edits
+/// its own boxes without access to the project or the server's Page.
+#[test]
+fn setup_answers_draw_and_edit_independently_after_a_trip_over_the_wire() {
+    use cellix_components::setup_page::{Form, Look, lay};
+    use cellix_wire::setup::Shown;
+    let _home = Home::new();
+    let (_dir, root) = project();
+    let mut app = App::new(root, (150, 60));
+    app.run(Command::SetupProjectHarness);
+    let shown = app.setup_page.as_ref().unwrap().shown();
+    let bytes = cellix_wire::encode(&shown).unwrap();
+    let copy: Shown = cellix_wire::decode(&bytes).unwrap();
+    assert_eq!(copy, shown);
+    let mut first = Form::new(&copy);
+    let mut second = Form::new(&copy);
+    first.objective.insert("Read the invoices");
+    second.objective.insert("Check the totals");
+    for (form, own, other) in [
+        (first, "Read the invoices", "Check the totals"),
+        (second, "Check the totals", "Read the invoices"),
+    ] {
+        let theme = &app.view.theme;
+        let look = Look {
+            hover: None,
+            theme,
+            measure: &cellix_render::CellMeasure,
+        };
+        let mut grid = Grid::new(80, 44, theme.text);
+        let laid = lay(
+            Some(&mut grid),
+            cellix_render::Rect::new(0, 0, 80, 44),
+            &form.page(&copy),
+            &look,
+        );
+        let text = grid.text();
+        assert!(text.contains(own) && !text.contains(other), "{text}");
+        let (x, y) = place(&grid, "Next");
+        assert_eq!(laid.at(x, y), Some(Hit::Next));
+    }
+    assert!(app.setup_page.as_ref().unwrap().objective.text().is_empty());
 }
