@@ -2808,6 +2808,11 @@ beside the panel with no list of its own.
 A hunk of the working tree has Keep, filled, and Discard, quiet (the person's tour of 13
 December 2026: against the last commit Accept didn't say that it staged, and a rejected hunk
 couldn't be brought back). Keep stages the hunk and says so, and its heading then says Staged.
+Keep checks the exact file on disk and the index entry Review read (#270). A second press
+can only keep the same span. A partial index must match the complete base with a known
+combination of hunks. When a kept change is edited again, Review can still stage a separate
+hunk using the spans it wrote, while the base and the staged contents remain identical.
+Git compares the original blob under its index lock before writing the replacement.
 A file git changes as it's staged, by a filter, `ident` or another encoding, isn't staged by Keep:
 a hunk would go in unfiltered. Keep sends the person to stage the whole file in Source Control only
 where the attributes on disk and those staged agree and the filter has a command here. Otherwise

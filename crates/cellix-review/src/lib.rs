@@ -10,10 +10,14 @@ mod diff;
 mod git;
 pub mod harness;
 mod history;
+mod keep;
+pub use keep::ForKeep;
 mod log;
 mod look;
 mod stash;
 pub mod tasks;
+/// The staged file or the text on disk moved after Review read it.
+pub const FILE_CHANGED: &str = "The file changed; look again";
 pub mod threads;
 pub mod todos;
 pub mod unkept;

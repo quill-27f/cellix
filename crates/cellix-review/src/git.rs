@@ -1379,7 +1379,7 @@ fn filter_is_set_up(root: &Path, name: &str) -> Option<bool> {
 /// is on disk would go in as it is, a secret a filter takes out with it. Staging the whole file
 /// goes by the attributes on disk, so the person is sent there only where those and the staged
 /// ones agree and the filter has a command here; else that could stage the secret too.
-fn unfiltered(root: &Path, path: &Path) -> Result<(), String> {
+pub(crate) fn unfiltered(root: &Path, path: &Path) -> Result<(), String> {
     let unsaid =
         "Git doesn't say whether it filters this file; check its Git attributes before staging";
     let disk = attributes(root, path, false).ok_or(unsaid)?;

@@ -8,9 +8,9 @@ use cellix_lang::{Registry, Token};
 use cellix_render::Rgb;
 use cellix_review::tasks::Waiting;
 use cellix_review::{
-    Change, FileDiff, Turn, changed_between, changed_files, changed_from, changed_since, commit,
-    head_text, hunk_patch, numstat, numstat_between, rank_changes, stage_patch, staged_count,
-    staged_tree, text_at, turns,
+    Change, FileDiff, ForKeep, Turn, changed_between, changed_files, changed_from, changed_since,
+    commit, head_text, numstat, numstat_between, rank_changes, staged_count, staged_tree, text_at,
+    turns,
 };
 
 #[cfg(test)]
@@ -28,6 +28,7 @@ use crate::theme::{KindColours, Theme};
 /// `cellix_components::review::View`; this reads git into it.
 pub struct Review {
     view: View<Token>,
+    keep: Option<ForKeep>,
     /// A file to show once the changes have been read.
     wanted: Option<PathBuf>,
     registry: Rc<Registry>,
@@ -79,7 +80,7 @@ struct Reading {
     staged: usize,
     staged_tree: Option<String>,
     /// The file that was selected, with its two sides.
-    file: Option<(PathBuf, String, String)>,
+    file: Option<(PathBuf, String, String, Option<ForKeep>)>,
     waiting: Vec<Waiting>,
     authors: HashMap<PathBuf, Vec<String>>,
     agent_order: Vec<String>,
@@ -156,11 +157,11 @@ impl Reading {
                 Some(commit) => text_at(root, commit, &path),
                 None => head_text(root, &path),
             };
-            let new = match until {
-                Some(until) => text_at(root, until, &path),
-                None => std::fs::read_to_string(root.join(&path)).unwrap_or_default(),
+            let (new, keep) = match until {
+                Some(until) => (text_at(root, until, &path), None),
+                None => ForKeep::read(root, &path),
             };
-            (path, old, new)
+            (path, old, new, keep)
         });
         // What agents in worktrees of their own changed there, read beside the project's
         // own changes: only against the last commit, as who changed what is.
@@ -242,6 +243,7 @@ impl Review {
             commit_draft: None,
             revision: 0,
             reads: 0,
+            keep: None,
         };
         review.refresh();
         review
@@ -300,6 +302,7 @@ impl Review {
             commit_draft: None,
             revision: 0,
             reads: 0,
+            keep: None,
         };
         review.reload_proposal();
         review.proposal = Some(vec![false; review.diff.hunks.len()]);
@@ -411,15 +414,26 @@ impl Review {
         self.selected = current
             .and_then(|p| self.changes.iter().position(|c| picked(c) == p))
             .unwrap_or(0);
-        let Some((path, old, new)) = reading.file else {
+        let Some((path, old, new, keep)) = reading.file else {
             self.load();
             return;
         };
         if self.is_unnameable() || self.current_path() != Some(path.as_path()) {
             // The selection moved while this was being read.
             self.load();
-        } else if old != self.old || new != self.new || self.diff.rows.is_empty() {
-            self.show_file(&path, old, new);
+        } else {
+            self.note_keep(keep);
+            if old != self.old || new != self.new || self.diff.rows.is_empty() {
+                self.show_file(&path, old, new);
+            }
+        }
+    }
+
+    fn note_keep(&mut self, keep: Option<ForKeep>) {
+        if self.keep != keep {
+            self.keep_generation += 1;
+            self.presence = keep.as_ref().map(ForKeep::presence);
+            self.keep = keep;
         }
     }
 
@@ -488,7 +502,11 @@ impl Review {
                     Some(commit) => text_at(&self.root, &commit, &path),
                     None => head_text(&self.root, &path),
                 };
-                let new = std::fs::read_to_string(self.root.join(&path)).unwrap_or_default();
+                let (new, keep) = match self.until.as_deref() {
+                    Some(until) => (text_at(&self.root, until, &path), None),
+                    None => ForKeep::read(&self.root, &path),
+                };
+                self.note_keep(keep);
                 (old, new)
             }
         };
@@ -530,9 +548,23 @@ impl Review {
             return Err(cellix_review::UNNAMEABLE.into());
         }
         let path = self.current_path().ok_or("No file selected")?.to_path_buf();
-        let hunk = self.diff.hunks.get(hunk).ok_or("No such change")?;
-        let patch = hunk_patch(&path, &self.old, &self.new, hunk);
-        stage_patch(&self.root, &path, &patch)?;
+        let view = &self.view;
+        let mut kept = None;
+        let shown = self.keep.as_mut().ok_or(cellix_review::FILE_CHANGED)?;
+        shown.stage(&view.root, &path, &view.new, |held| {
+            let (text, next) = cellix_wire::staging::Kept::prepare(
+                view.previous_keep(),
+                &view.old,
+                &view.new,
+                &view.diff.hunks,
+                hunk,
+                held,
+            )?;
+            kept = next;
+            Some(text)
+        })?;
+        self.view.presence = Some(shown.presence());
+        self.kept_file = kept.map(|k| (path, k));
         self.staged = staged_count(&self.root);
         self.staged_tree = staged_tree(&self.root);
         Ok(())

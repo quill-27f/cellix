@@ -27943,6 +27943,11 @@ impl App {
             Some(Hit::AcceptProposal | Hit::RejectProposal) => {}
             Some(Hit::Accept(hunk)) => {
                 let result = review.accept(hunk);
+                if matches!(&result, Err(e) if e == cellix_review::FILE_CHANGED) {
+                    review.refresh_later();
+                    self.say(cellix_review::FILE_CHANGED);
+                    return;
+                }
                 // Keep says what it did: against the last commit it wasn't clear that Accept
                 // staged anything.
                 self.say(match result {
@@ -41985,6 +41990,148 @@ mod tests {
                 .lines()
                 .position(|l| l.contains("No changes to review"));
             assert_eq!(title, Some(usize::from(y) - 2), "{}", grid.text());
+        }
+    }
+
+    #[test]
+    fn keep_after_another_kept_change_was_edited_again_preserves_the_staged_version() {
+        let (dir, mut app, _) = two_hunks();
+        let file = dir.path().join("list.txt");
+        let shown = fs::read_to_string(&file).unwrap();
+        let (x, y) = find(&screen(&app), "[Keep]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        let staged = || cellix_review::index_text(dir.path(), Path::new("list.txt"));
+        assert_eq!(staged(), shown.replace("CHANGED 20", "line 20"));
+        let revised = shown.replace("CHANGED 5", "revised\nCHANGED 5");
+        fs::write(&file, &revised).unwrap();
+        app.review.as_mut().unwrap().refresh();
+        let draw = screen(&app);
+        let y = (0..draw.height())
+            .rev()
+            .find(|&y| draw.row_text(y).contains("[Keep]"))
+            .unwrap();
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert_eq!(staged(), shown, "{}", app.message.borrow());
+        assert_eq!(fs::read_to_string(&file).unwrap(), revised);
+        let grid = screen(&app);
+        assert!(grid.text().contains("Staged"), "{}", grid.text());
+    }
+
+    /// Two blocks that read the same, the first changed, open in Review.
+    fn same_blocks() -> (TempDir, App, String, String) {
+        let (dir, _) = project();
+        let block = "a\nb\nc\nOLD\nd\ne\nf\n";
+        let old = format!("one\n{block}two\nthree\n{block}four\n");
+        let new = old.replacen("OLD", "NEW", 1);
+        fs::write(dir.path().join("list.txt"), &old).unwrap();
+        git(dir.path(), &["init", "-q"]);
+        git(dir.path(), &["config", "user.email", "t@example.com"]);
+        git(dir.path(), &["config", "user.name", "Tester"]);
+        git(dir.path(), &["add", "."]);
+        git(dir.path(), &["commit", "-q", "-m", "base"]);
+        fs::write(dir.path().join("list.txt"), &new).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (120, 40));
+        settle_disk(&mut app);
+        app.run(Command::OpenDiff);
+        assert!(screen(&app).text().contains("[Keep]"));
+        (dir, app, old, new)
+    }
+
+    /// Keep stages the block the person saw, pressed twice before the window shows the first
+    /// press and again after, and never the other one that reads the same, which would be in
+    /// the commit and in no file (codex-review on #134's Keep).
+    #[test]
+    fn keep_pressed_twice_never_stages_the_other_block_that_reads_the_same() {
+        let (dir, mut app, _, new) = same_blocks();
+        let staged = || cellix_review::index_text(dir.path(), Path::new("list.txt"));
+        let (x, y) = find(&screen(&app), "[Keep]");
+        for _ in 0..2 {
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            assert_eq!(staged(), new);
+        }
+        let text = screen(&app).text();
+        assert!(
+            text.contains("Staged")
+                && !text.contains("[Keep]")
+                && text.contains("This file is staged.")
+                && !text.contains("Keep what you want"),
+            "{text}"
+        );
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert_eq!(staged(), new);
+    }
+
+    /// The same in two windows, each still showing Keep: the second press finds the index is no
+    /// longer what it drew, and stages nothing.
+    #[test]
+    fn keep_pressed_in_two_windows_stages_the_block_once() {
+        let (dir, mut one, _, new) = same_blocks();
+        let mut two = App::new(dir.path().to_path_buf(), (120, 40));
+        settle_disk(&mut two);
+        two.run(Command::OpenDiff);
+        let staged = || cellix_review::index_text(dir.path(), Path::new("list.txt"));
+        let (x, y) = find(&screen(&one), "[Keep]");
+        assert_eq!(find(&screen(&two), "[Keep]"), (x, y));
+        one.handle(mouse(MouseKind::Left, x + 1, y));
+        assert_eq!(staged(), new);
+        two.handle(mouse(MouseKind::Left, x + 1, y));
+        assert_eq!(staged(), new);
+        assert_eq!(&*two.message.borrow(), cellix_review::FILE_CHANGED);
+    }
+
+    /// Keep on one change and then on another, with nothing drawn between, stages both: the
+    /// index changed by the person's own press.
+    #[test]
+    fn keep_on_two_changes_before_a_redraw_stages_both() {
+        let (dir, mut app, old, _) = same_blocks();
+        let new = old.replace("OLD", "NEW");
+        fs::write(dir.path().join("list.txt"), &new).unwrap();
+        // Closed and opened again, it reads the file as it is now.
+        app.run(Command::OpenDiff);
+        app.run(Command::OpenDiff);
+        settle_disk(&mut app);
+        let grid = screen(&app);
+        let keeps: Vec<(u16, u16)> = (0..grid.height())
+            .filter_map(|y| {
+                let row = grid.row_text(y);
+                let at = row.find("[Keep]")?;
+                Some((row[..at].chars().count() as u16, y))
+            })
+            .collect();
+        assert_eq!(keeps.len(), 2, "{}", grid.text());
+        for (x, y) in keeps {
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+        }
+        let staged = cellix_review::index_text(dir.path(), Path::new("list.txt"));
+        assert_eq!(staged, new, "{}", app.message.borrow());
+    }
+
+    /// Keep pressed on a change that has left the disk, before Review has read that, stages
+    /// nothing and says so, whether or not it looks any different; and so does one on what's
+    /// staged as it was, once something else staged the file.
+    #[test]
+    fn keep_on_what_changed_on_disk_or_in_the_index_stages_nothing() {
+        type Change = fn(&Path, &str);
+        let on_disk: Change = |dir, new| {
+            fs::write(dir.join("list.txt"), new.replace("NEW", "NEWER")).unwrap();
+        };
+        let ending: Change = |dir, new| {
+            fs::write(dir.join("list.txt"), new.replace("NEW\n", "NEW\r\n")).unwrap();
+        };
+        let index: Change = |dir, new| {
+            fs::write(dir.join("list.txt"), new.replace("NEW", "NEWER")).unwrap();
+            git(dir, &["add", "list.txt"]);
+            fs::write(dir.join("list.txt"), new).unwrap();
+        };
+        for change in [on_disk, ending, index] {
+            let (dir, mut app, _, new) = same_blocks();
+            let staged = || cellix_review::index_text(dir.path(), Path::new("list.txt"));
+            let (x, y) = find(&screen(&app), "[Keep]");
+            change(dir.path(), &new);
+            let before = staged();
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            assert_eq!(staged(), before);
+            assert_eq!(&*app.message.borrow(), cellix_review::FILE_CHANGED);
         }
     }
 

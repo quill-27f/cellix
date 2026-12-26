@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 878 if CELLS else 902
+SCENES_IN_ALL = 885 if CELLS else 909
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6503,6 +6503,26 @@ with scene_home.tour_root(binary) as made:
                                          ["wait", 0.6]],
                                   os.path.join(where, "src/queue.rs"), size=f"{wide}x40", cwd=where,
                                   env=env, **({"background": "eff1f5"} if light else {}))
+    # Keep one of two equal blocks in a disposable repository (#270).
+    for light in (False, True):
+        name = "108-frame-review-kept" + ("-light" if light else "")
+        with tempfile.TemporaryDirectory(prefix="cx") as scratch:
+            cache = os.path.realpath(scratch)
+            where = os.path.join(cache, "queue")
+            os.makedirs(where)
+            path = os.path.join(where, "queue.txt")
+            block = "Check state\nRead queue\nTake item\nProcess item\nSave result\nUpdate count\nCheck again\n"
+            original = "VecDeque\n\nPrimary\n" + block + "\nSecondary\n" + block
+            with open(path, "w") as f:
+                f.write(original)
+            git(where, "init", "-q")
+            git(where, "add", "queue.txt")
+            git(where, "commit", "-qm", "Start")
+            with open(path, "w") as f:
+                f.write(original.replace("Process item", "Process first item", 1))
+            shoot(name, [*review, ["until", "Keep"], ["wait", 0.6], ["click", *ON("Keep")],
+                         ["until", "Staged"], ["wait", 0.6]], path, size="140x40",
+                  cwd=where, env=in_shell(cache), **({"background": "eff1f5"} if light else {}))
     # A secondary press on a web address a terminal printed: the link's menu under the
     # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
     # the address apart, so only the output names it whole.

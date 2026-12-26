@@ -365,6 +365,7 @@ fn row_lines(row: &Row) -> usize {
 /// that changed under the pointer doesn't hand the press to another (0.39.2).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HunkSeen {
+    keep_generation: u64,
     path: PathBuf,
     proposal: bool,
     place: (usize, usize, usize, usize),
@@ -420,6 +421,10 @@ pub struct View<K> {
     pub selected: usize,
     /// First file shown below the list heading in a state window.
     pub first_file: usize,
+    /// External changes to the staged file invalidate buttons still in flight.
+    pub keep_generation: u64,
+    pub kept_file: Option<(PathBuf, cellix_wire::staging::Kept)>,
+    pub presence: Option<(bool, bool)>,
     pub diff: FileDiff,
     pub old: String,
     pub new: String,
@@ -536,6 +541,9 @@ impl<K> View<K> {
             changes: Vec::new(),
             selected: 0,
             first_file: 0,
+            keep_generation: 0,
+            kept_file: None,
+            presence: None,
             diff: FileDiff::default(),
             old: String::new(),
             new: String::new(),
@@ -587,6 +595,7 @@ impl<K: Copy> View<K> {
             text.split_inclusive('\n').skip(start).take(len).collect()
         };
         Some(HunkSeen {
+            keep_generation: self.keep_generation,
             path: self.current_path()?.to_path_buf(),
             proposal: self.is_proposal(),
             place: (h.old_start, h.old_len, h.new_start, h.new_len),
@@ -759,17 +768,26 @@ impl<K: Copy> View<K> {
 
     /// Whether a hunk's new text is in `index`, the file as staged.
     pub fn staged_in(&self, hunk: usize, index: &str) -> bool {
-        let Some(h) = self.diff.hunks.get(hunk) else {
+        use cellix_wire::staging::{Kept, Stands};
+        if index.is_empty()
+            && self.new.is_empty()
+            && self.presence.is_some_and(|(disk, staged)| disk != staged)
+        {
             return false;
-        };
-        if index == self.new {
-            return true;
         }
-        let lines: Vec<&str> = self.new.split_inclusive('\n').collect();
-        let block = lines[h.new_start..h.new_start + h.new_len].concat();
-        let old_lines: Vec<&str> = self.old.split_inclusive('\n').collect();
-        let before = old_lines[h.old_start..h.old_start + h.old_len].concat();
-        !block.is_empty() && index.contains(&block) && !index.contains(&before)
+        Kept::location(
+            self.previous_keep(),
+            &self.old,
+            &self.new,
+            &self.diff.hunks,
+            hunk,
+            index,
+        ) == Stands::Staged
+    }
+
+    pub fn previous_keep(&self) -> Option<&cellix_wire::staging::Kept> {
+        let (file, kept) = self.kept_file.as_ref()?;
+        (self.current_path()? == file).then_some(kept)
     }
 
     pub fn list_rows(&self) -> Vec<ListRow> {
@@ -1217,6 +1235,15 @@ impl<K: Copy> View<K> {
         // commit, from the palette's own command, which the page names.
         if self.base.is_some() || self.until.is_some() {
             return "That's every change here.".to_string();
+        }
+        if self.fixed.is_none()
+            && !self.is_proposal()
+            && self.staged > 0
+            && self.presence.is_some_and(|(disk, staged)| disk == staged)
+            && let Some(path) = self.current_path()
+            && (self.index)(&self.root, path) == self.new
+        {
+            return "This file is staged. Choose Git: Commit Staged Changes in the palette.".into();
         }
         match &self.fixed {
             None => {

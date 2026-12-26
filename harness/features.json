@@ -26788,5 +26788,89 @@
     "title": "Long paths preserve the filename and status in the Review list (#434)",
     "test": "review_keeps_the_filename_and_status_on_a_long_row",
     "passes": true
+  },
+  {
+    "id": "keep-twin",
+    "milestone": 17,
+    "title": "Pressing Keep twice stages only the selected copy and the footer points to Commit (#270)",
+    "test": "keep_pressed_twice_never_stages_the_other_block_that_reads_the_same",
+    "passes": true
+  },
+  {
+    "id": "keep-twin-windows",
+    "milestone": 17,
+    "title": "Two windows keeping the same block cannot stage an identical block elsewhere (#270)",
+    "test": "keep_pressed_in_two_windows_stages_the_block_once",
+    "passes": true
+  },
+  {
+    "id": "keep-shift",
+    "milestone": 17,
+    "title": "A change below an insertion goes to its exact position in the index (#270)",
+    "test": "a_hunk_is_placed_past_the_ones_staged_above_it",
+    "passes": true
+  },
+  {
+    "id": "keep-before-redraw",
+    "milestone": 17,
+    "title": "Two different hunks can be kept before a redraw (#270)",
+    "test": "keep_on_two_changes_before_a_redraw_stages_both",
+    "passes": true
+  },
+  {
+    "id": "keep-stale",
+    "milestone": 17,
+    "title": "A change to the disk or index after Review was drawn refuses Keep (#270)",
+    "test": "keep_on_what_changed_on_disk_or_in_the_index_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "keep-again",
+    "milestone": 17,
+    "title": "After editing a kept hunk again, another Keep preserves the staged version (#270)",
+    "test": "keep_after_another_kept_change_was_edited_again_preserves_the_staged_version",
+    "passes": true
+  },
+  {
+    "id": "keep-unrelated",
+    "milestone": 17,
+    "title": "Unrelated index text cannot anchor a hunk (#270)",
+    "test": "unrelated_staged_text_is_never_an_anchor_for_a_hunk",
+    "passes": true
+  },
+  {
+    "id": "keep-presence",
+    "milestone": 17,
+    "title": "Keeping a deletion distinguishes an empty file from an absent one (#270)",
+    "test": "keep_distinguishes_deletion_from_an_empty_file_at_both_ends",
+    "passes": true
+  },
+  {
+    "id": "keep-exact-path",
+    "milestone": 17,
+    "title": "Keep uses the literal name in a subfolder and preserves line endings (#270)",
+    "test": "keeping_a_change_in_a_subfolder_uses_its_literal_name_and_exact_bytes",
+    "passes": true
+  },
+  {
+    "id": "keep-lock",
+    "milestone": 17,
+    "title": "Keep respects Git’s index lock and preserves other entries (#270)",
+    "test": "keep_leaves_an_existing_git_lock_and_unrelated_index_entries_alone",
+    "passes": true
+  },
+  {
+    "id": "keep-during",
+    "milestone": 17,
+    "title": "A change to the index during Keep prevents the write (#270)",
+    "test": "keep_rechecks_the_index_after_preparing_the_replacement",
+    "passes": true
+  },
+  {
+    "id": "keep-crlf",
+    "milestone": 17,
+    "title": "Keep refuses a line ending conversion that would stage different bytes (#270)",
+    "test": "keep_refuses_a_line_ending_conversion_instead_of_storing_raw_bytes",
+    "passes": true
   }
 ]
