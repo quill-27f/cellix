@@ -800,9 +800,9 @@ impl Core {
         if self.ended.is_none() {
             self.greet(now);
             self.arrive();
-            let clock = self.app.state_clock();
+            let app = &self.app;
             for link in self.clients.iter_mut().filter_map(|c| c.state.as_mut()) {
-                link.reached(clock);
+                link.reached(|| app.state_clock());
             }
             self.hear();
             self.settle_stops(now);
@@ -1674,7 +1674,7 @@ impl Core {
         let greeting = conn.receipt();
         greeting.watch();
         if let Some(link) = link.as_mut() {
-            link.named(&greeting, self.app.state_clock());
+            link.named(&greeting, || self.app.state_clock());
         }
         let client = Client {
             linger: false,
@@ -3257,7 +3257,7 @@ impl Core {
             if matches!(msg, ServerMsg::Snapshot(_) | ServerMsg::Delta(_))
                 && let Some(link) = client.state.as_mut()
             {
-                link.named(&client.conn.receipt(), app.state_clock());
+                link.named(&client.conn.receipt(), || app.state_clock());
             }
         }
     }

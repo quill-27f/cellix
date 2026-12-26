@@ -384,7 +384,7 @@ impl TreeLink {
     }
 
     /// What was made is the connection's now, and `receipt` says what becomes of it.
-    pub fn named(&mut self, receipt: &cellix_wire::Receipt, clock: Instant) {
+    pub fn named(&mut self, receipt: &cellix_wire::Receipt, clock: impl FnOnce() -> Instant) {
         if matches!(self.naming, Naming::Made) {
             receipt.watch();
             self.naming = Naming::Sent(receipt.clone());
@@ -392,12 +392,14 @@ impl TreeLink {
         }
     }
 
-    /// The question's time begins at `clock`, if what first named it has been written.
-    pub fn reached(&mut self, clock: Instant) {
+    /// The question's time begins now, if what first named it has been written. `clock` is read
+    /// only once that's seen: read before, the loop's own wait in between would count as time
+    /// the question stood there (codex-review on ed248348f).
+    pub fn reached(&mut self, clock: impl FnOnce() -> Instant) {
         if let Naming::Sent(receipt) = &self.naming
             && receipt.went() == cellix_wire::Went::Written
         {
-            self.question_sent = Some(clock);
+            self.question_sent = Some(clock());
             self.naming = Naming::Settled;
         }
     }
@@ -551,41 +553,53 @@ mod tests {
         use cellix_wire::{Receipt, Went};
         let start = Instant::now();
         let at = |ms| start + Duration::from_millis(ms);
+        // Read while nothing is written, a clock would count the wait that follows.
+        let never = || -> Instant { panic!("the clock was read before it was written") };
         let waits = || Receipt::new(Went::Waiting);
         let mut link = TreeLink::new(true);
-        let [first, again, other, failed] = [(); 4].map(|()| waits());
+        let [first, again, late, other, failed] = [(); 5].map(|()| waits());
         link.told(7);
-        link.named(&first, at(0));
-        link.reached(at(10));
+        link.named(&first, never);
+        link.reached(never);
         assert_eq!(link.sent(7), None, "it waits");
         link.told(7);
-        link.named(&again, at(20));
+        link.named(&again, never);
         first.settle(Went::Written);
-        link.reached(at(30));
-        assert_eq!(link.sent(7), Some(at(30)));
+        let mut read = 0;
+        for ms in [30, 40] {
+            link.reached(|| {
+                read += 1;
+                at(ms)
+            });
+        }
+        assert_eq!((link.sent(7), read), (Some(at(30)), 1), "read once");
         again.settle(Went::Written);
         link.told(7);
-        link.named(&again, at(40));
-        link.reached(at(50));
+        link.named(&again, never);
+        link.reached(never);
         assert_eq!(link.sent(7), Some(at(30)), "not begun anew");
 
-        let late = waits();
         link.told(8);
-        link.named(&late, at(60));
+        link.named(&late, never);
         link.told(9);
-        link.named(&other, at(70));
+        link.named(&other, never);
         late.settle(Went::Written);
-        link.reached(at(80));
+        link.reached(never);
         assert_eq!((link.sent(8), link.sent(9)), (None, None));
         other.settle(Went::Written);
-        link.reached(at(90));
+        link.reached(|| at(90));
         assert_eq!(link.sent(9), Some(at(90)));
 
         link.told(10);
-        link.named(&failed, at(100));
+        link.named(&failed, never);
         failed.settle(Went::Failed);
-        link.reached(at(110));
+        link.reached(never);
         assert_eq!(link.sent(10), None);
+
+        // Written before it's handed over, as over a direct connection.
+        link.told(11);
+        link.named(&Receipt::new(Went::Written), || at(110));
+        assert_eq!(link.sent(11), Some(at(110)));
     }
 
     /// A folder with 2,000 folders in it, each with one more, goes: the server looks over

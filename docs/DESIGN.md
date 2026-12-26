@@ -9042,9 +9042,10 @@ A picture waits by reference, and the writer deflates it for a remote link.
 A client with 1 MiB unsent is behind. Nothing that can be made later is begun for it: no
 frame, no state batch, no summary. One that's begun goes in whole. As it comes under the mark
 the loop is woken, and it's drawn for as things are then, its summary before its screen. What's said once (a clipboard, an
-answer, a file's reply) always goes in, with the state route's replies and copies that wait for
-a batch counted before each thing it asks is done; past a largest message and 1 MiB of these
-the client is let go of, and nothing more it sent is done.
+answer, a file's reply) always goes in. Past a largest message and 1 MiB of it the client is
+let go of, and nothing more it sent is done. The state route's answers and changes that wait
+for a batch count too, before each thing it asks is done; what programs copied for it joins
+them as its batch is due.
 
 A write fails if it takes no byte for 5 s, so a slow reader that gets on is kept. `Conn::gone`
 knows it at once, before a receipt says so. A question's 300 ms on a window that can't say how
