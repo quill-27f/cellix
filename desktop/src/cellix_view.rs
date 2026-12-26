@@ -1114,6 +1114,7 @@ impl CellixView {
                 self.offer_measure = Some((key, measure));
             }
             let measure = &self.offer_measure.as_ref().unwrap().1;
+            offer::clear_overlap(grid, measure, &mut shown);
             let machine = self.offer_machine.as_deref();
             let placed = match (&self.welcome, self.offer_restarted) {
                 (Some(welcome), true) => {

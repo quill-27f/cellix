@@ -2142,7 +2142,11 @@ exec sh -c "$1""#,
         at
     };
 
-    let words = until(&mut app, &|w| buttons(w, "Stop…").len() == 2);
+    // The server list and workspace discovery arrive separately. The Refresh
+    // row moves both Stop buttons down, so take their positions once it's there.
+    let words = until(&mut app, &|w| {
+        has(w, "Refresh") && buttons(w, "Stop…").len() == 2
+    });
     assert!(has(&words, "Running servers"), "{words:?}");
     assert!(has(&words, "orchard") && has(&words, "notes"), "{words:?}");
     // Where the line is too long, the folder is cut from its start, so its name stays.

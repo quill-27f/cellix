@@ -36724,8 +36724,15 @@ impl App {
         });
         // Where there are pixels, the details end the bar's one gap before its items, or
         // before the machine's name where the bar of workspaces put it there.
-        let edge =
-            (self.end_items()).map(|e| e.words_end - f32::from(self.view.status_room.get().1));
+        // The restart offer sits before the icons placed by end_items. Leave the
+        // same gap before its first letter as between the file details.
+        let update = self.status_update();
+        let edge = self.end_items().map(|e| {
+            let right = update.map_or(e.words_end, |(at, _)| {
+                f32::from(at) + 1.0 - self.view.measure.width("   ", STATUS_FONT)
+            });
+            right - f32::from(self.view.status_room.get().1)
+        });
         let end = edge.map_or_else(
             || {
                 self.status_tail()
@@ -37083,7 +37090,7 @@ impl App {
         if let Some(chip) = self.zoom_chip(y) {
             item(grid, first, chip, "Zoom");
         }
-        if let Some(spot) = self.status_update() {
+        if let Some(spot) = update {
             let first = grid.painted_so_far();
             let chip = self.draw_status_update(grid, spot, y);
             item(grid, first, chip, "Restart Server");

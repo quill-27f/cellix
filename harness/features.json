@@ -25992,5 +25992,27 @@
     "test": "desktop_says_why_a_connected_workspace_in_a_box_has_no_numbers_and_opens_it",
     "passes": true,
     "where": "desktop"
+  },
+  {
+    "id": "desktop-one-server-restart",
+    "milestone": 17,
+    "title": "Desktop leaves the server's Restart Server action alone even when its full label fits only in the painted status bar",
+    "test": "a_restart_painted_by_the_server_is_the_only_offer_on_the_bar",
+    "passes": true,
+    "where": "desktop"
+  },
+  {
+    "id": "server-stalled-window",
+    "milestone": 17,
+    "title": "While one window stops reading replies, another can type and the first receives its answers in order when it resumes",
+    "test": "a_window_that_reads_nothing_holds_up_no_other_and_loses_nothing",
+    "passes": true
+  },
+  {
+    "id": "server-stalled-stop",
+    "milestone": 17,
+    "title": "The server waits once for all stalled windows on shutdown and says goodbye to a window that reads",
+    "test": "a_stop_waits_for_no_stalled_window_in_turn",
+    "passes": true
   }
 ]

@@ -577,6 +577,7 @@ pub(super) fn scene(ctx: &Context, scene: &str) -> std::io::Result<Desktop> {
         | "bar-hover-light"
         | "bar-hover-dark"
         | "offer-dark"
+        | "offer-installed-dark"
         | "offer-hover-light"
         | "offer-narrow-dark"
         | "offer-again-dark"
@@ -969,6 +970,26 @@ if __name__ == "__main__":
             // shown, so there's no item of the server's to wait for (#109).
             if scene == "offer-hover-light" {
                 *POINT_AT.lock().unwrap() = Some(crate::cellix_view::offer::PRESS);
+            }
+            if scene == "offer-installed-dark" {
+                // Both Desktop and the running server know about the update. Wait for
+                // the server's own action before capturing the bottom bar.
+                let program = std::fs::File::open(root.join("installed"))?;
+                let client = &mut app.tabs[0].client;
+                let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+                while !client
+                    .visual_view()
+                    .and_then(|v| v.grid())
+                    .is_some_and(|grid| {
+                        grid.regions()
+                            .iter()
+                            .any(|r| r.label.as_deref() == Some(crate::cellix_view::offer::PRESS))
+                    })
+                {
+                    assert!(std::time::Instant::now() < until, "no server update offer");
+                    program.set_modified(std::time::SystemTime::now())?;
+                    settle(ctx, client);
+                }
             }
             // After the offer's restart, an older window started its Cellix's server again:
             // said in the offer's place.

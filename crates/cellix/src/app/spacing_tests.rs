@@ -40,6 +40,35 @@ fn screen(app: &App) -> Grid {
     grid
 }
 
+#[test]
+fn file_details_leave_the_restart_action_clear_on_the_painted_bar() {
+    let (dir, mut app) = project((150, 40));
+    app.open(&dir.path().join("alpha.txt")).unwrap();
+    app.installed.newer = Some("0.99.0".into());
+    for desktop in [false, true] {
+        app.view.desktop = desktop;
+        let grid = screen(&app);
+        let row = grid.height() - 1;
+        let position = |words: &str, right: bool| {
+            grid.paint_on_row(row)
+                .find_map(|p| match p {
+                    Paint::Text {
+                        text,
+                        x,
+                        align_right,
+                        ..
+                    } if text.contains(words) && *align_right == right => Some(px(*x)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {words} on {:?}", grid.row_text(row)))
+        };
+        let end = position("UTF-8", true);
+        let start = position("0.99.0", false);
+        assert!(start - end >= 8.0, "desktop={desktop}: {end} to {start}");
+        assert!(position("Restart Server", false) > start);
+    }
+}
+
 fn mouse(kind: MouseKind, x: u16, y: u16) -> Event {
     Event::Mouse(MouseEvent {
         kind,

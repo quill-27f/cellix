@@ -100,4 +100,10 @@ def seed_tex(cache, home):
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory(prefix="cx-visual-", dir="/tmp") as root:
         private_home(root)
+        if "--visual=offer-installed-dark" in sys.argv:
+            # The first look only records the stamp. The scene touches it after opening.
+            program = Path(root) / "installed"
+            program.write_text("#!/bin/sh\necho cellix 0.99.0\n")
+            program.chmod(0o700)
+            os.environ["CELLIX_INSTALLED_FOR_TEST"] = str(program)
         sys.exit(subprocess.call(sys.argv[1:]))

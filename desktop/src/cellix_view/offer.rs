@@ -85,9 +85,53 @@ pub(crate) fn place_note(grid: &Grid, measure: &dyn Measure, words: &[String]) -
     place_with(grid, measure, words, "")
 }
 
+/// Until the first restart, an older server can still lay out file details
+/// under its restart button. Omit just the colliding runs in the displayed
+/// copy. Keep the server's button, its hit area and the original frame intact.
+pub(crate) fn clear_overlap(grid: &Grid, measure: &dyn Measure, shown: &mut Option<Grid>) {
+    let Some(button) = grid
+        .regions()
+        .iter()
+        .find(|r| r.kind == RegionKind::StatusItem && r.label.as_deref() == Some(PRESS))
+    else {
+        return;
+    };
+    let Some(row) = grid.height().checked_sub(grid.foot.max(1)) else {
+        return;
+    };
+    for (index, paint) in grid.indexed_paint_on_row(row) {
+        if index >= button.paint.0 as usize {
+            break;
+        }
+        if let Paint::Text {
+            align_right: true,
+            x,
+            text,
+            font,
+            ..
+        } = paint
+            && !text.is_empty()
+            && *x > button.bounds.x
+            && *x - cellix_render::units(measure.width(text, *font))
+                < button.bounds.x + button.bounds.w
+        {
+            let copy = shown.get_or_insert_with(|| grid.clone());
+            if let Paint::Text { text, .. } = &mut copy.paint[index] {
+                text.clear();
+            }
+        }
+    }
+}
+
 fn place_with(grid: &Grid, measure: &dyn Measure, words: &[String], press: &str) -> Option<Placed> {
     let y = grid.height().checked_sub(grid.foot.max(1))?;
-    if grid.row_text(y).contains(PRESS) {
+    // A proportional label can fit on the bar even when the cells underneath
+    // hold only its first few letters. Older servers can send just the cells.
+    if grid.row_text(y).contains(PRESS)
+        || grid
+            .paint_on_row(y)
+            .any(|p| matches!(p, Paint::Text { text, .. } if text == PRESS))
+    {
         return None;
     }
     let used = used(grid, measure, y);
@@ -418,6 +462,56 @@ mod tests {
         fn in_cells(&self) -> bool {
             false
         }
+    }
+
+    #[test]
+    fn a_restart_painted_by_the_server_is_the_only_offer_on_the_bar() {
+        let mut grid = bar("main", "@");
+        let said = "Cellix 0.39.0 installed · ";
+        // As in App::draw_status_update, both labels share a span measured in the
+        // proportional font. Only the painted text has room for the whole action.
+        let end = 116;
+        let start = end - Narrow.width(&format!("{said}{PRESS}"), STATUS_FONT).ceil() as u16;
+        let cell = grid.label_at(start.into(), start, 2, said, Style::default(), end, 90);
+        let x = f32::from(start) + Narrow.width(said, STATUS_FONT);
+        grid.label_at(x, cell, 2, PRESS, Style::default(), end, 90);
+        assert!(!grid.row_text(2).contains(PRESS));
+        assert!(
+            grid.paint_on_row(2)
+                .any(|p| matches!(p, Paint::Text { text, .. } if text == PRESS))
+        );
+        assert_eq!(place(&grid, &Narrow, &words("0.39.0", None)), None);
+        assert_eq!(place_note(&grid, &Narrow, &again("0.38.0", None)), None);
+    }
+
+    #[test]
+    fn an_old_servers_file_details_never_cover_its_restart_button() {
+        let mut grid = bar("main", "@");
+        let placed = place(&grid, &CellMeasure, &words("0.39.0", None)).unwrap();
+        let label = |grid: &mut Grid, end: u16| {
+            grid.label_right_at(end.into(), end, 2, "Ln 1, Col 1", Style::default(), 90);
+        };
+        label(&mut grid, placed.at - 1);
+        label(&mut grid, placed.end);
+        draw(
+            &mut grid,
+            &CellMeasure,
+            &placed,
+            (Rgb(1, 2, 3), Rgb(4, 5, 6)),
+            false,
+        );
+        let mut shown = None;
+        clear_overlap(&grid, &CellMeasure, &mut shown);
+        let shown = shown.unwrap();
+        let labels = |g: &Grid, word: &str| {
+            g.paint_on_row(2)
+                .filter(|p| matches!(p, Paint::Text {text, ..} if text == word))
+                .count()
+        };
+        assert_eq!(labels(&grid, "Ln 1, Col 1"), 2);
+        assert_eq!(labels(&shown, "Ln 1, Col 1"), 1);
+        assert_eq!(labels(&shown, PRESS), 1);
+        assert_eq!(shown.regions(), grid.regions());
     }
 
     /// The bar's items are painted, right-aligned, over their letters in the cells, which the

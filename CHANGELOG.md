@@ -2,6 +2,19 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.8] - 2026-12-26
+
+Save your notebooks and let running cells finish before restarting your workspace servers to use the update.
+
+### Fixed
+- **Desktop shows one Restart Server action after an update.** When the server already offers a restart in the bottom bar, Desktop leaves that action in place. Older servers that offer no restart still get one from Desktop.
+- **A stalled connection no longer freezes other windows on the same workspace.** You can keep typing in one window while another catches up. The server limits how much it holds for a slow window and can disconnect it if it falls too far behind.
+- **An agent can start a helper immediately after you reconnect with Always allow.** Cellix used to ask again if the request arrived while the window was connecting. Earlier requests still wait for your answer.
+
+### Known
+- A workspace on another machine still has no separate CPU and memory readings in Machine.
+- A push with `git push --mirror` or all refs includes Cellix checkpoints.
+
 ## [0.41.7] - 2026-12-26
 
 Before you update:

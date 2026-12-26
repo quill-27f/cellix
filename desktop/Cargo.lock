@@ -690,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-components"
-version = "0.41.7"
+version = "0.41.8"
 dependencies = [
  "cellix-core",
  "cellix-input",
@@ -708,7 +708,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-core"
-version = "0.41.7"
+version = "0.41.8"
 dependencies = [
  "ignore",
  "regex",
@@ -720,7 +720,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-desktop"
-version = "0.41.7"
+version = "0.41.8"
 dependencies = [
  "alacritty_terminal",
  "arboard",
@@ -763,11 +763,11 @@ dependencies = [
 
 [[package]]
 name = "cellix-input"
-version = "0.41.7"
+version = "0.41.8"
 
 [[package]]
 name = "cellix-render"
-version = "0.41.7"
+version = "0.41.8"
 dependencies = [
  "compact_str",
  "cosmic-text",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "cellix-wire"
-version = "0.41.7"
+version = "0.41.8"
 dependencies = [
  "base64 0.22.1",
  "cellix-input",
