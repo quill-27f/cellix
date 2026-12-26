@@ -7448,14 +7448,14 @@ fn one_that_goes_as_its_decided_never_has_both_of_a_window_heard() {
 #[test]
 fn whatever_the_order_the_live_and_newer_connection_of_a_window_stays() {
     #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Step {
+    enum Turn {
         Hello(usize),
         Greeted(usize),
         Goes(usize),
     }
-    use Step::*;
+    use Turn::*;
     // Every order of `left` after `done` in which a connection says hello before all else.
-    fn orders(done: &[Step], left: &[Step], all: &mut Vec<Vec<Step>>) {
+    fn orders(done: &[Turn], left: &[Turn], all: &mut Vec<Vec<Turn>>) {
         if left.is_empty() {
             all.push(done.to_vec());
         }
