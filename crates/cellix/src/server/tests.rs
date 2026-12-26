@@ -6938,9 +6938,9 @@ impl Stopping {
 }
 
 /// A server's end whose messages reach the client only as the test lets them (`Holder`).
-struct Slow(std::rc::Rc<std::cell::RefCell<SlowEnd>>);
+pub(super) struct Slow(std::rc::Rc<std::cell::RefCell<SlowEnd>>);
 
-struct SlowEnd {
+pub(super) struct SlowEnd {
     conn: cellix_wire::ServerConn,
     holds: bool,
     waiting: std::collections::VecDeque<(ServerMsg, cellix_wire::Receipt)>,
@@ -6954,14 +6954,18 @@ struct SlowEnd {
     drained: bool,
     /// The next message goes whole, and what comes after its bytes fails.
     unsure: bool,
+    /// What it answers as it's asked whether it's behind, in turn, and then that it isn't.
+    behind: std::collections::VecDeque<bool>,
+    /// Bytes said once that may wait elsewhere for it.
+    room: usize,
 }
 
 /// What the test holds that end by.
 #[derive(Clone)]
-struct Holder(std::rc::Rc<std::cell::RefCell<SlowEnd>>);
+pub(super) struct Holder(std::rc::Rc<std::cell::RefCell<SlowEnd>>);
 
 impl Holder {
-    fn hold(&self) {
+    pub(super) fn hold(&self) {
         self.0.borrow_mut().holds = true;
     }
 
@@ -6976,13 +6980,13 @@ impl Holder {
     }
 
     /// Lets through all that waits, and what's sent after it.
-    fn release(&self) {
+    pub(super) fn release(&self) {
         let waits = self.waits();
         self.through(waits);
         self.0.borrow_mut().holds = false;
     }
 
-    fn waits(&self) -> usize {
+    pub(super) fn waits(&self) -> usize {
         self.0.borrow().waiting.len()
     }
 
@@ -7006,6 +7010,14 @@ impl Holder {
 
     fn unsure(&self) {
         self.0.borrow_mut().unsure = true;
+    }
+
+    fn behind(&self, answers: &[bool]) {
+        self.0.borrow_mut().behind.extend(answers);
+    }
+
+    pub(super) fn room(&self, bytes: usize) {
+        self.0.borrow_mut().room = bytes;
     }
 }
 
@@ -7048,6 +7060,14 @@ impl cellix_wire::Conn<ServerMsg, ClientMsg> for Slow {
         self.0.borrow().last.clone()
     }
 
+    fn behind(&self) -> bool {
+        self.0.borrow_mut().behind.pop_front().unwrap_or(false)
+    }
+
+    fn over(&self, more: usize) -> bool {
+        more > self.0.borrow().room
+    }
+
     fn try_recv(&mut self) -> Option<ClientMsg> {
         let mut end = self.0.borrow_mut();
         let msg = end.conn.try_recv();
@@ -7072,7 +7092,7 @@ impl cellix_wire::Conn<ServerMsg, ClientMsg> for Slow {
 }
 
 /// Such an end, which holds from the first message if `holds`, its client's, and the test's hold.
-fn slow_pipe(holds: bool) -> (Slow, ClientConn, Holder) {
+pub(super) fn slow_pipe(holds: bool) -> (Slow, ClientConn, Holder) {
     let (conn, client) = Pipe::pair();
     let end = std::rc::Rc::new(std::cell::RefCell::new(SlowEnd {
         conn,
@@ -7084,6 +7104,8 @@ fn slow_pipe(holds: bool) -> (Slow, ClientConn, Holder) {
         goes_after: None,
         drained: false,
         unsure: false,
+        behind: Default::default(),
+        room: usize::MAX,
     }));
     (Slow(end.clone()), client, Holder(end))
 }
@@ -7886,6 +7908,71 @@ fn a_stop_waits_for_no_stalled_window_in_turn() {
         took < LAST_WORDS + Duration::from_secs(2),
         "it took {took:?}"
     );
+}
+
+/// A window behind as its summary's turn comes, and no more as its screen's does, isn't drawn for
+/// in that turn: the screen that shows a change never comes before the tile that says it. The
+/// next turn is at once, and has both in order; the same for one that draws from data (#411).
+#[test]
+fn a_window_passed_over_for_its_summary_is_not_drawn_before_it() {
+    use cellix_agent::{AgentEvent, AgentState, Request};
+    use cellix_wire::TileState;
+    for state in [false, true] {
+        let (dir, mut core) = core_with_a_file();
+        let (mut window, holder) = connect_slowly(&mut core, None, state, false);
+        core.app_mut().tab_for("Kiro", "k");
+        // What came: a summary by its tile, and a screen or a batch.
+        let mut take = || {
+            let mut came = Vec::new();
+            while let Some(msg) = window.try_recv() {
+                let ack = match msg {
+                    ServerMsg::Summary(summary) => {
+                        came.push(Some(summary.tile));
+                        continue;
+                    }
+                    ServerMsg::Frame(frame) => ClientMsg::Ack { seq: frame.seq },
+                    ServerMsg::Snapshot(it) => ClientMsg::Applied { seq: it.seq },
+                    ServerMsg::Delta(it) => ClientMsg::Applied { seq: it.seq },
+                    _ => continue,
+                };
+                window.send(&ack).unwrap();
+                came.push(None);
+            }
+            came
+        };
+        let mut now = Instant::now();
+        for _ in 0..3 {
+            now += TICK;
+            core.step(now);
+            take();
+        }
+        core.app_mut().serve(Request::Agent(AgentEvent {
+            session: "k".into(),
+            agent: "Kiro".into(),
+            state: AgentState::NeedsYou,
+            detail: "Kiro asks to run cargo publish".into(),
+            folder: String::new(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: None,
+        }));
+        // Something a batch carries too.
+        let other = dunce::canonicalize(dir.path()).unwrap().join("other.txt");
+        std::fs::write(&other, "other\n").unwrap();
+        core.app_mut().open(&other).unwrap();
+        core.stale_all();
+        holder.behind(&[true, false]);
+        now += FRAME_GAP;
+        let step = core.step(now);
+        assert_eq!(take(), [], "state {state}: neither yet");
+        assert!(step.next.is_some_and(|at| at <= now), "the next is now");
+        core.step(now);
+        let came = take();
+        assert_eq!(came.first(), Some(&Some(TileState::NeedsYou)), "{state}");
+        assert!(came.contains(&None), "state {state}: and what shows it");
+    }
 }
 
 #[cfg(unix)]

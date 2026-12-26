@@ -500,6 +500,9 @@ struct Client {
     announce: Vec<String>,
     summary_at: Option<Instant>,
     disconnected: bool,
+    /// Its summary was passed over this turn, as it was behind: nothing is drawn for it before
+    /// the next, so a change its tile or bar shows never comes after the screen that shows it.
+    passed_over: bool,
     /// Once let go, its connection is held open for `LINGER`, not closed: it's from before
     /// 1.34 and was refused a stop it can't read why of.
     linger: bool,
@@ -549,6 +552,15 @@ impl Client {
 
     fn in_flight(&self) -> u64 {
         self.sender.seq().saturating_sub(self.acked)
+    }
+
+    /// Whether it's still to be heard: not where the answers that wait for a batch are more than
+    /// is kept for it, which lets go of it (#411).
+    fn has_room(&mut self) -> bool {
+        if let Some(link) = self.state.as_mut() {
+            self.disconnected |= self.conn.over(link.waits_once());
+        }
+        !self.disconnected
     }
 
     fn send(&mut self, msg: &ServerMsg) -> bool {
@@ -788,6 +800,10 @@ impl Core {
         if self.ended.is_none() {
             self.greet(now);
             self.arrive();
+            let clock = self.app.state_clock();
+            for link in self.clients.iter_mut().filter_map(|c| c.state.as_mut()) {
+                link.reached(clock);
+            }
             self.hear();
             self.settle_stops(now);
             self.drop_gone(now);
@@ -1657,6 +1673,9 @@ impl Core {
             hello.client == ClientKind::Desktop && hello.display.link == cellix_wire::Link::Remote;
         let greeting = conn.receipt();
         greeting.watch();
+        if let Some(link) = link.as_mut() {
+            link.named(&greeting, self.app.state_clock());
+        }
         let client = Client {
             linger: false,
             recoverable,
@@ -1697,6 +1716,7 @@ impl Core {
             announce: Vec::new(),
             summary_at: None,
             disconnected: false,
+            passed_over: false,
             pointer: None,
             focused: true,
             // One that says when it's covered is until it says it isn't (#185).
@@ -1976,7 +1996,9 @@ impl Core {
             if let Some(reply) = client.profile.as_mut().and_then(profile::Storage::poll) {
                 client.send(&ServerMsg::Profile(reply));
             }
-            while !self.clients[index].disconnected
+            // Looked at before each: what it asks for is answered, and past what's kept for it
+            // nothing more it sent is done.
+            while self.clients[index].has_room()
                 && let Some(msg) = self.clients[index].conn.try_recv()
             {
                 self.take(index, msg);
@@ -2959,6 +2981,10 @@ impl Core {
                 return None;
             }
         }
+        // It may have read since: then the next turn is now, its summary first.
+        if client.passed_over {
+            return (!client.conn.behind()).then_some(now);
+        }
         // Behind, nothing is begun for it: it stays stale, and is drawn for as things are once
         // it has read what waits, which wakes the loop.
         if client.conn.behind() {
@@ -3228,6 +3254,11 @@ impl Core {
             if !client.send(msg) {
                 break;
             }
+            if matches!(msg, ServerMsg::Snapshot(_) | ServerMsg::Delta(_))
+                && let Some(link) = client.state.as_mut()
+            {
+                link.named(&client.conn.receipt(), app.state_clock());
+            }
         }
     }
 
@@ -3238,7 +3269,8 @@ impl Core {
         let mut next = None;
         let mut needs_you = None;
         for client in &mut self.clients {
-            if client.conn.behind() {
+            client.passed_over = client.conn.behind();
+            if client.passed_over {
                 continue;
             }
             if let Some(at) = client.summary_at

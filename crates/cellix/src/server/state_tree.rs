@@ -345,23 +345,61 @@ pub(super) struct TreeLink {
     /// Folders it watches, with the revision it holds, none until sent.
     watched: HashMap<ObjectId, Option<u64>>,
     question: Option<ObjectId>,
-    /// When it was told of that question, by the workspace's clock: a window before 1.35
-    /// says nothing of how long it showed it, so its answer is timed from here (#149).
+    /// When that question reached it, by the workspace's clock: a window before 1.35 says
+    /// nothing of how long it showed it, so its answer is timed from here (#149). None while
+    /// what first named it waits to be written (#411).
     question_sent: Option<Instant>,
+    naming: Naming,
+}
+
+/// How far the message that first named the question has come.
+#[derive(Debug, Default)]
+enum Naming {
+    /// No question, or it has been written.
+    #[default]
+    Settled,
+    /// Made, and not handed to the connection yet.
+    Made,
+    Sent(cellix_wire::Receipt),
 }
 
 impl TreeLink {
-    /// When this client was told of question `id`, if it was.
+    /// When question `id` reached this client, if it has.
     pub fn sent(&self, id: ObjectId) -> Option<Instant> {
         self.question_sent.filter(|_| self.question == Some(id))
     }
 
-    /// Question `id` is told to the client now, unless it already was.
-    fn told(&mut self, app: &App, id: ObjectId) {
-        if self.question != Some(id) || self.question_sent.is_none() {
-            self.question_sent = Some(app.state_clock());
+    /// What's being made names question `id`, for the first time unless it was named before.
+    fn told(&mut self, id: ObjectId) {
+        if self.question != Some(id) {
+            self.forget_question();
+            self.question = Some(id);
+            self.naming = Naming::Made;
         }
-        self.question = Some(id);
+    }
+
+    fn forget_question(&mut self) {
+        (self.question, self.question_sent) = (None, None);
+        self.naming = Naming::Settled;
+    }
+
+    /// What was made is the connection's now, and `receipt` says what becomes of it.
+    pub fn named(&mut self, receipt: &cellix_wire::Receipt, clock: Instant) {
+        if matches!(self.naming, Naming::Made) {
+            receipt.watch();
+            self.naming = Naming::Sent(receipt.clone());
+            self.reached(clock);
+        }
+    }
+
+    /// The question's time begins at `clock`, if what first named it has been written.
+    pub fn reached(&mut self, clock: Instant) {
+        if let Naming::Sent(receipt) = &self.naming
+            && receipt.went() == cellix_wire::Went::Written
+        {
+            self.question_sent = Some(clock);
+            self.naming = Naming::Settled;
+        }
     }
 
     pub fn new(on: bool) -> Self {
@@ -427,10 +465,10 @@ impl TreeLink {
         }
         match asking.now(app).cloned() {
             Some(question) => {
-                self.told(app, question.id);
+                self.told(question.id);
                 out.push(Object::Question(question));
             }
-            None => (self.question, self.question_sent) = (None, None),
+            None => self.forget_question(),
         }
         out
     }
@@ -488,12 +526,12 @@ impl TreeLink {
         }
         let now_asked = asking.now(app).cloned();
         if now_asked.as_ref().map(|q| q.id) != self.question {
-            if let Some(old) = self.question.take() {
-                self.question_sent = None;
+            if let Some(old) = self.question {
+                self.forget_question();
                 out.push(Change::Gone(old));
             }
             if let Some(question) = now_asked {
-                self.told(app, question.id);
+                self.told(question.id);
                 out.push(Change::Question(question));
             }
         }
@@ -504,6 +542,51 @@ impl TreeLink {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An older window's question is timed from when the message that first named it was
+    /// written, and from no other: not a later one that names it again, nor one before it that
+    /// named another; and never where that failed (codex-review on #411, 7).
+    #[test]
+    fn a_question_is_told_once_what_first_named_it_is_written() {
+        use cellix_wire::{Receipt, Went};
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let waits = || Receipt::new(Went::Waiting);
+        let mut link = TreeLink::new(true);
+        let [first, again, other, failed] = [(); 4].map(|()| waits());
+        link.told(7);
+        link.named(&first, at(0));
+        link.reached(at(10));
+        assert_eq!(link.sent(7), None, "it waits");
+        link.told(7);
+        link.named(&again, at(20));
+        first.settle(Went::Written);
+        link.reached(at(30));
+        assert_eq!(link.sent(7), Some(at(30)));
+        again.settle(Went::Written);
+        link.told(7);
+        link.named(&again, at(40));
+        link.reached(at(50));
+        assert_eq!(link.sent(7), Some(at(30)), "not begun anew");
+
+        let late = waits();
+        link.told(8);
+        link.named(&late, at(60));
+        link.told(9);
+        link.named(&other, at(70));
+        late.settle(Went::Written);
+        link.reached(at(80));
+        assert_eq!((link.sent(8), link.sent(9)), (None, None));
+        other.settle(Went::Written);
+        link.reached(at(90));
+        assert_eq!(link.sent(9), Some(at(90)));
+
+        link.told(10);
+        link.named(&failed, at(100));
+        failed.settle(Went::Failed);
+        link.reached(at(110));
+        assert_eq!(link.sent(10), None);
+    }
 
     /// A folder with 2,000 folders in it, each with one more, goes: the server looks over
     /// the folders it knows once to retire all of them, not once for each, and keeps only

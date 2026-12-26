@@ -125,6 +125,8 @@ struct Line<Out> {
     /// Bytes not written yet, with those the writer has in hand, and of these what's said once.
     unsent: usize,
     once: usize,
+    /// The writer has one that isn't through yet, its flush included.
+    in_hand: bool,
     /// No more comes: once all is written, the connection is closed.
     closing: bool,
     failed: bool,
@@ -145,24 +147,29 @@ impl<Out> Shared<Out> {
         self.line.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Nothing more goes. What waited is thrown away, and whoever asked after it is told.
-    fn fail(&self) {
-        let thrown = {
+    /// Nothing more goes. What waited is thrown away, and whoever asked after it, or after
+    /// the one the writer has `in_hand`, is told: only once `failed` says so, so nobody who
+    /// sees a write failed can still find the connection there.
+    fn fail(&self, in_hand: Option<&Receipt>) {
+        let (first, thrown) = {
             let mut line = self.line();
-            if line.failed {
-                return;
-            }
-            line.failed = true;
+            let first = !std::mem::replace(&mut line.failed, true);
             line.unsent = 0;
             line.once = 0;
-            std::mem::take(&mut line.waiting)
+            (first, std::mem::take(&mut line.waiting))
         };
         for entry in &thrown {
             entry.receipt.settle(Went::Failed);
         }
-        (self.shut)();
-        self.changed.notify_all();
-        (self.wake)();
+        // It may have failed before, from outside, with this one still in hand.
+        let awaited = in_hand.is_some_and(|receipt| receipt.settle(Went::Failed));
+        if first {
+            (self.shut)();
+            self.changed.notify_all();
+        }
+        if first || awaited {
+            (self.wake)();
+        }
     }
 
     /// `n` bytes of an entry went, or needn't.
@@ -199,6 +206,7 @@ impl<Out: Message> Queued<Out> {
                 waiting: VecDeque::new(),
                 unsent: 0,
                 once: 0,
+                in_hand: false,
                 closing: false,
                 failed: false,
                 done: false,
@@ -209,12 +217,16 @@ impl<Out: Message> Queued<Out> {
             wake: Box::new(wake),
         });
         let its = shared.clone();
-        std::thread::spawn(move || {
+        let runs = move || {
             run(&its, writer);
+            // The reading end goes too, before the ticket: nobody else shuts it.
+            (its.shut)();
             its.line().done = true;
             its.changed.notify_all();
             drop(ticket);
-        });
+        };
+        // With no thread to be had there's no writer, and the connection is closed.
+        std::thread::Builder::new().spawn(runs).ok()?;
         Some(Self(shared))
     }
 
@@ -256,7 +268,7 @@ impl<Out: Message> Queued<Out> {
         }
         if once && line.once + size > self.0.room.once {
             drop(line);
-            self.0.fail();
+            self.0.fail(None);
             return Err(io::ErrorKind::WriteZero.into());
         }
         line.unsent += size;
@@ -292,29 +304,44 @@ impl<Out: Message> Queued<Out> {
 /// from outside, as a write to one that trickles, or doesn't read, may stand for good.
 impl<Out: Message> Drop for Queued<Out> {
     fn drop(&mut self) {
-        let mut line = self.0.line();
-        line.closing = true;
-        let owed = line.unsent > 0 || !line.waiting.is_empty();
-        let until = Instant::now() + self.0.room.drain;
-        drop(line);
-        self.0.changed.notify_all();
-        if !owed {
-            return;
-        }
-        let shared = self.0.clone();
-        std::thread::spawn(move || {
-            let mut line = shared.line();
-            while !line.done {
-                let left = until.saturating_duration_since(Instant::now());
-                if left.is_zero() {
-                    drop(line);
-                    shared.fail();
-                    return;
-                }
-                let waited = shared.changed.wait_timeout(line, left);
-                line = waited.unwrap_or_else(|e| e.into_inner()).0;
-            }
+        drain(&self.0, |keeps| {
+            std::thread::Builder::new().spawn(keeps).map(drop)
         });
+    }
+}
+
+/// Lets no more come, and has `spawn` start a thread that keeps the end of what's owed. With no
+/// thread to be had the end is now: whoever lets go is the workspace's loop.
+fn drain<Out: Message>(
+    shared: &Arc<Shared<Out>>,
+    spawn: impl FnOnce(Box<dyn FnOnce() + Send>) -> io::Result<()>,
+) {
+    let until = Instant::now() + shared.room.drain;
+    let mut line = shared.line();
+    line.closing = true;
+    // Not by the bytes unsent: a write or a flush may stand with none left to count.
+    let owed = line.in_hand || !line.waiting.is_empty();
+    drop(line);
+    shared.changed.notify_all();
+    if !owed {
+        return;
+    }
+    let its = shared.clone();
+    let keeps = move || {
+        let mut line = its.line();
+        while !line.done {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                drop(line);
+                its.fail(None);
+                return;
+            }
+            let waited = its.changed.wait_timeout(line, left);
+            line = waited.unwrap_or_else(|e| e.into_inner()).0;
+        }
+    };
+    if spawn(Box::new(keeps)).is_err() {
+        shared.fail(None);
     }
 }
 
@@ -329,6 +356,7 @@ fn run<Out: Message>(shared: &Shared<Out>, mut writer: Box<dyn Write + Send>) {
                     return;
                 }
                 if let Some(entry) = line.waiting.pop_front() {
+                    line.in_hand = true;
                     break entry;
                 }
                 if line.closing {
@@ -340,21 +368,17 @@ fn run<Out: Message>(shared: &Shared<Out>, mut writer: Box<dyn Write + Send>) {
         let mut left = entry.size;
         let wrote = write_entry(shared, &mut writer, &entry, &mut left);
         if wrote.is_err() {
-            let awaited = entry.receipt.settle(Went::Failed);
-            shared.fail();
-            // It may have failed before, from outside, with this one still in hand.
-            if awaited {
-                (shared.wake)();
-            }
+            shared.fail(Some(&entry.receipt));
             return;
         }
         // Deflated, it took less than it was counted as.
         shared.went(left, entry.once);
         let awaited = entry.receipt.settle(Went::Written);
         if writer.flush().is_err() {
-            shared.fail();
+            shared.fail(None);
             return;
         }
+        shared.line().in_hand = false;
         if awaited {
             (shared.wake)();
         }
@@ -367,7 +391,7 @@ fn write_entry<Out: Message>(
     entry: &Entry<Out>,
     left: &mut usize,
 ) -> io::Result<()> {
-    let mut give = |mut bytes: &[u8]| -> io::Result<()> {
+    let mut give = |mut bytes: &[u8], counted: bool| -> io::Result<()> {
         while !bytes.is_empty() {
             if shared.line().failed {
                 return Err(io::ErrorKind::BrokenPipe.into());
@@ -376,9 +400,11 @@ fn write_entry<Out: Message>(
                 Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
                 Ok(n) => {
                     bytes = &bytes[n..];
-                    let counted = n.min(*left);
-                    *left -= counted;
-                    shared.went(counted, entry.once);
+                    if counted {
+                        let n = n.min(*left);
+                        *left -= n;
+                        shared.went(n, entry.once);
+                    }
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
                 // The connection's own limit for a write passed with nothing taken.
@@ -388,7 +414,7 @@ fn write_entry<Out: Message>(
         Ok(())
     };
     match &entry.piece {
-        Piece::Bytes(bytes) => give(bytes),
+        Piece::Bytes(bytes) => give(bytes, true),
         Piece::Later(msg, deflate) => {
             let packed = deflate.then(|| msg.packed()).flatten();
             let msg = packed.as_ref().unwrap_or(msg);
@@ -401,8 +427,112 @@ fn write_entry<Out: Message>(
             }
             head.push(frame::BYTES);
             head.extend((bytes.len() as u32).to_be_bytes());
-            give(&head)?;
-            give(bytes)
+            // It's counted as its bytes alone.
+            give(&head, false)?;
+            give(bytes, true)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{Receiver, Sender, channel};
+
+    use super::*;
+    use crate::ServerMsg;
+
+    const WAIT: Duration = Duration::from_secs(20);
+
+    /// Says as a write begins, and fails it once told to.
+    struct Fails(Sender<()>, Receiver<()>);
+
+    impl Write for Fails {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            let _ = self.0.send(());
+            let _ = self.1.recv();
+            Err(io::ErrorKind::BrokenPipe.into())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn until(what: &str, mut done: impl FnMut() -> bool) {
+        let began = Instant::now();
+        while !done() {
+            assert!(began.elapsed() < WAIT, "never: {what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn word() -> ServerMsg {
+        ServerMsg::Said("a word".into())
+    }
+
+    fn send(queued: &Queued<ServerMsg>) -> Receipt {
+        queued
+            .send(&word(), false, || crate::encode(&word()))
+            .unwrap()
+    }
+
+    /// Whoever sees that a write failed finds the connection gone: the flag comes first, under
+    /// the queue's lock, though the socket isn't shut yet. The wake comes after both.
+    #[test]
+    fn a_failed_receipt_is_never_seen_before_the_connection_is_gone() {
+        let ((began, begins), (fail, fails)) = (channel(), channel());
+        let ((shuts, shutting), (go, goes)) = (channel(), channel::<()>());
+        let (woken, wakes) = channel();
+        let goes = Mutex::new(goes);
+        // The socket's shutting stands till the test lets it go on.
+        let shut: Shut = Arc::new(move || {
+            let _ = shuts.send(());
+            let _ = goes.lock().unwrap().recv();
+        });
+        let writers = Writers::default();
+        let writer = Box::new(Fails(began, fails));
+        let queued =
+            Queued::<ServerMsg>::start(writer, shut, Room::default(), &writers, move || {
+                let _ = woken.send(());
+            })
+            .unwrap();
+        let receipt = send(&queued);
+        receipt.watch();
+        begins.recv_timeout(WAIT).unwrap();
+        // The flag can't be set while this is held, so nobody may be told either.
+        let line = queued.0.line();
+        fail.send(()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(receipt.went(), Went::Waiting, "told before it's gone");
+        drop(line);
+        until("told", || receipt.went() == Went::Failed);
+        assert!(queued.failed(), "a failed write is a connection gone");
+        shutting.recv_timeout(WAIT).unwrap();
+        assert!(wakes.try_recv().is_err(), "woken once all is done");
+        drop(go);
+        wakes.recv_timeout(WAIT).unwrap();
+        until("its thread is gone", || writers.count() == 0);
+    }
+
+    /// With no thread to be had to keep the end of what's owed, the connection is shut at once,
+    /// and whoever let go of it goes on.
+    #[test]
+    fn with_no_thread_for_the_drain_it_is_shut_at_once() {
+        let ((began, begins), (_fail, fails)) = (channel(), channel());
+        let (shuts, shutting) = channel();
+        let shut: Shut = Arc::new(move || {
+            let _ = shuts.send(());
+        });
+        let writers = Writers::default();
+        let writer = Box::new(Fails(began, fails));
+        let queued =
+            Queued::<ServerMsg>::start(writer, shut, Room::default(), &writers, || {}).unwrap();
+        send(&queued);
+        begins.recv_timeout(WAIT).unwrap();
+        let behind = send(&queued);
+        drain(&queued.0, |_| Err(io::ErrorKind::WouldBlock.into()));
+        shutting.try_recv().expect("shut before it returns");
+        assert_eq!(behind.went(), Went::Failed);
+        assert!(queued.failed());
     }
 }

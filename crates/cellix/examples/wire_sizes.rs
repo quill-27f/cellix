@@ -26,7 +26,7 @@ use cellix_render::{FontMeasure, Grid, SoftwareRasterizer};
 use cellix_term::{Backend, DEFAULT_QUOTA, PixelBackend, Placement};
 use cellix_wire::grid::{Mirror, Sender};
 use cellix_wire::ledger::{Held, Sent};
-use cellix_wire::{Incoming, Link, ScrollHint, ServerMsg};
+use cellix_wire::{Incoming, Link, Message, ScrollHint, ServerMsg};
 
 /// A Retina terminal's cell, as the snapshot draws.
 const CELL: (usize, usize) = (17, 37);

@@ -635,6 +635,23 @@ impl Link {
         self.resync = true;
     }
 
+    /// The snapshot or batch just made went to the connection, which says by `receipt` when it's
+    /// written: a question it's the first to name is told only then.
+    pub fn named(&mut self, receipt: &cellix_wire::Receipt, clock: Instant) {
+        self.tree.named(receipt, clock);
+    }
+
+    /// Looks whether a question sent has been written since.
+    pub fn reached(&mut self, clock: Instant) {
+        self.tree.reached(clock);
+    }
+
+    /// The last answer that waits here for a batch.
+    #[cfg(all(test, unix))]
+    pub fn last_answer(&self) -> Option<u64> {
+        self.replies.last().map(|reply| reply.serial)
+    }
+
     /// Bytes of what's said to it once and waits here for a batch to go with: answers to what it
     /// asked, which it may go on asking while it reads nothing. Each is counted as it's first
     /// seen.

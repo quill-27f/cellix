@@ -38,7 +38,17 @@ impl Raw {
 
     /// A client of an older minor, which offers state but reads fewer kinds.
     fn attach_at(core: &mut Core, minor: u16) -> Self {
-        let (server, mut conn) = Pipe::pair();
+        let (server, conn) = Pipe::pair();
+        Self::attach_over(core, server, conn, minor)
+    }
+
+    /// The same over a connection of the test's own.
+    fn attach_over(
+        core: &mut Core,
+        server: cellix_wire::ServerConn,
+        mut conn: ClientConn,
+        minor: u16,
+    ) -> Self {
         conn.send(&ClientMsg::Hello(Hello {
             major: cellix_wire::MAJOR,
             minor,
@@ -723,6 +733,12 @@ fn close_a_beside_b(core: &mut Core, a: &mut Raw) -> (ObjectId, ObjectId, Questi
     core.app_mut().state_edit(a_txt, 0, 0, "x").unwrap();
     core.app_mut().state_edit(b_txt, 0, 0, "y").unwrap();
     settle(core, &mut [a]);
+    let question = asks_to_close(core, a, a_txt, b_txt);
+    (a_txt, b_txt, question)
+}
+
+/// Closes unsaved a.txt in `a`'s window, b.txt in front, and gives the question that puts.
+fn asks_to_close(core: &mut Core, a: &mut Raw, a_txt: ObjectId, b_txt: ObjectId) -> Question {
     a.act_at(
         a_txt,
         revision(core, a_txt),
@@ -737,7 +753,7 @@ fn close_a_beside_b(core: &mut Core, a: &mut Raw) -> (ObjectId, ObjectId, Questi
         Some(b_txt),
         "b.txt in front"
     );
-    (a_txt, b_txt, question)
+    question
 }
 
 /// A question reaches a state window with the answer Enter gives and Esc's: the frame
@@ -1133,4 +1149,88 @@ fn an_older_state_window_s_answer_that_loses_work_waits_300_ms_from_when_it_was_
     old.act(question.id, Action::Answer(1));
     settle(&mut core, &mut [&mut old]);
     assert_eq!(labels(&core), ["b.txt"], "a.txt closed unsaved");
+}
+
+/// That time starts once the question has reached the older window, not as it was made: what it
+/// waited in the server's writer counts for nothing, whether a batch named it first or the
+/// greeting of a window that came while it stood. So the first press never loses edits
+/// (codex-review on #411, 7).
+#[test]
+fn an_older_state_window_s_300_ms_start_once_the_question_was_written() {
+    for greeted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = core_in(dir.path());
+        let clock = core.app_mut().stop_clock();
+        core.app_mut().arm_dialogs();
+        let mut new = Raw::attach(&mut core);
+        let come = |core: &mut Core| {
+            let (server, conn, holder) = super::tests::slow_pipe(greeted);
+            (Raw::attach_over(core, Box::new(server), conn, 33), holder)
+        };
+        let files = open_files(&mut core, &["a.txt", "b.txt"]);
+        for file in &files {
+            core.app_mut().state_edit(*file, 0, 0, "x").unwrap();
+        }
+        settle(&mut core, &mut [&mut new]);
+        let mut early = (!greeted).then(|| come(&mut core));
+        if let Some((old, holder)) = &mut early {
+            settle(&mut core, &mut [&mut new, &mut *old]);
+            holder.hold();
+            // One ahead of the question, which waits too.
+            core.app_mut().say("a word for every window");
+        }
+        let question = asks_to_close(&mut core, &mut new, files[0], files[1]);
+        let (mut old, holder) = early.unwrap_or_else(|| come(&mut core));
+        settle(&mut core, &mut [&mut new, &mut old]);
+        assert!(holder.waits() > 0, "SET-UP: it waits");
+        assert!(old.replica.questions.is_empty(), "SET-UP: not there yet");
+
+        clock.advance(Duration::from_millis(300));
+        holder.release();
+        old.take();
+        assert_eq!(old.replica.questions[0].id, question.id);
+        old.act(question.id, Action::Answer(1));
+        settle(&mut core, &mut [&mut new, &mut old]);
+        assert_eq!(labels(&core), ["a.txt", "b.txt"], "{greeted}: at once");
+        clock.advance(Duration::from_millis(299));
+        old.act(question.id, Action::Answer(1));
+        settle(&mut core, &mut [&mut new, &mut old]);
+        assert_eq!(labels(&core), ["a.txt", "b.txt"], "{greeted}: at 299 ms");
+        clock.advance(Duration::from_millis(1));
+        old.act(question.id, Action::Answer(1));
+        settle(&mut core, &mut [&mut new, &mut old]);
+        assert_eq!(labels(&core), ["b.txt"], "{greeted}: closed unsaved");
+    }
+}
+
+/// What a window asks for is done only while there's room for its answers: with too many
+/// refusals waiting, an edit it sent behind them in the same breath isn't made, and it's let go
+/// of. With few it is (codex-review on #411, 4).
+#[test]
+fn nothing_is_done_for_a_window_past_the_room_for_its_answers() {
+    for (refused, made) in [(2, true), (200, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut core = core_in(dir.path());
+        let [a_txt] = open_files(&mut core, &["a.txt"])[..] else {
+            unreachable!()
+        };
+        let (server, conn, holder) = super::tests::slow_pipe(false);
+        let mut a = Raw::attach_over(&mut core, Box::new(server), conn, cellix_wire::MINOR);
+        settle(&mut core, &mut [&mut a]);
+        holder.room(2000);
+        let at = revision(&core, a_txt);
+        for _ in 0..refused {
+            a.act(ObjectId::MAX, Action::Save);
+        }
+        let edit = Action::Edit {
+            at: 0,
+            remove: 0,
+            insert: "more ".into(),
+        };
+        a.act_at(a_txt, at, edit);
+        assert!(!core.step(Instant::now()).ended);
+        let text = if made { "more one\n" } else { "one\n" };
+        assert_eq!(text_of(&core, a_txt), text, "{refused} refused");
+        assert_eq!(core.clients.len(), usize::from(made));
+    }
 }

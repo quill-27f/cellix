@@ -9041,12 +9041,14 @@ A picture waits by reference, and the writer deflates it for a remote link.
 
 A client with 1 MiB unsent is behind. Nothing that can be made later is begun for it: no
 frame, no state batch, no summary. One that's begun goes in whole. As it comes under the mark
-the loop is woken, and it's drawn for as things are then. What's said once (a clipboard, an
+the loop is woken, and it's drawn for as things are then, its summary before its screen. What's said once (a clipboard, an
 answer, a file's reply) always goes in, with the state route's replies and copies that wait for
-a batch counted; past a largest message and 1 MiB of these the client is let go of.
+a batch counted before each thing it asks is done; past a largest message and 1 MiB of these
+the client is let go of, and nothing more it sent is done.
 
 A write fails if it takes no byte for 5 s, so a slow reader that gets on is kept. `Conn::gone`
-knows it at once. One let go of is still written what it's owed, as the stdio bridge shuts its
+knows it at once, before a receipt says so. A question's 300 ms on a window that can't say how
+long it showed it start once the message that first named it is written. One let go of is still written what it's owed, as the stdio bridge shuts its
 writing half and reads on, for 5 s at most however it gets on; then its socket is shut from
 outside the write. A stop hands every client its goodbye, and `serve::run_after` waits for all
 writers together, 2 s at most and 1 s for a signal. No writer begins after that count.

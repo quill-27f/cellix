@@ -5,7 +5,7 @@
 
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -26,9 +26,9 @@ enum Gate {
     Broken,
 }
 
-/// Holds a writer where the test wants it, as a full socket does.
+/// Holds a writer where the test wants it, as a full socket does, and in its flush if it says so.
 #[derive(Clone)]
-struct Held(Arc<(Mutex<Gate>, Condvar)>);
+struct Held(Arc<(Mutex<Gate>, Condvar)>, Arc<AtomicBool>);
 
 impl Held {
     fn set(&self, gate: Gate) {
@@ -58,6 +58,10 @@ impl Write for Gated {
     }
 
     fn flush(&mut self) -> io::Result<()> {
+        let mut gate = self.0.0.0.lock().unwrap();
+        while self.0.1.load(Ordering::SeqCst) && *gate != Gate::Broken {
+            gate = self.0.0.1.wait(gate).unwrap();
+        }
         Ok(())
     }
 }
@@ -89,7 +93,10 @@ fn room() -> Room {
 /// A server's end with its writer held, and the client's socket.
 fn one(room: Room) -> One {
     let (a, end) = UnixStream::pair().unwrap();
-    let gate = Held(Arc::new((Mutex::new(Gate::Shut), Condvar::new())));
+    let gate = Held(
+        Arc::new((Mutex::new(Gate::Shut), Condvar::new())),
+        Arc::default(),
+    );
     let (writers, woken) = (Writers::default(), Arc::new(AtomicUsize::new(0)));
     let shut: Shut = {
         let (gate, a) = (gate.clone(), a.try_clone().unwrap());
@@ -384,6 +391,47 @@ fn one_let_go_of_has_an_end_however_it_gets_on() {
         assert_eq!(receipt.went(), Went::Failed);
         over.store(1, Ordering::SeqCst);
         drops.join().unwrap();
+    }
+}
+
+/// The end is kept too where nothing is left to count: with a small picture's header written and
+/// its bytes standing, and with every byte written and the flush standing.
+#[test]
+fn a_standing_write_with_nothing_left_to_count_has_an_end() {
+    let short = Room {
+        drain: Duration::from_millis(300),
+        ..room()
+    };
+    let small = picture(1, 4);
+    let ServerMsg::Bitmap(head) = &small else {
+        unreachable!()
+    };
+    let mut header = Vec::new();
+    cellix_wire::write(&mut header, &small, false).unwrap();
+    // The bytes' own frame begins with its kind and length.
+    let header = header.len() + 5;
+    for (case, open) in [("the header", header), ("all but the flush", usize::MAX)] {
+        let mut one = one(short);
+        if open == usize::MAX {
+            one.gate.1.store(true, Ordering::SeqCst);
+        }
+        one.server.send(&small).unwrap();
+        one.gate.set(Gate::Open(open));
+        let mut came = vec![0; header];
+        one.end.read_exact(&mut came).unwrap();
+        if open == usize::MAX {
+            let mut bytes = [0; 4];
+            one.end.read_exact(&mut bytes).unwrap();
+            assert_eq!(bytes[..], head.bytes[..]);
+            until("all counted", || {
+                one.server.receipt().went() == Went::Written
+            });
+        } else {
+            assert_eq!(one.server.receipt().went(), Went::Waiting);
+        }
+        assert_eq!(one.writers.count(), 1, "{case}: it stands");
+        drop(one.server);
+        until("its thread is gone", || one.writers.count() == 0);
     }
 }
 

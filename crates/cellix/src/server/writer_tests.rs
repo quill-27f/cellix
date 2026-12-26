@@ -176,7 +176,7 @@ fn one_behind_is_shown_how_things_are_once_it_reads() {
         let mut held = Held::default();
         let mut far = far(&mut core, Some(says(cellix_wire::MINOR, state)), narrow());
         let mut data = StateClient::over(far.conn, (80, 24));
-        let mut screen = |far: &mut Held, data: &mut StateClient| {
+        let screen = |far: &mut Held, data: &mut StateClient| {
             if state {
                 data.take();
                 text_of(&data.grid)
@@ -223,12 +223,15 @@ fn one_behind_is_shown_how_things_are_once_it_reads() {
         assert!(core.clients[1].stale, "it's owed one");
         assert!(!screen(&mut far.held, &mut data).contains("zyone"));
         far.woken.store(0, Ordering::SeqCst);
-        far.gate.set(Way::Open);
-        until("woken", || far.woken.load(Ordering::SeqCst) > 0);
         now += Duration::from_millis(20);
         assert!(now < core.tick_at, "SET-UP: no tick helps it");
-        core.step(now);
+        far.gate.set(Way::Open);
+        // A turn for each wake and no other: with so narrow a mark its summary alone makes it
+        // behind again.
         until("the screen as it is", || {
+            if far.woken.swap(0, Ordering::SeqCst) > 0 {
+                core.step(now);
+            }
             screen(&mut far.held, &mut data).contains("zyone")
         });
     }
@@ -300,9 +303,15 @@ fn answers_that_wait_for_one_behind_have_a_limit() {
             core.step(now);
             held.take(&mut window, true);
             data.take();
-            data.state.started() && !core.clients[1].conn.behind() && !core.clients[1].stale
+            // It has its start before its snapshot, and before it's let in.
+            (core.clients.get(1)).is_some_and(|c| !c.conn.behind() && !c.stale)
+                && data.state.started()
         });
         far.gate.set(Way::Held);
+        // Something is on its way to it for sure, so no batch takes an answer with it.
+        now += TICK;
+        let typed = shows_typed(&mut core, now, &mut window, &mut held, 'a', "aone");
+        assert!(typed && core.clients[1].conn.behind(), "SET-UP: behind");
         let mut ask = |serials: std::ops::Range<u64>| {
             for serial in serials {
                 let act = cellix_wire::state::Act {
@@ -318,11 +327,11 @@ fn answers_that_wait_for_one_behind_have_a_limit() {
         };
         if few {
             ask(1000..1020);
-            until("all of them taken, and some wait", || {
+            until("all of them taken, to wait for a batch", || {
                 now += Duration::from_millis(20);
                 core.step(now);
-                let link = core.clients[1].state.as_mut().unwrap();
-                link.waits_once() > 0 && core.clients[1].conn.behind()
+                let link = core.clients[1].state.as_ref().unwrap();
+                link.last_answer() == Some(1019)
             });
             far.gate.set(Way::Open);
             until("every answer", || {
@@ -341,13 +350,15 @@ fn answers_that_wait_for_one_behind_have_a_limit() {
         until("it's let go of", || {
             ask(from..from + 50);
             from += 50;
+            // So it's what waits for a batch that is too much, not what the writer has.
+            assert!(!core.clients[1].conn.over(room.once / 2));
             now += Duration::from_millis(20);
             assert!(!core.step(now).ended);
             core.clients.len() == 1
         });
         until("no thread stays", || far.writers.count() == 0);
         now += TICK;
-        let typed = shows_typed(&mut core, now, &mut window, &mut held, 'z', "zone");
+        let typed = shows_typed(&mut core, now, &mut window, &mut held, 'z', "azone");
         assert!(typed, "the other goes on");
     }
 }
