@@ -873,15 +873,25 @@ impl Opening {
 
     /// The window changed.
     fn changed(&mut self, now: Instant) {
-        self.since.get_or_insert(now);
+        if self.since.is_none() && !self.over {
+            self.since = Some(now);
+            crate::input_trace::note(|| "window's first frame waits from here".into());
+        }
     }
 
     /// Until when the frame that's due waits, if it does, for a window that's still `open` to
     /// doubt, to be asked about at `due`. Not at all once that comes too late for the limit: the
     /// frame would refuse a press anyway, and the newest one is better than none.
     fn waits(&mut self, open: bool, due: Option<Instant>, now: Instant) -> Option<Instant> {
-        let until = self.since.filter(|_| open && !self.over)? + Self::LONGEST;
+        let since = self.since.filter(|_| open && !self.over)?;
+        let until = since + Self::LONGEST;
         self.over = now >= until || due.is_some_and(|due| due >= until);
+        if self.over {
+            let waited = now.saturating_duration_since(since).as_millis();
+            crate::input_trace::note(|| {
+                format!("window's first frame waits no longer, unsettled: {waited} ms")
+            });
+        }
         (!self.over).then_some(until)
     }
 }

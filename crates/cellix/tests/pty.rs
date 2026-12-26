@@ -16960,41 +16960,76 @@ enum Resized {
 /// A window whose cells changed as Cellix started isn't drawn till the terminal has said how large
 /// they are: that first frame counts a press, where it looked finished and refused it (to-do
 /// #358). Here, with a server that draws it, and with that server found running.
+///
+/// It waits 450 ms at the most, so a Cellix that stood still for so long draws it unsettled, as it's
+/// to. Only by the wait's own age, as it says it on giving up, is that another try, and with a
+/// server of its own again: the first start is to find none. One held still by a signal shows it.
 #[test]
 #[cfg(unix)]
 fn the_first_frame_waits_for_a_window_that_settles() {
-    let dir = project();
-    let root = dir.path().canonicalize().unwrap();
-    // Short, since a socket's path has to fit in about a hundred bytes.
-    let cache = tempfile::tempdir_in("/tmp").unwrap();
-    let home = tempfile::tempdir().unwrap();
-    let env = [
-        ("HOME", home.path()),
-        ("XDG_CACHE_HOME", cache.path()),
-        ("CELLIX_SERVER", Path::new("")),
-    ];
-    let _stop = StopServer::new(&root, &env);
-    for mode in ["local", "", ""] {
-        let folders = (root.as_path(), home.path(), cache.path());
+    // Whether it was settled in time, with all that goes for its first press then.
+    let settles = |folders: (&Path, &Path, &Path), mode: &str, held: bool| {
         let mut window = PixelWindow::start_changing(folders, mode, true);
+        if held {
+            let trace = window.text.with_file_name("trace.txt");
+            wait_traced(&trace, "waited", |said| {
+                said.contains("window's first frame waits from here")
+            });
+            window.screen.signal(libc::SIGSTOP);
+            std::thread::sleep(Duration::from_millis(600));
+            window.screen.signal(libc::SIGCONT);
+        }
         let (before, first) = window.first_frame();
         let what = format!("{mode:?}: {first}\n{before}");
         assert!(
             before.contains("window changed: no press is taken"),
             "SET-UP: {what}"
         );
-        let settled = before.rfind("window knows its cells again");
-        let changed = before.rfind("window changed: no press is taken");
-        assert!(settled > changed, "drawn before it was settled: {what}");
-        assert!(first.ends_with(", acked"), "{what}");
-        // The first press there is.
-        window.screen.send(&PixelWindow::press_at(1500, 700));
-        window.wait("the press never came", |w| {
-            w.traced().contains("window takes mouse Up(Left)")
-        });
-        assert_eq!(Taken::each(&window.traced()), [Taken::Settled], "{what}");
+        let settled = before.rfind("window knows its cells again")
+            > before.rfind("window changed: no press is taken");
+        if settled {
+            assert!(first.ends_with(", acked"), "{what}");
+            // The first press there is.
+            window.screen.send(&PixelWindow::press_at(1500, 700));
+            window.wait("the press never came", |w| {
+                w.traced().contains("window takes mouse Up(Left)")
+            });
+            assert_eq!(Taken::each(&window.traced()), [Taken::Settled], "{what}");
+        } else {
+            let waited = before.lines().find_map(|line| {
+                let (_, waited) = line.split_once("waits no longer, unsettled: ")?;
+                waited.strip_suffix(" ms")?.parse::<u64>().ok()
+            });
+            assert!(
+                waited.is_some_and(|waited| waited >= 450),
+                "drawn before it was settled: {what}"
+            );
+            eprintln!("{mode:?}, held {held}: drawn unsettled at {waited:?} ms");
+        }
         window.screen.close();
         let _ = window.screen.wait_end();
+        settled
+    };
+    let all_settle = |modes: &[&str], held: bool| {
+        let dir = project();
+        let root = dir.path().canonicalize().unwrap();
+        // Short, since a socket's path has to fit in about a hundred bytes.
+        let cache = tempfile::tempdir_in("/tmp").unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let env = [
+            ("HOME", home.path()),
+            ("XDG_CACHE_HOME", cache.path()),
+            ("CELLIX_SERVER", Path::new("")),
+        ];
+        let _stop = StopServer::new(&root, &env);
+        let folders = (root.as_path(), home.path(), cache.path());
+        modes.iter().all(|mode| settles(folders, mode, held))
+    };
+    let limited = (0..5).any(|_| !all_settle(&["local"], true));
+    assert!(limited, "held still, it was never drawn at its limit");
+    for modes in [&["local"][..], &["", ""]] {
+        let settled = (0..5).any(|_| all_settle(modes, false));
+        assert!(settled, "{modes:?}: never settled in time");
     }
 }
 
