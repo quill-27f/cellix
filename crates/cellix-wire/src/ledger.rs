@@ -2,6 +2,7 @@
 //! the first frame that names it, and tells the client to let go of the oldest past a budget;
 //! the client never lets go on its own.
 
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::Arc;
@@ -76,14 +77,14 @@ impl Sent {
             if !named.insert(bitmap.id) {
                 continue;
             }
-            if self.sizes.contains_key(&bitmap.id) {
-                self.order.retain(|id| *id != bitmap.id);
-            } else {
-                let head = head(bitmap);
-                let size = bitmap.pixels.len();
-                self.sizes.insert(bitmap.id, size);
-                self.total += size;
-                heads.push(head);
+            match self.sizes.entry(bitmap.id) {
+                Entry::Occupied(_) => self.order.retain(|id| *id != bitmap.id),
+                Entry::Vacant(held) => {
+                    let size = bitmap.pixels.len();
+                    held.insert(size);
+                    self.total += size;
+                    heads.push(head(bitmap));
+                }
             }
             self.order.push_back(bitmap.id);
         }
