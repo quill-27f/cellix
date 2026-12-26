@@ -10585,3 +10585,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Commands used to send Undo on a pasted line ending, and Settings joined the second line to the first. The new tests reproduced both. Commands, Go to Line, the Settings filter and Ask Compass now take the first line as one edit. The file and program paths still receive the full paste.
 - Both tests passed. The tour covered eleven scenes, including the pasted question at 100 and 160 columns. Ask Compass now uses the height of its row so the descender in “changed” clears the outline. Two new scenes show the same 2 px gap beside background code as 108-state-go-to-line, reviewed and recorded under #221. No new spacing findings remain.
 - The preceding 0.41.8 tree passed Mac verification, Linux tests, Windows GNU compilation and all eight Mac hand checks (two Chromium checks with a separate visual build). GitHub CI is running on d5f3ed5a3. Next verify #349 and continue #134.
+
+## 2026-12-26 · Keep lines ahead of the wheel on slow links (#111)
+
+- A short pane waited on 11 of the last 92 notches with replies nine notches behind. Asking earlier helped there, but the Desktop run then showed a second wait. The trace showed the pane shortening its lead six times on one reply. Checking the shorter distance had cancelled the request that prompted the change.
+- A pane that outran its link now leaves two thirds of its lead for the next answer. It uses the original threshold to decide whether to ask and the new range for what to ask for. The cache bound and the first screen either side are unchanged. The six-row and 21-row regressions now show no missing lines after warm-up.
+- All 82 state-window tests and six Desktop state checks passed. Three more Desktop wheel runs over all three links had no late frames after warm-up. The 10.4 MB trace still used 39 remote bytes per notch and 90 per key. Four editor captures had no new spacing findings.
+- Next verify this tree, follow the 0.41.8 release on main and continue the state-window work in #134. The 0.42 paste fix passed verification and Windows GNU compilation on 4a4e3fd83.

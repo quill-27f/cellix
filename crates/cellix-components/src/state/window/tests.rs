@@ -3645,8 +3645,27 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
 /// asked: how many notches show a line in view as waiting (`…`) after the first `ramp`, and
 /// the widest range asked for.
 fn wheel_run(lag: usize, notches: usize, ramp: usize) -> (usize, u32) {
+    wheel_run_at_height(lag, notches, ramp, 6)
+}
+
+fn wheel_run_at_height(lag: usize, notches: usize, ramp: usize, rows: u16) -> (usize, u32) {
     let text: String = (0..2000).map(|n| format!("line {n}\n")).collect();
     let mut f = fixture(&text);
+    if rows != 6 {
+        let out = f.window.resize(&mut f.replica, (40, rows + 2));
+        for msg in out {
+            if let Out::Send(ClientMsg::Watch(w)) = msg
+                && w.id == A
+            {
+                let answer = w
+                    .need
+                    .iter()
+                    .map(|r| chunk_of(A, w.generation, &text, r.start, r.end))
+                    .collect();
+                f.batch(0, answer);
+            }
+        }
+    }
     let mut on_the_way: Vec<(usize, Watch)> = Vec::new();
     let (mut late, mut widest) = (0, 0);
     for notch in 0..notches {
@@ -3671,7 +3690,7 @@ fn wheel_run(lag: usize, notches: usize, ramp: usize) -> (usize, u32) {
             }
         }
         f.draw();
-        if notch >= ramp && (0..6).any(|n| f.shown(n).contains('…')) {
+        if notch >= ramp && (0..rows).any(|n| f.shown(n).contains('…')) {
             late += 1;
         }
     }
@@ -3699,6 +3718,25 @@ fn a_wheel_run_faster_than_the_link_looks_further_ahead() {
         widest <= 18 + 3,
         "{widest}: a screen either side of six rows, and the caret's line either side"
     );
+}
+
+/// At twenty notches a second, 450 ms of lag moves a six-row pane four
+/// and a half screens. Asking at half of an eight-screen lead is too late.
+#[test]
+fn a_short_pane_asks_before_the_link_uses_up_its_lead() {
+    let (late, widest) = wheel_run(9, 120, 28);
+    assert_eq!(
+        late, 0,
+        "lines still waiting after two round trips and half a second"
+    );
+    assert!(widest <= (MOST_AHEAD + 2) * 6 + 3, "{widest} lines at once");
+}
+
+#[test]
+fn a_wheel_run_does_not_spend_its_lead_twice_before_asking_again() {
+    // The Desktop test's 21 visible rows, with replies 700 ms behind the wheel.
+    let (late, _) = wheel_run_at_height(14, 150, 38, 21);
+    assert_eq!(late, 0);
 }
 
 /// How many lines each watch of `id` sent so far asked for.

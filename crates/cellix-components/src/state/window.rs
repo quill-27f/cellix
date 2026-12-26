@@ -651,14 +651,6 @@ impl Window {
     /// Asks for what the panes lack of the documents they show, and lets go of the others.
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
         self.lay_out();
-        // A pane about to ask again looks as far ahead as its scrolling needs (#111).
-        for pane in &mut self.panes {
-            if let Some(id) = pane.doc
-                && let Some(doc) = replica.doc(id).filter(|d| d.known)
-            {
-                pane.pace(doc, self.watched.get(&id).map(Vec::as_slice));
-            }
-        }
         let mut out = Vec::new();
         if self.layout().tree.is_some() {
             self.tree.forget_gone(replica);
@@ -667,17 +659,17 @@ impl Window {
         }
         // Each shown document, with every pane's wanted and comfortable lines.
         let mut shown: Vec<(ObjectId, Vec<(Lines, Lines)>)> = Vec::new();
-        for (i, pane) in self.panes.iter().enumerate() {
+        for (i, pane) in self.panes.iter_mut().enumerate() {
             let Some(id) = pane.doc else {
                 continue;
             };
             // Not known yet, its lines are asked for where the pane stands, which is a kept
             // place after a restart.
-            let lines = match replica.doc(id) {
-                Some(doc) if doc.known => doc.head.lines,
-                _ => pane.view().top.saturating_add(2 * pane.rows()),
+            let range = match replica.doc(id) {
+                Some(doc) if doc.known => pane.pace(doc, self.watched.get(&id).map(Vec::as_slice)),
+                _ => pane.wanted(pane.view().top.saturating_add(2 * pane.rows())),
             };
-            let mut want = vec![pane.wanted(lines)];
+            let mut want = vec![range];
             // The caret's line, where typing goes, though scrolled away from it, and the
             // selection's other end, which typing over it needs as much. With the line
             // either side: a move up or down measures it, and the empty line after a last
@@ -710,9 +702,8 @@ impl Window {
             out.push(Out::Send(ClientMsg::Watch(replica.unwatch(id))));
         }
         for (id, wants) in shown {
-            // Asked again only once a view comes within half a screen of what was last
-            // asked for, so a run of wheel notches makes one request for a screen of lines,
-            // not one per notch, and none while that request is on its way.
+            // Keep the last request while it covers every pane's view and
+            // that pane's reserve for the next round trip.
             let asked = self.watched.get(&id).is_some_and(|ranges| {
                 wants.iter().all(|(_, comfortable)| {
                     ranges

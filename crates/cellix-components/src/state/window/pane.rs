@@ -113,7 +113,7 @@ impl Pane {
     }
 
     /// The lines to hold about its view, a screen either side or more the way it's going,
-    /// and those within which it needn't ask again: half that either side.
+    /// and those within which it needn't ask again.
     pub fn wanted(&self, lines: u32) -> (Lines, Lines) {
         let (top, rows) = (self.view().top, self.rows());
         let pace = self.pace_here();
@@ -124,9 +124,19 @@ impl Pane {
             (ahead, rows)
         };
         let wanted = Lines::new(top.saturating_sub(before), (top + rows + after).min(lines));
+        // Normally ask halfway through the extra screen. Once the wheel
+        // has outrun the link, leave two thirds of the lead for the next
+        // answer to arrive, including the notch that crosses the threshold.
+        let reserve = |distance| {
+            if distance > rows {
+                distance * 2 / 3
+            } else {
+                distance / 2
+            }
+        };
         let comfortable = Lines::new(
-            top.saturating_sub(before / 2),
-            (top + rows + after / 2).min(lines),
+            top.saturating_sub(reserve(before)),
+            (top + rows + reserve(after)).min(lines),
         );
         (wanted, comfortable)
     }
@@ -141,7 +151,7 @@ impl Pane {
     /// jump past all it asked for, as the scrollbar makes, outran nothing, and goes back to a
     /// screen either side; so does another document, which has its own pace. Clockless: a
     /// link that answers before the next notch never comes close, and stays at a screen.
-    pub fn pace(&mut self, doc: &Doc, asked: Option<&[Lines]>) {
+    pub fn pace(&mut self, doc: &Doc, asked: Option<&[Lines]>) -> (Lines, Lines) {
         let (rows, top, lines) = (self.rows(), self.view().top, doc.head.lines);
         self.pace = self.pace_here();
         let pace = &mut self.pace;
@@ -157,12 +167,12 @@ impl Pane {
             (doc.missing(Lines::new(from, to)).last()).map_or(to - from, |m| to - m.end)
         };
         pace.least = Some(pace.least.map_or(margin, |least| least.min(margin)));
-        let (_, comfortable) = self.wanted(lines);
+        let (wanted, comfortable) = self.wanted(lines);
         let inside = |ranges: &[Lines]| {
             (ranges.iter()).any(|r| r.start <= comfortable.start && comfortable.end <= r.end)
         };
         if asked.is_some_and(inside) {
-            return;
+            return (wanted, comfortable);
         }
         let pace = &mut self.pace;
         // Nothing asked for yet, or a view past all of it: no outrunning to learn from, and a
@@ -175,7 +185,7 @@ impl Pane {
                 asked_at: Some(top),
                 ..Pace::default()
             };
-            return;
+            return (self.wanted(lines).0, comfortable);
         }
         if let Some(at) = pace.asked_at
             && at != top
@@ -192,6 +202,10 @@ impl Pane {
         } else {
             ahead
         };
+        // Keep the threshold that triggered this request. Rechecking it
+        // with a shorter lead could cancel the request and let the next
+        // notch shorten the lead again without ever fetching new lines.
+        (self.wanted(lines).0, comfortable)
     }
 
     /// Its pace in the document it shows: what it noted in another doesn't count here.

@@ -26035,5 +26035,19 @@
     "title": "Settings and Ask Compass in a state window take the first pasted line as text",
     "test": "a_single_line_paste_edits_only_the_settings_filter_or_compass_question",
     "passes": true
+  },
+  {
+    "id": "state-wheel-short-pane",
+    "milestone": 17,
+    "title": "A short pane keeps up with the wheel when a reply takes longer than scrolling half the available lines",
+    "test": "a_short_pane_asks_before_the_link_uses_up_its_lead",
+    "passes": true
+  },
+  {
+    "id": "state-wheel-renew",
+    "milestone": 17,
+    "title": "A state window still requests the next lines when it reduces how far ahead it looks",
+    "test": "a_wheel_run_does_not_spend_its_lead_twice_before_asking_again",
+    "passes": true
   }
 ]
