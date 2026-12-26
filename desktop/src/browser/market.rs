@@ -687,6 +687,11 @@ pub(crate) fn check_link_box() {
         vec![key(Key::Enter, true), key(Key::Enter, false)],
     );
     assert!(scene.entered, "Enter reviews");
+    assert!(scene.holding, "the same Enter must not edit the workspace");
+    let submitted = scene.link.clone();
+    frame(&mut scene, vec![Event::Text("x".into())]);
+    assert!(!scene.holding, "the next key belongs to the workspace");
+    assert_eq!(scene.link, submitted);
     // Escape gives the keys back, and the workspace takes them.
     press(&mut scene);
     assert!(scene.holding);

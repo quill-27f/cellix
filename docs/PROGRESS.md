@@ -10573,3 +10573,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The real Ghostty check exposed a socket left behind in local mode after Cmd+Q. The PTY regression timed out before the fix. With it, the surviving window answered again in under a second, and the normal quit and shared server cases passed too.
 - A listener holds a lock on a private record of its socket's device and inode. A waiting window can reclaim a matching socket after the OS releases that lock. An unknown socket, including one from a version without a record, is left alone. All replacements are serialized in the private directory.
 - Full verification and the packaged hand check are next. The preceding release tree at 84c053acb passed Mac verification, Linux tests and Windows GNU compilation.
+
+## 2026-12-26 · Keep Enter in the extension link box (#427, #429)
+
+- The packaged hand check showed the editor's first line moving down during Review. The check used to accept the words anywhere. It now checks their position too. The Desktop regression failed on the submit frame, then passed with the pane retaining that frame's Enter and releasing the next key.
+- Updated the Mac driver to type with matching key codes and find the current workspace and split controls. The socket check now distinguishes two clients of one server from two local windows and checks recovery in both cases. The preceding socket fix passed Mac verification and the real two-window check.
+- Next run the final platform checks and repeat the hand checks. Use the packaged release for the terminal and workspace checks and the separate visual build with a disposable browser profile for the two Chromium checks.

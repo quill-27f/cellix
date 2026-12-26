@@ -11,6 +11,7 @@ Save your notebooks and let running cells finish before restarting your workspac
 - **A stalled connection no longer freezes other windows on the same workspace.** You can keep typing in one window while another catches up. The server limits how much it holds for a slow window and can disconnect it if it falls too far behind.
 - **An agent can start a helper immediately after you reconnect with Always allow.** Cellix used to ask again if the request arrived while the window was connecting. Earlier requests still wait for your answer.
 - **Local windows recover terminal-browser after an abrupt quit.** When two windows share a folder in local mode, closing the newer terminal can no longer leave the earlier window waiting on an abandoned socket.
+- **Reviewing an extension link in Desktop leaves your file unchanged.** Pressing Enter in the link box could also insert a newline in the editor beside it.
 
 ### Known
 - A workspace on another machine still has no separate CPU and memory readings in Machine.

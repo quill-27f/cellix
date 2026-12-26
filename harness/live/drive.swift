@@ -179,11 +179,28 @@ case "key":
     print("sent")
 case "type":
     guard args.count == 4, let p = Int32(args[2]) else { fail("drive: type <pid> <words>") }
-    for c in args[3].utf16 {
+    // Send the physical keys of the US layout used by these checks. A sequence
+    // of key-code zero events can be read as repeated A by native views.
+    let rows: [(String, String, [CGKeyCode])] = [
+        ("abcdefghijklmnopqrstuvwxyz", "ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+         [0,11,8,2,14,3,5,4,34,38,40,37,46,45,31,35,12,15,1,17,32,9,13,7,16,6]),
+        ("1234567890", "!@#$%^&*()", [18,19,20,21,23,22,26,28,25,29]),
+        ("-=[];',./ ", "_+{}:\"<>? ", [27,24,33,30,41,39,43,47,44,49]),
+    ]
+    for c in args[3] {
+        guard NSWorkspace.shared.frontmostApplication?.processIdentifier == p else {
+            fail("drive: another app is now in front")
+        }
+        var key: (CGKeyCode, CGEventFlags)?
+        for (lower, upper, codes) in rows {
+            if let i = Array(lower).firstIndex(of: c) { key = (codes[i], []); break }
+            if let i = Array(upper).firstIndex(of: c) { key = (codes[i], .maskShift); break }
+        }
+        let units = Array(String(c).utf16)
         for down in [true, false] {
-            let e = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-            var unit = c
-            e?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+            let e = CGEvent(keyboardEventSource: nil, virtualKey: key?.0 ?? 0, keyDown: down)
+            e?.flags = key?.1 ?? []
+            e?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
             e?.postToPid(p)
             usleep(15_000)
         }

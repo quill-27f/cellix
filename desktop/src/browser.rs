@@ -114,7 +114,13 @@ impl PaneKeys {
             self.held = None;
         }
         if !open || !holds_keys(ctx, pane) {
+            // A single-line edit surrenders focus on Enter. Keep that same
+            // press out of the workspace, then return the keys next frame.
+            let submitted = self.held.is_some() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
             self.held = None;
+            if submitted {
+                return Keys::Hold { unfocus: false };
+            }
             return Keys::Leave;
         }
         let unfocus = self.held.is_none();

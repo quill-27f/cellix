@@ -8,8 +8,9 @@ lands in them, so this runs only when asked (`harness/x hand`), through the guar
     ghostty-force-quit    an agent held in Ghostty's Cellix lives through Ghostty's Force Quit
                           (SIGKILL), and the next Cellix on the folder shows it again
     ghostty-quit          the same through Cmd+Q, which takes the app's whole process family
-    browser-socket        two Ghostty windows on one folder; when the newer quits, the older
-                          answers on the terminal-browser socket again within 10 s
+    browser-socket        two Ghostty windows on one folder share the server's socket. In
+                          local mode the newer takes it over. In both cases the older
+                          answers terminal-browser within 10 s of the newer quitting.
     desktop-keep-running  Desktop's Cmd+Q asks; Keep Running leaves the agent running, the
                           next launch reopens the workspace attached, Stop and Quit ends it
     desktop-drag          two workspaces split side by side; a held drag of the divider moves
@@ -335,8 +336,20 @@ def ghostty_quit(force):
 
 
 def browser_socket():
+    return " / ".join(browser_windows(mode) for mode in ("process", "local"))
+
+
+def browser_windows(mode):
     s = Scratch("browser-socket")
+    s.env["CELLIX_SERVER"] = mode
     try:
+        def clients(count):
+            listed = s.cli("server", "ls", "--json", s.project)
+            if listed.returncode:
+                return False
+            rows = json.loads(listed.stdout)
+            return len(rows) == 1 and rows[0].get("windows") == count
+
         def path():
             for folder in os.listdir(s.tmp):
                 if folder.startswith("cellix-") and "tiles" not in folder:
@@ -360,7 +373,14 @@ def browser_socket():
         first = os.lstat(where).st_ino
         wait("the older window to answer", lambda: hello(where), 20)
         newer = s.ghostty()
-        wait("the newer window to take the socket", lambda: os.path.exists(where) and os.lstat(where).st_ino != first, 40)
+        if mode == "process":
+            # One workspace server owns this socket across both attachments.
+            wait("both Ghostty windows to attach to one server", lambda: clients(2), 40)
+            if os.lstat(where).st_ino != first:
+                raise Failure("the second attachment replaced the server's socket")
+        else:
+            wait("the newer window to take the socket", lambda: os.path.exists(where) and os.lstat(where).st_ino != first, 40)
+        wait("the socket to answer with two windows open", lambda: hello(where), 10)
         quit_app(newer)
         wait("the newer Ghostty to end", lambda: not alive(newer), 20)
         gone = time.time()
@@ -374,9 +394,15 @@ def browser_socket():
                           + ("the newer window's socket file is still there, with nothing listening"
                              if left else "no socket file is there"))
         took = time.time() - gone
-        s.shot(older, "older")
+        if not alive(older) or took > 10:
+            raise Failure(f"{mode}: no live older window with a reply within 10 seconds")
+        if mode == "process":
+            wait("only the older client to remain", lambda: clients(1), 10)
+            if os.lstat(where).st_ino != first:
+                raise Failure("the server socket changed when a client left")
+        s.shot(older, mode + "-older")
         quit_app(older)
-        return f"the older window answered {took:.1f} s after the newer quit"
+        return f"{mode}: the older window answered {took:.1f} s after the newer quit"
     finally:
         s.close()
 
@@ -398,6 +424,29 @@ def need_hands():
         raise NotRun("the screen is locked, so Desktop's windows can't be seen or pressed")
 
 
+def visible(pid, text, *, rightmost=False):
+    """A painted label, including custom rows which have no AX press action."""
+    matches = []
+    for line in drive("read", pid).splitlines():
+        box, words = line.split("|", 1)
+        if text in words:
+            x, y, w, h = map(float, box.split())
+            at = words.index(text) + len(text) / 2
+            matches.append((x + w * at / len(words), y + h / 2))
+    if matches:
+        return max(matches) if rightmost else matches[0]
+
+
+def click_text(pid, text, *, rightmost=False):
+    drive("front", pid)
+    wait("Desktop in front", lambda: drive("frontmost") == str(pid), 5)
+    at = wait(text, lambda: visible(pid, text, rightmost=rightmost), 25, 0.4)
+    if drive("frontmost") != str(pid):
+        raise Failure(f"another window is in front of {text}")
+    log(f"click {text!r} at {at}")
+    drive("click", *at)
+
+
 def desktop_keep_running():
     need_hands()
     s = Scratch("desktop-keep-running")
@@ -406,7 +455,7 @@ def desktop_keep_running():
         config = desktop_config(s, ["Hand check"])
         pid = s.desktop()
         drive("window", pid)
-        drive("press", pid, "Hand check")
+        click_text(pid, "Hand check")
         s.window_up(binary=bundled)
         held = s.held(binary=bundled)
         s.shot(pid, "open")
@@ -438,6 +487,7 @@ def desktop_keep_running():
 
 
 def desktop_drag():
+    global holding
     need_hands()
     s = Scratch("desktop-drag", ("left", "right"))
     bundled = f"{desktop_app}/Contents/MacOS/cellix"
@@ -445,40 +495,51 @@ def desktop_drag():
         desktop_config(s, ["Left check", "Right check"])
         pid = s.desktop()
         drive("window", pid)
-        drive("press", pid, "Left check")
+        holding = pid
+        click_text(pid, "Left check")
         s.window_up(binary=bundled, cwd=s.projects[0])
-        drive("press", pid, "Right check")
+        click_text(pid, "Right check")
         s.window_up(binary=bundled, cwd=s.projects[1])
-        drive("press", pid, "Toggle split")
+        drive("press", pid, "Split options")
+        wait("the split menu beside Right check", lambda: visible(pid, "Beside Right check"), 10)
+        click_text(pid, "Left check", rightmost=True)
         time.sleep(1.5)
 
         def divider():
-            # The divider is egui's only tall element 6 points wide.
+            # The sidebar's edge can be dragged too. The workspace divider
+            # is to its right.
+            handles = []
             for line in drive("said", pid).splitlines():
                 parts = line.split("|")[0].split()
                 if len(parts) == 5:
                     x, y, w, h = map(int, parts[1:])
                     if 4 <= w <= 8 and h > 150:
-                        return x, y, w, h
-            return None
+                        handles.append((x, y, w, h))
+            return max(handles, default=None)
 
         x, y, w, h = wait("the split's divider", divider, 15, 0.5)
+        log(f"{s.name}: divider {x} {y} {w} {h}")
         s.shot(pid, "before")
         start = (x + w / 2, y + h / 2)
         target = (start[0] - 160, start[1])
         drive("drag", start[0], start[1], target[0], target[1], 400)
         time.sleep(0.2)
+        log(f"{s.name}: after drag {divider()}")
+        s.shot(pid, "released")
         moved = wait("the divider to stand where the pointer let go",
                      lambda: (d := divider()) and abs(d[0] + d[2] / 2 - target[0]) <= 6 and d, 3, 0.1)
         s.shot(pid, "after")
+        s.held(binary=bundled, cwd=s.projects[0])
         ask_quit(pid, "Stop and Quit")
         drive("press", pid, "Stop and Quit")
         return f"divider dragged from x {start[0]:.0f} to {target[0]:.0f}; it stands at {moved[0] + moved[2] / 2:.0f}"
     finally:
+        holding = None
         s.close()
 
 
 def desktop_pointer():
+    global holding
     need_hands()
     if not capture:
         raise NotRun("needs Screen Recording for the terminal this runs in, to read Cellix's words")
@@ -493,6 +554,7 @@ def desktop_pointer():
         desktop_config(s, ["Pointer check"])
         pid = s.desktop()
         drive("window", pid)
+        holding = pid
         seen = []
 
         def shape(what, want, at, *held):
@@ -515,7 +577,7 @@ def desktop_pointer():
                 box, words = said.split("|", 1)
                 # A tab's icon, or the + after the last tab, can be read as a mark beside it.
                 said = words.strip()
-                if text in said.split() and len(said) <= len(text) + 5:
+                if text in said.split() and len(said) <= len(text) + 9:
                     x, y, w, h = map(float, box.split())
                     at = said.index(text) + len(text) / 2
                     return (x + w * at / len(said), y + h / 2)
@@ -564,6 +626,8 @@ def desktop_pointer():
                 log(f"{s.name}: read:\n" + drive("read", pid))
                 raise
             drive("click", *tab)
+            # The tab shortcut's tooltip otherwise covers the first path.
+            drive("move", *row)
             try:
                 plan = wait("the agent's path", lambda: word("docs/plan.md", "Write("), 20, 0.5)
             except Failure:
@@ -599,6 +663,7 @@ def desktop_pointer():
         return "; ".join(seen) + ("; Ctrl+click and Cmd+click opened the files, a right press gave "
                                   "the menu, Cmd+click in the shell panel opened docs/plan.md at line 2")
     finally:
+        holding = None
         s.close()
 
 
@@ -613,6 +678,27 @@ def desktop_loading_line():
     server.listen(4)
     port = server.getsockname()[1]
     stop = threading.Event()
+    waiting = threading.Event()
+
+    def respond(conn):
+        # A browser can open a speculative connection before sending the
+        # request on another. Never block accept on the first connection.
+        with conn:
+            try:
+                conn.settimeout(5)
+                request = conn.recv(4096)
+                if not request:
+                    return
+                if request.startswith(b"GET /waiting "):
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: 1000\r\n\r\n\x89PNG")
+                    waiting.set()
+                    stop.wait(40)
+                else:
+                    body = b'<!doctype html><title>Half loaded</title><h1>Half loaded</h1><img src="/waiting">'
+                    conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n"
+                                 + b"Content-Length: %d\r\n\r\n" % len(body) + body)
+            except OSError:
+                pass
 
     def serve():
         # A page that never finishes: the headers and the first words, then silence.
@@ -622,16 +708,7 @@ def desktop_loading_line():
                 conn, _ = server.accept()
             except OSError:
                 continue
-            try:
-                conn.recv(4096)
-                body = b"<title>Half loaded</title><h1>Half loaded</h1>" + b"<p>words</p>" * 40
-                conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nTransfer-Encoding: chunked\r\n\r\n"
-                             + b"%x\r\n" % len(body) + body + b"\r\n")
-                stop.wait(40)
-            except OSError:
-                pass
-            finally:
-                conn.close()
+            threading.Thread(target=respond, args=(conn,), daemon=True).start()
 
     threading.Thread(target=serve, daemon=True).start()
     s = Scratch("desktop-loading-line")
@@ -656,10 +733,13 @@ def desktop_loading_line():
         drive("key", pid, "cmd+shift+b")
         time.sleep(2.0)
         s.shot(pid, "empty-tab")
+        click_text(pid, "Enter a page address")
         drive("type", pid, f"http://127.0.0.1:{port}/")
         drive("key", pid, "return")
-        time.sleep(3.0)
+        wait("the browser to ask for the stalled image", waiting.is_set, 15)
+        wait("the page's first words", lambda: visible(pid, "Half loaded"), 10)
         s.shot(pid, "half-loaded")
+        s.held(binary=bundled)
         ask_quit(pid, "Stop and Quit")
         drive("press", pid, "Stop and Quit")
         return f"pictures empty-tab and half-loaded in {out}; look at the address field's foot"
@@ -704,29 +784,45 @@ def desktop_extension_link():
         # The browser beside the workspace, and its Extensions panel (a real Chromium view).
         drive("key", pid, "cmd+shift+b")
         time.sleep(1.5)
-        drive("press", pid, "Extensions")
+        # A real click also lets the address editor see the outside press.
+        x, y, w, h = map(float, drive("find", pid, "Extensions").split())
+        drive("click", x + w / 2, y + h / 2)
         box = wait("the panel's link box", lambda: word("Paste an extension link"), 20, 0.5)
+        # Compare with the same split layout, after the editor has resized.
+        first = wait("the first line beside the panel", lambda: word("hello from project"), 8, 0.5)
         s.shot(pid, "panel")
         drive("click", *box)
-        time.sleep(0.4)
+        time.sleep(0.3)
         link = "https://chromewebstore.google.com/detail/x/abcdefghijklmnopabcdefghijklmnop"
         drive("type", pid, link[:40])
         try:
-            wait("the typed words in the box", lambda: word("chromewebstore"), 8, 0.5)
+            def in_box():
+                at = word("chromewebstore")
+                return at and at[0] > box[0] - 90 and abs(at[1] - box[1]) < 12
+            wait("the typed words in the box", in_box, 8, 0.5)
         except Failure:
+            log(f"{s.name}: read:\n" + drive("read", pid))
             s.shot(pid, "typed-nothing")
-            raise Failure("clicked the link box and typed, and nothing showed in it")
+            raise Failure("the typed URL was not inside the link box")
+        s.shot(pid, "typed")
         subprocess.run(["pbcopy"], input=link[40:], text=True, env={"PATH": "/usr/bin"})
         drive("key", pid, "cmd+v")
         time.sleep(0.5)
         drive("key", pid, "return")
         time.sleep(1.0)
         s.shot(pid, "reviewed")
+        # A stray Enter leaves the words visible, but on the second line.
+        reviewed = wait("the first line after Review", lambda: word("hello from project"), 8, 0.5)
+        log(f"{s.name}: first line before {first}, after Review {reviewed}")
+        if abs(reviewed[1] - first[1]) > 4:
+            raise Failure("the file's first line moved while reviewing the link")
+        if word("Paste an extension link"):
+            raise Failure("the link box lost its text")
         # Done gives the keys back: Escape closes the panel; a letter must then reach the
         # workspace's file, not the box or Chromium.
         drive("key", pid, "escape")
         time.sleep(0.8)
-        drive("click", *word("hello from project"))
+        click_text(pid, "hello from project")
         time.sleep(0.3)
         drive("type", pid, "Qz")
         try:
@@ -735,6 +831,7 @@ def desktop_extension_link():
             s.shot(pid, "letters-lost")
             raise Failure("after Escape a typed letter did not reach the workspace's file")
         s.shot(pid, "after")
+        s.held(binary=bundled)
         ask_quit(pid, "Stop and Quit")
         drive("press", pid, "Stop and Quit")
         return "the link box took a click, typing, a paste and Enter; after Escape a letter reached the file"
