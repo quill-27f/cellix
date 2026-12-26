@@ -293,7 +293,8 @@ impl CellixView {
             return;
         }
         self.measure_for_layout();
-        if !self.route.dirty && self.route.drawn.is_some() {
+        let due = (self.state_wake()).is_some_and(|at| std::time::Instant::now() >= at);
+        if !self.route.dirty && !due && self.route.drawn.is_some() {
             return;
         }
         let theme = self.state_theme();

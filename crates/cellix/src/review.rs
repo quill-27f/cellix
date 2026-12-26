@@ -515,6 +515,9 @@ impl Review {
 
     fn show_file(&mut self, path: &Path, old: String, new: String) {
         self.seen.insert(path.to_path_buf());
+        if self.old != old || self.new != new {
+            self.keep_generation += 1;
+        }
         self.old = old;
         self.new = new;
         self.diff = cellix_review::file_diff(&self.old, &self.new);

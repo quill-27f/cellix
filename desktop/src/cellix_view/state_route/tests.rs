@@ -1321,3 +1321,111 @@ fn desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_
     assert!(up(&view), "over a new link it follows the server");
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
+
+#[test]
+#[cfg_attr(not(feature = "cli-smoke"), ignore = "needs the built CLI")]
+fn desktop_counts_reviews_rows_only_where_the_person_sees_them() {
+    #[cfg(feature = "cli-smoke")]
+    counts_reviews_rows_only_where_seen();
+}
+
+/// Desktop's Keep lights only for rows painted where the person sees them, by the rule a
+/// frame's dialog stands seen by: painted under a dialog of Desktop's, half out of its clip or
+/// without the focus, none count, however long (codex-review on Keep, 3). Then, on a quiet
+/// view, it lights by itself after its 300 ms, and nothing is left asking for another paint
+/// (4).
+#[cfg(feature = "cli-smoke")]
+fn counts_reviews_rows_only_where_seen() {
+    use cellix_wire::{Input, Key, Mods};
+    let bench = Bench::new();
+    let git = |args: &[&str]| {
+        let done = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&bench.folder)
+            .args(args)
+            .status();
+        assert!(done.unwrap().success(), "{args:?}");
+    };
+    std::fs::write(bench.folder.join("notes.txt"), "first\n").unwrap();
+    git(&["init", "-q"]);
+    git(&["config", "user.email", "t@example.com"]);
+    git(&["config", "user.name", "Tester"]);
+    git(&["add", "."]);
+    git(&["commit", "-q", "-m", "base"]);
+    std::fs::write(bench.folder.join("notes.txt"), "second\n").unwrap();
+    let mut view = offering();
+    bench.frame(&mut view);
+    let held = Arc::new(AtomicBool::new(false));
+    let (link, mut child) = Bench::paced(&view, 1, bench.server(), Pace::slow(0), held);
+    view.connect(link, None);
+    bench.open_file(&mut view, "notes.txt", "second");
+    let key = |view: &mut CellixView, key: Key, mods: Mods| {
+        view.send(&ClientMsg::Input(Input::Key {
+            key,
+            mods,
+            repeat: false,
+        }));
+    };
+    let all = Mods {
+        ctrl: true,
+        shift: true,
+        ..Mods::default()
+    };
+    // Not on the person's screen from before Review is first painted.
+    let unseen = |view: &mut CellixView, how: usize| {
+        let outer = bench.outer.get();
+        let input = egui::RawInput {
+            focused: how != 2,
+            ..Default::default()
+        };
+        let mut out = bench.ctx.run_ui(input, |ui| {
+            match how {
+                0 => view.cover(true),
+                1 => ui.set_clip_rect(Rect::from_min_size(Pos2::ZERO, vec2(1050., 300.))),
+                _ => {}
+            }
+            view.show(ui, outer, BASE);
+        });
+        out.textures_delta.clear();
+    };
+    key(&mut view, Key::Char('p'), all);
+    for c in "Git: Review Changes".chars() {
+        key(&mut view, Key::Char(c), Mods::default());
+    }
+    key(&mut view, Key::Enter, Mods::default());
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while find(&view, "Keep").is_none() || find(&view, "Change 1").is_none() {
+        view.poll(&bench.ctx);
+        unseen(&mut view, 0);
+        assert!(Instant::now() < deadline, "{}", rows(&view).join("\n"));
+        thread::sleep(Duration::from_millis(10));
+    }
+    let keeps = |view: &CellixView| {
+        let window = &view.route.client.as_ref().unwrap().window;
+        window.review.view.ready.borrow().len()
+    };
+    for how in 0..3 {
+        let started = Instant::now();
+        while started.elapsed() < Duration::from_millis(400) {
+            unseen(&mut view, how);
+            assert_eq!(keeps(&view), 0, "lit unseen, {how}");
+            assert_eq!(view.state_wake(), None, "waits unseen, {how}");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+    // Seen from here, with nothing coming and nothing pressed: only paints.
+    bench.frame(&mut view);
+    assert_eq!(keeps(&view), 0, "it starts grey");
+    let wake = view.state_wake().expect("it lights by itself");
+    thread::sleep(wake.saturating_duration_since(Instant::now()));
+    bench.frame(&mut view);
+    assert_eq!(keeps(&view), 1, "lit once it has stood");
+    assert_eq!(
+        view.state_wake(),
+        None,
+        "and nothing asks for a paint again"
+    );
+    drop(view);
+    let _ = child.kill();
+    let _ = child.wait();
+}

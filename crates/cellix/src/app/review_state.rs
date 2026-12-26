@@ -24,6 +24,9 @@ const LINE_MOST: usize = 64 * 1024;
 /// minified one has tens of thousands.
 const RUNS_MOST: usize = 2048;
 
+/// What Keep says on a hunk with a line sent cut: nobody was shown all of it.
+const LINE_CUT: &str = "That change has a line too long to show whole: nothing done";
+
 /// The words before a cut line, which say its true length.
 fn cut_words(long: usize) -> String {
     format!("(a line of {long} bytes, its start) ")
@@ -114,6 +117,47 @@ impl App {
     pub(crate) fn state_close_review(&mut self) {
         self.view.state_review = None;
         *self.view.state_index.borrow_mut() = None;
+    }
+
+    /// Keeps hunk `hunk` of the diff this state window's Review shows, staging it as the frame
+    /// route's Keep does, its button having stood `stood` as the window says. One kept already
+    /// is left as it is. The window is told by the hunk's own card.
+    pub(crate) fn state_keep(
+        &mut self,
+        hunk: usize,
+        stood: std::time::Duration,
+    ) -> Result<(), String> {
+        if stood < self.dialog_arm {
+            return Err(HUNK_JUST_MOVED.into());
+        }
+        let review = self.state_review_shown().ok_or(HUNK_CHANGED)?;
+        if review.is_proposal() || review.fixed.is_some() || review.until.is_some() {
+            return Err("There's nothing to keep in what's shown here".into());
+        }
+        let rows = &review.diff.rows;
+        let from = (rows.iter()).position(|row| matches!(row, Row::Header(h) if *h == hunk));
+        let from = from.ok_or(HUNK_CHANGED)?;
+        let lines = (rows[from + 1..].iter()).take_while(|row| !matches!(row, Row::Header(_)));
+        let cut = |side: &Option<Side>| side.as_ref().is_some_and(|s| s.text.len() > LINE_MOST);
+        if (lines.into_iter())
+            .any(|row| matches!(row, Row::Line { left, right, .. } if cut(left) || cut(right)))
+        {
+            return Err(LINE_CUT.into());
+        }
+        let review = self.view.state_review.as_mut().ok_or(HUNK_CHANGED)?;
+        let done = review.accept(hunk);
+        if matches!(&done, Err(e) if e == cellix_review::FILE_CHANGED) {
+            review.refresh_later();
+        }
+        *self.view.state_index.borrow_mut() = None;
+        done
+    }
+
+    /// The diff rows omit line endings. A press must also name the version
+    /// of the complete file and index entry those rows came from.
+    pub(crate) fn state_review_generation(&self) -> u64 {
+        self.state_review_shown()
+            .map_or(0, |review| review.keep_generation)
     }
 
     /// Takes in what the state windows' Reviews read in the background; says whether anything
@@ -319,6 +363,13 @@ impl App {
     /// Whether the shortcut `name` has a key here, so that sending it does something.
     pub(crate) fn has_shortcut(&self, name: &str) -> bool {
         self.workflow.keys.resolve(name).is_some()
+    }
+
+    /// Reads the files of this view's Review again at once, telling no window.
+    pub(crate) fn reread_state_review(&mut self) {
+        if let Some(review) = &mut self.view.state_review {
+            review.refresh();
+        }
     }
 
     /// Counts each reading of git's index the state windows' Review makes from here on

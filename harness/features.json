@@ -26872,5 +26872,153 @@
     "title": "Keep refuses a line ending conversion that would stage different bytes (#270)",
     "test": "keep_refuses_a_line_ending_conversion_instead_of_storing_raw_bytes",
     "passes": true
+  },
+  {
+    "id": "review-keep",
+    "milestone": 17,
+    "title": "Keep in a state window's Review stages the hunk pressed and no other (#134)",
+    "test": "keep_in_a_state_window_stages_that_change_alone",
+    "passes": true
+  },
+  {
+    "id": "review-keep-read",
+    "milestone": 17,
+    "title": "Keep waits until every row of its hunk was on the screen, and says what's missing (#134)",
+    "test": "keep_waits_until_every_row_of_its_change_was_on_the_screen",
+    "passes": true
+  },
+  {
+    "id": "review-keep-stood",
+    "milestone": 17,
+    "title": "Keep waits until its button has stood 300 ms where it is (#134)",
+    "test": "keep_waits_until_its_button_has_stood_there",
+    "passes": true
+  },
+  {
+    "id": "review-keep-grey",
+    "milestone": 17,
+    "title": "A Keep that waits is drawn as one that can't be pressed yet (#134)",
+    "test": "a_keep_that_waits_is_drawn_as_one_that_cant_be_pressed_yet",
+    "passes": true
+  },
+  {
+    "id": "review-keep-revision",
+    "milestone": 17,
+    "title": "A page that changed is read again before Keep (#134)",
+    "test": "a_page_that_changed_is_read_again_before_keep",
+    "passes": true
+  },
+  {
+    "id": "review-keep-covered",
+    "milestone": 17,
+    "title": "Rows under the palette aren't read (#134)",
+    "test": "rows_under_the_palette_arent_read",
+    "passes": true
+  },
+  {
+    "id": "review-keep-changed",
+    "milestone": 17,
+    "title": "Keep on a diff that changed since stages nothing (#134)",
+    "test": "keep_on_a_diff_that_changed_since_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-untold",
+    "milestone": 17,
+    "title": "Keep before the window is told of a change stages nothing (#134)",
+    "test": "keep_before_the_window_is_told_of_a_change_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-sent",
+    "milestone": 17,
+    "title": "Keep on a hunk the window wasn't sent all of stages nothing (#134)",
+    "test": "keep_on_a_change_not_all_sent_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-soon",
+    "milestone": 17,
+    "title": "The server refuses a Keep whose button stood under 300 ms (#134)",
+    "test": "keep_pressed_too_soon_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-behind",
+    "milestone": 17,
+    "title": "Keep from behind another page stages nothing (#134)",
+    "test": "keep_from_behind_another_page_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-proposal",
+    "milestone": 17,
+    "title": "Keep on a proposal neither stages nor answers it (#134)",
+    "test": "keep_on_a_proposal_does_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-early",
+    "milestone": 17,
+    "title": "Keep from a window before 1.52 stages nothing (#134)",
+    "test": "keep_from_a_window_before_1_52_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-keep-cut",
+    "milestone": 17,
+    "title": "Keep on a hunk with a line cut short stages nothing (#134)",
+    "test": "keep_on_a_line_cut_short_stages_nothing",
+    "passes": true
+  },
+  {
+    "id": "review-press-golden",
+    "milestone": 17,
+    "title": "Keep on Review is written as wire 1.52 wrote it (#134)",
+    "test": "a_press_on_review_is_written_as_1_52_wrote_it",
+    "passes": true
+  },
+  {
+    "id": "review-page-keep-moved",
+    "milestone": 17,
+    "title": "A Keep that moved is grey from its first draw there, and lights by itself (#134)",
+    "test": "a_keep_that_moved_is_grey_from_its_first_draw_there",
+    "passes": true
+  },
+  {
+    "id": "review-page-keep-contents",
+    "milestone": 17,
+    "title": "Keep is on the very contents the diff was made from, though no row looks different (#134)",
+    "test": "keep_is_on_the_very_contents_the_diff_was_made_from",
+    "passes": true
+  },
+  {
+    "id": "review-page-keep-own-block",
+    "milestone": 17,
+    "title": "Keep twice, and from two windows, stages its own block alone (#134)",
+    "test": "keep_twice_and_from_two_windows_stages_its_own_block_alone",
+    "passes": true
+  },
+  {
+    "id": "review-page-seen-terminal",
+    "milestone": 17,
+    "title": "A terminal counts Review's rows only where the person sees them (#134)",
+    "test": "a_terminal_counts_reviews_rows_only_where_the_person_sees_them",
+    "passes": true
+  },
+  {
+    "id": "review-page-seen-desktop",
+    "milestone": 17,
+    "title": "Desktop counts Review's rows only where the person sees them, and a quiet one lights Keep once (#134)",
+    "test": "desktop_counts_reviews_rows_only_where_the_person_sees_them",
+    "where": "desktop",
+    "passes": true
+  },
+  {
+    "id": "review-keep-old-server",
+    "milestone": 17,
+    "title": "When the server predates Keep, the dimmed button sends no request and stops asking for redraws (#134)",
+    "test": "keep_to_an_older_server_stays_dim_and_leaves_no_timer",
+    "passes": true
   }
 ]

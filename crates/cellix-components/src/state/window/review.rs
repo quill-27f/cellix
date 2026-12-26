@@ -1,21 +1,22 @@
 //! Review in a state window (#134): the file the view's Review shows, drawn from its diff page
 //! by the view the frame route draws it with, over the panes as Compass's page is. The window
 //! watches the page's rows around what it shows, a screen either side, keeps its scroll on a
-//! row as rows come and change, and asks again for rows that edits left it without. What a
-//! press on the page does comes with wire 1.49: until then it does nothing.
+//! row as rows come and change, and asks again for rows that edits left it without. Keep is
+//! sent for a hunk the person has had all of on the screen (`review_read`).
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use cellix_render::{Bounds, Grid, Icon, Rect};
-use cellix_wire::review::{Basis, Change, DiffHead, Row};
+use cellix_wire::review::{Basis, Change, DiffHead, Press, Row};
 use cellix_wire::state::{Action, Lines, ObjectId, Run, Token};
 use cellix_wire::{ClientMsg, Input, Key, MouseKind};
 
 use super::super::replica::{Applied, Diff, Replica};
+use super::review_read::{self, Drawn, Read};
 use super::{Hit, Layout, Out, Window, token_colour};
 use crate::look::Look;
-use crate::review::{LineTokens, Offers, Page, View};
+use crate::review::{HunkButton, LineTokens, Offers, Page, View};
 use crate::tabs;
 
 /// Lines the wheel moves the cards a step.
@@ -39,6 +40,8 @@ pub struct ReviewPart {
     painted: Option<(ObjectId, u64, u64)>,
     /// Where the cards were drawn.
     pub area: Rect,
+    /// What of the page the person has had on the screen.
+    pub(super) read: Read,
 }
 
 impl std::fmt::Debug for ReviewPart {
@@ -63,6 +66,7 @@ impl Default for ReviewPart {
             asked: Vec::new(),
             area: Rect::default(),
             painted: None,
+            read: Read::default(),
         }
     }
 }
@@ -315,9 +319,9 @@ impl Window {
         let Some(id) = self.review.id else {
             return false;
         };
-        if replica.diff(id).is_none() {
+        let Some(diff) = replica.diff(id) else {
             return false;
-        }
+        };
         let Some(area) = Self::compass_area(layout) else {
             return false;
         };
@@ -352,7 +356,30 @@ impl Window {
             .saturating_sub(usize::from(area.h.saturating_sub(2)).max(1));
         self.review.view.first_file = self.review.view.first_file.min(last);
         let hover = self.hover.filter(|(x, y)| area.contains(*x, *y));
+        let of = (id, diff.rows.revision());
+        // Consume a due redraw even with an older server. A disabled Keep
+        // must never leave the window waking for an expired timer.
+        let mut ready = self.review.read.light(of, std::time::Instant::now());
+        if replica.minor < cellix_wire::state::REVIEW_PRESS_SINCE {
+            ready.clear();
+        }
+        self.review.view.ready.replace(ready);
         (self.review.view).draw(grid, area, hover, look.theme, &[]);
+        let (lines, heads) = self.review.view.page_drawn();
+        let starts = (diff.rows.held())
+            .filter_map(|index| match diff.rows.row(index)? {
+                (_, Row::Header(hunk)) => Some((index as usize, *hunk)),
+                _ => None,
+            })
+            .collect();
+        self.review.read.drew(Some(Drawn {
+            of,
+            lines,
+            heads,
+            starts,
+            hunks: diff.head.hunks.len(),
+            rows: diff.rows.len() as usize,
+        }));
         true
     }
 
@@ -371,8 +398,8 @@ impl Window {
     }
 
     /// Esc, or a press on its tab's x, closes the page. The wheel over the cards scrolls them;
-    /// the list scrolls independently. File choices name the page and list last drawn.
-    /// None for the window.
+    /// the scroll stays on the row at their top as the page changes. A press on Keep keeps its
+    /// hunk. None for the window.
     pub(super) fn review_input(
         &mut self,
         replica: &mut Replica,
@@ -422,7 +449,7 @@ impl Window {
                     Some(Pick::File(index)) => index,
                     Some(Pick::NextFile) => (view.selected + 1) % n,
                     Some(Pick::PreviousFile) => (view.selected + n - 1) % n,
-                    _ => return Some(Vec::new()),
+                    _ => return Some(self.press_review(replica, (x, y))),
                 };
                 if let Some((drawn, revision, list)) = self.review.painted
                     && drawn == id
@@ -473,10 +500,53 @@ impl Window {
                 self.review.anchor_here(replica);
                 Some(Vec::new())
             }
-            Input::Mouse { x, y, .. } if area.contains(x.max(0.0) as u16, y.max(0.0) as u16) => {
-                Some(Vec::new())
+            Input::Mouse { kind, x, y, .. }
+                if area.contains(x.max(0.0) as u16, y.max(0.0) as u16) =>
+            {
+                Some(match kind {
+                    MouseKind::Left => self.press_review(replica, (*x as u16, *y as u16)),
+                    _ => Vec::new(),
+                })
             }
             _ => None,
+        }
+    }
+    /// A press on the cards: Keep on a hunk whose every row has been on the screen, as it was
+    /// there, is sent for the server to decide; else the window says what's missing.
+    fn press_review(&mut self, replica: &Replica, (x, y): (u16, u16)) -> Vec<Out> {
+        let Some((HunkButton::Take, head)) = self.review.read.button(x, y) else {
+            return Vec::new();
+        };
+        if replica.minor < cellix_wire::state::REVIEW_PRESS_SINCE {
+            self.said = Some("Update the server to keep a change from Review".into());
+            return Vec::new();
+        }
+        let page = &self.review.view.page;
+        if !page.as_ref().is_some_and(|p| p.offers == Offers::Keep) {
+            return Vec::new();
+        }
+        let header = (self.review.id)
+            .and_then(|id| Some((id, replica.diff(id)?)))
+            .filter(|(id, diff)| self.review.read.of() == Some((*id, diff.rows.revision())))
+            .and_then(|(id, diff)| {
+                Some((id, diff.rows.revision(), diff.rows.row(head.row as u32)?.0))
+            });
+        let stood = (self.review.read).keep(head, std::time::Instant::now());
+        match (header, stood) {
+            (Some((id, revision, header)), Ok(stood)) => {
+                let ms = u32::try_from(stood.as_millis()).unwrap_or(u32::MAX);
+                self.serial += 1;
+                vec![self.send(id, revision, Action::Review(Press::Keep { header, ms }))]
+            }
+            // It has changed since it was drawn: it's drawn again, and waits again.
+            (None, _) => {
+                self.said = Some(review_read::CHANGED.into());
+                Vec::new()
+            }
+            (_, Err(why)) => {
+                self.said = Some(why.into());
+                Vec::new()
+            }
         }
     }
 }

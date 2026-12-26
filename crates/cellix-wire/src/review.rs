@@ -252,6 +252,22 @@ pub enum Basis {
     Unknown(rmpv::Value),
 }
 
+/// A press on a diff page (1.52, #134), sent on the page by its identity at the revision the
+/// window showed. A hunk is named by its header's row, never by its place. The server decides:
+/// it checks the revision, that the diff is still the one sent, and that it sent the window every
+/// row the press is about; how long the button had stood there is the window's word.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum Press {
+    /// Keep this hunk, staging it, every row of it having been on the screen at that revision.
+    Keep {
+        header: crate::page::RowId,
+        /// How long its button had stood where it was pressed, by the window's own clock.
+        ms: u32,
+    },
+    #[serde(untagged)]
+    Unknown(rmpv::Value),
+}
+
 /// One hunk of a diff page, with what its card says that isn't in its rows.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct HunkHead {

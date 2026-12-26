@@ -643,8 +643,6 @@ fn seen_now(
     if !written || (gliding && spaces.space().as_local().is_some()) {
         return None;
     }
-    // A state window's question in it can be answered.
-    spaces.presented_state();
     Some(spaces.presented_frame())
 }
 

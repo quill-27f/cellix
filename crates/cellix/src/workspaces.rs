@@ -430,14 +430,6 @@ impl StopTold {
 }
 
 impl Workspaces {
-    /// The screen just written is on the terminal: the workspace in front, if nothing covers
-    /// it, shows its state window's question (`Space::presented_state`).
-    pub fn presented_state(&mut self) {
-        if !self.choosing && self.layer.is_none() {
-            self.space_mut().presented_state();
-        }
-    }
-
     pub fn new(size: (u16, u16), machine: String, start: Starter) -> Self {
         Self {
             list: Vec::new(),
@@ -6498,6 +6490,105 @@ mod tests {
     /// ink is at least the chip's air into it: the machine's name ends at least the bar's one
     /// gap before it, and less than a column more. At a column before the cell it stood 30 to
     /// 33 px from the item (the ui-expert's review of 0.39); its exact end comes with 1.40.
+    #[test]
+    fn a_terminal_counts_reviews_rows_only_where_the_person_sees_them() {
+        use std::cell::RefCell;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("api-server");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("notes.txt"), "first\n").unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &["config", "user.email", "t@example.com"],
+            &["config", "user.name", "Tester"],
+            &["add", "."],
+            &["commit", "-q", "-m", "base"],
+        ] {
+            let done = std::process::Command::new("git")
+                .arg("-C")
+                .arg(&root)
+                .args(args)
+                .status();
+            assert!(done.unwrap().success());
+        }
+        fs::write(root.join("notes.txt"), "second\n").unwrap();
+        let held: Starter = Box::new(|root, size| {
+            let core = crate::server::Core::new(App::new(root, size), None);
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..cellix_wire::Display::default()
+            };
+            crate::client::OFFER_STATE.with(|offer| offer.set(true));
+            let remote = crate::client::Remote::in_process(Rc::new(RefCell::new(core)), &display);
+            crate::client::OFFER_STATE.with(|offer| offer.set(false));
+            Workspace {
+                space: Space::Remote(Box::new(remote.expect("the server takes its window"))),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((100, 30), "dev-box".to_string(), held);
+        spaces.open(root.clone());
+        // Draws and presents as the terminal does, for `ms` at least, till `done`.
+        let present = |spaces: &mut Workspaces, ms: u64, done: &dyn Fn(&str) -> bool| {
+            let started = Instant::now();
+            loop {
+                spaces.poll();
+                let mut grid = Grid::new(100, 30, spaces.space().background());
+                spaces.draw(&mut grid);
+                spaces.presented();
+                let text = grid.text();
+                if started.elapsed().as_millis() >= u128::from(ms) && done(&text) {
+                    return grid;
+                }
+                assert!(started.elapsed().as_secs() < 60, "{text}");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        present(&mut spaces, 0, &|text| text.contains("notes.txt"));
+        spaces.set_focused(false);
+        let all = Mods {
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        };
+        key(&mut spaces, Key::Char('p'), all);
+        type_text(&mut spaces, "Git: Review Changes");
+        key(&mut spaces, Key::Enter, Mods::default());
+        let grid = present(&mut spaces, 400, &|text| text.contains("[Keep]"));
+        let staged = || cellix_review::index_text(&root, Path::new("notes.txt"));
+        let keep = |spaces: &mut Workspaces, grid: &Grid| {
+            let (y, x) = (0..grid.height())
+                .find_map(|y| {
+                    let row = grid.row_text(y);
+                    Some((y, row[..row.find("[Keep]")?].chars().count()))
+                })
+                .expect("Keep on the screen");
+            click(spaces, MouseKind::Left, (x as u16 + 1, y));
+        };
+        keep(&mut spaces, &grid);
+        present(&mut spaces, 200, &|_| true);
+        assert_eq!(staged(), "first\n", "drawn behind another window");
+        spaces.set_focused(true);
+        spaces.choosing = true;
+        for _ in 0..40 {
+            spaces.poll();
+            let mut grid = Grid::new(100, 30, spaces.space().background());
+            spaces.draw(&mut grid);
+            spaces.presented_frame();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        spaces.choosing = false;
+        assert_eq!(spaces.state_wake(), None, "nothing waits under the chooser");
+        keep(&mut spaces, &grid);
+        present(&mut spaces, 200, &|_| true);
+        assert_eq!(staged(), "first\n", "drawn under the chooser");
+        let grid = present(&mut spaces, 400, &|text| text.contains("[Keep]"));
+        keep(&mut spaces, &grid);
+        present(&mut spaces, 0, &|text| text.contains("Staged"));
+        assert_eq!(staged(), "second\n");
+    }
+
     #[test]
     fn over_a_server_the_machines_name_keeps_a_gap_from_the_bars_items() {
         use std::cell::RefCell;

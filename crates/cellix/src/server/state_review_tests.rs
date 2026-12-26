@@ -8,9 +8,9 @@ use super::state_harness::*;
 use super::*;
 use cellix_components::state::Client;
 use cellix_render::CellMeasure;
-use cellix_wire::review::Row;
+use cellix_wire::review::{Press, Row};
 use cellix_wire::state::{Action, Change, Lines, Object, REVIEW_SINCE, SHELL, Watch};
-use cellix_wire::{Input, Mods, MouseKind};
+use cellix_wire::{Input, Mods, MouseKind, SettingsScope};
 
 pub(super) fn git(dir: &Path, args: &[&str]) {
     let done = std::process::Command::new("git")
@@ -60,6 +60,12 @@ fn open_review(core: &mut Core, client: &mut StateClient) {
         (window.review.id).is_some_and(|id| c[0].state.replica.diff(id).is_some())
             && text_of(&c[0].grid).contains("changed")
     });
+}
+
+/// Runs `f` under the view of the last window that attached.
+fn in_its_view<R>(core: &mut Core, f: impl FnOnce(&mut App) -> R) -> R {
+    let view = core.clients.last().expect("a window").view;
+    core.app.with_view(view, f)
 }
 
 fn page(client: &StateClient) -> &cellix_components::state::replica::Diff {
@@ -385,6 +391,10 @@ fn a_window_before_1_49_is_refused_review() {
             .collect();
         assert_eq!(!why.is_empty(), refused, "{minor}: {why:?}");
         assert!(!core.app().frame_review_open(), "{minor}");
+        // Nor one of its own, under its own view.
+        assert_eq!(client.state.window.review.id.is_none(), refused, "{minor}");
+        let opened = in_its_view(&mut core, |app| app.state_review().is_some());
+        assert_eq!(opened, !refused, "{minor}");
     }
 }
 
@@ -967,4 +977,394 @@ fn state_review_lists_and_reaches_every_changed_file_in_the_window_that_asked() 
         );
         assert_eq!(page(&wide).head.path, "part-26.txt");
     }
+}
+
+/// Sends `press` on page `id` at `revision` by hand, as a window that checked nothing would,
+/// and says how it was answered: None where it was taken.
+fn press_by_hand(
+    core: &mut Core,
+    client: &mut StateClient,
+    (id, revision): (u64, u64),
+    press: Press,
+) -> Option<String> {
+    // Use a fresh serial even when the previous successful press had no reply.
+    let mut out = client
+        .state
+        .window
+        .act_on(&client.state.replica, id, Action::Review(press));
+    let cellix_components::state::Out::Send(ClientMsg::Act(act)) = &mut out[0] else {
+        panic!()
+    };
+    act.revision = revision;
+    let serial = act.serial;
+    client.out(out);
+    settle(core, &mut [client]);
+    (client.replies.iter())
+        .find(|r| r.serial == serial)
+        .map(|r| r.correction.clone().unwrap_or_default())
+}
+
+/// The page shown, its revision, and the row of its header `hunk`.
+fn header(client: &StateClient, hunk: usize) -> ((u64, u64), u64) {
+    let diff = page(client);
+    let row = (diff.rows.held())
+        .filter_map(|i| diff.rows.row(i))
+        .find_map(|(id, row)| matches!(row, Row::Header(h) if *h == hunk).then_some(*id));
+    let id = client.state.window.review.id.unwrap();
+    ((id, diff.rows.revision()), row.expect("its header held"))
+}
+
+fn staged(dir: &tempfile::TempDir) -> String {
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["diff", "--cached", "--unified=0"])
+        .output()
+        .unwrap();
+    String::from_utf8(out.stdout).unwrap()
+}
+
+fn press_first(client: &mut StateClient, label: &str) {
+    let text = text_of(&client.grid);
+    let (y, x) = (text.lines().enumerate())
+        .find_map(|(y, line)| Some((y, line[..line.find(label)?].chars().count())))
+        .unwrap_or_else(|| panic!("no {label}:\n{text}"));
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        steps: 1,
+        x: x as f32 + 1.5,
+        y: y as f32 + 0.5,
+        mods: Mods::default(),
+    });
+}
+
+/// Keep in a state window stages the change pressed and no other, with its wait on, and the
+/// card says so. The file stays as it was.
+#[test]
+fn keep_in_a_state_window_stages_that_change_alone() {
+    let (dir, mut core, new) = repo(40, 10);
+    core.app_mut().arm_dialogs();
+    let mut client =
+        StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client]);
+    press_first(&mut client, "[Keep]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("Staged")
+    });
+    let index = staged(&dir);
+    assert!(index.contains("+row 000 changed"), "{index}");
+    assert_eq!(index.matches("\n@@").count(), 1, "{index}");
+    let kept: Vec<bool> = page(&client).head.hunks.iter().map(|h| h.kept).collect();
+    assert_eq!(kept, [true, false, false, false]);
+    let file = std::fs::read_to_string(dir.path().join("long.txt")).unwrap();
+    assert_eq!(file, new);
+}
+
+/// A press is on what the window showed: the file changed since, whether or not the window has
+/// been told, nothing is staged and it says so (claude-1's ruling: the server decides).
+#[test]
+fn keep_on_a_diff_that_changed_since_stages_nothing() {
+    let (dir, mut core, new) = repo(40, 10);
+    let mut client =
+        StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client]);
+    let (old, row) = header(&client, 0);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(
+        root.join("long.txt"),
+        new.replace("row 000 changed", "row 000 again"),
+    )
+    .unwrap();
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 000 again")
+    });
+    let keep = |header| Press::Keep { header, ms: 5000 };
+    let why = press_by_hand(&mut core, &mut client, old, keep(row));
+    assert_eq!(why.as_deref(), Some(crate::app::HUNK_CHANGED));
+    // The revision is right and the row isn't one of its headers.
+    let (now, _) = header(&client, 0);
+    let why = press_by_hand(&mut core, &mut client, now, keep(9_999));
+    assert_eq!(why.as_deref(), Some(crate::app::HUNK_CHANGED));
+    assert_eq!(staged(&dir), "");
+    // As it is now, it's taken.
+    let (now, row) = header(&client, 0);
+    assert_eq!(press_by_hand(&mut core, &mut client, now, keep(row)), None);
+    assert!(staged(&dir).contains("+row 000 again"));
+}
+
+/// The server read the change and hasn't told the window: the press names the revision the
+/// server last sent, and is refused all the same.
+#[test]
+fn keep_before_the_window_is_told_of_a_change_stages_nothing() {
+    let (dir, mut core, new) = repo(40, 10);
+    let mut client =
+        StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client]);
+    let (at, row) = header(&client, 0);
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    std::fs::write(
+        root.join("long.txt"),
+        new.replace("row 000 changed", "row 000 again"),
+    )
+    .unwrap();
+    in_its_view(&mut core, |app| {
+        app.reread_state_review();
+        let (_, rows) = app.state_review().unwrap();
+        assert!(format!("{rows:?}").contains("row 000 again"));
+    });
+    let press = Press::Keep {
+        header: row,
+        ms: 5000,
+    };
+    let why = press_by_hand(&mut core, &mut client, at, press);
+    assert_eq!(why.as_deref(), Some(crate::app::HUNK_CHANGED));
+    assert_eq!(staged(&dir), "");
+}
+
+/// A change the window wasn't sent all of can't have been read there, whatever it says.
+#[test]
+fn keep_on_a_change_not_all_sent_stages_nothing() {
+    let old: String = (0..300).map(|n| format!("let a{n} = 0;\n")).collect();
+    let (dir, mut core) = code_repo(&old, &old.replace("= 0", "= changed"));
+    let mut client =
+        StateClient::attach_at(&mut core, (88, 24), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client]);
+    let (at, row) = header(&client, 0);
+    let keep = Press::Keep {
+        header: row,
+        ms: 5000,
+    };
+    let why = press_by_hand(&mut core, &mut client, at, keep.clone());
+    assert!(why.is_some_and(|w| w.contains("Scroll through all")));
+    assert_eq!(staged(&dir), "");
+    // Scrolled through, all of it was sent, though its first rows were let go of since.
+    let area = client.state.window.review.area;
+    for _ in 0..400 {
+        client.input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            steps: 4,
+            x: f32::from(area.x + area.w / 2),
+            y: f32::from(area.y + area.h / 2),
+            mods: Mods::default(),
+        });
+        settle(&mut core, &mut [&mut client]);
+        if text_of(&client.grid).contains("End of this file's changes.") {
+            break;
+        }
+    }
+    assert!(page(&client).rows.row(0).is_none(), "its start let go of");
+    assert_eq!(press_by_hand(&mut core, &mut client, at, keep), None);
+    assert!(staged(&dir).contains("+let a299 = changed;"));
+}
+
+/// A window with Review open on four changes, and its first one's place.
+fn reviewing() -> (tempfile::TempDir, Core, StateClient, ((u64, u64), u64)) {
+    let (dir, mut core, _) = repo(40, 10);
+    core.app_mut().arm_dialogs();
+    let mut client =
+        StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client]);
+    let first = header(&client, 0);
+    (dir, core, client, first)
+}
+
+/// Its button hadn't stood there 300 ms, by the window's own word.
+#[test]
+fn keep_pressed_too_soon_stages_nothing() {
+    let (dir, mut core, mut client, (at, row)) = reviewing();
+    let keep = |ms| Press::Keep { header: row, ms };
+    let why = press_by_hand(&mut core, &mut client, at, keep(299));
+    assert!(why.is_some_and(|w| w.contains("just moved there")));
+    assert_eq!(staged(&dir), "");
+    assert_eq!(press_by_hand(&mut core, &mut client, at, keep(300)), None);
+    assert!(staged(&dir).contains("+row 000 changed"));
+}
+
+/// What a window may do follows what it last showed: behind Settings, Review takes no press.
+#[test]
+fn keep_from_behind_another_page_stages_nothing() {
+    let (dir, mut core, mut client, (at, row)) = reviewing();
+    client.send(&ClientMsg::Command(WireCommand::OpenSettings(
+        SettingsScope::Window,
+    )));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.replica.settings.is_some()
+    });
+    settle(&mut core, &mut [&mut client]);
+    let keep = Press::Keep {
+        header: row,
+        ms: 5000,
+    };
+    let why = press_by_hand(&mut core, &mut client, at, keep);
+    assert!(why.is_some_and(|w| w.contains("isn't in front")));
+    assert_eq!(staged(&dir), "");
+}
+
+/// Keep is the working tree's: on a proposal it neither stages nor answers.
+#[test]
+fn keep_on_a_proposal_does_nothing() {
+    let (dir, mut core, mut client, _) = reviewing();
+    let (_caller, answer) =
+        (core.app_mut()).propose_to(Path::new("long.txt"), "row 000 proposed\n");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 000 proposed")
+    });
+    let (at, row) = header(&client, 0);
+    let keep = Press::Keep {
+        header: row,
+        ms: 5000,
+    };
+    let why = press_by_hand(&mut core, &mut client, at, keep);
+    assert!(why.is_some_and(|w| w.contains("nothing to keep")));
+    assert!(answer.try_recv().is_err(), "it answered the proposal");
+    assert_eq!(staged(&dir), "");
+}
+
+/// A window before 1.52 cannot stage anything, even when it can read the page.
+#[test]
+fn keep_from_a_window_before_1_52_stages_nothing() {
+    let (dir, mut core, _client, (at, row)) = reviewing();
+    let mut before = StateClient::attach_at(&mut core, (88, 40), 51);
+    settle(&mut core, &mut [&mut before]);
+    let keep = Press::Keep {
+        header: row,
+        ms: 5000,
+    };
+    let why = press_by_hand(&mut core, &mut before, at, keep);
+    assert!(why.is_some_and(|w| w.contains("Not something this server does")));
+    assert_eq!(staged(&dir), "");
+}
+
+/// A line sent cut was shown to nobody whole, so its change isn't kept by a press here.
+#[test]
+fn keep_on_a_line_cut_short_stages_nothing() {
+    let long = format!("changed {}\n", "x".repeat(100 * 1024));
+    let (dir, mut core) = code_repo("one\n", &long);
+    let mut client =
+        StateClient::attach_at(&mut core, (88, 24), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client]);
+    let (at, row) = header(&client, 0);
+    let press = Press::Keep {
+        header: row,
+        ms: 5000,
+    };
+    let why = press_by_hand(&mut core, &mut client, at, press);
+    assert!(why.is_some_and(|w| w.contains("too long to show whole")));
+    assert_eq!(staged(&dir), "");
+}
+
+/// Keep is on the exact contents the diff was made from: the file or what's staged of it
+/// changed since, and pressed before the server has read it, nothing is staged and it says so,
+/// though no row may look any different. The page is then another to press, by its revision
+/// (codex-review on Keep, 2).
+#[test]
+fn keep_is_on_the_very_contents_the_diff_was_made_from() {
+    type Change = fn(&Path, &str);
+    let content: Change = |root, new| {
+        let new = new.replace("row 000 changed", "row 000 again");
+        std::fs::write(root.join("long.txt"), new).unwrap();
+    };
+    let crlf: Change = |root, new| {
+        std::fs::write(root.join("long.txt"), new.replacen('\n', "\r\n", 1)).unwrap();
+    };
+    let no_newline: Change = |root, new| {
+        std::fs::write(root.join("long.txt"), new.strip_suffix('\n').unwrap()).unwrap();
+    };
+    let staged_outside: Change = |root, new| {
+        let file = root.join("long.txt");
+        std::fs::write(&file, new.replace("row 000 changed", "row 000 staged")).unwrap();
+        let git = std::process::Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["add", "long.txt"])
+            .status();
+        assert!(git.unwrap().success());
+        std::fs::write(&file, new).unwrap();
+    };
+    for change in [content, crlf, no_newline, staged_outside] {
+        let (dir, mut core, mut client, (at, row)) = reviewing();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let new = std::fs::read_to_string(root.join("long.txt")).unwrap();
+        change(&root, &new);
+        let before = staged(&dir);
+        let keep = |header| Press::Keep { header, ms: 5000 };
+        let why = press_by_hand(&mut core, &mut client, at, keep(row));
+        assert_eq!(why.as_deref(), Some(cellix_review::FILE_CHANGED));
+        assert_eq!(staged(&dir), before);
+        settle_until(&mut core, &mut [&mut client], |c| {
+            page(c[0]).rows.revision() > at.1
+        });
+        let why = press_by_hand(&mut core, &mut client, at, keep(row));
+        assert_eq!(
+            why.as_deref(),
+            Some(crate::app::HUNK_CHANGED),
+            "the old page"
+        );
+        assert_eq!(staged(&dir), before);
+    }
+}
+
+/// Keep stages the block it's on and never another that reads the same, pressed again in the
+/// same window and in another that still shows it, for a first, a middle and a last block. Two
+/// changes kept one after the other are both staged, at their own lines.
+#[test]
+fn keep_twice_and_from_two_windows_stages_its_own_block_alone() {
+    let block = "a\nb\nc\nOLD\nd\ne\nf\n";
+    let texts = |n: usize| -> String {
+        (0..3)
+            .map(|i| match i == n {
+                true => block.replace("OLD", "changed"),
+                false => block.to_string(),
+            })
+            .collect()
+    };
+    let old = block.repeat(3);
+    let index =
+        |dir: &tempfile::TempDir| cellix_review::index_text(dir.path(), Path::new("code.rs"));
+    let keep = |header| Press::Keep { header, ms: 5000 };
+    for n in 0..3 {
+        let new = texts(n);
+        let (dir, mut core) = code_repo(&old, &new);
+        let mut one =
+            StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+        settle(&mut core, &mut [&mut one]);
+        open_review(&mut core, &mut one);
+        let mut two =
+            StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+        settle(&mut core, &mut [&mut one, &mut two]);
+        open_review(&mut core, &mut two);
+        settle(&mut core, &mut [&mut one, &mut two]);
+        let ((at, row), (other, other_row)) = (header(&one, 0), header(&two, 0));
+        for _ in 0..2 {
+            press_by_hand(&mut core, &mut one, at, keep(row));
+            assert_eq!(index(&dir), new, "block {n}");
+        }
+        press_by_hand(&mut core, &mut two, other, keep(other_row));
+        assert_eq!(index(&dir), new, "block {n}, from the other window");
+    }
+    let new = texts(0).replacen("OLD", "changed", 1);
+    let (dir, mut core) = code_repo(&old, &new);
+    let mut one =
+        StateClient::attach_at(&mut core, (88, 40), cellix_wire::state::REVIEW_PRESS_SINCE);
+    settle(&mut core, &mut [&mut one]);
+    open_review(&mut core, &mut one);
+    settle(&mut core, &mut [&mut one]);
+    let hunks = page(&one).head.hunks.len();
+    for hunk in 0..hunks {
+        let (at, row) = header(&one, hunk);
+        assert_eq!(press_by_hand(&mut core, &mut one, at, keep(row)), None);
+    }
+    assert_eq!(index(&dir), new);
 }

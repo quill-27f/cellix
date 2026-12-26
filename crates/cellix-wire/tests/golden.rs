@@ -1653,6 +1653,36 @@ fn rows_that_name_their_snapshot_are_written_as_1_49_wrote_them() {
     assert_eq!(cellix_wire::decode::<ServerMsg>(&payload).unwrap(), msg);
 }
 
+/// Keep on a hunk of Review's page (1.52), which `golden_review` leaves out: the page, the
+/// revision it was shown at, the hunk by its header's row, and how long the button had stood.
+#[test]
+fn a_press_on_review_is_written_as_1_52_wrote_it() {
+    use cellix_wire::review::Press;
+    use cellix_wire::state::{Act, Action};
+    let msg = ClientMsg::Act(Act {
+        epoch: 9,
+        serial: 12,
+        target: 40,
+        revision: 2,
+        action: Action::Review(Press::Keep {
+            header: 1,
+            ms: 1200,
+        }),
+    });
+    let mut bytes = Vec::new();
+    cellix_wire::write(&mut bytes, &msg, false).unwrap();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/wire-1.52-press.bin");
+    if std::env::var("CELLIX_WIRE_BLESS").as_deref() == Ok("1") {
+        std::fs::write(&path, &bytes).unwrap();
+    }
+    let held = std::fs::read(&path).expect("blessed with CELLIX_WIRE_BLESS=1");
+    assert!(held == bytes, "the bytes of a press on Review changed");
+    let cellix_wire::Incoming::Msg(payload) = cellix_wire::read(&mut &held[..]).unwrap() else {
+        panic!("not a message");
+    };
+    assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
+}
+
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
 /// press on it that changes a setting, another with a word, one on a row by its place with the
 /// revision of the list as it was painted (1.43), its close, and that it went.

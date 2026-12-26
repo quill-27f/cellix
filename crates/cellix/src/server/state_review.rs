@@ -17,8 +17,8 @@
 use std::collections::{HashMap, HashSet};
 
 use cellix_wire::page::{Edit, Edits, Fill, Head, RowId};
-use cellix_wire::review::{DiffHead, Row, Side};
-use cellix_wire::state::{Change, Lines, Object, ObjectId, Run, Watch};
+use cellix_wire::review::{DiffHead, Press, Row, Side};
+use cellix_wire::state::{Change, Lines, Object, ObjectId, Outcome, Run, Watch};
 
 use super::state::{hash_of, token};
 
@@ -31,6 +31,9 @@ const APPEND_MOST: usize = 256;
 /// does what's past the batch's bytes, which rows share with the documents' lines
 /// (`BATCH_TEXT_MOST`).
 const ROWS_MOST: u32 = 512;
+
+/// What a press says on a hunk the window wasn't sent all of.
+const NOT_ALL_SENT: &str = "Scroll through all of that change first: nothing done";
 
 /// The most bytes a run of colour takes in a message, which names its fields: the names, their
 /// marks, the widest offsets and the longest kind.
@@ -64,10 +67,14 @@ fn within(need: &[Lines], ranges: &[Lines]) -> Vec<Lines> {
 /// What one window was sent of the diff page its view's Review shows.
 #[derive(Debug)]
 struct Sent {
+    made: u64,
     id: ObjectId,
     revision: u64,
     head: DiffHead,
     rows: Vec<(RowId, Row)>,
+    /// The rows the window was sent and wasn't told to let go of all at once since: a press is
+    /// taken only for a hunk it was sent all of.
+    given: HashSet<RowId>,
     /// The next row identity.
     next: RowId,
     /// The window's newest watch: its generation, what it looks at and what's owed.
@@ -93,6 +100,11 @@ impl Sent {
             rows: self.rows.len() as u32,
             of: self.head.clone(),
         }
+    }
+
+    fn gave(&mut self, fills: &[Fill<Row>]) {
+        let rows = fills.iter().flat_map(|fill| &fill.rows);
+        self.given.extend(rows.map(|(id, _)| *id));
     }
 
     /// The rows of `ranges` at the revision held, as fills for the newest watch: each range
@@ -197,6 +209,7 @@ impl Sent {
 #[derive(Debug, Default)]
 pub(crate) struct ReviewLink {
     pub lists: bool,
+    pub presses: bool,
     list_revision: u64,
     // Preserve the exact names when any had to be made printable for the wire.
     originals: Option<Vec<cellix_wire::review::Change>>,
@@ -274,6 +287,51 @@ impl ReviewLink {
         self.before.clear();
     }
 
+    /// Takes a press on page `id` as the window showed it at `revision`. Only what this window
+    /// was sent, and only while the diff is still that: else nothing's done, and it says so.
+    pub fn press(
+        &self,
+        app: &mut App,
+        (id, revision): (ObjectId, u64),
+        press: Press,
+    ) -> Result<(), (Outcome, String)> {
+        let Press::Keep { header, ms } = press else {
+            return Err((Outcome::Rejected, "Not something this server does".into()));
+        };
+        let changed = || (Outcome::Conflict, crate::app::HUNK_CHANGED.to_string());
+        let sent = (self.sent.as_ref())
+            .filter(|sent| {
+                sent.id == id
+                    && sent.revision == revision
+                    && sent.made == app.state_review_generation()
+            })
+            .ok_or_else(changed)?;
+        // What was read of the files since, and hasn't gone to the window yet.
+        let still = app.state_review().is_some_and(|(head, rows)| {
+            let hunks = |head: &DiffHead| head.hunks.iter().map(|h| h.hunk).collect::<Vec<_>>();
+            head.carried
+                && head.carried == sent.head.carried
+                && head.path == sent.head.path
+                && head.basis == sent.head.basis
+                && hunks(&head) == hunks(&sent.head)
+                && rows.iter().eq(sent.rows.iter().map(|(_, row)| row))
+        });
+        let at = (sent.rows.iter()).position(|(row, _)| *row == header);
+        let (Some(at), true) = (at, still) else {
+            return Err(changed());
+        };
+        let Row::Header(hunk) = sent.rows[at].1 else {
+            return Err(changed());
+        };
+        let next = (sent.rows[at + 1..].iter()).position(|(_, r)| matches!(r, Row::Header(_)));
+        let end = next.map_or(sent.rows.len(), |next| at + 1 + next);
+        if !(sent.rows[at..end].iter()).all(|(row, _)| sent.given.contains(row)) {
+            return Err((Outcome::Rejected, NOT_ALL_SENT.into()));
+        }
+        let stood = std::time::Duration::from_millis(u64::from(ms));
+        (app.state_keep(hunk, stood)).map_err(|why| (Outcome::Rejected, why))
+    }
+
     /// The page and the rows the window watches, for a snapshot, which starts the window again
     /// at its head: the page as it stands now, the window's watch kept. `batch` is the
     /// snapshot's, which rows sent from here on name.
@@ -290,7 +348,9 @@ impl ReviewLink {
         sent.coloured.clear();
         sent.plain = true;
         sent.dropped = false;
+        sent.given.clear();
         let (fills, left) = sent.fills(&sent.ranges.clone(), budget);
+        sent.gave(&fills);
         sent.need = left;
         Some(Object::Diff {
             head: Box::new(sent.head()),
@@ -343,6 +403,7 @@ impl ReviewLink {
             && !sent.need.is_empty()
         {
             let (fills, left) = sent.fills(&sent.need.clone(), budget);
+            sent.gave(&fills);
             sent.need = left;
             out.extend(fills.into_iter().map(Change::DiffRows));
         }
@@ -398,7 +459,10 @@ impl ReviewLink {
             // The same file against the same: what changed in it.
             Some((head, rows)) if self.sent.as_ref().is_some_and(|s| same(s, &head)) => {
                 if let Some(sent) = &mut self.sent {
-                    out.extend(sent.change(head, rows, budget));
+                    let made = app.state_review_generation();
+                    let moved = made != sent.made;
+                    sent.made = made;
+                    out.extend(sent.change(head, rows, budget, moved));
                 }
             }
             // Another file, or none: the page before goes, and another is offered.
@@ -412,9 +476,11 @@ impl ReviewLink {
                 if let Some((head, rows)) = now {
                     let rows: Vec<(RowId, Row)> = (1..).zip(rows).collect();
                     let new = self.sent.insert(Sent {
+                        made: app.state_review_generation(),
                         id: crate::editor::next_object(),
                         revision: 1,
                         head,
+                        given: HashSet::new(),
                         next: rows.len() as RowId + 1,
                         rows,
                         generation: 0,
@@ -447,10 +513,17 @@ impl ReviewLink {
 impl Sent {
     /// The page as it is now, against what was sent: its edits and the head they make, or the
     /// head alone where only it changed.
-    fn change(&mut self, head: DiffHead, rows: Vec<Row>, budget: &mut usize) -> Option<Change> {
+    fn change(
+        &mut self,
+        head: DiffHead,
+        rows: Vec<Row>,
+        budget: &mut usize,
+        moved: bool,
+    ) -> Option<Change> {
         let same = |(held, now): (&(RowId, Row), &Row)| held.1 == *now;
         let kept = self.rows.iter().zip(&rows).take_while(|p| same(*p)).count();
-        if kept == self.rows.len() && kept == rows.len() {
+        let equal = kept == self.rows.len() && kept == rows.len();
+        if equal && !moved {
             if head == self.head {
                 return None;
             }
@@ -461,7 +534,7 @@ impl Sent {
         let added = rows.len() - kept;
         // Rows that don't fit the batch are left for the window to ask for.
         let bytes: usize = rows[kept..].iter().take(APPEND_MOST).map(cost).sum();
-        let edits = if added <= APPEND_MOST && bytes <= *budget {
+        let edits = if !equal && added <= APPEND_MOST && bytes <= *budget {
             *budget -= bytes;
             let mut fresh = Vec::with_capacity(added);
             for row in rows.into_iter().skip(kept) {
@@ -474,7 +547,9 @@ impl Sent {
             }
             for (gone, _) in self.rows.drain(kept..) {
                 self.coloured.remove(&gone);
+                self.given.remove(&gone);
             }
+            self.given.extend(fresh.iter().map(|(id, _)| *id));
             self.rows.extend(fresh.iter().cloned());
             if !fresh.is_empty() {
                 edits.push(Edit::Append(fresh));
@@ -502,6 +577,7 @@ impl Sent {
                 self.rows.push((id, row));
             }
             self.coloured.clear();
+            self.given.clear();
             self.dropped = true;
             vec![Edit::Invalidate]
         };

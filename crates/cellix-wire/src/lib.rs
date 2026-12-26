@@ -65,7 +65,8 @@ pub const MAJOR: u16 = 1;
 /// 1.49 adds Review's diff pages in a state window (#134).
 /// 1.50 adds Project setup and Manage harness in a state window (#269).
 /// 1.51 adds the changed files and file navigation to Review (#434).
-pub const MINOR: u16 = 51;
+/// 1.52 lets a state window keep a hunk it has shown in full (#134).
+pub const MINOR: u16 = 52;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

@@ -386,6 +386,36 @@ pub type HunkRow = (u16, HunkSeen, Vec<(HunkButton, u16, u16)>);
 
 /// A proposed change's title as drawn: its row, and its two buttons with their columns.
 pub type TitleRow = (u16, Vec<(HunkButton, u16, u16)>);
+/// A line of a page's row as drawn: the row's place in the page, which of the row's lines it is,
+/// and how many it has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PageLine {
+    pub row: usize,
+    pub line: usize,
+    pub of: usize,
+}
+
+/// A page's hunk as its header was drawn: the hunk, its header's row by its place in the page,
+/// where it stood on the screen, and its buttons with their columns.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageHead {
+    pub hunk: usize,
+    pub row: usize,
+    pub y: u16,
+    pub buttons: Vec<(HunkButton, u16, u16)>,
+}
+
+/// Where a hunk's Keep stands: the hunk, its row on the screen and its first column.
+pub type KeepAt = (usize, u16, u16);
+
+impl PageHead {
+    /// Where its Keep stands, if it has one.
+    pub fn keep(&self) -> Option<KeepAt> {
+        (self.buttons.iter())
+            .find(|(button, ..)| *button == HunkButton::Take)
+            .map(|(_, x, _)| (self.hunk, self.y, *x))
+    }
+}
 
 /// What Review draws and where a press lands: the files that differ from a base and a diff of
 /// one of them. The app's `Review` reads git and fills it; `K` is the kind of a highlighted
@@ -412,6 +442,13 @@ pub struct View<K> {
     hunk_spans: RefCell<Vec<(u16, u16)>>,
     /// The buttons the last draw put on a proposed change's title, by their row.
     title_drawn: RefCell<Option<TitleRow>>,
+    /// The lines of a page's rows the last draw put on the screen.
+    lines_drawn: RefCell<Vec<PageLine>>,
+    /// The hunks of a page whose headers it drew, each with its header's row and its buttons.
+    heads_drawn: RefCell<Vec<PageHead>>,
+    /// The hunks of a page whose Keep can be pressed: every row read, and the button stood a
+    /// moment. Another's is drawn as one that can't be yet (#134).
+    pub ready: RefCell<std::collections::HashSet<KeepAt>>,
     /// The list's width: the sidebar's, so every sidebar is the same.
     pub list_width: Cell<u16>,
     /// What agents have suggested, set before it's drawn or pressed.
@@ -565,6 +602,9 @@ impl<K> View<K> {
             hunks_drawn: RefCell::new(Vec::new()),
             hunk_spans: RefCell::new(Vec::new()),
             title_drawn: RefCell::new(None),
+            lines_drawn: RefCell::new(Vec::new()),
+            heads_drawn: RefCell::new(Vec::new()),
+            ready: RefCell::new(std::collections::HashSet::new()),
             measure: None,
             close_at: Cell::new(u16::MAX),
             list_width: Cell::new(LIST_WIDTH),
@@ -622,6 +662,17 @@ impl<K: Copy> View<K> {
     /// The buttons the last draw put on a proposed change's title.
     pub fn title_drawn(&self) -> Option<TitleRow> {
         self.title_drawn.borrow().clone()
+    }
+
+    /// The lines of a page's rows the last draw put on the screen, and the hunks' headers.
+    pub fn page_drawn(&self) -> (Vec<PageLine>, Vec<PageHead>) {
+        let heads = self.heads_drawn.borrow().clone();
+        (self.lines_drawn.borrow().clone(), heads)
+    }
+
+    /// Whether a hunk's Keep looks as if it can be pressed. The frame route's always does.
+    fn keep_ready(&self, at: KeepAt) -> bool {
+        !self.offers(Offers::Keep) || self.ready.borrow().contains(&at)
     }
 
     /// What was staged when Commit was last drawn, or None where it wasn't drawn.
@@ -1746,7 +1797,14 @@ impl<K: Copy> View<K> {
             fg: theme.text.fg,
             ..theme.text
         };
-        let accept_fill = if self.on_button(accept, y, &self.cells_of(take)) {
+        let ready = self.keep_ready((hunk, y, accept));
+        let primary = Style {
+            fg: if ready { primary.fg } else { theme.status.fg },
+            ..primary
+        };
+        let accept_fill = if !ready {
+            theme.quiet_button(theme.text.bg)
+        } else if self.on_button(accept, y, &self.cells_of(take)) {
             theme.quiet_button(theme.button)
         } else {
             theme.button
@@ -2028,6 +2086,26 @@ impl<K: Copy> View<K> {
         let rows = self.stacked(comments);
         let mut hunks = Vec::new();
         let mut spans: Vec<(u16, u16)> = Vec::new();
+        // Which row of a page each line is, and which of its lines, the gap over a card aside.
+        let from = (self.page.is_some()).then(|| self.rows_at(comments));
+        let place = |index: usize| -> Option<PageLine> {
+            let from = from.as_ref()?;
+            let row = (*from.get(index)?)?;
+            let whole = |i: &usize| !matches!(rows[*i], Stacked::Gap | Stacked::Hole);
+            let first = (0..index)
+                .rev()
+                .take_while(|i| from[*i] == Some(row))
+                .count();
+            let first = index - first;
+            let lines = (first..rows.len()).take_while(|i| from[*i] == Some(row));
+            let line = (first..index).filter(whole).count();
+            whole(&index).then(|| PageLine {
+                row,
+                line,
+                of: lines.filter(whole).count(),
+            })
+        };
+        let (mut lines, mut heads) = (Vec::new(), Vec::new());
         let top = body.y + 1;
         let ground = theme.sidebar.bg;
         for (index, entry) in rows.iter().enumerate().skip(self.top) {
@@ -2036,6 +2114,8 @@ impl<K: Copy> View<K> {
                 break;
             }
             let row = Rect::new(body.x, y, body.w, 1);
+            let line = place(index);
+            lines.extend(line);
             match entry {
                 Stacked::Gap => continue,
                 Stacked::End => {
@@ -2059,7 +2139,14 @@ impl<K: Copy> View<K> {
                 }
                 Stacked::Header(hunk) => {
                     let buttons = self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme);
-                    if let Some(seen) = self.hunk_seen(*hunk) {
+                    if let Some(PageLine { row, .. }) = line {
+                        heads.push(PageHead {
+                            hunk: *hunk,
+                            row,
+                            y,
+                            buttons,
+                        });
+                    } else if let Some(seen) = self.hunk_seen(*hunk) {
                         hunks.push((y, seen, buttons));
                         spans.push((y, y));
                     }
@@ -2129,6 +2216,8 @@ impl<K: Copy> View<K> {
         }
         self.hunks_drawn.replace(hunks);
         self.hunk_spans.replace(spans);
+        self.lines_drawn.replace(lines);
+        self.heads_drawn.replace(heads);
     }
 
     /// The changed line at a place in the diff, as what undoing it takes, with its line number.
@@ -2606,6 +2695,8 @@ impl<K: Copy> View<K> {
         self.hunks_drawn.borrow_mut().clear();
         self.hunk_spans.borrow_mut().clear();
         self.title_drawn.replace(None);
+        self.lines_drawn.borrow_mut().clear();
+        self.heads_drawn.borrow_mut().clear();
         self.staged_drawn.replace(None);
         grid.fill(area, theme.sidebar);
         let (list, body) = self.layout(area);
@@ -2923,6 +3014,11 @@ mod tests {
         let framed = framed();
         for width in [40, 88] {
             let page = paged(&framed, &[]);
+            // As once the person has read it: its Keep can be pressed, as a frame's always can.
+            drawn(&page, width);
+            let heads = page.page_drawn().1;
+            page.ready
+                .replace(heads.iter().filter_map(PageHead::keep).collect());
             let whole = drawn(&framed, width).text();
             let at = |text: &str, words: &str| text.lines().position(|l| l.contains(words));
             // Up to the end words, which a window says of its one file alone.

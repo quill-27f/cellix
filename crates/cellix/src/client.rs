@@ -1152,16 +1152,6 @@ impl Space {
         }
     }
 
-    /// The screen just written shows this workspace's window, uncovered: a state window's
-    /// question in it can be answered now.
-    pub fn presented_state(&mut self) {
-        if let Self::Remote(remote) = self
-            && let Some(state) = remote.state.get_mut()
-        {
-            state.presented();
-        }
-    }
-
     /// What goes to the terminal as it is: kitty's file transfer, a clipboard read.
     pub fn take_terminal(&mut self) -> Vec<String> {
         match self {
@@ -1804,6 +1794,9 @@ impl Remote {
     /// no input waiting (`Shown`).
     fn shown_now(&mut self) {
         self.shown.presented(self.frame_dialog);
+        if let Some(state) = self.state.get_mut() {
+            state.presented();
+        }
     }
 
     /// Whether the window draws from the workspace's data.

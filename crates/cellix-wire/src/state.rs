@@ -59,6 +59,8 @@ pub const PROBLEMS_MINOR: u16 = 42;
 pub const REVIEW_SINCE: u16 = 49;
 /// Review can select a file from its own list.
 pub const REVIEW_FILES_SINCE: u16 = 51;
+/// Keep on a diff page, naming the header actually presented.
+pub const REVIEW_PRESS_SINCE: u16 = 52;
 /// The first window that can bring a program forward on `Change::Opened`.
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
 
@@ -708,6 +710,8 @@ pub enum Action {
         list: u64,
         index: u32,
     },
+    /// A press on Review's page that decides something, on the page (1.52).
+    Review(crate::review::Press),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

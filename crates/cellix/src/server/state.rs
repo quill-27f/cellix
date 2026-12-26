@@ -64,6 +64,8 @@ const CHUNK_MOST: usize = 256 * 1024;
 pub(super) const BATCH_TEXT_MOST: usize = if cfg!(test) { 512 * 1024 } else { 8 << 20 };
 /// Who made the latest edits, to tell a client's own from others'.
 const ORIGINS_KEPT: usize = 4096;
+/// What a press on Review says in a window that last showed another page, or none.
+const REVIEW_BEHIND: &str = "Review isn't in front in this window: nothing done";
 
 /// Whether a client's `Hello` opts into state and this server allows it: `CELLIX_STATE=off`
 /// keeps every client on frames, the switch back through 0.39.
@@ -524,6 +526,7 @@ impl Link {
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
+        new.review.presses = minor >= cellix_wire::state::REVIEW_PRESS_SINCE;
         new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
     }
@@ -1209,6 +1212,11 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            // 1.52's presses on Review's page, while that's what the window shows.
+            Action::Review(press) if self.review.presses => match self.shows.over() {
+                Some(Over::Review) => self.review.press(app, (id, act.revision), press),
+                _ => Err((Outcome::Rejected, REVIEW_BEHIND.into())),
+            },
             // 1.37's presses on the Settings page, from a window that draws it.
             Action::Settings(press) if self.settings.on() && id == SETTINGS => app
                 .state_settings_press(&press, self.rows_checked.then_some(act.revision))
@@ -1347,6 +1355,7 @@ impl Link {
             | Action::ReviewFile { .. }
             | Action::Setup(_)
             | Action::Settings(_)
+            | Action::Review(_)
             | Action::Replace { .. }
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))

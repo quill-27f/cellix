@@ -6813,6 +6813,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it, is never put away for a state window (`App::clear_review`), and nor are the App's Compass,
   setup and Task pages, with what's typed into them, as that window opens or closes a file. What refuses a window's own act
   (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
+- **Wire 1.52 lets a state window keep a change (#134).** A press names the page,
+  its revision and the header row. The window counts a row after all its lines have appeared
+  in an uncovered, focused window. It lights Keep once the whole change has been shown and
+  the button has stood in that position for 300 ms. The server checks that the window was
+  sent those rows, that Review is in front and that the file, comparison and index still
+  match. It uses the same staging rules as the frame route. An older server gets no press.
 - **Wire 1.51 adds file navigation to Review (#434).** A state window receives the ordered
   file names and status alongside the selected diff. The file list scrolls separately from the
   cards. Either half of the title steps through the files, including where the list won't fit.

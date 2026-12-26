@@ -1898,7 +1898,7 @@ pub(crate) const LET_GO: &str = "The window changed size: drag it again";
 
 /// What a hunk's button says when the hunk it showed isn't there as shown any more: nothing
 /// is done, and the list drawn again is the fresh one.
-const HUNK_CHANGED: &str =
+pub(crate) const HUNK_CHANGED: &str =
     "That change moved or changed before your press: nothing done, look again";
 
 /// What Commit says when what's staged isn't what Review showed when it was pressed: nothing

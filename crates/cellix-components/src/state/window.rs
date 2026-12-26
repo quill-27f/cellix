@@ -23,6 +23,7 @@ mod prediction;
 mod program;
 mod question;
 mod review;
+mod review_read;
 mod scrollbar;
 mod settings;
 mod setup;
@@ -900,6 +901,14 @@ impl Window {
             Some(Over::Review) => _ = self.draw_review(look, replica, &layout, grid),
             None => {}
         }
+        // Nothing of Review is read while it's behind another page, or something floats over it.
+        let floats = question::asked(replica).is_some()
+            || self.palette.is_open()
+            || self.go_to.is_some()
+            || self.menu.is_some();
+        if over != Some(Over::Review) || floats {
+            self.review.read.drew(None);
+        }
         if !page {
             (self.chrome).draw_tabs(
                 look,
@@ -1145,6 +1154,7 @@ impl Window {
         if let Some(part) = &mut self.setup {
             part.presented(now);
         }
+        self.review.read.presented(now);
     }
 
     /// The screen shows none of this window now, behind another or covered: a question in
@@ -1154,12 +1164,15 @@ impl Window {
         if let Some(part) = &mut self.setup {
             part.reset_wait();
         }
+        self.review.read.unseen();
     }
 
     /// When the window wants drawing again by itself: its question's button refused for
-    /// coming too soon can be pressed then.
+    /// coming too soon can be pressed then, or Review's Keep.
     pub fn wake(&self) -> Option<std::time::Instant> {
-        self.asking.wake()
+        (self.asking.wake().into_iter())
+            .chain(self.review.read.wake())
+            .min()
     }
 
     /// A one-line box takes the first line as one edit. Replaying a paste as

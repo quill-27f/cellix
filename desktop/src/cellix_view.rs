@@ -1187,8 +1187,11 @@ impl CellixView {
             ui.ctx().request_repaint_after(next);
         }
         // Painted where the person sees it: a state window's question in it can be answered
-        // (Codex's batch 8 review, 6).
-        if !self.stale {
+        // (Codex's batch 8 review, 6), and Review's rows in it have been on the screen. By the
+        // rule a frame's dialog stands seen by, and never else (#134).
+        if self.stale || self.covered(ui.ctx(), true) {
+            self.state_unseen();
+        } else {
             self.state_presented();
             // Drawn again once a state window's dimmed button can be pressed.
             if let Some(at) = self.state_wake() {

@@ -3,8 +3,10 @@
 //! and 6).
 
 use cellix_wire::page::{Fill, Head as PageHead};
-use cellix_wire::review::{Basis, DiffHead, Row, RowKind, Side};
+use cellix_wire::review::{Basis, DiffHead, HunkHead, Press, Row, RowKind, Side};
 
+use super::super::question::WAIT;
+use super::super::review_read;
 use super::*;
 
 const PAGE: ObjectId = 77;
@@ -477,4 +479,332 @@ fn a_review_with_nothing_to_show_says_what_it_waits_for() {
             assert_eq!(rest.join(" "), line, "{width}");
         }
     }
+}
+
+/// A page of two changes: one of 40 changed lines, taller than the window, then one of two.
+fn two_changes() -> Vec<(u64, Row)> {
+    let line = |n: u32| (100 + u64::from(n), row(n).1);
+    let mut rows = vec![(1, Row::Header(0))];
+    rows.extend((0..40).map(line));
+    rows.push((2, Row::Header(1)));
+    rows.extend((40..42).map(line));
+    rows
+}
+
+fn changes_head(revision: u64) -> Box<PageHead<DiffHead>> {
+    let hunk = |from: usize, len: usize| HunkHead {
+        hunk: cellix_wire::review::Hunk {
+            old_start: from,
+            old_len: len,
+            new_start: from,
+            new_len: len,
+        },
+        label: String::new(),
+        kept: false,
+    };
+    let mut head = page_head();
+    head.revision = revision;
+    head.rows = two_changes().len() as u32;
+    head.of.hunks = vec![hunk(0, 40), hunk(40, 2)];
+    head.of.new_lines = 42;
+    head.of.drawn = 2 + 2 * 42;
+    head
+}
+
+/// Opens the page of `two_changes`; its rows come as they're asked for (`feed`).
+fn changes() -> Fixture {
+    let mut f = fixture("one\n");
+    f.replica.minor = cellix_wire::MINOR;
+    let out = f.window.resize(&mut f.replica, (80, 24));
+    f.take(out);
+    f.sent.clear();
+    f.batch(0, vec![Change::DiffHead(changes_head(1))]);
+    f
+}
+
+/// Answers every watch of the page with its rows, till none is asked for. Nothing is drawn.
+fn feed(f: &mut Fixture) {
+    loop {
+        let fills: Vec<Change> = (watches(f).iter())
+            .flat_map(|w| w.need.iter().map(move |n| (w.generation, w.revision, *n)))
+            .map(|(generation, revision, need)| {
+                Change::DiffRows(Fill {
+                    id: PAGE,
+                    revision,
+                    generation,
+                    reset: 1,
+                    first: need.start,
+                    rows: two_changes()[need.start as usize..]
+                        .iter()
+                        .take((need.end - need.start) as usize)
+                        .cloned()
+                        .collect(),
+                })
+            })
+            .collect();
+        if fills.is_empty() {
+            return;
+        }
+        f.batch(0, fills);
+    }
+}
+
+/// Draws the window and has it stand there `ms` before now.
+fn stand(f: &mut Fixture, ms: u64) {
+    f.draw_only();
+    f.window.unseen();
+    let then = std::time::Instant::now() - std::time::Duration::from_millis(ms);
+    f.window.presented_at(then);
+    f.draw_only();
+}
+
+/// Reads the page a wheel's step at a time to its end, or back to its top.
+fn read_on(f: &mut Fixture, down: bool) {
+    for _ in 0..60 {
+        if down && f.grid.text().contains("End of this file's changes.") {
+            return;
+        }
+        f.wheel(down);
+        feed(f);
+        f.draw();
+    }
+}
+
+/// Scrolls `steps` of the wheel at once, over what's between.
+fn jump(f: &mut Fixture, down: bool, steps: u8) {
+    let kind = match down {
+        true => MouseKind::ScrollDown,
+        false => MouseKind::ScrollUp,
+    };
+    f.input(Input::Mouse {
+        kind,
+        steps,
+        x: 10.5,
+        y: 3.5,
+        mods: Mods::default(),
+    });
+    feed(f);
+    f.draw();
+}
+
+/// Presses the first button on the screen that says `label`.
+fn press_on(f: &mut Fixture, label: &str) {
+    let text = f.grid.text();
+    let (y, x) = (text.lines().enumerate())
+        .find_map(|(y, line)| Some((y, line[..line.find(label)?].chars().count())))
+        .unwrap_or_else(|| panic!("no {label}:\n{text}"));
+    f.press(x as u16 + 1, y as u16);
+}
+
+/// The presses on Review sent since the last look, each with its target and revision.
+fn pressed(f: &mut Fixture) -> Vec<(ObjectId, u64, Press)> {
+    (std::mem::take(&mut f.sent).into_iter())
+        .filter_map(|m| match m {
+            ClientMsg::Act(act) => match act.action {
+                Action::Review(press) => Some((act.target, act.revision, press)),
+                _ => None,
+            },
+            _ => None,
+        })
+        .collect()
+}
+
+fn ready(f: &Fixture) -> Vec<usize> {
+    let view = &f.window.review.view;
+    (view.page_drawn().1.iter())
+        .filter(|head| (head.keep()).is_some_and(|at| view.ready.borrow().contains(&at)))
+        .map(|head| head.hunk)
+        .collect()
+}
+
+/// Keep on a change taller than the window waits for its last row to have been on the screen,
+/// over time and not at once, and says what's missing till then (claude-1's ruling). Then it
+/// names the page, the revision and the change's own header row.
+#[test]
+fn keep_waits_until_every_row_of_its_change_was_on_the_screen() {
+    let mut f = changes();
+    feed(&mut f);
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [] as [usize; 0]);
+    press_on(&mut f, "[Keep]");
+    assert_eq!(pressed(&mut f), []);
+    assert_eq!(f.window.said.as_deref(), Some(review_read::TO_THE_END));
+
+    // Its end alone isn't all of it.
+    jump(&mut f, true, 22);
+    assert!(f.grid.text().contains("now 039"), "{}", f.grid.text());
+    jump(&mut f, false, 100);
+    stand(&mut f, 400);
+    press_on(&mut f, "[Keep]");
+    assert_eq!(pressed(&mut f), []);
+    assert_eq!(f.window.said.as_deref(), Some(review_read::ALL_OF_IT));
+
+    read_on(&mut f, true);
+    read_on(&mut f, false);
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [0], "{}", f.grid.text());
+    press_on(&mut f, "[Keep]");
+    let sent = pressed(&mut f);
+    let [(PAGE, 1, Press::Keep { header: 1, ms })] = sent[..] else {
+        panic!("{sent:?}");
+    };
+    assert!((400..10_000).contains(&ms), "{ms}");
+}
+
+/// The button stands where it is 300 ms before a press on it counts: one that has just come
+/// there, by a scroll or as the window comes back, isn't what the person aimed at. The window
+/// asks to be drawn again once it can be pressed.
+#[test]
+fn keep_waits_until_its_button_has_stood_there() {
+    let mut f = changes();
+    feed(&mut f);
+    f.draw();
+    read_on(&mut f, true);
+    f.window.unseen();
+    f.draw();
+    assert_eq!(ready(&f), [] as [usize; 0]);
+    let wake = f.window.wake().expect("drawn again by itself");
+    let left = wake.saturating_duration_since(std::time::Instant::now());
+    assert!(left <= WAIT, "{left:?}");
+    press_on(&mut f, "[Keep]");
+    assert_eq!(pressed(&mut f), []);
+    assert_eq!(f.window.said.as_deref(), Some(review_read::JUST_THERE));
+
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [1]);
+    assert_eq!(f.window.wake(), None, "nothing left to wait for");
+    press_on(&mut f, "[Keep]");
+    assert!(matches!(
+        pressed(&mut f)[..],
+        [(PAGE, 1, Press::Keep { header: 2, .. })]
+    ));
+}
+
+#[test]
+fn keep_to_an_older_server_stays_dim_and_leaves_no_timer() {
+    let mut f = changes();
+    f.replica.minor = cellix_wire::state::REVIEW_PRESS_SINCE - 1;
+    feed(&mut f);
+    f.draw();
+    read_on(&mut f, true);
+    stand(&mut f, 400);
+    assert_eq!(lit(&f), 0);
+    assert_eq!(f.window.wake(), None);
+    press_on(&mut f, "[Keep]");
+    assert_eq!(pressed(&mut f), []);
+    assert!(
+        f.window
+            .said
+            .as_deref()
+            .is_some_and(|s| s.contains("Update the server"))
+    );
+}
+
+/// How many buttons are drawn filled, as one that can be pressed is.
+fn lit(f: &Fixture) -> usize {
+    let button = f.window.theme.button;
+    (f.grid.paint.iter())
+        .filter(|p| matches!(p, cellix_render::Paint::Panel { fill: Some(c), .. } if *c == button))
+        .count()
+}
+
+/// A Keep that could be pressed and has moved is another button to the person: it's grey from
+/// the first draw that shows it there, and lights again by itself (codex-review on Keep, 4).
+#[test]
+fn a_keep_that_moved_is_grey_from_its_first_draw_there() {
+    let mut f = changes();
+    feed(&mut f);
+    f.draw();
+    read_on(&mut f, true);
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [1]);
+    let filled = lit(&f);
+    f.input(Input::Mouse {
+        kind: MouseKind::ScrollUp,
+        steps: 1,
+        x: 10.5,
+        y: 3.5,
+        mods: Mods::default(),
+    });
+    f.draw_only();
+    assert!(f.grid.text().contains("[Keep]"), "{}", f.grid.text());
+    assert_eq!(ready(&f), [] as [usize; 0], "in the first draw");
+    assert_eq!(lit(&f), filled - 1);
+    f.window.presented();
+    assert!(f.window.wake().is_some(), "and lights by itself");
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [1]);
+}
+
+/// A button not ready doesn't look like one that is.
+#[test]
+fn a_keep_that_waits_is_drawn_as_one_that_cant_be_pressed_yet() {
+    let mut f = changes();
+    feed(&mut f);
+    f.draw();
+    read_on(&mut f, true);
+    f.window.unseen();
+    f.draw();
+    assert!(f.grid.text().contains("[Keep]"));
+    let waits = lit(&f);
+    stand(&mut f, 400);
+    assert_eq!(lit(&f), waits + 1);
+}
+
+/// What was read is read of one revision: the page changed, nothing of it has been, and a
+/// press on the button as it was drawn before isn't sent.
+#[test]
+fn a_page_that_changed_is_read_again_before_keep() {
+    let mut f = changes();
+    feed(&mut f);
+    f.draw();
+    read_on(&mut f, true);
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [1]);
+    // The change comes, and the person presses what still stands on the screen.
+    f.batch(
+        0,
+        vec![Change::DiffEdits(Box::new(cellix_wire::page::Edits {
+            from: 1,
+            edits: Vec::new(),
+            head: *changes_head(2),
+        }))],
+    );
+    press_on(&mut f, "[Keep]");
+    assert_eq!(pressed(&mut f), []);
+    assert_eq!(f.window.said.as_deref(), Some(review_read::CHANGED));
+    feed(&mut f);
+    f.draw_only();
+    assert_eq!(ready(&f), [] as [usize; 0]);
+}
+
+/// Rows under something that floats over the page aren't read, though they're drawn.
+#[test]
+fn rows_under_the_palette_arent_read() {
+    let mut f = changes();
+    feed(&mut f);
+    f.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Mods::default()
+        },
+        repeat: false,
+    });
+    assert!(f.window.palette.is_open());
+    stand(&mut f, 400);
+    assert_ne!(
+        f.window.review.view.page_drawn().0,
+        [],
+        "rows drawn under it"
+    );
+    assert_eq!(f.window.review.read.of(), None);
+    // Closed, what's shown is read from then on.
+    f.input(Input::Key {
+        key: Key::Esc,
+        mods: Mods::default(),
+        repeat: false,
+    });
+    assert_eq!(f.window.review.read.of(), Some((PAGE, 1)));
 }
