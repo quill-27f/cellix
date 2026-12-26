@@ -10,6 +10,7 @@ Save your notebooks and let running cells finish before restarting your workspac
 - **Desktop shows one Restart Server action after an update.** When the server already offers a restart in the bottom bar, Desktop leaves that action in place. Older servers that offer no restart still get one from Desktop.
 - **A stalled connection no longer freezes other windows on the same workspace.** You can keep typing in one window while another catches up. The server limits how much it holds for a slow window and can disconnect it if it falls too far behind.
 - **An agent can start a helper immediately after you reconnect with Always allow.** Cellix used to ask again if the request arrived while the window was connecting. Earlier requests still wait for your answer.
+- **Local windows recover terminal-browser after an abrupt quit.** When two windows share a folder in local mode, closing the newer terminal can no longer leave the earlier window waiting on an abandoned socket.
 
 ### Known
 - A workspace on another machine still has no separate CPU and memory readings in Machine.

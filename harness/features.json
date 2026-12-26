@@ -11067,6 +11067,13 @@
     "passes": true
   },
   {
+    "id": "browser-socket-abrupt-quit",
+    "milestone": 15,
+    "title": "After an abrupt quit in local mode, a surviving window answers terminal-browser within ten seconds",
+    "test": "pty_an_older_window_recovers_the_browser_socket_after_an_abrupt_quit",
+    "passes": true
+  },
+  {
     "id": "browser-socket-restore-unit",
     "milestone": 15,
     "title": "The socket's check-and-rebind rebinds only when no file is there and leaves another window's",

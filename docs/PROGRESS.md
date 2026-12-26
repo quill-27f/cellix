@@ -10567,3 +10567,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The first Desktop capture and UI review caught the server painting file details through the action. Its pixel layout now leaves the action room. For a server still running the older code, Desktop hides only overlapping file details in the displayed frame until restart.
 - The five Desktop and three terminal scenes passed review and added no spacing violations. The restart tests passed on Linux and macOS. Full Mac verification passed for #411 and #425 at 5a3c6dccf, including the two previously intermittent Desktop tests. Their underlying cause is still open in #419.
 - #426 corrects the Machine page test. With workspace discovery held until the two servers appeared, the first Stop moved from y=488 to y=514 as Refresh arrived. The test clicked the old spot and timed out. Waiting for Refresh and both rows passed with that same forced order. All action and confirmation assertions remain. This reproduces a missed click independently of the pipe issue in #419.
+
+## 2026-12-26 · Recover a local browser socket after abrupt termination (#428)
+
+- The real Ghostty check exposed a socket left behind in local mode after Cmd+Q. The PTY regression timed out before the fix. With it, the surviving window answered again in under a second, and the normal quit and shared server cases passed too.
+- A listener holds a lock on a private record of its socket's device and inode. A waiting window can reclaim a matching socket after the OS releases that lock. An unknown socket, including one from a version without a record, is left alone. All replacements are serialized in the private directory.
+- Full verification and the packaged hand check are next. The preceding release tree at 84c053acb passed Mac verification, Linux tests and Windows GNU compilation.

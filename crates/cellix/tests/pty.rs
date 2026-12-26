@@ -12706,17 +12706,23 @@ fn desktop_quit_flushes_the_result_before_the_pty_closes() {
 #[test]
 #[cfg(unix)]
 fn pty_an_older_window_takes_the_browser_socket_back_when_the_newer_one_closes() {
-    browser_in_two_windows("local");
+    browser_in_two_windows("local", false);
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_an_older_window_recovers_the_browser_socket_after_an_abrupt_quit() {
+    browser_in_two_windows("local", true);
 }
 
 #[test]
 #[cfg(unix)]
 fn pty_two_clients_share_the_same_browser_socket_until_both_leave() {
-    browser_in_two_windows("process");
+    browser_in_two_windows("process", false);
 }
 
 #[cfg(unix)]
-fn browser_in_two_windows(mode: &str) {
+fn browser_in_two_windows(mode: &str, abrupt: bool) {
     use std::io::{BufRead, BufReader};
     use std::os::unix::fs::{MetadataExt, PermissionsExt};
     use std::os::unix::net::UnixStream;
@@ -12787,8 +12793,13 @@ fn browser_in_two_windows(mode: &str) {
     }
     assert!(hello(&path), "the second window answers");
 
-    second.send(b"\x11"); // Ctrl+Q
-    second.wait_exit();
+    if abrupt {
+        assert!(signal::to_child(&mut *second.child, libc::SIGKILL));
+        assert!(!second.wait_end().success());
+    } else {
+        second.send(b"\x11"); // Ctrl+Q
+        second.wait_exit();
+    }
     if mode == "process" {
         assert_eq!(inode(&path), Some(firsts));
     }

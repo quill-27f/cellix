@@ -13,7 +13,8 @@
 //! here types into a pane, so `neighbor`, `sendText` and `pasteKey` aren't offered.
 
 use serde_json::{Value, json};
-use std::io::{self, BufRead, BufReader, Write};
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -56,6 +57,8 @@ pub struct Asked {
 pub struct Listener {
     path: PathBuf,
     made: (u64, u64),
+    // The kernel releases this lock even when Ghostty ends us without Drop.
+    owner: File,
     sender: crate::wake::Sender<Asked>,
     /// When the file was last looked for.
     checked: std::time::Instant,
@@ -80,16 +83,21 @@ pub fn trusted_path(root: &Path) -> Option<PathBuf> {
 const RECHECK: Duration = Duration::from_secs(1);
 
 /// Binds `path` and answers on it from a thread, sending what's asked to `sender`.
-fn serve(path: &Path, sender: &crate::wake::Sender<Asked>) -> io::Result<(u64, u64)> {
+fn serve(path: &Path, sender: &crate::wake::Sender<Asked>) -> io::Result<((u64, u64), File)> {
     // Only in the sockets' folder seen to be this user's own and closed: in the shared
     // temporary one another account could have made it first, and answered (0.40.1).
-    if let Some(folder) = path.parent() {
-        cellix_agent::private_beside(folder)?;
-    }
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    cellix_agent::private_beside(folder)?;
+    let mut record = tempfile::NamedTempFile::new_in(folder)?;
+    record.as_file().try_lock()?;
     let listener = UnixListener::bind(path)?;
     // Closed itself too, should its folder come open while it's answered.
     std::fs::set_permissions(path, std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     let made = stamp(path)?;
+    // Publish the locked record as a whole. A previous window can keep its
+    // own file open without keeping the new owner's lock alive.
+    write!(record, "{} {}", made.0, made.1)?;
+    let owner = record.persist(path.with_extension("owner"))?;
     let sender = sender.clone();
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -100,13 +108,40 @@ fn serve(path: &Path, sender: &crate::wake::Sender<Asked>) -> io::Result<(u64, u
             std::thread::spawn(move || answer(stream, &sender));
         }
     });
-    Ok(made)
+    Ok((made, owner))
+}
+
+// Serialize replacement with checking the owner's identity and removing the
+// socket. The UI only ever tries the lock, so it can return to drawing.
+fn directory(path: &Path) -> io::Result<File> {
+    let folder = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    cellix_agent::private_beside(folder)?;
+    File::open(folder)
+}
+
+fn abandoned(path: &Path, made: (u64, u64)) -> bool {
+    use std::os::unix::fs::OpenOptionsExt;
+    let Ok(owner) = File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path.with_extension("owner"))
+    else {
+        return false;
+    };
+    if !owner.metadata().is_ok_and(|m| m.is_file()) || owner.try_lock().is_err() {
+        return false;
+    }
+    let mut record = String::new();
+    owner.take(64).read_to_string(&mut record).is_ok() && record == format!("{} {}", made.0, made.1)
 }
 
 /// What identifies a file once made, so only the socket this made is taken away.
 fn stamp(path: &Path) -> io::Result<(u64, u64)> {
-    use std::os::unix::fs::MetadataExt;
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
     let meta = std::fs::symlink_metadata(path)?;
+    if !meta.file_type().is_socket() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
     Ok((meta.dev(), meta.ino()))
 }
 
@@ -114,38 +149,50 @@ impl Listener {
     /// Answers on `path`, in place of anything there: the window opened last on a folder is
     /// the one in front of the person.
     pub fn bind(path: &Path) -> io::Result<Self> {
-        // Before anything at `path` is removed, as `serve` looks before it binds.
-        if let Some(folder) = path.parent() {
-            cellix_agent::private_beside(folder)?;
-        }
+        let folder = directory(path)?;
+        folder.lock()?;
         let _ = std::fs::remove_file(path);
         let (sender, calls) = crate::wake::channel();
-        let made = serve(path, &sender)?;
+        let (made, owner) = serve(path, &sender)?;
         Ok(Self {
             path: path.to_path_buf(),
             made,
+            owner,
             sender,
             checked: std::time::Instant::now(),
             calls,
         })
     }
 
-    /// Takes the socket back when its file is gone: another window on the folder opened, took
-    /// it over, and closed, which removed it from under this one. A file there that isn't
-    /// this window's is another window's, in front of this one, and is left. One
-    /// `symlink_metadata` every `RECHECK`, never a connection. Whether it rebound.
+    /// Take back a missing socket or one whose matching owner lock has gone.
+    /// Leave other versions' sockets alone. Never probe a listener by connecting.
     pub fn restore(&mut self) -> bool {
         if self.checked.elapsed() < RECHECK {
             return false;
         }
         self.checked = std::time::Instant::now();
-        match std::fs::symlink_metadata(&self.path) {
+        if stamp(&self.path).ok() == Some(self.made) {
+            return false;
+        }
+        let Ok(folder) = directory(&self.path) else {
+            return false;
+        };
+        if folder.try_lock().is_err() {
+            return false;
+        }
+        match stamp(&self.path) {
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Ok(other) if other != self.made && abandoned(&self.path, other) => {
+                if std::fs::remove_file(&self.path).is_err() {
+                    return false;
+                }
+            }
             _ => return false,
         }
         match serve(&self.path, &self.sender) {
-            Ok(made) => {
+            Ok((made, owner)) => {
                 self.made = made;
+                self.owner = owner;
                 true
             }
             Err(_) => false,
@@ -159,8 +206,12 @@ impl Listener {
 
 impl Drop for Listener {
     fn drop(&mut self) {
-        if stamp(&self.path).ok() == Some(self.made) {
+        if let Ok(folder) = directory(&self.path)
+            && folder.try_lock().is_ok()
+            && stamp(&self.path).ok() == Some(self.made)
+        {
             let _ = std::fs::remove_file(&self.path);
+            let _ = std::fs::remove_file(self.path.with_extension("owner"));
         }
     }
 }
@@ -277,6 +328,30 @@ pub fn opens_a_page(command: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_browser_socket_without_a_matching_owner_is_never_reclaimed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = path_for(dir.path());
+        let mut first = Listener::bind(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        let _other = UnixListener::bind(&path).unwrap();
+        let other = stamp(&path).unwrap();
+        let owner = path.with_extension("owner");
+        std::fs::remove_file(&owner).unwrap();
+        first.checked -= RECHECK * 2;
+        assert!(!first.restore(), "an earlier version has no owner file");
+        std::fs::write(&owner, "0 0").unwrap();
+        first.checked -= RECHECK * 2;
+        assert!(
+            !first.restore(),
+            "a stale record describes a different socket"
+        );
+        drop(first);
+        assert_eq!(stamp(&path).unwrap(), other);
+        std::fs::remove_file(owner).unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn a_window_whose_socket_file_went_takes_it_back_and_leaves_another_windows() {
