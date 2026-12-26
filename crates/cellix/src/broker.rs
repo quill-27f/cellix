@@ -38,12 +38,16 @@ pub(crate) fn desk(
 )> {
     let folder = crate::hold::folder_of(root);
     let (asked, desk_asked) = std::sync::mpsc::channel();
-    let (heard, desk_heard) = std::sync::mpsc::channel();
-    let asked = std::sync::Mutex::new(asked);
+    // A window's choice and the call that follows it must reach the team in that
+    // order even when both arrive while the desk is busy. Two inboxes let the
+    // call jump ahead of the window, or a later window answer an earlier call.
+    let windows = asked.clone();
+    let heard = Box::new(move |message| {
+        let _ = windows.send(Asked::Window(message));
+    });
     let preflight_root = dunce::canonicalize(root)?;
     let own = move |line: &str, peer: Option<u32>| -> Option<cellix_agent::route::Own> {
         use cellix_agent::route::Own;
-        let asked = asked.lock().ok()?.clone();
         match line.trim().split_once(' ') {
             Some(("agent", json)) => {
                 let (reply, answered) = std::sync::mpsc::channel();
@@ -119,7 +123,7 @@ pub(crate) fn desk(
     let root = root.to_path_buf();
     let start = move |windows| {
         std::thread::spawn(move || {
-            desk::Desk::new(root, folder, windows, ledger).run(&desk_asked, &desk_heard);
+            desk::Desk::new(root, folder, windows, ledger).run(&desk_asked);
         });
     };
     Ok((desk, start))
@@ -133,9 +137,10 @@ pub fn run(_root: &Path) -> io::Result<()> {
     ))
 }
 
-/// What reaches the desk from agents, their hooks and the CLI.
+/// What reaches the desk from windows, agents, their hooks and the CLI.
 #[cfg(unix)]
 enum Asked {
+    Window(cellix_agent::route::Heard),
     Call(cellix_agent::team::Asked, std::sync::mpsc::Sender<String>),
     Event(cellix_agent::AgentEvent),
     Native(
@@ -221,7 +226,7 @@ mod desk {
             }
         }
 
-        pub(super) fn run(mut self, asked: &Receiver<Asked>, heard: &Receiver<Heard>) {
+        pub(super) fn run(mut self, asked: &Receiver<Asked>) {
             loop {
                 match asked.recv_timeout(TICK) {
                     Ok(asked) => self.take(asked),
@@ -231,9 +236,6 @@ mod desk {
                 while let Ok(asked) = asked.try_recv() {
                     self.take(asked);
                 }
-                while let Ok(heard) = heard.try_recv() {
-                    self.hear(heard);
-                }
                 self.look();
                 self.poll();
             }
@@ -241,12 +243,16 @@ mod desk {
 
         fn take(&mut self, asked: Asked) {
             // Sessions started since the last look are known before a call names them.
-            self.looked = None;
-            self.look();
-            for session in &mut self.sessions {
-                session.poll(&self.theme);
+            // A typing notification needn't rescan the folder on every keystroke.
+            if !matches!(asked, Asked::Window(_)) {
+                self.looked = None;
+                self.look();
+                for session in &mut self.sessions {
+                    session.poll(&self.theme);
+                }
             }
             match asked {
+                Asked::Window(heard) => return self.hear(heard),
                 Asked::Call(call, reply) => {
                     let root = self.root.clone();
                     self.team.team_call(&mut self.sessions, &root, call, reply);
@@ -663,6 +669,64 @@ mod desk {
                 socket: socket.clone(),
             });
             Ok(socket)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use cellix_agent::route::Own;
+        use cellix_agent::team::{self, Call, Caller};
+
+        /// Both messages wait for the real desk to start. Only an Always already
+        /// received when the agent asked lets the request reach the shut ledger.
+        #[test]
+        fn an_agent_call_observes_only_an_already_attached_windows_choice() {
+            for (first, always) in [(true, true), (true, false), (false, true)] {
+                let dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let ledger = crate::ledger::Ledger::default();
+                assert!(ledger.shut(1));
+                let refused = ledger.may_begin().unwrap_err().to_string();
+                let (route, start) =
+                    crate::broker::desk(root, None, Default::default(), ledger).unwrap();
+                let window = || (route.heard)(Heard::Windows { count: 1, always });
+                if first {
+                    window();
+                }
+                let call = team::Asked {
+                    from: Caller {
+                        agent: true,
+                        ..Default::default()
+                    },
+                    call: Call::Run {
+                        name: Some("helper".into()),
+                        cwd: root.display().to_string(),
+                        program: vec!["true".into()],
+                        task: None,
+                        task_arg: false,
+                        outlive_parent: false,
+                        env: Vec::new(),
+                        role: None,
+                    },
+                };
+                let line = format!("agent {}", serde_json::to_string(&call).unwrap());
+                let Some(Own::Answer(answered)) = (route.own)(&line, None) else {
+                    panic!("the broker didn't take the agent call");
+                };
+                if !first {
+                    window();
+                }
+                drop(route);
+                start(Windows::unrouted());
+                match answered.recv_timeout(Duration::from_secs(10)) {
+                    Ok(said) => assert!(first && always && said.contains(&refused), "{said}"),
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        assert!(!first || !always)
+                    }
+                    Err(e) => panic!("desk never finished: {e}"),
+                }
+            }
         }
     }
 }

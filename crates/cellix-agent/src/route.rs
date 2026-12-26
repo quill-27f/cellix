@@ -218,7 +218,9 @@ pub type Shut = Arc<dyn Fn() + Send + Sync>;
 /// What a broker answers or takes in itself, and where it hears from windows.
 pub struct Desk {
     pub own: Owns,
-    pub heard: Sender<Heard>,
+    /// Enqueues a window message alongside calls. Must never wait for the desk:
+    /// the route can hold its window lock here.
+    pub heard: Box<dyn Fn(Heard) + Send + Sync>,
     /// Where clients of the workspace's server go, if it takes them.
     pub views: Option<Views>,
     /// Windows attached over the view protocol. The server's own App
@@ -851,6 +853,13 @@ fn request(
         said["windows"] = named.into();
         return writeln!(out, "{said}");
     }
+    // An attaching window can read the welcome while attached() still holds
+    // the lock and hasn't queued its choice. Wait for that handoff before
+    // dispatching an agent call. A failed welcome still grants nothing.
+    // Never hold the window lock while running a handler or awaiting a reply.
+    if line.trim_start().starts_with("agent ") {
+        drop(state.lock().map_err(|_| io::Error::other("poisoned"))?);
+    }
     match desk.as_ref().and_then(|desk| (desk.own)(line, peer)) {
         Some(Own::Answer(answered)) => {
             if let Ok(mut state) = state.lock() {
@@ -1009,7 +1018,7 @@ fn attached(
             out: out.clone(),
         });
         if let Some(desk) = desk {
-            let _ = desk.heard.send(count(&state));
+            (desk.heard)(count(&state));
         }
         // The one in front before hears it isn't; this one knows from its welcome.
         if !attach.passive
@@ -1033,7 +1042,7 @@ fn attached(
             }
             Ok(FromWindow::Word { word }) => {
                 if let Some(desk) = desk {
-                    let _ = desk.heard.send(Heard::Word(word));
+                    (desk.heard)(Heard::Word(word));
                 }
             }
             Err(_) => {}
@@ -1055,7 +1064,7 @@ fn attached(
         }
         state.tell_front(before);
         if let Some(desk) = desk {
-            let _ = desk.heard.send(count(&state));
+            (desk.heard)(count(&state));
         }
     }
     Ok(())
@@ -1866,6 +1875,51 @@ mod tests {
     use std::os::unix::net::UnixListener;
     use std::sync::mpsc::channel;
     use std::time::Instant;
+
+    #[test]
+    fn a_failed_welcome_never_grants_always() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Err(ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let (send, received) = channel();
+        let desk = Some(Desk {
+            own: Box::new(|_, _| None),
+            heard: Box::new(move |message| send.send(message).unwrap()),
+            views: None,
+            showing: Default::default(),
+            jobs: Default::default(),
+            kept: None,
+            stop: Default::default(),
+        });
+        let state: Arc<Mutex<State>> = Arc::default();
+        let said = serde_json::to_string(&Attach {
+            protocol: PROTOCOL,
+            version: "0".into(),
+            passive: true,
+            always: true,
+            pane: false,
+            desktop: false,
+        })
+        .unwrap();
+        let result = attached(
+            io::empty(),
+            Box::new(Broken),
+            &state,
+            &desk,
+            &said,
+            None,
+            false,
+        );
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::BrokenPipe);
+        assert!(received.try_recv().is_err());
+        assert!(state.lock().unwrap().windows.is_empty());
+    }
 
     /// A peer at `socket` that takes each connection and sends it a byte every 300 ms, never
     /// ending a line.

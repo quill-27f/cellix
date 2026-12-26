@@ -10551,3 +10551,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The two tests that showed the fault come with this. They use a client with a writer now, as the server gives it, and the stop's counts the wait for the writers too.
 - Known: a window that takes nothing misses its goodbye and loses its connection instead, as before.
 - **Not run:** anything. By writing, for codex-review first.
+
+## 2026-12-26 · Apply an attached window’s choice before the next agent call (#425)
+
+- Mac verification reproduced the 90-second wait in a_server_no_window_ever_opened_ends_after_its_leads_host_was_killed. A caller could beat the window's registration, or the desk could take the call first from its second queue.
+- Agent calls now wait for a welcome in progress to finish registering the window. The desk receives calls and window messages in order. A failed welcome grants nothing. A request already in the queue still waits for an answer (#422).
+- The original server test and both new tests passed on macOS. The order test adapts the shut-ledger case from Claude's draft 15a0d02ce. Next are full verification, the restart fix and the release checks. Two intermittent Desktop subprocess failures are under investigation in #419.
