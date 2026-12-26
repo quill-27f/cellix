@@ -25742,6 +25742,9 @@ impl App {
 
     /// Opens the agent at `index` where it can be read and typed to (`look_at_agent`).
     pub(crate) fn open_agent_at(&mut self, index: usize) {
+        if self.show_state_program(index) {
+            return;
+        }
         // One that needs the person opens on what it asks: its live screen, where an agent's
         // question stands, wherever it was scrolled back to; and where Cellix's card asks on
         // its behalf, in its tab, which the card stands in, not in peek over it.
@@ -26515,6 +26518,7 @@ impl App {
             WaitTarget::Session(_) => {
                 let none_here = cellix_wire::InboxItem::of_none_here(&item.key);
                 match self.tab_waiting(&item) {
+                    Some(index) if self.show_state_program(index) => {}
                     // A helper has no tab to bring forward: it's looked at in peek.
                     Some(index)
                         if !self.dock.sessions[index].tabbed

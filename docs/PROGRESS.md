@@ -10794,3 +10794,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The tour compared the same repository on both routes. A state window shows one changed file of 27 (#434). The frame status still describes the code behind Review and one directory name is cut short (#435). Both remain open.
 - Full verification caught the empty message painted over a real last line on frames. Now rows supplied directly by a frame still show without a path. A state page with no path is empty even when its previous row count remains. All 15 focused Review tests passed after both fixes.
 - The 24 new pictures match the reviewed ones exactly. Three imported tests passed under Desktop and needed their location marked in the ledger. The cross-platform test caught those entries.
+
+## 2026-12-26 · Open a helper in the window that asked (#268)
+
+- Choosing an agent left the lead's terminal in front in the state client. Now the agent list, direct agent links and waiting notifications tell that window which program to show. The window opens its side pane and gives the program the keyboard. This uses the existing Opened change with a program ID on wire 1.49. Older clients get an update message.
+- The regression reads both live screens, types into the helper, checks that the other window stays on the lead, then checks a 1.48 client and a frame preview. All 12 state program tests passed. Eight preview and terminal scenes had no spacing findings.
+- The page isolation part of #268 passed with the Review merge at 9202a6e2d (3,785 features and Windows GNU compilation). Next verify the agent fix, then #269, project setup per window.

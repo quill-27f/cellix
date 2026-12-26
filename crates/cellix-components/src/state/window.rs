@@ -1978,12 +1978,24 @@ impl Window {
         }
     }
 
-    /// Puts the document the server opened in front, its caret on the line asked, once the
-    /// shell lists it; the keys go to it, as on frames.
+    /// Once the shell lists the document or program the server opened,
+    /// bring it forward with the keyboard and go to the requested line.
     fn go(&mut self, replica: &Replica) {
         let Some((id, line)) = self.going else {
             return;
         };
+        if replica
+            .shell
+            .programs
+            .iter()
+            .any(|program| program.id == id)
+        {
+            self.going = None;
+            self.opening = None;
+            self.side.bring();
+            self.side.active = Some(id);
+            return;
+        }
         if !replica.shell.tabs.iter().any(|t| t.id == id) {
             return;
         }

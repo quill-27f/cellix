@@ -53,6 +53,8 @@ pub const PROBLEMS_MINOR: u16 = 42;
 /// The first minor whose window is sent Review's diff pages (#134). A window before it is
 /// sent none.
 pub const REVIEW_SINCE: u16 = 49;
+/// The first window that can bring a program forward on `Change::Opened`.
+pub const OPEN_PROGRAM_SINCE: u16 = 49;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -467,6 +469,7 @@ pub enum Change {
     Compass(Box<crate::compass::Shown>),
     /// The document this window's `OpenFrom` opened, or its client's `OpenFile` command, to
     /// put in front with its caret on `line`, counting from one, where one was named (1.33).
+    /// Also the program chosen from Agents or a notification, with no line (1.49).
     Opened { id: ObjectId, line: Option<u32> },
     /// Where Find found the words in a document at `revision`, for the `Search` this window
     /// asked last, and again each time the document changes until it asks for another

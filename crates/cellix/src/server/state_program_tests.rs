@@ -714,3 +714,106 @@ fn a_secondary_press_on_a_programs_link_opens_its_menu() {
         client.state.window.said
     );
 }
+
+/// The agent list, an agent's own link and a waiting notification all have
+/// to open the helper in the window that asked. Only frame windows draw peek.
+#[test]
+fn a_state_window_opens_a_helper_in_its_own_terminal_and_leaves_peek_alone() {
+    use cellix_wire::WireCommand;
+    let key = "permission:reviewer";
+    for command in [
+        WireCommand::LookAtAgent("review-session".into()),
+        WireCommand::ShowAgent {
+            agent: "Codex".into(),
+            session: "review-session".into(),
+        },
+        WireCommand::Attend(key.into()),
+    ] {
+        let (_dir, mut core) = two_files();
+        core.app_mut()
+            .start_stand_in("Lead", "echo LEAD_SCREEN; exec cat");
+        core.app_mut()
+            .start_stand_in("Codex", "echo HELPER_SCREEN; exec cat");
+        let lead = &mut core.app_mut().dock_for_test().sessions[0];
+        lead.member = Some(crate::hold::Member {
+            name: "lead".into(),
+            kind: "claude".into(),
+            ..Default::default()
+        });
+        let parent_key = Some(lead.tab_key());
+        let helper = &mut core.app_mut().dock_for_test().sessions[1];
+        helper.member = Some(crate::hold::Member {
+            name: "reviewer".into(),
+            kind: "codex".into(),
+            parent: Some("lead".into()),
+            parent_key,
+            ..Default::default()
+        });
+        helper.agent_session = Some("review-session".into());
+        helper.tabbed = false;
+        let (id, tab) = (helper.object, helper.tab_key());
+        core.app_mut().inbox.note(crate::inbox::Waiting {
+            kind: crate::inbox::Kind::Permission,
+            key: key.into(),
+            title: "Reviewer asks".into(),
+            detail: "Codex".into(),
+            since: Instant::now(),
+            target: crate::inbox::Target::Session("Codex".into()),
+            occurrence: 0,
+        });
+        core.app_mut().inbox.remember_tab(key, Some(tab));
+        let mut a = StateClient::attach(&mut core, (120, 35));
+        let mut b = StateClient::attach(&mut core, (120, 35));
+        settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+            clients
+                .iter()
+                .all(|c| text_of(&c.grid).contains("LEAD_SCREEN"))
+        });
+        a.state.window.side.put_away();
+        assert!(
+            !session(&core, id).tabbed,
+            "the helper must still be in the background"
+        );
+        a.send(&ClientMsg::Command(command.clone()));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(
+            core.app().peek_for_test(),
+            None,
+            "{command:?} opened a frame-only peek"
+        );
+        assert_eq!(a.state.window.side.active, Some(id), "{command:?}");
+        assert!(a.state.window.side.focused && a.state.window.side.open);
+        settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+            text_of(&clients[0].grid).contains("HELPER_SCREEN")
+        });
+        a.input(cellix_wire::Input::Text("to-reviewer".into()));
+        settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+            text_of(&clients[0].grid).contains("to-reviewer")
+        });
+        assert!(text_of(&b.grid).contains("LEAD_SCREEN"));
+        assert!(!text_of(&b.grid).contains("to-reviewer"));
+        assert!(!session(&core, id).tabbed);
+
+        // A 1.48 client would wait for a file with the program's ID. It
+        // gets a reason instead, and a frame can still open the helper.
+        let mut old = StateClient::attach_at(&mut core, (120, 35), 48);
+        settle(&mut core, &mut [&mut old]);
+        old.send(&ClientMsg::Command(command.clone()));
+        settle(&mut core, &mut [&mut old]);
+        assert!(
+            old.state
+                .window
+                .said
+                .as_deref()
+                .is_some_and(|s| s.contains("Update this window")),
+            "{command:?}: {:?}",
+            old.state.window.said
+        );
+        assert_ne!(old.state.window.side.active, Some(id));
+        assert_eq!(core.app().peek_for_test(), None);
+        let mut frame = FrameClient::attach(&mut core, (120, 35));
+        frame.conn.send(&ClientMsg::Command(command)).unwrap();
+        frame.settle(&mut core);
+        assert_eq!(core.app().peek_for_test(), Some("reviewer"));
+    }
+}

@@ -26711,5 +26711,12 @@
     "title": "Review offers no hunk actions for a file whose name can only be displayed (#134)",
     "test": "a_display_only_diff_name_offers_no_hunk_actions",
     "passes": true
+  },
+  {
+    "id": "state-agent-terminal",
+    "milestone": 17,
+    "title": "Choosing a helper or its notification opens its terminal in the requesting state window and leaves frame previews alone (#268)",
+    "test": "a_state_window_opens_a_helper_in_its_own_terminal_and_leaves_peek_alone",
+    "passes": true
   }
 ]

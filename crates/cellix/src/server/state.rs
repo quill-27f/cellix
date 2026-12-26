@@ -763,6 +763,7 @@ impl Link {
     /// applied the batch that says so; one the window opened or closed itself, at once.
     pub fn behalf(&self) -> crate::app::Behalf {
         crate::app::Behalf {
+            program: None,
             over: self.shows.over(),
             reviews: self.review.on(),
             running: false,

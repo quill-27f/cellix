@@ -88,4 +88,9 @@ impl App {
     pub(crate) fn dock_for_test(&mut self) -> &mut crate::dock::Dock {
         &mut self.dock
     }
+
+    #[cfg(test)]
+    pub(crate) fn peek_for_test(&self) -> Option<&str> {
+        self.peek.as_deref()
+    }
 }

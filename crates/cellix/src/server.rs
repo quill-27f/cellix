@@ -2077,7 +2077,20 @@ impl Core {
         self.app.take_refused();
         let was = self.app.stand_for(view, Some(behalf));
         self.take_message(index, msg);
-        self.app.stand_for(view, was);
+        let acted = self.app.stand_for(view, was);
+        if let Some(id) = acted.and_then(|window| window.program) {
+            let client = &mut self.clients[index];
+            if let Some(link) = &mut client.state {
+                if client.minor >= cellix_wire::state::OPEN_PROGRAM_SINCE {
+                    link.programs
+                        .pending
+                        .push(cellix_wire::state::Change::Opened { id, line: None });
+                } else {
+                    link.tell("Update this window to open an agent's terminal".into());
+                }
+                client.stale = true;
+            }
+        }
         let Some(before) = before else {
             return;
         };

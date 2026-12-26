@@ -12,6 +12,8 @@ use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
 /// refuses for it reads it, never what another window, or the workspace itself, shows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Behalf {
+    /// A program to bring forward in this window alone when the command finishes.
+    pub program: Option<ObjectId>,
     /// The page of its own that stood over its files.
     pub over: Option<Over>,
     /// It reads Review's page (1.49), so Review opens in it.
@@ -30,6 +32,16 @@ pub(crate) enum Over {
 }
 
 impl App {
+    /// State windows draw every program, including helpers without a frame tab.
+    /// Their selection must leave the frame's dock and peek untouched.
+    pub(super) fn show_state_program(&mut self, index: usize) -> bool {
+        let Some(window) = &mut self.view.behalf else {
+            return false;
+        };
+        window.program = Some(self.dock.sessions[index].object);
+        true
+    }
+
     /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
     /// where that's None. Gives what it stood for before, to put back.
     pub(crate) fn stand_for(&mut self, view: ViewId, behalf: Option<Behalf>) -> Option<Behalf> {
