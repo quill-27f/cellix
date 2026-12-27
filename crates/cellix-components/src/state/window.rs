@@ -26,6 +26,7 @@ mod ports;
 mod prediction;
 mod problems;
 mod program;
+mod project;
 mod question;
 mod review;
 mod review_discard;
@@ -223,6 +224,7 @@ pub struct Window {
     go_to: Option<crate::field::TextBox>,
     problem: Option<problems::Walk>,
     definition: Option<definition::Jump>,
+    project: project::Project,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
@@ -346,6 +348,7 @@ impl Window {
             go_to: None,
             problem: None,
             definition: None,
+            project: project::Project::default(),
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
@@ -528,6 +531,9 @@ impl Window {
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
+        if self.project.focused() && self.over().is_none() {
+            return crate::tree::WIDTH.min(w.saturating_sub(1));
+        }
         if !self.tree_on || self.compact() {
             return 0;
         }
@@ -658,6 +664,7 @@ impl Window {
         // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.follow_definition(replica, applied));
+        out.extend(self.take_project(replica, applied));
         out.extend(self.replay(replica));
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
@@ -705,7 +712,7 @@ impl Window {
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
         self.lay_out();
         let mut out = Vec::new();
-        if self.layout().tree.is_some() {
+        if self.layout().tree.is_some() && !self.project.shown {
             self.tree.forget_gone(replica);
             let folders = self.tree.watch(replica);
             out.extend(folders.into_iter().map(|w| Out::Send(ClientMsg::Watch(w))));
@@ -821,6 +828,7 @@ impl Window {
         {
             self.definition = None;
         }
+        self.project.refused(reply.serial);
         if self.prediction.reply(reply) {
             self.said = reply.correction.clone();
             if self
@@ -924,7 +932,11 @@ impl Window {
         let active = self.active();
         let hover = self.hover;
         if let Some(area) = layout.tree {
-            (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
+            if self.project.shown {
+                self.project.panel.draw(grid, area, hover, measure, &theme);
+            } else {
+                (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
+            }
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
         let over = self.over();
@@ -976,7 +988,8 @@ impl Window {
             };
             if let Some(doc) = self.shown(replica, id) {
                 let focused = i == self.focus && !self.side.focused;
-                let keys = !self.finding.as_ref().is_some_and(|f| f.focused);
+                let keys =
+                    !self.project.focused() && !self.finding.as_ref().is_some_and(|f| f.focused);
                 let finding = self
                     .finding
                     .as_ref()
@@ -1131,6 +1144,15 @@ impl Window {
             return Pointer::Default;
         }
         let layout = self.layout();
+        if self.project.shown
+            && let Some(area) = layout.tree.filter(|t| t.contains(x, y))
+        {
+            return match self.project.panel.hit(area, x, y) {
+                Some(crate::search::Hit::Field(_)) => Pointer::Text,
+                Some(_) => Pointer::Pointer,
+                None => Pointer::Default,
+            };
+        }
         if self.plan.points(x, y) {
             return Pointer::Pointer;
         }
@@ -1283,6 +1305,8 @@ impl Window {
         } else if self.menu.is_some() || self.plan.choosing.is_some() {
             // A pasted letter must not choose a menu item either.
             return Vec::new();
+        } else if self.project.focused() && self.over().is_none() && self.opening_setup.is_none() {
+            return self.input(replica, &Input::Text(text.to_owned()), measure);
         } else if self.opening_setup.is_some() {
             self.setup_text(line);
         } else if let Some(part) = &mut self.settings
@@ -1318,7 +1342,7 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
-        if self.definition.is_some()
+        if (self.definition.is_some() || self.project.target.is_some())
             && !matches!(
                 input,
                 Input::Mouse {
@@ -1328,6 +1352,9 @@ impl Window {
             )
         {
             self.definition = None;
+            if self.project.target.take().is_some() {
+                self.opening = None;
+            }
         }
         if self.problem.is_some() && !self.continues_walk(input) {
             self.problem = None;
@@ -1406,6 +1433,11 @@ impl Window {
             return self
                 .setup_input(replica, input, measure)
                 .unwrap_or_default();
+        }
+        if let Some(mut out) = self.project_input(replica, input, measure) {
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
         }
         // The Settings page's, where the files stand (1.37), over Compass's if that's open
         // too; the side pane's keys and presses it leaves to the side pane.
@@ -1828,6 +1860,7 @@ impl Window {
                 self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.plan = self.plan.palette();
+                self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();

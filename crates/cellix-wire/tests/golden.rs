@@ -981,6 +981,38 @@ fn golden_program() -> Vec<Either> {
                 }),
             }],
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 26,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::SearchProject {
+                query: cellix_wire::state::ProjectQuery {
+                    text: "two".into(),
+                    case: true,
+                    whole: false,
+                    regex: false,
+                },
+                replace: Some("two".into()),
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 26,
+            seq: 27,
+            through: 26,
+            changes: vec![Change::ProjectResults(cellix_wire::state::ProjectResults {
+                serial: 26,
+                limited: false,
+                hits: vec![cellix_wire::state::ProjectMatch {
+                    path: "src/lib.rs".into(),
+                    line: 42,
+                    column: 4,
+                    len: 3,
+                    text: "one two".into(),
+                }],
+            })],
+        })),
     ]
 }
 

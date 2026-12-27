@@ -79,6 +79,33 @@ pub const PLAN_MACHINE_SINCE: u16 = 58;
 pub const STEP_PROBLEM_SINCE: u16 = 59;
 /// Tagged language-server definitions from this window's caret.
 pub const DEFINITION_SINCE: u16 = 60;
+/// Tagged results of a window's own workspace search.
+pub const PROJECT_SEARCH_SINCE: u16 = 61;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectQuery {
+    pub text: String,
+    pub case: bool,
+    pub whole: bool,
+    pub regex: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectMatch {
+    /// Relative to the server's workspace. Columns count characters.
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    pub len: u32,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProjectResults {
+    pub serial: u64,
+    pub hits: Vec<ProjectMatch>,
+    pub limited: bool,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Definition {
@@ -533,6 +560,8 @@ pub enum Change {
     },
     /// Compass, whole, as it changed (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// Only to the window which asked (1.61).
+    ProjectResults(ProjectResults),
     /// Answer to this connection's Go to Definition request (1.60).
     Definition {
         serial: u64,
@@ -791,6 +820,12 @@ pub enum Action {
         seen: Box<Plan>,
         decision: PlanDecision,
         ms: u32,
+    },
+    /// Find in Project. Replace only on an explicit All or Enter in the
+    /// replace field. An empty replacement deletes matches (1.61).
+    SearchProject {
+        query: ProjectQuery,
+        replace: Option<String>,
     },
     /// Go to Definition at the document byte offset (1.60).
     Definition {

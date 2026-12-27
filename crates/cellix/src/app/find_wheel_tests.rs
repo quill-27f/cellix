@@ -345,12 +345,20 @@ fn the_wheel_scrolls_search_results_while_typing_in_search() {
         let text = screen(app).text();
         !text.contains("Searching") && text.contains(" results")
     });
-    let area = app.sidebar_area().unwrap();
-    let before = first_shown(&screen(&app), area, " f").unwrap();
+    // The state window owns its sidebar and has no activity rail.
+    // Read the file numbers from the rendered rows, in either layout.
+    let grid = screen(&app);
+    let area = Rect::new(0, 0, grid.width(), grid.height());
+    let before = first_shown(&grid, area, " f").unwrap();
 
-    turn(&mut app, true, (area.x + 4, area.y + area.h / 2), 5);
+    turn(&mut app, true, (12, area.h / 2), 5);
     let grid = screen(&app);
     let after = first_shown(&grid, area, " f").unwrap();
     assert!(after > before, "the results scrolled:\n{}", grid.text());
-    assert_eq!(app.search.query.text(), "needle");
+    assert!(grid.row_text(1).contains("needle"), "{}", grid.text());
+    typed(&mut app, "z");
+    wait(&mut app, "updated query", |app| {
+        let grid = screen(app);
+        grid.row_text(1).contains("needlez") && grid.text().contains("No results")
+    });
 }

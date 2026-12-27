@@ -113,6 +113,7 @@ pub struct Palette {
     pub review: bool,
     pub(super) plan: bool,
     pub(super) ports: bool,
+    pub(super) project: bool,
     pub(super) definition: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
     pub keybindings: HashMap<String, Vec<String>>,
@@ -137,6 +138,8 @@ impl Palette {
         let lists = |command| {
             offered(command, self.settings, self.review, self.setup)
                 || (self.ports && command == Command::ShowPorts)
+                || (self.project
+                    && matches!(command, Command::FindInProject | Command::ReplaceInProject))
                 || (self.definition && command == Command::GoToDefinition)
                 || (self.plan && matches!(command, Command::ApprovePlan | Command::SendBackPlan))
         };
@@ -431,6 +434,12 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if matches!(command, Command::FindInProject | Command::ReplaceInProject) {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(self.show_project(replica, command == Command::ReplaceInProject));
+        }
         if command == Command::GoToDefinition
             && replica.minor >= cellix_wire::state::DEFINITION_SINCE
         {

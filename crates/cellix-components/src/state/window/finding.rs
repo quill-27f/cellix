@@ -72,6 +72,7 @@ impl Window {
             self.said = Some("This server can't find in files".into());
             return Vec::new();
         }
+        self.project.panel.focus = None;
         let selected = (self.panes[self.focus].selection())
             .and_then(|(from, to)| Self::text_of(&self.shown(replica, id)?, from, to))
             .filter(|words| !words.is_empty() && !words.contains('\n'));
@@ -217,7 +218,7 @@ impl Window {
     }
 
     /// Closes the bar, and the server stops looking.
-    fn close_find(&mut self, replica: &Replica) -> Vec<Out> {
+    pub(super) fn close_find(&mut self, replica: &Replica) -> Vec<Out> {
         let Some(finding) = self.finding.take() else {
             return Vec::new();
         };
@@ -367,9 +368,10 @@ impl Window {
             Input::Key { key: Key::Esc, .. } => Some(self.close_find(replica)),
             Input::Key { key, mods, .. } if focused => self.find_key(replica, *key, *mods),
             Input::Text(text) if focused => {
-                let words: String = text.chars().filter(|c| !c.is_control()).collect();
+                // Match pasted line endings exactly, including CRLF. This
+                // is literal field text and never a sequence of keys.
                 if let Some(finding) = &mut self.finding {
-                    finding.find.paste(&words);
+                    finding.find.paste(text);
                 }
                 Some(self.search(replica))
             }

@@ -1401,6 +1401,15 @@ pub struct Full;
               "src/run.rs", cwd=root, env=env, **extra)
     shoot("123-state-definition-none", [["wait", 1.0], *f12, ["until", "No definition found here"]],
           "src/queue.rs", cwd=root, env={"CELLIX_STATE": "on"})
+    search = [*command("Find in Project", F1), ["until", "SEARCH"], ["keys", "push"], ["until", "results"]]
+    for name, keys, extra in [
+        ("12-state-search", search, {}),
+        ("12-state-search-switches", [*search, ["keys", "\x1bw"], ["wait", 0.6]], {"background": "eff1f5"}),
+        ("12-state-search-replace", [*search, ["keys", "\t"], ["keys", "enqueue"]], {}),
+        ("12-state-search-compact", search, {"size": "54x28"}),
+        ("12-state-search-pick", [*search, ["click", *ON("push_job")], ["until", "jobs.rs"], ["wait", 0.4]], {}),
+    ]:
+        shoot(name, keys, "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"}, **extra)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 

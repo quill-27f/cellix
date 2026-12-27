@@ -6908,6 +6908,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   The requesting window resolves the returned column against the destination
   line once it arrives. Moving away cancels the jump before a late answer
   can change the active tab.
+- Find in Project (1.61) shares the panel and its hit testing with frames.
+  Each window keeps its query, replacement and folded groups. Its server runs
+  one scan at a time and retains only the latest pending query. Replies name
+  the action and use workspace-relative paths. The panel says when the 512 KiB
+  search budget or 5,000-hit limit cuts results short. Selecting a result
+  checks the exact line in the open document. Replace All is an explicit
+  action and follows the same dirty-file and read-only rules as on frames.
+  A resync may repeat a search and never repeats a replacement.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

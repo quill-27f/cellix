@@ -4000,6 +4000,21 @@ mod tests {
         }
     }
 
+    /// The client itself intercepts Quit before handing keys to the window.
+    #[test]
+    fn a_state_client_quits_from_the_project_search_box() {
+        let (_dir, _core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
+        let mut open = KeyEvent::ctrl('f');
+        open.mods.shift = true;
+        space.handle(Event::Key(open));
+        until_drawn(&mut space, "SEARCH");
+        space.handle(Event::Paste("two".into()));
+        until_drawn(&mut space, "1 result in 1 file");
+        space.handle(Event::Key(KeyEvent::ctrl('q')));
+        assert!(space.asking(), "the search field swallowed Quit");
+    }
+
     /// A state window's foot has the frame route's items, and the client acts on those that
     /// are its own: the bell and Workspaces open the bar's layer, as a frame window's server
     /// asks it to, and Quit asks to quit (#153).

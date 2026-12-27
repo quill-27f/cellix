@@ -22102,6 +22102,17 @@ impl App {
     fn replace_all(&mut self) {
         let query = self.search.query.text().to_string();
         let with = self.search.replace.text().to_string();
+        let message = self.replace_in_workspace(&query, &with, self.search.options);
+        self.say(message);
+        self.search.start();
+    }
+
+    pub(crate) fn replace_in_workspace(
+        &self,
+        query: &str,
+        with: &str,
+        options: cellix_core::pattern::Options,
+    ) -> String {
         let dirty: Vec<PathBuf> = self
             .editors
             .iter()
@@ -22112,8 +22123,7 @@ impl App {
             .filter(|e| e.buffer.read_only)
             .filter_map(|e| e.buffer.path().map(Path::to_path_buf))
             .collect();
-        let options = self.search.options;
-        match (self.workspace).replace_all(&query, &with, options, &dirty, &read_only) {
+        match (self.workspace).replace_all(query, with, options, &dirty, &read_only) {
             Ok(done) => {
                 let skipped = if dirty.is_empty() {
                     String::new()
@@ -22131,11 +22141,10 @@ impl App {
                     n => format!(", left {n} read-only pages as they are"),
                 };
                 let count = done.changed;
-                self.say(format!("Replaced in {count} files{skipped}{pdfs}{pages}"));
+                format!("Replaced in {count} files{skipped}{pdfs}{pages}")
             }
-            Err(e) => self.say(format!("Could not replace: {e}")),
+            Err(e) => format!("Could not replace: {e}"),
         }
-        self.search.start();
     }
 
     fn open_match(&mut self, found: &cellix_core::Match) {
@@ -54151,7 +54160,15 @@ chmod +x terminal-browser"#,
         app.run(Command::FindInProject);
         typed(&mut app, "wanted word");
         app.handle(Event::Key(KeyEvent::ctrl('w')));
-        assert_eq!(app.search.query, "wanted ");
+        let grid = screen(&app);
+        assert!(
+            grid.row_text(1).contains("wanted ") && !grid.row_text(1).contains("word"),
+            "{}",
+            grid.text()
+        );
+        // The space before the deleted word is still there.
+        typed(&mut app, "x");
+        assert!(screen(&app).row_text(1).contains("wanted x"));
         assert!(app.active_text().is_some(), "the file is open");
         key(&mut app, Key::Esc);
         app.handle(Event::Key(KeyEvent::ctrl('w')));

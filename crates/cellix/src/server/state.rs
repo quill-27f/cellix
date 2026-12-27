@@ -101,6 +101,9 @@ struct Searching {
     told: Option<u64>,
 }
 
+#[path = "state_project.rs"]
+mod project;
+
 /// The state route of one client.
 #[derive(Debug)]
 pub(super) struct Link {
@@ -138,6 +141,7 @@ pub(super) struct Link {
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     step_problem: bool,
+    project: Option<project::Search>,
     definitions: bool,
     definition_owed: Option<DefinitionOwed>,
     plans: bool,
@@ -544,6 +548,8 @@ impl Link {
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.project =
+            (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
@@ -594,6 +600,7 @@ impl Link {
             bindings: false,
             problems: false,
             step_problem: false,
+            project: None,
             definitions: false,
             definition_owed: None,
             plans: false,
@@ -953,13 +960,17 @@ impl Link {
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
-            || self.review.owed();
+            || self.review.owed()
+            || self.project.as_ref().is_some_and(project::Search::waiting);
         (out, owed)
     }
 
     fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
         let origins = &shared.origins;
         let mut changes = Vec::new();
+        if let Some(results) = self.project.as_mut().and_then(project::Search::poll) {
+            changes.push(Change::ProjectResults(results));
+        }
         let mut shell = self.shell_of(app);
         shell.active = None;
         // Anything the shell carries, the branch as much as the tabs.
@@ -1380,6 +1391,24 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::SearchProject { query, replace } if self.project.is_some() && id == SHELL => {
+                if replace.is_some() && (query.text.is_empty() || self.shows.over().is_some()) {
+                    Err((
+                        Outcome::Rejected,
+                        "Return to project search to replace matches".into(),
+                    ))
+                } else {
+                    if let Some(words) = self
+                        .project
+                        .as_mut()
+                        .unwrap()
+                        .start(app, act.serial, query, replace)
+                    {
+                        self.tell(words);
+                    }
+                    Ok(())
+                }
+            }
             Action::Definition { at } if self.definitions => {
                 if self.shows.over().is_some()
                     || self.watched.get(&id).and_then(|w| w.revision) != Some(act.revision)
@@ -1524,6 +1553,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::SearchProject { .. }
             | Action::Definition { .. }
             | Action::StepProblem { .. }
             | Action::Search { .. }

@@ -1723,3 +1723,129 @@ fn f12_uses_the_servers_columns_and_only_jumps_in_the_window_still_waiting() {
         assert!(buffer_text(&core, "target.rs").contains("🦀HERE definition"));
     }
 }
+
+#[test]
+fn project_search_follows_only_its_window_and_selects_the_exact_unicode_hit() {
+    let (dir, mut core) = core_with(&[("open.txt", "a first line\n")]);
+    std::fs::write(
+        dir.path().join("notes.txt"),
+        "word\n".repeat(240) + "café 🦀 needle\n",
+    )
+    .unwrap();
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    let mut b = StateClient::attach(&mut core, (100, 25));
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (100, 25),
+        cellix_wire::state::PROJECT_SEARCH_SINCE - 1,
+    );
+    settle(&mut core, &mut [&mut a, &mut b, &mut old]);
+    // attach_at advertises an older client. Also exercise the other
+    // direction, a current client seeing a server without this command.
+    old.state.replica.minor = cellix_wire::state::PROJECT_SEARCH_SINCE - 1;
+    for client in [&mut a, &mut b, &mut old] {
+        client.input(Input::Key {
+            key: Key::Char('f'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+    }
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Update the server to search the project")
+    );
+    assert!(!old.grid.text().contains("SEARCH"));
+    a.typed("needle");
+    b.typed("first");
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients
+            .iter()
+            .all(|c| c.grid.text().contains("1 result in 1 file"))
+    });
+    assert!(a.grid.text().contains("notes.txt"));
+    assert!(!b.grid.text().contains("notes.txt"));
+    press_word(&mut a, "café");
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        let c = &clients[0].state;
+        c.window.selected_text(&c.replica).as_deref() == Some("needle")
+    });
+    assert_eq!(a.label_of_active().as_deref(), Some("notes.txt"));
+    assert_eq!(b.label_of_active().as_deref(), Some("open.txt"));
+    assert!(b.grid.text().contains("1 result in 1 file"));
+}
+
+#[test]
+fn project_search_never_selects_different_words_after_a_disk_edit() {
+    let (dir, mut core) = core_with(&[("open.txt", "first\n")]);
+    let path = dir.path().join("notes.txt");
+    std::fs::write(&path, "the needle\n").unwrap();
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a]);
+    a.input(Input::Key {
+        key: Key::Char('f'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.typed("needle");
+    settle_until(&mut core, &mut [&mut a], |clients| {
+        clients[0].grid.text().contains("the needle")
+    });
+    std::fs::write(&path, "the thread\n").unwrap();
+    press_word(&mut a, "the needle");
+    settle_until(&mut core, &mut [&mut a], |clients| {
+        clients[0].grid.text().contains("Search again")
+    });
+    assert!(a.state.window.selected_text(&a.state.replica).is_none());
+}
+
+#[test]
+fn the_project_field_owns_copy_and_cut_until_find_in_file_takes_focus() {
+    let (_dir, mut core) = core_with(&[("open.txt", "a first line\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Char('a'), true);
+    a.input(Input::Key {
+        key: Key::Char('f'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.typed("needle");
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    a.key(Key::Char('x'), true);
+    assert_eq!(a.copied, ["needle", "needle"]);
+    a.key(Key::Char('f'), true);
+    a.key(Key::Char('a'), true);
+    a.typed("first");
+    settle_until(&mut core, &mut [&mut a], |clients| {
+        clients[0].grid.text().contains("1 of 1")
+    });
+    assert_eq!(
+        a.state.window.selected_text(&a.state.replica).as_deref(),
+        Some("first")
+    );
+}
+
+#[test]
+fn the_project_search_budget_counts_every_copy_of_a_long_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let line = "x".repeat(8192);
+    std::fs::write(dir.path().join("many.txt"), &line).unwrap();
+    let workspace = cellix_core::Workspace::new(dir.path().to_owned());
+    let (hits, limited) = workspace.search_bounded("x", Default::default(), 9000);
+    assert!(limited);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].text, line);
+}

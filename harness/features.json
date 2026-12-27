@@ -27286,5 +27286,40 @@
     "title": "Follow a definition in the waiting pane only and honor UTF-16 and UTF-32 server columns (#173)",
     "test": "f12_uses_the_servers_columns_and_only_jumps_in_the_window_still_waiting",
     "passes": true
+  },
+  {
+    "id": "state-project-search-windows",
+    "milestone": 17,
+    "title": "Find in Project selects the exact Unicode hit in the requesting state window (#173)",
+    "test": "project_search_follows_only_its_window_and_selects_the_exact_unicode_hit",
+    "passes": true
+  },
+  {
+    "id": "state-project-search-stale",
+    "milestone": 17,
+    "title": "A state search hit never selects unrelated text after a file changes (#173)",
+    "test": "project_search_never_selects_different_words_after_a_disk_edit",
+    "passes": true
+  },
+  {
+    "id": "state-project-search-limit",
+    "milestone": 17,
+    "title": "Limit project results before many copies of the same long line exhaust memory (#173)",
+    "test": "the_project_search_budget_counts_every_copy_of_a_long_line",
+    "passes": true
+  },
+  {
+    "id": "state-project-search-clipboard",
+    "milestone": 17,
+    "title": "Copy and Cut stay in the project field until Find in File gets the keyboard (#173)",
+    "test": "the_project_field_owns_copy_and_cut_until_find_in_file_takes_focus",
+    "passes": true
+  },
+  {
+    "id": "state-project-search-quit",
+    "milestone": 17,
+    "title": "Ctrl+Q reaches the terminal client while its project search has focus (#173)",
+    "test": "a_state_client_quits_from_the_project_search_box",
+    "passes": true
   }
 ]

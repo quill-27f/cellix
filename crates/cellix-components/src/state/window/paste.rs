@@ -36,6 +36,7 @@ fn joined(paths: &[String]) -> String {
 impl Window {
     fn paste_target(&self, replica: &Replica) -> Option<Target> {
         if question::asked(replica).is_some()
+            || self.project.focused()
             || self.palette.is_open()
             || self.go_to.is_some()
             || self.discard_prompt()
@@ -105,6 +106,7 @@ impl Window {
             || self.launching.is_some()
             || self.keeps_paste()
             || question::asked(replica).is_some()
+            || self.project.focused()
             || self.palette.is_open()
             || self.go_to.is_some()
             || self.discard_prompt()

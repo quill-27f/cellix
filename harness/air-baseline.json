@@ -280,11 +280,52 @@
     "'use std::collections::Ve' left of a line": 4
   },
   "12-search": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "12-search-switches": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'\\item The cost grows wit' above a line": 5
+  },
+  "12-state-search": {
+    "'= queue.push(job) {' above a line": 4,
+    "'pub const PUSH_LIMIT: us' above a line": 4,
+    "'pub const PUSH_LIMIT: us' below a line": 4,
+    "'pub fn push(&mut self, i' above a line": 4,
+    "'pub fn push_job() {}' above a line": 4,
+    "'pub fn pushes_until_full' above a line": 4,
+    "'self.items.push_back(ite' above a line": 4
+  },
+  "12-state-search-compact": {
+    "'= queue.push(job) {' above a line": 4,
+    "'pub const PUSH_LIMIT: us' above a line": 4,
+    "'pub const PUSH_LIMIT: us' below a line": 4,
+    "'pub fn push(&mut self, i' above a line": 4,
+    "'pub fn push_job() {}' above a line": 4,
+    "'pub fn pushes_until_full' above a line": 4,
+    "'self.items.push_back(ite' above a line": 4
+  },
+  "12-state-search-pick": {
+    "'= queue.push(job) {' above a line": 4,
+    "'pub const PUSH_LIMIT: us' above a line": 4,
+    "'pub const PUSH_LIMIT: us' below a line": 4,
+    "'pub fn push(&mut self, i' above a line": 4,
+    "'pub fn push_job() {}' above a line": 4,
+    "'pub fn push_job() {}' right of a line": 2,
+    "'pub fn pushes_until_full' above a line": 4,
+    "'self.items.push_back(ite' above a line": 4
+  },
+  "12-state-search-replace": {
+    "'= queue.push(job) {' above a line": 4,
+    "'pub const PUSH_LIMIT: us' above a line": 4,
+    "'pub const PUSH_LIMIT: us' below a line": 4,
+    "'pub fn push(&mut self, i' above a line": 4,
+    "'pub fn push_job() {}' above a line": 4,
+    "'pub fn pushes_until_full' above a line": 4,
+    "'self.items.push_back(ite' above a line": 4
+  },
+  "12-state-search-switches": {
+    "'= queue.push(job) {' above a line": 4,
+    "'pub fn push(&mut self, i' above a line": 4
   },
   "121-go-to-symbol-typed": {
     "'▸ src' above a line": 5

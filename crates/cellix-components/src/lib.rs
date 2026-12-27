@@ -27,6 +27,7 @@ pub mod ports;
 pub mod private;
 pub mod remote;
 pub mod review;
+pub mod search;
 pub mod servers;
 pub mod settings;
 pub mod settings_page;

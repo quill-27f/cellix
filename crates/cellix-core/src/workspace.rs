@@ -197,11 +197,22 @@ impl Workspace {
     /// Every place `query` matches, in path order, one for each match on a line. Binary files
     /// are skipped.
     pub fn search(&self, query: &str, options: Options) -> Vec<Match> {
+        self.search_bounded(query, options, usize::MAX).0
+    }
+
+    /// Bound the answer while reading it. A single long line can otherwise
+    /// be copied thousands of times before the caller can impose a limit.
+    pub fn search_bounded(
+        &self,
+        query: &str,
+        options: Options,
+        mut room: usize,
+    ) -> (Vec<Match>, bool) {
         let mut files = self.files();
         files.sort();
         let mut found = Vec::new();
         let Ok(matcher) = options.matcher(query) else {
-            return found;
+            return (found, false);
         };
         for path in files {
             if fs::metadata(&path).is_ok_and(|m| m.len() > MAX_FILE_BYTES) {
@@ -212,6 +223,11 @@ impl Workspace {
             };
             for (line, content) in text.lines().enumerate() {
                 for (start, end) in char_ranges(&matcher, content, MAX_MATCHES) {
+                    let cost = path.as_os_str().len() + content.len() + 96;
+                    if cost > room {
+                        return (found, true);
+                    }
+                    room -= cost;
                     found.push(Match {
                         path: path.clone(),
                         line,
@@ -220,12 +236,12 @@ impl Workspace {
                         text: content.to_string(),
                     });
                     if found.len() >= MAX_MATCHES {
-                        return found;
+                        return (found, true);
                     }
                 }
             }
         }
-        found
+        (found, false)
     }
 
     /// Replaces `query` in every file except `skip`, and says how many changed. A PDF, by its
