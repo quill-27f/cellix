@@ -6987,6 +6987,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   updates the preview. Text terminals keep the filename. A web link after
   a picture is checked against the original words, even when the picture
   has replaced its name on the card.
+  On 1.72 opening a picture replaces that window's thumbnail request
+  with one for a larger image. The name and size also work on text
+  terminals. The workspace bar stays visible. Close and Escape return
+  to the cards and resume their original subscription. A late reply
+  cannot reopen the viewer or replace a more recent choice.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

@@ -1445,6 +1445,10 @@ pub struct Full;
                 '<path d="M16 74 L88 24 164 72 220 20" fill="none" stroke="#925324" stroke-width="4"/>'
                 '</svg>')
     attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
+    saved_picture = [*attach, ["keys", "\r"], ["gone", "Enter sends"],
+                     ["until", "At the bridge before eight"], ["wait", 1.2]]
+    inspect_picture = [["click", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))],
+                       ["until", "bytes"]]
     # The overflow button is the small square at the end of the action row.
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
@@ -1453,8 +1457,12 @@ pub struct Full;
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
         ("50-state-picture-draft", [*reply, *attach], "148x44", DARK),
-        ("50-state-picture-reply", [*reply, *attach, ["keys", "\r"], ["gone", "Enter sends"],
-                                    ["until", "Resolve"], ["wait", 1.2]], "148x44", "eff1f5"),
+        ("50-state-picture-reply", [*reply, *saved_picture], "148x44", "eff1f5"),
+        ("50-state-picture-open", [*reply, *saved_picture, *inspect_picture], "148x44", DARK),
+        ("50-state-picture-open-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
+                                           *replying, *saved_picture, *inspect_picture], "64x34", "eff1f5"),
+        ("50-state-picture-back", [*reply, *saved_picture, *inspect_picture, ["click", *ON("Close")],
+                                    ["until", "Resolve"], ["wait", 1.2]], "148x44", DARK),
         ("50-state-picture-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], *attach], "148x44", DARK),
         ("50-state-picture-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
                                       *replying, *attach], "64x34", DARK),

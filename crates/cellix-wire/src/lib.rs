@@ -87,7 +87,8 @@ pub const MAJOR: u16 = 1;
 /// 1.69 adds Validate and Polish for a comment, a reply or the window's listed comments.
 /// 1.70 returns project-relative picture names to the state comment draft that requested them.
 /// 1.71 sends a window thumbnails for pictures on its comment cards.
-pub const MINOR: u16 = 71;
+/// 1.72 opens one project picture from a comment at reading size.
+pub const MINOR: u16 = 72;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

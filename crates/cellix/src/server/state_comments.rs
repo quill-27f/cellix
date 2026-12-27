@@ -86,8 +86,11 @@ impl CommentsLink {
         revision: u64,
         press: comments::Press,
     ) -> Result<(), String> {
+        if let comments::Press::Inspect(name) = press {
+            return self.pictures.watch(vec![name], true);
+        }
         if let comments::Press::Pictures(names) = press {
-            return self.pictures.watch(names);
+            return self.pictures.watch(names, false);
         }
         if self.set != app.state_threads_set()
             || (!self.writes && matches!(press, comments::Press::Write { .. }))
@@ -202,6 +205,7 @@ impl CommentsLink {
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
         shown.pictures = self.pictures.show(app);
+        shown.inspection = self.pictures.inspection();
         if !self.checks
             && let Some(bulk) = &mut shown.checks.bulk
         {

@@ -10978,3 +10978,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.71 sends a window the pictures named by its cards. A draft can request its own uploads before submission. The server bounds the list, checks resolved paths against the project, decodes off the main loop, notices replacements and sends pixels ahead of each card update. Text terminals keep the filename.
 - A new test caught a lingering subscription when Show Comments closed the pane. That command now updates the watch immediately. All 52 focused tests, 15 wire goldens and workspace Clippy passed. Reviewed eight headless scenes. Accepted the eight spacing marks on the two ends of the blue line inside the four charts.
 - Windows compilation and verify passed for picture paste and drop (3,930 features). Run both on this change. Next are opening a picture and the remaining card controls.
+
+## 2026-12-27 · Open pictures from state comments (#449)
+
+- Wire 1.72 replaces the thumbnail watch with one larger picture and its file details until Close or Escape. A text terminal shows the name, size and an explanation. The other window stays on the card. Typing, paste and drops cannot enter the file behind the viewer.
+- The first cell test clicked the filename in Explorer. It now targets the comment sentence. The wide terminal covered the file size with workspace tabs, then the review caught a seam under the plus button. Keep file details under the title and draw the full workspace bar. Reviewed eleven scenes and recaptured both widths and the return to the card. The eight Air marks are the graph itself and a URL underline.
+- Passed 54 focused cases, Clippy and 15 wire goldens. Windows compilation and verify passed for inline previews (3,932 features). Run both on the viewer. The picture source menu and the rest of #449 remain.

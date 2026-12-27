@@ -1369,6 +1369,11 @@
     "'Check the name ag' left of a line": 0,
     "'Goes to an agent' left of a line": 0
   },
+  "50-state-picture-back": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 1856x832 right of a line": 0,
+    "ink at 2592x736 left of a line": 0
+  },
   "50-state-picture-compact": {
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 64x832 right of a line": 0,
@@ -1383,6 +1388,13 @@
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 1856x736 right of a line": 0,
     "ink at 2592x608 left of a line": 0
+  },
+  "50-state-picture-open": {
+    "ink at 2752x1088 left of a line": 0,
+    "ink at 2752x992 left of a line": 0,
+    "ink at 32x1408 right of a line": 0,
+    "ink at 32x1472 right of a line": 0,
+    "ink at 768x1120 below a line": 1
   },
   "50-state-picture-reply": {
     "'Check the name against https://example.com/map' above a line": 0,

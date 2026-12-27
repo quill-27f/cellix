@@ -1231,6 +1231,16 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::Pictures(vec!["chart.png".into()]),
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 38,
+            target: cellix_wire::state::COMMENTS,
+            revision: 4,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::Inspect("chart.png".into()),
+            },
+        })),
     ]
 }
 

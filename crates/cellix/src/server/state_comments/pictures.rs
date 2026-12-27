@@ -4,7 +4,7 @@ use super::App;
 use crate::rendered::Figure;
 use cellix_wire::{
     Link, ServerMsg,
-    comments::{PICTURES_MOST, PICTURES_SINCE, Thumbnail},
+    comments::{INSPECT_SINCE, Inspection, PICTURES_MOST, PICTURES_SINCE, Thumbnail},
     ledger,
 };
 use std::path::{Component, Path, PathBuf};
@@ -21,6 +21,7 @@ struct Source {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct Request {
+    enlarged: bool,
     cell: (u32, u32),
     files: Vec<Source>,
 }
@@ -30,6 +31,8 @@ type Answer = (Request, Vec<(String, Figure)>);
 #[derive(Default)]
 pub(crate) struct Previews {
     names: Vec<String>,
+    can_inspect: bool,
+    enlarged: bool,
     last: Option<Instant>,
     desired: Request,
     ready: Option<Answer>,
@@ -59,23 +62,44 @@ impl Previews {
         } / 8;
         Self {
             budget,
+            can_inspect: minor >= INSPECT_SINCE,
             sent: ledger::Sent::with_budget(budget),
             ..Self::default()
         }
     }
 
-    pub fn watch(&mut self, names: Vec<String>) -> Result<(), String> {
+    pub fn watch(&mut self, names: Vec<String>, enlarged: bool) -> Result<(), String> {
         if self.budget == 0
+            || (enlarged && (!self.can_inspect || names.len() != 1))
             || names.len() > PICTURES_MOST
             || names.iter().any(|name| name.len() > 2048)
         {
             return Err("Cannot show those comment pictures".into());
         }
-        if names != self.names {
+        if names != self.names || enlarged != self.enlarged {
+            self.enlarged = enlarged;
             self.names = names;
             self.last = None;
         }
         Ok(())
+    }
+
+    pub fn inspection(&self) -> Inspection {
+        if !self.enlarged {
+            return Inspection::Closed;
+        }
+        let Some(file) = self.desired.files.first() else {
+            return Inspection::Missing(self.names[0].clone());
+        };
+        // Loading is window-local. Once a result arrives it either has pixels,
+        // or we can explain why only the file details are available.
+        if self.desired.cell.0 > 0 && self.ready.is_none() && self.decoding.is_some() {
+            return Inspection::Closed;
+        }
+        Inspection::File {
+            name: file.name.clone(),
+            bytes: file.bytes,
+        }
     }
 
     pub fn poll(&mut self) -> bool {
@@ -94,7 +118,7 @@ impl Previews {
         }
         // While visible, notice files replaced in place as well as edited comments.
         !self.names.is_empty()
-            && self.desired.cell.0 > 0
+            && (self.enlarged || self.desired.cell.0 > 0)
             && self
                 .last
                 .is_none_or(|t| t.elapsed() >= Duration::from_secs(1))
@@ -120,14 +144,17 @@ impl Previews {
         {
             self.last = Some(Instant::now());
             let mut files = Vec::new();
-            if cell.0 > 0
-                && cell.1 > 0
+            if (self.enlarged || (cell.0 > 0 && cell.1 > 0))
                 && !self.names.is_empty()
                 && let Ok(root) = app.workspace.root().canonicalize()
             {
                 files.extend(self.names.iter().filter_map(|name| source(&root, name)));
             }
-            self.desired = Request { cell, files };
+            self.desired = Request {
+                cell,
+                files,
+                enlarged: self.enlarged,
+            };
         }
         if self
             .ready
@@ -135,7 +162,8 @@ impl Previews {
             .is_none_or(|(request, _)| *request != self.desired)
         {
             self.ready = None;
-            if self.decoding.is_none() && !self.desired.files.is_empty() {
+            if cell.0 > 0 && cell.1 > 0 && self.decoding.is_none() && !self.desired.files.is_empty()
+            {
                 self.start();
             }
             return Vec::new();
@@ -170,9 +198,19 @@ impl Previews {
             .name("comment-pictures".into())
             .spawn(move || {
                 let mut pictures = Vec::new();
+                // Fit the remote bitmap budget even with large cells.
+                let bounds = if request.enlarged {
+                    let (w, h) = request.cell;
+                    let scale = (room as f64 / (4. * 128. * 36. * f64::from(w) * f64::from(h)))
+                        .sqrt()
+                        .min(1.) as f32;
+                    (128. * scale, 36. * scale)
+                } else {
+                    crate::app::THUMBNAIL
+                };
                 for file in &request.files {
                     if let Some(figure) =
-                        crate::rendered::thumbnail(&file.path, request.cell, crate::app::THUMBNAIL)
+                        crate::rendered::thumbnail(&file.path, request.cell, bounds)
                     {
                         let size = figure.bitmap.pixels.len();
                         if size > room {

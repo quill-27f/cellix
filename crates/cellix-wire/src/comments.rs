@@ -36,6 +36,26 @@ pub const SEND_SINCE: u16 = 68;
 pub const CHECK_SINCE: u16 = 69;
 pub const PICTURES_SINCE: u16 = 71;
 pub const PICTURES_MOST: usize = 24;
+pub const INSPECT_SINCE: u16 = 72;
+
+/// A separate result from pixel data. In a text window a file still has
+/// a name and a size, and a missing picture is distinct from a pending one.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Inspection {
+    #[default]
+    Closed,
+    Missing(String),
+    File {
+        name: String,
+        bytes: u64,
+    },
+}
+
+impl Inspection {
+    fn closed(&self) -> bool {
+        *self == Self::Closed
+    }
+}
 
 /// The bitmap precedes this batch. The dimensions are in sixty-fourths
 /// of this window's cells, like the bounds on the grid.
@@ -99,6 +119,8 @@ pub enum Write {
 pub enum Press {
     /// Project-relative picture names in this pane. Empty when closed.
     Pictures(Vec<String>),
+    /// Replace the pane's subscription until the window asks for Pictures again.
+    Inspect(String),
     Check {
         reply: Option<u32>,
         step: CheckStep,
@@ -307,6 +329,8 @@ pub struct Shown {
     pub checks: Checks,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pictures: Vec<Thumbnail>,
+    #[serde(default, skip_serializing_if = "Inspection::closed")]
+    pub inspection: Inspection,
     #[serde(default)]
     pub order: Order,
     /// Threads the review closed: they stay out of the list of every file's comments.
@@ -335,6 +359,8 @@ pub struct Changed {
     pub checks: Option<Checks>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pictures: Option<Vec<Thumbnail>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspection: Option<Inspection>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "sort")]
     pub order_by: Option<Order>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -438,6 +464,9 @@ impl Shown {
         if let Some(agent) = change.agent {
             self.agent = agent;
         }
+        if let Some(inspection) = change.inspection {
+            self.inspection = inspection;
+        }
         if let Some(pictures) = change.pictures {
             self.pictures = pictures;
         }
@@ -497,6 +526,9 @@ impl Shown {
         if now.agent != self.agent {
             change.agent = Some(now.agent.clone());
         }
+        if now.inspection != self.inspection {
+            change.inspection = Some(now.inspection.clone());
+        }
         if now.pictures != self.pictures {
             change.pictures = Some(now.pictures.clone());
         }
@@ -527,6 +559,7 @@ impl Shown {
             && change.moved.is_empty()
             && change.agent.is_none()
             && change.pictures.is_none()
+            && change.inspection.is_none()
             && change.checks.is_none()
             && change.order_by.is_none()
             && change.closed.is_none()

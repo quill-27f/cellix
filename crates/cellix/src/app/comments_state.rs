@@ -121,6 +121,7 @@ impl App {
                 return self.check_state_comment(seen, reply.map(|n| n as usize), step);
             }
             Press::Pictures(_)
+            | Press::Inspect(_)
             | Press::CheckAll { .. }
             | Press::StopChecks(_)
             | Press::AskDelete(_)
@@ -267,6 +268,7 @@ impl App {
             // Marks on other surfaces come with their stamps in step 2 of the plan.
             placed: Vec::new(),
             pictures: Vec::new(),
+            inspection: Default::default(),
         }
     }
 }

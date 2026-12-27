@@ -1771,3 +1771,132 @@ fn a_state_comment_picture_is_previewed_only_in_its_own_draft_until_sent() {
     assert_eq!(thumbnails(&b), [picture]);
     assert_eq!(thumbnails(&a), thumbnails(&b));
 }
+
+#[test]
+fn a_state_comment_picture_link_shows_file_details_in_cells_without_typing_through() {
+    let (dir, mut core) = in_view();
+    let bytes = picture_bytes();
+    std::fs::write(dir.path().join("chart.png"), &bytes).unwrap();
+    core.app_mut().threads_for_test()[0].text = "See chart.png and missing.png".into();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    // The same filename also appears in Explorer. Hit the link in the sentence.
+    press_word(&mut a, "chart.png and");
+    a.typed("keep out");
+    let out = a.state.paste("keep out too", &cellix_render::CellMeasure);
+    a.out(out);
+    paste_png(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains(&format!("{} bytes", bytes.len())),
+        "{}",
+        a.grid.text()
+    );
+    assert!(a.grid.text().contains("Images need"));
+    assert!(thumbnails(&a).is_empty());
+    assert!(!b.grid.text().contains("Images need"));
+    assert!(!dir.path().join(".cellix/pasted").exists());
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+    press_word(&mut a, "Close");
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("See chart.png"));
+    press_word(&mut a, "missing.png");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Picture unavailable"),
+        "{}",
+        a.grid.text()
+    );
+    a.key(cellix_wire::Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.state.replica.comments.as_ref().unwrap().inspection,
+        comments::Inspection::Closed
+    );
+    assert!(a.grid.text().contains("See chart.png"));
+}
+
+struct PictureMeasure;
+impl cellix_render::Measure for PictureMeasure {
+    fn advances(&self, text: &str, font: cellix_render::Font) -> std::rc::Rc<Vec<f32>> {
+        cellix_render::CellMeasure.advances(text, font)
+    }
+    fn in_cells(&self) -> bool {
+        false
+    }
+}
+fn drawn_picture(client: &mut StateClient, bitmap_id: u64) -> cellix_render::Bounds {
+    client
+        .state
+        .window
+        .draw(&client.state.replica, &mut client.grid, &PictureMeasure);
+    client
+        .grid
+        .paint
+        .iter()
+        .find_map(|p| match p {
+            cellix_render::Paint::Image { bounds, bitmap, .. } if bitmap.id == bitmap_id => {
+                Some(*bounds)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing picture in {}", client.grid.text()))
+}
+
+#[test]
+fn clicking_a_state_thumbnail_gets_a_larger_picture_in_one_window_then_restores_the_card() {
+    let (dir, mut core) = in_view();
+    image::RgbImage::new(840, 600)
+        .save(dir.path().join("chart.png"))
+        .unwrap();
+    core.app_mut().threads_for_test()[0].text = "See chart.png".into();
+    let mut a = picture_window(&mut core);
+    let mut b = picture_window(&mut core);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|w| !thumbnails(w).is_empty())
+    });
+    let first = thumbnails(&a)[0].clone();
+    assert_eq!(first.height, 8 * 64);
+    let small = drawn_picture(&mut a, first.bitmap);
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        let out = a.state.input(
+            &Input::Mouse {
+                kind,
+                x: (small.x + small.w / 2) as f32 / 64.,
+                y: (small.y + small.h / 2) as f32 / 64.,
+                steps: 1,
+                mods: Default::default(),
+            },
+            &PictureMeasure,
+        );
+        a.out(out);
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("Close"), "{}", a.grid.text());
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        matches!(
+            c[0].state.replica.comments.as_ref().unwrap().inspection,
+            comments::Inspection::File { .. }
+        )
+    });
+    let large = thumbnails(&a)[0].clone();
+    assert!(large.height > first.height);
+    assert_ne!(large.bitmap, first.bitmap);
+    let bounds = drawn_picture(&mut a, large.bitmap);
+    assert!(a.grid.row_text(2).contains("bytes"));
+    assert_eq!(a.grid.cell(40, 45).style.bg, b.grid.cell(40, 45).style.bg);
+    assert!(!a.grid.row_text(45).contains("Ln 1"));
+    assert!(bounds.h > small.h && bounds.w > small.w);
+    assert!(
+        bounds.x >= 0
+            && bounds.y >= 0
+            && bounds.x + bounds.w <= 138 * 64
+            && bounds.y + bounds.h <= 46 * 64
+    );
+    assert_eq!(thumbnails(&b), std::slice::from_ref(&first));
+    a.key(cellix_wire::Key::Esc, false);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        thumbnails(c[0]) == std::slice::from_ref(&first)
+    });
+    assert_eq!(drawn_picture(&mut a, first.bitmap), small);
+}

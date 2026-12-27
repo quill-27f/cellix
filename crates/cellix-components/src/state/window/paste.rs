@@ -105,6 +105,9 @@ impl Window {
         paste: Paste,
         measure: &dyn Measure,
     ) -> Vec<Out> {
+        if self.comments.inspecting.is_some() {
+            return Vec::new();
+        }
         self.said = None;
         if let Paste::Text(text) = paste {
             if replica.minor >= cellix_wire::ATTACH_PICTURES_SINCE
@@ -146,6 +149,9 @@ impl Window {
         at: (f32, f32),
         items: &[Dropped],
     ) -> Vec<Out> {
+        if self.comments.inspecting.is_some() {
+            return Vec::new();
+        }
         self.said = None;
         if items.is_empty()
             || self.launching.is_some()

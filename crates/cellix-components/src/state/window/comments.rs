@@ -23,6 +23,8 @@ pub(super) struct Part {
     pub(super) writing: Option<Writing>,
     draft_number: u64,
     pictures: pictures::Pictures,
+    pub(super) inspecting: Option<String>,
+    close_picture: Option<Rect>,
     pub(super) emoji: Option<crate::emoji::Picker>,
     emoji_drag: bool,
     recent_emoji: Vec<&'static str>,
@@ -738,6 +740,19 @@ impl Window {
                 self.comments.kind = (self.comments.kind != Some(kind)).then_some(kind);
                 self.comments.top = 0;
             }
+            Some(Press::Picture(id, index)) => {
+                if let Some(name) = shown.card(id).and_then(|card| {
+                    let view = threads::View {
+                        pictures: self.comments.pictures.for_cards(measure),
+                        ..Default::default()
+                    };
+                    threads::pictures_of(&card.thread, view)
+                        .into_iter()
+                        .nth(index)
+                }) {
+                    return self.inspect_picture(replica, shown, name);
+                }
+            }
             Some(Press::Link(id, index)) => {
                 if let Some(address) = shown.card(id).and_then(|c| {
                     threads::links(
@@ -754,6 +769,8 @@ impl Window {
                         if let Some(card) = shown.card(target) {
                             return self.show_card(replica, card);
                         }
+                    } else if threads::picture_spans(&address) == [(0, address.len())] {
+                        return self.inspect_picture(replica, shown, address);
                     } else {
                         // Pictures drawn inline no longer count as links. Send the
                         // position in the original card, independent of the frame view.

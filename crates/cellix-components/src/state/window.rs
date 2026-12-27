@@ -991,7 +991,8 @@ impl Window {
             None => {}
         }
         // Nothing of Review is read while it's behind another page, or something floats over it.
-        let floats = question::asked(replica).is_some()
+        let floats = self.comments.inspecting.is_some()
+            || question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
             || self.discard_prompt();
@@ -1139,7 +1140,19 @@ impl Window {
         if !self.waiting.is_empty() {
             said.push("Waiting for the file's lines…");
         }
-        let said = said.join("  ");
+        // A picture replaces the editor but leaves the workspace bar and
+        // its actions intact. Never show the hidden file's caret or status.
+        let inspecting = self.comments.inspecting.is_some();
+        let mut said = said.join("  ");
+        if inspecting {
+            *grid = Grid::new(w, h, theme.text);
+            grid.roomy = crate::measures::roomy(measure);
+            grid.edge = Some(theme.activity.bg);
+            self.hits.clear();
+            self.draw_inspection(replica, grid, measure);
+            said.clear();
+            caret.clear();
+        }
         // As the frame route's foot: the branch and the count of problems at its start, and
         // Workspaces, Compass, the bell, Settings and Quit at its end, by the same pixels.
         let y = layout.status.y;
@@ -1165,6 +1178,12 @@ impl Window {
             && let Some(part) = &mut self.setup
         {
             part.unseen();
+        }
+        if inspecting {
+            let pointer = self.hover.map(|_| self.pointer);
+            self.asking
+                .draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
+            return;
         }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
@@ -1221,6 +1240,13 @@ impl Window {
             || self.menu.is_some()
         {
             return Pointer::Default;
+        }
+        if self.comments.inspecting.is_some() {
+            return if self.over_close_picture(x, y) {
+                Pointer::Pointer
+            } else {
+                Pointer::Default
+            };
         }
         if let Some(picker) = &self.comments.emoji {
             return if picker.at(x, y).is_some() {
@@ -1372,7 +1398,7 @@ impl Window {
     /// A one-line box takes the first line as one edit. Replaying a paste as
     /// keys could run a command on Enter or press a Settings control on Space.
     pub fn paste(&mut self, replica: &mut Replica, text: &str, measure: &dyn Measure) -> Vec<Out> {
-        if question::asked(replica).is_some() {
+        if self.comments.inspecting.is_some() || question::asked(replica).is_some() {
             return Vec::new();
         }
         if let Some(launch) = self.launching.as_mut() {
@@ -1471,6 +1497,9 @@ impl Window {
         }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if self.comments.inspecting.is_some() {
+            return self.inspect_input(replica, input);
         }
         if let Some(launch) = self.launching.as_mut() {
             let palette = matches!(input, Input::Key { key, mods, .. }

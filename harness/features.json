@@ -27741,5 +27741,19 @@
     "title": "Keep thumbnails local to the writing window until the reply is sent (#449)",
     "test": "a_state_comment_picture_is_previewed_only_in_its_own_draft_until_sent",
     "passes": true
+  },
+  {
+    "id": "state-comments-picture-inspect",
+    "milestone": 17,
+    "title": "Open a comment picture in one state window and restore the original card on Escape (#449)",
+    "test": "clicking_a_state_thumbnail_gets_a_larger_picture_in_one_window_then_restores_the_card",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-inspect-cells",
+    "milestone": 17,
+    "title": "Open picture links on text terminals without sending input to the editor behind them (#449)",
+    "test": "a_state_comment_picture_link_shows_file_details_in_cells_without_typing_through",
+    "passes": true
   }
 ]
