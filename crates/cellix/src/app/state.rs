@@ -391,6 +391,22 @@ impl App {
         }
     }
 
+    /// Typing and sending a comment both give the acting window control of program sizes.
+    pub(crate) fn claim_program_sizes(
+        &mut self,
+        sizes: &std::collections::HashMap<ObjectId, (u16, u16)>,
+    ) {
+        if self.views.programs_by != Some(self.views.current) {
+            self.views.programs_by = Some(self.views.current);
+            let cell = self.cell_size();
+            for session in &mut self.dock.sessions {
+                if let Some(size) = sizes.get(&session.object) {
+                    session.resize(*size, cell);
+                }
+            }
+        }
+    }
+
     /// An action of the acting state window on program `id` (1.30): a key, paste or press
     /// goes to it as the frame route's would, and makes this window the one that sizes the
     /// programs, each to the size its area last asked for (`sizes`); a size asked goes to the
@@ -411,14 +427,8 @@ impl App {
             Action::Mouse { kind, .. } => !matches!(kind, cellix_wire::MouseKind::Move),
             _ => false,
         };
-        if presses && self.views.programs_by != Some(self.views.current) {
-            self.views.programs_by = Some(self.views.current);
-            let cell = self.cell_size();
-            for session in &mut self.dock.sessions {
-                if let Some(size) = sizes.get(&session.object) {
-                    session.resize(*size, cell);
-                }
-            }
+        if presses {
+            self.claim_program_sizes(sizes);
         }
         let session = &mut self.dock.sessions[at];
         match action {

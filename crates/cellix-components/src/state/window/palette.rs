@@ -114,6 +114,7 @@ pub struct Palette {
     pub(super) plan: bool,
     pub(super) ports: bool,
     pub(super) comments: bool,
+    pub(super) delivery: bool,
     pub(super) tracking: bool,
     pub(super) carets: bool,
     pub(super) project: bool,
@@ -142,6 +143,7 @@ impl Palette {
             offered(command, self.settings, self.review, self.setup)
                 || (self.ports && command == Command::ShowPorts)
                 || (self.comments && command == Command::ShowComments)
+                || (self.delivery && matches!(command, Command::CheckReview | Command::SendToAgent))
                 || (self.tracking && super::carets::track_command(command, false).is_some())
                 || (self.carets && super::carets::command(command).is_some())
                 || (self.project
@@ -473,6 +475,14 @@ impl Window {
                 return Some(out);
             }
             return Some(self.ask_definition(replica));
+        }
+        if matches!(command, Command::CheckReview | Command::SendToAgent)
+            && replica.minor >= cellix_wire::comments::SEND_SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(self.delivery_command(replica, command == Command::SendToAgent));
         }
         if command == Command::ShowComments && replica.minor >= cellix_wire::comments::SINCE {
             self.toggle_comments(replica);

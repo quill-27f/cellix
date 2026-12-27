@@ -27559,5 +27559,61 @@
     "title": "Use the Undo button and the keyboard to take back a deletion and then the original edit (#449)",
     "test": "successive_state_undos_restore_a_deleted_edit_then_the_original_words",
     "passes": true
+  },
+  {
+    "id": "state-comments-send-window",
+    "milestone": 17,
+    "title": "Send a single card to this window’s agent, then send only the waiting comments (#449)",
+    "test": "sending_a_state_card_uses_that_windows_agent_then_only_the_rest_wait",
+    "passes": true
+  },
+  {
+    "id": "state-comments-check-review",
+    "milestone": 17,
+    "title": "Ask the agent to check only eligible comments on the selected document (#449)",
+    "test": "checking_a_review_in_a_state_window_hands_over_only_the_documents_eligible_cards",
+    "passes": true
+  },
+  {
+    "id": "state-comments-send-stale",
+    "milestone": 17,
+    "title": "Refuse a send button after another window changes the comments (#449)",
+    "test": "changed_comments_are_never_sent_by_a_stale_state_button",
+    "passes": true
+  },
+  {
+    "id": "state-comments-send-start",
+    "milestone": 17,
+    "title": "Wait for the selected agent and use the requesting window’s terminal size for the prompt (#449)",
+    "test": "starting_an_agent_from_a_state_card_delivers_only_after_its_own_program_is_ready",
+    "passes": true
+  },
+  {
+    "id": "state-comments-send-start-stale",
+    "milestone": 17,
+    "title": "Cancel delivery if the selected comment changed during agent startup (#449)",
+    "test": "editing_a_comment_during_state_agent_startup_cancels_the_delivery",
+    "passes": true
+  },
+  {
+    "id": "state-comments-send-palette",
+    "milestone": 17,
+    "title": "Send and check a review from the palette with the Comments pane closed (#449)",
+    "test": "the_state_review_commands_work_even_with_the_comments_tab_closed",
+    "passes": true
+  },
+  {
+    "id": "state-comments-send-draft",
+    "milestone": 17,
+    "title": "Leave an unfinished agent prompt in another window untouched (#449)",
+    "test": "sending_comments_does_not_submit_a_prompt_being_typed_in_another_window",
+    "passes": true
+  },
+  {
+    "id": "state-comments-send-recipient",
+    "milestone": 17,
+    "title": "Refuse a send addressed to a different launch of the program (#449)",
+    "test": "a_state_comment_send_refuses_a_mismatched_program_identity",
+    "passes": true
   }
 ]

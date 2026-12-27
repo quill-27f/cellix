@@ -31,6 +31,32 @@ pub const PRESS_SINCE: u16 = 65;
 pub const WRITE_SINCE: u16 = 66;
 /// Window-specific delete questions and Undo identities.
 pub const DELETE_SINCE: u16 = 67;
+/// A comment can go only to the agent the window named.
+pub const SEND_SINCE: u16 = 68;
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SendWhat {
+    One,
+    Waiting,
+    Review { file: u64 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Starter {
+    Claude,
+    Codex,
+    Gemini,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Destination {
+    Program { id: u64, serial: u64, name: String },
+    Outside(String),
+    Start(Starter),
+}
 
 /// Editing a reply names its position in the exact card revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +69,10 @@ pub enum Write {
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    Deliver {
+        to: Destination,
+        what: SendWhat,
+    },
     /// Ask about the whole comment, or about a reply by position on this card.
     AskDelete(Option<u32>),
     /// The notice, even after its comment was removed.
@@ -156,6 +186,9 @@ pub struct Agent {
     /// threads waiting.
     #[serde(default, skip_serializing_if = "is_zero32")]
     pub review: u32,
+    /// Replacing review notes can leave their count unchanged.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub review_version: u64,
     /// The comments on code whose words wait among the review's.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unsent: Vec<u32>,

@@ -1181,6 +1181,7 @@ impl Window {
             self.hits.insert(0, (area, Hit::Suggest));
         }
         self.machine_menu(measure, !floats);
+        self.comment_agent_menu(measure);
         // A link's menu, over everything but the palette and the question, as on frames.
         if let Some(menu) = &self.menu {
             menu.draw(grid, menu.pointer, &theme);
@@ -1964,6 +1965,7 @@ impl Window {
                 self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
                 self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
+                self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();
                 Vec::new()

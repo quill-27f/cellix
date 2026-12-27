@@ -86,6 +86,7 @@ mod brief;
 mod checks;
 mod clashes;
 mod comment_undo;
+mod comments_send;
 mod comments_state;
 mod compass_state;
 mod compass_ui;
@@ -21754,6 +21755,22 @@ impl App {
         self.message.borrow().clone()
     }
 
+    /// Format the waiting comments without removing any from the queue.
+    fn waiting_message(&self, notes: &[Comment]) -> (String, Vec<u32>) {
+        let mut text = if notes.is_empty() {
+            String::new()
+        } else {
+            comments_message(notes)
+        };
+        let mut ids = Vec::new();
+        for t in self.threads.iter().filter(|t| t.waiting()) {
+            ids.push(t.id);
+            text.push_str(&t.message());
+            text.push('\n');
+        }
+        (text, ids)
+    }
+
     /// Delivers everything no agent has had yet, in one message: the review's comments on
     /// code, and the comments on documents, which are threads. Each thread is then told, so
     /// the prompt hook doesn't hand it over again. With no agent here they wait, and the
@@ -21763,12 +21780,7 @@ impl App {
             .comments
             .lock()
             .map_or_else(|_| Vec::new(), |c| c.clone());
-        let waiting: Vec<u32> = self
-            .threads
-            .iter()
-            .filter(|t| t.waiting())
-            .map(|t| t.id)
-            .collect();
+        let (text, waiting) = self.waiting_message(&comments);
         let count = comments.len() + waiting.len();
         if count == 0 {
             self.say("No comments to send");
@@ -21782,15 +21794,6 @@ impl App {
                 comments_counted(count)
             ));
             return;
-        }
-        let mut text = if comments.is_empty() {
-            String::new()
-        } else {
-            comments_message(&comments)
-        };
-        for thread in self.threads.iter().filter(|t| waiting.contains(&t.id)) {
-            text.push_str(&thread.message());
-            text.push('\n');
         }
         let Some(session) = self.dock.agent_mut() else {
             self.say("Comments will go with your next prompt to the agent");

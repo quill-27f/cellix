@@ -864,6 +864,22 @@ impl Link {
         }
     }
 
+    pub fn poll_comment_delivery(&mut self, app: &mut App) -> bool {
+        let Some((serial, result)) = self.comments.poll_delivery(app, &self.programs.sizes) else {
+            return false;
+        };
+        if let Err(why) = result {
+            self.replies.push(Reply {
+                serial,
+                revision: 0,
+                outcome: Outcome::Conflict,
+                correction: Some(why),
+                refused: None,
+            });
+        }
+        true
+    }
+
     pub fn applied(&mut self, seq: u64) {
         let seq = seq.min(self.seq);
         self.acked = self.acked.max(seq);
@@ -1243,6 +1259,20 @@ impl Link {
                     .select(app, id, act.revision, list, index)
                     .map_err(|why| (Outcome::Conflict, why))
             }
+            Action::Comment {
+                thread,
+                press: cellix_wire::comments::Press::Deliver { to, what },
+            } if id == cellix_wire::state::COMMENTS && self.shows.over().is_none() => self
+                .comments
+                .deliver(
+                    app,
+                    self.shell.as_ref(),
+                    &self.programs.sizes,
+                    (act.serial, act.revision),
+                    thread,
+                    (to, what),
+                )
+                .map_err(|why| (Outcome::Conflict, why)),
             Action::Comment { thread, press }
                 if id == cellix_wire::state::COMMENTS && self.shows.over().is_none() =>
             {

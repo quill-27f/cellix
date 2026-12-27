@@ -804,3 +804,264 @@ fn successive_state_undos_restore_a_deleted_edit_then_the_original_words() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(held(&a)[0].text, "Say which one.");
 }
+
+fn received(dir: &tempfile::TempDir, name: &str) -> String {
+    std::fs::read_to_string(dir.path().join(name)).unwrap_or_default()
+}
+
+#[test]
+fn sending_a_state_card_uses_that_windows_agent_then_only_the_rest_wait() {
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf FIRST; exec cat > first.txt");
+    core.app_mut()
+        .start_stand_in("Claude Code", "printf SECOND; exec cat > second.txt");
+    let mut a = StateClient::attach(&mut core, (164, 48));
+    let mut b = StateClient::attach(&mut core, (164, 48));
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c.iter().all(|w| w.state.replica.shell.programs.len() == 2)
+    });
+    press_word(&mut a, "Codex");
+    press_word(&mut b, "Claude");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_ne!(a.state.window.side.active, b.state.window.side.active);
+    panel(&mut a, cellix_input::Command::ShowComments);
+    panel(&mut b, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Send 2 to Codex"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(
+        b.grid.text().contains("Send 2 to Claude Code"),
+        "{}",
+        b.grid.text()
+    );
+    press_word(&mut a, "Send to Codex");
+    press_word(&mut a, "Send to Codex");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&a)[0].told, Some(0), "{}", a.grid.text());
+    assert!(held(&a)[1].waiting());
+    settle_until(&mut core, &mut [&mut a, &mut b], |_| {
+        received(&dir, "first.txt").contains("Say which one.")
+    });
+    let first = received(&dir, "first.txt");
+    assert_eq!(first.matches("Say which one.").count(), 1);
+    assert!(!first.contains("Three of what?"));
+    assert!(received(&dir, "second.txt").is_empty());
+    press_word(&mut b, "Send 1 to Claude Code");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!held(&b)[1].waiting(), "{}", b.grid.text());
+    settle_until(&mut core, &mut [&mut a, &mut b], |_| {
+        received(&dir, "second.txt").contains("Three of what?")
+    });
+    assert!(!received(&dir, "second.txt").contains("Say which one."));
+}
+
+#[test]
+fn checking_a_review_in_a_state_window_hands_over_only_the_documents_eligible_cards() {
+    let (dir, mut core) = in_view();
+    let threads = core.app_mut().threads_for_test();
+    threads[1].for_plan = true;
+    threads.push(thread(3, 1, "other", "Private to another file"));
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > heard.txt");
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Check My Review");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a)[0].told, Some(0), "{}", a.grid.text());
+    settle_until(&mut core, &mut [&mut a], |_| {
+        received(&dir, "heard.txt").contains("Say which one.")
+    });
+    let prompt = received(&dir, "heard.txt");
+    assert_eq!(prompt.matches("Say which one.").count(), 1);
+    assert!(
+        !prompt.contains("Three of what?") && !prompt.contains("Private to another file"),
+        "{prompt}"
+    );
+    assert!(held(&a)[1].for_plan);
+    assert!(held(&a)[2].waiting());
+}
+
+#[test]
+fn changed_comments_are_never_sent_by_a_stale_state_button() {
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > heard.txt");
+    let mut a = comments_window(&mut core);
+    let through = a.state.replica.through;
+    press_word(&mut a, "Send to Codex ");
+    core.app_mut().threads_for_test()[0].text = "New words not seen".into();
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.state.replica.through > through,
+        "no send pressed: {}",
+        a.grid.text()
+    );
+    assert!(held(&a).iter().all(Thread::waiting));
+    assert!(received(&dir, "heard.txt").is_empty());
+    assert!(
+        a.replies
+            .iter()
+            .any(|r| r.outcome == cellix_wire::state::Outcome::Conflict),
+        "replies: {:?}",
+        a.replies
+    );
+}
+
+#[test]
+fn starting_an_agent_from_a_state_card_delivers_only_after_its_own_program_is_ready() {
+    let (dir, mut core) = in_view();
+    let program = dir.path().join("comment-agent");
+    crate::test_program::write_program(
+        &program,
+        "#!/bin/sh\necho COMMENT_AGENT\nexec cat > heard.txt\n",
+    )
+    .unwrap();
+    core.app_mut()
+        .stand_in_for_agents(&program.display().to_string());
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Send to Agent");
+    press_word(&mut a, "Open Codex");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.side.active.is_some(), "{}", a.grid.text());
+    assert!(b.state.window.side.active.is_none());
+    assert!(held(&a)[0].waiting());
+    assert!(received(&dir, "heard.txt").is_empty());
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        assert!(clients[0].replies.is_empty(), "{:?}", clients[0].replies);
+        received(&dir, "heard.txt").contains("Say which one.")
+    });
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!held(&b)[0].waiting());
+    assert!(held(&b)[1].waiting());
+    assert!(!received(&dir, "heard.txt").contains("Three of what?"));
+    let area = a.state.window.layout().side.unwrap().body;
+    let id = a.state.window.side.active.unwrap();
+    assert_eq!(
+        core.app().state_session(id).unwrap().size(),
+        (area.w, area.h)
+    );
+}
+
+#[test]
+fn editing_a_comment_during_state_agent_startup_cancels_the_delivery() {
+    let (dir, mut core) = in_view();
+    let program = dir.path().join("comment-agent");
+    crate::test_program::write_program(
+        &program,
+        "#!/bin/sh\necho COMMENT_AGENT\nexec cat > heard.txt\n",
+    )
+    .unwrap();
+    core.app_mut()
+        .stand_in_for_agents(&program.display().to_string());
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Send to Agent");
+    press_word(&mut a, "Open Codex");
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.side.active.is_some());
+    core.app_mut().threads_for_test()[0].text = "Do not deliver".into();
+    settle_until(&mut core, &mut [&mut a], |c| !c[0].replies.is_empty());
+    assert!(a.replies.iter().any(|r| {
+        r.correction
+            .as_deref()
+            .is_some_and(|s| s.contains("Nothing sent"))
+    }));
+    assert!(held(&a)[0].waiting());
+    assert!(received(&dir, "heard.txt").is_empty());
+}
+
+#[test]
+fn the_state_review_commands_work_even_with_the_comments_tab_closed() {
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > heard.txt");
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a]);
+    panel(&mut a, cellix_input::Command::SendToAgent);
+    settle(&mut core, &mut [&mut a]);
+    assert!(!held(&a).iter().any(Thread::waiting), "{}", a.grid.text());
+    settle_until(&mut core, &mut [&mut a], |_| {
+        received(&dir, "heard.txt").contains("Three of what?")
+    });
+    let first = received(&dir, "heard.txt");
+    assert_eq!(first.matches("Say which one.").count(), 1);
+    panel(&mut a, cellix_input::Command::CheckReview);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        assert!(c[0].replies.is_empty(), "{:?}", c[0].replies);
+        received(&dir, "heard.txt")
+            .matches("Three of what?")
+            .count()
+            == 2
+    });
+}
+
+#[test]
+fn sending_comments_does_not_submit_a_prompt_being_typed_in_another_window() {
+    let (dir, mut core) = in_view();
+    core.app_mut().start_stand_in(
+        "Codex",
+        "printf WAITING_FOR_INPUT; exec cat > agent-input.txt",
+    );
+    let mut a = StateClient::attach(&mut core, (160, 46));
+    let mut b = comments_window(&mut core);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("WAITING_FOR_INPUT")
+    });
+    press_word(&mut a, "Codex");
+    a.typed("unfinished");
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients[0].grid.text().contains("unfinished")
+    });
+    assert!(a.grid.text().contains("unfinished"), "{}", a.grid.text());
+    press_word(&mut b, "Send 2 to Codex");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.replies.iter().any(|r| r
+            .correction
+            .as_deref()
+            .is_some_and(|s| s.contains("Finish typing"))),
+        "{:?}",
+        b.replies
+    );
+    assert!(held(&b).iter().all(Thread::waiting));
+    assert!(received(&dir, "agent-input.txt").is_empty());
+}
+
+#[test]
+fn a_state_comment_send_refuses_a_mismatched_program_identity() {
+    use cellix_wire::state::{Act, Action, COMMENTS};
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > agent-input.txt");
+    let mut a = comments_window(&mut core);
+    let replica = &a.state.replica;
+    let p = &replica.shell.programs[0];
+    a.send(&cellix_wire::ClientMsg::Act(Act {
+        epoch: replica.epoch,
+        serial: replica.through + 1,
+        target: COMMENTS,
+        revision: replica.comments.as_ref().unwrap().revision,
+        action: Action::Comment {
+            thread: 1,
+            press: comments::Press::Deliver {
+                to: comments::Destination::Program {
+                    id: p.id,
+                    serial: p.serial + 1,
+                    name: p.name.clone(),
+                },
+                what: comments::SendWhat::One,
+            },
+        },
+    }));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.replies.iter().any(|r| {
+        r.correction
+            .as_deref()
+            .is_some_and(|s| s.contains("recipient"))
+    }));
+    assert!(held(&a).iter().all(Thread::waiting));
+    assert!(received(&dir, "agent-input.txt").is_empty());
+}

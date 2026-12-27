@@ -83,7 +83,8 @@ pub const MAJOR: u16 = 1;
 /// 1.65 carries presses on a specific comment revision.
 /// 1.66 acknowledges a window's own comment reply or revision.
 /// 1.67 binds comment deletion and Undo to one window and one action.
-pub const MINOR: u16 = 67;
+/// 1.68 names the window's agent for single comments, Send and Check My Review.
+pub const MINOR: u16 = 68;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

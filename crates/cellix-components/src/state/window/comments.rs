@@ -1,5 +1,6 @@
 //! The Comments tab belongs to one window. Cards come from the replica,
 //! with the same layout for drawing and hit testing as the frame pane.
+mod delivery;
 mod draft;
 use cellix_render::{Grid, Icon, Measure, Rect};
 use cellix_wire::comments::Write;
@@ -21,6 +22,9 @@ pub(super) struct Part {
     laid: threads::Laid,
     unsent: threads::Unsent,
     undo_key: threads::UndoKey,
+    recipient: delivery::Recipient,
+    choosing: Option<delivery::Choice>,
+    sending: u64,
     pub(super) undo_keys: bool,
     top: usize,
     last: usize,
@@ -113,12 +117,8 @@ impl Part {
             edge: edge(area, measure),
             quick: measure.shows_emoji().then_some(crate::emoji::QUICK),
             now: cellix_wire::review::threads::now(),
-            goes: match shown.agent.goes {
-                Goes::Prompt => threads::Goes::Prompt,
-                Goes::Later => threads::Goes::Later,
-                Goes::Ask => threads::Goes::Ask,
-                _ => threads::Goes::Nobody,
-            },
+            goes: self.recipient.goes,
+            send: self.recipient.send,
             unsent: Some(&self.unsent),
             undo: shown
                 .checks
@@ -132,7 +132,7 @@ impl Part {
         then((
             &list,
             self.writing.as_ref().map(|w| &w.draft),
-            &shown.agent.name,
+            &self.recipient.name,
             (resolved, self.resolved && resolved != 0),
             view,
         ))
@@ -205,6 +205,7 @@ impl Window {
             return;
         };
         let file = path(self, replica);
+        self.comments.recipient = self.comment_recipient(replica, shown);
         let hint = if self.comments.undo_keys && self.comments.writing.is_none() {
             self.bindings
                 .hint(cellix_input::Command::Undo, "Ctrl+Z", false)
@@ -576,6 +577,9 @@ impl Window {
             },
         );
         match press {
+            Some(hit @ (Press::Ask(_) | Press::Check | Press::SendAll)) => {
+                return self.ask_on_card(replica, shown, hit, (x as u16, y as u16 + 1));
+            }
             Some(Press::Sort) => {
                 if let Some(button) = button {
                     self.sort_menu(shown, button, measure);
@@ -607,6 +611,7 @@ impl Window {
                                 threads::Draft::on_card(&card.thread, Write::EditReply(*n as u32))
                                     .is_some()
                             }
+                            Press::Ask(_) => self.comments.recipient.to.is_some(),
                             Press::Reply(_)
                             | Press::Resolve(_)
                             | Press::Reopen(_)
@@ -617,7 +622,19 @@ impl Window {
                             _ => false,
                         })
                         .map(|(label, hit)| {
-                            Item::new(label, LinkPick::Comment(id, card.revision, hit))
+                            let action = if let (Press::Ask(_), Some(to)) =
+                                (hit, &self.comments.recipient.to)
+                            {
+                                LinkPick::Deliver(
+                                    shown.revision,
+                                    id,
+                                    cellix_wire::comments::SendWhat::One,
+                                    to.clone(),
+                                )
+                            } else {
+                                LinkPick::Comment(id, card.revision, hit)
+                            };
+                            Item::new(label, action)
                         })
                         .collect();
                     if !items.is_empty() {

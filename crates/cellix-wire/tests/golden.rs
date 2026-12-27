@@ -1148,6 +1148,23 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::Undo(92),
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 33,
+            target: cellix_wire::state::COMMENTS,
+            revision: 3,
+            action: Action::Comment {
+                thread: 8,
+                press: cellix_wire::comments::Press::Deliver {
+                    to: cellix_wire::comments::Destination::Program {
+                        id: 45,
+                        serial: 4,
+                        name: "Agent".into(),
+                    },
+                    what: cellix_wire::comments::SendWhat::One,
+                },
+            },
+        })),
     ]
 }
 

@@ -64,7 +64,7 @@ pub struct Side {
     /// Extra tabs keep their place when the person switches between them.
     panels: Vec<Panel>,
     panel: Option<Panel>,
-    previous: Option<ObjectId>,
+    pub(super) previous: Option<ObjectId>,
     /// The line between it and the editor is being dragged.
     pub dragging: bool,
     strip: tabs::Strip,

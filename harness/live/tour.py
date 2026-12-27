@@ -1440,7 +1440,17 @@ pub struct Full;
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
     deleted = [*deleting, ["wait", 0.45], ["keys", "y"], ["until", "Comment deleted"]]
+    picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
+    to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-send-picker", picker, "148x44", DARK),
+        ("50-state-check-picker", [*cards, ["click", *ON("Check My")], ["until", "Open Codex"]], "148x44", "eff1f5"),
+        ("50-state-send-compact", [*cards, ["click", *ON("What time")], ["until", "Resolve"],
+                                    ["click", *ON("Reply", -9)], ["until", "Open Codex"]], "64x34", DARK),
+        ("50-state-send-ready", to_agent, "148x44", DARK),
+        ("50-state-send-rest", [*to_agent, ["click", *ON("Send 2")], ["gone", "Send 2"]], "148x44", "eff1f5"),
+        ("50-state-send-launch", [*picker, ["click", *ON("Open Claude")], ["until", "stand-in ready"],
+                                   ["until", "What time"]], "148x44", DARK),
         ("50-state-reply", reply, "148x44", DARK),
         ("50-state-reply-typed", [*reply, ["double", *ON("bridge before", 2)]], "148x44", "eff1f5"),
         ("50-state-reply-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"], *replying], "64x34", DARK),
@@ -1481,8 +1491,16 @@ pub struct Full;
                 {"id": 3, "file": "report.md", "line": 1, "quote": "Field notes",
                  "text": "Add the date.", "resolved": True},
             ], f)
+        env = {"CELLIX_STATE": "on"}
+        if name.startswith("50-state-send-"):
+            tools = f"{place}/.cellix/bin"
+            os.makedirs(tools, exist_ok=True)
+            with open(f"{tools}/claude", "w") as f:
+                f.write("#!/bin/sh\nstty -echo\necho 'stand-in ready'\nexec cat\n")
+            os.chmod(f"{tools}/claude", 0o755)
+            env["PATH"] = f"{tools}:{os.environ['PATH']}"
         shoot(name, [*keys, ["wait", 0.4]], "report.md", size=size, background=colour,
-              cwd=place, env={"CELLIX_STATE": "on"}, cellix=True)
+              cwd=place, env=env, cellix=True)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 

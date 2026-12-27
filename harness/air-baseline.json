@@ -1268,6 +1268,10 @@
     "'judged.' left of a line": 0,
     "'judged.' right of a line": 0
   },
+  "50-state-check-picker": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Open Gemini CLI' left of a line": 0
+  },
   "50-state-comments": {
     "'Check the name against https://example.com/map' above a line": 0
   },
@@ -1346,6 +1350,22 @@
   "50-state-reply-typed": {
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 2016x640 above a line": 7
+  },
+  "50-state-send-compact": {
+    "'Check th Open Gemini CLI tps://example.com/map' above a line": 1,
+    "'Check th Open Gemini CLI tps://example.com/map' left of a line": 0,
+    "'Check th Open Gemini CLI tps://example.com/map' right of a line": 0
+  },
+  "50-state-send-picker": {
+    "'Ch Open Gemini CLI nst https://example.com/map' above a line": 1,
+    "'Ch Open Gemini CLI nst https://example.com/map' right of a line": 0,
+    "'Y' left of a line": 1
+  },
+  "50-state-send-ready": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-send-rest": {
+    "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-undo-delete": {
     "'Check the name against https://example.com/map' above a line": 0

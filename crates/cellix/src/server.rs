@@ -823,6 +823,17 @@ impl Core {
             };
         }
         let mut changed = self.serve();
+        let mut delivering = false;
+        for client in &mut self.clients {
+            if let Some(link) = client.state.as_mut()
+                && link.comments.delivering()
+            {
+                changed |= self
+                    .app
+                    .with_view(client.view, |app| link.poll_comment_delivery(app));
+                delivering |= link.comments.delivering();
+            }
+        }
         // What a look at the folders state clients watch found, as soon as it has.
         changed |= self.shared.folders.poll(&self.app);
         // A research paper's figures decoded for a state window: that window's Compass is
@@ -884,6 +895,7 @@ impl Core {
         }
         self.drop_gone(now);
         if self.app.soon()
+            || delivering
             || self
                 .clients
                 .iter()
@@ -2080,7 +2092,19 @@ impl Core {
         let before = told.then(|| self.app.take_said());
         self.app.take_refused();
         let launch = match &msg {
-            ClientMsg::Act(act) if matches!(act.action, cellix_wire::state::Action::Command(_)) => {
+            ClientMsg::Act(act)
+                if matches!(
+                    act.action,
+                    cellix_wire::state::Action::Command(_)
+                        | cellix_wire::state::Action::Comment {
+                            press: cellix_wire::comments::Press::Deliver {
+                                to: cellix_wire::comments::Destination::Start(_),
+                                ..
+                            },
+                            ..
+                        }
+                ) =>
+            {
                 Some(act.serial)
             }
             _ => None,

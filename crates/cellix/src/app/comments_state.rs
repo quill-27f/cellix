@@ -117,7 +117,9 @@ impl App {
         let id = seen.id;
         let current = self.state_current_comment(seen)?;
         match press {
-            Press::AskDelete(_) | Press::Undo(_) => return Err(stale.into()),
+            Press::AskDelete(_) | Press::Undo(_) | Press::Deliver { .. } => {
+                return Err(stale.into());
+            }
             Press::Write { mode, text, kind } => {
                 if text.trim().is_empty() || text.len() > 1024 * 1024 {
                     return Err("Use a nonempty comment up to 1 MiB".into());
@@ -210,6 +212,7 @@ impl App {
         let agent = Agent {
             name,
             goes,
+            review_version: 0,
             review: u32::try_from(review).unwrap_or(u32::MAX),
             unsent: self.unsent_threads(),
             asking: self.pending_ask,

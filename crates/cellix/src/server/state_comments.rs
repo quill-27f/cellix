@@ -18,6 +18,7 @@ use cellix_wire::comments::{self, Shown};
 use cellix_wire::state::{Change, Object, Question};
 
 use crate::App;
+mod delivery;
 
 /// What a state window was sent of the comments.
 #[derive(Debug, Default)]
@@ -26,6 +27,10 @@ pub(crate) struct CommentsLink {
     presses: bool,
     writes: bool,
     deletes: bool,
+    sends: bool,
+    pending: Option<delivery::Pending>,
+    notes: Vec<cellix_review::Comment>,
+    note_version: u64,
     asking: Option<Deleting>,
     owner: u64,
     set: u64,
@@ -58,6 +63,7 @@ impl CommentsLink {
             owner: crate::editor::next_object(),
             writes: minor >= comments::WRITE_SINCE,
             deletes: minor >= comments::DELETE_SINCE,
+            sends: minor >= comments::SEND_SINCE,
             ..Self::default()
         }
     }
@@ -156,7 +162,17 @@ impl CommentsLink {
         Ok(())
     }
 
-    fn controls(&self, shown: &mut Shown, app: &App) {
+    fn controls(&mut self, shown: &mut Shown, app: &App) {
+        if self.sends {
+            if let Some(notes) = app.changed_review_notes(&self.notes) {
+                self.notes = notes;
+                self.note_version += 1;
+            }
+            shown.agent.review_version = self.note_version;
+            if let Some(p) = &self.pending {
+                shown.agent.asking = Some(p.thread);
+            }
+        }
         if self.deletes {
             shown.checks.deleting = self.asking.as_ref().map(|d| d.question.clone());
             shown.checks.undo_token = app

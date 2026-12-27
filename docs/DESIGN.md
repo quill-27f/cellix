@@ -6954,6 +6954,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   The shared comment history names the window that made each change.
   Only that window can undo the latest action through its notice or
   shortcut. An intervening edit invalidates the previous notice.
+  On 1.68 Send to Agent and Check My Review name the program the window
+  showed, including its launch number. The server checks the recipient
+  and the comments again before delivery. A newly opened agent gets the
+  requesting window's terminal size and the selected words once it settles.
+  If the thread changes during startup or the agent has an unfinished
+  prompt, delivery stops and the words stay queued. Check My Review
+  includes only the eligible comments on the selected document.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
