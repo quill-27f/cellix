@@ -78,6 +78,7 @@ impl Window {
         self.side.focused = true;
         self.comments.lit = Some(id);
         self.comments.reveal = true;
+        self.comments.draft_number += 1;
         self.comments.writing = Some(Writing {
             original: card.clone(),
             draft,
@@ -95,6 +96,10 @@ impl Window {
     }
 
     fn send_comment(&mut self, replica: &Replica) -> Vec<Out> {
+        if self.pastes.attaching(self.comments.draft_number) {
+            self.said = Some("Wait for the picture before sending this comment".into());
+            return Vec::new();
+        }
         let Some(writing) = self.comments.writing.as_ref() else {
             return Vec::new();
         };

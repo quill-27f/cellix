@@ -2181,9 +2181,29 @@ fn keep_pasted(folder: &Path, bytes: &[u8], mime: &str, ignored: bool) -> io::Re
     Ok(path)
 }
 
+/// Only reuse an identical picture. Two screenshots can have the same name and size.
+fn same_picture(picture: &Path, target: &Path, mut size: u64) -> io::Result<bool> {
+    use std::io::Read;
+    if target.metadata()?.len() != size {
+        return Ok(false);
+    }
+    let mut left = std::fs::File::open(picture)?;
+    let mut right = std::fs::File::open(target)?;
+    let (mut a, mut b) = ([0; 8192], [0; 8192]);
+    while size > 0 {
+        let n = size.min(a.len() as u64) as usize;
+        left.read_exact(&mut a[..n])?;
+        right.read_exact(&mut b[..n])?;
+        if a[..n] != b[..n] {
+            return Ok(false);
+        }
+        size -= n as u64;
+    }
+    Ok(true)
+}
+
 /// Copies a picture into `folder`, which is kept out of git, under its own name with any
-/// spaces closed up, and says where it is. One already there under that name and of that
-/// size is taken to be the same picture; another gets a number after its name.
+/// spaces closed up. Different pictures with that name get distinct numbered copies.
 fn keep_copy(folder: &Path, picture: &Path) -> io::Result<PathBuf> {
     std::fs::create_dir_all(folder)?;
     let ignore = folder.join(".gitignore");
@@ -2203,7 +2223,7 @@ fn keep_copy(folder: &Path, picture: &Path) -> io::Result<PathBuf> {
     let mut target = folder.join(&name);
     let mut n = 2;
     while target.exists() {
-        if target.metadata().is_ok_and(|kept| kept.len() == size) {
+        if same_picture(picture, &target, size).unwrap_or(false) {
             return Ok(target);
         }
         target = folder.join(format!("{stem}-{n}.{ending}"));
@@ -2214,17 +2234,7 @@ fn keep_copy(folder: &Path, picture: &Path) -> io::Result<PathBuf> {
 }
 
 fn dropped_image(text: &str) -> Option<PathBuf> {
-    let text = text.trim();
-    let unquoted = text
-        .strip_prefix('\'')
-        .and_then(|t| t.strip_suffix('\''))
-        .or_else(|| text.strip_prefix('"').and_then(|t| t.strip_suffix('"')));
-    let path = match unquoted {
-        Some(path) => path.to_string(),
-        None => text.replace("\\ ", " "),
-    };
-    let path = PathBuf::from(path);
-    (path.is_absolute() && is_image(&path) && path.is_file()).then_some(path)
+    threads::dropped_picture_path(text).filter(|path| path.is_file())
 }
 
 fn ran_well(command: &[String], arg: &str) -> bool {
@@ -23691,26 +23701,35 @@ impl App {
     /// Puts a picture in the comment being written, as its path from the project's root:
     /// what its card shows it from, and what the agent is told. One from outside the
     /// project, or with a space in its path, is copied in among the pasted ones first.
+    fn picture_name(&self, path: &Path) -> io::Result<String> {
+        // A terminal can give /tmp/... where the workspace knows /private/tmp/....
+        // Compare both ends after resolving aliases before deciding to make a copy.
+        let root = self.workspace.root().canonicalize()?;
+        let source = path.canonicalize()?;
+        let relative = source.strip_prefix(&root).ok().filter(|inside| {
+            is_image(inside) && !inside.to_string_lossy().contains(char::is_whitespace)
+        });
+        let copy;
+        let inside = if let Some(inside) = relative {
+            inside
+        } else {
+            copy = keep_copy(&root.join(PASTED), path)?;
+            copy.strip_prefix(&root)
+                .map_err(|_| io::ErrorKind::InvalidInput)?
+        };
+        Ok(inside
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/"))
+    }
+
     fn attach_picture(&mut self, path: &Path) {
-        let root = self.workspace.root().to_path_buf();
-        let spaced = |inside: &Path| inside.to_string_lossy().contains(char::is_whitespace);
-        let inside = path
-            .strip_prefix(&root)
-            .ok()
-            .filter(|inside| !spaced(inside))
-            .map(Path::to_path_buf);
-        let inside = match inside.map_or_else(|| keep_copy(&root.join(PASTED), path), Ok) {
-            Ok(kept) => kept
-                .strip_prefix(&root)
-                .map_or(kept.clone(), Path::to_path_buf),
+        let name = match self.picture_name(path) {
+            Ok(name) => name,
             Err(e) => {
                 self.say(format!("Could not add the picture: {e}"));
                 return;
             }
         };
-        let name = inside
-            .to_string_lossy()
-            .replace(std::path::MAIN_SEPARATOR, "/");
         let Some(draft) = &mut self.dock.draft else {
             return;
         };

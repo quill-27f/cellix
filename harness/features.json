@@ -27692,5 +27692,40 @@
     "title": "Pick an emoji by its name on the cell tier and reuse it from that window’s shortcuts (#449)",
     "test": "a_state_comment_picks_an_emoji_by_name_and_remembers_it_in_this_window_only",
     "passes": true
+  },
+  {
+    "id": "state-comments-picture-paste",
+    "milestone": 17,
+    "title": "Wait for a pasted picture and insert its relative path only into the requesting draft (#449)",
+    "test": "a_state_comment_waits_for_a_pasted_picture_and_uses_a_relative_name_only_in_that_draft",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-late",
+    "milestone": 17,
+    "title": "Refuse an upload returned to a replacement draft or edited selection (#449)",
+    "test": "a_picture_never_lands_in_another_opening_of_the_same_state_draft",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-split",
+    "milestone": 17,
+    "title": "Replace a draft selection once across a split picture drop and leave out other file types (#449)",
+    "test": "split_state_comment_picture_drops_replace_the_selection_once_and_ignore_nonpictures",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-identity",
+    "milestone": 17,
+    "title": "Keep differing pictures with the same name and byte count separate and reuse identical copies (#449)",
+    "test": "equally_sized_different_pictures_never_reuse_the_first_attachment",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-terminal",
+    "milestone": 17,
+    "title": "Recognize quoted terminal picture drops and keep missing paths as literal text (#449)",
+    "test": "a_state_terminal_drop_recognizes_a_quoted_picture_and_preserves_a_missing_path_verbatim",
+    "passes": true
   }
 ]

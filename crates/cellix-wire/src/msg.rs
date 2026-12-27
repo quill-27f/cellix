@@ -631,6 +631,13 @@ pub enum ClientMsg {
         number: u64,
         paste: Paste,
     },
+    /// A picture paste or drop into a state comment draft (1.70).
+    /// StoredPaste returns names suitable for the comment, relative to the project.
+    /// For a text drop, no names and no warning means to keep the literal paste.
+    AttachPictures {
+        number: u64,
+        paste: Paste,
+    },
     #[serde(other)]
     Unknown,
 }
@@ -891,7 +898,7 @@ pub enum ServerMsg {
         press: u64,
         outcome: ListOutcome,
     },
-    /// The reply to this connection's StorePaste (1.48).
+    /// The reply to this connection's StorePaste (1.48) or AttachPictures (1.70).
     StoredPaste {
         number: u64,
         paths: Vec<String>,

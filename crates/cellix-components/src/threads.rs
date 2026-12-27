@@ -1897,6 +1897,28 @@ pub type Shown<'a> = (
 pub type Pictures = std::collections::HashMap<String, crate::markdown::Figure>;
 
 /// The endings a picture's file has.
+/// A terminal can paste a quoted or escaped absolute path when a picture is
+/// dropped. Only the server knows whether it names an existing file.
+pub fn dropped_picture_path(text: &str) -> Option<std::path::PathBuf> {
+    use std::path::PathBuf;
+    let text = text.trim();
+    let unquoted = text
+        .strip_prefix('\'')
+        .and_then(|t| t.strip_suffix('\''))
+        .or_else(|| text.strip_prefix('"').and_then(|t| t.strip_suffix('"')));
+    let path = match unquoted {
+        Some(path) => path.to_string(),
+        None => text.replace("\\ ", " "),
+    };
+    let path = PathBuf::from(path);
+    let extension = path.extension()?.to_str()?;
+    (path.is_absolute()
+        && PICTURE_ENDINGS
+            .iter()
+            .any(|ending| extension.eq_ignore_ascii_case(ending)))
+    .then_some(path)
+}
+
 const PICTURE_ENDINGS: [&str; 6] = ["png", "jpg", "jpeg", "gif", "webp", "svg"];
 /// The most rows a picture takes on a card, and the air it keeps under it.
 const PICTURE_ROWS: f32 = 8.0;

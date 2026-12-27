@@ -640,6 +640,59 @@ impl App {
         }
     }
 
+    /// Store only picture items and return names a comment can use on another machine.
+    pub(crate) fn store_comment_pictures(
+        &self,
+        paste: cellix_wire::Paste,
+    ) -> (Vec<String>, Option<String>) {
+        use cellix_wire::Paste;
+        let mut warning = None;
+        let (paths, problem) = match paste {
+            Paste::Paths(paths) => (paths, None),
+            Paste::Files(mut files) => {
+                let total = files.len();
+                files.retain(|file| {
+                    is_image(Path::new(&file.name)) && !file.name.chars().any(char::is_control)
+                });
+                if files.is_empty() {
+                    return (Vec::new(), Some("Choose a picture for the comment".into()));
+                }
+                if files.len() != total {
+                    warning = Some("Only pictures were added to the comment".into());
+                }
+                self.keep_pasted_files(files)
+            }
+            Paste::Picture(_) => self.store_paste(paste),
+            Paste::Text(text) => {
+                // A missing file was ordinary pasted text. Tell the window
+                // to insert the original spelling, including any quotes.
+                let Some(path) = dropped_image(&text) else {
+                    return (Vec::new(), None);
+                };
+                (vec![path.to_string_lossy().into_owned()], None)
+            }
+        };
+        let mut names = Vec::new();
+        for path in paths {
+            let file = Path::new(&path);
+            if !file.is_absolute()
+                || !is_image(file)
+                || path.chars().any(char::is_control)
+                || !file
+                    .metadata()
+                    .is_ok_and(|m| m.is_file() && m.len() <= PASTED_FILE_MOST as u64)
+            {
+                warning = Some("Choose a picture up to 20 MB for the comment".into());
+                continue;
+            }
+            match self.picture_name(file) {
+                Ok(name) => names.push(name),
+                Err(why) => warning = Some(format!("Could not add the picture: {why}")),
+            }
+        }
+        (names, warning.or(problem))
+    }
+
     fn keep_pasted_files(
         &self,
         files: Vec<cellix_wire::FileItem>,

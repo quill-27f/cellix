@@ -1369,6 +1369,19 @@
     "'Check the name ag' left of a line": 0,
     "'Goes to an agent' left of a line": 0
   },
+  "50-state-picture-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-picture-draft": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-picture-edit": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-picture-reply": {
+    "'At the bridge before eight .cellix/pasted/canal-r' above a line": 0,
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-reply": {
     "'Check the name against https://example.com/map' above a line": 0
   },

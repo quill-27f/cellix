@@ -20,6 +20,7 @@ use crate::threads::{self, Hit as Press, Sort};
 #[derive(Default, Debug)]
 pub(super) struct Part {
     pub(super) writing: Option<Writing>,
+    draft_number: u64,
     pub(super) emoji: Option<crate::emoji::Picker>,
     emoji_drag: bool,
     recent_emoji: Vec<&'static str>,
@@ -62,6 +63,40 @@ fn panel(area: SideArea) -> Rect {
 }
 
 impl Part {
+    /// An upload belongs to one opening of a draft, including the exact selection.
+    pub(super) fn picture_target(&self, shown: &Shown) -> Option<(u64, u64, (usize, usize))> {
+        let writing = self.writing.as_ref()?;
+        if self.emoji.is_some() || writing.hint(shown).is_some() {
+            return None;
+        }
+        let text = &writing.draft.text;
+        Some((self.draft_number, text.revision(), text.ends()))
+    }
+
+    pub(super) fn paste_literal(&mut self, text: &str) {
+        if let Some(writing) = self.writing.as_mut() {
+            writing.draft.text.insert(text);
+            self.reveal = true;
+        }
+    }
+
+    pub(super) fn add_pictures(&mut self, names: &[String]) {
+        let Some(writing) = self.writing.as_mut() else {
+            return;
+        };
+        let text = &mut writing.draft.text;
+        let at = text
+            .selection()
+            .map_or_else(|| text.caret(), |(start, _)| start);
+        let join = text[..at]
+            .chars()
+            .next_back()
+            .is_some_and(|c| !c.is_whitespace());
+        let lead = if join { " " } else { "" };
+        text.insert(&format!("{lead}{} ", names.join(" ")));
+        self.reveal = true;
+    }
+
     fn order(&self, shown: &Shown) -> Sort {
         self.sort.unwrap_or(match shown.order {
             Order::Newest => Sort::Newest,

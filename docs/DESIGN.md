@@ -6973,6 +6973,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the list against the revision shown, runs at most two of that batch
   at once and skips queued words since edited. Stop names the batch
   the person saw and lets checks already running finish.
+  On 1.70 AttachPictures returns paths relative to the project. Its reply
+  belongs to this opening of the draft, its text revision and its selection.
+  A split drop advances only uploads at that selection. Enter waits for
+  the picture to arrive and a later press submits the comment. A terminal
+  can paste a quoted file path. If it names no picture, the text stays
+  literal. Copies under `.cellix/pasted` can reuse a previous file only
+  when the bytes match.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

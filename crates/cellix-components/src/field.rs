@@ -86,6 +86,11 @@ impl TextBox {
         })
     }
 
+    /// Identifies edits, including a replacement with an equal number of characters.
+    pub(crate) fn revision(&self) -> u64 {
+        self.buffer.revision()
+    }
+
     pub fn text(&self) -> &str {
         &self.text
     }

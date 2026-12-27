@@ -2182,6 +2182,7 @@ impl Core {
             ClientMsg::Input(_)
             | ClientMsg::Paste(_)
             | ClientMsg::Drop { .. }
+            | ClientMsg::AttachPictures { .. }
             | ClientMsg::StorePaste { .. } => true,
             ClientMsg::Command(command) => matches!(
                 command,
@@ -2219,6 +2220,7 @@ impl Core {
             self.clients[index].last_input = self.input_order;
         }
         let view = self.clients[index].view;
+        let comment = matches!(&msg, ClientMsg::AttachPictures { .. });
         match msg {
             ClientMsg::Hello(_) | ClientMsg::Unknown => return,
             ClientMsg::Covered(covered) => self.set_covered(index, covered),
@@ -2468,12 +2470,20 @@ impl Core {
                     }
                 });
             }
-            ClientMsg::StorePaste { number, paste } => {
+            ClientMsg::AttachPictures { number, paste }
+            | ClientMsg::StorePaste { number, paste } => {
                 let client = &mut self.clients[index];
-                if client.state.is_some() && client.minor >= cellix_wire::STORE_PASTE_SINCE {
+                let since = if comment {
+                    cellix_wire::ATTACH_PICTURES_SINCE
+                } else {
+                    cellix_wire::STORE_PASTE_SINCE
+                };
+                if client.state.is_some() && client.minor >= since {
                     let (paths, warning) = self.app.with_view(view, |app| {
                         if app.page_keeps_paste() {
                             (Vec::new(), Some(app.take_said()))
+                        } else if comment {
+                            app.store_comment_pictures(paste)
                         } else {
                             app.store_paste(paste)
                         }

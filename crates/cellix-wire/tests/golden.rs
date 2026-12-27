@@ -1203,6 +1203,18 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::StopChecks(724),
             },
         })),
+        Either::Client(ClientMsg::AttachPictures {
+            number: 8,
+            paste: cellix_wire::Paste::Files(vec![cellix_wire::FileItem {
+                name: "chart one.png".into(),
+                bytes: vec![0, 12, 255],
+            }]),
+        }),
+        Either::Server(ServerMsg::StoredPaste {
+            number: 8,
+            paths: vec![".cellix/pasted/chart-one.png".into()],
+            warning: None,
+        }),
     ]
 }
 

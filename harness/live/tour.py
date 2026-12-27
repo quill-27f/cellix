@@ -1437,6 +1437,14 @@ pub struct Full;
                 ["keys", "At the bridge before eight"], ["until", "before eight"]]
     reply = [*cards, *replying]
     every_emoji = [*reply, ["click", *EMOJI_BUTTON], ["until", "Search emoji"]]
+    photo = os.path.abspath(f"{scratch}/canal route.svg")
+    with open(photo, "w") as f:
+        f.write('<svg xmlns="http://www.w3.org/2000/svg" width="240" height="96">'
+                '<rect width="240" height="96" fill="#e2ece9"/>'
+                '<path d="M0 64 Q60 0 125 48 T240 22" fill="none" stroke="#4296ba" stroke-width="8"/>'
+                '<path d="M16 74 L88 24 164 72 220 20" fill="none" stroke="#925324" stroke-width="4"/>'
+                '</svg>')
+    attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"]]
     # The overflow button is the small square at the end of the action row.
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
@@ -1444,6 +1452,12 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-picture-draft", [*reply, *attach], "148x44", DARK),
+        ("50-state-picture-reply", [*reply, *attach, ["keys", "\r"], ["gone", "Enter sends"],
+                                    ["until", ".cellix/pasted"]], "148x44", "eff1f5"),
+        ("50-state-picture-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], *attach], "148x44", DARK),
+        ("50-state-picture-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
+                                      *replying, *attach], "64x34", DARK),
         ("50-state-emoji-picker", every_emoji, "148x44", DARK),
         ("50-state-emoji-search", [*every_emoji, ["keys", "fire"], ["wait", 0.3]], "148x44", "eff1f5"),
         ("50-state-emoji-chosen", [*every_emoji, ["keys", "rocket"], ["keys", "\r"], ["gone", "MOST USED"], ["until", "🚀"]], "148x44", DARK),

@@ -85,7 +85,9 @@ pub const MAJOR: u16 = 1;
 /// 1.67 binds comment deletion and Undo to one window and one action.
 /// 1.68 names the window's agent for single comments, Send and Check My Review.
 /// 1.69 adds Validate and Polish for a comment, a reply or the window's listed comments.
-pub const MINOR: u16 = 69;
+/// 1.70 returns project-relative picture names to the state comment draft that requested them.
+pub const MINOR: u16 = 70;
+pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

@@ -1507,3 +1507,194 @@ fn a_state_comment_picks_an_emoji_by_name_and_remembers_it_in_this_window_only()
     settle(&mut core, &mut [&mut a, &mut b]);
     assert_eq!(held(&b)[0].replies[1].text, "🦄");
 }
+
+fn picture_bytes() -> Vec<u8> {
+    let mut bytes = Vec::new();
+    image::RgbImage::new(4, 3)
+        .write_to(
+            &mut std::io::Cursor::new(&mut bytes),
+            image::ImageFormat::Png,
+        )
+        .unwrap();
+    bytes
+}
+
+fn paste_attachment(client: &mut StateClient, paste: cellix_wire::Paste) {
+    let s = &mut client.state;
+    let out = s
+        .window
+        .paste_data(&mut s.replica, paste, &cellix_render::CellMeasure);
+    client.out(out);
+}
+
+fn paste_png(client: &mut StateClient) {
+    paste_attachment(
+        client,
+        cellix_wire::Paste::Picture(cellix_wire::Picture {
+            mime: "image/png".into(),
+            bytes: picture_bytes(),
+        }),
+    );
+}
+
+#[test]
+fn a_state_comment_waits_for_a_pasted_picture_and_uses_a_relative_name_only_in_that_draft() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("See");
+    paste_png(&mut a);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&b)[0].replies.is_empty());
+    assert!(
+        a.grid.text().contains(".cellix/pasted"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(!b.grid.text().contains(".cellix/pasted"));
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let first = &held(&b)[0].replies[0].text;
+    let path = first.strip_prefix("See ").unwrap().trim();
+    assert!(
+        path.starts_with(".cellix/pasted/") && path.ends_with(".png"),
+        "{path}"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(path)).unwrap(),
+        picture_bytes()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(".cellix/pasted/.gitignore")).unwrap(),
+        "*\n"
+    );
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn a_picture_never_lands_in_another_opening_of_the_same_state_draft() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Here");
+    paste_png(&mut a);
+    a.key(Key::Esc, false);
+    press_word(&mut a, "Reply");
+    a.typed("Here");
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains(".cellix/pasted"));
+    paste_png(&mut a);
+    a.key(Key::Backspace, false);
+    a.typed("o");
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a)[0].replies[0].text, "Hero");
+}
+
+#[test]
+fn split_state_comment_picture_drops_replace_the_selection_once_and_ignore_nonpictures() {
+    use cellix_wire::{Dropped, FileItem, Key};
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("replace me");
+    a.key(Key::Char('a'), true);
+    let area = a.state.window.layout().side.unwrap().body;
+    for name in ["one two.png", "three.png", "not-a-picture.txt"] {
+        let item = Dropped::File(FileItem {
+            name: name.into(),
+            bytes: picture_bytes(),
+        });
+        let s = &mut a.state;
+        let out = s.window.drop_items(
+            &mut s.replica,
+            (f32::from(area.x + 1), f32::from(area.y + 1)),
+            &[item],
+        );
+        a.out(out);
+    }
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        held(&a)[0].replies[0].text,
+        ".cellix/pasted/one-two.png .cellix/pasted/three.png"
+    );
+    assert!(!dir.path().join(".cellix/pasted/not-a-picture.txt").exists());
+    for name in ["one-two.png", "three.png"] {
+        assert_eq!(
+            std::fs::read(dir.path().join(".cellix/pasted").join(name)).unwrap(),
+            picture_bytes()
+        );
+    }
+}
+
+#[test]
+fn equally_sized_different_pictures_never_reuse_the_first_attachment() {
+    use cellix_wire::{Key, Paste};
+    let (dir, mut core) = in_view();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let files = [
+        dir.path().join("chart.png"),
+        elsewhere.path().join("chart one.svg"),
+        dir.path().join("chart one.svg"),
+    ];
+    let left = b"<svg><text>A</text></svg>";
+    let right = b"<svg><text>B</text></svg>";
+    std::fs::write(&files[0], picture_bytes()).unwrap();
+    std::fs::write(&files[1], left).unwrap();
+    std::fs::write(&files[2], right).unwrap();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    let paths = [0, 1, 2, 1]
+        .iter()
+        .map(|&i| files[i].display().to_string())
+        .collect();
+    paste_attachment(&mut a, Paste::Paths(paths));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        held(&a)[0].replies[0].text,
+        "chart.png .cellix/pasted/chart-one.svg .cellix/pasted/chart-one-2.svg .cellix/pasted/chart-one.svg"
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".cellix/pasted/chart-one.svg")).unwrap(),
+        left
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".cellix/pasted/chart-one-2.svg")).unwrap(),
+        right
+    );
+}
+
+#[test]
+fn a_state_terminal_drop_recognizes_a_quoted_picture_and_preserves_a_missing_path_verbatim() {
+    use cellix_wire::{Key, Paste};
+    let (dir, mut core) = in_view();
+    let file = dir.path().join("named chart.png");
+    std::fs::write(&file, picture_bytes()).unwrap();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("See");
+    paste_attachment(&mut a, Paste::Text(format!("'{}'", file.display())));
+    settle(&mut core, &mut [&mut a]);
+    let literal = format!("'{}'", dir.path().join("missing chart.png").display());
+    paste_attachment(&mut a, Paste::Text(literal.clone()));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        held(&a)[0].replies[0].text,
+        format!("See .cellix/pasted/named-chart.png {literal}")
+    );
+    assert_eq!(
+        std::fs::read(dir.path().join(".cellix/pasted/named-chart.png")).unwrap(),
+        picture_bytes()
+    );
+}
