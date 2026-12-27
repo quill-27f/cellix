@@ -1433,7 +1433,20 @@ pub struct Full;
     cards = [*command("Show Comments", F1), ["until", "What time"], ["wait", 0.4]]
     by_order = [*cards, ["click", *ON("Document")], ["until", "Oldest first"]]
     unfold = [*cards, ["click", *ON("Show 1")], ["until", "Add the date."]]
+    replying = [["click", *ON("Reply")], ["until", "Enter sends"],
+                ["keys", "At the bridge before eight"], ["until", "before eight"]]
+    reply = [*cards, *replying]
+    # The overflow button is the small square at the end of the action row.
+    edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
     for name, keys, size, colour in [
+        ("50-state-reply", reply, "148x44", DARK),
+        ("50-state-reply-typed", [*reply, ["double", *ON("bridge before", 2)]], "148x44", "eff1f5"),
+        ("50-state-reply-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"], *replying], "64x34", DARK),
+        ("50-state-reply-saved", [*reply, ["keys", "\r"], ["gone", "Enter sends"], ["until", "before eight"]], "148x44", DARK),
+        ("50-state-reply-emoji", [*reply, ["keys", " :rocke"], ["until", "rocket"]], "148x44", DARK),
+        ("50-state-edit-kind", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], ["click", *ON("Evidence")]], "148x44", "eff1f5"),
+        ("50-state-edit-menu", edit_menu, "148x44", DARK),
+        ("50-state-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"]], "148x44", "eff1f5"),
         ("50-state-comments", cards, "148x44", DARK),
         ("50-state-comments-quote", [*cards, ["click", *ON("What time")], ["until", "Ln 3"]], "148x44", DARK),
         ("50-state-comments-light", cards, "148x44", "eff1f5"),

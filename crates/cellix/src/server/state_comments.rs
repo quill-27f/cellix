@@ -24,6 +24,8 @@ use crate::App;
 pub(crate) struct CommentsLink {
     on: bool,
     presses: bool,
+    writes: bool,
+    set: u64,
     /// What the window holds, as it was last sent.
     held: Option<Shown>,
     /// The mark of the threads it holds.
@@ -42,6 +44,7 @@ impl CommentsLink {
         Self {
             on: minor >= comments::SINCE,
             presses: minor >= comments::PRESS_SINCE,
+            writes: minor >= comments::WRITE_SINCE,
             ..Self::default()
         }
     }
@@ -59,6 +62,11 @@ impl CommentsLink {
         revision: u64,
         press: comments::Press,
     ) -> Result<(), String> {
+        if self.set != app.state_threads_set()
+            || (!self.writes && matches!(press, comments::Press::Write { .. }))
+        {
+            return Err("The comments have changed. Check them again".into());
+        }
         let card = self
             .held
             .as_ref()
@@ -75,7 +83,7 @@ impl CommentsLink {
         }
         let mut shown = app.state_comments(true);
         self.mark = Some(app.state_threads_mark());
-        self.number(&mut shown);
+        self.number(&mut shown, app.state_threads_set());
         self.revision += 1;
         shown.revision = self.revision;
         self.held = Some(shown.clone());
@@ -91,7 +99,7 @@ impl CommentsLink {
         let threads = self.mark != Some(mark);
         let mut now = app.state_comments(threads);
         if threads {
-            self.number(&mut now);
+            self.number(&mut now, app.state_threads_set());
         }
         let held = self.held.as_mut()?;
         let to = self.revision + 1;
@@ -110,11 +118,20 @@ impl CommentsLink {
 
     /// Gives each thread its revision: the one it had where its body is as it was, else the
     /// next. Those gone are forgotten.
-    fn number(&mut self, shown: &mut Shown) {
+    fn number(&mut self, shown: &mut Shown, set: u64) {
+        if self.set != set {
+            self.set = set;
+            self.bodies.clear();
+        }
         let mut bodies = HashMap::with_capacity(shown.threads.len());
         for card in &mut shown.threads {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             comments::body(&card.thread).hash(&mut hasher);
+            // Reply identity is deliberately absent from the stored words.
+            // Replacing a reply with identical text must invalidate its edit.
+            for reply in &card.thread.replies {
+                reply.id.hash(&mut hasher);
+            }
             let hash = hasher.finish();
             let id = card.thread.id;
             card.revision = match self.bodies.get(&id) {

@@ -296,6 +296,7 @@ const WAITING_MOST: usize = 4096;
 /// one server's life the paths lead to the same ids.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
+    writing: Option<comments::Writing>,
     focus: usize,
     panes: Vec<KeptPane>,
 }
@@ -420,6 +421,11 @@ impl Window {
             })
             .collect();
         Kept {
+            writing: self
+                .comments
+                .writing
+                .clone()
+                .map(comments::Writing::disconnected),
             focus: self.focus,
             panes,
         }
@@ -433,6 +439,11 @@ impl Window {
             .map(|_| Pane::default())
             .collect();
         window.focus = kept.focus.min(window.panes.len() - 1);
+        if let Some(writing) = kept.writing.clone() {
+            window.side.show(side::Panel::Comments, true);
+            window.comments.writing = Some(writing);
+            window.comments.reveal = true;
+        }
         window.kept = Some(kept);
         window.lay_out();
         window
@@ -839,6 +850,7 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        self.comment_reply(reply);
         self.launch_reply(reply);
         if self
             .definition
@@ -1353,6 +1365,9 @@ impl Window {
             return Vec::new();
         }
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
+        if self.comments.writing.is_some() {
+            return self.comment_draft_input(replica, &Input::Text(text.to_owned()), measure);
+        }
         if let Some(field) = &mut self.plan.feedback {
             field.insert(line);
         } else if self.discard_prompt() {
@@ -1449,6 +1464,9 @@ impl Window {
                 return Vec::new();
             }
             self.launching = None;
+        }
+        if self.comments.writing.is_some() {
+            return self.comment_draft_input(replica, input, measure);
         }
         if self.plan.feedback.is_some() {
             return self.plan_feedback_input(replica, input, measure);

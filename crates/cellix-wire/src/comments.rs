@@ -28,12 +28,31 @@ use crate::state::ObjectId;
 /// The first minor whose window reads the Comments pane's values.
 pub const SINCE: u16 = 64;
 pub const PRESS_SINCE: u16 = 65;
+pub const WRITE_SINCE: u16 = 66;
+
+/// Editing a reply names its position in the exact card revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Write {
+    Reply,
+    Edit,
+    EditReply(u32),
+}
 
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
-    Web { index: u32, address: String },
+    Web {
+        index: u32,
+        address: String,
+    },
     Resolve(bool),
+    Write {
+        mode: Write,
+        text: String,
+        /// Only a change to the original comment's category. Empty clears it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<String>,
+    },
 }
 
 /// A comment as a window holds it: the thread, and its revision as the server counts it.

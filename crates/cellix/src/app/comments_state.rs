@@ -18,10 +18,50 @@ impl App {
         let id = seen.id;
         let current = self.threads.iter().find(|t| t.id == id).ok_or(stale)?;
         // Moving the quoted passage leaves the same buttons on the card.
-        if current != seen && body(current) != body(seen) {
+        if (current != seen && body(current) != body(seen))
+            || !current
+                .replies
+                .iter()
+                .map(|r| r.id)
+                .eq(seen.replies.iter().map(|r| r.id))
+        {
             return Err(stale.into());
         }
         match press {
+            Press::Write { mode, text, kind } => {
+                if text.trim().is_empty() || text.len() > 1024 * 1024 {
+                    return Err("Use a nonempty comment up to 1 MiB".into());
+                }
+                let mut draft = Draft::on_card(current, mode).ok_or(stale)?;
+                if let Some(kind) = kind {
+                    if mode != cellix_wire::comments::Write::Edit
+                        || !(kind.is_empty() || threads::KINDS.contains(&kind.as_str()))
+                    {
+                        return Err("Choose a category on the original comment".into());
+                    }
+                    draft.kind = kind;
+                }
+                draft.text.set(text);
+                if draft.editing {
+                    if self.words_fixed(id, draft.reply).is_some() {
+                        return Err("Posted words can't be edited. Your draft is still here".into());
+                    }
+                    let label = if draft.reply.is_some() {
+                        "Reply edited"
+                    } else {
+                        "Comment edited"
+                    };
+                    self.undoable(label, &[id], |app| app.write_draft(draft, None, None));
+                } else {
+                    let answering = self.reply_waiting(id).map(|(answer, _)| (id, answer));
+                    self.write_draft(draft, None, answering);
+                }
+                if self.threads_unsaved.borrow().is_some() {
+                    return Err(
+                        "Comments could not be saved to disk. Your words are still here".into(),
+                    );
+                }
+            }
             Press::Web { index, address } => {
                 let Some(links::Linked::Web(link)) = self.comment_linked(id, index as usize) else {
                     return Err(stale.into());
@@ -46,12 +86,22 @@ impl App {
         Ok(())
     }
 
+    pub(crate) fn state_threads_set(&self) -> u64 {
+        self.threads_set
+    }
+
     /// A mark of every thread as it is now: the same mark, the same threads, so a link looks
     /// no further, or copies them, where they didn't change.
     pub(crate) fn state_threads_mark(&self) -> u64 {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         self.threads.hash(&mut hasher);
+        self.threads_set.hash(&mut hasher);
+        for thread in &self.threads {
+            for reply in &thread.replies {
+                reply.id.hash(&mut hasher);
+            }
+        }
         hasher.finish()
     }
 

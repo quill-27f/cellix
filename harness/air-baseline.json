@@ -1297,6 +1297,31 @@
   "50-state-comments-sorted": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-edit": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-edit-kind": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-edit-menu": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-reply": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-reply-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-reply-emoji": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-reply-saved": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-reply-typed": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 2016x640 above a line": 7
+  },
   "51-agent-copilot-asks": {
     "ink at 640x256 right of a line": 0
   },

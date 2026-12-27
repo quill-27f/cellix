@@ -349,3 +349,256 @@ fn a_comment_in_a_state_window_selects_its_distant_wrapped_quote_in_that_window_
         source.replace("α few\r\n  words", "test")
     );
 }
+
+fn comments_window(core: &mut Core) -> StateClient {
+    let mut client = StateClient::attach(core, (138, 46));
+    settle(core, &mut [&mut client]);
+    panel(&mut client, cellix_input::Command::ShowComments);
+    settle(core, &mut [&mut client]);
+    client
+}
+
+#[test]
+fn a_state_reply_stays_local_until_enter_and_never_types_in_the_document() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    let id = a.state.window.active().unwrap();
+    press_word(&mut a, "Reply");
+    a.typed("One ");
+    let client = &mut a.state;
+    let out = client.window.drop_items(
+        &mut client.replica,
+        (43.0, 3.0),
+        &[cellix_wire::Dropped::Text("do not insert".into())],
+    );
+    assert!(out.is_empty());
+    let pasted = a.state.paste("line\nsecond", &cellix_render::CellMeasure);
+    a.out(pasted);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("second"), "{}", a.grid.text());
+    assert!(!b.grid.text().contains("second"));
+    assert!(core.app_mut().threads_for_test()[0].replies.is_empty());
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "one\ntwo\nthree\n"
+    );
+    a.key(Key::Enter, false);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let replies = &core.app_mut().threads_for_test()[0].replies;
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].text, "One line\nsecond");
+    assert!(b.grid.text().contains("second"));
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "one\ntwo\nthree\n"
+    );
+}
+
+#[test]
+fn a_changed_comment_keeps_an_unsent_state_reply_available_to_copy() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("my draft :rocke");
+    a.key(Key::Enter, false);
+    core.app_mut().threads_for_test()[0].text = "Changed in another window".into();
+    settle(&mut core, &mut [&mut a]);
+    assert!(core.app_mut().threads_for_test()[0].replies.is_empty());
+    assert!(
+        a.grid.text().contains("my draft :rocke"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(
+        a.grid.text().contains("Comment changed"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(!a.grid.text().contains("Enter sends"));
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.copied.last().map(String::as_str), Some("my draft :rocke"));
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(core.app_mut().threads_for_test()[0].replies.is_empty());
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains("my draft :rocke"));
+    assert!(a.grid.text().contains("Changed in another window"));
+}
+
+#[test]
+fn a_state_comment_edit_changes_only_its_original_thread() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    if !a.grid.text().contains("Edit") {
+        press_word(&mut a, "⋯");
+    }
+    press_word(&mut a, "Edit");
+    a.key(Key::Char('a'), true);
+    a.typed("Just the first");
+    press_word(&mut a, "Evidence");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let threads = core.app_mut().threads_for_test();
+    assert_eq!(threads[0].text, "Just the first");
+    assert_eq!(threads[0].kind, "Evidence");
+    assert_eq!(threads[1].text, "Three of what?");
+    assert!(threads[0].replies.is_empty());
+}
+
+#[test]
+fn reconnecting_keeps_a_state_reply_for_copying_but_never_submits_it_again() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut first = comments_window(&mut core);
+    press_word(&mut first, "Reply");
+    first.typed("words to keep");
+    let kept = first.state.kept();
+    let mut back = StateClient::attach(&mut core, (138, 46));
+    back.state = cellix_components::state::Client::resuming((138, 46), kept);
+    settle(&mut core, &mut [&mut back]);
+    assert!(
+        back.grid.text().contains("words to keep"),
+        "{}",
+        back.grid.text()
+    );
+    back.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut back]);
+    assert!(core.app_mut().threads_for_test()[0].replies.is_empty());
+    assert!(back.grid.text().contains("words to keep"));
+    back.key(Key::Char('a'), true);
+    back.key(Key::Char('c'), true);
+    assert_eq!(
+        back.copied.last().map(String::as_str),
+        Some("words to keep")
+    );
+}
+
+fn change_words(client: &mut StateClient, mode: comments::Write, text: &str) {
+    use cellix_wire::state::{Act, Action, COMMENTS};
+    let card = client
+        .state
+        .replica
+        .comments
+        .as_ref()
+        .unwrap()
+        .card(1)
+        .unwrap();
+    client.send(&cellix_wire::ClientMsg::Act(Act {
+        epoch: client.state.replica.epoch,
+        serial: client.state.replica.through + 1,
+        target: COMMENTS,
+        revision: card.revision,
+        action: Action::Comment {
+            thread: 1,
+            press: comments::Press::Write {
+                kind: None,
+                mode,
+                text: text.into(),
+            },
+        },
+    }));
+}
+
+#[test]
+fn a_state_edit_of_a_reply_refuses_identical_replacement_words_and_other_authors() {
+    use cellix_review::threads::{Reply, YOU};
+    let (_dir, mut core) = in_view();
+    core.app_mut().threads_for_test()[0].replies =
+        vec![Reply::new(YOU, "old"), Reply::new("agent", "theirs")];
+    let mut client = comments_window(&mut core);
+    change_words(&mut client, comments::Write::EditReply(0), "new");
+    let old = &mut core.app_mut().threads_for_test()[0].replies[0];
+    old.id = Default::default();
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(core.app_mut().threads_for_test()[0].replies[0].text, "old");
+    change_words(&mut client, comments::Write::EditReply(1), "mine");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(
+        core.app_mut().threads_for_test()[0].replies[1].text,
+        "theirs"
+    );
+    change_words(&mut client, comments::Write::EditReply(0), "revised");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(
+        core.app_mut().threads_for_test()[0].replies[0].text,
+        "revised"
+    );
+}
+
+#[test]
+fn replying_on_a_remote_card_keeps_a_local_draft_and_never_rewrites_posted_words() {
+    use cellix_review::threads::Remote;
+    let (_dir, mut core) = in_view();
+    core.app_mut().threads_for_test()[0].remote = Some(Remote::posted("on-doc", 12));
+    let mut client = comments_window(&mut core);
+    change_words(&mut client, comments::Write::Edit, "changed");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(core.app_mut().threads_for_test()[0].text, "Say which one.");
+    change_words(&mut client, comments::Write::Reply, "private reply");
+    settle(&mut core, &mut [&mut client]);
+    let replies = &core.app_mut().threads_for_test()[0].replies;
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].text, "private reply");
+    assert!(replies[0].remote.as_ref().unwrap().unposted());
+}
+
+#[test]
+fn double_click_on_a_word_in_a_state_reply_copies_only_that_word() {
+    let (_dir, mut core) = in_view();
+    let mut client = comments_window(&mut core);
+    press_word(&mut client, "Reply");
+    client.typed("One canal bridge");
+    press_word(&mut client, "canal");
+    press_word(&mut client, "canal");
+    client.key(cellix_wire::Key::Char('c'), true);
+    assert_eq!(client.copied.last().map(String::as_str), Some("canal"));
+}
+
+#[test]
+fn a_state_comment_completes_an_emoji_name_only_while_typing() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed(":rocke");
+    a.key(Key::Tab, false);
+    a.typed(" :rocket: ");
+    a.input(cellix_wire::Input::Text(":rocket:".into()));
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app_mut().threads_for_test()[0].replies[0].text,
+        "🚀 🚀 :rocket:"
+    );
+}
+
+#[test]
+fn typing_during_a_state_reply_save_keeps_the_new_words_for_copying() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("First");
+    a.key(Key::Enter, false);
+    a.typed(" and second");
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.copied.last().map(String::as_str),
+        Some("First and second")
+    );
+    let replies = &core.app_mut().threads_for_test()[0].replies;
+    assert_eq!(replies.len(), 1);
+    assert_eq!(replies[0].text, "First");
+}

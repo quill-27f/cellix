@@ -15,6 +15,7 @@ use crate::state::replica::Replica;
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
     CommentOrder(crate::threads::Sort),
+    CommentEdit(u32, u64, cellix_wire::comments::Write),
     Machine {
         serial: u64,
         index: u32,
@@ -136,6 +137,10 @@ impl Window {
 
     fn pick_from_menu(&mut self, replica: &Replica, pick: LinkPick) -> Vec<Out> {
         match pick {
+            LinkPick::CommentEdit(id, revision, mode) => {
+                self.begin_comment(replica, id, revision, mode);
+                Vec::new()
+            }
             LinkPick::CommentOrder(order) => {
                 self.order_comments(order);
                 Vec::new()

@@ -1114,6 +1114,20 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::Resolve(true),
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 30,
+            target: cellix_wire::state::COMMENTS,
+            revision: 1,
+            action: Action::Comment {
+                thread: 8,
+                press: cellix_wire::comments::Press::Write {
+                    mode: cellix_wire::comments::Write::Reply,
+                    kind: None,
+                    text: "March 8".into(),
+                },
+            },
+        })),
     ]
 }
 

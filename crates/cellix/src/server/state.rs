@@ -1246,9 +1246,20 @@ impl Link {
             Action::Comment { thread, press }
                 if id == cellix_wire::state::COMMENTS && self.shows.over().is_none() =>
             {
-                self.comments
-                    .press(app, thread, act.revision, press)
-                    .map_err(|why| (Outcome::Rejected, why))
+                let write = matches!(press, cellix_wire::comments::Press::Write { .. });
+                let result = self.comments.press(app, thread, act.revision, press);
+                // A delta through a serial includes rejected actions too.
+                // Keep the text until an explicit success follows the batch.
+                if write && result.is_ok() {
+                    self.replies.push(Reply {
+                        serial: act.serial,
+                        revision: act.revision,
+                        outcome: Outcome::Done,
+                        correction: None,
+                        refused: None,
+                    });
+                }
+                result.map_err(|why| (Outcome::Rejected, why))
             }
             Action::WatchPorts(open) if self.ports && id == cellix_wire::state::SHELL => {
                 app.watch_state_ports(open);

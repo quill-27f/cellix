@@ -1,9 +1,12 @@
 //! The Comments tab belongs to one window. Cards come from the replica,
 //! with the same layout for drawing and hit testing as the frame pane.
+mod draft;
 use cellix_render::{Grid, Icon, Measure, Rect};
+use cellix_wire::comments::Write;
 use cellix_wire::comments::{Goes, Order, Shown};
 use cellix_wire::review::threads::{About, Thread};
 use cellix_wire::{Input, Key, MouseKind};
+pub(super) use draft::Writing;
 
 use super::link_menu::LinkPick;
 use super::side::Panel;
@@ -13,6 +16,8 @@ use crate::threads::{self, Hit as Press, Sort};
 
 #[derive(Default, Debug)]
 pub(super) struct Part {
+    pub(super) writing: Option<Writing>,
+    pub(super) reveal: bool,
     laid: threads::Laid,
     unsent: threads::Unsent,
     top: usize,
@@ -59,7 +64,7 @@ impl Part {
         shown: &Shown,
         file: Option<&str>,
         compact: bool,
-        edge: f32,
+        (area, measure): (SideArea, &dyn Measure),
         then: impl FnOnce(threads::Shown<'_>) -> T,
     ) -> T {
         let mut resolved = 0;
@@ -75,6 +80,16 @@ impl Part {
                 self.resolved || !t.resolved
             })
             .collect();
+        // Preserve the original card while the draft is open. If an update
+        // removes or replaces it, the words remain selectable and copyable.
+        if let Some(writing) = &self.writing {
+            let original = &writing.original.thread;
+            if let Some(at) = list.iter().position(|t| t.id == original.id) {
+                list[at] = original;
+            } else {
+                list.push(original);
+            }
+        }
         let sort = self.order(shown);
         match sort {
             Sort::Newest => list.sort_by_key(|t| std::cmp::Reverse(t.id)),
@@ -85,13 +100,16 @@ impl Part {
         }
         self.unsent.set(shown.agent.unsent.clone());
         let view = threads::View {
+            quick_only: true,
+            draft_hint: self.writing.as_ref().and_then(|w| w.hint(shown)),
             grouped: file.is_none(),
             sort,
             lit: self.lit,
             kind: self.kind,
             changes: self.changes,
             compact,
-            edge,
+            edge: edge(area, measure),
+            quick: measure.shows_emoji().then_some(crate::emoji::QUICK),
             now: cellix_wire::review::threads::now(),
             goes: match shown.agent.goes {
                 Goes::Prompt => threads::Goes::Prompt,
@@ -105,7 +123,7 @@ impl Part {
         };
         then((
             &list,
-            None,
+            self.writing.as_ref().map(|w| &w.draft),
             &shown.agent.name,
             (resolved, self.resolved && resolved != 0),
             view,
@@ -192,26 +210,34 @@ impl Window {
                     .is_some_and(|c| file.as_ref() == Some(&c.thread.file))
             });
         }
-        let last = self.comments.with_list(
+        let (last, top) = self.comments.with_list(
             shown,
             file.as_deref(),
             self.compact(),
-            edge(area, measure),
+            (area, measure),
             |list| {
                 let last = threads::last_top(pane, list, measure);
+                let mut top = self.comments.top.min(last);
+                if self.comments.reveal
+                    && let Some(row) = threads::draft_row(pane, list, measure)
+                {
+                    let room = usize::from(pane.h.saturating_sub(4));
+                    top = top.clamp(row.saturating_sub(room), row).min(last);
+                }
                 threads::draw(
                     grid,
                     pane,
                     list,
-                    self.comments.top.min(last),
+                    top,
                     self.hover.filter(|_| clear),
                     (measure, &self.theme),
                 );
-                last
+                (last, top)
             },
         );
         self.comments.last = last;
-        self.comments.top = self.comments.top.min(last);
+        self.comments.reveal = false;
+        self.comments.top = top;
         self.comments.drawn = Some((shown.revision, file, pane));
     }
 
@@ -375,7 +401,7 @@ impl Window {
             shown,
             file.as_deref(),
             self.compact(),
-            edge(area, measure),
+            (area, measure),
             |list| {
                 let press = threads::hit(pane, list, self.comments.top, (x, y as u16, y), measure);
                 let button = if press == Some(Press::Sort) {
@@ -390,6 +416,37 @@ impl Window {
             Some(Press::Sort) => {
                 if let Some(button) = button {
                     self.sort_menu(shown, button, measure);
+                }
+            }
+            Some(Press::Reply(id) | Press::Edit(id) | Press::EditReply(id, _)) => {
+                let mode = match press {
+                    Some(Press::Edit(_)) => Write::Edit,
+                    Some(Press::EditReply(_, n)) => Write::EditReply(n as u32),
+                    _ => Write::Reply,
+                };
+                if let Some(card) = shown.card(id) {
+                    self.begin_comment(replica, id, card.revision, mode);
+                }
+            }
+            Some(Press::More(id) | Press::ReplyMore(id, _)) => {
+                if let Some(card) = shown.card(id) {
+                    let mode = if let Some(Press::ReplyMore(_, n)) = press {
+                        Write::EditReply(n as u32)
+                    } else {
+                        Write::Edit
+                    };
+                    if threads::Draft::on_card(&card.thread, mode).is_some() {
+                        let items = vec![Item::new(
+                            "Edit",
+                            LinkPick::CommentEdit(id, card.revision, mode),
+                        )];
+                        self.menu = Some(Menu::new(
+                            (x as u16, y as u16 + 1),
+                            items,
+                            measure,
+                            Rect::new(0, 0, self.size.0, self.size.1),
+                        ));
+                    }
                 }
             }
             Some(Press::ToggleResolved) => self.comments.resolved = !self.comments.resolved,

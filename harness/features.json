@@ -27454,5 +27454,68 @@
     "title": "Select a distant quoted passage across CRLF lines only in the requesting window (#173)",
     "test": "a_comment_in_a_state_window_selects_its_distant_wrapped_quote_in_that_window_only",
     "passes": true
+  },
+  {
+    "id": "state-comments-reply",
+    "milestone": 17,
+    "title": "Keep a reply local to one window until submitted and send it once (#449)",
+    "test": "a_state_reply_stays_local_until_enter_and_never_types_in_the_document",
+    "passes": true
+  },
+  {
+    "id": "state-comments-draft-changed",
+    "milestone": 17,
+    "title": "Keep unsent words available to copy when another window changes the comment (#449)",
+    "test": "a_changed_comment_keeps_an_unsent_state_reply_available_to_copy",
+    "passes": true
+  },
+  {
+    "id": "state-comments-edit",
+    "milestone": 17,
+    "title": "Save edits to the words and category on the intended comment (#449)",
+    "test": "a_state_comment_edit_changes_only_its_original_thread",
+    "passes": true
+  },
+  {
+    "id": "state-comments-reconnect",
+    "milestone": 17,
+    "title": "Preserve a draft through reconnection without resubmitting it (#449)",
+    "test": "reconnecting_keeps_a_state_reply_for_copying_but_never_submits_it_again",
+    "passes": true
+  },
+  {
+    "id": "state-comments-reply-identity",
+    "milestone": 17,
+    "title": "Refuse an edit after a reply is replaced or belongs to someone else (#449)",
+    "test": "a_state_edit_of_a_reply_refuses_identical_replacement_words_and_other_authors",
+    "passes": true
+  },
+  {
+    "id": "state-comments-remote-draft",
+    "milestone": 17,
+    "title": "Keep replies to remote comments local and preserve posted words (#449)",
+    "test": "replying_on_a_remote_card_keeps_a_local_draft_and_never_rewrites_posted_words",
+    "passes": true
+  },
+  {
+    "id": "state-comments-draft-word",
+    "milestone": 17,
+    "title": "Select and copy a single word by double clicking in a reply (#449)",
+    "test": "double_click_on_a_word_in_a_state_reply_copies_only_that_word",
+    "passes": true
+  },
+  {
+    "id": "state-comments-draft-emoji",
+    "milestone": 17,
+    "title": "Complete an emoji name with Tab or a closing colon and leave pasted text intact (#449)",
+    "test": "a_state_comment_completes_an_emoji_name_only_while_typing",
+    "passes": true
+  },
+  {
+    "id": "state-comments-pending-draft",
+    "milestone": 17,
+    "title": "Keep words typed while a reply is being saved (#449)",
+    "test": "typing_during_a_state_reply_save_keeps_the_new_words_for_copying",
+    "passes": true
   }
 ]

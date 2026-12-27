@@ -1682,6 +1682,41 @@ pub fn wrap_spans(text: &str, width: f32, measure: &dyn Measure) -> Vec<(usize, 
 }
 
 /// What the button that sends a comment being written says: what sending it does.
+impl Draft {
+    /// A reply, or a revision of the reviewer's own words on this card.
+    pub fn on_card(thread: &Thread, mode: cellix_wire::comments::Write) -> Option<Self> {
+        use cellix_wire::comments::Write;
+        let (reply, words) = match mode {
+            Write::Reply if !thread.resolved => (None, String::new()),
+            Write::Edit if thread.by() == YOU && thread.suggested_by.is_empty() => {
+                (None, thread.text.clone())
+            }
+            Write::EditReply(index) => {
+                let n = index as usize;
+                let reply = thread.replies.get(n).filter(|r| r.author == YOU)?;
+                (Some(n), reply.text.clone())
+            }
+            _ => return None,
+        };
+        Some(Self {
+            thread: Some(thread.id),
+            file: String::new(),
+            line: 0,
+            quote: String::new(),
+            copy: (0, 0),
+            basis: None,
+            selection: String::new(),
+            text: TextBox::new(words),
+            ask: false,
+            code: false,
+            about: None,
+            editing: mode != Write::Reply,
+            reply,
+            kind: thread.kind.clone(),
+        })
+    }
+}
+
 /// On a remote doc what's written is kept here as a draft, which its own Post sends later.
 fn send_label(draft: &Draft, remote: bool) -> &'static str {
     match (draft.thread, draft.editing, draft.ask) {
@@ -1757,11 +1792,13 @@ fn draft_lines(draft: &Draft, view: View, width: f32, measure: &dyn Measure, out
     out.push(Line::Pad);
     out.push(Line::Tools);
     let found = suggested(draft, view);
-    out.push(if found.is_empty() {
-        Line::Hint
-    } else {
-        Line::Suggest(found)
-    });
+    let hint = found.is_empty() || view.draft_hint.is_some();
+    if !found.is_empty() {
+        out.push(Line::Suggest(found));
+    }
+    if hint {
+        out.push(Line::Hint);
+    }
     // Its kind, picked rather than typed, for a comment and not for a reply.
     if draft.thread.is_none() || (draft.editing && draft.reply.is_none()) {
         let mut row = Vec::new();
@@ -2213,6 +2250,10 @@ pub struct View<'a> {
     /// The emoji that stand under a comment being written. None where the screen can't
     /// draw them, and then names between colons stay as they're typed too.
     pub quick: Option<[&'static str; 8]>,
+    /// This client has no separate emoji or picture picker.
+    pub quick_only: bool,
+    /// Replaces the send hint and hides Send while a draft cannot be submitted.
+    pub draft_hint: Option<&'static str>,
     /// The pictures comments name, where the screen shows pictures: each stands on its card
     /// under the words, in place of its name among them. Without them a name is a link.
     pub pictures: Option<&'a Pictures>,
@@ -2297,6 +2338,7 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
     )
         .hash(&mut hasher);
     (view.changes, view.compact).hash(&mut hasher);
+    view.draft_hint.hash(&mut hasher);
     view.send.hash(&mut hasher);
     // How long ago says something new each minute, where any comment says when it was made.
     let dated = threads
@@ -2457,6 +2499,8 @@ impl Default for View<'_> {
             send: None,
             now: 0,
             quick: Some(crate::emoji::QUICK),
+            quick_only: false,
+            draft_hint: None,
             pictures: None,
             laid: None,
             edge: 0.0,
@@ -2521,6 +2565,16 @@ const TOOL_GAP: u16 = 1;
 /// the picture's button either way.
 fn tools(area: Rect, view: View, measure: &dyn Measure) -> Vec<(Tool, u16)> {
     let (x, width) = tools_from(area, view, measure);
+    if view.quick_only {
+        let count = if view.quick.is_some() {
+            (width / TOOL).min(8)
+        } else {
+            0
+        };
+        return (0..count)
+            .map(|i| (Tool::Quick(usize::from(i)), x + TOOL * i))
+            .collect();
+    }
     if view.quick.is_none() {
         return vec![(Tool::Picture, x)];
     }
@@ -3441,6 +3495,14 @@ pub fn order_button(
     let index = all.iter().position(|line| matches!(line, Line::Sort(_)))?;
     let row = area.y + index.checked_sub(top)? as u16;
     Some((head(area), row, control_drop(&all, index, measure)))
+}
+
+/// The row holding a draft's caret, counted from the top of the list.
+pub(crate) fn draft_row(area: Rect, shown: Shown, measure: &dyn Measure) -> Option<usize> {
+    let width = text_width(area, shown.4, measure);
+    lines(shown, width, measure)
+        .iter()
+        .position(|line| matches!(line, Line::Input(_, Some(_), _, _)))
 }
 
 /// The row of the buttons that send or drop what's being written, the first at or under
@@ -4597,9 +4659,13 @@ pub fn hit(
             Some(Hit::Open(*id))
         }
         Line::Send(_, label) => {
-            let pressed = row_of(area, &[label, CANCEL], measure)
-                .into_iter()
-                .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
+            let pressed = row_of(
+                area,
+                &[label, CANCEL][usize::from(view.draft_hint.is_some())..],
+                measure,
+            )
+            .into_iter()
+            .find(|(_, cells, at)| on_button(fine_x, (cells, *at), nudge));
             match pressed?.0 {
                 CANCEL => Some(Hit::Cancel),
                 _ => Some(Hit::Send),
@@ -5499,7 +5565,7 @@ pub fn draw(
                 } else {
                     usual.to_string()
                 };
-                let hint = pointed.unwrap_or(&usual);
+                let hint = view.draft_hint.or(pointed).unwrap_or(&usual);
                 grid.label_at(a.text, text_x, y, hint, inner_dim, right, SMALL);
             }
             Line::Empty(resolved) => {
@@ -6200,7 +6266,11 @@ pub fn draw(
             }
             Line::Send(_, label) => {
                 // What's being written is the one thing under way, so its button is filled.
-                for (name, cells, x) in row_of(area, &[label, CANCEL], measure) {
+                for (name, cells, x) in row_of(
+                    area,
+                    &[label, CANCEL][usize::from(view.draft_hint.is_some())..],
+                    measure,
+                ) {
                     let on_it = on_its_button(y, &cells, x, nudge);
                     let main = name != CANCEL;
                     let fill = if main {

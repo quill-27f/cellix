@@ -6942,6 +6942,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   On narrow screens the selected card expands in place. On 1.65 a press
   on a web link, Resolve or Reopen names the thread revision. The server
   checks the sent and current text before acting.
+  Since 1.66, a reply or edit stays in the window until the person submits
+  it. The server checks the original card, the identity of each reply and
+  whether the words can still be edited. A reply to a remote comment stays
+  a local draft. Only an explicit success for this submission clears the
+  editor, and only if the words and category still match. Reconnecting
+  leaves the draft available to copy and never resends it.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

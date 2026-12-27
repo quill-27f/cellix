@@ -9555,8 +9555,20 @@ impl App {
     }
 
     fn finish_draft_now(&mut self, draft: Draft) {
-        let text = draft.text.trim().to_string();
         let pick = self.pdf_pick.take();
+        let answering = if draft.thread.is_some() && !draft.editing && !draft.text.trim().is_empty()
+        {
+            self.answering.take()
+        } else {
+            None
+        };
+        self.write_draft(draft, pick, answering);
+    }
+
+    /// The caller supplies its own pending question and PDF selection.
+    /// A state window must never take either from a frame window's draft.
+    fn write_draft(&mut self, draft: Draft, pick: Option<PickedAt>, answering: Option<(u32, u64)>) {
+        let text = draft.text.trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -9607,7 +9619,7 @@ impl App {
                         thread.told = Some(thread.replies.len());
                     }
                 }
-                if let Some((_, answer)) = self.answering.take().filter(|(to, _)| *to == id)
+                if let Some((_, answer)) = answering.filter(|(to, _)| *to == id)
                     && (self.reply_waiting(id)).is_some_and(|(waits, _)| waits == answer)
                 {
                     self.read_answer(&reply_key(id), answer);
@@ -23333,6 +23345,8 @@ impl App {
             compact: self.comments_compact(),
             now: cellix_review::threads::now(),
             quick: self.quick_emoji(),
+            quick_only: false,
+            draft_hint: None,
             pictures: self
                 .view
                 .measure
