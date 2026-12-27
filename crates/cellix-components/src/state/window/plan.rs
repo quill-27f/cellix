@@ -7,7 +7,7 @@ use cellix_wire::setup::Mode;
 use cellix_wire::state::{Action, Plan, PlanDecision};
 use cellix_wire::{Input, Key, MouseKind};
 
-use super::{Out, QUESTION_WAIT, Replica, Window};
+use super::{LinkPick, Out, QUESTION_WAIT, Replica, Window};
 use crate::{field::TextBox, measures, palette};
 
 #[derive(Debug, Clone, Copy)]
@@ -16,6 +16,7 @@ enum Button {
     Choose(Mode),
     Approve,
     Back,
+    Machines,
 }
 
 #[derive(Debug, Default)]
@@ -31,10 +32,14 @@ pub(super) struct Bar {
     draft_for: Option<Plan>,
     prompt_drawn: bool,
     prompt_shown: bool,
+    remote: bool,
+    pub(super) choosing: Option<u64>,
+    machines: Option<Vec<(String, String)>>,
 }
 
 impl Bar {
-    pub fn take(&mut self, plan: Option<&Plan>) {
+    pub fn take(&mut self, plan: Option<&Plan>, minor: u16) {
+        self.remote = minor >= cellix_wire::state::PLAN_MACHINE_SINCE;
         if self.pending.as_ref() != plan {
             self.unseen();
             self.pending = plan.cloned();
@@ -88,11 +93,12 @@ impl Window {
         if self.file() != Some(plan.document) {
             return 3;
         }
-        if plan.preview.is_some() {
+        let rows = if plan.preview.is_some() {
             if width < 72 { 9 } else { 7 }
         } else {
             4
-        }
+        };
+        rows + u16::from(self.plan.remote && width < 44)
     }
 
     fn plan_area(&self) -> Rect {
@@ -187,7 +193,7 @@ impl Window {
                 let width = f32::from(right - x);
                 let lines =
                     measures::wrap_words(words, width, &|s| measure.width(s, Default::default()));
-                let compact = area.h == 9;
+                let compact = area.w < 72;
                 let rows = if compact { 2 } else { 1 };
                 complete = lines.len() <= rows;
                 for (i, line) in lines.iter().take(rows).enumerate() {
@@ -231,7 +237,19 @@ impl Window {
                 end.saturating_sub(measures::button_cells(label, measure).chars().count() as u16)
             };
             let approve = left("Approve", right);
-            let back = left("Send back", approve.saturating_sub(2));
+            let together = self.plan.remote && area.w >= 44;
+            let on = left(
+                "Approve on…",
+                if together {
+                    approve.saturating_sub(2)
+                } else {
+                    right
+                },
+            );
+            let back = left(
+                "Send back",
+                (if together { on } else { approve }).saturating_sub(2),
+            );
             if back < x {
                 grid.label(x, row, "Widen to review the plan", dim, right);
                 return;
@@ -245,6 +263,15 @@ impl Window {
                 grid.label(x, row, &count, dim, back - 2);
             }
             add("Send back", back, row, Button::Back, false);
+            if self.plan.remote {
+                add(
+                    "Approve on…",
+                    on,
+                    if together { row } else { row - 1 },
+                    Button::Machines,
+                    false,
+                );
+            }
             add("Approve", approve, row, Button::Approve, true);
             // Keep the already presented request while filtering the palette.
             // A replacement under it starts with no presentation time.
@@ -305,6 +332,13 @@ impl Window {
                     return Some(self.watch(replica));
                 }
             }
+            Some(Button::Machines) => {
+                let out = self.answer_plan(replica, PlanDecision::Machines);
+                if !out.is_empty() {
+                    self.plan.choosing = Some(self.serial);
+                }
+                return Some(out);
+            }
             Some(Button::Choose(mode)) => {
                 self.side.focused = false;
                 self.plan.mode = Some(mode);
@@ -350,6 +384,107 @@ impl Window {
                 ms: ms.min(u32::MAX as u128) as u32,
             },
         )
+    }
+
+    pub(super) fn take_machines(
+        &mut self,
+        replica: &Replica,
+        applied: &crate::state::replica::Applied,
+    ) {
+        let Some(serial) = self.plan.choosing else {
+            return;
+        };
+        if applied.snapshot || self.plan.pending != replica.shell.plan {
+            self.close_machines();
+        } else if let Some(reply) = &applied.plan_machines
+            && reply.serial == serial
+        {
+            self.plan.machines = Some(reply.machines.clone());
+            self.plan.since = None;
+        } else if replica.through >= serial && self.menu.is_none() && self.plan.machines.is_none() {
+            self.close_machines();
+        }
+    }
+
+    pub(super) fn close_machines(&mut self) {
+        if self.plan.choosing.take().is_some() {
+            self.menu = None;
+            self.plan.machines = None;
+            self.plan.unseen();
+        }
+    }
+
+    pub(super) fn machine_menu(&mut self, measure: &dyn Measure, clear: bool) {
+        use crate::menu::{Item, Menu};
+        let Some(serial) = self.plan.choosing else {
+            return;
+        };
+        let Some((spot, _)) = self
+            .plan
+            .hits
+            .iter()
+            .find(|(_, button)| matches!(button, Button::Machines))
+        else {
+            self.close_machines();
+            return;
+        };
+        if !clear || !self.plan.drawn {
+            self.close_machines();
+            return;
+        }
+        let Some(machines) = self.plan.machines.take() else {
+            self.plan.drawn &= self.menu.is_some();
+            return;
+        };
+        let x = spot.x;
+        let mut items: Vec<_> = machines
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, address))| {
+                let detail = name != address;
+                let item = Item::new(
+                    name,
+                    LinkPick::Machine {
+                        serial,
+                        index: index as u32,
+                    },
+                );
+                if detail { item.detail(address) } else { item }
+            })
+            .collect();
+        if items.is_empty() {
+            items.push(Item::words_only(
+                "Add a machine in Desktop or ~/.ssh/config",
+            ));
+        }
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let bounds = Menu::new((x, 0), items.clone(), measure, screen).area();
+        // Keep the menu close to the button wherever the space above it
+        // is free. Leave the author and the team preview readable.
+        let bar = self.plan_area();
+        let beside_title = self.plan.pending.as_ref().is_some_and(|p| {
+            let title = format!("{} is waiting on this plan", p.author);
+            p.preview.is_none()
+                && f32::from(bounds.x.saturating_sub(bar.x + 4))
+                    >= measure.width(&title, Default::default())
+        });
+        let bottom = if beside_title { spot.y } else { bar.y };
+        let y = bottom.saturating_sub(bounds.h).max(1);
+        let mut menu = Menu::new((x, y), items, measure, screen);
+        menu.over(f32::from(x), measure, screen);
+        self.menu = Some(menu);
+    }
+
+    pub(super) fn choose_machine(
+        &mut self,
+        replica: &Replica,
+        serial: u64,
+        index: u32,
+    ) -> Vec<Out> {
+        if self.plan.choosing != Some(serial) {
+            return Vec::new();
+        }
+        self.answer_plan(replica, PlanDecision::On { serial, index })
     }
 
     fn feedback_area(&self) -> (Rect, Rect) {

@@ -574,6 +574,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.close_machines();
             self.plan.unseen();
         }
         let shown: Vec<bool> = (self.panes.iter())
@@ -597,8 +598,9 @@ impl Window {
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
+        self.take_machines(replica, applied);
         if applied.shell {
-            self.plan.take(replica.shell.plan.as_ref());
+            self.plan.take(replica.shell.plan.as_ref(), replica.minor);
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
             for (i, pane) in self.panes.iter_mut().enumerate() {
                 pane.keep(&open);
@@ -929,8 +931,8 @@ impl Window {
         let floats = question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
-            || self.discard_prompt()
-            || self.menu.is_some();
+            || self.discard_prompt();
+        let floats = floats || (self.menu.is_some() && self.plan.choosing.is_none());
         if over != Some(Over::Review) || floats {
             self.review.read.drew(None);
         }
@@ -1075,6 +1077,7 @@ impl Window {
             crate::suggest::draw(grid, area, list, self.hover, &theme);
             self.hits.insert(0, (area, Hit::Suggest));
         }
+        self.machine_menu(measure, !floats);
         // A link's menu, over everything but the palette and the question, as on frames.
         if let Some(menu) = &self.menu {
             menu.draw(grid, menu.pointer, &theme);
@@ -1260,7 +1263,7 @@ impl Window {
             self.palette.paste(line);
         } else if let Some(field) = &mut self.go_to {
             field.insert(line);
-        } else if self.menu.is_some() {
+        } else if self.menu.is_some() || self.plan.choosing.is_some() {
             // A pasted letter must not choose a menu item either.
             return Vec::new();
         } else if self.opening_setup.is_some() {
@@ -1339,6 +1342,29 @@ impl Window {
         if self.go_to.is_some() {
             self.go_to_input(replica, input, measure);
             return self.watch(replica);
+        }
+        if self.plan.choosing.is_some() {
+            if self.menu.is_none() {
+                if matches!(
+                    input,
+                    Input::Key { key: Key::Esc, .. }
+                        | Input::Mouse {
+                            kind: MouseKind::Left,
+                            ..
+                        }
+                ) {
+                    self.close_machines();
+                }
+                return Vec::new();
+            }
+            if matches!(input, Input::Key { repeat: true, .. }) {
+                return Vec::new();
+            }
+            let out = self.menu_input(replica, input).unwrap_or_default();
+            if self.menu.is_none() {
+                self.close_machines();
+            }
+            return out;
         }
         // A link's menu takes every key and press while it's open.
         if let Some(mut out) = self.menu_input(replica, input) {

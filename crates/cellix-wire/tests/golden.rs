@@ -869,7 +869,7 @@ fn golden_program() -> Vec<Either> {
             target: plan.document,
             revision: plan.revision,
             action: Action::Plan {
-                seen: Box::new(plan),
+                seen: Box::new(plan.clone()),
                 decision: cellix_wire::state::PlanDecision::Approve(Some(
                     cellix_wire::setup::Mode::Team,
                 )),
@@ -901,6 +901,41 @@ fn golden_program() -> Vec<Either> {
             action: Action::Port {
                 row: port,
                 action: cellix_wire::ports::PortAction::Stop,
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 22,
+            target: plan.document,
+            revision: plan.revision,
+            action: Action::Plan {
+                seen: Box::new(plan.clone()),
+                decision: cellix_wire::state::PlanDecision::Machines,
+                ms: 460,
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 23,
+            seq: 24,
+            through: 22,
+            changes: vec![Change::PlanMachines {
+                serial: 22,
+                machines: vec![("builder".into(), "dev@build".into())],
+            }],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 23,
+            target: plan.document,
+            revision: plan.revision,
+            action: Action::Plan {
+                seen: Box::new(plan),
+                decision: cellix_wire::state::PlanDecision::On {
+                    serial: 22,
+                    index: 0,
+                },
+                ms: 620,
             },
         })),
     ]

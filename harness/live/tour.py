@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 922 if CELLS else 946
+SCENES_IN_ALL = 926 if CELLS else 950
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1762,7 +1762,8 @@ def handoff_scenes(scratch):
     tab's menu with Review Changes from it and Move to This Machine, and the tab after Cellix opened again,
     not connected, to reconnect."""
     names = ["300-state-plan-ready", "300-state-plan-other", "300-state-plan-feedback",
-             "300-plan-run-on", "301-plan-run-on-menu", "302-agent-on-machine",
+             "301-state-plan-run-on", "301-state-plan-run-on-light", "301-state-plan-compact",
+             "302-state-agent-on-machine", "300-plan-run-on", "301-plan-run-on-menu", "302-agent-on-machine",
              "303-agent-on-machine-menu", "304-not-connected"]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(n in only.split(",") for n in names):
@@ -1775,13 +1776,20 @@ def handoff_scenes(scratch):
     pending = [*waiting[:2], ["until", "Review plan"], ["wait", 0.5]]
     ready = [*pending, ["click", *ON("Review plan")], ["until", "Send back"], ["wait", 0.6]]
     feedback = [*ready, ["click", *ON("Send back")], ["until", "What should change?"], ["keys", "Check the filename"], ["wait", 0.5]]
+    choose = [*ready, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.5]]
+    receive = [*choose, ["click", *ON("build-box", 1, 0, -1)], ["until", "Editing src/relay.rs"],
+               ["until", "build-box · Cl"], ["wait", 0.6]]
     for name, steps, extra in [
         ("300-state-plan-other", pending, {}),
         ("300-state-plan-ready", ready, {"background": "eff1f5"}),
         ("300-state-plan-feedback", feedback, {}),
+        ("301-state-plan-run-on", choose, {}),
+        ("301-state-plan-run-on-light", choose, {"background": "eff1f5"}),
+        ("301-state-plan-compact", choose, {"size": "64x34"}),
+        ("302-state-agent-on-machine", receive, {}),
     ]:
         env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": "on"}
-        shoot(name, steps, "src/relay.rs", cwd=relay, size="150x44", env=env, **extra)
+        shoot(name, steps, "src/relay.rs", cwd=relay, size=extra.pop("size", "150x44"), env=env, **extra)
     shoot("300-plan-run-on", waiting, "src/relay.rs", cwd=relay, size="150x44", **space)
     menu = [*waiting, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.4]]
     shoot("301-plan-run-on-menu", menu, "src/relay.rs", cwd=relay, size="150x44", **space)

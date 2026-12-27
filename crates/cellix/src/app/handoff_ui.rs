@@ -20,7 +20,7 @@ const STILL_SENDING: &str = "Still reaching the other machine: wait a moment";
 impl App {
     /// The machines work can go to: the person's, as Cellix Desktop and their SSH
     /// configuration name them.
-    pub(super) fn machines(&self) -> Vec<Machine> {
+    pub(crate) fn machines(&self) -> Vec<Machine> {
         if let Some(known) = &self.known_machines {
             return known.clone();
         }
@@ -149,6 +149,34 @@ impl App {
         let text = (plan.edited.clone())
             .or_else(|| std::fs::read_to_string(&path).ok())
             .unwrap_or_default();
+        self.send_plan_to(link, plan, text, None);
+    }
+
+    /// The link comes from the machine offered by the server, never from
+    /// words sent by the client. Keep the bytes checked at approval, too.
+    pub(crate) fn state_run_plan_on(
+        &mut self,
+        seen: &cellix_wire::state::Plan,
+        machine: Machine,
+        opened: std::sync::mpsc::Sender<cellix_wire::state::ObjectId>,
+    ) -> Result<(), String> {
+        let disk = self.state_checked_plan(seen)?;
+        if self.machines().iter().find(|m| m.name == machine.name) != Some(&machine) {
+            return Err("The machine changed. Choose it again".into());
+        }
+        let plan = self.plan_sent_with(Some(&disk));
+        let text = plan.edited.clone().unwrap_or(disk);
+        self.send_plan_to(Link::new(machine), plan, text, Some(opened));
+        Ok(())
+    }
+
+    fn send_plan_to(
+        &mut self,
+        link: Link,
+        plan: PlanSent,
+        text: String,
+        opened: Option<std::sync::mpsc::Sender<cellix_wire::state::ObjectId>>,
+    ) {
         let program = self.plan_program();
         let root = self.workspace.root().to_path_buf();
         let home = crate::settings::home();
@@ -162,9 +190,18 @@ impl App {
             let sent = link.send(&header, &[]);
             Box::new(move |app: &mut App| match sent {
                 Ok(answer) => {
+                    let current = app.plan.as_ref().map(|p| p.request) == plan.request;
                     let said = app.plan_went_elsewhere(plan, &there, &name, &answer.notes);
                     let away = handoff::away_of(&link, program, &answer);
-                    app.open_away_tab(&name, away);
+                    if let Some(opened) = opened {
+                        if let Some(index) = app.start_away_tab(&name, away, false)
+                            && current
+                        {
+                            let _ = opened.send(app.dock.sessions[index].object);
+                        }
+                    } else {
+                        app.open_away_tab(&name, away);
+                    }
                     app.say(said);
                 }
                 Err(why) => app.say(format!("{why} The plan still waits here.")),
@@ -175,6 +212,10 @@ impl App {
     /// A tab showing the agent `away` says runs on another machine, over SSH, named `name` as
     /// that agent's tab is. Gives its place.
     pub(super) fn open_away_tab(&mut self, name: &str, away: Away) -> Option<usize> {
+        self.start_away_tab(name, away, true)
+    }
+
+    fn start_away_tab(&mut self, name: &str, away: Away, frame: bool) -> Option<usize> {
         let link = Link::new(Machine {
             name: away.machine.clone(),
             destination: away.destination.clone(),
@@ -184,10 +225,14 @@ impl App {
         member.kind = away.program.clone();
         member.away = Some(away);
         let root = self.workspace.root().to_path_buf();
-        self.dock.open = true;
+        if frame {
+            self.dock.open = true;
+        }
         match self.spawn_session(name, &argv, &[], &root, Some(member)) {
             Ok(index) => {
-                self.show_started_session(name, index);
+                if frame {
+                    self.show_started_session(name, index);
+                }
                 Some(index)
             }
             Err(e) => {

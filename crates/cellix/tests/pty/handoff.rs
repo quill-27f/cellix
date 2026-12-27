@@ -222,36 +222,7 @@ fn a_plan_runs_on_another_machine_from_where_it_was_approved() {
         ("XDG_CACHE_HOME", cache.as_path()),
         ("TMUX", Path::new("")),
     ];
-    let mut screen = Screen::start_with(&root, &["hello.txt"], &env);
-    screen.wait_for("hello from a file");
-    // The agent here sends its plan, and waits for the verdict.
-    let waiting = machines
-        .cellix(&["plan", "plan.md"])
-        .stdout(std::process::Stdio::piped())
-        .spawn()
-        .unwrap();
-    screen.wait_for("Approve on…");
-    press(&mut screen, "Approve on…");
-    screen.wait_for("box");
-    press(&mut screen, "box");
-    screen.wait_for("stand-in claude on box");
-    let said = machines.wait_remote_args("claude", "Carry out the approved plan");
-    assert!(said.contains(".cellix/plans/001.md"), "{said}");
-    let plan = std::fs::read_to_string(machines.remote_project().join(".cellix/plans/001.md"));
-    assert!(plan.unwrap().contains("Write remote-note.txt."));
-    // The agent here was answered: approved, sent, not to be done here.
-    let verdict = waiting.wait_with_output().unwrap();
-    let words = String::from_utf8_lossy(&verdict.stdout);
-    assert!(!verdict.status.success(), "{words}");
-    assert!(words.contains("Approved, and sent to box"), "{words}");
-    assert!(
-        root.join(".cellix/plans/001.md").is_file(),
-        "kept here as approved"
-    );
-    screen.wait_for("box · Cl");
-    // What's typed in the tab reaches the agent there.
-    screen.send(b"hello there\r");
-    screen.wait_for("got: hello there");
+    let mut screen = approve_on_box(&machines, &env, false);
     screen.send(b"change\r");
     screen.wait_for("made the change");
     assert!(machines.remote_project().join("remote-note.txt").is_file());
@@ -277,6 +248,80 @@ fn a_plan_runs_on_another_machine_from_where_it_was_approved() {
     again.send(b"still there\r");
     again.wait_for("got: still there");
     quit_stopping(&mut again);
+}
+
+/// The state window keeps its own tab selected until the person opens
+/// the plan. Only the requesting window should switch to the new terminal.
+#[test]
+fn the_state_plan_menu_sends_the_reviewed_text_and_opens_the_remote_terminal() {
+    let machines = Machines::new();
+    let root = machines.project();
+    std::fs::write(
+        root.join("plan.md"),
+        "# Add a note\n\nWrite remote-note.txt.\n",
+    )
+    .unwrap();
+    let path = machines.path();
+    let cache = PathBuf::from(super::test_cache(&root));
+    let env = [
+        ("HOME", machines.local.path()),
+        ("PATH", path.as_path()),
+        ("XDG_CACHE_HOME", cache.as_path()),
+        ("TMUX", Path::new("")),
+        ("CELLIX_STATE", Path::new("on")),
+    ];
+    let mut screen = approve_on_box(&machines, &env, true);
+    quit_stopping(&mut screen);
+}
+
+fn approve_on_box(machines: &Machines, env: &[(&str, &Path)], state: bool) -> Screen {
+    let root = machines.project();
+    let mut screen = Screen::start_with(&root, &["hello.txt"], env);
+    screen.wait_for("hello from a file");
+    // The agent here sends its plan, and waits for the verdict.
+    let waiting = machines
+        .cellix(&["plan", "plan.md"])
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    if state {
+        screen.wait_for("Review plan");
+        press(&mut screen, "Review plan");
+    }
+    screen.wait_for("Approve on…");
+    if state {
+        std::thread::sleep(Duration::from_millis(350));
+    }
+    press(&mut screen, "Approve on…");
+    screen.wait_for("box");
+    if state {
+        std::thread::sleep(Duration::from_millis(350));
+    }
+    press(&mut screen, "box");
+    screen.wait_for("stand-in claude on box");
+    let said = machines.wait_remote_args("claude", "Carry out the approved plan");
+    assert!(said.contains(".cellix/plans/001.md"), "{said}");
+    let plan = std::fs::read_to_string(machines.remote_project().join(".cellix/plans/001.md"));
+    assert!(plan.unwrap().contains("Write remote-note.txt."));
+    // The agent here was answered: approved, sent, not to be done here.
+    let verdict = waiting.wait_with_output().unwrap();
+    let words = String::from_utf8_lossy(&verdict.stdout);
+    assert!(!verdict.status.success(), "{words}");
+    assert!(words.contains("Approved, and sent to box"), "{words}");
+    assert!(
+        root.join(".cellix/plans/001.md").is_file(),
+        "kept here as approved"
+    );
+    // State windows on this PTY use the basic console's ASCII controls.
+    screen.wait_for(if state {
+        "box . Claude Code"
+    } else {
+        "box · Cl"
+    });
+    // What's typed in the tab reaches the agent there.
+    screen.send(b"hello there\r");
+    screen.wait_for("got: hello there");
+    screen
 }
 
 /// Quits, stopping what runs here where it asks.

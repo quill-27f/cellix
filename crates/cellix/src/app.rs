@@ -21485,9 +21485,13 @@ impl App {
 
     /// The waiting plan as it's sent to run elsewhere now, for `plan_went_elsewhere`.
     fn plan_sent(&self) -> PlanSent {
+        self.plan_sent_with(None)
+    }
+
+    fn plan_sent_with(&self, checked: Option<&str>) -> PlanSent {
         PlanSent {
             request: self.plan.as_ref().map(|plan| plan.request),
-            edited: self.plan_as_approved(),
+            edited: self.plan_as_approved_with(checked),
             went: self.plan_answers(),
         }
     }
@@ -21551,6 +21555,10 @@ impl App {
     /// the comments made on it after it, so the agent has them before the work, not after it.
     /// None where it stands as the agent sent it.
     pub(super) fn plan_as_approved(&self) -> Option<String> {
+        self.plan_as_approved_with(None)
+    }
+
+    fn plan_as_approved_with(&self, checked: Option<&str>) -> Option<String> {
         let path = self.plan.as_ref().map(|p| p.path.as_path());
         let edited = self
             .editors
@@ -21561,7 +21569,9 @@ impl App {
         if notes.is_empty() {
             return edited;
         }
-        let plan = edited.or_else(|| path.and_then(|p| std::fs::read_to_string(p).ok()));
+        let plan = edited
+            .or_else(|| checked.map(str::to_owned))
+            .or_else(|| path.and_then(|p| std::fs::read_to_string(p).ok()));
         Some(format!(
             "{}\n\n## Reviewer notes\n\n{notes}",
             plan.unwrap_or_default().trim_end()
@@ -54230,6 +54240,21 @@ chmod +x terminal-browser"#,
         let (reply, decision) = std::sync::mpsc::channel();
         app.serve(Request::Plan { path, reply });
         decision
+    }
+
+    #[test]
+    fn a_late_remote_approval_never_answers_a_new_request_for_the_same_file() {
+        let (dir, mut app) = project();
+        let first = pending_plan(&dir, &mut app);
+        let sent = app.plan_sent();
+        app.let_plan_go();
+        assert!(first.try_recv().is_err());
+        let next = pending_plan(&dir, &mut app);
+        let said = app.plan_went_elsewhere(sent, "box", "claude-1", &[]);
+        assert!(said.contains("isn't waiting"), "{said}");
+        assert!(next.try_recv().is_err());
+        app.run(Command::ApprovePlan);
+        assert_eq!(next.try_recv(), Ok(Decision::Approve(None)));
     }
 
     /// Two agents in one project can each wait on a plan. The second waits its turn and

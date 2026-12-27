@@ -285,12 +285,10 @@ impl App {
 
     /// The plan is shared. Each window must answer what it saw, even when a
     /// second request names the same file or another window edited it.
-    pub(crate) fn state_decide_plan(
+    pub(crate) fn state_checked_plan(
         &mut self,
         seen: &cellix_wire::state::Plan,
-        decision: cellix_wire::state::PlanDecision,
-    ) -> Result<(), String> {
-        use cellix_wire::state::PlanDecision;
+    ) -> Result<String, String> {
         if self.state_plan().as_ref() != Some(seen) || self.handing_off() {
             return Err("The plan changed or was answered. Check it again".into());
         }
@@ -304,14 +302,28 @@ impl App {
         {
             return Err("The plan changed on disk or is still loading. Check it again".into());
         }
+        Ok(disk)
+    }
+
+    pub(crate) fn state_decide_plan(
+        &mut self,
+        seen: &cellix_wire::state::Plan,
+        decision: cellix_wire::state::PlanDecision,
+    ) -> Result<(), String> {
+        use cellix_wire::state::PlanDecision;
+        let disk = self.state_checked_plan(seen)?;
+        let path = &self.plan.as_ref().unwrap().path;
         let answer = match decision {
+            PlanDecision::Machines | PlanDecision::On { .. } => {
+                return Err("Check the machine before approving".into());
+            }
             PlanDecision::Approve(mode) => {
                 match (mode, &seen.preview) {
                     (Some(mode), Some(_)) => self.fanout.mode = mode,
                     (None, None) => {}
                     _ => return Err("Check how the plan will run before approving".into()),
                 }
-                Decision::Approve(self.plan_as_approved())
+                Decision::Approve(self.plan_as_approved_with(Some(&disk)))
             }
             PlanDecision::SendBack(note) => Decision::SendBack(self.plan_feedback(path, &note)),
         };

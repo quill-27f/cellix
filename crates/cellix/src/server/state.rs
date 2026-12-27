@@ -138,6 +138,7 @@ pub(super) struct Link {
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     plans: bool,
+    remote_plan: Option<RemotePlan>,
     ports: bool,
     /// Its client sends, with a Settings press on a row named by place, the revision of the
     /// list it painted (1.43): one from before can't, and its such presses are refused.
@@ -158,6 +159,21 @@ pub(super) struct Link {
     pub replaces: bool,
     /// Its last such ask that the language server hasn't answered yet.
     symbols_owed: Option<SymbolsOwed>,
+}
+
+/// Both the menu and the tab opened by an answer belong to one connection.
+/// Dropping the connection drops the right to select a row or take focus.
+#[derive(Debug, Default)]
+struct RemotePlan {
+    offered: Option<PlanOffer>,
+    opened: Option<std::sync::mpsc::Receiver<ObjectId>>,
+}
+
+#[derive(Debug)]
+struct PlanOffer {
+    serial: u64,
+    seen: Box<cellix_wire::state::Plan>,
+    machines: Vec<crate::handoff::Machine>,
 }
 
 /// What a batch says of the pages: each open or gone, or nothing of it.
@@ -517,6 +533,9 @@ impl Link {
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
+        if minor >= cellix_wire::state::PLAN_MACHINE_SINCE {
+            new.remote_plan = Some(RemotePlan::default());
+        }
         new.ports = minor >= cellix_wire::state::PORTS_SINCE;
         new.compass_opens = minor >= COMPASS_OPEN_MINOR;
         new.replaces = minor >= REPLACE_MINOR;
@@ -561,6 +580,7 @@ impl Link {
             bindings: false,
             problems: false,
             plans: false,
+            remote_plan: None,
             ports: false,
             rows_checked: false,
             refusals_named: false,
@@ -886,6 +906,18 @@ impl Link {
     /// unapplied nothing goes, and it says it's still owed.
     pub fn due(&mut self, app: &App, shared: &mut Shared) -> (Vec<cellix_wire::ServerMsg>, bool) {
         use cellix_wire::ServerMsg;
+        if let Some(remote) = &mut self.remote_plan
+            && let Some(opened) = remote.opened.take()
+        {
+            match opened.try_recv() {
+                Ok(id) => self
+                    .programs
+                    .pending
+                    .push(Change::Opened { id, line: None }),
+                Err(std::sync::mpsc::TryRecvError::Empty) => remote.opened = Some(opened),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
         let mut out = Vec::new();
         if self.resync {
             let shell = self.shell_of(app);
@@ -1173,7 +1205,7 @@ impl Link {
                         "Review the current plan before answering".into(),
                     ))
                 } else {
-                    app.state_decide_plan(&seen, decision)
+                    self.plan_action(app, act.serial, seen, decision)
                         .map_err(|why| (Outcome::Conflict, why))
                 }
             }
@@ -1427,6 +1459,54 @@ impl Link {
                 correction: Some(why),
                 refused: None,
             });
+        }
+    }
+
+    fn plan_action(
+        &mut self,
+        app: &mut App,
+        serial: u64,
+        seen: Box<cellix_wire::state::Plan>,
+        decision: cellix_wire::state::PlanDecision,
+    ) -> Result<(), String> {
+        use cellix_wire::state::PlanDecision;
+        match (&mut self.remote_plan, decision) {
+            (Some(remote), PlanDecision::Machines) => {
+                app.state_checked_plan(&seen)?;
+                let machines = app.machines();
+                self.programs.pending.push(Change::PlanMachines {
+                    serial,
+                    machines: machines
+                        .iter()
+                        .map(|m| (m.name.clone(), m.destination.clone()))
+                        .collect(),
+                });
+                remote.offered = Some(PlanOffer {
+                    serial,
+                    seen,
+                    machines,
+                });
+                Ok(())
+            }
+            (
+                Some(remote),
+                PlanDecision::On {
+                    serial: offer,
+                    index,
+                },
+            ) => {
+                let machine = remote
+                    .offered
+                    .take()
+                    .filter(|o| o.serial == offer && o.seen == seen)
+                    .and_then(|o| o.machines.into_iter().nth(index as usize))
+                    .ok_or("Choose a machine again for this plan")?;
+                let (send, recv) = std::sync::mpsc::channel();
+                app.state_run_plan_on(&seen, machine, send)?;
+                remote.opened = Some(recv);
+                Ok(())
+            }
+            (_, local) => app.state_decide_plan(&seen, local),
         }
     }
 }

@@ -7192,6 +7192,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the person saw. A changed request invalidates an open palette choice or draft,
   including a second request for the same file. Manage shows each step and which
   roles are occupied while the terminal still reports idle.
+- **Approve on… (1.58).** Opening the menu asks the server for its configured
+  machines. The choice names a row of that window's last list for this exact
+  plan. The server checks the destination again and sends the reviewed text.
+  The local agent gets an answer only once the other agent has started and
+  only if the original request still waits. A reconnect drops the menu and
+  the right to bring that remote tab to the front.
 - **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
   of the pane with the keyboard, holding the selection's words where they're on one line. Its
   state and drawing are `cellix_components::find`, which the frame route draws through too, so

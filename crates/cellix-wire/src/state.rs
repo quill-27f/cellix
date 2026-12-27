@@ -73,6 +73,8 @@ pub const LAUNCHED_SINCE: u16 = 55;
 pub const PLAN_SINCE: u16 = 56;
 /// The window can subscribe to its own Ports list.
 pub const PORTS_SINCE: u16 = 57;
+/// Offer destinations for a plan to this window only.
+pub const PLAN_MACHINE_SINCE: u16 = 58;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -262,6 +264,13 @@ pub struct Plan {
 pub enum PlanDecision {
     Approve(Option<crate::setup::Mode>),
     SendBack(String),
+    /// Ask for the host's configured destinations (1.58).
+    Machines,
+    /// Index in the answer to this connection's Machines action (1.58).
+    On {
+        serial: u64,
+        index: u32,
+    },
 }
 
 /// The workspace's open documents and programs.
@@ -518,6 +527,11 @@ pub enum Change {
     /// A program opened for this window's action. Only typing held for that
     /// serial can go to the program. Since 1.55.
     Launched { id: ObjectId, serial: u64 },
+    /// Machine names and SSH destinations for the requesting window (1.58).
+    PlanMachines {
+        serial: u64,
+        machines: Vec<(String, String)>,
+    },
     /// Where Find found the words in a document at `revision`, for the `Search` this window
     /// asked last, and again each time the document changes until it asks for another
     /// (1.33). A regular expression that doesn't parse finds nothing, and `invalid` says why.

@@ -27202,5 +27202,40 @@
     "title": "Keep both forwarded addresses readable when the pointer rests over Stop in a narrow pane (#437)",
     "test": "the_stop_hint_leaves_the_next_forwarded_address_readable",
     "passes": true
+  },
+  {
+    "id": "state-plan-machine",
+    "milestone": 17,
+    "title": "Reject a machine whose destination changed since this window opened the menu (#444)",
+    "test": "a_remote_plan_choice_belongs_to_one_window_and_one_destination",
+    "passes": true
+  },
+  {
+    "id": "state-plan-machine-reconnect",
+    "milestone": 17,
+    "title": "Discard the offered destinations on reconnect or when another plan takes over (#444)",
+    "test": "reconnecting_or_replacing_a_plan_invalidates_the_machine_list",
+    "passes": true
+  },
+  {
+    "id": "state-plan-machine-visible",
+    "milestone": 17,
+    "title": "Hold keys away from the plan and require a visible machine choice (#444)",
+    "test": "the_machine_menu_waits_for_a_visible_choice_and_keeps_keys_out_of_the_plan",
+    "passes": true
+  },
+  {
+    "id": "state-plan-remote-terminal",
+    "milestone": 17,
+    "title": "Send the approved plan and type into the remote agent's terminal (#444)",
+    "test": "the_state_plan_menu_sends_the_reviewed_text_and_opens_the_remote_terminal",
+    "passes": true
+  },
+  {
+    "id": "plan-remote-late-answer",
+    "milestone": 17,
+    "title": "Leave a new request for the same file waiting after a late handoff (#297, #444)",
+    "test": "a_late_remote_approval_never_answers_a_new_request_for_the_same_file",
+    "passes": true
   }
 ]
