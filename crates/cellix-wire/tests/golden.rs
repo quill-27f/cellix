@@ -526,6 +526,7 @@ fn golden_tree() -> Vec<Either> {
                     programs: Vec::new(),
                     keybindings: Default::default(),
                     problems: (0, 0),
+                    plan: None,
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -587,6 +588,14 @@ fn golden_program() -> Vec<Either> {
     use cellix_wire::state::{
         Act, Action, Button, Change, Delta, Lines, Mark, Object, Outcome, ProgramTab, Question,
         Refused, Reply, Shell, Snapshot, Watch,
+    };
+    let plan = cellix_wire::state::Plan {
+        request: 91,
+        document: 45,
+        revision: 3,
+        author: "Codex".into(),
+        comments: 2,
+        preview: Some(("Steps 1 and 3".into(), cellix_wire::setup::Mode::Subagents)),
     };
     let head = Head {
         columns: 80,
@@ -833,6 +842,29 @@ fn golden_program() -> Vec<Either> {
             seq: 21,
             through: 18,
             changes: vec![Change::Launched { id: 42, serial: 18 }],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 21,
+            seq: 22,
+            through: 18,
+            changes: vec![Change::Shell(Shell {
+                plan: Some(plan.clone()),
+                ..Default::default()
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 19,
+            target: plan.document,
+            revision: plan.revision,
+            action: Action::Plan {
+                seen: Box::new(plan),
+                decision: cellix_wire::state::PlanDecision::Approve(Some(
+                    cellix_wire::setup::Mode::Team,
+                )),
+                ms: 425,
+            },
         })),
     ]
 }
@@ -2217,6 +2249,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         )]
         .into(),
         problems: (2, 5),
+        plan: None,
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(

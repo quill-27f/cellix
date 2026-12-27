@@ -262,7 +262,60 @@ impl App {
                 .map(|(name, keys)| (name.clone(), keys.clone()))
                 .collect(),
             problems: self.problem_counts(),
+            plan: self.state_plan(),
         }
+    }
+
+    fn state_plan(&self) -> Option<cellix_wire::state::Plan> {
+        let waiting = self.plan.as_ref()?;
+        let editor = self
+            .editors
+            .iter()
+            .find(|e| e.buffer.path() == Some(&waiting.path))?;
+        Some(cellix_wire::state::Plan {
+            request: waiting.request,
+            document: editor.object,
+            revision: editor.buffer.revision(),
+            author: self.agents.plan_author().unwrap_or("An agent").into(),
+            comments: self.plan_comments().len() as u32,
+            preview: self.plan_fan_words().map(|words| (words, self.fanout.mode)),
+        })
+    }
+
+    /// The plan is shared. Each window must answer what it saw, even when a
+    /// second request names the same file or another window edited it.
+    pub(crate) fn state_decide_plan(
+        &mut self,
+        seen: &cellix_wire::state::Plan,
+        decision: cellix_wire::state::PlanDecision,
+    ) -> Result<(), String> {
+        use cellix_wire::state::PlanDecision;
+        if self.state_plan().as_ref() != Some(seen) || self.handing_off() {
+            return Err("The plan changed or was answered. Check it again".into());
+        }
+        let path = &self.plan.as_ref().unwrap().path;
+        let buffer = self.state_buffer(seen.document).unwrap();
+        let disk =
+            std::fs::read_to_string(path).map_err(|_| "The plan cannot be read. Check it again")?;
+        if buffer.incomplete()
+            || buffer.differs_on_disk()
+            || (!buffer.is_dirty() && disk != buffer.text())
+        {
+            return Err("The plan changed on disk or is still loading. Check it again".into());
+        }
+        let answer = match decision {
+            PlanDecision::Approve(mode) => {
+                match (mode, &seen.preview) {
+                    (Some(mode), Some(_)) => self.fanout.mode = mode,
+                    (None, None) => {}
+                    _ => return Err("Check how the plan will run before approving".into()),
+                }
+                Decision::Approve(self.plan_as_approved())
+            }
+            PlanDecision::SendBack(note) => Decision::SendBack(self.plan_feedback(path, &note)),
+        };
+        self.finish_plan(answer);
+        Ok(())
     }
 
     /// The workspace's problems as the status bar counts them: the errors, and the rest.

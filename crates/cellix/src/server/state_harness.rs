@@ -97,6 +97,24 @@ pub(crate) fn streams() -> (cellix_wire::Encoder, cellix_wire::Encoder) {
     (up, down)
 }
 
+pub(crate) fn press_word(client: &mut StateClient, word: &str) {
+    let (x, y) = (0..client.grid.height())
+        .find_map(|y| {
+            let row = client.grid.row_text(y);
+            row.find(word).map(|i| (row[..i].chars().count(), y))
+        })
+        .unwrap_or_else(|| panic!("missing {word} in {}", client.grid.text()));
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+}
+
 impl StateClient {
     pub(crate) fn attach(core: &mut Core, size: (u16, u16)) -> Self {
         Self::attach_at(core, size, cellix_wire::MINOR)

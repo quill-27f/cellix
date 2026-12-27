@@ -137,6 +137,7 @@ pub(super) struct Link {
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
+    plans: bool,
     /// Its client sends, with a Settings press on a row named by place, the revision of the
     /// list it painted (1.43): one from before can't, and its such presses are refused.
     pub rows_checked: bool,
@@ -514,6 +515,7 @@ impl Link {
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.plans = minor >= cellix_wire::state::PLAN_SINCE;
         new.compass_opens = minor >= COMPASS_OPEN_MINOR;
         new.replaces = minor >= REPLACE_MINOR;
         new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, display);
@@ -556,6 +558,7 @@ impl Link {
             review: ReviewLink::default(),
             bindings: false,
             problems: false,
+            plans: false,
             rows_checked: false,
             refusals_named: false,
             colours: false,
@@ -628,6 +631,9 @@ impl Link {
         }
         if !self.bindings {
             shell.keybindings.clear();
+        }
+        if !self.plans {
+            shell.plan = None;
         }
         if !self.problems {
             shell.problems = (0, 0);
@@ -1126,6 +1132,24 @@ impl Link {
                     .select(app, id, act.revision, list, index)
                     .map_err(|why| (Outcome::Conflict, why))
             }
+            Action::Plan { seen, decision, ms } if self.plans => {
+                let sent = self.shell.as_ref().and_then(|shell| shell.plan.as_ref());
+                if self.shows.over().is_some()
+                    || u128::from(ms) < cellix_components::state::window::QUESTION_WAIT.as_millis()
+                    || seen.document != id
+                    || seen.revision != act.revision
+                    || sent != Some(&*seen)
+                    || self.watched.get(&id).and_then(|watch| watch.revision) != Some(act.revision)
+                {
+                    Err((
+                        Outcome::Conflict,
+                        "Review the current plan before answering".into(),
+                    ))
+                } else {
+                    app.state_decide_plan(&seen, decision)
+                        .map_err(|why| (Outcome::Conflict, why))
+                }
+            }
             Action::Setup(press) if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, Some(*press))
             }
@@ -1355,6 +1379,7 @@ impl Link {
             | Action::Search { .. }
             | Action::Suggest { .. }
             | Action::ReviewFile { .. }
+            | Action::Plan { .. }
             | Action::Setup(_)
             | Action::Settings(_)
             | Action::Review(_)

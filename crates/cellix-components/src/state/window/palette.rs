@@ -111,6 +111,7 @@ pub struct Palette {
     pub setup: bool,
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
     pub review: bool,
+    pub(super) plan: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -131,15 +132,17 @@ impl Palette {
     /// every other by name, as VS Code lists them.
     pub fn open(&mut self) {
         let listed = |command: &Command| COMMANDS.iter().find(|(_, c)| c == command).copied();
+        let lists = |command| {
+            offered(command, self.settings, self.review, self.setup)
+                || (self.plan && matches!(command, Command::ApprovePlan | Command::SendBackPlan))
+        };
         let used: Vec<Entry> = (self.used.iter())
+            .filter(|command| lists(**command))
             .filter_map(listed)
             .map(|(label, command)| Entry::Command(label, command))
             .collect();
         let mut rest: Vec<&(&'static str, Command)> = (COMMANDS.iter())
-            .filter(|(_, command)| {
-                offered(*command, self.settings, self.review, self.setup)
-                    && !self.used.contains(command)
-            })
+            .filter(|(_, command)| lists(*command) && !self.used.contains(command))
             .collect();
         rest.sort_by_cached_key(|(label, _)| label.to_lowercase());
         let mut items = Vec::new();
@@ -408,6 +411,12 @@ impl Window {
         let Some(command) = self.palette.picked() else {
             return Vec::new();
         };
+        if matches!(command, Command::ApprovePlan | Command::SendBackPlan)
+            && !self.plan.same_choice()
+        {
+            self.said = Some("The plan changed. Check it again".into());
+            return Vec::new();
+        }
         self.run_command(replica, command).unwrap_or_default()
     }
 
@@ -418,6 +427,11 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if matches!(command, Command::ApprovePlan | Command::SendBackPlan)
+            && replica.minor >= cellix_wire::state::PLAN_SINCE
+        {
+            return Some(self.plan_command(replica, command == Command::ApprovePlan));
+        }
         let review = replica.minor >= REVIEW_SINCE;
         if !offered(
             command,

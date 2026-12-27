@@ -7178,6 +7178,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   launch, an older peer or a change of destination drops that input. Keys and
   paste can reach a confirmed program before its first picture. A paste stays
   one paste even when it contains line breaks.
+- **Waiting plans (1.56).** The plan stays an editable document. A window on
+  another file offers Review plan without changing its active tab. The window
+  showing the plan can choose how free roles take independent steps, approve
+  locally or send feedback. The mode and feedback draft stay in that window.
+  Approval and feedback name the request, the document revision and the preview
+  the person saw. A changed request invalidates an open palette choice or draft,
+  including a second request for the same file. Manage shows each step and which
+  roles are occupied while the terminal still reports idle.
 - **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
   of the pane with the keyboard, holding the selection's words where they're on one line. Its
   state and drawing are `cellix_components::find`, which the frame route draws through too, so

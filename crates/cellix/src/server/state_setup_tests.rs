@@ -19,23 +19,7 @@ fn open(client: &mut StateClient) {
     client.out(out);
 }
 
-fn press(client: &mut StateClient, word: &str) {
-    let (x, y) = (0..client.grid.height())
-        .find_map(|y| {
-            let row = client.grid.row_text(y);
-            row.find(word).map(|i| (row[..i].chars().count(), y))
-        })
-        .unwrap_or_else(|| panic!("missing {word} in {}", client.grid.text()));
-    for kind in [MouseKind::Left, MouseKind::Up] {
-        client.input(Input::Mouse {
-            kind,
-            x: x as f32 + 0.5,
-            y: y as f32 + 0.5,
-            steps: 1,
-            mods: Default::default(),
-        });
-    }
-}
+use super::state_harness::press_word as press;
 
 #[test]
 fn setup_keeps_early_typing_and_the_two_windows_answers_out_of_each_others_files() {

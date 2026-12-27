@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 911 if CELLS else 935
+SCENES_IN_ALL = 919 if CELLS else 943
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1761,7 +1761,8 @@ def handoff_scenes(scratch):
     Approve, the machines it lists, the agent there in a tab here named with the machine, the
     tab's menu with Review Changes from it and Move to This Machine, and the tab after Cellix opened again,
     not connected, to reconnect."""
-    names = ["300-plan-run-on", "301-plan-run-on-menu", "302-agent-on-machine",
+    names = ["300-state-plan-ready", "300-state-plan-other", "300-state-plan-feedback",
+             "300-plan-run-on", "301-plan-run-on-menu", "302-agent-on-machine",
              "303-agent-on-machine-menu", "304-not-connected"]
     only = os.environ.get("TOUR_ONLY")
     if only and not any(n in only.split(",") for n in names):
@@ -1771,6 +1772,16 @@ def handoff_scenes(scratch):
     space = {"env": {"XDG_CACHE_HOME": cache, "PATH": path}}
     waiting = [["wait", 1.0], ["run", f"'{binary}' plan PLAN.md >/dev/null 2>&1 &"],
                ["until", "Approve on…"], ["wait", 0.6]]
+    pending = [*waiting[:2], ["until", "Review plan"], ["wait", 0.5]]
+    ready = [*pending, ["click", *ON("Review plan")], ["until", "Send back"], ["wait", 0.6]]
+    feedback = [*ready, ["click", *ON("Send back")], ["until", "What should change?"], ["keys", "Check the filename"], ["wait", 0.5]]
+    for name, steps, extra in [
+        ("300-state-plan-other", pending, {}),
+        ("300-state-plan-ready", ready, {"background": "eff1f5"}),
+        ("300-state-plan-feedback", feedback, {}),
+    ]:
+        env = {"XDG_CACHE_HOME": tempfile.mkdtemp(prefix="cx"), "PATH": path, "CELLIX_STATE": "on"}
+        shoot(name, steps, "src/relay.rs", cwd=relay, size="150x44", env=env, **extra)
     shoot("300-plan-run-on", waiting, "src/relay.rs", cwd=relay, size="150x44", **space)
     menu = [*waiting, ["click", *ON("Approve on…")], ["until", "gpu-rig"], ["wait", 0.4]]
     shoot("301-plan-run-on-menu", menu, "src/relay.rs", cwd=relay, size="150x44", **space)
@@ -3749,6 +3760,7 @@ def compass_scenes(scratch):
              "298-manage-harness-settings", "299-manage-harness-settings-72",
              "332-manage-harness-reported", "333-manage-harness-reported-72",
              "334-manage-harness-pace", "335-manage-harness-pace-72",
+             "310-state-plan-team", "310-state-plan-compact", "310-state-plan-feedback", "310-state-plan-cells", "310-state-plan-wide",
              "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
              "360-manage-harness-link-nobody", "361-manage-harness-link-menu", "362-manage-harness-linked",
              "363-manage-harness-link-two", "364-manage-harness-link-open",
@@ -3973,6 +3985,7 @@ def compass_scenes(scratch):
                                               "298-manage-harness-settings", "299-manage-harness-settings-72",
                                               "332-manage-harness-reported", "333-manage-harness-reported-72",
                                               "334-manage-harness-pace", "335-manage-harness-pace-72",
+                                              "310-state-plan-team", "310-state-plan-compact", "310-state-plan-feedback", "310-state-plan-cells", "310-state-plan-wide",
                                               "310-plan-steps-fan-out", "311-manage-harness-plan-steps",
                                               "312-manage-harness-assign-team",
                                               "360-manage-harness-link-nobody", "361-manage-harness-link-menu", "362-manage-harness-linked",
@@ -4155,6 +4168,18 @@ def approved_brief_scene(scratch, brief):
                # In the background, holding none of the step's pipes: it waits for the answer.
                ["run", f"cd '{root}'; '{os.path.abspath(binary)}' plan '{plan}' </dev/null >/dev/null 2>&1 &"],
                ["until", "Approving starts"]]
+    for name, steps, extra in [
+        ("310-state-plan-team", [["click", *ON("Team")], ["until", "Roles message"]], {"background": "eff1f5"}),
+        ("310-state-plan-compact", [["resize", 64, 40]], {}),
+        ("310-state-plan-feedback", [["resize", 64, 40], ["wait", 0.5], ["click", *ON("Send back")],
+                                     ["until", "What should change?"], ["keys", "Check for empty rows"]], {"background": "eff1f5"}),
+        ("310-state-plan-cells", [], {"CELLIX_TIER": "cells"}),
+        ("310-state-plan-wide", [], {"size": "200x46"}),
+    ]:
+        plan_env = {"PATH": f"{idle}:{os.environ['PATH']}", "CELLIX_STATE": "on"}
+        if "CELLIX_TIER" in extra:
+            plan_env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
+        shoot(name, [*planned, ["wait", 0.5], *steps, ["wait", 0.6]], cwd=root, size=extra.pop("size", "150x44"), env=plan_env, **extra)
     shoot("310-plan-steps-fan-out", [*planned, ["wait", 0.4]], cwd=root, size="150x44",
           env={"PATH": f"{idle}:{os.environ['PATH']}"}, expect="Approving starts steps 1 and 3")
     shoot("311-manage-harness-plan-steps",

@@ -27139,5 +27139,33 @@
     "title": "Deliver keys and multiline paste only to the matching terminal, even before its first picture (#443)",
     "test": "a_new_terminal_only_receives_early_keys_and_paste_for_its_own_launch",
     "passes": true
+  },
+  {
+    "id": "state-plan-local",
+    "milestone": 17,
+    "title": "Approve the presented plan or send feedback privately from its window (#436)",
+    "test": "the_plan_bar_answers_only_the_request_presented_in_that_window",
+    "passes": true
+  },
+  {
+    "id": "state-plan-revision",
+    "milestone": 17,
+    "title": "Reject decisions on a hidden, premature or changed plan (#436)",
+    "test": "a_plan_decision_waits_for_the_right_tab_and_the_current_text",
+    "passes": true
+  },
+  {
+    "id": "state-plan-replaced",
+    "milestone": 17,
+    "title": "Keep palette choices and drafts tied to the exact plan request (#436)",
+    "test": "replacing_a_plan_cannot_redirect_a_palette_choice_or_feedback_draft",
+    "passes": true
+  },
+  {
+    "id": "state-plan-roles",
+    "milestone": 17,
+    "title": "Run independent steps on the chosen team and show who holds them (#436)",
+    "test": "the_state_plan_bar_starts_only_independent_steps_on_the_chosen_team",
+    "passes": true
   }
 ]

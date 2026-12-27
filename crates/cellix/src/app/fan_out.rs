@@ -416,14 +416,7 @@ impl App {
     /// one, and the steps that can go out now. The lead hears what changed, and the person
     /// reads it in the bar and on Manage harness. True when anything did.
     pub(super) fn poll_fan_out(&mut self) -> bool {
-        let shown = self.fan_out_line();
-        let mut changed = false;
-        if let Some(page) = &mut self.setup_page
-            && page.plan != shown
-        {
-            page.plan = shown;
-            changed = true;
-        }
+        let mut changed = self.refresh_plan_steps();
         if self.fanout.runs.iter().all(|o| !o.run.going()) {
             return changed;
         }
@@ -632,6 +625,22 @@ impl App {
         }
         self.say(said.join(" "));
         true
+    }
+
+    /// Refresh the Manage page in front. Polling the workers themselves is
+    /// workspace-wide and must still happen only once per turn.
+    pub(super) fn refresh_plan_steps(&mut self) -> bool {
+        if self.setup_page.is_none() {
+            return false;
+        }
+        let shown = self.fan_out_line();
+        if let Some(page) = &mut self.setup_page
+            && page.plan != shown
+        {
+            page.plan = shown;
+            return true;
+        }
+        false
     }
 
     /// What Manage harness says of the plan in front: where each step is, and what started

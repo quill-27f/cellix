@@ -39,6 +39,7 @@ impl Window {
             || self.palette.is_open()
             || self.go_to.is_some()
             || self.discard_prompt()
+            || self.plan.feedback.is_some()
             || self.menu.is_some()
         {
             return None;
@@ -106,6 +107,7 @@ impl Window {
             || self.palette.is_open()
             || self.go_to.is_some()
             || self.discard_prompt()
+            || self.plan.feedback.is_some()
             || self.menu.is_some()
         {
             return Vec::new();

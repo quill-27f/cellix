@@ -69,6 +69,8 @@ pub const REVIEW_DECIDE_SINCE: u16 = 54;
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
 /// A program's ID and the exact action that opened it.
 pub const LAUNCHED_SINCE: u16 = 55;
+/// The pending plan and the window's answer to that exact request.
+pub const PLAN_SINCE: u16 = 56;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -242,6 +244,24 @@ pub struct ProgramTab {
     pub acp: bool,
 }
 
+/// The plan an agent is waiting on. The file travels as an ordinary document.
+/// Two successive requests can name the very same document and revision.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Plan {
+    pub request: ObjectId,
+    pub document: ObjectId,
+    pub revision: u64,
+    pub author: String,
+    pub comments: u32,
+    pub preview: Option<(String, crate::setup::Mode)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PlanDecision {
+    Approve(Option<crate::setup::Mode>),
+    SendBack(String),
+}
+
 /// The workspace's open documents and programs.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shell {
@@ -268,6 +288,9 @@ pub struct Shell {
     /// route's status bar counts them: the errors, and the rest (1.42).
     #[serde(default, skip_serializing_if = "no_problems")]
     pub problems: (u32, u32),
+    /// A request for review (1.56), independent of the selected tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plan: Option<Plan>,
 }
 
 /// One name in a folder of the tree (1.16).
@@ -721,6 +744,12 @@ pub enum Action {
     },
     /// A press on Review's page that decides something, on the page (1.52).
     Review(crate::review::Press),
+    /// Decide the displayed plan. The target and revision are the document's.
+    Plan {
+        seen: Box<Plan>,
+        decision: PlanDecision,
+        ms: u32,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

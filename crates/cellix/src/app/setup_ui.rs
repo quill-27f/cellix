@@ -893,7 +893,24 @@ impl App {
                 changed = true;
             }
             let running = index.is_some();
-            let word = index.map_or("", |i| tab_word(&sessions[i]));
+            let word = index.map_or("", |i| {
+                let session = &sessions[i];
+                let word = tab_word(session);
+                // Between assignment and its first hook the terminal can still
+                // say idle. A role holding a plan step is already occupied.
+                if word == "free"
+                    && let Some(name) = session.called()
+                    && self
+                        .fanout
+                        .runs
+                        .iter()
+                        .any(|out| out.run.holders().iter().any(|(_, role)| role.name == name))
+                {
+                    "working"
+                } else {
+                    word
+                }
+            });
             if running != role.running || word != role.word {
                 role.running = running;
                 role.word = word;
@@ -2425,7 +2442,7 @@ impl App {
                     setup: true,
                     ..Default::default()
                 });
-                changed |= app.with_state_setup(Self::poll_setup);
+                changed |= app.with_state_setup(|app| app.poll_setup() | app.refresh_plan_steps());
                 app.view.behalf = old;
             });
         }

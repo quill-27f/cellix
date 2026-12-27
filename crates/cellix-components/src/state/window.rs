@@ -20,6 +20,7 @@ mod over;
 mod palette;
 mod pane;
 mod paste;
+mod plan;
 mod prediction;
 mod program;
 mod question;
@@ -228,6 +229,7 @@ pub struct Window {
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
+    plan: plan::Bar,
     setup: Option<Box<setup::Part>>,
     opening_setup: Option<(u64, String)>,
     /// Review's page, while the view's Review shows a file (#134).
@@ -341,6 +343,7 @@ impl Window {
             pressed: None,
             suggesting: None,
             settings: None,
+            plan: Default::default(),
             setup: None,
             opening_setup: None,
             review: ReviewPart::default(),
@@ -530,7 +533,8 @@ impl Window {
         let compact = self.compact();
         let side = self.side.area(self.size, left, compact);
         let right = side.map_or(w, |s| s.divider.x);
-        let body = Rect::new(left, 1, right.saturating_sub(left), h.saturating_sub(2));
+        let width = right.saturating_sub(left);
+        let body = Rect::new(left, 1, width, h.saturating_sub(2 + self.plan_rows(width)));
         let n = self.panes.len().max(1) as u16;
         let panes = (0..n)
             .map(|i| {
@@ -559,6 +563,9 @@ impl Window {
     /// for the lines it now wants.
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
+        if self.size != size {
+            self.plan.unseen();
+        }
         let shown: Vec<bool> = (self.panes.iter())
             .map(|pane| {
                 let view = pane.view();
@@ -581,6 +588,7 @@ impl Window {
         self.prediction.applied(replica, applied);
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         if applied.shell {
+            self.plan.take(replica.shell.plan.as_ref());
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
             for (i, pane) in self.panes.iter_mut().enumerate() {
                 pane.keep(&open);
@@ -970,6 +978,12 @@ impl Window {
                 part.draw(look, replica, area.body, self.side.focused, grid);
             }
         }
+        self.draw_plan(
+            replica,
+            grid,
+            measure,
+            !floats && self.plan.feedback.is_none(),
+        );
         // Where there are pictures the file and the side pane are sheets on the frame, as the
         // frame route draws them: their edges after what's on them, before what floats over.
         if !measure.in_cells() {
@@ -1050,6 +1064,7 @@ impl Window {
         (self.palette).draw(grid, screen, hover, (measure, &theme));
         self.draw_go_to(grid, screen, measure);
         self.draw_discard(grid, measure, question::asked(replica).is_none());
+        self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
@@ -1076,6 +1091,9 @@ impl Window {
             return Pointer::Default;
         }
         let layout = self.layout();
+        if self.plan.points(x, y) {
+            return Pointer::Pointer;
+        }
         let over = |r: Rect| r.contains(x, y);
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
         if self.opens_links
@@ -1161,6 +1179,7 @@ impl Window {
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.asking.presented(now);
+        self.plan.presented(now);
         if let Some(part) = &mut self.setup {
             part.presented(now);
         }
@@ -1174,6 +1193,7 @@ impl Window {
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
         self.asking.unseen();
+        self.plan.unseen();
         if let Some(part) = &mut self.setup {
             part.reset_wait();
         }
@@ -1203,7 +1223,9 @@ impl Window {
             return Vec::new();
         }
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
-        if self.discard_prompt() {
+        if let Some(field) = &mut self.plan.feedback {
+            field.insert(line);
+        } else if self.discard_prompt() {
             if let Some(q) = &mut self.review.asking {
                 q.field.insert(line);
             }
@@ -1276,6 +1298,9 @@ impl Window {
             }
             self.launching = None;
         }
+        if self.plan.feedback.is_some() {
+            return self.plan_feedback_input(replica, input, measure);
+        }
         if self.discard_prompt() {
             return self.discard_input(replica, input, measure);
         }
@@ -1316,6 +1341,9 @@ impl Window {
         // Review's page's: the wheel over it (#134).
         if let Some(mut out) = self.review_input(replica, input) {
             out.extend(self.watch(replica));
+            return out;
+        }
+        if let Some(out) = self.plan_mouse(replica, input) {
             return out;
         }
         // The side pane's, after the question's and the palette's, before the editor's.
@@ -1689,6 +1717,7 @@ impl Window {
                 self.palette.settings = replica.minor >= SETTINGS_MINOR;
                 self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
+                self.palette.plan = self.plan.palette();
                 self.palette.open();
                 Vec::new()
             }

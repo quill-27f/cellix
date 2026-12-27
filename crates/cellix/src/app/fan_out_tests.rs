@@ -633,3 +633,92 @@ fn the_lead_is_told_how_assigned_work_runs() {
     assert!(!told.contains(&format!("you and {tester}")), "{told}");
     assert!(!told.contains(&format!(", {tester}")), "{told}");
 }
+
+/// The state window chooses a team and approves through its command palette.
+/// Both workers receive real instructions, including who waits on whom.
+#[cfg(unix)]
+#[test]
+fn the_state_plan_bar_starts_only_independent_steps_on_the_chosen_team() {
+    use crate::server::state_harness::{Input, Key, Mods, StateClient, press_word, settle};
+    let _home = Home::new();
+    let (dir, root) = project();
+    let (mut app, roles) = opened(dir.path(), &root);
+    let decision = sent(&mut app, dir.path());
+    let mut core = crate::server::Core::new(app, None);
+    let mut window = StateClient::attach(&mut core, (150, 60));
+    settle(&mut core, &mut [&mut window]);
+    let screen = window.grid.text();
+    assert!(
+        screen.contains("Approving starts steps 1 and 3"),
+        "{screen}"
+    );
+    press_word(&mut window, "[Team]");
+    settle(&mut core, &mut [&mut window]);
+    assert!(
+        window
+            .grid
+            .text()
+            .contains("Roles message each other directly.")
+    );
+    window.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    window.typed("Approve Plan");
+    window.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut window]);
+    let Ok(Decision::Handed(None, handed)) = decision.try_recv() else {
+        panic!("no handoff after approval: {}", window.grid.text());
+    };
+    for words in [
+        "run as a team",
+        "step 2 waits on 1",
+        "step 4 waits on 2 and 3",
+    ] {
+        assert!(handed.contains(words), "{handed}");
+    }
+    for (role, n) in [(&roles.tester, 1), (&roles.reviewer, 3)] {
+        shows_in(
+            core.app_mut(),
+            role,
+            &format!("Step {n} of the plan the person approved is yours"),
+        );
+        let lines = lines_of(core.app(), role);
+        assert!(
+            !lines.contains("Step 2 of the plan") && !lines.contains("Step 4 of the plan"),
+            "{lines}"
+        );
+    }
+    let out = window
+        .state
+        .window
+        .command(
+            &mut window.state.replica,
+            Command::ManageProjectHarness,
+            &cellix_render::CellMeasure,
+        )
+        .unwrap();
+    window.out(out);
+    settle(&mut core, &mut [&mut window]);
+    let manage = window.grid.text();
+    for phrase in [
+        "Step 1 · Tester tab",
+        "Step 3 · Reviewer tab",
+        "started together",
+    ] {
+        assert!(manage.contains(phrase), "{phrase:?} absent: {manage}");
+    }
+    for role in ["Reviewer", "Tester"] {
+        assert!(
+            manage
+                .lines()
+                .any(|line| line.contains(role) && line.contains("working")),
+            "{manage}"
+        );
+    }
+}
