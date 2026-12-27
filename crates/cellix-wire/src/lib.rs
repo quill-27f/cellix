@@ -80,7 +80,8 @@ pub const MAJOR: u16 = 1;
 /// 1.62 carries multiple selections per window.
 /// 1.63 carries tracked documents and suggestion actions.
 /// 1.64 carries the Comments pane and changes to individual threads.
-pub const MINOR: u16 = 64;
+/// 1.65 carries presses on a specific comment revision.
+pub const MINOR: u16 = 65;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

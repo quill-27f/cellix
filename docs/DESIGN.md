@@ -6935,7 +6935,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   connection numbers each changed thread body. When only a passage moves,
   its anchor travels alone and the thread keeps its number. A gap in the
   sequence or an inconsistent update requires a fresh snapshot. Each window
-  can filter the same list by the file it has in front.
+  can filter the same list by the file it has in front. Show Comments
+  shares the side tab strip with terminals and Ports. Sorting, folding and
+  selecting a card only affect the current window. Following a quote asks
+  for its lines, including a rewrapped passage outside the visible range.
+  On narrow screens the selected card expands in place. On 1.65 a press
+  on a web link, Resolve or Reopen names the thread revision. The server
+  checks the sent and current text before acting.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

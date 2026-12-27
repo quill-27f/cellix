@@ -113,6 +113,7 @@ pub struct Palette {
     pub review: bool,
     pub(super) plan: bool,
     pub(super) ports: bool,
+    pub(super) comments: bool,
     pub(super) tracking: bool,
     pub(super) carets: bool,
     pub(super) project: bool,
@@ -140,6 +141,7 @@ impl Palette {
         let lists = |command| {
             offered(command, self.settings, self.review, self.setup)
                 || (self.ports && command == Command::ShowPorts)
+                || (self.comments && command == Command::ShowComments)
                 || (self.tracking && super::carets::track_command(command, false).is_some())
                 || (self.carets && super::carets::command(command).is_some())
                 || (self.project
@@ -471,6 +473,10 @@ impl Window {
                 return Some(out);
             }
             return Some(self.ask_definition(replica));
+        }
+        if command == Command::ShowComments && replica.minor >= cellix_wire::comments::SINCE {
+            self.toggle_comments(replica);
+            return Some(Vec::new());
         }
         if command == Command::ShowPorts && replica.minor >= cellix_wire::state::PORTS_SINCE {
             return Some(self.toggle_ports(replica));

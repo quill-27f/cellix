@@ -1268,6 +1268,35 @@
     "'judged.' left of a line": 0,
     "'judged.' right of a line": 0
   },
+  "50-state-comments": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-comments-expanded": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-comments-fold": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-comments-light": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-comments-menu": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'get there?' right of a line": 4
+  },
+  "50-state-comments-narrow": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-comments-quote": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'We reached the bridge after sunrise.' right of a line": 2
+  },
+  "50-state-comments-resolve": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-comments-sorted": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "51-agent-copilot-asks": {
     "ink at 640x256 right of a line": 0
   },

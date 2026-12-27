@@ -7,6 +7,22 @@ use cellix_render::{Bounds, Grid, Rect};
 use cellix_wire::state::{ObjectId, ProgramTab};
 
 use super::Hit;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Panel {
+    Ports,
+    Comments,
+}
+
+impl Panel {
+    fn tab(self) -> (&'static str, cellix_render::Icon, Hit, Hit) {
+        use cellix_render::Icon;
+        match self {
+            Self::Ports => ("Ports", Icon::Ports, Hit::Ports, Hit::PortsClose),
+            Self::Comments => ("Comments", Icon::Comment, Hit::Comments, Hit::CommentsClose),
+        }
+    }
+}
 use crate::look::Look;
 use crate::state::replica::Replica;
 use crate::tabs;
@@ -45,8 +61,10 @@ pub struct Side {
     pub focused: bool,
     /// The program in front.
     pub active: Option<ObjectId>,
-    /// The Ports tab is present. No active program means it is in front.
-    pub(super) ports: bool,
+    /// Extra tabs keep their place when the person switches between them.
+    panels: Vec<Panel>,
+    panel: Option<Panel>,
+    previous: Option<ObjectId>,
     /// The line between it and the editor is being dragged.
     pub dragging: bool,
     strip: tabs::Strip,
@@ -56,21 +74,74 @@ pub struct Side {
 impl Side {
     /// The tree yields before squeezing a side tab out of the window.
     pub(super) fn fits_beside_tree(&self, room: u16) -> bool {
-        !self.open || (self.active.is_none() && !self.ports) || room >= LEAST_EDITOR + 1 + LEAST
+        !self.open
+            || (self.active.is_none() && self.panels.is_empty())
+            || room >= LEAST_EDITOR + 1 + LEAST
     }
 
     pub fn shows_ports(&self) -> bool {
-        self.open && self.ports && self.active.is_none()
+        self.shows(Panel::Ports)
+    }
+
+    pub(super) fn has(&self, panel: Panel) -> bool {
+        self.panels.contains(&panel)
+    }
+
+    pub(super) fn shows(&self, panel: Panel) -> bool {
+        self.open && self.active.is_none() && self.panel == Some(panel)
+    }
+
+    pub(super) fn show(&mut self, panel: Panel, compact: bool) {
+        if let Some(id) = self.active.take() {
+            self.previous = Some(id);
+        }
+        if !self.has(panel) {
+            self.panels.push(panel);
+        }
+        self.panel = Some(panel);
+        self.open = true;
+        self.focused = compact;
+    }
+
+    pub(super) fn close(&mut self, panel: Panel, programs: &[ProgramTab]) {
+        self.panels.retain(|p| *p != panel);
+        if self.panel == Some(panel) {
+            self.panel = self.panels.last().copied();
+        }
+        if self.panel.is_none() && self.active.is_none() {
+            self.active = self
+                .previous
+                .take()
+                .filter(|id| programs.iter().any(|p| p.id == *id))
+                .or_else(|| programs.first().map(|p| p.id));
+            if self.active.is_none() {
+                self.put_away();
+            }
+        }
+    }
+
+    fn front(&self, programs: &[ProgramTab]) -> usize {
+        programs
+            .iter()
+            .position(|p| Some(p.id) == self.active)
+            .unwrap_or_else(|| {
+                programs.len()
+                    + self
+                        .panels
+                        .iter()
+                        .position(|p| Some(*p) == self.panel)
+                        .unwrap_or_default()
+            })
     }
 
     /// Takes the shell's programs: the pane opens the first time it lists any, and the
     /// program in front stays, or the first takes its place when it's gone.
     pub fn take_programs(&mut self, programs: &[ProgramTab]) {
-        if self.ports && self.active.is_none() {
+        if self.panel.is_some() && self.active.is_none() {
             return;
         }
         if programs.is_empty() {
-            if self.active.is_some() && !self.ports {
+            if self.active.is_some() && self.panels.is_empty() {
                 self.focused = false;
             }
             self.active = None;
@@ -106,7 +177,7 @@ impl Side {
     /// away or has nothing to show. A window too narrow for it beside the editor shows it
     /// over the whole of the editor's room while it has the keyboard, and not otherwise.
     pub fn area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
-        if !self.open || (!self.ports && self.active.is_none()) {
+        if !self.open || (self.panels.is_empty() && self.active.is_none()) {
             return None;
         }
         let (w, h) = size;
@@ -211,31 +282,28 @@ impl Side {
                 key: tabs::key(i, &p.label),
             })
             .collect();
-        if self.ports {
+        for panel in &self.panels {
+            let (name, icon, _, _) = panel.tab();
             each.push(tabs::Tab {
-                name: "Ports",
-                mark: tabs::Mark::Program(cellix_render::Icon::Ports),
+                name,
+                mark: tabs::Mark::Program(icon),
                 dirty: false,
-                front: self.active.is_none(),
-                key: tabs::key(programs.len(), "Ports"),
+                front: self.shows(*panel),
+                key: tabs::key(each.len(), name),
             });
         }
         let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
-        let front = (programs.iter())
-            .position(|p| Some(p.id) == self.active)
-            .unwrap_or(programs.len());
+        let front = self.front(programs);
         let strip = tabs::strip(look.measure, tabs_area, &widths, front, self.turned);
         tabs::draw(grid, look, tabs_area, &each, &strip, hover);
         for &(i, x, w) in &strip.tabs {
             if let Some(program) = programs.get(i) {
                 hits.push((Rect::new(x, tabs_area.y, w, 1), Hit::Program(program.id)));
             } else {
+                let (_, _, pick, close) = self.panels[i - programs.len()].tab();
                 let name = w.saturating_sub(3);
-                hits.push((Rect::new(x, tabs_area.y, name, 1), Hit::Ports));
-                hits.push((
-                    Rect::new(x + name, tabs_area.y, w - name, 1),
-                    Hit::PortsClose,
-                ));
+                hits.push((Rect::new(x, tabs_area.y, name, 1), pick));
+                hits.push((Rect::new(x + name, tabs_area.y, w - name, 1), close));
             }
         }
         self.strip = strip;
@@ -243,9 +311,7 @@ impl Side {
 
     /// Turns its strip a tab on, or back, as the wheel over it does.
     pub fn turn(&mut self, replica: &Replica, on: bool) {
-        let front = (replica.shell.programs.iter())
-            .position(|p| Some(p.id) == self.active)
-            .unwrap_or(replica.shell.programs.len());
+        let front = self.front(&replica.shell.programs);
         if let Some(turned) = self.strip.turned(on, front) {
             self.turned = Some(turned);
         }

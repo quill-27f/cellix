@@ -27426,5 +27426,33 @@
     "title": "Refuse a mismatched comment revision or duplicate move without applying a partial update (#173)",
     "test": "a_wrong_body_revision_or_a_second_move_never_changes_a_comment",
     "passes": true
+  },
+  {
+    "id": "state-comments-windows",
+    "milestone": 17,
+    "title": "Sort and fold comments in one window and share a resolution or reopening with the others (#173)",
+    "test": "the_comments_order_and_the_resolved_fold_belong_to_one_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-comments-stale",
+    "milestone": 17,
+    "title": "Refuse a resolution after another reviewer changed the comment (#173)",
+    "test": "a_resolution_cannot_apply_to_a_comment_edited_since_the_press",
+    "passes": true
+  },
+  {
+    "id": "state-comments-tabs",
+    "milestone": 17,
+    "title": "Switch Comments and Ports on a compact screen without typing in the hidden file (#173)",
+    "test": "compact_comments_and_ports_keep_their_tabs_and_never_type_in_the_hidden_editor",
+    "passes": true
+  },
+  {
+    "id": "state-comments-selection",
+    "milestone": 17,
+    "title": "Select a distant quoted passage across CRLF lines only in the requesting window (#173)",
+    "test": "a_comment_in_a_state_window_selects_its_distant_wrapped_quote_in_that_window_only",
+    "passes": true
   }
 ]

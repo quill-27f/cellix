@@ -500,6 +500,25 @@ pub(crate) struct RouteCell {
 }
 
 impl RouteCell {
+    /// Observe the pane actually used by an App test. None on the frame route.
+    pub(crate) fn window<T>(
+        &self,
+        read: impl FnOnce(&cellix_components::state::Window) -> T,
+    ) -> Option<T> {
+        if !self.on {
+            return None;
+        }
+        self.route.borrow().as_ref().map(|r| read(&r.client.window))
+    }
+
+    pub(crate) fn set_pane_width(&mut self, columns: u16) {
+        if self.on
+            && let Some(r) = self.route.get_mut()
+        {
+            r.client.window.side.width = Some(columns);
+        }
+    }
+
     pub(crate) fn from_env() -> Self {
         Self {
             on: route_from_env(),

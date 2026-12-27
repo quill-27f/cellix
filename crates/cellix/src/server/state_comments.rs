@@ -23,6 +23,7 @@ use crate::App;
 #[derive(Debug, Default)]
 pub(crate) struct CommentsLink {
     on: bool,
+    presses: bool,
     /// What the window holds, as it was last sent.
     held: Option<Shown>,
     /// The mark of the threads it holds.
@@ -37,15 +38,34 @@ pub(crate) struct CommentsLink {
 
 impl CommentsLink {
     /// For a window that reads the comments where `on`.
-    pub fn new(on: bool) -> Self {
+    pub fn new(minor: u16) -> Self {
         Self {
-            on,
+            on: minor >= comments::SINCE,
+            presses: minor >= comments::PRESS_SINCE,
             ..Self::default()
         }
     }
 
     pub fn on(&self) -> bool {
         self.on
+    }
+
+    /// Each connection counts its own revisions. Check its copy and the
+    /// live thread, including changes made since the last delta was sent.
+    pub fn press(
+        &self,
+        app: &mut App,
+        id: u32,
+        revision: u64,
+        press: comments::Press,
+    ) -> Result<(), String> {
+        let card = self
+            .held
+            .as_ref()
+            .and_then(|s| s.card(id))
+            .filter(|card| self.presses && card.revision == revision)
+            .ok_or("That comment has changed. Check it again")?;
+        app.state_comment_press(&card.thread, press)
     }
 
     /// The comments, whole, for a snapshot.

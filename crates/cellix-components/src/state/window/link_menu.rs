@@ -14,6 +14,7 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    CommentOrder(crate::threads::Sort),
     Machine {
         serial: u64,
         index: u32,
@@ -135,6 +136,10 @@ impl Window {
 
     fn pick_from_menu(&mut self, replica: &Replica, pick: LinkPick) -> Vec<Out> {
         match pick {
+            LinkPick::CommentOrder(order) => {
+                self.order_comments(order);
+                Vec::new()
+            }
             LinkPick::Machine { serial, index } => self.choose_machine(replica, serial, index),
             LinkPick::Setup { revision, row } => self.choose_setup(replica, revision, row),
             LinkPick::Open(named) => self.open_from(replica, named),

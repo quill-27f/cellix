@@ -1429,6 +1429,37 @@ pub struct Full;
         with open(f"{place}/report.md", "w") as f:
             f.write("Field notes\n\nThe bridge crosses the canal near the park.\n")
         shoot(name, keys, "report.md", cwd=place, env={"CELLIX_STATE": "on"}, **extra)
+    # Each project has its own threads, including when a scene resolves one.
+    cards = [*command("Show Comments", F1), ["until", "What time"], ["wait", 0.4]]
+    by_order = [*cards, ["click", *ON("Document")], ["until", "Oldest first"]]
+    unfold = [*cards, ["click", *ON("Show 1")], ["until", "Add the date."]]
+    for name, keys, size, colour in [
+        ("50-state-comments", cards, "148x44", DARK),
+        ("50-state-comments-quote", [*cards, ["click", *ON("What time")], ["until", "Ln 3"]], "148x44", DARK),
+        ("50-state-comments-light", cards, "148x44", "eff1f5"),
+        ("50-state-comments-narrow", cards, "64x34", DARK),
+        ("50-state-comments-expanded", [*cards, ["click", *ON("What time")], ["until", "Resolve"]], "64x34", DARK),
+        ("50-state-comments-menu", by_order, "148x44", DARK),
+        ("50-state-comments-sorted", [*by_order, ["click", *ON("Newest first")], ["wait", 0.5]], "148x44", "eff1f5"),
+        ("50-state-comments-fold", unfold, "148x48", DARK),
+        ("50-state-comments-resolve", [*cards, ["click", *ON("Resolve")], ["until", "Show 2"]], "148x44", "eff1f5"),
+        ("50-state-comments-ports", [*cards, *command("Show Ports", F1), ["until", "PORTS"]], "148x44", DARK),
+    ]:
+        place = f"{scratch}/{name}"
+        os.makedirs(f"{place}/.cellix", exist_ok=True)
+        with open(f"{place}/report.md", "w") as f:
+            f.write("Field notes\n\nWe reached the bridge after sunrise.\nThe canal was still.\n")
+        with open(f"{place}/.cellix/threads.json", "w") as f:
+            json.dump([
+                {"id": 1, "file": "report.md", "line": 3, "quote": "after sunrise",
+                 "text": "What time did we get there?", "resolved": False},
+                {"id": 2, "file": "report.md", "line": 4, "quote": "canal",
+                 "text": "Check the name against https://example.com/map", "resolved": False},
+                {"id": 3, "file": "report.md", "line": 1, "quote": "Field notes",
+                 "text": "Add the date.", "resolved": True},
+            ], f)
+        shoot(name, [*keys, ["wait", 0.4]], "report.md", size=size, background=colour,
+              cwd=place, env={"CELLIX_STATE": "on"}, cellix=True)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 

@@ -19724,6 +19724,8 @@ impl App {
     }
 
     pub fn set_pane_width(&mut self, columns: u16) {
+        #[cfg(test)]
+        self.route.set_pane_width(columns);
         self.dock.width = Some(columns);
         self.fit_dock();
     }
@@ -58479,7 +58481,12 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         // The first notch follows the comments to their file's words, which is a change.
         app.handle(mouse(MouseKind::ScrollDown, x, y));
         screen(&app);
-        let laid = app.comment_rows.times();
+        let layouts = |app: &App| {
+            app.route
+                .window(|w| w.comment_layouts())
+                .unwrap_or_else(|| app.comment_rows.times())
+        };
+        let laid = layouts(&app);
         assert!(laid >= 1, "the list was laid out to be drawn");
 
         for _ in 0..40 {
@@ -58498,7 +58505,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         }
         assert!(screen(&app).text().contains("remark 1 of many"));
         assert_eq!(
-            app.comment_rows.times(),
+            layouts(&app),
             laid,
             "a hundred notches and their frames laid nothing out again"
         );
@@ -58508,7 +58515,7 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let changed = screen(&app).text();
         assert!(changed.contains("said another way"), "{changed}");
         screen(&app);
-        assert_eq!(app.comment_rows.times(), laid + 1);
+        assert_eq!(layouts(&app), laid + 1);
     }
 
     /// With the pane open on another tab, a press on words a comment is about brings the
@@ -58776,7 +58783,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (x, y) = find(&screen(&app), "Document");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         app.handle(mouse(MouseKind::Up, x + 1, y));
-        assert!(matches!(app.view.overlay, Overlay::Menu(_)));
+        assert!(
+            app.route
+                .window(|w| w.menu.is_some())
+                .unwrap_or(matches!(app.view.overlay, Overlay::Menu(_)))
+        );
         let grid = screen(&app);
         let menu = grid.paint.iter().find_map(|p| match p {
             Paint::Panel {
@@ -59016,12 +59027,23 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, x2 + 4, y2));
         app.handle(mouse(MouseKind::Up, x2 + 4, y2));
         assert_eq!(wait_for_file(&log), "https://example.org/b");
-        assert_eq!(app.lit_thread, None, "a link's click isn't the comment's");
+        assert_eq!(
+            app.route
+                .window(|w| w.lit_comment())
+                .unwrap_or(app.lit_thread),
+            None,
+            "a link's click isn't the comment's"
+        );
         // The words beside a link go to the comment's own words, as before.
         let (x, y) = find(&screen(&app), "See https");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         app.handle(mouse(MouseKind::Up, x + 1, y));
-        assert_eq!(app.lit_thread, Some(4));
+        assert_eq!(
+            app.route
+                .window(|w| w.lit_comment())
+                .unwrap_or(app.lit_thread),
+            Some(4)
+        );
         assert_eq!(
             std::fs::read_to_string(&log).unwrap(),
             "https://example.org/b"
@@ -59052,7 +59074,11 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
             format!(r#""id":4,"file":"alpha.txt","line":1,"quote":"first","text":"{text}""#);
         app.threads = vec![serde_json::from_str(&format!("{{{fields}}}")).unwrap()];
         app.run(Command::ShowComments);
-        let panel = app.dock_panel().expect("the comments pane");
+        let panel = app
+            .route
+            .window(|w| w.layout().side.map(|side| side.body))
+            .unwrap_or_else(|| app.dock_panel())
+            .expect("the comments pane");
         let grid = screen(&app);
         let (x, y) = find(&grid, "https://example.com/");
         // Every row of the address is in the pane, and together they're the whole of it.
@@ -59083,7 +59109,13 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         app.handle(mouse(MouseKind::Left, lx + 1, ly));
         app.handle(mouse(MouseKind::Up, lx + 1, ly));
         assert_eq!(wait_for_file(&log), url);
-        assert_eq!(app.lit_thread, None, "a link's click isn't the comment's");
+        assert_eq!(
+            app.route
+                .window(|w| w.lit_comment())
+                .unwrap_or(app.lit_thread),
+            None,
+            "a link's click isn't the comment's"
+        );
     }
 
     /// With no file in view the pane lists every file's comments, so each file's stand under

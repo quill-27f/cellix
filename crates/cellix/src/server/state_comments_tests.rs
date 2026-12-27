@@ -194,3 +194,158 @@ fn a_move_among_a_hundred_threads_sends_one_anchor() {
     assert!(change.threads.is_empty());
     assert!(*bytes < 160, "a move took {bytes} bytes");
 }
+
+fn in_view() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = commented();
+    for thread in core.app_mut().threads_for_test() {
+        thread.file = "notes.md".into();
+    }
+    (dir, core)
+}
+
+fn panel(client: &mut StateClient, command: cellix_input::Command) {
+    let state = &mut client.state;
+    let out = state
+        .window
+        .command(&mut state.replica, command, &cellix_render::CellMeasure)
+        .expect("panel command");
+    client.out(out);
+}
+
+#[test]
+fn the_comments_order_and_the_resolved_fold_belong_to_one_state_window() {
+    use cellix_input::Command::ShowComments;
+    let (_dir, mut core) = in_view();
+    let mut a = StateClient::attach(&mut core, (134, 43));
+    let mut b = StateClient::attach(&mut core, (134, 43));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    panel(&mut a, ShowComments);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Three of what?"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(!b.grid.text().contains("Three of what?"));
+    panel(&mut b, ShowComments);
+    press_word(&mut a, "Document order");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Newest first");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let first = |c: &StateClient| {
+        let text = c.grid.text();
+        text.find("Say which one.").unwrap() < text.find("Three of what?").unwrap()
+    };
+    assert!(!first(&a) && first(&b));
+    press_word(&mut b, "Resolve");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(core.app_mut().threads_for_test()[0].resolved);
+    press_word(&mut a, "Show 1 resolved");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("Say which one."));
+    assert!(!b.grid.text().contains("Say which one."));
+    press_word(&mut a, "Reopen");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!core.app_mut().threads_for_test()[0].resolved);
+    assert!(!first(&a) && first(&b));
+}
+
+#[test]
+fn a_resolution_cannot_apply_to_a_comment_edited_since_the_press() {
+    let (_dir, mut core) = in_view();
+    let mut client = StateClient::attach(&mut core, (134, 43));
+    settle(&mut core, &mut [&mut client]);
+    panel(&mut client, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut client]);
+    press_word(&mut client, "Resolve");
+    core.app_mut().threads_for_test()[0].text = "Changed by another reviewer".into();
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        core.app_mut()
+            .threads_for_test()
+            .iter()
+            .all(|t| !t.resolved)
+    );
+    assert!(
+        client.grid.text().contains("Changed by another reviewer"),
+        "{}",
+        client.grid.text()
+    );
+    assert!(
+        client.grid.text().contains("That comment has changed"),
+        "{}",
+        client.grid.text()
+    );
+}
+
+#[test]
+fn compact_comments_and_ports_keep_their_tabs_and_never_type_in_the_hidden_editor() {
+    use cellix_input::Command::{ShowComments, ShowPorts};
+    let (_dir, mut core) = in_view();
+    let mut client = StateClient::attach(&mut core, (64, 32));
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    panel(&mut client, ShowPorts);
+    settle(&mut core, &mut [&mut client]);
+    panel(&mut client, ShowComments);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Say which one."),
+        "{}",
+        client.grid.text()
+    );
+    press_word(&mut client, "Say which one.");
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Resolve"),
+        "{}",
+        client.grid.text()
+    );
+    client.typed("hidden");
+    let out = client
+        .state
+        .paste("never insert", &cellix_render::CellMeasure);
+    client.out(out);
+    press_word(&mut client, "Ports");
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.grid.text().contains("Say which one."));
+    client.key(cellix_wire::Key::Esc, false);
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.grid.text().contains("Say which one."));
+    client.key(cellix_wire::Key::Esc, false);
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.grid.text().contains("Say which one."));
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "one\ntwo\nthree\n"
+    );
+}
+
+#[test]
+fn a_comment_in_a_state_window_selects_its_distant_wrapped_quote_in_that_window_only() {
+    let source = format!("{}lake α few\r\n  words here\r\n", "old\r\n".repeat(2400));
+    let (_dir, mut core) = core_with(&[("notes.md", &source)]);
+    let mut t = thread(8, 2401, "α few words", "Check spacing");
+    t.file = "notes.md".into();
+    core.app_mut().threads_for_test().push(t);
+    let mut a = StateClient::attach(&mut core, (130, 32));
+    let mut b = StateClient::attach(&mut core, (130, 32));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    panel(&mut a, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    assert!(a.state.replica.doc(id).unwrap().line(2400).is_none());
+    press_word(&mut a, "Check spacing");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        a.state.window.selected_text(&a.state.replica).as_deref(),
+        Some("α few\r\n  words")
+    );
+    assert_eq!(b.state.window.selected_text(&b.state.replica), None);
+    a.typed("test");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        source.replace("α few\r\n  words", "test")
+    );
+}

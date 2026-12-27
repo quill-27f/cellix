@@ -27,6 +27,14 @@ use crate::state::ObjectId;
 
 /// The first minor whose window reads the Comments pane's values.
 pub const SINCE: u16 = 64;
+pub const PRESS_SINCE: u16 = 65;
+
+/// A press on a card. The act names the revision of the thread body.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Press {
+    Web { index: u32, address: String },
+    Resolve(bool),
+}
 
 /// A comment as a window holds it: the thread, and its revision as the server counts it.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

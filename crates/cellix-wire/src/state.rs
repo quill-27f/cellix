@@ -904,6 +904,11 @@ pub enum Action {
         forward: bool,
         extra: i32,
     },
+    /// A button or link on the comment the person saw (1.65).
+    Comment {
+        thread: u32,
+        press: crate::comments::Press,
+    },
     /// Add or close this window's Ports tab.
     WatchPorts(bool),
     /// Act on the row shown, including the forwarding address it had then.

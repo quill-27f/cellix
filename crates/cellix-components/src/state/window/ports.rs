@@ -1,15 +1,15 @@
 //! This window's Ports tab. Its rows come from the server with this
 //! window's own local addresses. A press names the row the window drew.
 use cellix_render::{Grid, Measure, Rect, Style};
-use cellix_wire::state::{Action, ObjectId, SHELL};
+use cellix_wire::state::{Action, SHELL};
 use cellix_wire::{Input, Key, MouseKind};
 
+use super::side::Panel;
 use super::{Hit, Out, Replica, SideArea, Window};
 use crate::ports::{PortAction, PortRow, PortsView};
 
 #[derive(Debug, Default)]
 pub(super) struct Part {
-    previous: Option<ObjectId>,
     top: usize,
     last: usize,
     places: Vec<(Rect, PortRow, PortAction)>,
@@ -34,7 +34,7 @@ impl Window {
         if self.side.shows_ports() {
             return self.close_ports(replica);
         }
-        let subscribe = !self.side.ports;
+        let subscribe = !self.side.has(Panel::Ports);
         self.show_ports();
         if subscribe {
             self.act_on(replica, SHELL, Action::WatchPorts(true))
@@ -44,27 +44,11 @@ impl Window {
     }
 
     fn show_ports(&mut self) {
-        if let Some(id) = self.side.active.take() {
-            self.ports.previous = Some(id);
-        }
-        self.side.ports = true;
-        self.side.open = true;
-        // A wide window keeps the file or Manage in front for the keys.
-        self.side.focused = self.compact();
+        self.side.show(Panel::Ports, self.compact());
     }
 
     fn close_ports(&mut self, replica: &Replica) -> Vec<Out> {
-        self.side.ports = false;
-        if self.side.active.is_none() {
-            self.side.active = self
-                .ports
-                .previous
-                .filter(|id| replica.shell.programs.iter().any(|p| p.id == *id))
-                .or_else(|| replica.shell.programs.first().map(|p| p.id));
-            if self.side.active.is_none() {
-                self.side.put_away();
-            }
-        }
+        self.side.close(Panel::Ports, &replica.shell.programs);
         self.ports = Part::default();
         self.act_on(replica, SHELL, Action::WatchPorts(false))
     }

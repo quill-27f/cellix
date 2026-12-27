@@ -10,6 +10,7 @@
 mod carets;
 mod chrome;
 mod clicks;
+mod comments;
 mod compass;
 mod definition;
 mod finding;
@@ -130,6 +131,8 @@ pub enum Hit {
     Program(ObjectId),
     Ports,
     PortsClose,
+    Comments,
+    CommentsClose,
     /// The line between the editor and the side pane, dragged to size it.
     SideLine,
     /// Compass's button at the status row's right end.
@@ -241,6 +244,7 @@ pub struct Window {
     pub settings: Option<SettingsPart>,
     plan: plan::Bar,
     ports: ports::Part,
+    comments: comments::Part,
     setup: Option<Box<setup::Part>>,
     opening_setup: Option<(u64, String)>,
     /// Review's page, while the view's Review shows a file (#134).
@@ -360,6 +364,7 @@ impl Window {
             settings: None,
             plan: Default::default(),
             ports: Default::default(),
+            comments: Default::default(),
             setup: None,
             opening_setup: None,
             review: ReviewPart::default(),
@@ -670,6 +675,10 @@ impl Window {
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.follow_definition(replica, applied));
         out.extend(self.take_project(replica, applied));
+        if applied.snapshot {
+            self.comments.target = None;
+        }
+        self.follow_comment(replica);
         out.extend(self.replay(replica));
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
@@ -750,6 +759,11 @@ impl Window {
                 Some((_, wants)) => wants.extend(want),
                 None => shown.push((id, want)),
             }
+        }
+        if let Some((id, lines)) = self.comments.want
+            && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == id)
+        {
+            wants.push((lines, lines));
         }
         // A waiting copy wants all its lines.
         if let Some(copying) = self.copying
@@ -1032,6 +1046,14 @@ impl Window {
             (self.side).draw_chrome(look, replica, area, hover, grid, &mut self.hits);
             if self.side.shows_ports() {
                 self.draw_ports(
+                    replica,
+                    area,
+                    grid,
+                    measure,
+                    !floats && self.plan.feedback.is_none(),
+                );
+            } else if self.side.shows(side::Panel::Comments) {
+                self.draw_comments(
                     replica,
                     area,
                     grid,
@@ -1381,7 +1403,9 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
-        if (self.definition.is_some() || self.project.target.is_some())
+        if (self.definition.is_some()
+            || self.project.target.is_some()
+            || self.comments.target.is_some())
             && !matches!(
                 input,
                 Input::Mouse {
@@ -1391,7 +1415,8 @@ impl Window {
             )
         {
             self.definition = None;
-            if self.project.target.take().is_some() {
+            if self.project.target.take().is_some() || self.comments.target.take().is_some() {
+                self.comments.want = None;
                 self.opening = None;
             }
         }
@@ -1636,7 +1661,10 @@ impl Window {
         } = input
             && mods.ctrl
         {
-            if self.side.shows_ports() && self.side.focused {
+            if self.side.active.is_none()
+                && self.side.focused
+                && (self.side.shows_ports() || self.side.shows(side::Panel::Comments))
+            {
                 self.side.put_away();
                 return Some(Vec::new());
             }
@@ -1662,7 +1690,14 @@ impl Window {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
         }
         let area = self.layout().side;
-        if self.side.ports
+        if self.side.has(side::Panel::Comments)
+            && !self.side.dragging
+            && let Some(area) = area
+            && let Some(out) = self.comments_input(replica, input, area, measure)
+        {
+            return Some(out);
+        }
+        if self.side.has(side::Panel::Ports)
             && !self.side.dragging
             && let Some(area) = area
             && let Some(out) = self.ports_input(replica, input, area)
@@ -1906,6 +1941,7 @@ impl Window {
                 self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
                 self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
+                self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();
                 Vec::new()
@@ -2136,6 +2172,8 @@ impl Window {
                     Hit::Program(_)
                     | Hit::Ports
                     | Hit::PortsClose
+                    | Hit::Comments
+                    | Hit::CommentsClose
                     | Hit::SideLine
                     | Hit::Find
                     | Hit::Suggest

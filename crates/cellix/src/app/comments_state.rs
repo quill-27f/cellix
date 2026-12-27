@@ -8,6 +8,44 @@ use crate::threads::Pending;
 use cellix_wire::comments::{Agent, Bulk, Card, Check, Checks, Goes, Order, Shown};
 
 impl App {
+    pub(crate) fn state_comment_press(
+        &mut self,
+        seen: &Thread,
+        press: cellix_wire::comments::Press,
+    ) -> Result<(), String> {
+        use cellix_wire::comments::{Press, body};
+        let stale = "That comment has changed. Check it again";
+        let id = seen.id;
+        let current = self.threads.iter().find(|t| t.id == id).ok_or(stale)?;
+        // Moving the quoted passage leaves the same buttons on the card.
+        if current != seen && body(current) != body(seen) {
+            return Err(stale.into());
+        }
+        match press {
+            Press::Web { index, address } => {
+                let Some(links::Linked::Web(link)) = self.comment_linked(id, index as usize) else {
+                    return Err(stale.into());
+                };
+                if link != address || !(link.starts_with("https://") || link.starts_with("http://"))
+                {
+                    return Err("That web link is unavailable".into());
+                }
+                self.open_page(link);
+            }
+            Press::Resolve(resolve) => {
+                if current.resolved == resolve {
+                    return Err(stale.into());
+                }
+                self.thread_hit(if resolve {
+                    ThreadHit::Resolve(id)
+                } else {
+                    ThreadHit::Reopen(id)
+                });
+            }
+        }
+        Ok(())
+    }
+
     /// A mark of every thread as it is now: the same mark, the same threads, so a link looks
     /// no further, or copies them, where they didn't change.
     pub(crate) fn state_threads_mark(&self) -> u64 {

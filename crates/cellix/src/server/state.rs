@@ -575,7 +575,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
-        new.comments = CommentsLink::new(minor >= cellix_wire::comments::SINCE);
+        new.comments = CommentsLink::new(minor);
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
@@ -1243,6 +1243,13 @@ impl Link {
                     .select(app, id, act.revision, list, index)
                     .map_err(|why| (Outcome::Conflict, why))
             }
+            Action::Comment { thread, press }
+                if id == cellix_wire::state::COMMENTS && self.shows.over().is_none() =>
+            {
+                self.comments
+                    .press(app, thread, act.revision, press)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::WatchPorts(open) if self.ports && id == cellix_wire::state::SHELL => {
                 app.watch_state_ports(open);
                 Ok(())
@@ -1600,6 +1607,7 @@ impl Link {
             | Action::Search { .. }
             | Action::Suggest { .. }
             | Action::ReviewFile { .. }
+            | Action::Comment { .. }
             | Action::WatchPorts(_)
             | Action::Port { .. }
             | Action::Plan { .. }

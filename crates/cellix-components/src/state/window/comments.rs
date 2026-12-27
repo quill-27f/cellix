@@ -1,0 +1,506 @@
+//! The Comments tab belongs to one window. Cards come from the replica,
+//! with the same layout for drawing and hit testing as the frame pane.
+use cellix_render::{Grid, Icon, Measure, Rect};
+use cellix_wire::comments::{Goes, Order, Shown};
+use cellix_wire::review::threads::{About, Thread};
+use cellix_wire::{Input, Key, MouseKind};
+
+use super::link_menu::LinkPick;
+use super::side::Panel;
+use super::{Hit, Out, Replica, SideArea, Window};
+use crate::menu::{Item, Menu};
+use crate::threads::{self, Hit as Press, Sort};
+
+#[derive(Default, Debug)]
+pub(super) struct Part {
+    laid: threads::Laid,
+    unsent: threads::Unsent,
+    top: usize,
+    last: usize,
+    sort: Option<Sort>,
+    resolved: bool,
+    kind: Option<&'static str>,
+    changes: Option<u32>,
+    lit: Option<u32>,
+    pub(super) target: Option<(u32, u64)>,
+    pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,
+    drawn: Option<(u64, Option<String>, Rect)>,
+}
+
+fn output(t: &Thread) -> bool {
+    matches!(t.about, Some(About::Output { .. }))
+}
+
+fn path(window: &Window, replica: &Replica) -> Option<String> {
+    let file = window.file()?;
+    replica
+        .shell
+        .tabs
+        .iter()
+        .find(|t| t.id == file && !t.path.is_empty())
+        .map(|t| t.path.clone())
+}
+
+fn panel(area: SideArea) -> Rect {
+    Rect::new(area.tabs.x, area.body.y, area.tabs.w, area.body.h)
+}
+
+impl Part {
+    fn order(&self, shown: &Shown) -> Sort {
+        self.sort.unwrap_or(match shown.order {
+            Order::Newest => Sort::Newest,
+            Order::Oldest => Sort::Oldest,
+            _ => Sort::Document,
+        })
+    }
+
+    fn with_list<T>(
+        &self,
+        shown: &Shown,
+        file: Option<&str>,
+        compact: bool,
+        edge: f32,
+        then: impl FnOnce(threads::Shown<'_>) -> T,
+    ) -> T {
+        let mut resolved = 0;
+        let mut list: Vec<&Thread> = shown
+            .threads
+            .iter()
+            .map(|card| &card.thread)
+            .filter(|t| {
+                output(t) || file.map_or_else(|| !shown.closed.contains(&t.id), |f| t.file == f)
+            })
+            .filter(|t| {
+                resolved += usize::from(t.resolved);
+                self.resolved || !t.resolved
+            })
+            .collect();
+        let sort = self.order(shown);
+        match sort {
+            Sort::Newest => list.sort_by_key(|t| std::cmp::Reverse(t.id)),
+            Sort::Oldest => list.sort_by_key(|t| t.id),
+            Sort::Document if file.is_none() => list
+                .sort_by_cached_key(|t| (output(t), threads::place_of(t).to_lowercase(), t.line)),
+            Sort::Document => list.sort_by_key(|t| t.line),
+        }
+        self.unsent.set(shown.agent.unsent.clone());
+        let view = threads::View {
+            grouped: file.is_none(),
+            sort,
+            lit: self.lit,
+            kind: self.kind,
+            changes: self.changes,
+            compact,
+            edge,
+            now: cellix_wire::review::threads::now(),
+            goes: match shown.agent.goes {
+                Goes::Prompt => threads::Goes::Prompt,
+                Goes::Later => threads::Goes::Later,
+                Goes::Ask => threads::Goes::Ask,
+                _ => threads::Goes::Nobody,
+            },
+            unsent: Some(&self.unsent),
+            laid: Some(&self.laid),
+            ..Default::default()
+        };
+        then((
+            &list,
+            None,
+            &shown.agent.name,
+            (resolved, self.resolved && resolved != 0),
+            view,
+        ))
+    }
+
+    fn scroll(&mut self, down: bool, by: usize) {
+        self.top = if down {
+            self.top.saturating_add(by).min(self.last)
+        } else {
+            self.top.saturating_sub(by)
+        };
+    }
+}
+
+fn edge(area: SideArea, measure: &dyn Measure) -> f32 {
+    if area.divider.w == 0 || measure.in_cells() {
+        0.0
+    } else {
+        0.5
+    }
+}
+
+impl Window {
+    /// How often this pane has laid out its cards, including while scrolling.
+    pub fn comment_layouts(&self) -> usize {
+        self.comments.laid.times()
+    }
+
+    pub fn lit_comment(&self) -> Option<u32> {
+        self.comments.lit
+    }
+
+    pub(super) fn toggle_comments(&mut self, replica: &Replica) {
+        if self.side.shows(Panel::Comments) {
+            self.close_comments(replica);
+        } else {
+            self.side.show(Panel::Comments, self.compact());
+        }
+    }
+
+    fn close_comments(&mut self, replica: &Replica) {
+        self.side.close(Panel::Comments, &replica.shell.programs);
+        self.comments.drawn = None;
+    }
+
+    pub(super) fn order_comments(&mut self, sort: Sort) {
+        self.comments.sort = Some(sort);
+        self.comments.top = 0;
+    }
+
+    pub(super) fn draw_comments(
+        &mut self,
+        replica: &Replica,
+        area: SideArea,
+        grid: &mut Grid,
+        measure: &dyn Measure,
+        clear: bool,
+    ) {
+        let pane = panel(area);
+        grid.fill(pane, self.theme.sidebar);
+        let Some(shown) = &replica.comments else {
+            self.comments.drawn = None;
+            grid.label(
+                pane.x + 2,
+                pane.y,
+                "Loading comments…",
+                self.theme.sidebar,
+                pane.right(),
+            );
+            return;
+        };
+        let file = path(self, replica);
+        if self
+            .comments
+            .drawn
+            .as_ref()
+            .is_some_and(|(_, old, _)| old != &file)
+        {
+            self.comments.top = 0;
+            self.comments.lit = self.comments.lit.filter(|id| {
+                shown
+                    .card(*id)
+                    .is_some_and(|c| file.as_ref() == Some(&c.thread.file))
+            });
+        }
+        let last = self.comments.with_list(
+            shown,
+            file.as_deref(),
+            self.compact(),
+            edge(area, measure),
+            |list| {
+                let last = threads::last_top(pane, list, measure);
+                threads::draw(
+                    grid,
+                    pane,
+                    list,
+                    self.comments.top.min(last),
+                    self.hover.filter(|_| clear),
+                    (measure, &self.theme),
+                );
+                last
+            },
+        );
+        self.comments.last = last;
+        self.comments.top = self.comments.top.min(last);
+        self.comments.drawn = Some((shown.revision, file, pane));
+    }
+
+    fn sort_menu(
+        &mut self,
+        shown: &Shown,
+        (left, row, drop): (u16, u16, f32),
+        measure: &dyn Measure,
+    ) {
+        let order = self.comments.order(shown);
+        let items = Sort::ALL
+            .into_iter()
+            .map(|sort| {
+                let item = Item::new(sort.label(), LinkPick::CommentOrder(sort));
+                if sort == order {
+                    item.icon(Icon::Check, self.theme.text.fg)
+                } else {
+                    item
+                }
+            })
+            .collect();
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let mut menu = Menu::new((left, row + 1), items, measure, screen);
+        if let Some((_, tall)) = measure.cell_pixels() {
+            let tall = tall as f32;
+            let unit = cellix_render::UNIT as f32;
+            let foot = (drop * unit).ceil() / unit * tall
+                + cellix_render::button_in_row(tall, tall / measure.row_air().max(1.0)).1;
+            menu.under(left.into(), tall - foot, measure, screen);
+        }
+        self.menu = Some(menu);
+    }
+
+    /// Follow the same words as the frame editor. The file or some of
+    /// its lines can still be on the way. Only this pane should jump.
+    fn show_card(&mut self, replica: &Replica, card: &cellix_wire::comments::Card) -> Vec<Out> {
+        let t = &card.thread;
+        self.comments.lit = Some(t.id);
+        self.comments.resolved |= t.resolved;
+        if output(t) || t.file.is_empty() || self.pending() > 0 {
+            return Vec::new();
+        }
+        // In a narrow window the selected card expands to show its
+        // controls. Keep them reachable until the pane is put away.
+        self.side.focused = self.compact();
+        let out = self.open(replica, t.file.clone());
+        self.comments.target = Some((t.id, card.revision));
+        self.follow_comment(replica);
+        out
+    }
+
+    pub(super) fn follow_comment(&mut self, replica: &Replica) {
+        if self.opening.is_some() {
+            return;
+        }
+        self.comments.want = None;
+        let Some((id, revision)) = self.comments.target.take() else {
+            return;
+        };
+        let Some(card) = replica
+            .comments
+            .as_ref()
+            .and_then(|s| s.card(id))
+            .filter(|card| {
+                card.revision == revision && path(self, replica).as_ref() == Some(&card.thread.file)
+            })
+        else {
+            return;
+        };
+        let t = &card.thread;
+        self.comments.lit = Some(id);
+        let Some(file) = self.file() else { return };
+        let doc = replica.doc(file).filter(|d| d.known);
+        let line = u32::try_from(t.line.saturating_sub(1)).unwrap_or(u32::MAX - 1);
+        let line = doc.map_or(line, |d| line.min(d.head.lines.saturating_sub(1)));
+        let pane = &mut self.panes[self.focus];
+        pane.place((line, 0), false);
+        pane.show_caret();
+        if t.gone || t.anchor().trim().is_empty() {
+            return;
+        }
+        // As in Editor::quote_span, allow two extra lines for rewrapping.
+        let end = line
+            .saturating_add(t.anchor().lines().count() as u32)
+            .saturating_add(2);
+        let end = doc.map_or(end, |d| end.min(d.head.lines));
+        let mut text = String::new();
+        for row in line..end {
+            let Some(words) = doc.and_then(|d| d.line(row)) else {
+                self.comments.want = Some((file, cellix_wire::state::Lines::new(line, end)));
+                self.comments.target = Some((id, revision));
+                return;
+            };
+            if row > line {
+                text.push('\n');
+            }
+            text.push_str(words);
+        }
+        if let Some((start, end)) = cellix_wire::review::threads::span_from(&text, t.anchor()) {
+            let place = |at| {
+                text.chars().take(at).fold((line, 0), |(row, col), c| {
+                    if c == '\n' {
+                        (row + 1, 0)
+                    } else {
+                        (row, col + 1)
+                    }
+                })
+            };
+            pane.place(place(start), false);
+            pane.place(place(end), true);
+            pane.show_caret();
+        }
+    }
+
+    fn comment_action(
+        &mut self,
+        replica: &Replica,
+        shown: &Shown,
+        id: u32,
+        press: cellix_wire::comments::Press,
+    ) -> Vec<Out> {
+        if replica.minor < cellix_wire::comments::PRESS_SINCE {
+            self.said = Some("Update Cellix to act on this comment".into());
+            return Vec::new();
+        }
+        let Some(card) = shown.card(id) else {
+            return Vec::new();
+        };
+        self.serial += 1;
+        vec![self.send(
+            cellix_wire::state::COMMENTS,
+            card.revision,
+            cellix_wire::state::Action::Comment { thread: id, press },
+        )]
+    }
+
+    fn press_comment(
+        &mut self,
+        replica: &Replica,
+        area: SideArea,
+        measure: &dyn Measure,
+        x: f32,
+        y: f32,
+    ) -> Vec<Out> {
+        let Some(shown) = &replica.comments else {
+            return Vec::new();
+        };
+        let pane = panel(area);
+        let file = path(self, replica);
+        if !self
+            .comments
+            .drawn
+            .as_ref()
+            .is_some_and(|(revision, path, rect)| {
+                *revision == shown.revision && path == &file && *rect == pane
+            })
+        {
+            return Vec::new();
+        }
+        let (press, button) = self.comments.with_list(
+            shown,
+            file.as_deref(),
+            self.compact(),
+            edge(area, measure),
+            |list| {
+                let press = threads::hit(pane, list, self.comments.top, (x, y as u16, y), measure);
+                let button = if press == Some(Press::Sort) {
+                    threads::order_button(pane, list, self.comments.top, measure)
+                } else {
+                    None
+                };
+                (press, button)
+            },
+        );
+        match press {
+            Some(Press::Sort) => {
+                if let Some(button) = button {
+                    self.sort_menu(shown, button, measure);
+                }
+            }
+            Some(Press::ToggleResolved) => self.comments.resolved = !self.comments.resolved,
+            Some(Press::Changes(id)) => {
+                self.comments.changes = (self.comments.changes != Some(id)).then_some(id)
+            }
+            Some(Press::Kind(kind)) => {
+                self.comments.kind = (self.comments.kind != Some(kind)).then_some(kind);
+                self.comments.top = 0;
+            }
+            Some(Press::Resolve(id) | Press::Reopen(id)) => {
+                let resolve = press == Some(Press::Resolve(id));
+                return self.comment_action(
+                    replica,
+                    shown,
+                    id,
+                    cellix_wire::comments::Press::Resolve(resolve),
+                );
+            }
+            Some(Press::Link(id, index)) => {
+                if let Some(address) = shown.card(id).and_then(|c| {
+                    threads::links(&c.thread, threads::View::default())
+                        .into_iter()
+                        .nth(index)
+                }) {
+                    if let Some(target) = threads::comment_ref(&address) {
+                        if let Some(card) = shown.card(target) {
+                            return self.show_card(replica, card);
+                        }
+                    } else {
+                        return self.comment_action(
+                            replica,
+                            shown,
+                            id,
+                            cellix_wire::comments::Press::Web {
+                                index: index as u32,
+                                address,
+                            },
+                        );
+                    }
+                }
+            }
+            Some(Press::File(id) | Press::Open(id) | Press::OpenInDoc(id)) => {
+                if let Some(card) = shown.card(id) {
+                    return self.show_card(replica, card);
+                }
+            }
+            Some(_) => {
+                self.said = Some("This comment action isn’t available in this window yet".into())
+            }
+            None => {}
+        }
+        Vec::new()
+    }
+
+    pub(super) fn comments_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        area: SideArea,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        match input {
+            Input::Mouse {
+                kind, x, y, steps, ..
+            } => {
+                let (col, row) = (*x as u16, *y as u16);
+                if matches!(kind, MouseKind::Left | MouseKind::Middle) {
+                    match self.hit(col, row) {
+                        Some(Hit::CommentsClose) => {
+                            self.close_comments(replica);
+                            return Some(Vec::new());
+                        }
+                        Some(Hit::Comments) => {
+                            if *kind == MouseKind::Middle {
+                                self.close_comments(replica);
+                            } else {
+                                self.side.show(Panel::Comments, self.compact());
+                            }
+                            return Some(Vec::new());
+                        }
+                        _ => {}
+                    }
+                }
+                if !self.side.shows(Panel::Comments) || !panel(area).contains(col, row) {
+                    return None;
+                }
+                match kind {
+                    MouseKind::Left => {
+                        return Some(self.press_comment(replica, area, measure, *x, *y));
+                    }
+                    MouseKind::ScrollUp | MouseKind::ScrollDown => self.comments.scroll(
+                        *kind == MouseKind::ScrollDown,
+                        3 * usize::from((*steps).max(1)),
+                    ),
+                    _ => {}
+                }
+            }
+            Input::Key { key, .. } if self.side.shows(Panel::Comments) && self.side.focused => {
+                match key {
+                    Key::Esc => self.close_comments(replica),
+                    Key::Down | Key::Up => self.comments.scroll(*key == Key::Down, 1),
+                    Key::PageDown | Key::PageUp => self.comments.scroll(
+                        *key == Key::PageDown,
+                        area.body.h.saturating_sub(2) as usize,
+                    ),
+                    _ => {}
+                }
+            }
+            _ => return None,
+        }
+        Some(Vec::new())
+    }
+}
