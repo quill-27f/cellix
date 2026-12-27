@@ -26,9 +26,9 @@ impl Writing {
         }
     }
 
-    fn suggest(&mut self, index: usize, measure: &dyn Measure) {
+    pub(super) fn suggest(&mut self, index: usize, measure: &dyn Measure) -> Option<&'static str> {
         if !measure.shows_emoji() {
-            return;
+            return None;
         }
         let found = threads::suggested(&self.draft, threads::View::default());
         let field = &mut self.draft.text;
@@ -37,7 +37,9 @@ impl Writing {
             && let Some((colon, _)) = crate::emoji::open_code(field, caret)
         {
             field.replace(colon, caret, emoji);
+            return Some(emoji);
         }
+        None
     }
 
     fn current(&self, shown: &Shown) -> bool {
@@ -87,6 +89,7 @@ impl Window {
 
     fn stop_writing(&mut self) {
         self.comments.writing = None;
+        self.comments.emoji = None;
         self.comments.reveal = false;
         self.side.focused = self.compact();
     }
@@ -155,6 +158,9 @@ impl Window {
         input: &Input,
         measure: &dyn Measure,
     ) -> Vec<Out> {
+        if let Some(picker) = self.comments.emoji.take() {
+            return self.comment_emoji_input(picker, input, measure);
+        }
         let mut out = Vec::new();
         if !self.side.shows(Panel::Comments) || self.layout().side.is_none() {
             self.side.show(Panel::Comments, true);
@@ -171,7 +177,7 @@ impl Window {
                 }
             }
             Input::Key { key: Key::Tab, .. } => {
-                self.comments.writing.as_mut().unwrap().suggest(0, measure);
+                self.comments.take_suggestion(0, measure);
                 self.comments.reveal = true;
             }
             Input::Key { key, mods, .. } => {
@@ -189,8 +195,11 @@ impl Window {
                     }
                 } else {
                     field.key_as(event, command);
-                    if *key == Key::Char(':') && measure.shows_emoji() {
-                        crate::emoji::close_code_in(field);
+                    if *key == Key::Char(':')
+                        && measure.shows_emoji()
+                        && let Some(emoji) = crate::emoji::close_code_in(field)
+                    {
+                        self.comments.remember(emoji);
                     }
                 }
                 self.comments.reveal = true;
@@ -238,20 +247,26 @@ impl Window {
                 if !pane.contains(*x as u16, *y as u16) {
                     return out;
                 }
-                let (hit, at) = self.comments.with_list(
+                let (hit, at, origin) = self.comments.with_list(
                     shown,
                     path(self, replica).as_deref(),
                     self.compact(),
                     (area, measure),
                     |list| {
                         let top = self.comments.top;
+                        let hit = (*kind == MouseKind::Left)
+                            .then(|| threads::hit(pane, list, top, (*x, *y as u16, *y), measure))
+                            .flatten();
+                        let position = (*x as u16, *y as u16);
+                        let origin = if hit == Some(Press::Emoji) {
+                            threads::emoji_origin(pane, list, top, position, measure)
+                        } else {
+                            position
+                        };
                         (
-                            if *kind == MouseKind::Left {
-                                threads::hit(pane, list, top, (*x, *y as u16, *y), measure)
-                            } else {
-                                None
-                            },
+                            hit,
                             threads::input_place(pane, list, top, (*x, *y as u16), measure, false),
+                            origin,
                         )
                     },
                 );
@@ -267,24 +282,26 @@ impl Window {
                         };
                     }
                     Some(Press::Suggested(index)) => {
-                        self.comments
-                            .writing
-                            .as_mut()
-                            .unwrap()
-                            .suggest(index, measure);
+                        self.comments.take_suggestion(index, measure);
                         self.comments.reveal = true;
                     }
                     Some(Press::Quick(index)) => {
-                        self.comments.reveal = true;
-                        if let Some(emoji) = crate::emoji::QUICK.get(index) {
-                            self.comments
-                                .writing
-                                .as_mut()
-                                .unwrap()
-                                .draft
-                                .text
-                                .insert(emoji);
+                        if let Some(&emoji) =
+                            crate::emoji::quick(&self.comments.recent_emoji).get(index)
+                        {
+                            self.comments.insert_emoji(emoji);
                         }
+                    }
+                    Some(Press::Emoji) => {
+                        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+                        let first = crate::emoji::quick(&self.comments.recent_emoji);
+                        let picker = crate::emoji::Picker::new(origin, screen, &first);
+                        self.comments.emoji_drag = false;
+                        self.comments.emoji = Some(if measure.in_cells() {
+                            picker.named()
+                        } else {
+                            picker
+                        });
                     }
                     _ => {
                         if let Some(at) = at {

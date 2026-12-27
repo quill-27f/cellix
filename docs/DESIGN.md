@@ -953,8 +953,9 @@ reads it as written. A name between colons, GitHub's names, becomes its emoji as
 is typed (`:+1:`, `:100:`), unless a letter, a digit or another colon comes right before it, so
 `a::x::b` and 10:30:00 stay as typed. A name half typed (two letters or more) is offered under the
 words in place of the hint, the nearest first: Tab takes that one and a click any. Under the words
-stand the eight last used, the usual eight until then, each a click, kept between runs with the
-project's other state; after them a face opens every emoji in a grid under a search field, by kind
+stand the eight last used, the usual eight until then, each a click. A state window keeps its
+own recent choices while open. A frame window keeps them with the project's other state
+between runs. After them a face opens every emoji in a grid under a search field, by kind
 under the most used, where the arrows move, Enter or a click takes one and typing looks through
 names and GitHub's names both; the grid is as tall as what's found, up to nine rows, where it stood
 about 450 px empty under one row, and opened over its place it keeps its foot there. What's offered is what the emoji font in the binary holds whole (Emoji 14.0, asked of the font
@@ -6712,8 +6713,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   app's `threads` re-exports it whole. A thread's values (`Thread`, `Reply`, `About`, a
   verdict, a polish, where a remote reply was posted) and the pure ways of finding a quote in
   changed text are in `cellix_wire::review::threads`; cellix-review keeps loading and saving
-  them and re-exports the rest. Emoji's names and suggestions (`emoji`, with the `emojis`
-  table) and where remote docs are kept (`remote`) came along; the emoji picker stays the app's.
+  them and re-exports the rest. Emoji names, suggestions and the searchable picker
+  (`emoji`, with the `emojis` table) live in the components crate alongside the paths
+  for remote docs (`remote`). Both routes place the picker below the draft buttons.
+  A cell terminal shows names in the picker and short labels on the quick buttons.
+  A click inserts the Unicode character on either tier.
   A card's Markdown is behind a trait the client fills, `markdown::Markdown`, given as
   `View::markdown`, with its rows as `markdown::PageRow`. The terminal and the frame route fill
   it with `card_page::Pages`, which lays the words out with `rendered` and colours code with

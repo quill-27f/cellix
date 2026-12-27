@@ -605,6 +605,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.comments.emoji = None;
             self.close_machines();
             self.plan.unseen();
         }
@@ -1186,6 +1187,9 @@ impl Window {
         if let Some(menu) = &self.menu {
             menu.draw(grid, menu.pointer, &theme);
         }
+        if let Some(picker) = &self.comments.emoji {
+            picker.draw(grid, self.hover, measure, &theme);
+        }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
@@ -1216,6 +1220,15 @@ impl Window {
             || self.menu.is_some()
         {
             return Pointer::Default;
+        }
+        if let Some(picker) = &self.comments.emoji {
+            return if picker.at(x, y).is_some() {
+                Pointer::Pointer
+            } else if picker.area().contains(x, y) && y == picker.area().y {
+                Pointer::Text
+            } else {
+                Pointer::Default
+            };
         }
         let layout = self.layout();
         if self.project.shown

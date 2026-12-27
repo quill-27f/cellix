@@ -1436,6 +1436,7 @@ pub struct Full;
     replying = [["click", *ON("Reply")], ["until", "Enter sends"],
                 ["keys", "At the bridge before eight"], ["until", "before eight"]]
     reply = [*cards, *replying]
+    every_emoji = [*reply, ["click", *EMOJI_BUTTON], ["until", "Search emoji"]]
     # The overflow button is the small square at the end of the action row.
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
@@ -1443,6 +1444,11 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-emoji-picker", every_emoji, "148x44", DARK),
+        ("50-state-emoji-search", [*every_emoji, ["keys", "fire"], ["wait", 0.3]], "148x44", "eff1f5"),
+        ("50-state-emoji-chosen", [*every_emoji, ["keys", "rocket"], ["keys", "\r"], ["gone", "MOST USED"], ["until", "🚀"]], "148x44", DARK),
+        ("50-state-emoji-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"], *replying,
+                                    ["click", *EMOJI_BUTTON], ["until", "Search emoji"]], "64x34", DARK),
         ("50-state-checks-validate", [*cards, ["until", "Dismiss"]], "148x44", DARK),
         ("50-state-checks-polish", [*cards, ["until", "Keep Mine"]], "148x44", "eff1f5"),
         ("50-state-checks-undo", [*cards, ["click", *ON("Use This")], ["until", "Undo"]], "148x44", DARK),

@@ -27678,5 +27678,19 @@
     "title": "Repeat validation and retry an unreadable verdict without changing the words (#449)",
     "test": "a_state_card_can_repeat_validation_and_retry_an_unreadable_verdict",
     "passes": true
+  },
+  {
+    "id": "state-comments-emoji-search",
+    "milestone": 17,
+    "title": "Keep emoji search, paste and Escape local to the picker and Enter local to the draft (#449)",
+    "test": "the_state_comment_emoji_picker_keeps_search_and_paste_out_of_the_draft_until_enter",
+    "passes": true
+  },
+  {
+    "id": "state-comments-emoji-recent",
+    "milestone": 17,
+    "title": "Pick an emoji by its name on the cell tier and reuse it from that window’s shortcuts (#449)",
+    "test": "a_state_comment_picks_an_emoji_by_name_and_remembers_it_in_this_window_only",
+    "passes": true
   }
 ]

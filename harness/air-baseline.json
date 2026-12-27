@@ -1354,6 +1354,21 @@
     "'Check the name against https://exam' left of a line": 0,
     "'Goes to an agent with its next prom' left of a line": 0
   },
+  "50-state-emoji-chosen": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-emoji-compact": {
+    "'Check the name against htt' above a line": 0,
+    "'Check the name against htt' left of a line": 1
+  },
+  "50-state-emoji-picker": {
+    "'Check the name ag' left of a line": 0,
+    "'Goes to an agent' left of a line": 0
+  },
+  "50-state-emoji-search": {
+    "'Check the name ag' left of a line": 0,
+    "'Goes to an agent' left of a line": 0
+  },
   "50-state-reply": {
     "'Check the name against https://example.com/map' above a line": 0
   },

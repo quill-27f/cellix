@@ -25,7 +25,7 @@ mod dock;
 mod durable;
 mod editor;
 mod editorconfig;
-mod emoji;
+pub(crate) use cellix_components::emoji;
 mod exercise;
 mod explorer;
 mod fanout;

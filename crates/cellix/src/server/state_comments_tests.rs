@@ -1446,3 +1446,64 @@ fn a_state_card_can_repeat_validation_and_retry_an_unreadable_verdict() {
     assert_eq!(crate::app::held_runs(dir.path()), 3);
     assert_eq!(held(&a)[0].text, "Say which one.");
 }
+
+#[test]
+fn the_state_comment_emoji_picker_keeps_search_and_paste_out_of_the_draft_until_enter() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Ready ");
+    press_word(&mut a, ":)");
+    assert!(a.grid.text().contains("MOST USED"), "{}", a.grid.text());
+    a.typed("something");
+    a.key(Key::Char('a'), true);
+    let client = &mut a.state;
+    let out = client.paste("rocket\n", &cellix_render::CellMeasure);
+    a.out(out);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&b)[0].replies.is_empty());
+    assert!(!b.grid.text().contains("Ready"));
+    assert!(a.grid.text().contains("Ready 🚀"), "{}", a.grid.text());
+    press_word(&mut a, ":)");
+    a.typed("discard this search");
+    a.key(Key::Esc, false);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b)[0].replies[0].text, "Ready 🚀");
+}
+
+#[test]
+fn a_state_comment_picks_an_emoji_by_name_and_remembers_it_in_this_window_only() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    press_word(&mut a, ":)");
+    a.typed("unic");
+    press_word(&mut a, "unicorn");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b)[0].replies[0].text, "🦄");
+    for client in [&mut a, &mut b] {
+        press_word(client, "Reply");
+    }
+    let first = |c: &StateClient| {
+        (0..c.grid.height())
+            .find_map(|y| {
+                let line = c.grid.row_text(y);
+                line.contains(":)").then(|| line.trim().to_owned())
+            })
+            .unwrap()
+    };
+    // On the cell tier the two-column shortcuts show the first letters of a name.
+    assert!(first(&a).starts_with("un +1"), "{}", a.grid.text());
+    assert!(first(&b).starts_with("+1 OK"), "{}", b.grid.text());
+    press_word(&mut a, "un +1");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b)[0].replies[1].text, "🦄");
+}

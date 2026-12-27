@@ -1,6 +1,9 @@
 //! Emoji in a comment's words: the whole set by the names GitHub gives them, typed as
 //! `:name:`, and the most used a click away. The app's picker lists them from here.
 
+mod picker;
+pub use picker::Picker;
+
 use std::borrow::Cow;
 
 use emojis::{Emoji, EmojiVersion};

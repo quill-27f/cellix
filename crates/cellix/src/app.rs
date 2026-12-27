@@ -20020,10 +20020,13 @@ impl App {
                     // Every emoji, in a panel dropping from under the buttons that send what's
                     // written: from its own button it covered the hint between them.
                     Some(ThreadHit::Emoji) => {
-                        let send = threads::send_row(screen, threads, top, y, &*self.view.measure);
-                        // A row of air under the buttons, which the panel's edge stands in.
-                        let under = send.map_or(y + 1, |row| row + 2);
-                        self.show_emoji((x.saturating_sub(1), under));
+                        self.show_emoji(threads::emoji_origin(
+                            screen,
+                            threads,
+                            top,
+                            (x, y),
+                            &*self.view.measure,
+                        ));
                     }
                     Some(ThreadHit::AddPicture) => {
                         self.show_picture_menu((x.saturating_sub(1), y + 1));
@@ -23353,7 +23356,7 @@ impl App {
             compact: self.comments_compact(),
             now: cellix_review::threads::now(),
             quick: self.quick_emoji(),
-            quick_only: false,
+            picture_tool: true,
             draft_hint: None,
             pictures: self
                 .view

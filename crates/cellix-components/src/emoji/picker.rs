@@ -11,7 +11,7 @@ use crate::field::TextBox;
 use crate::measures::{emoji_start, glyph_chip};
 use crate::theme::Theme;
 
-pub use cellix_components::emoji::*;
+use super::*;
 
 fn group_name(group: Group) -> &'static str {
     match group {
@@ -61,6 +61,7 @@ enum Row {
 }
 
 /// Every emoji in a grid, under a field that searches them by name.
+#[derive(Debug)]
 pub struct Picker {
     named: bool,
     origin: (u16, u16),
@@ -446,7 +447,7 @@ impl Picker {
                                 style.bold = true;
                                 grid.fill(Rect::new(x, y, end.saturating_sub(x), 1), style);
                             }
-                            let name = crate::context::elide(
+                            let name = crate::measures::elide(
                                 name,
                                 f32::from(end.saturating_sub(x)),
                                 measure,

@@ -40,7 +40,6 @@ cellix-wire = { path = "../cellix-wire", version = "0.41.8" }
 base64 = "0.22"
 url = "2"
 dunce = "1"
-emojis = "0.9"
 flate2 = "1"
 # crossterm 0.29.0 with a fix to its macOS input source, until upstream has it (DESIGN.md).
 crossterm = { package = "cellix-crossterm", path = "../cellix-crossterm", version = "0.41.8" }

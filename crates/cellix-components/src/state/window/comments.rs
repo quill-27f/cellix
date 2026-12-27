@@ -3,6 +3,7 @@
 mod checks;
 mod delivery;
 mod draft;
+mod emoji;
 use cellix_render::{Grid, Icon, Measure, Rect};
 use cellix_wire::comments::Write;
 use cellix_wire::comments::{Goes, Order, Shown};
@@ -19,6 +20,9 @@ use crate::threads::{self, Hit as Press, Sort};
 #[derive(Default, Debug)]
 pub(super) struct Part {
     pub(super) writing: Option<Writing>,
+    pub(super) emoji: Option<crate::emoji::Picker>,
+    emoji_drag: bool,
+    recent_emoji: Vec<&'static str>,
     pub(super) reveal: bool,
     laid: threads::Laid,
     unsent: threads::Unsent,
@@ -116,7 +120,7 @@ impl Part {
                 .bulk
                 .as_ref()
                 .map(|b| (b.what.as_str(), b.started as usize, b.of as usize, b.stop)),
-            quick_only: true,
+            picture_tool: false,
             draft_hint: self.writing.as_ref().and_then(|w| w.hint(shown)),
             grouped: file.is_none(),
             sort,
@@ -125,7 +129,9 @@ impl Part {
             changes: self.changes,
             compact,
             edge: edge(area, measure),
-            quick: measure.shows_emoji().then_some(crate::emoji::QUICK),
+            quick: measure
+                .shows_emoji()
+                .then(|| crate::emoji::quick(&self.recent_emoji)),
             now: cellix_wire::review::threads::now(),
             goes: self.recipient.goes,
             send: self.recipient.send,

@@ -2250,8 +2250,8 @@ pub struct View<'a> {
     /// The emoji that stand under a comment being written. None where the screen can't
     /// draw them, and then names between colons stay as they're typed too.
     pub quick: Option<[&'static str; 8]>,
-    /// This client has no separate emoji or picture picker.
-    pub quick_only: bool,
+    /// Only show the picture button when the window can open a file picker.
+    pub picture_tool: bool,
     /// Replaces the send hint and hides Send while a draft cannot be submitted.
     pub draft_hint: Option<&'static str>,
     /// The pictures comments name, where the screen shows pictures: each stands on its card
@@ -2499,7 +2499,7 @@ impl Default for View<'_> {
             send: None,
             now: 0,
             quick: Some(crate::emoji::QUICK),
-            quick_only: false,
+            picture_tool: true,
             draft_hint: None,
             pictures: None,
             laid: None,
@@ -2565,26 +2565,23 @@ const TOOL_GAP: u16 = 1;
 /// the picture's button either way.
 fn tools(area: Rect, view: View, measure: &dyn Measure) -> Vec<(Tool, u16)> {
     let (x, width) = tools_from(area, view, measure);
-    if view.quick_only {
-        let count = if view.quick.is_some() {
-            (width / TOOL).min(8)
-        } else {
-            0
-        };
-        return (0..count)
-            .map(|i| (Tool::Quick(usize::from(i)), x + TOOL * i))
-            .collect();
-    }
     if view.quick.is_none() {
-        return vec![(Tool::Picture, x)];
+        return if view.picture_tool {
+            vec![(Tool::Picture, x)]
+        } else {
+            Vec::new()
+        };
     }
-    let count = (width.saturating_sub(TOOL_GAP + TOOL * 2) / TOOL).min(8);
+    let buttons = 1 + u16::from(view.picture_tool);
+    let count = (width.saturating_sub(TOOL_GAP + TOOL * buttons) / TOOL).min(8);
     let mut out: Vec<(Tool, u16)> = (0..count)
         .map(|i| (Tool::Quick(usize::from(i)), x + TOOL * i))
         .collect();
     let after = x + TOOL * count + TOOL_GAP.min(count);
     out.push((Tool::Emoji, after));
-    out.push((Tool::Picture, after + TOOL));
+    if view.picture_tool {
+        out.push((Tool::Picture, after + TOOL));
+    }
     out
 }
 
@@ -3503,6 +3500,18 @@ pub(crate) fn draft_row(area: Rect, shown: Shown, measure: &dyn Measure) -> Opti
     lines(shown, width, measure)
         .iter()
         .position(|line| matches!(line, Line::Input(_, Some(_), _, _)))
+}
+
+/// Drop below the draft's hint and buttons, leaving a row for the panel's edge.
+pub fn emoji_origin(
+    area: Rect,
+    shown: Shown,
+    top: usize,
+    (x, y): (u16, u16),
+    measure: &dyn Measure,
+) -> (u16, u16) {
+    let send = send_row(area, shown, top, y, measure);
+    (x.saturating_sub(1), send.map_or(y + 1, |row| row + 2))
 }
 
 /// The row of the buttons that send or drop what's being written, the first at or under

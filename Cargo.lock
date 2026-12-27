@@ -855,7 +855,6 @@ dependencies = [
  "cellix-term",
  "cellix-wire",
  "dunce",
- "emojis",
  "flate2",
  "image",
  "libc",
