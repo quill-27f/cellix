@@ -6596,7 +6596,11 @@ impl App {
         } else if self.change_answerable() == Some(asked) && self.for_another {
             self.reject_unsaid(asked.number, prompt.input.trim().to_string());
         } else if self.change_answerable() == Some(asked) {
-            self.note_rejection(0, prompt.input.trim());
+            if let Some(review) = self.review.as_ref()
+                && let Some(note) = self.rejection_note(review, 0, prompt.input.trim())
+            {
+                self.queue_comment(note);
+            }
             self.reject_change(asked.number);
         } else {
             match self.change_in_front() {
@@ -28352,20 +28356,19 @@ impl App {
     fn discard_seen(&mut self, seen: &HunkSeen, reason: &str) {
         match self.review.as_ref().and_then(|r| r.hunk_now(seen)) {
             Some(hunk) => {
-                let note = self.note_rejection(hunk, reason);
+                let note = self
+                    .review
+                    .as_ref()
+                    .and_then(|r| self.rejection_note(r, hunk, reason));
                 self.reject(hunk, note);
             }
             None => self.say(HUNK_CHANGED),
         }
     }
 
-    /// Tells the agent why a change was turned down, as a comment on where it was, so it
-    /// doesn't try the same again. No reason, no comment, nor in a run for another program,
-    /// whose file isn't for an agent's words (#309).
-    /// Leaves the agent a note of why a change was turned down, and gives it back, so an undo
-    /// can take it away again.
-    fn note_rejection(&mut self, hunk: usize, reason: &str) -> Option<Comment> {
-        let review = self.review.as_ref()?;
+    /// Queue the reason only after the change actually goes away. An undo
+    /// takes it back if the agent has yet to read it.
+    fn rejection_note(&self, review: &Review, hunk: usize, reason: &str) -> Option<Comment> {
         let (Some(path), Some((line, quote, removed))) =
             (review.current_path(), review.hunk_place(hunk))
         else {
@@ -28387,7 +28390,6 @@ impl App {
             removed,
             thread: None,
         };
-        self.queue_comment(comment.clone());
         Some(comment)
     }
 
@@ -28429,119 +28431,124 @@ impl App {
         self.show_menu((x, y.saturating_add(1)), items);
     }
 
+    fn review_file_dirty(&self, path: &Path) -> bool {
+        self.editors
+            .iter()
+            .any(|editor| editor.buffer.path() == Some(path) && editor.buffer.is_dirty())
+    }
+
+    /// A frame and a state window use the same check. A failed disk read is
+    /// never evidence that a file was empty.
+    fn put_review_edit(&self, review: &Review, text: &str) -> Result<Option<String>, String> {
+        let path = review.absolute_path().ok_or(HUNK_CHANGED)?;
+        let relative = review.current_path().ok_or(HUNK_CHANGED)?;
+        if self.review_file_dirty(&path) {
+            return Err("Save or undo your edits to this file first".into());
+        }
+        let (present, _) = review.presence.ok_or(HUNK_CHANGED)?;
+        let before = present.then_some(review.new.as_str());
+        cellix_review::write_reviewed(&review.root, relative, before, Some(text)).map_err(
+            |why| {
+                format!(
+                    "{} changed since the review showed it or can't be written: {why}",
+                    file_name_of(&path)
+                )
+            },
+        )?;
+        Ok(before.map(String::from))
+    }
+
     /// Writes the file with one line of its change undone.
     fn reject_line(&mut self, undo: cellix_review::LineUndo) {
         let Some(review) = self.review.as_ref() else {
             return;
         };
-        let Some(path) = review.absolute_path() else {
-            return;
-        };
         let text = review.line_rejected_text(undo);
-        let dirty = self
-            .editors
-            .iter()
-            .any(|e| e.buffer.path() == Some(path.as_path()) && e.buffer.is_dirty());
-        if dirty {
-            self.say("Save or undo your edits to this file first");
-            return;
-        }
-        if !self.review_still_on_disk(&path) {
-            return;
-        }
-        let note = match std::fs::write(&path, text) {
-            Ok(()) => "Undid that line of the change".to_string(),
-            Err(e) => format!("Could not write the file: {e}"),
-        };
-        self.say(note);
+        let done = self.put_review_edit(review, &text);
+        self.say(match done {
+            Ok(_) => "Undid that line of the change".to_string(),
+            Err(why) => why,
+        });
         if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
     }
 
-    /// Discards one hunk of the working tree: writes its file without it, and keeps what was
-    /// there so Undo puts it back.
+    fn discard_change(
+        &self,
+        review: &Review,
+        hunk: usize,
+        note: Option<Comment>,
+    ) -> Result<crate::review::Discarded, String> {
+        let path = review.current_path().ok_or(HUNK_CHANGED)?.to_owned();
+        let after = review.rejected_text(hunk).ok_or(HUNK_CHANGED)?;
+        let label = review.hunk_name(hunk);
+        let before = self.put_review_edit(review, &after)?;
+        Ok(crate::review::Discarded {
+            path,
+            before,
+            after,
+            label,
+            note,
+        })
+    }
+
+    /// Discards one hunk and retains both versions for a checked undo.
     fn reject(&mut self, hunk: usize, note: Option<Comment>) {
         let Some(review) = self.review.as_ref() else {
             return;
         };
-        let (Some(path), Some(text)) = (review.absolute_path(), review.rejected_text(hunk)) else {
-            return;
-        };
-        let relative = review.current_path().map(Path::to_path_buf);
-        let label = review.hunk_name(hunk);
-        let dirty = self
-            .editors
-            .iter()
-            .any(|e| e.buffer.path() == Some(path.as_path()) && e.buffer.is_dirty());
-        if dirty {
-            self.say("Save or undo your edits to this file first");
-            return;
-        }
-        if !self.review_still_on_disk(&path) {
-            return;
-        }
-        let before = std::fs::read_to_string(&path).ok();
-        let written = std::fs::write(&path, &text);
-        if let Some(review) = self.review.as_mut() {
-            if let (Ok(()), Some(before), Some(relative)) = (&written, before, relative) {
-                review.discarded = Some(crate::review::Discarded {
-                    path: relative,
-                    before,
-                    after: text,
-                    label,
-                    note,
-                });
+        let done = self.discard_change(review, hunk, note);
+        match done {
+            Ok(discarded) => {
+                if let Some(note) = discarded.note.as_ref() {
+                    self.queue_comment(note.clone());
+                }
+                if let Some(review) = self.review.as_mut() {
+                    review.discarded = Some(discarded);
+                }
+                self.say("Discarded the change · Undo (Ctrl+Z)");
             }
-            review.refresh();
+            Err(why) => self.say(why),
         }
-        self.say(match written {
-            Ok(()) => "Discarded the change \u{b7} Undo (Ctrl+Z)".to_string(),
-            Err(e) => format!("Could not write the file: {e}"),
-        });
-    }
-
-    /// Whether `path` on disk is still the text the review shows. Discard and a line's undo
-    /// write the file from that, so a change made since, by an agent or anything else, would
-    /// be erased (claude-5 on #138); where it isn't, it says so and shows the file as it is.
-    /// The gap left is the one Save leaves, between this look and the write.
-    fn review_still_on_disk(&mut self, path: &Path) -> bool {
-        let shown = self.review.as_ref().map(|r| r.new.clone());
-        let now = match std::fs::read_to_string(path) {
-            Ok(text) => Some(text),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Some(String::new()),
-            Err(_) => None,
-        };
-        if shown.is_some() && now == shown {
-            return true;
-        }
-        self.say(format!(
-            "{} changed since the review showed it: here it is as it is now",
-            file_name_of(path)
-        ));
         if let Some(review) = self.review.as_mut() {
             review.refresh();
         }
-        false
     }
 
-    /// Puts back the hunk discarded last, if its file is still as the discard left it, and
-    /// takes away the note it left for the agent.
+    fn restore_discard(
+        &self,
+        root: &Path,
+        discarded: &crate::review::Discarded,
+    ) -> Result<(), String> {
+        if self.review_file_dirty(&root.join(&discarded.path)) {
+            return Err("Save or undo your edits to this file first".into());
+        }
+        cellix_review::write_reviewed(
+            root,
+            &discarded.path,
+            Some(&discarded.after),
+            discarded.before.as_deref(),
+        )
+        .map_err(|why| {
+            format!(
+                "{} has changed since or can't be restored, so nothing was put back: {why}",
+                discarded.path.display()
+            )
+        })
+    }
+
+    /// Puts a change back only over the file the discard left.
     fn undo_discard(&mut self) {
-        let Some(discarded) = self.review.as_mut().and_then(|r| r.discarded.take()) else {
+        let Some(review) = self.review.as_mut() else {
             return;
         };
-        let path = self.workspace.root().join(&discarded.path);
-        let now = std::fs::read_to_string(&path).unwrap_or_default();
-        if now != discarded.after {
-            self.say(format!(
-                "{} has changed since, so Undo would lose that: nothing was put back",
-                discarded.path.display()
-            ));
+        let Some(discarded) = review.discarded.take() else {
             return;
-        }
-        if let Err(e) = std::fs::write(&path, &discarded.before) {
-            self.say(format!("Could not put it back: {e}"));
+        };
+        let root = review.root.clone();
+        if let Err(why) = self.restore_discard(&root, &discarded) {
+            self.say(why);
             if let Some(review) = self.review.as_mut() {
                 review.discarded = Some(discarded);
             }
@@ -28554,7 +28561,7 @@ impl App {
             review.refresh();
             review.show_path(discarded.path.clone());
         }
-        self.say(format!("Put back \u{201c}{}\u{201d}", discarded.label));
+        self.say(format!("Put back “{}”", discarded.label));
     }
 
     /// Vim's `p`: a copied line goes below this one, and other text after the cursor.
@@ -42589,6 +42596,82 @@ mod tests {
             "{}",
             app.message.borrow()
         );
+    }
+
+    /// Undo of a discard puts the text back only over what the discard left: a file that can't
+    /// be read as text since isn't that.
+    #[test]
+    fn undo_of_a_discard_leaves_a_file_that_is_no_longer_text() {
+        let (dir, mut app) = reviewed();
+        fs::write(dir.path().join("alpha.txt"), "first line\nsecond line\n").unwrap();
+        fs::write(dir.path().join("made.txt"), "made\n").unwrap();
+        app.run(Command::OpenDiff);
+        let (x, y) = find(&screen(&app), "[Discard]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        enter(&mut app);
+        let file = dir.path().join("made.txt");
+        assert_eq!(fs::read(&file).unwrap(), b"", "{}", screen(&app).text());
+        fs::write(&file, [0xff, 0xfe, 0x00]).unwrap();
+        let (x, y) = find(&screen(&app), "[Undo]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert_eq!(fs::read(&file).unwrap(), [0xff, 0xfe, 0x00]);
+    }
+
+    #[test]
+    fn undo_of_a_discard_does_not_recreate_a_file_removed_since() {
+        let (dir, mut app) = reviewed();
+        fs::write(dir.path().join("alpha.txt"), "first line\nsecond line\n").unwrap();
+        let file = dir.path().join("made.txt");
+        fs::write(&file, "made\n").unwrap();
+        app.run(Command::OpenDiff);
+        let (x, y) = find(&screen(&app), "[Discard]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        enter(&mut app);
+        assert_eq!(fs::read(&file).unwrap(), b"");
+        fs::remove_file(&file).unwrap();
+        app.undo_discard();
+        assert!(!file.exists(), "Undo recreated a file deleted later");
+        assert!(app.message.borrow().contains("nothing was put back"));
+    }
+
+    #[test]
+    fn undo_of_a_discarded_deletion_restores_the_absence() {
+        let (dir, mut app) = reviewed();
+        let file = dir.path().join("alpha.txt");
+        fs::remove_file(&file).unwrap();
+        app.run(Command::OpenDiff);
+        let (x, y) = find(&screen(&app), "[Discard]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        enter(&mut app);
+        assert_eq!(
+            fs::read_to_string(&file).unwrap(),
+            "first line\nsecond line\n"
+        );
+        let (x, y) = find(&screen(&app), "[Undo]");
+        app.handle(mouse(MouseKind::Left, x + 1, y));
+        assert!(!file.exists(), "Undo left the restored file in place");
+    }
+
+    #[test]
+    #[cfg_attr(not(unix), ignore = "Unix symbolic links")]
+    fn discarding_a_hunk_leaves_a_substituted_link_and_no_reason_for_the_agent() {
+        #[cfg(unix)]
+        {
+            let (dir, mut app) = reviewed();
+            let file = dir.path().join("alpha.txt");
+            let other = dir.path().join("other.txt");
+            app.run(Command::OpenDiff);
+            let (x, y) = find(&screen(&app), "[Discard]");
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+            typed(&mut app, "no longer needed");
+            fs::rename(&file, &other).unwrap();
+            std::os::unix::fs::symlink(&other, &file).unwrap();
+            enter(&mut app);
+            assert!(file.is_symlink());
+            assert_eq!(fs::read_to_string(&other).unwrap(), "first line\nCHANGED\n");
+            assert!(app.comments.lock().unwrap().is_empty());
+            assert!(app.message.borrow().contains("changed since"));
+        }
     }
 
     /// Undo after Discard puts the hunk back only over the file the discard left: a change

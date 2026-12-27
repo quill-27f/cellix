@@ -185,7 +185,8 @@ pub enum Stacked<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Discarded {
     pub path: PathBuf,
-    pub before: String,
+    /// None when discarding a deletion brought the file back.
+    pub before: Option<String>,
     pub after: String,
     pub label: String,
     pub note: Option<Comment>,

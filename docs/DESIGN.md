@@ -2821,7 +2821,10 @@ Discard asks why, as Reject did, leaves the answer for the agent, and writes the
 the hunk; a one-row card over the cards then says "Discarded “…” in <file>" with Undo at its
 end, where a hunk's Keep stands, whatever file is shown, until it's undone or another discard
 takes its place. Undo, or Ctrl+Z while Review is in front, writes the file back and takes the
-note for the agent away, only while the file is still as the discard left it. An agent's
+note for the agent away, only while the file is still as the discard left it. The check
+distinguishes an empty file from an absent or unreadable one. Discard, Undo and a line's
+undo use the same checked replacement as Source Control. They refuse a substituted link
+and protect unsaved edits. A reason is queued only after the write succeeds. An agent's
 proposed edit keeps Accept and Reject, which it shares with the proposal's own title.
 
 Cellix often lives in a pane beside an agent, so width decides the layout. Under 70

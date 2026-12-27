@@ -27020,5 +27020,33 @@
     "title": "When the server predates Keep, the dimmed button sends no request and stops asking for redraws (#134)",
     "test": "keep_to_an_older_server_stays_dim_and_leaves_no_timer",
     "passes": true
+  },
+  {
+    "id": "review-undo-binary",
+    "milestone": 17,
+    "title": "Undo leaves replacement bytes untouched when a discarded file is no longer text (#439)",
+    "test": "undo_of_a_discard_leaves_a_file_that_is_no_longer_text",
+    "passes": true
+  },
+  {
+    "id": "review-undo-absent",
+    "milestone": 17,
+    "title": "Undo never recreates a file removed after a discard (#439)",
+    "test": "undo_of_a_discard_does_not_recreate_a_file_removed_since",
+    "passes": true
+  },
+  {
+    "id": "review-undo-deletion",
+    "milestone": 17,
+    "title": "Undo after discarding a deletion returns the file to its previous absence (#439)",
+    "test": "undo_of_a_discarded_deletion_restores_the_absence",
+    "passes": true
+  },
+  {
+    "id": "review-discard-link",
+    "milestone": 17,
+    "title": "A replaced link cannot redirect Discard or send a reason for a change that stayed (#439)",
+    "test": "discarding_a_hunk_leaves_a_substituted_link_and_no_reason_for_the_agent",
+    "passes": true
   }
 ]

@@ -2761,11 +2761,13 @@ def review_release_scenes(scratch):
     shoot("271-review-agents", review, cwd=grouped, size="150x44", cellix=True,
           expect="More than one agent")
     shoot("272-review-evidence", review, cwd=proved, size="150x44", cellix=True, expect="EVIDENCE")
-    # Discard a change: its row stays over the cards, saying which, with Undo.
+    # Discard in a project of its own. The hover scene still needs the PLAN.md edit.
+    discarded = make("discarded", [])
+
     shoot("273-review-discarded",
           [*review, ["click", *ON("Discard", 0)], ["until", "Why discard it?"],
            ["keys", "\r"], ["until", "Undo"], ["wait", 0.5]],
-          CODE_FILE, size="150x44", expect="Undo")
+          os.path.join(discarded, "src/queue.rs"), cwd=discarded, size="150x44", expect="Undo")
 
 
 def usage_scene(scratch):

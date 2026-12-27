@@ -383,6 +383,48 @@ fn changed() -> std::io::Error {
     std::io::Error::other("it changed meanwhile")
 }
 
+/// Change just the ordinary file that Review showed. Missing and empty
+/// differ in each direction. Reuse the final comparison in the open parent
+/// that Source Control uses, including when restoring a prior deletion.
+pub fn write_reviewed(
+    root: &Path,
+    path: &Path,
+    was: Option<&str>,
+    put: Option<&str>,
+) -> std::io::Result<()> {
+    if path.as_os_str().is_empty()
+        || path
+            .components()
+            .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
+        return Err(changed());
+    }
+    standing(root, path).map_err(std::io::Error::other)?;
+    let file = root.join(path);
+    let held = on_disk(&file)?;
+    let mode = match (&held, was) {
+        (OnDisk::Nothing, None) => None,
+        (OnDisk::File { mode, text }, Some(shown))
+            if *text == <[u8; 32]>::from(Sha256::digest(shown.as_bytes())) =>
+        {
+            if fs::symlink_metadata(&file)?.permissions().readonly() {
+                return Err(ErrorKind::PermissionDenied.into());
+            }
+            Some(mode & 0o777)
+        }
+        _ => return Err(changed()),
+    };
+    match put {
+        Some(text) => replace(
+            root,
+            path,
+            &New::File(text.as_bytes().to_vec(), false, mode),
+            &held,
+        ),
+        None => take_away(root, path, &held),
+    }
+}
+
 /// Puts `new` at `path` in place of what was seen there, `was`. The new file is whole beside the
 /// old one before it takes its name, so a write that fails loses nothing. What's replaced is the
 /// name itself: a link there is never followed, nor one where a folder above it was. Where

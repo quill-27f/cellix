@@ -48,7 +48,7 @@ pub use log::{
     Commit, GraphRow, age, commit_files, commit_sides, file_history, file_history_within, graph,
     log,
 };
-pub use look::{Discard, NotDiscarded, ask_discard, discard};
+pub use look::{Discard, NotDiscarded, ask_discard, discard, write_reviewed};
 pub use stash::{
     Keep, Stash, any_stashed, apply_stash, drop_stash, pop_stash, stash, stash_files, stash_sides,
     stashes,
