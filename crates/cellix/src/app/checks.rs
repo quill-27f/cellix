@@ -448,6 +448,9 @@ const AT_ONCE: usize = 2;
 /// One of those under way: the comments it takes, in the order they're listed, those not
 /// started yet, and how many it has started.
 pub(super) struct Bulk {
+    pub serial: u64,
+    // A check waiting its turn must never send new words written after the press.
+    originals: std::collections::HashMap<u32, (String, String)>,
     pub job: BulkJob,
     pub ids: Vec<u32>,
     pub queue: std::collections::VecDeque<u32>,
@@ -484,11 +487,23 @@ impl App {
         if self.checks.bulk.is_some() {
             return;
         }
-        let ids = self.bulk_ids(job);
-        if ids.is_empty() {
+        self.start_listed_bulk(job, self.bulk_ids(job));
+    }
+
+    pub(super) fn start_listed_bulk(&mut self, job: BulkJob, ids: Vec<u32>) {
+        if ids.is_empty() || self.checks.bulk.is_some() {
             return;
         }
+        let mut originals = std::collections::HashMap::new();
+        if matches!(job, BulkJob::Check(_)) {
+            let listed: std::collections::HashSet<_> = ids.iter().copied().collect();
+            for t in self.threads.iter().filter(|t| listed.contains(&t.id)) {
+                originals.insert(t.id, (t.file.clone(), t.text.clone()));
+            }
+        }
         self.checks.bulk = Some(Bulk {
+            serial: crate::editor::next_object(),
+            originals,
             job,
             queue: ids.iter().copied().collect(),
             ids,
@@ -559,7 +574,26 @@ impl App {
                 break;
             };
             let started = match job {
-                BulkJob::Check(job) => self.start_check(id, None, job),
+                BulkJob::Check(job) => {
+                    let original = self
+                        .checks
+                        .bulk
+                        .as_mut()
+                        .and_then(|b| b.originals.remove(&id));
+                    let current = self.threads.iter().find(|t| t.id == id);
+                    if !original.zip(current).is_some_and(|((file, text), t)| {
+                        t.file == file
+                            && t.text == text
+                            && match job {
+                                Job::Validate => crate::threads::wants_validation(t),
+                                Job::Polish => crate::threads::wants_polish(t),
+                            }
+                    }) {
+                        changed = true;
+                        continue;
+                    }
+                    self.start_check(id, None, job)
+                }
                 BulkJob::Post => {
                     self.post_remote(id, None);
                     self.remote.posts.iter().any(|p| p.thread == id)
@@ -626,5 +660,110 @@ impl App {
             bulk.ids.len()
         };
         Some((doing, bulk.started, total, !bulk.stopped))
+    }
+}
+
+impl From<cellix_wire::comments::CheckKind> for Job {
+    fn from(kind: cellix_wire::comments::CheckKind) -> Self {
+        match kind {
+            cellix_wire::comments::CheckKind::Validate => Self::Validate,
+            cellix_wire::comments::CheckKind::Polish => Self::Polish,
+        }
+    }
+}
+
+impl App {
+    #[cfg(test)]
+    pub(crate) fn check_programs_for_test(&mut self, path: &std::path::Path) {
+        self.side_path = Some(path.as_os_str().to_owned());
+    }
+
+    /// The caller has compared the complete card, including its reply identities.
+    pub(super) fn check_state_comment(
+        &mut self,
+        seen: &Thread,
+        reply: Option<usize>,
+        step: cellix_wire::comments::CheckStep,
+    ) -> Result<(), String> {
+        use cellix_wire::comments::CheckStep;
+        let stale = "That check no longer applies to these words";
+        let id = seen.id;
+        let (words, validation, polished) = if let Some(n) = reply {
+            let r = seen.replies.get(n).ok_or(stale)?;
+            (&r.text, &r.validation, &r.polished)
+        } else {
+            (&seen.text, &seen.validation, &seen.polished)
+        };
+        let job = match step {
+            CheckStep::Run(kind) => kind.into(),
+            CheckStep::DismissValidation => Job::Validate,
+            _ => Job::Polish,
+        };
+        if !self.checkable(id, reply, job) || self.checks.busy_on(id, reply, job) {
+            return Err(stale.into());
+        }
+        let hit = match step {
+            // An explicit check can be repeated after a document edit. Only
+            // the bulk buttons skip words that already have a result.
+            CheckStep::Run(_) => {
+                self.start_check(id, reply, job);
+                return Ok(());
+            }
+            CheckStep::DismissValidation if validation.as_ref().is_some_and(|v| v.on == *words) => {
+                ThreadHit::DismissValidation(id, reply)
+            }
+            CheckStep::UsePolish if polished.as_ref().is_some_and(|p| p.on == *words) => {
+                ThreadHit::UsePolish(id, reply)
+            }
+            CheckStep::KeepMine if polished.as_ref().is_some_and(|p| p.on == *words) => {
+                ThreadHit::KeepMine(id, reply)
+            }
+            _ => return Err(stale.into()),
+        };
+        self.thread_hit(hit);
+        Ok(())
+    }
+
+    /// Use the state window's list and ordering, independent of the frame pane's filters.
+    pub(crate) fn state_check_all(
+        &mut self,
+        kind: cellix_wire::comments::CheckKind,
+        ids: Vec<u32>,
+    ) -> Result<(), String> {
+        let job = Job::from(kind);
+        let stale = "The listed comments changed. Check them again";
+        if self.checks.bulk.is_some() || ids.is_empty() || ids.len() > self.threads.len() {
+            return Err(stale.into());
+        }
+        let mut eligible: std::collections::HashSet<_> = self
+            .threads
+            .iter()
+            .filter(|t| match job {
+                Job::Validate => crate::threads::wants_validation(t),
+                Job::Polish => crate::threads::wants_polish(t),
+            })
+            .map(|t| t.id)
+            .collect();
+        if ids
+            .iter()
+            .any(|id| !eligible.remove(id) || self.checks.busy(*id, job))
+        {
+            return Err(stale.into());
+        }
+        self.start_listed_bulk(BulkJob::Check(job), ids);
+        Ok(())
+    }
+
+    pub(crate) fn state_stop_checks(&mut self, serial: u64) -> Result<(), String> {
+        if !self
+            .checks
+            .bulk
+            .as_ref()
+            .is_some_and(|b| b.serial == serial && !b.stopped && matches!(b.job, BulkJob::Check(_)))
+        {
+            return Err("That check has finished".into());
+        }
+        self.stop_bulk();
+        Ok(())
     }
 }

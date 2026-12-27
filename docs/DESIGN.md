@@ -6961,6 +6961,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   If the thread changes during startup or the agent has an unfinished
   prompt, delivery stops and the words stay queued. Check My Review
   includes only the eligible comments on the selected document.
+  On 1.69 the same card controls run Validate and Polish for the
+  reviewer’s own comments and replies. The agent sees a reply in its
+  thread. Validate can check posted words. Polish requires an editable
+  draft and changes it only on Use This. For a batch, the window sends
+  the eligible card IDs in its own filtered order. The server checks
+  the list against the revision shown, runs at most two of that batch
+  at once and skips queued words since edited. Stop names the batch
+  the person saw and lets checks already running finish.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

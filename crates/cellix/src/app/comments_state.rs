@@ -117,7 +117,14 @@ impl App {
         let id = seen.id;
         let current = self.state_current_comment(seen)?;
         match press {
-            Press::AskDelete(_) | Press::Undo(_) | Press::Deliver { .. } => {
+            Press::Check { reply, step } => {
+                return self.check_state_comment(seen, reply.map(|n| n as usize), step);
+            }
+            Press::CheckAll { .. }
+            | Press::StopChecks(_)
+            | Press::AskDelete(_)
+            | Press::Undo(_)
+            | Press::Deliver { .. } => {
                 return Err(stale.into());
             }
             Press::Write { mode, text, kind } => {
@@ -221,6 +228,7 @@ impl App {
             validate: checks_of(&self.checks.validate),
             polish: checks_of(&self.checks.polish),
             bulk: (self.bulk_shown()).map(|(what, started, of, stop)| Bulk {
+                serial: self.checks.bulk.as_ref().map_or(0, |b| b.serial),
                 what: what.to_string(),
                 started: u32::try_from(started).unwrap_or(u32::MAX),
                 of: u32::try_from(of).unwrap_or(u32::MAX),

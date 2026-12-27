@@ -1272,6 +1272,24 @@
     "'Check the name against https://example.com/map' above a line": 0,
     "'Open Gemini CLI' left of a line": 0
   },
+  "50-state-checks-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-checks-polish": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-checks-reply": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-checks-running": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-checks-undo": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-checks-validate": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-comments": {
     "'Check the name against https://example.com/map' above a line": 0
   },
@@ -1332,8 +1350,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-edit-menu": {
-    "'Check the name against https://examp' above a line": 0,
-    "'Check the name against https://examp' left of a line": 0
+    "'Check the name against https://exam' above a line": 0,
+    "'Check the name against https://exam' left of a line": 0,
+    "'Goes to an agent with its next prom' left of a line": 0
   },
   "50-state-reply": {
     "'Check the name against https://example.com/map' above a line": 0

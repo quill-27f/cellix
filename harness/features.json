@@ -27615,5 +27615,68 @@
     "title": "Refuse a send addressed to a different launch of the program (#449)",
     "test": "a_state_comment_send_refuses_a_mismatched_program_identity",
     "passes": true
+  },
+  {
+    "id": "state-comments-validate",
+    "milestone": 17,
+    "title": "Show validation progress and results in both windows and undo dismissal only in its own window (#449)",
+    "test": "validating_a_state_card_shows_progress_and_dismissal_can_be_undone_only_by_its_window",
+    "passes": true
+  },
+  {
+    "id": "state-comments-polish",
+    "milestone": 17,
+    "title": "Keep the original words until Use This and support Undo and Keep Mine (#449)",
+    "test": "polishing_a_state_card_only_changes_the_words_on_use_this",
+    "passes": true
+  },
+  {
+    "id": "state-comments-validate-all",
+    "milestone": 17,
+    "title": "Validate only the listed document and let started checks finish after Stop (#449)",
+    "test": "state_validate_all_takes_only_the_listed_document_and_stop_leaves_started_checks_to_finish",
+    "passes": true
+  },
+  {
+    "id": "state-comments-polish-all",
+    "milestone": 17,
+    "title": "Polish the selected category and skip queued comments edited after the press (#449)",
+    "test": "state_polish_all_respects_the_windows_category_and_skips_changed_queued_words",
+    "passes": true
+  },
+  {
+    "id": "state-comments-check-stale",
+    "milestone": 17,
+    "title": "Refuse stale single and bulk checks without sending replacement words (#449)",
+    "test": "stale_state_check_buttons_never_send_replacement_words_to_the_agent",
+    "passes": true
+  },
+  {
+    "id": "state-comments-polish-reply",
+    "milestone": 17,
+    "title": "Polish a reply with its thread for context and change only that reply (#449)",
+    "test": "polishing_a_state_reply_uses_the_thread_for_context_and_replaces_only_that_reply",
+    "passes": true
+  },
+  {
+    "id": "state-comments-check-stop",
+    "milestone": 17,
+    "title": "Refuse an old Stop action after a different batch starts (#449)",
+    "test": "an_old_stop_button_cannot_stop_a_different_state_check_batch",
+    "passes": true
+  },
+  {
+    "id": "state-comments-check-posted",
+    "milestone": 17,
+    "title": "Validate a posted reply while refusing to polish its published words (#449)",
+    "test": "state_checks_validate_a_posted_reply_but_never_polish_its_words",
+    "passes": true
+  },
+  {
+    "id": "state-comments-check-retry",
+    "milestone": 17,
+    "title": "Repeat validation and retry an unreadable verdict without changing the words (#449)",
+    "test": "a_state_card_can_repeat_validation_and_retry_an_unreadable_verdict",
+    "passes": true
   }
 ]

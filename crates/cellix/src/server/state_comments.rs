@@ -28,6 +28,7 @@ pub(crate) struct CommentsLink {
     writes: bool,
     deletes: bool,
     sends: bool,
+    checks: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -64,6 +65,7 @@ impl CommentsLink {
             writes: minor >= comments::WRITE_SINCE,
             deletes: minor >= comments::DELETE_SINCE,
             sends: minor >= comments::SEND_SINCE,
+            checks: minor >= comments::CHECK_SINCE,
             ..Self::default()
         }
     }
@@ -88,6 +90,36 @@ impl CommentsLink {
         }
         if self.asking.is_some() {
             return Err("Answer the delete question first".into());
+        }
+        use comments::Press;
+        if matches!(
+            press,
+            Press::Check { .. } | Press::CheckAll { .. } | Press::StopChecks(_)
+        ) {
+            if !self.checks || app.state_question().is_some() {
+                return Err("Comment checks are unavailable here".into());
+            }
+            let shown = self.held.as_ref().ok_or("Comments have closed")?;
+            match press {
+                Press::CheckAll { kind, ids } => {
+                    if shown.revision != revision || self.mark != Some(app.state_threads_mark()) {
+                        return Err("The comments changed. Check them again".into());
+                    }
+                    return app.state_check_all(kind, ids);
+                }
+                Press::StopChecks(serial) => {
+                    if !shown
+                        .checks
+                        .bulk
+                        .as_ref()
+                        .is_some_and(|b| b.serial == serial && b.stop)
+                    {
+                        return Err("That check has finished".into());
+                    }
+                    return app.state_stop_checks(serial);
+                }
+                _ => {}
+            }
         }
         if let comments::Press::Undo(token) = press {
             if !self.deletes
@@ -163,6 +195,11 @@ impl CommentsLink {
     }
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
+        if !self.checks
+            && let Some(bulk) = &mut shown.checks.bulk
+        {
+            bulk.serial = 0;
+        }
         if self.sends {
             if let Some(notes) = app.changed_review_notes(&self.notes) {
                 self.notes = notes;

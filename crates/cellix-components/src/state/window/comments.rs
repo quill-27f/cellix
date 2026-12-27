@@ -1,5 +1,6 @@
 //! The Comments tab belongs to one window. Cards come from the replica,
 //! with the same layout for drawing and hit testing as the frame pane.
+mod checks;
 mod delivery;
 mod draft;
 use cellix_render::{Grid, Icon, Measure, Rect};
@@ -105,7 +106,16 @@ impl Part {
             Sort::Document => list.sort_by_key(|t| t.line),
         }
         self.unsent.set(shown.agent.unsent.clone());
+        let validate = checks::pending(&shown.checks.validate);
+        let polish = checks::pending(&shown.checks.polish);
         let view = threads::View {
+            validate: Some(&validate),
+            polish: Some(&polish),
+            bulk: shown
+                .checks
+                .bulk
+                .as_ref()
+                .map(|b| (b.what.as_str(), b.started as usize, b.of as usize, b.stop)),
             quick_only: true,
             draft_hint: self.writing.as_ref().and_then(|w| w.hint(shown)),
             grouped: file.is_none(),
@@ -387,6 +397,12 @@ impl Window {
             && matches!(
                 press,
                 Action::Resolve(_)
+                    | Action::Check {
+                        step: cellix_wire::comments::CheckStep::DismissValidation
+                            | cellix_wire::comments::CheckStep::UsePolish
+                            | cellix_wire::comments::CheckStep::KeepMine,
+                        ..
+                    }
                     | Action::AskDelete(_)
                     | Action::Write {
                         mode: Write::Edit | Write::EditReply(_),
@@ -418,6 +434,13 @@ impl Window {
             self.said = Some("That comment has changed. Check it again".into());
             return Vec::new();
         };
+        if let Some(action) = checks::on_card(hit) {
+            if replica.minor < cellix_wire::comments::CHECK_SINCE {
+                self.said = Some("Update Cellix to check comments".into());
+                return Vec::new();
+            }
+            return self.comment_action(replica, shown, id, action);
+        }
         match hit {
             Press::Edit(_) | Press::EditReply(..) | Press::Reply(_) => {
                 let mode = match hit {
@@ -530,6 +553,13 @@ impl Window {
         )]
     }
 
+    fn card_menu(&mut self, at: (u16, u16), items: Vec<Item<LinkPick>>, measure: &dyn Measure) {
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let mut menu = Menu::new(at, items, measure, screen);
+        menu.hang_under(measure, screen, 0.0);
+        self.menu = Some(menu);
+    }
+
     fn press_comment(
         &mut self,
         replica: &Replica,
@@ -553,7 +583,7 @@ impl Window {
         {
             return Vec::new();
         }
-        let (press, button, menu) = self.comments.with_list(
+        let (press, button, menu, batch) = self.comments.with_list(
             shown,
             file.as_deref(),
             self.compact(),
@@ -573,9 +603,12 @@ impl Window {
                     ],
                     _ => Vec::new(),
                 };
-                (press, button, menu)
+                (press, button, menu, checks::batch(press, list, shown))
             },
         );
+        if let Some(action) = batch {
+            return self.check_list(replica, shown, action);
+        }
         match press {
             Some(hit @ (Press::Ask(_) | Press::Check | Press::SendAll)) => {
                 return self.ask_on_card(replica, shown, hit, (x as u16, y as u16 + 1));
@@ -591,6 +624,11 @@ impl Window {
                 | Press::EditReply(id, _)
                 | Press::Delete(id)
                 | Press::DeleteReply(id, _)
+                | Press::Validate(id, _)
+                | Press::Polish(id, _)
+                | Press::UsePolish(id, _)
+                | Press::KeepMine(id, _)
+                | Press::DismissValidation(id, _)
                 | Press::CopyWords(id, _)
                 | Press::Resolve(id)
                 | Press::Reopen(id)),
@@ -612,6 +650,9 @@ impl Window {
                                     .is_some()
                             }
                             Press::Ask(_) => self.comments.recipient.to.is_some(),
+                            hit if checks::on_card(*hit).is_some() => {
+                                replica.minor >= cellix_wire::comments::CHECK_SINCE
+                            }
                             Press::Reply(_)
                             | Press::Resolve(_)
                             | Press::Reopen(_)
@@ -638,12 +679,7 @@ impl Window {
                         })
                         .collect();
                     if !items.is_empty() {
-                        self.menu = Some(Menu::new(
-                            (x as u16, y as u16 + 1),
-                            items,
-                            measure,
-                            Rect::new(0, 0, self.size.0, self.size.1),
-                        ));
+                        self.card_menu((x as u16, y as u16 + 1), items, measure);
                     }
                 }
             }

@@ -1259,7 +1259,7 @@ fn the_same_buttons_stand_on_both_and_polish_works_on_a_page() {
 
 /// A stand-in `claude` that holds every run till a file named `go` is there, and keeps count
 /// of how many ran at once, the most in `claude.most`. Each run answers `answer`.
-fn holding_stand_in(dir: &Path, answer: &str) {
+pub(crate) fn holding_stand_in(dir: &Path, answer: &str) {
     let bin = dir.join("bin");
     let record = bin.join("claude");
     let live = bin.join("live");
@@ -1274,7 +1274,7 @@ fn holding_stand_in(dir: &Path, answer: &str) {
          now=$(/bin/ls '{live}' | /usr/bin/wc -l | /usr/bin/tr -d ' ')\n\
          most=$(/bin/cat '{rec}.most' 2>/dev/null || echo 0)\n\
          if [ \"$now\" -gt \"$most\" ]; then echo $now > '{rec}.most'; fi\n\
-         while [ ! -e '{go}' ]; do /bin/sleep 0.05; done\n\
+         while [ ! -e '{go}' ]; do [ -d '{live}' ] || exit 1; /bin/sleep 0.05; done\n\
          /bin/rm -f '{live}/'$n\n\
          while IFS= read -r line; do printf '%s\\n' \"$line\"; done < '{out}'\n",
         rec = record.display(),
@@ -1289,7 +1289,7 @@ fn holding_stand_in(dir: &Path, answer: &str) {
 /// where there's none (`set -C`), as two runs at once would both read one count and write the
 /// same next one. Not `mkdir`: Ubuntu 26.04's, from uutils, can tell two at once that each
 /// made the same folder, and one run was then never counted.
-fn held_runs(dir: &Path) -> usize {
+pub(crate) fn held_runs(dir: &Path) -> usize {
     fs::read_dir(dir.join("bin"))
         .unwrap()
         .flatten()

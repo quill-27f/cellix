@@ -1443,6 +1443,12 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-checks-validate", [*cards, ["until", "Dismiss"]], "148x44", DARK),
+        ("50-state-checks-polish", [*cards, ["until", "Keep Mine"]], "148x44", "eff1f5"),
+        ("50-state-checks-undo", [*cards, ["click", *ON("Use This")], ["until", "Undo"]], "148x44", DARK),
+        ("50-state-checks-reply", [*cards, ["until", "Keep Mine"]], "148x44", DARK),
+        ("50-state-checks-compact", [*cards, ["click", *ON("What time")], ["until", "Dismiss"]], "64x34", DARK),
+        ("50-state-checks-running", [*cards, ["click", *ON("Validate All")], ["until", "Validating 2"]], "148x44", DARK),
         ("50-state-send-picker", picker, "148x44", DARK),
         ("50-state-check-picker", [*cards, ["click", *ON("Check My")], ["until", "Open Codex"]], "148x44", "eff1f5"),
         ("50-state-send-compact", [*cards, ["click", *ON("What time")], ["until", "Resolve"],
@@ -1482,16 +1488,32 @@ pub struct Full;
         os.makedirs(f"{place}/.cellix", exist_ok=True)
         with open(f"{place}/report.md", "w") as f:
             f.write("Field notes\n\nWe reached the bridge after sunrise.\nThe canal was still.\n")
+        first = {"id": 1, "file": "report.md", "line": 3, "quote": "after sunrise",
+                 "text": "What time did we get there?", "resolved": False}
+        if name in ("50-state-checks-compact", "50-state-checks-validate"):
+            first["validation"] = {"verdict": "holds_up", "by": "Claude Code", "kind": "Clarity",
+                                   "on": first["text"], "why": "The notes give no exact time."}
+        if name in ("50-state-checks-polish", "50-state-checks-undo"):
+            first["polished"] = {"text": "When did we arrive?", "by": "Claude Code", "from": 6, "on": first["text"]}
+        if name == "50-state-checks-reply":
+            answer = "I think it was around eight."
+            first["replies"] = [{"author": "You", "text": answer,
+                                "polished": {"text": "Around eight.", "by": "Claude Code", "from": 6, "on": answer}}]
         with open(f"{place}/.cellix/threads.json", "w") as f:
-            json.dump([
-                {"id": 1, "file": "report.md", "line": 3, "quote": "after sunrise",
-                 "text": "What time did we get there?", "resolved": False},
+            json.dump([first,
                 {"id": 2, "file": "report.md", "line": 4, "quote": "canal",
                  "text": "Check the name against https://example.com/map", "resolved": False},
                 {"id": 3, "file": "report.md", "line": 1, "quote": "Field notes",
                  "text": "Add the date.", "resolved": True},
             ], f)
         env = {"CELLIX_STATE": "on"}
+        if name == "50-state-checks-running":
+            tools = f"{place}/.cellix/bin"
+            os.makedirs(tools, exist_ok=True)
+            with open(f"{tools}/claude", "w") as f:
+                f.write("#!/bin/sh\n/bin/cat >/dev/null\nexec /bin/sleep 5\n")
+            os.chmod(f"{tools}/claude", 0o755)
+            env["PATH"] = f"{tools}:/usr/bin:/bin"
         if name.startswith("50-state-send-"):
             tools = f"{place}/.cellix/bin"
             os.makedirs(tools, exist_ok=True)

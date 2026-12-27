@@ -33,6 +33,22 @@ pub const WRITE_SINCE: u16 = 66;
 pub const DELETE_SINCE: u16 = 67;
 /// A comment can go only to the agent the window named.
 pub const SEND_SINCE: u16 = 68;
+pub const CHECK_SINCE: u16 = 69;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckKind {
+    Validate,
+    Polish,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CheckStep {
+    Run(CheckKind),
+    DismissValidation,
+    UsePolish,
+    KeepMine,
+}
+
 fn is_zero(n: &u64) -> bool {
     *n == 0
 }
@@ -69,6 +85,17 @@ pub enum Write {
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    Check {
+        reply: Option<u32>,
+        step: CheckStep,
+    },
+    /// Listed eligible cards in the window's order, after file and category filters.
+    CheckAll {
+        kind: CheckKind,
+        ids: Vec<u32>,
+    },
+    /// The batch whose progress and Stop button the window drew.
+    StopChecks(u64),
     Deliver {
         to: Destination,
         what: SendWhat,
@@ -213,6 +240,8 @@ pub struct Check {
 /// Validate All, Polish All or Post All Drafts under way.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Bulk {
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub serial: u64,
     pub what: String,
     pub started: u32,
     pub of: u32,

@@ -2275,7 +2275,7 @@ pub struct View<'a> {
     pub polish: Option<&'a Pendings>,
     /// Validate All, Polish All or Post All Drafts under way: what it's doing, how many it's
     /// started of how many, and whether Stop is still to press.
-    pub bulk: Option<(&'static str, usize, usize, bool)>,
+    pub bulk: Option<(&'a str, usize, usize, bool)>,
     /// What the last action that can be undone did, while Undo is offered.
     pub undo: Option<(&'a str, &'a UndoKey)>,
     /// The comments couldn't be written to their file, and are only here till they are.
@@ -4100,6 +4100,18 @@ fn remote_head(
     out
 }
 
+/// The bulk button and its action must agree, including after a filter change.
+pub fn listed_for_check(t: &Thread, view: View, kind: cellix_wire::comments::CheckKind) -> bool {
+    use cellix_wire::comments::CheckKind;
+    let (wanted, pending) = match kind {
+        CheckKind::Validate => (wants_validation(t), view.validate),
+        CheckKind::Polish => (wants_polish(t), view.polish),
+    };
+    wanted
+        && view.kind.is_none_or(|kind| t.kind == kind)
+        && !pending.is_some_and(|p| matches!(p.get(&(t.id, None)), Some(Pending::Running(_))))
+}
+
 /// The row at the top of the pane that acts on many comments at once: Validate All and Polish
 /// All where a comment of the reviewer's has nothing from them yet, and on a remote doc Post
 /// All Drafts where there's a draft; or, while one of them goes, how far it's got. A press on
@@ -4117,21 +4129,17 @@ fn bulk_line(
         return vec![Line::BulkRun(format!("{doing} {started} of {total}"), stop)];
     }
     let listed = |t: &&&Thread| view.kind.is_none_or(|kind| t.kind == kind);
-    let running = |pending: Option<&Pendings>, id: u32| {
-        pending.is_some_and(|p| matches!(p.get(&(id, None)), Some(Pending::Running(_))))
-    };
+    use cellix_wire::comments::CheckKind;
     let mut labels = Vec::new();
     if open
         .iter()
-        .filter(listed)
-        .any(|t| wants_validation(t) && !running(view.validate, t.id))
+        .any(|t| listed_for_check(t, view, CheckKind::Validate))
     {
         labels.push(VALIDATE_ALL);
     }
     if open
         .iter()
-        .filter(listed)
-        .any(|t| wants_polish(t) && !running(view.polish, t.id))
+        .any(|t| listed_for_check(t, view, CheckKind::Polish))
     {
         labels.push(POLISH_ALL);
     }

@@ -39012,6 +39012,8 @@ mod port_tests;
 #[cfg(test)]
 mod remote_tests;
 #[cfg(test)]
+pub(crate) use remote_tests::{held_runs, holding_stand_in};
+#[cfg(test)]
 mod reply_tests;
 #[cfg(test)]
 mod report_tests;

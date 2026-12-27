@@ -1065,3 +1065,384 @@ fn a_state_comment_send_refuses_a_mismatched_program_identity() {
     assert!(held(&a).iter().all(Thread::waiting));
     assert!(received(&dir, "agent-input.txt").is_empty());
 }
+
+fn check_workspace(answer: &str) -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = in_view();
+    crate::app::holding_stand_in(dir.path(), answer);
+    core.app_mut()
+        .check_programs_for_test(&dir.path().join("bin"));
+    (dir, core)
+}
+
+fn finish_checks(dir: &tempfile::TempDir) {
+    std::fs::write(dir.path().join("go"), "").unwrap();
+}
+
+// Skip the header's Validate All and Polish All. On narrow cards the
+// individual buttons are in the card's menu.
+fn check_card(client: &mut StateClient, action: &str) {
+    let locate = |client: &StateClient| {
+        (0..client.grid.height()).find_map(|y| {
+            let row = client.grid.row_text(y);
+            let x = row.find(action)?;
+            let suffix = &row[x + action.len()..];
+            (!suffix.starts_with(" All") && !suffix.starts_with(" failed"))
+                .then(|| (row[..x].chars().count(), y))
+        })
+    };
+    if locate(client).is_none() {
+        press_word(client, "⋯");
+    }
+    let (x, y) =
+        locate(client).unwrap_or_else(|| panic!("missing {action} in {}", client.grid.text()));
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.input(cellix_wire::Input::Mouse {
+            kind,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+}
+
+#[test]
+fn validating_a_state_card_shows_progress_and_dismissal_can_be_undone_only_by_its_window() {
+    let (dir, mut core) = check_workspace("Holds up (Clarity): It needs a noun.");
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    check_card(&mut a, "Validate");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.grid.text().contains("Validating"), "{}", b.grid.text());
+    finish_checks(&dir);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        held(c[0])[0].validation.is_some()
+    });
+    assert!(
+        b.grid.text().contains("It needs a noun."),
+        "{}",
+        b.grid.text()
+    );
+    assert_eq!(held(&a)[0].text, "Say which one.");
+    press_word(&mut b, "Dismiss");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&a)[0].validation.is_none());
+    assert!(
+        a.state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .undo_token
+            .is_none()
+    );
+    press_word(&mut b, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&a)[0].validation.is_some());
+    assert_eq!(crate::app::held_runs(dir.path()), 1);
+}
+
+#[test]
+fn polishing_a_state_card_only_changes_the_words_on_use_this() {
+    let (dir, mut core) = check_workspace("Please name one.");
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    finish_checks(&dir);
+    check_card(&mut a, "Polish");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        held(c[1])[0].polished.is_some()
+    });
+    assert_eq!(held(&b)[0].text, "Say which one.");
+    press_word(&mut a, "Use This");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b)[0].text, "Please name one.");
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b)[0].text, "Say which one.");
+    press_word(&mut b, "Keep Mine");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let first = &held(&a)[0];
+    assert_eq!(first.text, "Say which one.");
+    assert!(first.polished.is_none());
+}
+
+#[test]
+fn state_validate_all_takes_only_the_listed_document_and_stop_leaves_started_checks_to_finish() {
+    let (dir, mut core) = check_workspace("Holds up (Clarity): It needs a noun.");
+    let threads = core.app_mut().threads_for_test();
+    threads.push(thread(3, 3, "three", "Not listed"));
+    let mut fourth = thread(4, 3, "three", "After the first two.");
+    fourth.file = "notes.md".into();
+    threads.push(fourth);
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Validate All");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.grid.text().contains("Validating 2 of 3"),
+        "{}",
+        b.grid.text()
+    );
+    press_word(&mut b, "Stop");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    finish_checks(&dir);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .bulk
+            .is_none()
+    });
+    assert_eq!(crate::app::held_runs(dir.path()), 2);
+    assert_eq!(
+        held(&b)
+            .iter()
+            .filter(|t| t.validation.is_some())
+            .map(|t| t.id)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[test]
+fn state_polish_all_respects_the_windows_category_and_skips_changed_queued_words() {
+    let (dir, mut core) = check_workspace("A shorter question?");
+    let threads = core.app_mut().threads_for_test();
+    for (id, kind) in [(3, "Clarity"), (4, "Evidence")] {
+        let mut t = thread(id, 3, "three", "One more.");
+        t.file = "notes.md".into();
+        t.kind = kind.into();
+        threads.push(t);
+    }
+    threads[0].kind = "Clarity".into();
+    threads[1].kind = "Clarity".into();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Clarity 3");
+    press_word(&mut a, "Polish All");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Polishing 2 of 3"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(b.grid.text().contains("Evidence 1"), "{}", b.grid.text());
+    core.app_mut().threads_for_test()[2].text = "New words not approved for sending".into();
+    finish_checks(&dir);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .bulk
+            .is_none()
+    });
+    assert_eq!(crate::app::held_runs(dir.path()), 2);
+    assert_eq!(
+        held(&b)
+            .iter()
+            .filter(|t| t.polished.is_some())
+            .map(|t| t.id)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[test]
+fn stale_state_check_buttons_never_send_replacement_words_to_the_agent() {
+    let (dir, mut core) = check_workspace("A shorter question?");
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    finish_checks(&dir);
+    let through = a.state.replica.through;
+    check_card(&mut a, "Polish");
+    press_word(&mut b, "Validate All");
+    core.app_mut().threads_for_test()[0].text = "A private change".into();
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.replica.through > through);
+    for client in [&a, &b] {
+        assert!(
+            client
+                .replies
+                .iter()
+                .any(|r| r.outcome == cellix_wire::state::Outcome::Rejected
+                    && r.correction
+                        .as_deref()
+                        .is_some_and(|why| why.contains("changed"))),
+            "{:?}",
+            client.replies
+        );
+    }
+    assert_eq!(crate::app::held_runs(dir.path()), 0);
+}
+
+#[test]
+fn polishing_a_state_reply_uses_the_thread_for_context_and_replaces_only_that_reply() {
+    use cellix_review::threads::{Reply, YOU};
+    let (dir, mut core) = check_workspace("Just the first one.");
+    let t = &mut core.app_mut().threads_for_test()[0];
+    t.author = "another reviewer".into();
+    t.replies
+        .push(Reply::new(YOU, "I meant the very first one."));
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    finish_checks(&dir);
+    check_card(&mut a, "Polish");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        held(c[0])[0].replies[0].polished.is_some()
+    });
+    let prompt = std::fs::read_to_string(dir.path().join("bin/claude.prompt.1")).unwrap();
+    assert!(
+        prompt.contains("Say which one.") && prompt.contains("I meant the very first one."),
+        "{prompt}"
+    );
+    press_word(&mut a, "Use This");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let first = &held(&b)[0];
+    assert_eq!(first.text, "Say which one.");
+    assert_eq!(first.replies[0].text, "Just the first one.");
+}
+
+#[test]
+fn an_old_stop_button_cannot_stop_a_different_state_check_batch() {
+    use cellix_wire::state::{Act, Action, COMMENTS, Outcome};
+    let (dir, mut core) = check_workspace("Holds up (Clarity): It needs a noun.");
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Validate All");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let first = b
+        .state
+        .replica
+        .comments
+        .as_ref()
+        .unwrap()
+        .checks
+        .bulk
+        .as_ref()
+        .unwrap()
+        .serial;
+    finish_checks(&dir);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .bulk
+            .is_none()
+    });
+    std::fs::remove_file(dir.path().join("go")).unwrap();
+    press_word(&mut a, "Polish All");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let shown = b.state.replica.comments.as_ref().unwrap();
+    assert_ne!(shown.checks.bulk.as_ref().unwrap().serial, first);
+    b.send(&cellix_wire::ClientMsg::Act(Act {
+        epoch: b.state.replica.epoch,
+        serial: b.state.replica.through + 1,
+        target: COMMENTS,
+        revision: shown.revision,
+        action: Action::Comment {
+            thread: 0,
+            press: comments::Press::StopChecks(first),
+        },
+    }));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.replies.iter().any(|r| r.outcome == Outcome::Rejected));
+    assert!(
+        a.state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .bulk
+            .as_ref()
+            .unwrap()
+            .stop
+    );
+    finish_checks(&dir);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .bulk
+            .is_none()
+    });
+}
+
+#[test]
+fn state_checks_validate_a_posted_reply_but_never_polish_its_words() {
+    use cellix_review::threads::{Remote, Reply, YOU};
+    let (dir, mut core) = check_workspace("Already answered (Evidence): See the first paragraph.");
+    let t = &mut core.app_mut().threads_for_test()[0];
+    t.author = "another reviewer".into();
+    let mut reply = Reply::new(YOU, "Which one was first?");
+    reply.remote = Some(Remote::posted("on-doc", 12));
+    t.replies.push(reply);
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    finish_checks(&dir);
+    check_card(&mut a, "Validate");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        held(c[1])[0].replies[0].validation.is_some()
+    });
+    let card = held(&b).remove(0);
+    assert_eq!(card.replies[0].text, "Which one was first?");
+    assert!(card.replies[0].remote.as_ref().unwrap().fixed());
+    let refused = core.app_mut().state_comment_press(
+        &card,
+        comments::Press::Check {
+            reply: Some(0),
+            step: comments::CheckStep::Run(comments::CheckKind::Polish),
+        },
+    );
+    assert!(refused.is_err());
+    assert_eq!(crate::app::held_runs(dir.path()), 1);
+}
+
+#[test]
+fn a_state_card_can_repeat_validation_and_retry_an_unreadable_verdict() {
+    let (dir, mut core) = check_workspace("Holds up (Clarity): It needs a noun.");
+    let mut a = comments_window(&mut core);
+    finish_checks(&dir);
+    check_card(&mut a, "Validate");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        held(c[0])[0].validation.is_some()
+    });
+    crate::app::holding_stand_in(dir.path(), "No answer");
+    check_card(&mut a, "Validate");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].state
+            .replica
+            .comments
+            .as_ref()
+            .unwrap()
+            .checks
+            .validate
+            .iter()
+            .any(|v| !v.running)
+    });
+    assert!(
+        a.grid.text().contains("Validate failed"),
+        "{}",
+        a.grid.text()
+    );
+    crate::app::holding_stand_in(dir.path(), "Already answered (Evidence): See the opening.");
+    check_card(&mut a, "Validate");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("See the opening.")
+    });
+    assert_eq!(crate::app::held_runs(dir.path()), 3);
+    assert_eq!(held(&a)[0].text, "Say which one.");
+}

@@ -1165,6 +1165,44 @@ fn golden_program() -> Vec<Either> {
                 },
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 34,
+            target: cellix_wire::state::COMMENTS,
+            revision: 3,
+            action: Action::Comment {
+                thread: 8,
+                press: cellix_wire::comments::Press::Check {
+                    reply: Some(0),
+                    step: cellix_wire::comments::CheckStep::Run(
+                        cellix_wire::comments::CheckKind::Validate,
+                    ),
+                },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 35,
+            target: cellix_wire::state::COMMENTS,
+            revision: 3,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::CheckAll {
+                    kind: cellix_wire::comments::CheckKind::Polish,
+                    ids: vec![8, 5],
+                },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 36,
+            target: cellix_wire::state::COMMENTS,
+            revision: 3,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::StopChecks(724),
+            },
+        })),
     ]
 }
 

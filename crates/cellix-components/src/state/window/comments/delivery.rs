@@ -156,10 +156,7 @@ impl Window {
             )
         })
         .collect();
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
-        let mut menu = Menu::new(at, items, measure, screen);
-        menu.hang_under(measure, screen, 0.0);
-        self.menu = Some(menu);
+        self.card_menu(at, items, measure);
     }
 
     pub(crate) fn send_comment_to(
