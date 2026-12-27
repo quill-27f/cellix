@@ -10924,3 +10924,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The five state App checks for tracking initially failed. Wire 1.63 shares tracking and the current suggestion count per document. Editing uses the same ordered selections as Ctrl+D. A plain edit in flight when another window enables tracking is refused. Source panes show the markup, including for agent suggestions.
 - A replacement can leave a deletion and insertion touching. Next Change reported the second, then Accept settled the first. A new regression reproduced this. Both routes now prefer the suggestion beginning at the cursor. Nine focused state cases passed, including rapid typing, two windows and a CRLF multi-cursor undo.
 - Reviewed nine scenes. Four new air marks followed the project heading's letters and strokes in the LaTeX minimap. Windows and full verify passed for multiple selections (3,878 features). Next verify this change and finish Show Comments for #173.
+
+## 2026-12-27 · Project comments on the wire (part of #173)
+
+- Adapted the unfinished Comments work from claude-panels to the current server and wire 1.64. Windows get all threads initially and after a gap, then changed bodies and anchors. Older peers see none of these messages. A move among 100 comments took under 160 bytes in the real codec test.
+- A new test found that a body with the wrong revision was accepted. Updates now check revisions and duplicate moves before committing anything. Indexed by ID to avoid scanning every thread for each changed one. Nine wire cases, four server cases, all 15 golden tests and Clippy passed.
+- The seven focused state App cases still stop at Show Comments. No panel changes yet. Windows and full verify passed for Track Changes (3,882 features). Next verify this protocol and connect the panel.

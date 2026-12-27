@@ -15,6 +15,7 @@ use cellix_wire::state::{
     SuggestionKind, Token, VERSION, Watch, break_ends,
 };
 
+use super::state_comments::CommentsLink;
 use super::state_compass::CompassLink;
 use super::state_program::ProgramLink;
 use super::state_review::ReviewLink;
@@ -133,6 +134,7 @@ pub(super) struct Link {
     pub compass: CompassLink,
     /// The Settings page open in this window (1.37).
     pub settings: SettingsLink,
+    pub comments: CommentsLink,
     setup: super::state_setup::SetupLink,
     /// The diff page of the file its view's Review shows (#134).
     pub review: ReviewLink,
@@ -573,6 +575,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new.comments = CommentsLink::new(minor >= cellix_wire::comments::SINCE);
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
@@ -602,6 +605,7 @@ impl Link {
             compass: CompassLink::default(),
             shows: Shows::default(),
             settings: SettingsLink::default(),
+            comments: CommentsLink::default(),
             setup: Default::default(),
             review: ReviewLink::default(),
             bindings: false,
@@ -645,6 +649,9 @@ impl Link {
         }
         if self.setup.on {
             kinds.push("Setup".into());
+        }
+        if self.comments.on() {
+            kinds.push("Comments".into());
         }
         Start {
             version: VERSION,
@@ -759,6 +766,7 @@ impl Link {
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
         objects.extend(self.setup.object(app));
+        objects.extend(self.comments.object(app));
         objects.extend(self.review.object(app, self.seq + 1, &mut budget));
         self.seq += 1;
         // Whole: a page it doesn't have isn't there.
@@ -1145,6 +1153,7 @@ impl Link {
             self.definition_owed = None;
         }
         changes.extend(self.compass.change(app, Instant::now()));
+        changes.extend(self.comments.change(app));
         let mut pages = Pages::default();
         if let Some(change) = self.setup.change(app) {
             pages.setup = Some(matches!(change, Change::Setup(_)));

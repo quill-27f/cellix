@@ -27391,5 +27391,40 @@
     "title": "Accept the suggestion selected by Next Change when two suggestions touch (#173)",
     "test": "next_change_then_accept_decides_the_second_of_two_touching_suggestions",
     "passes": true
+  },
+  {
+    "id": "state-comments-diff",
+    "milestone": 17,
+    "title": "Send each comment once, then its changed body or its new place in the document (#173)",
+    "test": "comments_come_whole_once_then_a_thread_at_a_time",
+    "passes": true
+  },
+  {
+    "id": "state-comments-legacy",
+    "milestone": 17,
+    "title": "Keep the Comments object out of older windows (#173)",
+    "test": "a_window_before_1_64_is_never_sent_the_comments",
+    "passes": true
+  },
+  {
+    "id": "state-comments-repair",
+    "milestone": 17,
+    "title": "Recover missed comment changes without renumbering unchanged threads (#173)",
+    "test": "a_lost_change_is_repaired_whole_and_unchanged_threads_keep_their_revisions",
+    "passes": true
+  },
+  {
+    "id": "state-comments-move",
+    "milestone": 17,
+    "title": "Send one moved anchor among a hundred comments in under 160 bytes (#173)",
+    "test": "a_move_among_a_hundred_threads_sends_one_anchor",
+    "passes": true
+  },
+  {
+    "id": "state-comments-revision",
+    "milestone": 17,
+    "title": "Refuse a mismatched comment revision or duplicate move without applying a partial update (#173)",
+    "test": "a_wrong_body_revision_or_a_second_move_never_changes_a_comment",
+    "passes": true
   }
 ]

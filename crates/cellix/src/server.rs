@@ -35,6 +35,7 @@ mod profile;
 #[cfg(unix)]
 mod serve;
 mod state;
+mod state_comments;
 mod state_compass;
 mod state_program;
 mod state_review;
@@ -3608,6 +3609,8 @@ fn named_file(root: &Path, named: &str) -> (PathBuf, Option<usize>) {
     (at(name), line)
 }
 
+#[cfg(test)]
+mod state_comments_tests;
 #[cfg(test)]
 mod state_compass_tests;
 #[cfg(test)]

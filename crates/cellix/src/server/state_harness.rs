@@ -73,6 +73,9 @@ pub(crate) struct StateClient {
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
     /// Lines whose colours came, over every batch (1.31).
     pub(crate) colour_lines: usize,
+    /// The changes to the comments that came, in order, and the bytes of each batch that
+    /// held one, as the wire frames it plain (1.64).
+    pub(crate) comment_changes: Vec<(cellix_wire::comments::Changed, usize)>,
 }
 
 /// The bytes a message takes on the wire: plain, and on a remote link through `stream`.
@@ -163,6 +166,7 @@ impl StateClient {
             program_lines: 0,
             replies: Vec::new(),
             colour_lines: 0,
+            comment_changes: Vec::new(),
         }
     }
 
@@ -210,6 +214,11 @@ impl StateClient {
                         _ => 0,
                     })
                     .sum::<usize>();
+                for change in &delta.changes {
+                    if let cellix_wire::state::Change::Comments(change) = change {
+                        self.comment_changes.push(((**change).clone(), plain));
+                    }
+                }
             }
             if let ServerMsg::Reply(reply) = &msg {
                 self.replies.push(reply.clone());

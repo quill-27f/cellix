@@ -37,7 +37,7 @@ pub const SETTINGS: ObjectId = 4;
 /// Reserved for the review's page (0.41): nothing uses it yet.
 pub const REVIEW: ObjectId = 5;
 
-/// Reserved for the comments' page (0.41): nothing uses it yet.
+/// The project's comment threads (1.64).
 pub const COMMENTS: ObjectId = 6;
 
 /// Project setup or Manage harness in this window.
@@ -519,6 +519,8 @@ pub enum Object {
     },
     /// Project setup for this window (1.50).
     Setup(Box<crate::setup::Page>),
+    /// Project comments (1.64).
+    Comments(Box<crate::comments::Shown>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -684,6 +686,8 @@ pub enum Change {
     },
     /// Project setup for this window (1.50).
     Setup(Box<crate::setup::Page>),
+    /// Project comments (1.64).
+    Comments(Box<crate::comments::Changed>),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

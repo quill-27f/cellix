@@ -6931,6 +6931,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   cannot bypass tracking, including edits from older windows. Source panes
   show the saved markup. At the boundary between two changes, the caret
   points to the one beginning there.
+- Comments (1.64) start with a snapshot of the project's threads. Each
+  connection numbers each changed thread body. When only a passage moves,
+  its anchor travels alone and the thread keeps its number. A gap in the
+  sequence or an inconsistent update requires a fresh snapshot. Each window
+  can filter the same list by the file it has in front.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

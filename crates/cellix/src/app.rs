@@ -86,6 +86,7 @@ mod brief;
 mod checks;
 mod clashes;
 mod comment_undo;
+mod comments_state;
 mod compass_state;
 mod compass_ui;
 mod context_drop;
@@ -37922,6 +37923,9 @@ impl App {
         std::mem::discriminant(&self.view.overlay).hash(&mut mark);
         self.dock.pan_hint.is_some().hash(&mut mark);
         (self.dock.problems, self.dock.log.len()).hash(&mut mark);
+        // A comment changed with no event here, as one read again from its file: a state
+        // window's pane is sent it at the tick (1.64).
+        self.state_threads_mark().hash(&mut mark);
         mark.finish()
     }
 

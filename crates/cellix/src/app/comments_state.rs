@@ -1,0 +1,104 @@
+//! The Comments pane on the state route (1.64): what a state window is sent of the project's
+//! comments, to list them as this window's pane does. What the pane shows of them, which file's
+//! and in which order, is the window's: it has the file in front, and the server sends every
+//! thread. The revision each thread is at is the link's (`server::state_comments`).
+
+use super::*;
+use crate::threads::Pending;
+use cellix_wire::comments::{Agent, Bulk, Card, Check, Checks, Goes, Order, Shown};
+
+impl App {
+    /// A mark of every thread as it is now: the same mark, the same threads, so a link looks
+    /// no further, or copies them, where they didn't change.
+    pub(crate) fn state_threads_mark(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        self.threads.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// The project's comments as a state window draws them, every thread at revision 0: the
+    /// link that sends them counts their revisions. Without `with_threads` they're left out, for a
+    /// link that knows them unchanged.
+    pub(crate) fn state_comments(&self, with_threads: bool) -> Shown {
+        let (name, goes) = self.comment_agent();
+        let goes = match goes {
+            threads::Goes::Nobody => Goes::Nobody,
+            threads::Goes::Prompt => Goes::Prompt,
+            threads::Goes::Later => Goes::Later,
+            threads::Goes::Ask => Goes::Ask,
+        };
+        let review = self.comments.lock().map_or(0, |c| c.len());
+        let agent = Agent {
+            name,
+            goes,
+            review: u32::try_from(review).unwrap_or(u32::MAX),
+            unsent: self.unsent_threads(),
+            asking: self.pending_ask,
+        };
+        let checks = Checks {
+            validate: checks_of(&self.checks.validate),
+            polish: checks_of(&self.checks.polish),
+            bulk: (self.bulk_shown()).map(|(what, started, of, stop)| Bulk {
+                what: what.to_string(),
+                started: u32::try_from(started).unwrap_or(u32::MAX),
+                of: u32::try_from(of).unwrap_or(u32::MAX),
+                stop,
+            }),
+            undo: self.undo_notice().map(|(notice, _)| notice.to_owned()),
+        };
+        let order = match self.comment_sort {
+            threads::Sort::Document => Order::Document,
+            threads::Sort::Newest => Order::Newest,
+            threads::Sort::Oldest => Order::Oldest,
+        };
+        let closed = (self.threads.iter())
+            .filter(|t| self.review_closed(t))
+            .map(|t| t.id)
+            .collect();
+        Shown {
+            revision: 0,
+            threads: (self.threads.iter())
+                .filter(|_| with_threads)
+                .map(|thread| Card {
+                    revision: 0,
+                    thread: thread.clone(),
+                })
+                .collect(),
+            agent,
+            checks,
+            order,
+            closed,
+            // Marks on other surfaces come with their stamps in step 2 of the plan.
+            placed: Vec::new(),
+        }
+    }
+}
+
+/// Each Validate's or Polish's pending, in a steady order, so the same ones compare the same.
+fn checks_of(pendings: &threads::Pendings) -> Vec<Check> {
+    let mut checks: Vec<Check> = (pendings.iter())
+        .map(|((id, reply), pending)| {
+            let (running, words) = match pending {
+                Pending::Running(by) => (true, by.clone()),
+                Pending::Failed(why) => (false, why.clone()),
+            };
+            Check {
+                id: *id,
+                reply: reply.map(|r| u32::try_from(r).unwrap_or(u32::MAX)),
+                running,
+                words,
+            }
+        })
+        .collect();
+    checks.sort_by_key(|c| (c.id, c.reply));
+    checks
+}
+
+#[cfg(test)]
+impl App {
+    /// The project's comments, for a test to put some in or change one as an agent would.
+    pub(crate) fn threads_for_test(&mut self) -> &mut Vec<Thread> {
+        &mut self.threads
+    }
+}

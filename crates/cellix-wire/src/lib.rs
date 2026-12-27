@@ -13,6 +13,7 @@ use serde::de::DeserializeOwned;
 
 pub mod agent;
 pub mod browser;
+pub mod comments;
 pub mod compass;
 mod conn;
 pub mod files;
@@ -78,7 +79,8 @@ pub const MAJOR: u16 = 1;
 /// 1.61 lets a window search and replace in its server's project.
 /// 1.62 carries multiple selections per window.
 /// 1.63 carries tracked documents and suggestion actions.
-pub const MINOR: u16 = 63;
+/// 1.64 carries the Comments pane and changes to individual threads.
+pub const MINOR: u16 = 64;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

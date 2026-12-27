@@ -1067,6 +1067,43 @@ fn golden_program() -> Vec<Either> {
                 ..Default::default()
             })],
         })),
+        Either::Server(ServerMsg::Snapshot(Snapshot {
+            epoch: 9,
+            seq: 30,
+            through: 28,
+            objects: vec![Object::Comments(Box::new(cellix_wire::comments::Shown {
+                revision: 1,
+                threads: vec![cellix_wire::comments::Card {
+                    revision: 1,
+                    thread: cellix_wire::review::threads::Thread {
+                        id: 8,
+                        file: "report.md".into(),
+                        line: 2,
+                        text: "Check the date".into(),
+                        ..Default::default()
+                    },
+                }],
+                ..Default::default()
+            }))],
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 30,
+            seq: 31,
+            through: 28,
+            changes: vec![Change::Comments(Box::new(cellix_wire::comments::Changed {
+                from: 1,
+                to: 2,
+                moved: vec![cellix_wire::comments::Moved {
+                    id: 8,
+                    anchor: cellix_wire::comments::Anchor {
+                        line: 3,
+                        ..Default::default()
+                    },
+                }],
+                ..Default::default()
+            }))],
+        })),
     ]
 }
 

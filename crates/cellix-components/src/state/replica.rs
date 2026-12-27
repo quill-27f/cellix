@@ -570,6 +570,7 @@ pub struct Replica {
     /// The Settings page open in this window, as the server sent it (1.37).
     pub settings: Option<cellix_wire::settings::Shown>,
     pub setup: Option<cellix_wire::setup::Page>,
+    pub comments: Option<cellix_wire::comments::Shown>,
 }
 
 /// What a batch changed, for the window to redraw and to watch again.
@@ -598,6 +599,7 @@ pub struct Applied {
     /// The Settings page came, changed or went (1.37).
     pub settings: bool,
     pub setup: bool,
+    pub comments: bool,
     /// Compass came or changed (1.32).
     pub compass: bool,
     /// The document this window's `OpenFrom` opened, and the line to put its caret on
@@ -802,6 +804,7 @@ impl Replica {
         let mut compass = None;
         let mut settings = None;
         let mut setup = None;
+        let mut comments = None;
         let mut diffs = Vec::new();
         let mut unknown = false;
         for object in snapshot.objects {
@@ -844,6 +847,7 @@ impl Replica {
                 Object::Compass(shown) => compass = Some(*shown),
                 Object::Settings(shown) => settings = Some(*shown),
                 Object::Setup(shown) => setup = Some(*shown),
+                Object::Comments(shown) => comments = Some(*shown),
                 Object::Diff { head, fills } => {
                     diffs.push(self.snapshot_diff(*head, fills, snapshot.seq)?)
                 }
@@ -889,6 +893,8 @@ impl Replica {
             applied.settings = true;
             self.setup = setup.take();
             applied.setup = true;
+            self.comments = comments.take();
+            applied.comments = true;
             // And every diff page offered or watched.
             self.diffs.clear();
         }
@@ -899,6 +905,10 @@ impl Replica {
         if let Some(shown) = setup {
             self.setup = Some(shown);
             applied.setup = true;
+        }
+        if let Some(shown) = comments {
+            self.comments = Some(shown);
+            applied.comments = true;
         }
         if let Some(shown) = compass {
             self.compass = Some(crate::compass::Replica::new(shown));
@@ -962,6 +972,7 @@ impl Replica {
         let mut compass = None;
         // The Settings page as this batch leaves it: sent whole, or gone.
         let mut settings: Option<Option<cellix_wire::settings::Shown>> = None;
+        let mut comments: Option<cellix_wire::comments::Shown> = None;
         let mut setup: Option<Option<cellix_wire::setup::Page>> = None;
         let mut work: HashMap<ObjectId, Doc> = HashMap::new();
         let mut folder_work: HashMap<ObjectId, Folder> = HashMap::new();
@@ -1217,6 +1228,19 @@ impl Replica {
                 Change::Compass(shown) => compass = Some(*shown),
                 Change::Settings(shown) => settings = Some(Some(*shown)),
                 Change::Setup(shown) => setup = Some(Some(*shown)),
+                Change::Comments(change) => {
+                    let id = cellix_wire::state::COMMENTS;
+                    let held = match comments.as_mut() {
+                        Some(held) => held,
+                        None => comments.insert(
+                            self.comments
+                                .clone()
+                                .ok_or_else(|| bad(id, "comments not held"))?,
+                        ),
+                    };
+                    held.apply(*change)
+                        .map_err(|why| bad(id, &format!("comments: {why:?}")))?;
+                }
                 change @ (Change::DiffHead(_)
                 | Change::DiffRows(_)
                 | Change::DiffEdits(_)
@@ -1250,6 +1274,10 @@ impl Replica {
         if let Some(page) = setup {
             self.setup = page;
             applied.setup = true;
+        }
+        if let Some(shown) = comments {
+            self.comments = Some(shown);
+            applied.comments = true;
         }
         if let Some(shown) = compass {
             match &mut self.compass {
