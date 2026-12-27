@@ -552,6 +552,9 @@ impl Link {
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.multiple = (minor >= cellix_wire::state::CARETS_SINCE).then(carets::Multiple::default);
+        if let Some(m) = &mut new.multiple {
+            m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
+        }
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
@@ -678,6 +681,9 @@ impl Link {
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App) -> Shell {
         let mut shell = app.state_shell();
+        if !self.multiple.as_ref().is_some_and(|m| m.tracking) {
+            shell.tracked.clear();
+        }
         if !self.programs.on() {
             shell.programs.clear();
         }
@@ -1202,6 +1208,10 @@ impl Link {
         // The person's own act in this window: a question it puts stands in front of one up.
         let bidden = app.bid(true);
         let result = match act.action.clone() {
+            Action::Edit { .. } if app.state_tracks(id) => Err((
+                Outcome::Conflict,
+                "Track Changes is on. Check the document and try again".into(),
+            )),
             Action::Edit { at, remove, insert } => {
                 match rebase(app, origins, self.key, &act, at, remove) {
                     Err(why) => Err((Outcome::Conflict, why)),
@@ -1405,11 +1415,12 @@ impl Link {
             Action::Carets { from, step }
                 if self.multiple.is_some() && self.shows.over().is_none() =>
             {
-                self.multiple
-                    .as_mut()
-                    .unwrap()
-                    .apply(app, &act, from, step)
-                    .map_err(|why| (Outcome::Conflict, why))
+                let multiple = self.multiple.as_mut().unwrap();
+                let result = multiple.apply(app, &act, from, step);
+                if let Some(message) = multiple.message.take() {
+                    self.tell(message);
+                }
+                result.map_err(|why| (Outcome::Conflict, why))
             }
             Action::SearchProject { query, replace } if self.project.is_some() && id == SHELL => {
                 if replace.is_some() && (query.text.is_empty() || self.shows.over().is_some()) {

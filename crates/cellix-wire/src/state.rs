@@ -83,6 +83,8 @@ pub const DEFINITION_SINCE: u16 = 60;
 pub const PROJECT_SEARCH_SINCE: u16 = 61;
 /// Multiple selections in the requesting window only.
 pub const CARETS_SINCE: u16 = 62;
+/// Track Changes follows the document, not a particular tab (1.63).
+pub const TRACKING_SINCE: u16 = 63;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretsFrom {
@@ -94,6 +96,15 @@ pub enum CaretsFrom {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretStep {
+    /// Set explicitly so a late toggle cannot reverse another window (1.63).
+    Track(bool),
+    StepChange {
+        forward: bool,
+    },
+    SettleChange {
+        accept: bool,
+        all: bool,
+    },
     Next,
     All,
     Above,
@@ -385,6 +396,9 @@ pub struct Shell {
     /// Present only while this window has the Ports tab (1.57).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ports: Option<Vec<crate::ports::PortRow>>,
+    /// Tracked documents and their current suggestion counts (1.63).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tracked: Vec<(ObjectId, u32)>,
 }
 
 /// One name in a folder of the tree (1.16).

@@ -15255,39 +15255,9 @@ impl App {
                 });
             }
             Command::ToggleTracking => {
-                if (self.editors.get(self.active())).is_some_and(|e| e.notebook.is_some()) {
-                    self.say("Track Changes is off here: it doesn't cover notebooks yet");
-                } else if let Some(editor) = self.editor_mut() {
-                    let saved = !editor.buffer.is_dirty();
-                    let on = editor.toggle_tracking();
-                    // A paper gains `\\usepackage{changes}`; saved before, saved after, so an
-                    // agent's next edit still arrives as suggestions.
-                    if saved && editor.buffer.is_dirty() {
-                        let _ = editor.buffer.save();
-                    }
-                    let path = editor.buffer.path().map(Path::to_path_buf);
-                    // A file the paper takes in has no preamble: the package goes in its root's.
-                    let text = editor.buffer.text();
-                    let latex = editor.dialect() == Dialect::Latex;
-                    if let Some(path) = path.as_ref().filter(|_| on && latex) {
-                        let root = cellix_doc::latex::root_of(path, &text);
-                        if root != *path {
-                            self.track_in_root(&root);
-                        }
-                    }
-                    if let Some(file) = path.map(|p| self.relative(&p)) {
-                        let mut tracked = self.tracked_files();
-                        tracked.retain(|f| *f != file);
-                        if on {
-                            tracked.push(file);
-                        }
-                        self.keep_tracked_files(&tracked);
-                    }
-                    self.say(if on {
-                        "Track changes is on: edits are kept as suggestions"
-                    } else {
-                        "Track changes is off"
-                    });
+                if self.editors.get(self.active()).is_some() {
+                    let message = self.toggle_tracking_at(self.active());
+                    self.say(message);
                 }
             }
             Command::AcceptChange | Command::RejectChange => {
@@ -22448,6 +22418,43 @@ impl App {
         }
         editor.set_quotes(&quotes);
         self.threads_seen = Some((self.active(), revision));
+    }
+
+    fn toggle_tracking_at(&mut self, index: usize) -> &'static str {
+        let editor = &mut self.editors[index];
+        if editor.notebook.is_some() {
+            return "Track Changes is off here: it doesn't cover notebooks yet";
+        }
+        let saved = !editor.buffer.is_dirty();
+        let on = editor.toggle_tracking();
+        // A paper gains `\\usepackage{changes}`; saved before, saved after, so an
+        // agent's next edit still arrives as suggestions.
+        if saved && editor.buffer.is_dirty() {
+            let _ = editor.buffer.save();
+        }
+        let path = editor.buffer.path().map(Path::to_path_buf);
+        // A file the paper takes in has no preamble: the package goes in its root's.
+        let text = editor.buffer.text();
+        let latex = editor.dialect() == Dialect::Latex;
+        if let Some(path) = path.as_ref().filter(|_| on && latex) {
+            let root = cellix_doc::latex::root_of(path, &text);
+            if root != *path {
+                self.track_in_root(&root);
+            }
+        }
+        if let Some(file) = path.map(|p| self.relative(&p)) {
+            let mut tracked = self.tracked_files();
+            tracked.retain(|f| *f != file);
+            if on {
+                tracked.push(file);
+            }
+            self.keep_tracked_files(&tracked);
+        }
+        if on {
+            "Track changes is on: edits are kept as suggestions"
+        } else {
+            "Track changes is off"
+        }
     }
 
     /// Gives a paper's root the package its tracked changes print with, in its open tab if it

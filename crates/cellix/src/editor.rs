@@ -4704,14 +4704,15 @@ impl Editor {
         found
     }
 
-    /// The change the caret is in or right after.
+    /// The change the caret is in or right after. At a shared boundary,
+    /// Next Change landed on the start of the later suggestion.
     pub fn change_at_caret(&self) -> Option<Change> {
         let head = self.selections.primary().head;
         let holds = |c: &Change| c.start <= head && head <= c.end;
         if self.large() {
-            return self.suggestions().iter().find(|c| holds(c)).cloned();
+            return self.suggestions().iter().rfind(|c| holds(c)).cloned();
         }
-        self.changes().into_iter().find(holds)
+        self.changes().into_iter().rfind(holds)
     }
 
     /// Keeps or drops the change at the caret.
@@ -4801,6 +4802,57 @@ impl Editor {
                 .replace_range(&mut selections, at, at, "\\usepackage{changes}\n");
         }
         self.tracking
+    }
+
+    /// Apply the window's own selections using the same suggestion
+    /// planner as the rendered editor. A state pane displays source, so
+    /// there are no hidden row prefixes to delete.
+    pub(crate) fn state_suggestion(
+        &mut self,
+        selections: &mut Selections,
+        step: &cellix_wire::state::CaretStep,
+    ) -> Result<Option<String>, String> {
+        use cellix_wire::state::CaretStep;
+        std::mem::swap(&mut self.selections, selections);
+        self.stand_whole();
+        let reply = match step {
+            CaretStep::Insert(text) if self.tracking => {
+                if text.is_empty() {
+                    self.tracked_delete(&self.selections.clone(), false, None);
+                } else {
+                    let text = self.with_its_ends(&cellix_core::line_end::plain(text));
+                    self.tracked_type(&text);
+                }
+                Ok(None)
+            }
+            CaretStep::Delete { forward } if self.tracking => {
+                self.tracked_delete(&self.selections.clone(), *forward, Some(&[]));
+                Ok(None)
+            }
+            CaretStep::SettleChange { accept, all } => {
+                let count = if *all {
+                    self.settle_all_changes(*accept)
+                } else if let Some(change) = self.change_at_caret() {
+                    self.settle(&change, *accept);
+                    1
+                } else {
+                    0
+                };
+                if count == 0 {
+                    Err("No suggestion here".into())
+                } else {
+                    let what = if *accept { "Accepted" } else { "Rejected" };
+                    Ok(Some(format!(
+                        "{what} {count} {}",
+                        if count == 1 { "change" } else { "changes" }
+                    )))
+                }
+            }
+            _ => Err("Tracking changed. Check the document and try again".into()),
+        };
+        std::mem::swap(&mut self.selections, selections);
+        self.selections.clamp(self.buffer.rope().len_chars());
+        reply
     }
 
     /// Takes out what's selected, as a suggestion if changes are being tracked.

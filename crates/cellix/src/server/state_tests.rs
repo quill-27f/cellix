@@ -1994,3 +1994,126 @@ fn copying_and_cutting_multiple_matches_includes_unwatched_lines_in_that_window_
         source.replace("cat", "")
     );
 }
+
+fn tracked_command(client: &mut StateClient, command: Command) {
+    let c = &mut client.state;
+    let out = c
+        .window
+        .command(&mut c.replica, command, &cellix_render::CellMeasure)
+        .expect("tracking command");
+    client.out(out);
+}
+
+#[test]
+fn tracking_is_shared_but_only_the_chosen_windows_caret_decides_a_suggestion() {
+    let (_dir, mut core) = core_with(&[("notes.md", "one two\n")]);
+    let mut a = StateClient::attach(&mut core, (130, 25));
+    let mut b = StateClient::attach(&mut core, (130, 25));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    // Before the toggle reply arrives, the next characters must still be suggestions.
+    tracked_command(&mut a, Command::ToggleTracking);
+    a.typed("new ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.state
+            .replica
+            .shell
+            .tracked
+            .iter()
+            .any(|&(doc, _)| doc == id)
+    );
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "{++new ++}one two\n"
+    );
+    b.key(Key::End, false);
+    b.typed("!");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "{++new ++}one two{++!++}\n"
+    );
+    tracked_command(&mut a, Command::NextChange);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("2 of 2"), "{}", a.grid.text());
+    tracked_command(&mut a, Command::RejectChange);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "{++new ++}one two\n"
+    );
+    tracked_command(&mut b, Command::AcceptAllChanges);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(core.app().state_buffer(id).unwrap().text(), "new one two\n");
+    tracked_command(&mut b, Command::ToggleTracking);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.replica.shell.tracked.is_empty());
+}
+
+#[test]
+fn an_edit_sent_before_the_other_window_enabled_tracking_cannot_bypass_it() {
+    let (_dir, mut core) = core_with(&[("notes.md", "first\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 25));
+    let mut b = StateClient::attach(&mut core, (120, 25));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    tracked_command(&mut a, Command::ToggleTracking);
+    settle(&mut core, &mut [&mut a]);
+    b.typed("x");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(core.app().state_buffer(id).unwrap().text(), "first\n");
+    assert!(
+        b.state
+            .replica
+            .shell
+            .tracked
+            .iter()
+            .any(|&(doc, _)| doc == id)
+    );
+    assert!(
+        b.grid.text().contains("Track Changes is on"),
+        "{}",
+        b.grid.text()
+    );
+}
+
+#[test]
+fn a_state_window_tracks_a_multi_caret_replacement_as_one_undo_step() {
+    let (_dir, mut core) = core_with(&[("notes.md", "one and one\r\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    tracked_command(&mut a, Command::ToggleTracking);
+    settle(&mut core, &mut [&mut a]);
+    a.input(caret_chord(Key::Char('l')));
+    a.input(Input::Text("two".into()));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "{--one--}{++two++} and {--one--}{++two++}\r\n"
+    );
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "one and one\r\n"
+    );
+}
+
+#[test]
+fn next_change_then_accept_decides_the_second_of_two_touching_suggestions() {
+    let (_dir, mut core) = core_with(&[("notes.md", "{--before--}{++after++}\n")]);
+    let mut a = StateClient::attach(&mut core, (120, 25));
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    tracked_command(&mut a, Command::NextChange);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("2 of 2"), "{}", a.grid.text());
+    tracked_command(&mut a, Command::AcceptChange);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "{--before--}after\n"
+    );
+}

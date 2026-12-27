@@ -17,12 +17,15 @@ struct Held {
     id: ObjectId,
     revision: u64,
     serial: u64,
+    tracked: bool,
     selections: Selections,
 }
 
 #[derive(Default, Debug)]
 pub(super) struct Multiple {
     held: Option<Held>,
+    pub tracking: bool,
+    pub message: Option<String>,
     pub reply: Option<Carets>,
     pub copied: Option<(ObjectId, String)>,
 }
@@ -104,15 +107,31 @@ impl Multiple {
         step: CaretStep,
     ) -> Result<(), String> {
         let id = act.target;
+        let tracked = app.state_tracks(id);
+        let suggestion = matches!(
+            step,
+            CaretStep::Track(_) | CaretStep::StepChange { .. } | CaretStep::SettleChange { .. }
+        );
+        if !self.tracking && (suggestion || tracked) {
+            return Err("Update Cellix to work with tracked changes".into());
+        }
         let buffer = app.state_buffer(id).ok_or(STALE)?;
         let rope = buffer.rope();
         let mut selections = match from {
             CaretsFrom::Selection { anchor, head } => {
                 if act.revision != buffer.revision()
-                    || !matches!(
-                        step,
-                        CaretStep::Next | CaretStep::All | CaretStep::Above | CaretStep::Below
-                    )
+                    || !(suggestion
+                        || matches!(
+                            step,
+                            CaretStep::Next | CaretStep::All | CaretStep::Above | CaretStep::Below
+                        )
+                        || (tracked
+                            && matches!(
+                                step,
+                                CaretStep::Insert(_)
+                                    | CaretStep::Delete { .. }
+                                    | CaretStep::Clipboard { .. }
+                            )))
                 {
                     return Err(STALE.into());
                 }
@@ -125,7 +144,12 @@ impl Multiple {
             CaretsFrom::After(serial) => {
                 self.held
                     .take()
-                    .filter(|h| h.id == id && h.serial == serial && h.revision == buffer.revision())
+                    .filter(|h| {
+                        h.id == id
+                            && h.serial == serial
+                            && h.revision == buffer.revision()
+                            && h.tracked == tracked
+                    })
                     .ok_or(STALE)?
                     .selections
             }
@@ -154,7 +178,18 @@ impl Multiple {
         } else {
             step
         };
+        if let CaretStep::Insert(text) = &step
+            && text.len().saturating_mul(selections.len()) > 8 * 1024 * 1024
+        {
+            return Err("Too much text for that many selections".into());
+        }
         match step {
+            CaretStep::Track(_) | CaretStep::StepChange { .. } | CaretStep::SettleChange { .. } => {
+                self.message = app.state_track_step(id, &mut selections, &step)?;
+            }
+            CaretStep::Delete { .. } | CaretStep::Insert(_) if tracked => {
+                app.state_track_step(id, &mut selections, &step)?;
+            }
             CaretStep::Clipboard { .. } => {}
             CaretStep::Next => buffer.select_next_match(&mut selections),
             CaretStep::All => select_all(buffer, &mut selections)?,
@@ -180,9 +215,6 @@ impl Multiple {
                 selections.stand_whole(rope);
                 let text = match step {
                     CaretStep::Insert(text) => {
-                        if text.len().saturating_mul(selections.len()) > 8 * 1024 * 1024 {
-                            return Err("Too much text for that many selections".into());
-                        }
                         line_end::ending(&line_end::plain(&text), line_end::of(rope))
                     }
                     CaretStep::Delete { forward } => {
@@ -253,6 +285,7 @@ impl Multiple {
             spans,
         });
         self.held = Some(Held {
+            tracked: app.state_tracks(id),
             id,
             revision,
             serial,

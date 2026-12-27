@@ -77,7 +77,8 @@ pub const MAJOR: u16 = 1;
 /// 1.60 lets a state window ask where a symbol is defined.
 /// 1.61 lets a window search and replace in its server's project.
 /// 1.62 carries multiple selections per window.
-pub const MINOR: u16 = 62;
+/// 1.63 carries tracked documents and suggestion actions.
+pub const MINOR: u16 = 63;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

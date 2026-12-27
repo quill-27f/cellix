@@ -6924,6 +6924,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   ranges. The pane draws secondary cursors in cells and shows their count.
   A window may have up to 10,000 selections with up to 8 MiB of input across
   them per edit.
+- Track Changes (1.63) belongs to the writing document. Each window sees
+  its current suggestion count. The window uses the same ordered caret
+  actions to type, cut, step between changes and accept or reject them.
+  A change of tracking mode invalidates queued selections. Plain edits
+  cannot bypass tracking, including edits from older windows. Source panes
+  show the saved markup. At the boundary between two changes, the caret
+  points to the one beginning there.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

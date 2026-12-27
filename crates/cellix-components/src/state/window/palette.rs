@@ -113,6 +113,7 @@ pub struct Palette {
     pub review: bool,
     pub(super) plan: bool,
     pub(super) ports: bool,
+    pub(super) tracking: bool,
     pub(super) carets: bool,
     pub(super) project: bool,
     pub(super) definition: bool,
@@ -139,6 +140,7 @@ impl Palette {
         let lists = |command| {
             offered(command, self.settings, self.review, self.setup)
                 || (self.ports && command == Command::ShowPorts)
+                || (self.tracking && super::carets::track_command(command, false).is_some())
                 || (self.carets && super::carets::command(command).is_some())
                 || (self.project
                     && matches!(command, Command::FindInProject | Command::ReplaceInProject))
@@ -440,6 +442,14 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if let Some(step) = super::carets::track_command(command, self.tracking(replica))
+            && replica.minor >= cellix_wire::state::TRACKING_SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(self.caret_step(replica, step));
+        }
         if let Some(step) = super::carets::command(command)
             && replica.minor >= cellix_wire::state::CARETS_SINCE
         {

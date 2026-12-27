@@ -1537,10 +1537,9 @@
     "'Thedownlad bton nth ba maesa PDFw h dagams nd oonots.' right of a line": 3,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' above a line": 0,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,andestexpeimensshowi hld a cae. ◆Anoe o' below a line": 0,
-    "ink at 2624x1536 below a line": 1,
+    "ink at 2624x1536 below a line": 2,
     "ink at 2656x768 right of a line": 2,
-    "ink at 2752x1536 below a line": 1,
-    "ink at 2784x1536 above a line": 2
+    "ink at 2752x1536 below a line": 1
   },
   "71-sample-changes-chips-dark": {
     "'.Pres Ak Ageton s ard heanswe and uneri.' above a line": 4,
@@ -1600,6 +1599,9 @@
     "'he modeclaryimpovesonthebaelnebya wdem rgn,' above a line": 0,
     "'he modeclaryimpovesonthebaelnebya wdem rgn,' below a line": 0,
     "'nd esseperment shw thodsatscae' above a line": 0
+  },
+  "71-state-track-written": {
+    "'71-STATE-TRACK-WRITTEN' below a line": 0
   },
   "72-sample-dark": {
     "'▪ Cargo.toml' left of a line": 1,
@@ -1721,9 +1723,10 @@
     "ink at 2624x992 right of a line": 5
   },
   "82-paper-changes-chips": {
-    "'Accept' right of a line": 5,
+    "'Tr ac k c ha n g es scchngs' right of a line": 3,
+    "'\\nd{tkzpiture}' right of a line": 5,
     "'he encli hebarkeep yuredtsassuggstonsandAccep o Rjetove on sele t Tissetene gin hese' above a line": 0,
-    "'he encli hebarkeep yuredtsassuggstonsandAccep o Rjetove on sele t Tissetene gin hese' right of a line": 5,
+    "'rawn wt aTX…' right of a line": 5,
     "'wods oss heseandhasanoldworhasa ew wod.' above a line": 0,
     "'wods oss heseandhasanoldworhasa ew wod.' below a line": 0
   },

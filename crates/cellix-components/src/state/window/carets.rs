@@ -13,6 +13,26 @@ pub(super) struct Multiple {
     confirmed: Option<u64>,
 }
 
+pub(super) fn track_command(command: Command, on: bool) -> Option<CaretStep> {
+    Some(match command {
+        Command::ToggleTracking => CaretStep::Track(!on),
+        Command::NextChange | Command::PreviousChange => CaretStep::StepChange {
+            forward: command == Command::NextChange,
+        },
+        Command::AcceptChange
+        | Command::RejectChange
+        | Command::AcceptAllChanges
+        | Command::RejectAllChanges => CaretStep::SettleChange {
+            accept: matches!(command, Command::AcceptChange | Command::AcceptAllChanges),
+            all: matches!(
+                command,
+                Command::AcceptAllChanges | Command::RejectAllChanges
+            ),
+        },
+        _ => return None,
+    })
+}
+
 pub(super) fn command(command: Command) -> Option<CaretStep> {
     Some(match command {
         Command::SelectNextMatch => CaretStep::Next,
@@ -24,6 +44,19 @@ pub(super) fn command(command: Command) -> Option<CaretStep> {
 }
 
 impl Window {
+    pub(super) fn tracking(&self, replica: &Replica) -> bool {
+        self.suggestion_count(replica).is_some()
+    }
+
+    pub(super) fn suggestion_count(&self, replica: &Replica) -> Option<u32> {
+        let doc = self.file()?;
+        replica
+            .shell
+            .tracked
+            .iter()
+            .find_map(|&(id, count)| (id == doc).then_some(count))
+    }
+
     pub(super) fn clear_carets(&mut self) {
         if let Some(m) = self.multiple.take()
             && let Some(pane) = self.panes.get_mut(m.pane)
@@ -121,7 +154,10 @@ impl Window {
     }
 
     pub(super) fn caret_input(&mut self, replica: &Replica, input: &Input) -> Option<Vec<Out>> {
-        self.multiple.as_ref()?;
+        let multiple = self.multiple.is_some();
+        if !multiple && !self.tracking(replica) {
+            return None;
+        }
         let step = match input {
             Input::Text(text) => CaretStep::Insert(text.clone()),
             Input::Mouse {
@@ -147,7 +183,7 @@ impl Window {
                 }
                 let ctrl = mods.ctrl || mods.cmd;
                 match key {
-                    Key::Esc => {
+                    Key::Esc if multiple => {
                         self.clear_carets();
                         let pane = &mut self.panes[self.focus];
                         pane.place(pane.view().caret, false);
@@ -160,7 +196,7 @@ impl Window {
                     Key::Enter if !ctrl => CaretStep::Insert("\n".into()),
                     Key::Tab if !ctrl => CaretStep::Insert(super::typing::INDENT.into()),
                     Key::Left | Key::Right | Key::Home | Key::End | Key::Up | Key::Down
-                        if !mods.alt =>
+                        if multiple && !mods.alt =>
                     {
                         CaretStep::Move {
                             key: *key,

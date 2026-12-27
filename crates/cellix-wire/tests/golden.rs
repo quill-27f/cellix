@@ -528,6 +528,7 @@ fn golden_tree() -> Vec<Either> {
                     problems: (0, 0),
                     plan: None,
                     ports: None,
+                    tracked: Vec::new(),
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -1043,6 +1044,27 @@ fn golden_program() -> Vec<Either> {
                         to: (1, 3),
                     },
                 ],
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 28,
+            target: 42,
+            revision: 7,
+            action: Action::Carets {
+                from: cellix_wire::state::CaretsFrom::Selection { anchor: 2, head: 5 },
+                step: cellix_wire::state::CaretStep::Track(true),
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 28,
+            seq: 29,
+            through: 28,
+            changes: vec![Change::Shell(cellix_wire::state::Shell {
+                revision: 21,
+                tracked: vec![(42, 3)],
+                ..Default::default()
             })],
         })),
     ]
@@ -2430,6 +2452,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         problems: (2, 5),
         plan: None,
         ports: None,
+        tracked: Vec::new(),
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(

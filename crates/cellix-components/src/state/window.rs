@@ -1083,6 +1083,23 @@ impl Window {
             count = format!("{} selections", pane.additional.len() + 1);
             said.push(&count);
         }
+        let tracking;
+        if let Some(n) = self.suggestion_count(replica)
+            && !self.side.focused
+            && !page
+            && self.said.is_none()
+        {
+            tracking = match n {
+                _ if w < 78 => "Tracking".to_string(),
+                0 => "Track changes is on".to_string(),
+                _ => {
+                    let noun = if n == 1 { "suggestion" } else { "suggestions" };
+                    let hint = if w >= 120 { " · accept or reject" } else { "" };
+                    format!("Tracking · {n} {noun}{hint}")
+                }
+            };
+            said.push(&tracking);
+        }
         if !self.waiting.is_empty() {
             said.push("Waiting for the file's lines…");
         }
@@ -1885,6 +1902,7 @@ impl Window {
                 self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.plan = self.plan.palette();
+                self.palette.tracking = replica.minor >= cellix_wire::state::TRACKING_SINCE;
                 self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
                 self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;

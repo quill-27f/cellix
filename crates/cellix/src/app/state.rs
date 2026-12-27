@@ -264,6 +264,12 @@ impl App {
             problems: self.problem_counts(),
             plan: self.state_plan(),
             ports: self.view.state_ports.then(|| self.port_rows()),
+            tracked: self
+                .editors
+                .iter()
+                .filter(|e| e.tracking && e.dialect().is_writing() && e.notebook.is_none())
+                .map(|e| (e.object, e.suggestions().len() as u32))
+                .collect(),
         }
     }
 
@@ -548,6 +554,67 @@ impl App {
             .buffer
             .edit_ranges(&mut editor.selections, &[(start, stop, insert.to_string())]);
         Ok(())
+    }
+
+    pub(crate) fn state_tracks(&self, id: ObjectId) -> bool {
+        self.state_index(id).is_some_and(|index| {
+            let editor = &self.editors[index];
+            editor.tracking && editor.dialect().is_writing() && editor.notebook.is_none()
+        })
+    }
+
+    /// The window names its own file and caret. Leave the shared editor's
+    /// caret alone while making or settling suggestions in the document.
+    pub(crate) fn state_track_step(
+        &mut self,
+        id: ObjectId,
+        selections: &mut cellix_core::Selections,
+        step: &cellix_wire::state::CaretStep,
+    ) -> Result<Option<String>, String> {
+        use cellix_wire::state::CaretStep;
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        let editor = &mut self.editors[index];
+        if editor.notebook.is_some() {
+            return Err("Track Changes is off here: it doesn't cover notebooks yet".into());
+        }
+        if !editor.dialect().is_writing() || editor.pdf.is_some() {
+            return Err("Track Changes is for writing documents".into());
+        }
+        if editor.buffer.read_only && !matches!(step, CaretStep::StepChange { .. }) {
+            return Err(format!("{} is read only", editor.title()));
+        }
+        match step {
+            CaretStep::Track(on) => {
+                if editor.tracking == *on {
+                    return Ok(None);
+                }
+                if !editor.buffer.is_dirty() && editor.buffer.differs_on_disk() {
+                    return Err("File changed on disk. Reload before changing tracking".into());
+                }
+                let message = self.toggle_tracking_at(index);
+                Ok((!*on).then(|| message.into()))
+            }
+            CaretStep::StepChange { forward } => {
+                let found =
+                    cellix_doc::changes::find(&editor.buffer.text(), editor.change_syntax());
+                if found.is_empty() {
+                    return Err("No suggestions in this document".into());
+                }
+                let head = selections.primary().head;
+                let next = if *forward {
+                    found.iter().position(|c| c.start > head).unwrap_or(0)
+                } else {
+                    found
+                        .iter()
+                        .rposition(|c| c.start < head)
+                        .unwrap_or(found.len() - 1)
+                };
+                selections.set_single(cellix_core::Selection::cursor(found[next].start));
+                Ok(Some(format!("Suggestion {} of {}", next + 1, found.len())))
+            }
+            _ => editor.state_suggestion(selections, step),
+        }
     }
 
     /// Apply all the window's ranges as one undo step. Keep the shared

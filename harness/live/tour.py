@@ -1410,6 +1410,25 @@ pub struct Full;
         ("12-state-search-pick", [*search, ["click", *ON("push_job")], ["until", "jobs.rs"], ["wait", 0.4]], {}),
     ]:
         shoot(name, keys, "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"}, **extra)
+    # Each workspace remembers its tracked files. Keep these choices separate.
+    track = [*command("Toggle Track Changes", F1), ["until", "Track changes is on"]]
+    written = [*track, ["keys", "Revised "], ["until", "{++Revised ++}"]]
+    replaced = [*track, ["double", *ON("bridge")], ["keys", "station"], ["until", "{++station++}"]]
+    for name, keys, extra in [
+        ("71-state-track", track, {}),
+        ("71-state-track-written", written, {}),
+        ("71-state-track-replaced", replaced, {"background": "eff1f5"}),
+        ("71-state-track-narrow", [*command("Toggle Track Changes", F1), ["until", "Tracking"],
+                                   ["keys", "Revised "], ["until", "{++Revised ++}"]], {"size": "64x28"}),
+        ("71-state-track-next", [*written, *command("Next Change", F1), ["until", "Suggestion 1 of 1"]], {}),
+        ("71-state-track-accept", [*written, *command("Accept Change", F1), ["until", "Accepted 1 change"]], {}),
+        ("71-state-track-reject", [*written, *command("Reject Change", F1), ["until", "Rejected 1 change"]], {}),
+    ]:
+        place = f"{scratch}/{name}"
+        os.makedirs(place, exist_ok=True)
+        with open(f"{place}/report.md", "w") as f:
+            f.write("Field notes\n\nThe bridge crosses the canal near the park.\n")
+        shoot(name, keys, "report.md", cwd=place, env={"CELLIX_STATE": "on"}, **extra)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 
