@@ -1368,3 +1368,154 @@ fn keep_twice_and_from_two_windows_stages_its_own_block_alone() {
     }
     assert_eq!(index(&dir), new);
 }
+
+#[test]
+fn state_discard_asks_and_undo_belongs_only_to_the_window_that_discarded() {
+    for key in [false, true] {
+        let (dir, mut core, new) = repo(4, 4);
+        let file = dir.path().join("long.txt");
+        let disk = || std::fs::read_to_string(&file).unwrap();
+        if key {
+            std::fs::write(dir.path().join("z-note.txt"), "Another change\n").unwrap();
+        }
+        core.app_mut().arm_dialogs();
+        let mut a = StateClient::attach(&mut core, (124, 29));
+        let mut b = StateClient::attach(&mut core, (88, 24));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        open_review(&mut core, &mut a);
+        open_review(&mut core, &mut b);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let both =
+            |core: &mut Core, a: &mut StateClient, b: &mut StateClient| settle(core, &mut [a, b]);
+        press_first(&mut a, "[Discard]");
+        both(&mut core, &mut a, &mut b);
+        assert!(
+            text_of(&a.grid).contains("Why discard"),
+            "{}",
+            a.grid.text()
+        );
+        assert!(!text_of(&b.grid).contains("Why discard"));
+        a.typed("cancel this");
+        a.key(Key::Esc, false);
+        both(&mut core, &mut a, &mut b);
+        assert_eq!(disk(), new);
+        assert!(!text_of(&a.grid).contains("Why discard"));
+        press_first(&mut a, "[Discard]");
+        both(&mut core, &mut a, &mut b);
+        let out = a
+            .state
+            .window
+            .paste(&mut a.state.replica, "obsolete\nnever enter", &CellMeasure);
+        a.out(out);
+        both(&mut core, &mut a, &mut b);
+        assert_eq!(disk(), new);
+        assert!(text_of(&a.grid).contains("obsolete"));
+        assert!(!text_of(&a.grid).contains("never enter"));
+        a.key(Key::Enter, false);
+        both(&mut core, &mut a, &mut b);
+        assert_eq!(disk(), new.replace(" changed", ""), "{}", a.grid.text());
+        assert!(text_of(&a.grid).contains("Discarded"), "{}", a.grid.text());
+        assert!(!text_of(&b.grid).contains("Discarded"));
+        assert!(core.app().has_discard_reason("obsolete"));
+        if key {
+            let left = &a.state.window.review.view.changes;
+            assert_eq!(left.len(), 1);
+            assert_eq!(left[0].path, Path::new("z-note.txt"));
+            assert_eq!(left[0].status, '?');
+            assert!(!text_of(&a.grid).contains("Review with"));
+        }
+        b.key(Key::Char('z'), true);
+        both(&mut core, &mut a, &mut b);
+        assert_eq!(disk(), new.replace(" changed", ""));
+        if key {
+            a.key(Key::Char('z'), true);
+        } else {
+            press_first(&mut a, "[Undo]");
+        }
+        both(&mut core, &mut a, &mut b);
+        assert_eq!(disk(), new, "{}", a.grid.text());
+        assert!(!core.app().has_discard_reason("obsolete"));
+        assert_eq!(staged(&dir), "");
+    }
+}
+
+/// An answer identifies one live question in one window, even while the two
+/// pages still show the same file. A later write also invalidates the question.
+#[test]
+fn state_discard_refuses_another_windows_answer_and_a_changed_file() {
+    let (dir, mut core, new) = repo(4, 4);
+    let path = dir.path().join("long.txt");
+    let mut a = StateClient::attach(&mut core, (124, 29));
+    let mut b = StateClient::attach(&mut core, (124, 29));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    open_review(&mut core, &mut a);
+    open_review(&mut core, &mut b);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let ask = |core: &mut Core, client: &mut StateClient| {
+        let (at, header) = header(client, 0);
+        assert_eq!(
+            press_by_hand(core, client, at, Press::AskDiscard { header, ms: 5000 }),
+            None
+        );
+        let q = client
+            .state
+            .replica
+            .diff(at.0)
+            .unwrap()
+            .head
+            .asking
+            .as_ref()
+            .unwrap();
+        (at, q.number)
+    };
+    let (at, number) = ask(&mut core, &mut a);
+    let (other, second) = ask(&mut core, &mut b);
+    assert_ne!(number, second);
+    let answer = || Press::AnswerDiscard {
+        number,
+        reason: Some("obsolete".into()),
+    };
+    assert!(press_by_hand(&mut core, &mut b, other, answer()).is_some());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), new);
+    let changed = new.replace("row 000 changed", "row 000 again");
+    assert_ne!(changed, new);
+    std::fs::write(&path, &changed).unwrap();
+    assert!(press_by_hand(&mut core, &mut a, at, answer()).is_some());
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients.iter().all(|c| {
+            let text = text_of(&c.grid);
+            text.contains("row 000 again") && !text.contains("Why discard")
+        })
+    });
+    assert!(press_by_hand(&mut core, &mut a, at, answer()).is_some());
+    assert!(!core.app().has_discard_reason("obsolete"));
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), changed);
+    assert_eq!(staged(&dir), "");
+}
+
+#[test]
+fn state_review_before_1_53_never_sends_or_accepts_discard() {
+    let (dir, mut core, mut client, (at, header)) = reviewing();
+    let path = dir.path().join("long.txt");
+    let before = std::fs::read(&path).unwrap();
+    // reviewing() supplies the older client Hello. Give the replica the
+    // older server version too, so both directions are exercised.
+    client.state.replica.minor = cellix_wire::state::REVIEW_DISCARD_SINCE - 1;
+    press_first(&mut client, "[Discard]");
+    assert!(
+        client
+            .state
+            .window
+            .said
+            .as_deref()
+            .is_some_and(|s| s.contains("Update the server"))
+    );
+    let why = press_by_hand(
+        &mut core,
+        &mut client,
+        at,
+        Press::AskDiscard { header, ms: 5000 },
+    );
+    assert!(why.is_some_and(|w| w.contains("Not something this server does")));
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+}

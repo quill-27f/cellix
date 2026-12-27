@@ -10842,3 +10842,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Reproduced Undo overwriting binary data and recreating a file removed after a discard. Discard, Undo and reverting a line now use Source Control’s checked file replacement. A substituted link, unsaved edits or different contents prevent a write. Undo also works after discarding a deletion. A failed discard leaves no reason for the agent.
 - All 32 focused tests and Clippy passed. The discarded-row tour removed the edit needed by the hover scene. It now runs in its own project. All four Review scenes passed together with no spacing findings.
 - State Keep passed verification (3,829 features) and Windows GNU compilation. Next verify these protections and connect Discard and Undo in each state window.
+
+## 2026-12-27 · Discard and Undo in a state Review window (#134)
+
+- Wire 1.53 gives each window its own Discard question and Undo. Only the server keeps the original file. A multiline paste takes just its first line and cannot confirm the discard. Undo withdraws feedback after a successful restore.
+- The two-window regression initially saw no question. It now covers cancel, paste, the keyboard and button, and the last untracked file. A separate test checks another window’s answer and an edit during the question. The older-peer test originally set just the client Hello. It now supplies the older server version too.
+- The tour exposed a clipped prompt, a spurious Review with… action and a last untracked file labeled M. Reproduced the status in the test and kept the real status even with one file. The prompt spans the cards and leaves both gutters clear. Scene 35 now hovers the unselected file. Reviewed six spacing marks at the inline highlight of “first” and added them to the baseline.
+- The wire suite, 150 state component tests and 35 Review and visibility tests passed. The previous checked file writes (#439) passed Windows compilation and verification of 3,833 features. Next verify this change and cover answering proposed edits. #134 remains open.

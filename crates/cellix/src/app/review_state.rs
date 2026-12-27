@@ -119,11 +119,8 @@ impl App {
         *self.view.state_index.borrow_mut() = None;
     }
 
-    /// Keeps hunk `hunk` of the diff this state window's Review shows, staging it as the frame
-    /// route's Keep does, its button having stood `stood` as the window says. One kept already
-    /// is left as it is. The window is told by the hunk's own card.
-    pub(crate) fn state_keep(
-        &mut self,
+    pub(crate) fn check_state_hunk(
+        &self,
         hunk: usize,
         stood: std::time::Duration,
     ) -> Result<(), String> {
@@ -144,6 +141,55 @@ impl App {
         {
             return Err(LINE_CUT.into());
         }
+        Ok(())
+    }
+
+    pub(crate) fn asks_discard_reason(&self) -> bool {
+        !self.for_another
+    }
+
+    pub(crate) fn state_discard_hunk(&mut self, hunk: usize, reason: &str) -> Result<(), String> {
+        let review = self.state_review_shown().ok_or(HUNK_CHANGED)?;
+        if review.is_accepted(hunk) {
+            return Err(HUNK_CHANGED.into());
+        }
+        let note = self.rejection_note(review, hunk, reason);
+        let done = self.discard_change(review, hunk, note);
+        if let Ok(discarded) = &done
+            && let Some(note) = &discarded.note
+        {
+            self.queue_comment(note.clone());
+        }
+        let review = self.view.state_review.as_mut().ok_or(HUNK_CHANGED)?;
+        review.refresh();
+        *self.view.state_index.borrow_mut() = None;
+        review.discarded = Some(done?);
+        Ok(())
+    }
+
+    pub(crate) fn state_discarded(&self) -> Option<&crate::review::Discarded> {
+        let review = self.state_review_shown()?;
+        if review.is_proposal() || review.fixed.is_some() || review.until.is_some() {
+            return None;
+        }
+        review.discarded.as_ref()
+    }
+
+    pub(crate) fn state_restore_discard(&mut self) -> Result<(), String> {
+        let discarded = self.state_discarded().ok_or(HUNK_CHANGED)?;
+        self.restore_discard(self.workspace.root(), discarded)?;
+        let review = self.view.state_review.as_mut().ok_or(HUNK_CHANGED)?;
+        let discarded = review.discarded.take().ok_or(HUNK_CHANGED)?;
+        review.refresh();
+        review.show_path(discarded.path);
+        *self.view.state_index.borrow_mut() = None;
+        if let Some(note) = discarded.note {
+            self.unqueue_comment(&note);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn state_keep(&mut self, hunk: usize) -> Result<(), String> {
         let review = self.view.state_review.as_mut().ok_or(HUNK_CHANGED)?;
         let done = review.accept(hunk);
         if matches!(&done, Err(e) if e == cellix_review::FILE_CHANGED) {
@@ -227,7 +273,7 @@ impl App {
     /// stays on the file it asks about until the person has answered.
     pub(crate) fn state_review_files(&self) -> Option<(usize, &[cellix_wire::review::Change])> {
         let review = self.state_review_shown()?;
-        (!review.is_proposal() && review.changes.len() > 1)
+        (!review.is_proposal() && !review.changes.is_empty())
             .then_some((review.selected, &review.changes))
     }
 
@@ -270,6 +316,8 @@ impl App {
         let Some(path) = review.current_path() else {
             let nothing = DiffHead {
                 files: None,
+                asking: None,
+                undo: None,
                 carried: false,
                 path: String::new(),
                 basis,
@@ -300,6 +348,8 @@ impl App {
         Some((
             DiffHead {
                 files: None,
+                asking: None,
+                undo: None,
                 carried,
                 path,
                 title,
@@ -400,6 +450,12 @@ impl App {
         });
         self.thread_hit(ThreadHit::Resolve(1));
         assert!(self.comments_have_undo());
+    }
+
+    pub(crate) fn has_discard_reason(&self, reason: &str) -> bool {
+        self.queued_comments()
+            .iter()
+            .any(|note| note.text == format!("I discarded this change: {reason}"))
     }
 
     pub(crate) fn comments_wait_for_undo(&self) -> bool {

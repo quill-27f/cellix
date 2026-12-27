@@ -205,11 +205,23 @@ impl Sent {
     }
 }
 
+#[derive(Debug)]
+struct Asking {
+    number: u64,
+    page: ObjectId,
+    revision: u64,
+    header: RowId,
+    ms: u32,
+}
+
 /// What a state window was sent of Review.
 #[derive(Debug, Default)]
 pub(crate) struct ReviewLink {
     pub lists: bool,
     pub presses: bool,
+    pub discards: bool,
+    asking: Option<Asking>,
+    undo: Option<u64>,
     list_revision: u64,
     // Preserve the exact names when any had to be made printable for the wire.
     originals: Option<Vec<cellix_wire::review::Change>>,
@@ -283,6 +295,8 @@ impl ReviewLink {
     /// The window closed its Review: the page goes under the identity it had, and one opened
     /// since, before a batch was made even, is another.
     pub fn close(&mut self) {
+        self.asking = None;
+        self.undo = None;
         self.gone.extend(self.sent.take().map(|sent| sent.id));
         self.before.clear();
     }
@@ -290,14 +304,15 @@ impl ReviewLink {
     /// Takes a press on page `id` as the window showed it at `revision`. Only what this window
     /// was sent, and only while the diff is still that: else nothing's done, and it says so.
     pub fn press(
-        &self,
+        &mut self,
         app: &mut App,
         (id, revision): (ObjectId, u64),
         press: Press,
     ) -> Result<(), (Outcome, String)> {
-        let Press::Keep { header, ms } = press else {
-            return Err((Outcome::Rejected, "Not something this server does".into()));
-        };
+        let unsupported = || (Outcome::Rejected, "Not something this server does".into());
+        if !matches!(press, Press::Keep { .. }) && !self.discards {
+            return Err(unsupported());
+        }
         let changed = || (Outcome::Conflict, crate::app::HUNK_CHANGED.to_string());
         let sent = (self.sent.as_ref())
             .filter(|sent| {
@@ -306,6 +321,42 @@ impl ReviewLink {
                     && sent.made == app.state_review_generation()
             })
             .ok_or_else(changed)?;
+        let rejected = |why| (Outcome::Rejected, why);
+        let (header, ms) = match &press {
+            Press::AnswerDiscard { number, reason } => {
+                let ask = self
+                    .asking
+                    .as_ref()
+                    .filter(|a| {
+                        a.number == *number
+                            && a.page == id
+                            && a.revision == revision
+                            && sent
+                                .head
+                                .asking
+                                .as_ref()
+                                .is_some_and(|q| q.number == *number)
+                    })
+                    .ok_or_else(changed)?;
+                let target = (ask.header, ask.ms);
+                self.asking = None;
+                if reason.is_none() {
+                    return Ok(());
+                }
+                target
+            }
+            _ if self.asking.is_some() => return Err(changed()),
+            Press::UndoDiscard { number }
+                if self.undo == Some(*number)
+                    && sent.head.undo.as_ref().is_some_and(|u| u.number == *number) =>
+            {
+                app.state_restore_discard().map_err(rejected)?;
+                self.undo = None;
+                return Ok(());
+            }
+            Press::AskDiscard { header, ms } | Press::Keep { header, ms } => (*header, *ms),
+            _ => return Err(unsupported()),
+        };
         // What was read of the files since, and hasn't gone to the window yet.
         let still = app.state_review().is_some_and(|(head, rows)| {
             let hunks = |head: &DiffHead| head.hunks.iter().map(|h| h.hunk).collect::<Vec<_>>();
@@ -329,7 +380,34 @@ impl ReviewLink {
             return Err((Outcome::Rejected, NOT_ALL_SENT.into()));
         }
         let stood = std::time::Duration::from_millis(u64::from(ms));
-        (app.state_keep(hunk, stood)).map_err(|why| (Outcome::Rejected, why))
+        app.check_state_hunk(hunk, stood).map_err(rejected)?;
+        if !matches!(press, Press::Keep { .. })
+            && sent.head.hunks.get(hunk).is_none_or(|head| head.kept)
+        {
+            return Err(changed());
+        }
+        match press {
+            Press::Keep { .. } => app.state_keep(hunk).map_err(rejected),
+            Press::AskDiscard { .. } => {
+                self.asking = Some(Asking {
+                    number: crate::editor::next_object(),
+                    page: id,
+                    revision,
+                    header,
+                    ms,
+                });
+                Ok(())
+            }
+            Press::AnswerDiscard {
+                reason: Some(reason),
+                ..
+            } => {
+                app.state_discard_hunk(hunk, &reason).map_err(rejected)?;
+                self.undo = Some(crate::editor::next_object());
+                Ok(())
+            }
+            _ => Err(unsupported()),
+        }
     }
 
     /// The page and the rows the window watches, for a snapshot, which starts the window again
@@ -454,6 +532,33 @@ impl ReviewLink {
             });
         } else {
             self.originals = None;
+        }
+        if let Some((head, _)) = &mut current {
+            if let Some(ask) = &self.asking
+                && self.sent.as_ref().is_some_and(|s| {
+                    s.id == ask.page
+                        && s.revision == ask.revision
+                        && s.made == app.state_review_generation()
+                        && same(s, head)
+                })
+            {
+                head.asking = Some(cellix_wire::review::DiscardAsk {
+                    number: ask.number,
+                    with_reason: app.asks_discard_reason(),
+                });
+            } else {
+                self.asking = None;
+            }
+            if let (Some(number), Some(last)) = (self.undo, app.state_discarded()) {
+                head.undo = Some(cellix_wire::review::Undo {
+                    number,
+                    label: last.label.clone(),
+                    path: last.path.to_string_lossy().into_owned(),
+                });
+            }
+        } else {
+            self.asking = None;
+            self.undo = None;
         }
         match current {
             // The same file against the same: what changed in it.

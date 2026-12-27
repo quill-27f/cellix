@@ -496,6 +496,8 @@ pub struct View<K> {
     pub fixed: Option<Fixed>,
     /// The hunk discarded last, which Undo puts back.
     pub discarded: Option<Discarded>,
+    /// What another machine can undo for this window. The file contents stay there.
+    pub state_undo: Option<cellix_wire::review::Undo>,
     /// The agents' turns whose changes wait for the person's review, oldest first.
     pub waiting: Vec<Waiting>,
     /// Which agents changed each file since the last commit, by their turns.
@@ -612,6 +614,7 @@ impl<K> View<K> {
             suggested: RefCell::new(Vec::new()),
             fixed: None,
             discarded: None,
+            state_undo: None,
             waiting: Vec::new(),
             authors: HashMap::new(),
             agent_order: Vec::new(),
@@ -844,7 +847,7 @@ impl<K: Copy> View<K> {
 
     pub fn list_rows(&self) -> Vec<ListRow> {
         let mut rows = Vec::new();
-        if self.page.is_some() && self.changes.len() > 1 {
+        if self.page.is_some() && !self.proposes() {
             let heading = if self.offers(Offers::Nothing) {
                 "COMPARED"
             } else {
@@ -1186,7 +1189,10 @@ impl<K: Copy> View<K> {
         let mut rows = Vec::new();
         // What was discarded last stays in view over the cards until it's undone or another
         // takes its place, so putting it back is a press away, whatever file is shown.
-        if self.discarded.is_some() && self.fixed.is_none() && !self.is_proposal() {
+        if (self.discarded.is_some() || self.state_undo.is_some())
+            && self.fixed.is_none()
+            && !self.is_proposal()
+        {
             rows.push(Stacked::Gap);
             rows.push(Stacked::Discarded);
         }
@@ -1794,11 +1800,15 @@ impl<K: Copy> View<K> {
             fg: theme.button_text,
             ..theme.text
         };
+        let ready = self.keep_ready((hunk, y, accept));
         let quiet = Style {
-            fg: theme.text.fg,
+            fg: if ready {
+                theme.text.fg
+            } else {
+                theme.status.fg
+            },
             ..theme.text
         };
-        let ready = self.keep_ready((hunk, y, accept));
         let primary = Style {
             fg: if ready { primary.fg } else { theme.status.fg },
             ..primary
@@ -1839,7 +1849,11 @@ impl<K: Copy> View<K> {
         (y, first): (u16, bool),
         theme: &Theme,
     ) {
-        let Some(discarded) = &self.discarded else {
+        let (label, path) = if let Some(last) = &self.state_undo {
+            (&last.label, std::borrow::Cow::Borrowed(last.path.as_str()))
+        } else if let Some(last) = &self.discarded {
+            (&last.label, last.path.to_string_lossy())
+        } else {
             return;
         };
         grid.fill(Rect::new(card.x, y, card.w, 1), theme.text);
@@ -1858,12 +1872,13 @@ impl<K: Copy> View<K> {
             fg: theme.status.fg,
             ..theme.text
         };
-        let words = format!(
-            "Discarded \u{201c}{}\u{201d} in {}",
-            discarded.label,
-            discarded.path.display()
+        let words = format!("Discarded \u{201c}{}\u{201d} in {}", label, path);
+        self.list_words(
+            grid,
+            (card.x + 2, y, f32::from(at.saturating_sub(2))),
+            &words,
+            dim,
         );
-        grid.label(card.x + 2, y, &words, dim, at.saturating_sub(2));
         let rest = theme.quiet_button(theme.text.bg);
         let fill = if self.on_button(at, y, &cells) {
             theme.quiet_button(rest)

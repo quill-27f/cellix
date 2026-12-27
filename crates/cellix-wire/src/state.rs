@@ -61,6 +61,8 @@ pub const REVIEW_SINCE: u16 = 49;
 pub const REVIEW_FILES_SINCE: u16 = 51;
 /// Keep on a diff page, naming the header actually presented.
 pub const REVIEW_PRESS_SINCE: u16 = 52;
+/// A window can ask to discard a hunk and answer only its own question.
+pub const REVIEW_DISCARD_SINCE: u16 = 53;
 /// The first window that can bring a program forward on `Change::Opened`.
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
 

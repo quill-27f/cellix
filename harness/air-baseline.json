@@ -174,10 +174,28 @@
     "'self.items.push_back(item);' right of a line": 2,
     "'use std::collections::VecDe' left of a line": 4
   },
+  "108-state-review-ask": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-state-review-ask-light": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-state-review-ask-narrow": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-state-review-ask-narrow-light": {
+    "'7 Process first item' right of a line": 2
+  },
   "108-state-review-kept": {
     "'7 Process first item' right of a line": 2
   },
   "108-state-review-kept-light": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-state-review-undo": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-state-review-undo-light": {
     "'7 Process first item' right of a line": 2
   },
   "108-state-suggest": {

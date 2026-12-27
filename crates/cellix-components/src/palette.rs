@@ -1410,7 +1410,11 @@ const BAR_AIR: f32 = 0.1;
 /// Where a prompt stands, at the palette's place over `screen`, as VS Code's quick input
 /// asks: its two rows, and its field's line under its question.
 pub fn prompt_area(screen: Rect) -> (Rect, Rect) {
-    let top = area(screen);
+    prompt_in(area(screen))
+}
+
+/// Use the width of the card asking a question, with the same field insets.
+pub(crate) fn prompt_in(top: Rect) -> (Rect, Rect) {
     let area = Rect::new(top.x, top.y, top.w, 2);
     let line = Rect::new(area.x + 2, area.y + 1, area.w.saturating_sub(4), 1);
     (area, line)

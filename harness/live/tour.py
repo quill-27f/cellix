@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 887 if CELLS else 911
+SCENES_IN_ALL = 897 if CELLS else 921
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -5508,7 +5508,7 @@ with scene_home.tour_root(binary) as made:
     shoot("34-hover-header", [["until", "•"], ["move", *ON("⎇ main", 3)], ["wait", 0.6]],
           CODE_FILE)
     shoot("35-hover-review", [["keys", "\u0007"], ["until", "Discard"], ["wait", 0.6],
-                              ["move", *ON("docs/PLAN.md")], ["wait", 0.4]], CODE_FILE)
+                              ["move", *ON("src/queue.rs")], ["wait", 0.4]], CODE_FILE)
     shoot("36-hover-accept", [["keys", "\u0007"], ["until", "Discard"], ["wait", 0.6],
                               ["move", *ON("Keep")], ["wait", 0.4]], CODE_FILE)
     shoot("37-hover-settings", [*settings, EDITOR_PAGE, ["move", *ON("After a pause")]], CODE_FILE)
@@ -6508,30 +6508,38 @@ with scene_home.tour_root(binary) as made:
     # Keep one of two equal blocks in a disposable repository (#270).
     for route in ("frame", "state"):
         for light in (False, True):
-            name = f"108-{route}-review-kept" + ("-light" if light else "")
-            with tempfile.TemporaryDirectory(prefix="cx") as scratch:
-                cache = os.path.realpath(scratch)
-                where = os.path.join(cache, "queue")
-                os.makedirs(where)
-                path = os.path.join(where, "queue.txt")
-                block = "Check state\nRead queue\nTake item\nProcess item\nSave result\nUpdate count\nCheck again\n"
-                original = "VecDeque\n\nPrimary\n" + block + "\nSecondary\n" + block
-                with open(path, "w") as f:
-                    f.write(original)
-                git(where, "init", "-q")
-                git(where, "add", "queue.txt")
-                git(where, "commit", "-qm", "Start")
-                with open(path, "w") as f:
-                    f.write(original.replace("Process item", "Process first item", 1))
-                env = in_shell(cache)
-                if route == "state":
-                    env["CELLIX_STATE"] = "on"
-                    # Also exercise a press with a file list beside the diff.
-                    with open(os.path.join(where, "z-note.txt"), "w") as f:
-                        f.write("Another change\n")
-                shoot(name, [*review, ["until", "Keep"], ["wait", 0.6], ["click", *ON("Keep")],
-                             ["until", "Staged"], ["wait", 0.6]], path, size="140x40",
-                      cwd=where, env=env, **({"background": "eff1f5"} if light else {}))
+            scenes = [("kept", "140x40", [["click", *ON("Keep")], ["until", "Staged"]])]
+            if route == "state":
+                ask = [["click", *ON("Discard")], ["until", "Why discard"], ["keys", "obsolete"]]
+                discard = [*ask, ["keys", "\r"], ["until", "Discarded"]]
+                undo = [*discard, ["click", *ON("Undo")], ["until", "Process first item"]]
+                scenes += [("ask", "140x40", ask), ("ask-narrow", "40x32", ask),
+                           ("discarded", "140x40", discard), ("discarded-narrow", "40x32", discard),
+                           ("undo", "140x40", undo)]
+            for step, size, presses in scenes:
+                name = f"108-{route}-review-{step}" + ("-light" if light else "")
+                with tempfile.TemporaryDirectory(prefix="cx") as scratch:
+                    cache = os.path.realpath(scratch)
+                    where = os.path.join(cache, "queue")
+                    os.makedirs(where)
+                    path = os.path.join(where, "queue.txt")
+                    block = "Check state\nRead queue\nTake item\nProcess item\nSave result\nUpdate count\nCheck again\n"
+                    original = "VecDeque\n\nPrimary\n" + block + "\nSecondary\n" + block
+                    with open(path, "w") as f:
+                        f.write(original)
+                    git(where, "init", "-q")
+                    git(where, "add", "queue.txt")
+                    git(where, "commit", "-qm", "Start")
+                    with open(path, "w") as f:
+                        f.write(original.replace("Process item", "Process first item", 1))
+                    env = in_shell(cache)
+                    if route == "state":
+                        env["CELLIX_STATE"] = "on"
+                        # Also exercise a press with a file list beside the diff.
+                        with open(os.path.join(where, "z-note.txt"), "w") as f:
+                            f.write("Another change\n")
+                    shoot(name, [*review, ["until", "Keep"], ["wait", 0.6], *presses, ["wait", 0.6]],
+                          path, size=size, cwd=where, env=env, **({"background": "eff1f5"} if light else {}))
     # A secondary press on a web address a terminal printed: the link's menu under the
     # pointer, Open Link and Copy Link, on the state route as on frames. The command spells
     # the address apart, so only the output names it whole.

@@ -6816,6 +6816,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it, is never put away for a state window (`App::clear_review`), and nor are the App's Compass,
   setup and Task pages, with what's typed into them, as that window opens or closes a file. What refuses a window's own act
   (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
+- **Wire 1.53 adds Discard and Undo to state Review (#134).** Discard checks the same
+  rows and timing as Keep. The server asks only that window for confirmation. The window
+  keeps its draft until Enter and Esc cancels. Where there is no agent to hear a reason,
+  type `discard` to confirm. An answer names one question on the same diff. A changed
+  file invalidates the question. Undo names the discard that window saw. The server
+  keeps the original file and withdraws any feedback only after restoring it safely.
 - **Wire 1.52 lets a state window keep a change (#134).** A press names the page,
   its revision and the header row. The window counts a row after all its lines have appeared
   in an uncovered, focused window. It lights Keep once the whole change has been shown and

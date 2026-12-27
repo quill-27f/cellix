@@ -38,6 +38,7 @@ impl Window {
         if question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
+            || self.discard_prompt()
             || self.menu.is_some()
         {
             return None;
@@ -99,6 +100,7 @@ impl Window {
             || question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
+            || self.discard_prompt()
             || self.menu.is_some()
         {
             return Vec::new();

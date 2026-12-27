@@ -24,6 +24,7 @@ pub const CHANGED: &str =
 pub struct Drawn {
     /// The page, and its revision.
     pub of: (ObjectId, u64),
+    pub undo: Option<u64>,
     pub lines: Vec<PageLine>,
     pub heads: Vec<PageHead>,
     /// The headers' places among the rows held, with their hunks, on the screen or not: where a
@@ -39,6 +40,7 @@ pub struct Drawn {
 pub struct Read {
     drawn: Option<Drawn>,
     of: Option<(ObjectId, u64)>,
+    pub undo: Option<u64>,
     /// Lines of rows presented that aren't whole yet, and the rows that are.
     lines: HashMap<usize, HashSet<usize>>,
     rows: BTreeSet<usize>,
@@ -64,6 +66,7 @@ impl Read {
     pub fn presented(&mut self, now: Instant) {
         let Some(drawn) = &self.drawn else {
             self.heads.clear();
+            self.undo = None;
             return;
         };
         if self.of != Some(drawn.of) {
@@ -76,6 +79,7 @@ impl Read {
         let Some(drawn) = &self.drawn else {
             return;
         };
+        self.undo = drawn.undo;
         for PageLine { row, line, of } in &drawn.lines {
             if self.rows.contains(row) {
                 continue;
@@ -102,6 +106,7 @@ impl Read {
     /// What was read stays read.
     pub fn unseen(&mut self) {
         self.heads.clear();
+        self.undo = None;
     }
 
     /// The first row of hunk `hunk` from its header at `row` that hasn't been read, and whether

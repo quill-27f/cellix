@@ -27048,5 +27048,26 @@
     "title": "A replaced link cannot redirect Discard or send a reason for a change that stayed (#439)",
     "test": "discarding_a_hunk_leaves_a_substituted_link_and_no_reason_for_the_agent",
     "passes": true
+  },
+  {
+    "id": "state-review-discard-undo",
+    "milestone": 17,
+    "title": "Discard asks in the state window that pressed it. Only that window can undo the edit and its feedback (#134)",
+    "test": "state_discard_asks_and_undo_belongs_only_to_the_window_that_discarded",
+    "passes": true
+  },
+  {
+    "id": "state-review-discard-stale",
+    "milestone": 17,
+    "title": "A state Review question refuses another window’s answer and an answer after the file changed (#134)",
+    "test": "state_discard_refuses_another_windows_answer_and_a_changed_file",
+    "passes": true
+  },
+  {
+    "id": "state-review-discard-version",
+    "milestone": 17,
+    "title": "A state window and a server decline Discard with peers before wire 1.53 (#134)",
+    "test": "state_review_before_1_53_never_sends_or_accepts_discard",
+    "passes": true
   }
 ]

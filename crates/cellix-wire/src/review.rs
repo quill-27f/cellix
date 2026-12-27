@@ -264,6 +264,19 @@ pub enum Press {
         /// How long its button had stood where it was pressed, by the window's own clock.
         ms: u32,
     },
+    /// Discard takes two presses, on the hunk and then on its question.
+    AskDiscard {
+        header: crate::page::RowId,
+        ms: u32,
+    },
+    /// None cancels. Some("") discards without leaving a reason.
+    AnswerDiscard {
+        number: u64,
+        reason: Option<String>,
+    },
+    UndoDiscard {
+        number: u64,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -296,9 +309,30 @@ pub struct DiffHead {
     /// Lines the rows draw as cards, without gaps and notes: a paired row is one line a side,
     /// a header one. What the scrollbar measures before every row has come.
     pub drawn: u32,
-    /// Absent on single-file pages and before 1.51. Rows are still sent only for this file.
+    /// Optional on single-file pages and absent before 1.51. Rows are still sent only for this file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub files: Option<Files>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<DiscardAsk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo: Option<Undo>,
+}
+
+/// A question only this window can answer. A program waiting for a file
+/// has no agent to hear a reason.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiscardAsk {
+    pub number: u64,
+    pub with_reason: bool,
+}
+
+/// Only the words and identity of the last discard travel. The contents
+/// needed to undo it stay with this window on the server.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Undo {
+    pub number: u64,
+    pub path: String,
+    pub label: String,
 }
 
 /// The list a Review window saw. Its revision is independent of changes to the rows of the diff.

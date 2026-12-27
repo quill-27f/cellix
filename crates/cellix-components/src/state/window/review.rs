@@ -42,6 +42,7 @@ pub struct ReviewPart {
     pub area: Rect,
     /// What of the page the person has had on the screen.
     pub(super) read: Read,
+    pub(super) asking: Option<super::review_discard::Prompt>,
 }
 
 impl std::fmt::Debug for ReviewPart {
@@ -67,6 +68,7 @@ impl Default for ReviewPart {
             area: Rect::default(),
             painted: None,
             read: Read::default(),
+            asking: None,
         }
     }
 }
@@ -261,6 +263,15 @@ impl Window {
             self.review.view.first_file = 0;
         }
         self.review.view.page = Some(page_of(diff));
+        if self.review.view.state_undo != diff.head.undo {
+            self.review.view.state_undo.clone_from(&diff.head.undo);
+            self.review.anchor = None;
+            self.review.view.top = 0;
+        }
+        let offered = diff.head.asking.as_ref();
+        if self.review.asking.as_ref().map(|q| &q.ask) != offered {
+            self.review.asking = offered.cloned().map(super::review_discard::Prompt::new);
+        }
         self.review.place(replica);
         // The row it stands on by its place has come: from now on it's found by who it is.
         if replica.diff(id).is_some_and(|d| !d.rows.anchored()) {
@@ -374,6 +385,7 @@ impl Window {
             .collect();
         self.review.read.drew(Some(Drawn {
             of,
+            undo: diff.head.undo.as_ref().map(|u| u.number),
             lines,
             heads,
             starts,
@@ -410,6 +422,21 @@ impl Window {
         let view = &self.review.view;
         let (list, body) = view.layout(area);
         match input {
+            Input::Key {
+                key: Key::Char('z'),
+                mods,
+                repeat,
+            } if (mods.ctrl || mods.cmd)
+                && !mods.shift
+                && !self.side.focused
+                && view.state_undo.is_some() =>
+            {
+                Some(if *repeat {
+                    Vec::new()
+                } else {
+                    self.review_undo(replica)
+                })
+            }
             Input::Key { key: Key::Esc, .. } if !self.side.focused => {
                 Some(self.close_review(replica))
             }
@@ -436,7 +463,7 @@ impl Window {
                 x,
                 y,
                 ..
-            } if area.contains(x.max(0.) as u16, y.max(0.) as u16) && view.changes.len() > 1 => {
+            } if area.contains(x.max(0.) as u16, y.max(0.) as u16) => {
                 use crate::review::Hit as Pick;
                 let (x, y) = (x.max(0.) as u16, y.max(0.) as u16);
                 let pick = if y == body.y && body.contains(x, y) {
@@ -446,6 +473,8 @@ impl Window {
                 };
                 let n = view.changes.len();
                 let index = match pick {
+                    Some(Pick::UndoDiscard) => return Some(self.review_undo(replica)),
+                    _ if n <= 1 => return Some(self.press_review(replica, (x, y))),
                     Some(Pick::File(index)) => index,
                     Some(Pick::NextFile) => (view.selected + 1) % n,
                     Some(Pick::PreviousFile) => (view.selected + n - 1) % n,
@@ -514,9 +543,13 @@ impl Window {
     /// A press on the cards: Keep on a hunk whose every row has been on the screen, as it was
     /// there, is sent for the server to decide; else the window says what's missing.
     fn press_review(&mut self, replica: &Replica, (x, y): (u16, u16)) -> Vec<Out> {
-        let Some((HunkButton::Take, head)) = self.review.read.button(x, y) else {
+        let Some((button, head)) = self.review.read.button(x, y) else {
             return Vec::new();
         };
+        if button == HunkButton::Drop && replica.minor < cellix_wire::state::REVIEW_DISCARD_SINCE {
+            self.said = Some("Update the server to discard a change from Review".into());
+            return Vec::new();
+        }
         if replica.minor < cellix_wire::state::REVIEW_PRESS_SINCE {
             self.said = Some("Update the server to keep a change from Review".into());
             return Vec::new();
@@ -536,7 +569,11 @@ impl Window {
             (Some((id, revision, header)), Ok(stood)) => {
                 let ms = u32::try_from(stood.as_millis()).unwrap_or(u32::MAX);
                 self.serial += 1;
-                vec![self.send(id, revision, Action::Review(Press::Keep { header, ms }))]
+                let press = match button {
+                    HunkButton::Take => Press::Keep { header, ms },
+                    HunkButton::Drop => Press::AskDiscard { header, ms },
+                };
+                vec![self.send(id, revision, Action::Review(press))]
             }
             // It has changed since it was drawn: it's drawn again, and waits again.
             (None, _) => {
@@ -544,7 +581,11 @@ impl Window {
                 Vec::new()
             }
             (_, Err(why)) => {
-                self.said = Some(why.into());
+                self.said = Some(if button == HunkButton::Drop {
+                    why.replace("Keep", "Discard")
+                } else {
+                    why.into()
+                });
                 Vec::new()
             }
         }

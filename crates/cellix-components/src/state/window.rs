@@ -23,6 +23,7 @@ mod prediction;
 mod program;
 mod question;
 mod review;
+mod review_discard;
 mod review_read;
 mod scrollbar;
 mod settings;
@@ -905,6 +906,7 @@ impl Window {
         let floats = question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
+            || self.discard_prompt()
             || self.menu.is_some();
         if over != Some(Over::Review) || floats {
             self.review.read.drew(None);
@@ -1012,6 +1014,7 @@ impl Window {
             || self.menu.is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
+            || self.discard_prompt()
             || question::asked(replica).is_some())
             && let Some(part) = &mut self.setup
         {
@@ -1041,6 +1044,7 @@ impl Window {
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
         self.draw_go_to(grid, screen, measure);
+        self.draw_discard(grid, measure, question::asked(replica).is_none());
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
@@ -1061,6 +1065,7 @@ impl Window {
         if question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
+            || self.discard_prompt()
             || self.menu.is_some()
         {
             return Pointer::Default;
@@ -1155,6 +1160,9 @@ impl Window {
             part.presented(now);
         }
         self.review.read.presented(now);
+        if let Some(q) = &mut self.review.asking {
+            q.shown = q.drawn;
+        }
     }
 
     /// The screen shows none of this window now, behind another or covered: a question in
@@ -1165,6 +1173,10 @@ impl Window {
             part.reset_wait();
         }
         self.review.read.unseen();
+        if let Some(q) = &mut self.review.asking {
+            q.shown = false;
+            q.drawn = false;
+        }
     }
 
     /// When the window wants drawing again by itself: its question's button refused for
@@ -1182,7 +1194,11 @@ impl Window {
             return Vec::new();
         }
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
-        if self.palette.is_open() {
+        if self.discard_prompt() {
+            if let Some(q) = &mut self.review.asking {
+                q.field.insert(line);
+            }
+        } else if self.palette.is_open() {
             self.palette.paste(line);
         } else if let Some(field) = &mut self.go_to {
             field.insert(line);
@@ -1235,6 +1251,9 @@ impl Window {
         }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if self.discard_prompt() {
+            return self.discard_input(replica, input, measure);
         }
         if self.palette.is_open() {
             let mut out = self.palette_input(replica, input, measure);

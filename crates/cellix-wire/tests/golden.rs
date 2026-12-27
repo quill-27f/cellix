@@ -1504,6 +1504,15 @@ fn golden_review() -> Vec<Either> {
         revision,
         rows,
         of: DiffHead {
+            asking: Some(cellix_wire::review::DiscardAsk {
+                number: 17,
+                with_reason: true,
+            }),
+            undo: Some(cellix_wire::review::Undo {
+                number: 16,
+                path: "src/lib.rs".into(),
+                label: "Change 1".into(),
+            }),
             files: Some(cellix_wire::review::Files {
                 revision: 4,
                 selected: 0,
@@ -1614,7 +1623,36 @@ fn golden_review() -> Vec<Either> {
             revision: 2,
             action: cellix_wire::state::Action::ReviewFile { list: 4, index: 1 },
         })),
-        delta(24, 11, Change::Gone(PAGE)),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 12,
+            target: PAGE,
+            revision: 2,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::AskDiscard {
+                header: 1,
+                ms: 425,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 13,
+            target: PAGE,
+            revision: 2,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::AnswerDiscard {
+                number: 17,
+                reason: Some("superseded".into()),
+            }),
+        })),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 14,
+            target: PAGE,
+            revision: 2,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::UndoDiscard {
+                number: 16,
+            }),
+        })),
+        delta(24, 14, Change::Gone(PAGE)),
     ]
 }
 
