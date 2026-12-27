@@ -29,6 +29,8 @@ use crate::state::ObjectId;
 pub const SINCE: u16 = 64;
 pub const PRESS_SINCE: u16 = 65;
 pub const WRITE_SINCE: u16 = 66;
+/// Window-specific delete questions and Undo identities.
+pub const DELETE_SINCE: u16 = 67;
 
 /// Editing a reply names its position in the exact card revision.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -41,6 +43,10 @@ pub enum Write {
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    /// Ask about the whole comment, or about a reply by position on this card.
+    AskDelete(Option<u32>),
+    /// The notice, even after its comment was removed.
+    Undo(u64),
     Web {
         index: u32,
         address: String,
@@ -194,6 +200,12 @@ pub struct Checks {
     /// What the last action that can be undone did, while Undo is offered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo: Option<String>,
+    /// Only the window that made the change can take it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_token: Option<u64>,
+    /// A local question. AnswerSeen names this exact question.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleting: Option<crate::state::Question>,
 }
 
 /// The order comments are listed in, which is the machine's.

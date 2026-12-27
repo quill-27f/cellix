@@ -1367,6 +1367,13 @@ impl Link {
                 .state_answer(id, index, Stood::SentAt(self.tree.sent(id)))
                 .map_err(|why| (Outcome::Rejected, why)),
             // Timed by the window's own clock, as it read the key or press (1.35).
+            Action::AnswerSeen { index, ms }
+                if self.comments.asked(id) && self.shows.over().is_none() =>
+            {
+                self.comments
+                    .answer(app, index, ms)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::AnswerSeen { index, ms } => app
                 .state_answer(
                     id,

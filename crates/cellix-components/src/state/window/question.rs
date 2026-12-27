@@ -46,7 +46,10 @@ pub const WAIT: Duration = Duration::from_millis(300);
 
 /// The question up, the first of those waiting, as a frame window shows the one asked.
 pub fn asked(replica: &Replica) -> Option<&Question> {
-    replica.questions.first()
+    replica
+        .questions
+        .first()
+        .or_else(|| replica.comments.as_ref()?.checks.deleting.as_ref())
 }
 
 /// The dialog's lines and buttons for `question`, in a window whose screen is `screen`.

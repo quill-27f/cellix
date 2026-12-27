@@ -1364,6 +1364,7 @@ impl Window {
             launch.paste(cellix_wire::Paste::Text(text.to_owned()));
             return Vec::new();
         }
+        self.comments.undo_keys = false;
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
         if self.comments.writing.is_some() {
             return self.comment_draft_input(replica, &Input::Text(text.to_owned()), measure);
@@ -1467,6 +1468,9 @@ impl Window {
         }
         if self.comments.writing.is_some() {
             return self.comment_draft_input(replica, input, measure);
+        }
+        if let Some(out) = self.comment_shortcut(replica, input) {
+            return out;
         }
         if self.plan.feedback.is_some() {
             return self.plan_feedback_input(replica, input, measure);

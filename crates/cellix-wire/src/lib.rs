@@ -82,7 +82,8 @@ pub const MAJOR: u16 = 1;
 /// 1.64 carries the Comments pane and changes to individual threads.
 /// 1.65 carries presses on a specific comment revision.
 /// 1.66 acknowledges a window's own comment reply or revision.
-pub const MINOR: u16 = 66;
+/// 1.67 binds comment deletion and Undo to one window and one action.
+pub const MINOR: u16 = 67;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

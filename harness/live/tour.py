@@ -1438,6 +1438,8 @@ pub struct Full;
     reply = [*cards, *replying]
     # The overflow button is the small square at the end of the action row.
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
+    deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
+    deleted = [*deleting, ["wait", 0.45], ["keys", "y"], ["until", "Comment deleted"]]
     for name, keys, size, colour in [
         ("50-state-reply", reply, "148x44", DARK),
         ("50-state-reply-typed", [*reply, ["double", *ON("bridge before", 2)]], "148x44", "eff1f5"),
@@ -1445,6 +1447,14 @@ pub struct Full;
         ("50-state-reply-saved", [*reply, ["keys", "\r"], ["gone", "Enter sends"], ["until", "before eight"]], "148x44", DARK),
         ("50-state-reply-emoji", [*reply, ["keys", " :rocke"], ["until", "rocket"]], "148x44", DARK),
         ("50-state-edit-kind", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], ["click", *ON("Evidence")]], "148x44", "eff1f5"),
+        ("50-state-delete", deleting, "148x44", DARK),
+        ("50-state-delete-compact", [*cards, ["click", *ON("What time")], ["until", "Resolve"],
+                                      ["click", *ON("Resolve", 32)], ["until", "Delete"],
+                                      ["click", *ON("Delete")], ["until", "Delete comment #1?"]], "64x34", DARK),
+        ("50-state-delete-light", deleting, "148x44", "eff1f5"),
+        ("50-state-delete-cancel", [*deleting, ["keys", "\r"], ["gone", "Delete comment #1?"], ["until", "What time"]], "148x44", DARK),
+        ("50-state-deleted", deleted, "148x44", "eff1f5"),
+        ("50-state-undo-delete", [*deleted, ["click", *ON("Undo")], ["until", "What time"]], "148x44", DARK),
         ("50-state-edit-menu", edit_menu, "148x44", DARK),
         ("50-state-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"]], "148x44", "eff1f5"),
         ("50-state-comments", cards, "148x44", DARK),

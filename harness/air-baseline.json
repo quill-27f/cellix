@@ -1297,6 +1297,30 @@
   "50-state-comments-sorted": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-delete": {
+    "'k the name against https://example.com/map' above a line": 0,
+    "'k the name against https://example.com/map' right of a line": 2,
+    "'to Agent' right of a line": 0,
+    "'to an agent with its next prompt. Send to Ag' right of a line": 5
+  },
+  "50-state-delete-cancel": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-delete-compact": {
+    "'N' left of a line": 1,
+    "'Reply' above a line": 7,
+    "'Y' left of a line": 1
+  },
+  "50-state-delete-light": {
+    "'1 resol' right of a line": 0,
+    "'k the name against https://example.com/map' above a line": 0,
+    "'k the name against https://example.com/map' right of a line": 2,
+    "'to Agent' right of a line": 0,
+    "'to an agent with its next prompt. Send to Ag' right of a line": 5
+  },
+  "50-state-deleted": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-edit": {
     "'Check the name against https://example.com/map' above a line": 0
   },
@@ -1304,7 +1328,8 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-edit-menu": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://examp' above a line": 0,
+    "'Check the name against https://examp' left of a line": 0
   },
   "50-state-reply": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1321,6 +1346,9 @@
   "50-state-reply-typed": {
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 2016x640 above a line": 7
+  },
+  "50-state-undo-delete": {
+    "'Check the name against https://example.com/map' above a line": 0
   },
   "51-agent-copilot-asks": {
     "ink at 640x256 right of a line": 0

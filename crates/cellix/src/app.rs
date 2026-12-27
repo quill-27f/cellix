@@ -12608,14 +12608,7 @@ impl App {
             Choice::SaveMine(asked) => self.save_mine(&asked),
             Choice::TakeTheirs(asked) => self.take_theirs(&asked),
             Choice::DeleteComment(id) if self.keeps_posting(id, None) => {}
-            Choice::DeleteComment(id) => self.undoable("Comment deleted", &[id], |app| {
-                if let Some(at) = app.threads.iter().position(|t| t.id == id) {
-                    app.threads.remove(at);
-                    app.take_note_out(id);
-                    app.forget_checks(id);
-                    app.save_threads();
-                }
-            }),
+            Choice::DeleteComment(id) => self.delete_comment(id),
             Choice::ShowText(text) => self.show_text(&text),
             Choice::UndoTurnOnly(span) => {
                 self.undo_turn_asked(&span);
@@ -23212,6 +23205,18 @@ impl App {
             editing: false,
             reply: None,
             kind: String::new(),
+        });
+    }
+
+    /// Remove the comment and its review note as one undoable change.
+    fn delete_comment(&mut self, id: u32) {
+        self.undoable("Comment deleted", &[id], |app| {
+            if let Some(at) = app.threads.iter().position(|t| t.id == id) {
+                app.threads.remove(at);
+                app.take_note_out(id);
+                app.forget_checks(id);
+                app.save_threads();
+            }
         });
     }
 

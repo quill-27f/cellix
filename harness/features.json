@@ -27517,5 +27517,47 @@
     "title": "Keep words typed while a reply is being saved (#449)",
     "test": "typing_during_a_state_reply_save_keeps_the_new_words_for_copying",
     "passes": true
+  },
+  {
+    "id": "state-comments-delete-window",
+    "milestone": 17,
+    "title": "Confirm and undo deletion only in the window where it began, with Cancel as the default (#449)",
+    "test": "a_state_comment_deletion_confirms_and_offers_undo_in_just_its_own_window",
+    "passes": true
+  },
+  {
+    "id": "state-comments-delete-stale",
+    "milestone": 17,
+    "title": "Refuse an early answer, another window’s answer and deletion of a changed comment (#449)",
+    "test": "state_delete_refuses_an_early_answer_and_a_comment_changed_in_another_window",
+    "passes": true
+  },
+  {
+    "id": "state-comments-undo-owner",
+    "milestone": 17,
+    "title": "Refuse Undo if another window has made a newer edit (#449)",
+    "test": "a_state_undo_never_takes_back_another_windows_newer_edit",
+    "passes": true
+  },
+  {
+    "id": "state-comments-delete-posted-reply",
+    "milestone": 17,
+    "title": "Remove a posted reply locally and restore its posting information on Undo (#449)",
+    "test": "deleting_a_posted_reply_from_state_only_removes_it_here_and_can_be_undone",
+    "passes": true
+  },
+  {
+    "id": "state-comments-copy",
+    "milestone": 17,
+    "title": "Copy the visible words and refuse a stale menu after another edit (#449)",
+    "test": "copying_a_state_comment_uses_the_visible_words_and_refuses_a_replaced_card",
+    "passes": true
+  },
+  {
+    "id": "state-comments-undo-stack",
+    "milestone": 17,
+    "title": "Use the Undo button and the keyboard to take back a deletion and then the original edit (#449)",
+    "test": "successive_state_undos_restore_a_deleted_edit_then_the_original_words",
+    "passes": true
   }
 ]

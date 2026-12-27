@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 
 use cellix_wire::comments::{self, Shown};
-use cellix_wire::state::{Change, Object};
+use cellix_wire::state::{Change, Object, Question};
 
 use crate::App;
 
@@ -25,6 +25,9 @@ pub(crate) struct CommentsLink {
     on: bool,
     presses: bool,
     writes: bool,
+    deletes: bool,
+    asking: Option<Deleting>,
+    owner: u64,
     set: u64,
     /// What the window holds, as it was last sent.
     held: Option<Shown>,
@@ -38,13 +41,23 @@ pub(crate) struct CommentsLink {
     revision: u64,
 }
 
+#[derive(Debug)]
+struct Deleting {
+    question: Question,
+    id: u32,
+    revision: u64,
+    reply: Option<u32>,
+}
+
 impl CommentsLink {
     /// For a window that reads the comments where `on`.
     pub fn new(minor: u16) -> Self {
         Self {
             on: minor >= comments::SINCE,
             presses: minor >= comments::PRESS_SINCE,
+            owner: crate::editor::next_object(),
             writes: minor >= comments::WRITE_SINCE,
+            deletes: minor >= comments::DELETE_SINCE,
             ..Self::default()
         }
     }
@@ -56,7 +69,7 @@ impl CommentsLink {
     /// Each connection counts its own revisions. Check its copy and the
     /// live thread, including changes made since the last delta was sent.
     pub fn press(
-        &self,
+        &mut self,
         app: &mut App,
         id: u32,
         revision: u64,
@@ -67,13 +80,92 @@ impl CommentsLink {
         {
             return Err("The comments have changed. Check them again".into());
         }
+        if self.asking.is_some() {
+            return Err("Answer the delete question first".into());
+        }
+        if let comments::Press::Undo(token) = press {
+            if !self.deletes
+                || app.state_undo_for(self.owner) != Some(token)
+                || !self
+                    .held
+                    .as_ref()
+                    .is_some_and(|s| s.checks.undo_token == Some(token))
+            {
+                return Err("That comment action can no longer be undone".into());
+            }
+            app.state_undo_comment(token)?;
+            return Ok(());
+        }
         let card = self
             .held
             .as_ref()
             .and_then(|s| s.card(id))
             .filter(|card| self.presses && card.revision == revision)
             .ok_or("That comment has changed. Check it again")?;
-        app.state_comment_press(&card.thread, press)
+        if let comments::Press::AskDelete(reply) = press {
+            if !self.deletes {
+                return Err("Update Cellix to delete comments".into());
+            }
+            let question = app.state_ask_delete(&card.thread, reply)?;
+            self.asking = Some(Deleting {
+                question,
+                id,
+                revision,
+                reply,
+            });
+            return Ok(());
+        }
+        let before = app.state_undo_token();
+        let result = app.state_comment_press(&card.thread, press);
+        app.own_state_undo(before, self.owner);
+        result
+    }
+
+    pub fn asked(&self, id: u64) -> bool {
+        self.asking.as_ref().is_some_and(|d| d.question.id == id)
+            && self
+                .held
+                .as_ref()
+                .and_then(|s| s.checks.deleting.as_ref())
+                .is_some_and(|q| q.id == id)
+    }
+
+    pub fn answer(&mut self, app: &mut App, index: u32, ms: u32) -> Result<(), String> {
+        if app.state_question().is_some() {
+            return Err("Another question is open".into());
+        }
+        if index > 1 {
+            return Err("Choose Delete or Cancel".into());
+        }
+        if index == 0 && std::time::Duration::from_millis(u64::from(ms)) < crate::app::DIALOG_ARM {
+            return Err("Wait for the question before deleting".into());
+        }
+        let ask = self.asking.take().ok_or("That question is gone")?;
+        if index == 1 {
+            return Ok(());
+        }
+        let card = self
+            .held
+            .as_ref()
+            .and_then(|s| s.card(ask.id))
+            .filter(|card| self.set == app.state_threads_set() && card.revision == ask.revision)
+            .ok_or("That comment has changed. Check it again")?;
+        let before = app.state_undo_token();
+        app.state_delete_comment(&card.thread, ask.reply)?;
+        app.own_state_undo(before, self.owner);
+        Ok(())
+    }
+
+    fn controls(&self, shown: &mut Shown, app: &App) {
+        if self.deletes {
+            shown.checks.deleting = self.asking.as_ref().map(|d| d.question.clone());
+            shown.checks.undo_token = app
+                .state_undo_for(self.owner)
+                .filter(|_| shown.checks.undo.is_some());
+            if shown.checks.undo_token.is_none() {
+                shown.checks.undo = None;
+            }
+        }
     }
 
     /// The comments, whole, for a snapshot.
@@ -82,6 +174,7 @@ impl CommentsLink {
             return None;
         }
         let mut shown = app.state_comments(true);
+        self.controls(&mut shown, app);
         self.mark = Some(app.state_threads_mark());
         self.number(&mut shown, app.state_threads_set());
         self.revision += 1;
@@ -98,6 +191,7 @@ impl CommentsLink {
         let mark = app.state_threads_mark();
         let threads = self.mark != Some(mark);
         let mut now = app.state_comments(threads);
+        self.controls(&mut now, app);
         if threads {
             self.number(&mut now, app.state_threads_set());
         }

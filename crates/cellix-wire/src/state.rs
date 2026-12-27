@@ -427,7 +427,7 @@ pub struct Folder {
 }
 
 /// One answer a question offers (1.16).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Button {
     pub label: String,
     /// It loses work, as Discard does: drawn as a warning.
@@ -440,7 +440,7 @@ pub struct Button {
 }
 
 /// A question the workspace asks every window until one of them answers it (1.16).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Question {
     pub id: ObjectId,
     pub title: String,

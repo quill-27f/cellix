@@ -8,12 +8,8 @@ use crate::threads::Pending;
 use cellix_wire::comments::{Agent, Bulk, Card, Check, Checks, Goes, Order, Shown};
 
 impl App {
-    pub(crate) fn state_comment_press(
-        &mut self,
-        seen: &Thread,
-        press: cellix_wire::comments::Press,
-    ) -> Result<(), String> {
-        use cellix_wire::comments::{Press, body};
+    fn state_current_comment(&self, seen: &Thread) -> Result<&Thread, String> {
+        use cellix_wire::comments::body;
         let stale = "That comment has changed. Check it again";
         let id = seen.id;
         let current = self.threads.iter().find(|t| t.id == id).ok_or(stale)?;
@@ -27,7 +23,101 @@ impl App {
         {
             return Err(stale.into());
         }
+        Ok(current)
+    }
+
+    pub(crate) fn state_ask_delete(
+        &mut self,
+        seen: &Thread,
+        reply: Option<u32>,
+    ) -> Result<cellix_wire::state::Question, String> {
+        use cellix_wire::state::{Button, Question};
+        let current = self.state_current_comment(seen)?;
+        let (title, detail) = if let Some(n) = reply {
+            let item = current
+                .replies
+                .get(n as usize)
+                .ok_or("That reply has gone")?;
+            let detail = if item.remote.as_ref().is_some_and(|r| !r.unposted()) {
+                "This removes the reply here. Sync can bring it back.".to_string()
+            } else if item.author == YOU {
+                "This removes your reply from the comment.".to_string()
+            } else {
+                format!(
+                    "This removes the reply by {} from the comment.",
+                    item.author
+                )
+            };
+            (
+                format!("Delete reply {} on #{}?", n + 1, current.id),
+                detail,
+            )
+        } else {
+            let mut detail = match current.replies.len() {
+                0 => "This removes the comment.".to_string(),
+                1 => "Its reply goes with it.".to_string(),
+                n => format!("Its {n} replies go with it."),
+            };
+            if current.remote.as_ref().is_some_and(|r| !r.unposted()) {
+                detail.push_str(" Sync can bring the comment back.");
+            }
+            (format!("Delete comment #{}?", current.id), detail)
+        };
+        if self.keeps_posting(seen.id, reply.map(|n| n as usize)) {
+            return Err("Wait for posting to finish".into());
+        }
+        Ok(Question {
+            id: crate::editor::next_object(),
+            title,
+            detail: format!("{detail} {UNDO_IT}"),
+            buttons: vec![
+                Button {
+                    label: "Delete".into(),
+                    destructive: true,
+                    waits: true,
+                },
+                Button {
+                    label: "Cancel".into(),
+                    destructive: false,
+                    waits: false,
+                },
+            ],
+            default: Some(1),
+            cancel: Some(1),
+        })
+    }
+
+    pub(crate) fn state_delete_comment(
+        &mut self,
+        seen: &Thread,
+        reply: Option<u32>,
+    ) -> Result<(), String> {
+        let current = self.state_current_comment(seen)?;
+        if reply.is_some_and(|n| n as usize >= current.replies.len()) {
+            return Err("That reply has gone".into());
+        }
+        if self.keeps_posting(seen.id, reply.map(|n| n as usize)) {
+            return Err("Wait for posting to finish".into());
+        }
+        if let Some(n) = reply {
+            self.delete_reply(seen.id, n as usize);
+        } else {
+            self.delete_comment(seen.id);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn state_comment_press(
+        &mut self,
+        seen: &Thread,
+        press: cellix_wire::comments::Press,
+    ) -> Result<(), String> {
+        use cellix_wire::comments::Press;
+        let stale = "That comment has changed. Check it again";
+        let id = seen.id;
+        let current = self.state_current_comment(seen)?;
         match press {
+            Press::AskDelete(_) | Press::Undo(_) => return Err(stale.into()),
             Press::Write { mode, text, kind } => {
                 if text.trim().is_empty() || text.len() > 1024 * 1024 {
                     return Err("Use a nonempty comment up to 1 MiB".into());
@@ -133,6 +223,8 @@ impl App {
                 of: u32::try_from(of).unwrap_or(u32::MAX),
                 stop,
             }),
+            deleting: None,
+            undo_token: None,
             undo: self.undo_notice().map(|(notice, _)| notice.to_owned()),
         };
         let order = match self.comment_sort {

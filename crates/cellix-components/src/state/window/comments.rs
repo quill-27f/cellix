@@ -20,6 +20,8 @@ pub(super) struct Part {
     pub(super) reveal: bool,
     laid: threads::Laid,
     unsent: threads::Unsent,
+    undo_key: threads::UndoKey,
+    pub(super) undo_keys: bool,
     top: usize,
     last: usize,
     sort: Option<Sort>,
@@ -118,6 +120,12 @@ impl Part {
                 _ => threads::Goes::Nobody,
             },
             unsent: Some(&self.unsent),
+            undo: shown
+                .checks
+                .undo
+                .as_deref()
+                .zip(shown.checks.undo_token)
+                .map(|(what, _)| (what, &self.undo_key)),
             laid: Some(&self.laid),
             ..Default::default()
         };
@@ -197,6 +205,13 @@ impl Window {
             return;
         };
         let file = path(self, replica);
+        let hint = if self.comments.undo_keys && self.comments.writing.is_none() {
+            self.bindings
+                .hint(cellix_input::Command::Undo, "Ctrl+Z", false)
+        } else {
+            None
+        };
+        self.comments.undo_key.set(hint);
         if self
             .comments
             .drawn
@@ -366,11 +381,151 @@ impl Window {
         let Some(card) = shown.card(id) else {
             return Vec::new();
         };
+        use cellix_wire::comments::Press as Action;
+        self.comments.undo_keys = replica.minor >= cellix_wire::comments::DELETE_SINCE
+            && matches!(
+                press,
+                Action::Resolve(_)
+                    | Action::AskDelete(_)
+                    | Action::Write {
+                        mode: Write::Edit | Write::EditReply(_),
+                        ..
+                    }
+            );
         self.serial += 1;
         vec![self.send(
             cellix_wire::state::COMMENTS,
             card.revision,
             cellix_wire::state::Action::Comment { thread: id, press },
+        )]
+    }
+
+    /// Both a visible button and the same action behind More name the
+    /// exact card on which the person saw it.
+    pub(super) fn pick_comment(
+        &mut self,
+        replica: &Replica,
+        id: u32,
+        revision: u64,
+        hit: Press,
+    ) -> Vec<Out> {
+        use cellix_wire::comments::{DELETE_SINCE, Press as Action};
+        let Some(shown) = replica.comments.as_ref() else {
+            return Vec::new();
+        };
+        let Some(card) = shown.card(id).filter(|c| c.revision == revision) else {
+            self.said = Some("That comment has changed. Check it again".into());
+            return Vec::new();
+        };
+        match hit {
+            Press::Edit(_) | Press::EditReply(..) | Press::Reply(_) => {
+                let mode = match hit {
+                    Press::Edit(_) => Write::Edit,
+                    Press::EditReply(_, n) => Write::EditReply(n as u32),
+                    _ => Write::Reply,
+                };
+                self.begin_comment(replica, id, revision, mode);
+            }
+            Press::CopyWords(_, reply) => {
+                let text = match reply {
+                    None => &card.thread.text,
+                    Some(n) => {
+                        let Some(r) = card.thread.replies.get(n) else {
+                            return Vec::new();
+                        };
+                        &r.text
+                    }
+                };
+                self.said = Some("Copied".into());
+                return vec![Out::Clipboard(text.clone())];
+            }
+            Press::Resolve(_) | Press::Reopen(_) => {
+                return self.comment_action(
+                    replica,
+                    shown,
+                    id,
+                    Action::Resolve(matches!(hit, Press::Resolve(_))),
+                );
+            }
+            Press::Delete(_) | Press::DeleteReply(..) => {
+                if replica.minor < DELETE_SINCE {
+                    self.said = Some("Update Cellix to delete comments".into());
+                    return Vec::new();
+                }
+                let reply = if let Press::DeleteReply(_, n) = hit {
+                    Some(n as u32)
+                } else {
+                    None
+                };
+                return self.comment_action(replica, shown, id, Action::AskDelete(reply));
+            }
+            _ => {}
+        }
+        Vec::new()
+    }
+
+    /// A shortcut immediately after an edit belongs to the comments.
+    /// A later press or typing in the file gives its Undo back to the file.
+    pub(super) fn comment_shortcut(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+    ) -> Option<Vec<Out>> {
+        if !self.comments.undo_keys {
+            return None;
+        }
+        if let Input::Key { key, mods, repeat } = input
+            && self.side.shows(Panel::Comments)
+            && self.over().is_none()
+            && self.menu.is_none()
+            && self.bindings.command(cellix_wire::key_event(*key, *mods))
+                == Some(cellix_input::Command::Undo)
+        {
+            return Some(if *repeat {
+                Vec::new()
+            } else {
+                self.undo_in_comments(replica)
+            });
+        }
+        if matches!(
+            input,
+            Input::Text(_)
+                | Input::Key { .. }
+                | Input::Mouse {
+                    kind: MouseKind::Left | MouseKind::Middle | MouseKind::Right,
+                    ..
+                }
+        ) {
+            self.comments.undo_keys = false;
+        }
+        None
+    }
+
+    fn undo_in_comments(&mut self, replica: &Replica) -> Vec<Out> {
+        let Some(shown) = &replica.comments else {
+            return Vec::new();
+        };
+        let Some(token) = shown.checks.undo_token else {
+            self.said = Some("No recent comment action to undo".into());
+            return Vec::new();
+        };
+        if !self
+            .comments
+            .drawn
+            .as_ref()
+            .is_some_and(|(rev, ..)| *rev == shown.revision)
+        {
+            return Vec::new();
+        }
+        self.comments.undo_keys = true;
+        self.serial += 1;
+        vec![self.send(
+            cellix_wire::state::COMMENTS,
+            shown.revision,
+            cellix_wire::state::Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::Undo(token),
+            },
         )]
     }
 
@@ -397,7 +552,7 @@ impl Window {
         {
             return Vec::new();
         }
-        let (press, button) = self.comments.with_list(
+        let (press, button, menu) = self.comments.with_list(
             shown,
             file.as_deref(),
             self.compact(),
@@ -409,7 +564,15 @@ impl Window {
                 } else {
                     None
                 };
-                (press, button)
+                let menu = match press {
+                    Some(Press::More(id)) => threads::more_of(pane, list, id, measure),
+                    Some(Press::ReplyMore(id, n)) => vec![
+                        ("Edit", Press::EditReply(id, n)),
+                        ("Delete", Press::DeleteReply(id, n)),
+                    ],
+                    _ => Vec::new(),
+                };
+                (press, button, menu)
             },
         );
         match press {
@@ -418,28 +581,46 @@ impl Window {
                     self.sort_menu(shown, button, measure);
                 }
             }
-            Some(Press::Reply(id) | Press::Edit(id) | Press::EditReply(id, _)) => {
-                let mode = match press {
-                    Some(Press::Edit(_)) => Write::Edit,
-                    Some(Press::EditReply(_, n)) => Write::EditReply(n as u32),
-                    _ => Write::Reply,
-                };
+            Some(
+                hit @ (Press::Reply(id)
+                | Press::Edit(id)
+                | Press::EditReply(id, _)
+                | Press::Delete(id)
+                | Press::DeleteReply(id, _)
+                | Press::CopyWords(id, _)
+                | Press::Resolve(id)
+                | Press::Reopen(id)),
+            ) => {
                 if let Some(card) = shown.card(id) {
-                    self.begin_comment(replica, id, card.revision, mode);
+                    return self.pick_comment(replica, id, card.revision, hit);
                 }
             }
             Some(Press::More(id) | Press::ReplyMore(id, _)) => {
                 if let Some(card) = shown.card(id) {
-                    let mode = if let Some(Press::ReplyMore(_, n)) = press {
-                        Write::EditReply(n as u32)
-                    } else {
-                        Write::Edit
-                    };
-                    if threads::Draft::on_card(&card.thread, mode).is_some() {
-                        let items = vec![Item::new(
-                            "Edit",
-                            LinkPick::CommentEdit(id, card.revision, mode),
-                        )];
+                    let items: Vec<_> = menu
+                        .into_iter()
+                        .filter(|(_, hit)| match hit {
+                            Press::Edit(_) => {
+                                threads::Draft::on_card(&card.thread, Write::Edit).is_some()
+                            }
+                            Press::EditReply(_, n) => {
+                                threads::Draft::on_card(&card.thread, Write::EditReply(*n as u32))
+                                    .is_some()
+                            }
+                            Press::Reply(_)
+                            | Press::Resolve(_)
+                            | Press::Reopen(_)
+                            | Press::CopyWords(..) => true,
+                            Press::Delete(_) | Press::DeleteReply(..) => {
+                                replica.minor >= cellix_wire::comments::DELETE_SINCE
+                            }
+                            _ => false,
+                        })
+                        .map(|(label, hit)| {
+                            Item::new(label, LinkPick::Comment(id, card.revision, hit))
+                        })
+                        .collect();
+                    if !items.is_empty() {
                         self.menu = Some(Menu::new(
                             (x as u16, y as u16 + 1),
                             items,
@@ -449,6 +630,7 @@ impl Window {
                     }
                 }
             }
+            Some(Press::Undo) => return self.undo_in_comments(replica),
             Some(Press::ToggleResolved) => self.comments.resolved = !self.comments.resolved,
             Some(Press::Changes(id)) => {
                 self.comments.changes = (self.comments.changes != Some(id)).then_some(id)
@@ -456,15 +638,6 @@ impl Window {
             Some(Press::Kind(kind)) => {
                 self.comments.kind = (self.comments.kind != Some(kind)).then_some(kind);
                 self.comments.top = 0;
-            }
-            Some(Press::Resolve(id) | Press::Reopen(id)) => {
-                let resolve = press == Some(Press::Resolve(id));
-                return self.comment_action(
-                    replica,
-                    shown,
-                    id,
-                    cellix_wire::comments::Press::Resolve(resolve),
-                );
             }
             Some(Press::Link(id, index)) => {
                 if let Some(address) = shown.card(id).and_then(|c| {

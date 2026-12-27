@@ -602,3 +602,205 @@ fn typing_during_a_state_reply_save_keeps_the_new_words_for_copying() {
     assert_eq!(replies.len(), 1);
     assert_eq!(replies[0].text, "First");
 }
+
+fn open_delete(a: &mut StateClient) {
+    if !a.grid.text().contains("Delete") {
+        press_word(a, "⋯");
+    }
+    press_word(a, "Delete");
+}
+
+#[test]
+fn a_state_comment_deletion_confirms_and_offers_undo_in_just_its_own_window() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    open_delete(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Delete comment #1?"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(!b.grid.text().contains("Delete comment #1?"));
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!a.grid.text().contains("Delete comment #1?"));
+    assert_eq!(held(&a).len(), 2);
+    open_delete(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.key(Key::Char('y'), false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b).len(), 1, "{}", a.grid.text());
+    assert_eq!(held(&b)[0].id, 2);
+    assert!(!b.grid.text().contains("Undo"));
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b).len(), 2);
+    assert_eq!(held(&b)[0].text, "Say which one.");
+}
+
+#[test]
+fn state_delete_refuses_an_early_answer_and_a_comment_changed_in_another_window() {
+    use cellix_wire::state::{Act, Action};
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    open_delete(&mut a);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let target = a
+        .state
+        .replica
+        .comments
+        .as_ref()
+        .unwrap()
+        .checks
+        .deleting
+        .as_ref()
+        .unwrap()
+        .id;
+    let answer = |client: &mut StateClient, ms: u32| {
+        client.send(&cellix_wire::ClientMsg::Act(Act {
+            epoch: client.state.replica.epoch,
+            serial: client.state.replica.through + 1,
+            target,
+            revision: 0,
+            action: Action::AnswerSeen { index: 0, ms },
+        }));
+    };
+    answer(&mut a, 299);
+    answer(&mut b, 310);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&a).len(), 2);
+    assert!(a.grid.text().contains("Delete comment #1?"));
+    change_words(&mut b, comments::Write::Edit, "New words");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    answer(&mut a, 310);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&a).len(), 2);
+    assert_eq!(held(&a)[0].text, "New words");
+    assert!(!a.grid.text().contains("Delete comment #1?"));
+}
+
+#[test]
+fn a_state_undo_never_takes_back_another_windows_newer_edit() {
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    if !a.grid.text().contains("Edit") {
+        press_word(&mut a, "⋯");
+    }
+    press_word(&mut a, "Edit");
+    a.key(cellix_wire::Key::Char('a'), true);
+    a.typed("First edit");
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("Undo"));
+    assert!(!b.grid.text().contains("Undo"));
+    change_words(&mut b, comments::Write::Edit, "Later edit");
+    settle(&mut core, &mut [&mut b]);
+    let through = a.state.replica.through;
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.replica.through > through);
+    assert_eq!(held(&a)[0].text, "Later edit");
+    assert!(!a.grid.text().contains("Undo"));
+    assert!(b.grid.text().contains("Undo"));
+}
+
+#[test]
+fn deleting_a_posted_reply_from_state_only_removes_it_here_and_can_be_undone() {
+    use cellix_review::threads::{Remote, Reply};
+    let (_dir, mut core) = in_view();
+    let mut reply = Reply::new("other", "posted reply");
+    reply.remote = Some(Remote::posted("on-doc", 12));
+    core.app_mut().threads_for_test()[0].replies = vec![reply, Reply::new("agent", "keep this")];
+    let mut a = comments_window(&mut core);
+    let (x, y) = (0..a.grid.height())
+        .find_map(|y| {
+            let line = a.grid.row_text(y);
+            line.find("posted reply")
+                .map(|i| (line[..i].chars().count(), y))
+        })
+        .unwrap();
+    a.input(cellix_wire::Input::Mouse {
+        kind: cellix_wire::MouseKind::Move,
+        x: x as f32 + 0.5,
+        y: y as f32 + 0.5,
+        steps: 1,
+        mods: Default::default(),
+    });
+    press_word(&mut a, "Delete");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Delete reply 1 on #1?"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(
+        a.grid.text().contains("Sync can bring"),
+        "{}",
+        a.grid.text()
+    );
+    a.key(cellix_wire::Key::Char('y'), false);
+    settle(&mut core, &mut [&mut a]);
+    let threads = held(&a);
+    assert_eq!(threads[0].replies.len(), 1);
+    assert_eq!(threads[0].replies[0].text, "keep this");
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a]);
+    let threads = held(&a);
+    assert_eq!(threads[0].replies.len(), 2);
+    assert_eq!(threads[0].replies[0].text, "posted reply");
+    assert_eq!(
+        threads[0].replies[0].remote,
+        Some(Remote::posted("on-doc", 12))
+    );
+}
+
+#[test]
+fn copying_a_state_comment_uses_the_visible_words_and_refuses_a_replaced_card() {
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "⋯");
+    press_word(&mut a, "Copy");
+    assert_eq!(a.copied, ["Say which one."]);
+    press_word(&mut a, "⋯");
+    core.app_mut().threads_for_test()[0].text = "Other words".into();
+    // With no input to the server, the replacement goes on its next tick.
+    settle_until(&mut core, &mut [&mut a], |clients| {
+        held(clients[0])[0].text == "Other words"
+    });
+    press_word(&mut a, "Copy");
+    assert_eq!(a.copied, ["Say which one."]);
+    assert_eq!(held(&a)[0].text, "Other words");
+}
+
+#[test]
+fn successive_state_undos_restore_a_deleted_edit_then_the_original_words() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    if !a.grid.text().contains("Edit") {
+        press_word(&mut a, "⋯");
+    }
+    press_word(&mut a, "Edit");
+    a.key(Key::Char('a'), true);
+    a.typed("Revised");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a)[0].text, "Revised");
+    open_delete(&mut a);
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Char('y'), false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a).len(), 1);
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a)[0].text, "Revised");
+    assert!(a.grid.text().contains("Ctrl+Z"), "{}", a.grid.text());
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a)[0].text, "Say which one.");
+}

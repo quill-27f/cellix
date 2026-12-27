@@ -6948,6 +6948,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   a local draft. Only an explicit success for this submission clears the
   editor, and only if the words and category still match. Reconnecting
   leaves the draft available to copy and never resends it.
+  On 1.67 the window can copy a card or ask to delete it or a reply.
+  The delete question belongs to that connection. Enter cancels by
+  default. Delete waits for 300 ms of visibility and rechecks the card.
+  The shared comment history names the window that made each change.
+  Only that window can undo the latest action through its notice or
+  shortcut. An intervening edit invalidates the previous notice.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

@@ -54,6 +54,8 @@ impl Note {
 
 /// One action, by what it changed.
 struct Undone {
+    token: u64,
+    owner: Option<u64>,
     what: String,
     threads: Vec<Touched>,
     notes: Vec<Note>,
@@ -327,6 +329,8 @@ impl App {
         );
         let stack = &mut self.comment_undo.stack;
         stack.push(Undone {
+            token: crate::editor::next_object(),
+            owner: None,
             what: what.to_string(),
             threads,
             notes,
@@ -465,6 +469,36 @@ impl App {
     }
 
     /// What the Comments pane's top row says: the last action, while it's recent.
+    pub(crate) fn state_undo_token(&self) -> Option<u64> {
+        self.comment_undo.stack.last().map(|last| last.token)
+    }
+
+    /// Remember the connection that made a change on the entry itself.
+    /// After Undo the previous entry may be this window's, or another's.
+    pub(crate) fn own_state_undo(&mut self, before: Option<u64>, owner: u64) {
+        if let Some(last) = self.comment_undo.stack.last_mut()
+            && Some(last.token) != before
+        {
+            last.owner = Some(owner);
+        }
+    }
+
+    pub(crate) fn state_undo_for(&self, owner: u64) -> Option<u64> {
+        self.comment_undo
+            .stack
+            .last()
+            .filter(|last| last.owner == Some(owner))
+            .map(|last| last.token)
+    }
+
+    pub(crate) fn state_undo_comment(&mut self, token: u64) -> Result<(), String> {
+        if self.state_undo_token() != Some(token) || self.undo_notice().is_none() {
+            return Err("That comment action can no longer be undone".into());
+        }
+        self.undo_comment();
+        Ok(())
+    }
+
     pub(super) fn undo_notice(&self) -> Option<(&str, &crate::threads::UndoKey)> {
         let last = self.comment_undo.stack.last()?;
         let now = cellix_review::threads::now();
