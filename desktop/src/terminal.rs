@@ -947,6 +947,16 @@ impl Terminal {
                 }
                 None
             }
+            Heard::CommentPicture(number) => {
+                if !ctx.input(|i| i.focused) {
+                    self.paste_events.pressed = None;
+                }
+                let picture = self.read_pressed_picture();
+                if let Some(view) = &mut self.view {
+                    view.comment_clipboard(number, picture);
+                }
+                None
+            }
             Heard::ReadClipboard(id) => {
                 if !ctx.input(|i| i.focused) {
                     self.paste_events.pressed = None;

@@ -44,6 +44,7 @@ pub enum Heard {
     Bye(ByeReason),
     Clipboard(String),
     ReadClipboard(u32),
+    CommentPicture(u64),
     Notify {
         title: String,
         body: String,

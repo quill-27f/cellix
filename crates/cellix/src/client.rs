@@ -1370,6 +1370,12 @@ impl Blink {
     }
 }
 
+#[derive(Clone, Copy)]
+enum PictureRead {
+    Server(u32),
+    Comment(u64),
+}
+
 /// A workspace held by its server: the connection, the grid its frames make, and what it
 /// last said of itself.
 pub struct Remote {
@@ -1453,7 +1459,7 @@ pub struct Remote {
     holds_button: bool,
     terminal_clipboard: bool,
     /// A read of the clipboard the server asked for, and when.
-    reading: Option<(u32, Instant)>,
+    reading: Option<(PictureRead, Instant)>,
     /// Something came that changes what's drawn, since the loop asked.
     changed: bool,
     closing: bool,
@@ -1874,6 +1880,9 @@ impl Remote {
                     let _ = self.conn.send(&msg);
                 }
                 state::Out::Clipboard(text) => self.clipboard = Some(text),
+                state::Out::CommentPicture(number) => {
+                    self.read_clipboard(PictureRead::Comment(number))
+                }
             }
         }
     }
@@ -2743,7 +2752,7 @@ impl Remote {
                 self.clipboard = Some(text);
                 self.changed = true;
             }
-            ServerMsg::ReadClipboard { id } => self.read_clipboard(id),
+            ServerMsg::ReadClipboard { id } => self.read_clipboard(PictureRead::Server(id)),
             ServerMsg::Notify { body, kind, .. } => {
                 self.fresh.push((body, kind == wire::NotifyKind::NeedsYou));
             }
@@ -3151,7 +3160,7 @@ impl Remote {
 
     /// The server asks for a picture on the clipboard, which a press just asked for: the
     /// terminal is asked what its clipboard holds, if it hands it over.
-    fn read_clipboard(&mut self, id: u32) {
+    fn read_clipboard(&mut self, id: PictureRead) {
         let pressed = self.last_press.filter(|at| at.elapsed() <= READ_WAIT);
         if !self.terminal_clipboard
             || !self.chrome.front
@@ -3160,7 +3169,7 @@ impl Remote {
             || self.reading.is_some()
             || pressed.is_none()
         {
-            self.send(ClientMsg::ClipboardAnswer { id, picture: None });
+            self.deliver_picture(id, None);
             return;
         }
         self.reading = pressed.map(|at| (id, at));
@@ -3187,7 +3196,24 @@ impl Remote {
                     && p.mime.starts_with("image/")
                     && p.bytes.len() <= 20 * 1024 * 1024
             });
-            self.send(ClientMsg::ClipboardAnswer { id, picture });
+            self.deliver_picture(id, picture);
+        }
+    }
+
+    fn deliver_picture(&mut self, read: PictureRead, picture: Option<wire::Picture>) {
+        match read {
+            PictureRead::Server(id) => self.send(ClientMsg::ClipboardAnswer { id, picture }),
+            PictureRead::Comment(number) => {
+                let picture = picture
+                    .filter(|_| self.chrome.front && self.blink.focused && self.notice.is_none());
+                if let Some(state) = self.state.get_mut().as_mut() {
+                    let out = state
+                        .window
+                        .comment_clipboard(&state.replica, number, picture);
+                    self.state_out(out);
+                    self.changed = true;
+                }
+            }
         }
     }
 

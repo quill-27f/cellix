@@ -27755,5 +27755,33 @@
     "title": "Open picture links on text terminals without sending input to the editor behind them (#449)",
     "test": "a_state_comment_picture_link_shows_file_details_in_cells_without_typing_through",
     "passes": true
+  },
+  {
+    "id": "state-comments-picture-choose",
+    "milestone": 17,
+    "title": "Find a picture from this project, keep the query local and insert one relative name (#449)",
+    "test": "the_state_picture_chooser_searches_only_this_project_and_places_a_name_in_just_this_draft",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-choose-escape",
+    "milestone": 17,
+    "title": "Ignore a late list after closing the project picker without losing the reply (#449)",
+    "test": "escape_from_the_state_picture_list_keeps_the_draft_and_ignores_late_results",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-clipboard",
+    "milestone": 17,
+    "title": "Only upload a requested clipboard picture for the original draft and selection (#449)",
+    "test": "a_state_comment_only_uploads_a_requested_clipboard_picture_for_the_original_selection",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-recheck",
+    "milestone": 17,
+    "title": "Recheck a selected project path before copying its picture into a comment (#449)",
+    "test": "a_project_picture_is_rechecked_if_its_folder_was_swapped_before_selection",
+    "passes": true
   }
 ]

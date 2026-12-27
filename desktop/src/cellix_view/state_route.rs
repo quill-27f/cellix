@@ -206,6 +206,16 @@ impl CellixView {
         true
     }
 
+    pub(crate) fn comment_clipboard(&mut self, number: u64, picture: Option<cellix_wire::Picture>) {
+        if let Some(client) = &mut self.route.client {
+            let out = client
+                .window
+                .comment_clipboard(&client.replica, number, picture);
+            self.route.dirty = true;
+            self.state_out(out);
+        }
+    }
+
     fn state_out(&mut self, out: Vec<state::Out>) {
         for out in out {
             match out {
@@ -215,6 +225,9 @@ impl CellixView {
                     }
                 }
                 state::Out::Clipboard(text) => self.heard.push(Heard::Clipboard(text)),
+                state::Out::CommentPicture(number) => {
+                    self.heard.push(Heard::CommentPicture(number))
+                }
             }
         }
     }

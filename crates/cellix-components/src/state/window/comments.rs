@@ -22,6 +22,7 @@ use crate::threads::{self, Hit as Press, Sort};
 pub(super) struct Part {
     pub(super) writing: Option<Writing>,
     draft_number: u64,
+    can_attach: bool,
     pictures: pictures::Pictures,
     pub(super) inspecting: Option<String>,
     close_picture: Option<Rect>,
@@ -161,7 +162,7 @@ impl Part {
                 .bulk
                 .as_ref()
                 .map(|b| (b.what.as_str(), b.started as usize, b.of as usize, b.stop)),
-            picture_tool: false,
+            picture_tool: self.can_attach,
             draft_hint: self.writing.as_ref().and_then(|w| w.hint(shown)),
             grouped: file.is_none(),
             sort,

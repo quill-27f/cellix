@@ -1900,3 +1900,164 @@ fn clicking_a_state_thumbnail_gets_a_larger_picture_in_one_window_then_restores_
     });
     assert_eq!(drawn_picture(&mut a, first.bitmap), small);
 }
+
+fn picture_menu(client: &mut StateClient) {
+    press_word(client, "▣");
+    assert!(
+        client.grid.text().contains("From This Project"),
+        "{}",
+        client.grid.text()
+    );
+    assert!(client.grid.text().contains("Paste from Clipboard"));
+}
+
+#[test]
+fn the_state_picture_chooser_searches_only_this_project_and_places_a_name_in_just_this_draft() {
+    let (dir, mut core) = in_view();
+    std::fs::create_dir(dir.path().join("figures")).unwrap();
+    std::fs::write(dir.path().join("figures/rain map.png"), picture_bytes()).unwrap();
+    std::fs::write(dir.path().join("figures/stations.png"), picture_bytes()).unwrap();
+    std::fs::write(dir.path().join("figures/rain map.txt"), "wrong").unwrap();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("See");
+    picture_menu(&mut a);
+    press_word(&mut a, "From This Project");
+    let out = a
+        .state
+        .paste("rain map\nwrong", &cellix_render::CellMeasure);
+    a.out(out);
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients[0].grid.text().contains("figures/rain map.png")
+    });
+    assert!(!a.grid.text().contains("figures/rain map.txt"));
+    assert!(!a.grid.text().contains("figures/stations.png"));
+    assert!(!b.grid.text().contains("figures/rain map.png"));
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("See") && a.grid.text().contains(".cellix/pasted/"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(held(&b)[0].replies.is_empty());
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let cards = held(&b);
+    let name = cards[0].replies[0]
+        .text
+        .trim()
+        .strip_prefix("See ")
+        .unwrap();
+    assert!(!name.contains(' '));
+    assert_eq!(
+        std::fs::read(dir.path().join(name)).unwrap(),
+        picture_bytes()
+    );
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn escape_from_the_state_picture_list_keeps_the_draft_and_ignores_late_results() {
+    let (dir, mut core) = in_view();
+    std::fs::write(dir.path().join("rain.png"), picture_bytes()).unwrap();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Stay");
+    picture_menu(&mut a);
+    press_word(&mut a, "From This Project");
+    a.key(cellix_wire::Key::Esc, false);
+    a.typed(" here");
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("Stay here"));
+    picture_menu(&mut a);
+    press_word(&mut a, "From This Project");
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("Find a project picture")
+            && c[0].grid.text().matches("rain.png").count() >= 2
+    });
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Stay here rain.png"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(!dir.path().join(".cellix/pasted").exists());
+    assert!(held(&a)[0].replies.is_empty());
+}
+
+fn clipboard_picture(client: &mut StateClient, number: u64) {
+    let state = &mut client.state;
+    let out = state.window.comment_clipboard(
+        &state.replica,
+        number,
+        Some(cellix_wire::Picture {
+            bytes: picture_bytes(),
+            mime: "image/png".into(),
+        }),
+    );
+    client.out(out);
+}
+
+#[test]
+fn a_state_comment_only_uploads_a_requested_clipboard_picture_for_the_original_selection() {
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("See");
+    picture_menu(&mut a);
+    assert!(a.picture_reads.is_empty());
+    press_word(&mut a, "Paste from Clipboard");
+    let old = a.picture_reads.pop().unwrap();
+    a.typed(" this");
+    clipboard_picture(&mut a, old);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!dir.path().join(".cellix/pasted").exists());
+    assert!(a.grid.text().contains("See this"));
+    picture_menu(&mut a);
+    press_word(&mut a, "Paste from Clipboard");
+    let number = a.picture_reads.pop().unwrap();
+    assert_ne!(number, old);
+    a.key(cellix_wire::Key::Enter, false);
+    clipboard_picture(&mut a, number);
+    clipboard_picture(&mut a, number);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("See this") && !a.grid.text().contains("Wait for the picture"),
+        "{}",
+        a.grid.text()
+    );
+    assert_eq!(a.grid.text().matches(".cellix/pasted/").count(), 1);
+    assert!(b.picture_reads.is_empty());
+    assert!(held(&b)[0].replies.is_empty());
+    assert!(!b.grid.text().contains(".cellix/pasted"));
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        held(&b)[0].replies[0]
+            .text
+            .starts_with("See this .cellix/pasted/")
+    );
+}
+
+#[test]
+fn a_project_picture_is_rechecked_if_its_folder_was_swapped_before_selection() {
+    let (dir, mut core) = in_view();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("map.png"), picture_bytes()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("moved")).unwrap();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    paste_attachment(
+        &mut a,
+        cellix_wire::Paste::Paths(vec!["moved/map.png".into(), "../map.png".into()]),
+    );
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains(".cellix/pasted"));
+    assert!(!dir.path().join(".cellix/pasted").exists());
+    assert!(held(&a)[0].replies.is_empty());
+}

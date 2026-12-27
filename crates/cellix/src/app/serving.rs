@@ -675,8 +675,33 @@ impl App {
         let mut names = Vec::new();
         for path in paths {
             let file = Path::new(&path);
-            if !file.is_absolute()
-                || !is_image(file)
+            // The project picker gives a relative path. Recheck it at
+            // selection time, including any folders replaced by symlinks.
+            let inside;
+            let file = if file.is_absolute() {
+                file
+            } else {
+                let root = self.workspace.root().canonicalize().ok();
+                let resolved = root.as_ref().and_then(|root| {
+                    if !file
+                        .components()
+                        .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    {
+                        return None;
+                    }
+                    root.join(file)
+                        .canonicalize()
+                        .ok()
+                        .filter(|p| p.starts_with(root))
+                });
+                let Some(resolved) = resolved else {
+                    warning = Some("The picture is no longer in this project".into());
+                    continue;
+                };
+                inside = resolved;
+                &inside
+            };
+            if !is_image(file)
                 || path.chars().any(char::is_control)
                 || !file
                     .metadata()

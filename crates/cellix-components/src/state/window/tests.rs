@@ -108,6 +108,7 @@ impl Fixture {
             match out {
                 Out::Send(msg) => self.sent.push(msg),
                 Out::Clipboard(text) => self.copied.push(text),
+                Out::CommentPicture(_) => panic!("unexpected clipboard request"),
             }
         }
     }

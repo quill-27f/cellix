@@ -6,6 +6,7 @@ use cellix_wire::state::{Action, ObjectId};
 use cellix_wire::{ClientMsg, Dropped, Paste, STORE_PASTE_SINCE};
 
 use super::{Hit, Out, Place, Replica, Window, question};
+pub(super) const WAIT_FOR_PICTURE: &str = "Wait for the picture before sending this comment";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
@@ -283,6 +284,77 @@ impl Window {
         }
     }
 
+    pub(super) fn browse_comment_pictures(&mut self, replica: &Replica) -> Vec<Out> {
+        if !matches!(self.paste_target(replica), Some(Target::Comment { .. })) {
+            return Vec::new();
+        }
+        let Some(shown) = &replica.comments else {
+            return Vec::new();
+        };
+        self.serial += 1;
+        self.palette.browse_pictures(self.serial);
+        vec![self.send(
+            cellix_wire::state::COMMENTS,
+            shown.revision,
+            Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::BrowsePictures(self.serial),
+            },
+        )]
+    }
+
+    pub(super) fn attach_project_picture(&mut self, replica: &Replica, name: String) -> Vec<Out> {
+        let Some(target @ Target::Comment { .. }) = self.paste_target(replica) else {
+            return Vec::new();
+        };
+        self.upload(replica, target, Paste::Paths(vec![name]))
+    }
+
+    pub(super) fn request_comment_clipboard(&mut self, replica: &Replica) -> Vec<Out> {
+        let Some(target @ Target::Comment { .. }) = self.paste_target(replica) else {
+            return Vec::new();
+        };
+        if self.pastes.waiting.len() >= super::WAITING_MOST {
+            self.said = Some("Wait for the other pictures to finish uploading".into());
+            return Vec::new();
+        }
+        self.pastes.next += 1;
+        let number = self.pastes.next;
+        self.pastes.waiting.push(Upload {
+            number,
+            target,
+            literal: None,
+        });
+        vec![Out::CommentPicture(number)]
+    }
+
+    /// The host answers an explicit menu press. Do not upload if the
+    /// original draft or its selection changed during the clipboard read.
+    pub fn comment_clipboard(
+        &mut self,
+        replica: &Replica,
+        number: u64,
+        picture: Option<cellix_wire::Picture>,
+    ) -> Vec<Out> {
+        let Some(at) = self
+            .pastes
+            .waiting
+            .iter()
+            .position(|u| u.number == number && matches!(u.target, Target::Comment { .. }))
+        else {
+            return Vec::new();
+        };
+        let upload = self.pastes.waiting.remove(at);
+        if self.paste_target(replica) != Some(upload.target) {
+            return Vec::new();
+        }
+        let Some(picture) = picture else {
+            self.said = Some("No picture received. Try pasting the picture directly".into());
+            return Vec::new();
+        };
+        self.upload(replica, upload.target, Paste::Picture(picture))
+    }
+
     fn upload(&mut self, replica: &Replica, target: Target, paste: Paste) -> Vec<Out> {
         let comment = matches!(target, Target::Comment { .. });
         let since = if comment {
@@ -368,6 +440,12 @@ impl Window {
                     pending.target = after;
                 }
             }
+        }
+        if let Target::Comment { draft, .. } = target
+            && !self.pastes.attaching(draft)
+            && self.said.as_deref() == Some(WAIT_FOR_PICTURE)
+        {
+            self.said = None;
         }
         if let Some(why) = warning {
             self.said = Some(why);

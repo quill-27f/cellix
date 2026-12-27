@@ -6992,6 +6992,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   terminals. The workspace bar stays visible. Close and Escape return
   to the cards and resume their original subscription. A late reply
   cannot reopen the viewer or replace a more recent choice.
+  On 1.73 From This Project lists up to 4,096 pictures or 512 KiB of
+  names from the Quick Open walk. The window filters those names locally.
+  Selection rechecks the resolved path inside the project. Paste from
+  Clipboard asks the focused client for a picture after a press. It checks
+  the draft and selection before uploading and again on arrival.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

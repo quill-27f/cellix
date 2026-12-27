@@ -122,6 +122,7 @@ impl App {
             }
             Press::Pictures(_)
             | Press::Inspect(_)
+            | Press::BrowsePictures(_)
             | Press::CheckAll { .. }
             | Press::StopChecks(_)
             | Press::AskDelete(_)

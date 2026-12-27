@@ -75,6 +75,7 @@ pub(crate) struct StateClient {
     pub(crate) colour_lines: usize,
     /// The changes to the comments that came, in order, and the bytes of each batch that
     /// held one, as the wire frames it plain (1.64).
+    pub(crate) picture_reads: Vec<u64>,
     pub(crate) comment_changes: Vec<(cellix_wire::comments::Changed, usize)>,
 }
 
@@ -166,6 +167,7 @@ impl StateClient {
             program_lines: 0,
             replies: Vec::new(),
             colour_lines: 0,
+            picture_reads: Vec::new(),
             comment_changes: Vec::new(),
         }
     }
@@ -192,6 +194,7 @@ impl StateClient {
             match out {
                 Out::Send(msg) => self.send(&msg),
                 Out::Clipboard(text) => self.copied.push(text),
+                Out::CommentPicture(n) => self.picture_reads.push(n),
             }
         }
     }
@@ -713,6 +716,7 @@ impl Route {
                 Out::Send(msg) => self.conn.send(&msg).unwrap(),
                 // The window's clipboard, kept for the App's `outgoing_clipboard`.
                 Out::Clipboard(text) => self.copied = Some(text),
+                Out::CommentPicture(_) => panic!("unexpected clipboard request"),
             }
         }
     }

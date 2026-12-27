@@ -1241,6 +1241,29 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::Inspect("chart.png".into()),
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 39,
+            target: cellix_wire::state::COMMENTS,
+            revision: 4,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::BrowsePictures(39),
+            },
+        })),
+        Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
+            epoch: 9,
+            base: 3,
+            seq: 4,
+            through: 39,
+            changes: vec![cellix_wire::state::Change::PictureFiles(
+                cellix_wire::comments::PictureFiles {
+                    serial: 39,
+                    files: vec!["images/plot one.png".into()],
+                    limited: false,
+                },
+            )],
+        })),
     ]
 }
 

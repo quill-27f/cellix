@@ -839,7 +839,9 @@ impl Core {
         // Pixel clients can receive paper figures and comment thumbnails independently.
         for client in &mut self.clients {
             if let Some(link) = client.state.as_mut()
-                && (link.compass.poll() | link.comments.pictures.poll())
+                && (link.compass.poll()
+                    | link.comments.pictures.poll()
+                    | link.comments.choices.poll())
             {
                 client.stale = true;
             }

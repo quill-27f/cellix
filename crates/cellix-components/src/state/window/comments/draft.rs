@@ -79,6 +79,7 @@ impl Window {
         self.comments.lit = Some(id);
         self.comments.reveal = true;
         self.comments.draft_number += 1;
+        self.comments.can_attach = replica.minor >= cellix_wire::comments::BROWSE_SINCE;
         self.comments.writing = Some(Writing {
             original: card.clone(),
             draft,
@@ -98,7 +99,7 @@ impl Window {
 
     fn send_comment(&mut self, replica: &Replica) -> Vec<Out> {
         if self.pastes.attaching(self.comments.draft_number) {
-            self.said = Some("Wait for the picture before sending this comment".into());
+            self.said = Some(super::super::paste::WAIT_FOR_PICTURE.into());
             return Vec::new();
         }
         let Some(writing) = self.comments.writing.as_ref() else {
@@ -264,7 +265,7 @@ impl Window {
                             .then(|| threads::hit(pane, list, top, (*x, *y as u16, *y), measure))
                             .flatten();
                         let position = (*x as u16, *y as u16);
-                        let origin = if hit == Some(Press::Emoji) {
+                        let origin = if matches!(hit, Some(Press::Emoji | Press::AddPicture)) {
                             threads::emoji_origin(pane, list, top, position, measure)
                         } else {
                             position
@@ -297,6 +298,16 @@ impl Window {
                         {
                             self.comments.insert_emoji(emoji);
                         }
+                    }
+                    Some(Press::AddPicture) if self.comments.can_attach => {
+                        self.card_menu(
+                            origin,
+                            vec![
+                                Item::new("From This Project…", LinkPick::ProjectPicture),
+                                Item::new("Paste from Clipboard", LinkPick::ClipboardPicture),
+                            ],
+                            measure,
+                        );
                     }
                     Some(Press::Emoji) => {
                         let screen = Rect::new(0, 0, self.size.0, self.size.1);

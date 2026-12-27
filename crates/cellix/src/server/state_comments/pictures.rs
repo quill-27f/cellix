@@ -253,3 +253,85 @@ fn source(root: &Path, name: &str) -> Option<Source> {
         bytes: info.len(),
     })
 }
+
+use cellix_wire::comments::{BROWSE_SINCE, PictureFiles};
+
+/// A second opening during the same walk can use its answer. The window
+/// ignores results for a picker it has closed.
+#[derive(Default, Debug)]
+pub(crate) struct Choices {
+    on: bool,
+    serial: u64,
+    running: Option<Receiver<PictureFiles>>,
+    ready: Option<PictureFiles>,
+}
+
+impl Choices {
+    pub fn new(minor: u16) -> Self {
+        Self {
+            on: minor >= BROWSE_SINCE,
+            ..Self::default()
+        }
+    }
+
+    pub fn ask(&mut self, root: &Path, serial: u64) -> Result<(), String> {
+        if !self.on {
+            return Err("Update the server to list pictures".into());
+        }
+        self.serial = serial;
+        if self.running.is_some() {
+            return Ok(());
+        }
+        self.ready = None;
+        let root = root.to_path_buf();
+        let (send, recv) = crate::wake::channel();
+        std::thread::Builder::new()
+            .name("comment-picture-list".into())
+            .spawn(move || {
+                let mut list = PictureFiles::default();
+                let mut bytes = 0;
+                cellix_core::walk_files(&root, |path| {
+                    if !crate::app::is_image(&path) {
+                        return true;
+                    }
+                    let Some(name) = path.strip_prefix(&root).ok().and_then(Path::to_str) else {
+                        return true;
+                    };
+                    if name.len() > 2048 || name.chars().any(char::is_control) {
+                        return true;
+                    }
+                    bytes += name.len();
+                    if bytes > 512 * 1024 || list.files.len() >= 4096 {
+                        list.limited = true;
+                        return false;
+                    }
+                    list.files
+                        .push(name.replace(std::path::MAIN_SEPARATOR, "/"));
+                    true
+                });
+                let _ = send.send(list);
+            })
+            .map_err(|why| format!("Could not list pictures: {why}"))?;
+        self.running = Some(recv);
+        Ok(())
+    }
+
+    pub fn poll(&mut self) -> bool {
+        let Some(worker) = &self.running else {
+            return false;
+        };
+        let mut files = match worker.try_recv() {
+            Ok(list) => list,
+            Err(TryRecvError::Disconnected) => PictureFiles::default(),
+            Err(TryRecvError::Empty) => return false,
+        };
+        self.running = None;
+        files.serial = self.serial;
+        self.ready = Some(files);
+        true
+    }
+
+    pub fn take(&mut self) -> Option<PictureFiles> {
+        self.ready.take()
+    }
+}

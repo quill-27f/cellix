@@ -73,6 +73,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
 enum Entry {
     Header(&'static str),
     Command(&'static str, Command),
+    Picture(usize),
 }
 
 impl Entry {
@@ -85,6 +86,8 @@ impl Entry {
 /// the first in view.
 #[derive(Debug)]
 struct Open {
+    pictures: Option<cellix_wire::comments::PictureFiles>,
+    waiting: Option<u64>,
     query: TextBox,
     items: Vec<Entry>,
     matches: Vec<usize>,
@@ -170,6 +173,8 @@ impl Palette {
         let keys = crate::keys::shortcuts(&self.keybindings).into_iter();
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
+            pictures: None,
+            waiting: None,
             query: TextBox::default(),
             items,
             matches: Vec::new(),
@@ -179,6 +184,33 @@ impl Palette {
         };
         open.filter();
         self.open = Some(open);
+    }
+
+    pub(super) fn browse_pictures(&mut self, serial: u64) {
+        self.open = Some(Open {
+            pictures: None,
+            waiting: Some(serial),
+            query: TextBox::default(),
+            items: Vec::new(),
+            matches: Vec::new(),
+            selected: 0,
+            top: 0,
+            keys: HashMap::new(),
+        });
+    }
+
+    pub(super) fn pictures(&mut self, result: &cellix_wire::comments::PictureFiles) {
+        let Some(open) = self
+            .open
+            .as_mut()
+            .filter(|o| o.waiting == Some(result.serial))
+        else {
+            return;
+        };
+        open.waiting = None;
+        open.items = (0..result.files.len()).map(Entry::Picture).collect();
+        open.pictures = Some(result.clone());
+        open.filter();
     }
 
     pub fn close(&mut self) {
@@ -213,6 +245,12 @@ impl Palette {
             let index = open.matches[at];
             let shown = match open.items[index] {
                 Entry::Header(name) => Row::Header(name.into()),
+                Entry::Picture(index) => {
+                    let name = &open.pictures.as_ref().unwrap().files[index];
+                    let mut parts = command_parts(name, typed, None);
+                    parts.path = true;
+                    Row::Pick(parts)
+                }
                 Entry::Command(label, command) => {
                     let keys = open.keys.get(&command).map(String::as_str);
                     Row::Pick(command_parts(label, typed, keys))
@@ -229,11 +267,21 @@ impl Open {
     fn shown(&self) -> Shown<'_> {
         Shown {
             query: &self.query,
-            hint: "Type to search",
-            status: None,
+            hint: if self.waiting.is_some() || self.pictures.is_some() {
+                "Find a project picture"
+            } else {
+                "Type to search"
+            },
+            status: self
+                .pictures
+                .as_ref()
+                .filter(|p| p.limited)
+                .map(|_| "First pictures only"),
             icons: false,
             floating: false,
             nothing: match self.query.is_empty() {
+                _ if self.waiting.is_some() => "Looking for pictures…",
+                true if self.pictures.is_some() => "No pictures in this project",
                 true => "Nothing to list",
                 false => "No matches",
             },
@@ -269,6 +317,10 @@ impl Open {
                         Some((command_rank(&typed, label, *command)?, i))
                     }
                     Entry::Header(_) => None,
+                    Entry::Picture(index) => Some((
+                        palette::fuzzy_score(&typed, &self.pictures.as_ref()?.files[*index])?,
+                        i,
+                    )),
                 })
                 .collect();
             scored.sort_by_key(|(score, i)| (-score, *i));
@@ -347,7 +399,22 @@ impl Window {
             (Some(first), Some(last)) => vec![f32::from(first.x), f32::from(last.right())],
             _ => Vec::new(),
         };
-        palette::screen_clear_of(screen, &lines, measure)
+        let clear = palette::screen_clear_of(screen, &lines, measure);
+        if self
+            .palette
+            .open
+            .as_ref()
+            .is_some_and(|open| open.pictures.is_some() || open.waiting.is_some())
+            && screen.w > 6
+        {
+            // When the chooser fills a narrow pane, moving it clear of
+            // the sheet divider must not push its far edge offscreen.
+            let area = palette::area(clear);
+            if area.x < 2 || area.right() > screen.right() - 2 {
+                return Rect::new(2, screen.y, screen.w - 4, screen.h);
+            }
+        }
+        clear
     }
 
     /// Input while the palette is open: it has every key and press, as a frame window's
@@ -423,6 +490,19 @@ impl Window {
     /// Closes the palette and runs the command picked: what the window does itself at once,
     /// the rest as an action on the file in front.
     fn run_picked(&mut self, replica: &mut Replica) -> Vec<Out> {
+        if let Some(open) = self.palette.open.as_ref() {
+            if open.waiting.is_some() {
+                return Vec::new();
+            }
+            if let Some(pictures) = &open.pictures {
+                let Some(Entry::Picture(index)) = open.current() else {
+                    return Vec::new();
+                };
+                let name = pictures.files[index].clone();
+                self.palette.close();
+                return self.attach_project_picture(replica, name);
+            }
+        }
         let Some(command) = self.palette.picked() else {
             return Vec::new();
         };

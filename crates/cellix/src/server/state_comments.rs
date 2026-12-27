@@ -31,6 +31,7 @@ pub(crate) struct CommentsLink {
     sends: bool,
     checks: bool,
     pub pictures: pictures::Previews,
+    pub choices: pictures::Choices,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -69,6 +70,7 @@ impl CommentsLink {
             sends: minor >= comments::SEND_SINCE,
             checks: minor >= comments::CHECK_SINCE,
             pictures: pictures::Previews::new(minor, display),
+            choices: pictures::Choices::new(minor),
             ..Self::default()
         }
     }
@@ -86,6 +88,9 @@ impl CommentsLink {
         revision: u64,
         press: comments::Press,
     ) -> Result<(), String> {
+        if let comments::Press::BrowsePictures(serial) = press {
+            return self.choices.ask(app.workspace.root(), serial);
+        }
         if let comments::Press::Inspect(name) = press {
             return self.pictures.watch(vec![name], true);
         }

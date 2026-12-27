@@ -1445,6 +1445,9 @@ pub struct Full;
                 '<path d="M16 74 L88 24 164 72 220 20" fill="none" stroke="#925324" stroke-width="4"/>'
                 '</svg>')
     attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
+    picture_menu = [["click", *(ON("▣", 0) if CELLS else ON("👍", 8 * 3 + 5))],
+                    ["until", "From This Project"]]
+    picker_steps = [*picture_menu, ["click", *ON("From This Project")], ["until", "rain map.svg"]]
     saved_picture = [*attach, ["keys", "\r"], ["gone", "Enter sends"],
                      ["until", "At the bridge before eight"], ["wait", 1.2]]
     inspect_picture = [["click", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))],
@@ -1456,6 +1459,15 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-picture-sources", [*reply, *picture_menu], "148x44", DARK),
+        ("50-state-picture-sources-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
+                                              *replying, *picture_menu], "64x34", DARK),
+        ("50-state-picture-list", [*reply, *picker_steps], "148x44", "eff1f5"),
+        ("50-state-picture-filter", [*reply, *picker_steps, ["keys", "rain"], ["gone", "route.svg"]], "148x44", DARK),
+        ("50-state-picture-picked", [*reply, *picker_steps, ["keys", "rain"], ["gone", "route.svg"],
+                                     ["keys", "\r"], ["until", ".cellix/pasted"], ["wait", 1.2]], "148x44", DARK),
+        ("50-state-picture-list-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
+                                           *replying, *picker_steps], "64x34", DARK),
         ("50-state-picture-draft", [*reply, *attach], "148x44", DARK),
         ("50-state-picture-reply", [*reply, *saved_picture], "148x44", "eff1f5"),
         ("50-state-picture-open", [*reply, *saved_picture, *inspect_picture], "148x44", DARK),
@@ -1518,6 +1530,10 @@ pub struct Full;
             f.write("Field notes\n\nWe reached the bridge after sunrise.\nThe canal was still.\n")
         first = {"id": 1, "file": "report.md", "line": 3, "quote": "after sunrise",
                  "text": "What time did we get there?", "resolved": False}
+        if name.startswith(("50-state-picture-list", "50-state-picture-filter", "50-state-picture-picked")):
+            os.makedirs(f"{place}/figures", exist_ok=True)
+            for leaf in ("rain map.svg", "route.svg", "elevation.svg"):
+                shutil.copyfile(photo, f"{place}/figures/{leaf}")
         if name in ("50-state-checks-compact", "50-state-checks-validate"):
             first["validation"] = {"verdict": "holds_up", "by": "Claude Code", "kind": "Clarity",
                                    "on": first["text"], "why": "The notes give no exact time."}

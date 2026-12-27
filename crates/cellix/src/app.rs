@@ -2105,7 +2105,7 @@ fn write_svg(svg: &str, file: &Path) -> Option<()> {
 }
 
 /// Whether a file is a picture a document can show.
-fn is_image(path: &Path) -> bool {
+pub(crate) fn is_image(path: &Path) -> bool {
     let extension = path.extension().and_then(|e| e.to_str());
     matches!(
         extension.map(str::to_ascii_lowercase).as_deref(),

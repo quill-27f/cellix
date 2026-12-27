@@ -619,6 +619,8 @@ pub enum Change {
     Compass(Box<crate::compass::Shown>),
     /// Only to the window which asked (1.61).
     ProjectResults(ProjectResults),
+    /// Pictures available for a comment in this window (1.73).
+    PictureFiles(crate::comments::PictureFiles),
     /// Multiple selections after the last operation in the batch (1.62).
     Carets(Carets),
     /// Answer to this connection's Go to Definition request (1.60).

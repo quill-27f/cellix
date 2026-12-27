@@ -45,8 +45,15 @@ fn file(path: &Path) -> Result<FileItem, String> {
 
 impl Terminal {
     pub(super) fn answer_clipboard(&mut self, id: u32) {
+        let picture = self.read_pressed_picture();
+        if let Some(view) = &mut self.view {
+            view.send(&ClientMsg::ClipboardAnswer { id, picture });
+        }
+    }
+
+    pub(super) fn read_pressed_picture(&mut self) -> Option<Picture> {
         let pressed = self.paste_events.pressed.take();
-        let picture = if self.focus
+        if self.focus
             && self.writable()
             && pressed.is_some_and(|p| p.elapsed() <= Duration::from_secs(5))
         {
@@ -55,9 +62,6 @@ impl Terminal {
                 .map(Into::into)
         } else {
             None
-        };
-        if let Some(view) = &mut self.view {
-            view.send(&ClientMsg::ClipboardAnswer { id, picture });
         }
     }
 

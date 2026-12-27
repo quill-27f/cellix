@@ -37,6 +37,15 @@ pub const CHECK_SINCE: u16 = 69;
 pub const PICTURES_SINCE: u16 = 71;
 pub const PICTURES_MOST: usize = 24;
 pub const INSPECT_SINCE: u16 = 72;
+pub const BROWSE_SINCE: u16 = 73;
+
+/// Project-relative names returned only to the window opening the picker.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PictureFiles {
+    pub serial: u64,
+    pub files: Vec<String>,
+    pub limited: bool,
+}
 
 /// A separate result from pixel data. In a text window a file still has
 /// a name and a size, and a missing picture is distinct from a pending one.
@@ -121,6 +130,7 @@ pub enum Press {
     Pictures(Vec<String>),
     /// Replace the pane's subscription until the window asks for Pictures again.
     Inspect(String),
+    BrowsePictures(u64),
     Check {
         reply: Option<u32>,
         step: CheckStep,

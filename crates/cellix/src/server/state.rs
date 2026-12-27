@@ -1013,6 +1013,9 @@ impl Link {
         if let Some(results) = self.project.as_mut().and_then(project::Search::poll) {
             changes.push(Change::ProjectResults(results));
         }
+        if let Some(files) = self.comments.choices.take() {
+            changes.push(Change::PictureFiles(files));
+        }
         let mut shell = self.shell_of(app);
         shell.active = None;
         // Anything the shell carries, the branch as much as the tabs.

@@ -595,6 +595,7 @@ pub struct Applied {
     pub problem: Option<ProblemStep>,
     pub carets: Option<cellix_wire::state::Carets>,
     pub project_results: Option<cellix_wire::state::ProjectResults>,
+    pub picture_files: Option<cellix_wire::comments::PictureFiles>,
     pub definition: Option<(u64, Result<cellix_wire::state::Definition, String>)>,
     /// The Settings page came, changed or went (1.37).
     pub settings: bool,
@@ -1179,6 +1180,7 @@ impl Replica {
                 }
                 Change::Carets(positions) => applied.carets = Some(positions),
                 Change::ProjectResults(found) => applied.project_results = Some(found),
+                Change::PictureFiles(files) => applied.picture_files = Some(files),
                 Change::Definition { serial, result } => {
                     applied.definition = Some((serial, result))
                 }

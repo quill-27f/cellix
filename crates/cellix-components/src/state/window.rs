@@ -160,6 +160,9 @@ pub enum Out {
     Send(ClientMsg),
     /// Text for the person's clipboard.
     Clipboard(String),
+    /// A picture requested by the person from their comment menu. The
+    /// clipboard stays on the client until the exact destination is checked.
+    CommentPicture(u64),
 }
 
 /// Where each part of the window stands.
@@ -678,6 +681,9 @@ impl Window {
         self.suggested(replica, applied);
         self.problem_arrived(replica, applied);
         self.take_carets(replica, applied);
+        if let Some(files) = &applied.picture_files {
+            self.palette.pictures(files);
+        }
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -1407,6 +1413,13 @@ impl Window {
         }
         self.comments.undo_keys = false;
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
+        if self.comments.writing.is_some() && self.palette.is_open() {
+            self.palette.paste(line);
+            return Vec::new();
+        }
+        if self.comments.writing.is_some() && self.menu.is_some() {
+            return Vec::new();
+        }
         if self.comments.writing.is_some() {
             return self.comment_draft_input(replica, &Input::Text(text.to_owned()), measure);
         }
@@ -1511,6 +1524,12 @@ impl Window {
             self.launching = None;
         }
         if self.comments.writing.is_some() {
+            if self.palette.is_open() {
+                return self.palette_input(replica, input, measure);
+            }
+            if self.menu.is_some() {
+                return self.menu_input(replica, input).unwrap_or_default();
+            }
             return self.comment_draft_input(replica, input, measure);
         }
         if let Some(out) = self.comment_shortcut(replica, input) {

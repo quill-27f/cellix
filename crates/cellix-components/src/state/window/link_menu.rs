@@ -14,6 +14,8 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    ProjectPicture,
+    ClipboardPicture,
     CommentOrder(crate::threads::Sort),
     Deliver(
         u64,
@@ -147,6 +149,8 @@ impl Window {
             LinkPick::Deliver(revision, thread, what, to) => {
                 self.send_comment_to(replica, revision, thread, what, to)
             }
+            LinkPick::ProjectPicture => self.browse_comment_pictures(replica),
+            LinkPick::ClipboardPicture => self.request_comment_clipboard(replica),
             LinkPick::CommentOrder(order) => {
                 self.order_comments(order);
                 Vec::new()
