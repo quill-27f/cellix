@@ -91,7 +91,8 @@ pub const MAJOR: u16 = 1;
 /// 1.73 lists project pictures for a comment draft on request.
 /// 1.74 resolves just the addressed comments listed in this window.
 /// 1.75 lets a reviewer keep or dismiss a suggested comment.
-pub const MINOR: u16 = 75;
+/// 1.76 binds a rewrite to both the displayed card and document.
+pub const MINOR: u16 = 76;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

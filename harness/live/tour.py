@@ -1459,6 +1459,11 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-rewrite", [*cards, ["until", "Accept Rewrite"]], "148x44", DARK),
+        ("50-state-rewrite-compact", [*cards, ["click", *ON("What time")], ["until", "Accept Rewrite"]], "64x34", DARK),
+        ("50-state-rewrite-apply", [*cards, ["click", *ON("Apply as")], ["until", "Applied the rewrite"]], "148x44", "eff1f5"),
+        ("50-state-rewrite-accept", [*cards, ["click", *ON("Accept Rewrite")], ["gone", "Accept Rewrite"], ["until", "just before eight"]], "148x44", DARK),
+        ("50-state-rewrite-decline", [*cards, ["click", *ON("Not This")], ["until", "Not taking"]], "148x44", DARK),
         ("50-state-suggestion", [*cards, ["until", "Dismiss"]], "148x44", DARK),
         ("50-state-suggestion-compact", [*cards, ["click", *ON("What time")], ["until", "Dismiss"]], "64x34", DARK),
         ("50-state-suggestion-keep", [*cards, ["click", *ON("Keep")], ["until", "Undo"]], "148x44", "eff1f5"),
@@ -1543,6 +1548,8 @@ pub struct Full;
             os.makedirs(f"{place}/figures", exist_ok=True)
             for leaf in ("rain map.svg", "route.svg", "elevation.svg"):
                 shutil.copyfile(photo, f"{place}/figures/{leaf}")
+        if name.startswith("50-state-rewrite"):
+            first["replies"] = [{"author": "Claude Code", "text": "Rewrite: just before eight"}]
         if name.startswith("50-state-suggestion"):
             first["suggested_by"] = "Claude Code"
             first["told"] = 0

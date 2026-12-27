@@ -178,6 +178,22 @@ impl App {
                 }
                 self.open_page(link);
             }
+            Press::DeclineRewrite => {
+                if current.resolved
+                    || !current
+                        .replies
+                        .last()
+                        .is_some_and(|r| threads::rewrite(&r.text).is_some())
+                {
+                    return Err(stale.into());
+                }
+                self.thread_hit(ThreadHit::Decline(id));
+                if self.threads_unsaved.borrow().is_some() {
+                    return Err(
+                        "Comments could not be saved to disk. Your changes are still here".into(),
+                    );
+                }
+            }
             Press::Suggestion { keep } => {
                 if current.suggested_by.is_empty() || current.resolved {
                     return Err(stale.into());
@@ -240,6 +256,30 @@ impl App {
             self.undo_hint()
         ));
         Ok(())
+    }
+
+    pub(crate) fn state_rewrite(
+        &mut self,
+        act: &cellix_wire::state::Act,
+        seen: &Thread,
+        accept: bool,
+    ) -> Result<(usize, String), String> {
+        let index = self.state_index(act.target).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        let current = self.state_current_comment(seen)?;
+        let buffer = &self.editors[index].buffer;
+        let path = self.workspace.root().join(&current.file);
+        if current != seen
+            || current.resolved
+            || current.gone
+            || current.anchor().is_empty()
+            || buffer.revision() != act.revision
+            || buffer.incomplete()
+            || buffer.path() != Some(path.as_path())
+        {
+            return Err("The file or comment changed. Check the rewrite again".into());
+        }
+        self.put_rewrite(index, seen, accept)
     }
 
     pub(crate) fn state_threads_set(&self) -> u64 {

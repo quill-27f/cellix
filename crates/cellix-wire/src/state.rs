@@ -911,6 +911,13 @@ pub enum Action {
         thread: u32,
         press: crate::comments::Press,
     },
+    /// Replace the quote in the targeted revision, only if the comment
+    /// that supplied the rewrite is still the exact one shown (1.76).
+    Rewrite {
+        thread: u32,
+        card: u64,
+        accept: bool,
+    },
     /// Add or close this window's Ports tab.
     WatchPorts(bool),
     /// Act on the row shown, including the forwarding address it had then.

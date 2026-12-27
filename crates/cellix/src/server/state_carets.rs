@@ -252,6 +252,21 @@ impl Multiple {
                 keep_primary(&mut selections, placed);
             }
         }
+        self.finish(app, act, selections, copied)
+    }
+
+    pub fn after_rewrite(&mut self, app: &App, act: &Act, after: usize) -> Result<(), String> {
+        self.finish(app, act, Selections::single(Selection::cursor(after)), None)
+    }
+
+    fn finish(
+        &mut self,
+        app: &App,
+        act: &Act,
+        selections: Selections,
+        copied: Option<(ObjectId, String)>,
+    ) -> Result<(), String> {
+        let id = act.target;
         if selections.len() > LIMIT {
             return Err(TOO_MANY.into());
         }

@@ -1457,6 +1457,21 @@
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 2016x640 above a line": 7
   },
+  "50-state-rewrite": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-rewrite-accept": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-rewrite-apply": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-rewrite-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-rewrite-decline": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-send-compact": {
     "'Check th Open Gemini CLI tps://example.com/map' above a line": 1,
     "'Check th Open Gemini CLI tps://example.com/map' left of a line": 0,

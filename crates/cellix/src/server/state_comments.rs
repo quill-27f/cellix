@@ -34,6 +34,7 @@ pub(crate) struct CommentsLink {
     pub choices: pictures::Choices,
     addressed: bool,
     suggested: bool,
+    rewrites: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -73,10 +74,35 @@ impl CommentsLink {
             checks: minor >= comments::CHECK_SINCE,
             addressed: minor >= comments::ADDRESSED_SINCE,
             suggested: minor >= comments::SUGGESTED_SINCE,
+            rewrites: minor >= comments::REWRITE_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
         }
+    }
+
+    pub fn rewrite(
+        &self,
+        app: &mut App,
+        act: &cellix_wire::state::Act,
+        thread: u32,
+        revision: u64,
+        accept: bool,
+    ) -> Result<(usize, String), String> {
+        if !self.rewrites
+            || self.asking.is_some()
+            || app.state_question().is_some()
+            || self.set != app.state_threads_set()
+        {
+            return Err("This rewrite is unavailable".into());
+        }
+        let card = self
+            .held
+            .as_ref()
+            .and_then(|s| s.card(thread))
+            .filter(|card| card.revision == revision)
+            .ok_or("The rewrite changed. Check it again")?;
+        app.state_rewrite(act, &card.thread, accept)
     }
 
     pub fn on(&self) -> bool {
@@ -110,6 +136,11 @@ impl CommentsLink {
             return Err("Answer the delete question first".into());
         }
         use comments::Press;
+        if matches!(press, Press::DeclineRewrite)
+            && (!self.rewrites || app.state_question().is_some())
+        {
+            return Err("This rewrite is unavailable".into());
+        }
         if matches!(press, Press::Suggestion { .. })
             && (!self.suggested || app.state_question().is_some())
         {

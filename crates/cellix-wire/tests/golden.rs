@@ -1271,6 +1271,27 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::Suggestion { keep: true },
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 42,
+            target: 17,
+            revision: 8,
+            action: Action::Rewrite {
+                thread: 2,
+                card: 3,
+                accept: false,
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 43,
+            target: cellix_wire::state::COMMENTS,
+            revision: 4,
+            action: Action::Comment {
+                thread: 2,
+                press: cellix_wire::comments::Press::DeclineRewrite,
+            },
+        })),
         Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
             epoch: 9,
             base: 3,

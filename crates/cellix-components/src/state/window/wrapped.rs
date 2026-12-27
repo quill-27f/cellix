@@ -69,8 +69,6 @@ pub(super) struct Wrapped {
     // (visual row number, continuation)
     extra: Vec<(u32, Row)>,
     pub reveal: bool,
-    pub hits: Vec<Vec<usize>>,
-    pub caret: Option<(u16, u16)>,
     goal: Option<usize>,
     /// Predicted text can change without advancing the server revision.
     pub stable: bool,
@@ -79,8 +77,6 @@ pub(super) struct Wrapped {
 
 impl Wrapped {
     pub fn lay_out(&mut self, id: ObjectId, doc: &Doc, width: u16) {
-        self.hits.clear();
-        self.caret = None;
         let held = doc.held();
         if self.stable
             && self

@@ -7004,6 +7004,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   On 1.75 Keep and Dismiss identify the exact suggested comment on
   screen. Keep makes it the reviewer's own. Dismiss resolves it without
   sending it. Only the deciding window can undo the action.
+  On 1.76 Accept Rewrite and Apply as Suggestion name the file revision
+  and the card version. Both replace the complete quote and put the
+  typing point after the new words in that window. Accept resolves the
+  comment. Apply leaves the marked change for review. Not This replies
+  to the version shown and leaves the document alone.
+  Each unwrapped editor remembers the horizontal offset in cells for each
+  file. The caret and mouse use the same positions as the rendered graphemes.
+  A wide glyph across the left edge leaves a space beside the first whole glyph.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

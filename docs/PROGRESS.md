@@ -11001,3 +11001,10 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - Wire 1.75 checks the card version and that the suggestion is still open. Keep and Dismiss use the same decisions as the frame pane, with Undo in the deciding window. Two windows pressing stale buttons leave newer words untouched.
 - Passed 63 focused tests including suggestions on plans and reviews, 15 wire goldens and Clippy. Reviewed seven scenes. The Air marks trace dashed card borders, URL underlines and the descenders of “gg” in three workspace names (6 px below, no clipping). Windows compilation and verify passed for addressed comments (3,942 features). Run both here. Next are rewrite decisions.
+
+## 2026-12-28 · Decide a rewrite without losing sight of the words (#449)
+
+- Wire 1.76 checks the exact card and document before replacing the entire quote, either directly or as a suggestion. Not This replies without editing the file. Covered stale decisions in two windows, a multi-line quote, typing after acceptance and Undo.
+- The first visual check found a long rewrite left its closing marks offscreen with a misleading caret. Reproduced it with double-width characters. Each pane now scrolls horizontally in cells and uses the same grapheme positions for text, clicks and caret placement.
+- The file-drop test assumed column zero stayed visible after a long paste. It now checks the caret between the path and the original text, brings the start back with Home, steps right and checks that dropping at column zero still inserts before the entire line.
+- Passed 70 focused tests, 118 state window tests, 15 wire goldens and Clippy. Reviewed 22 scenes. All five new Air marks were link underlines. Windows compilation and verify passed for suggestion cards (3,945 features). Run both here. Next are Next, Accept All and Reject All for changes in the document.

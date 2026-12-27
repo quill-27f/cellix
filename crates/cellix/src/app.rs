@@ -24571,26 +24571,50 @@ impl App {
         let Some(thread) = self.threads.iter().find(|t| t.id == id).cloned() else {
             return;
         };
-        let Some(words) = thread
+        if !thread
             .replies
             .last()
-            .and_then(|r| crate::threads::rewrite(&r.text))
-            .map(str::to_string)
-        else {
+            .is_some_and(|r| crate::threads::rewrite(&r.text).is_some())
+        {
             return;
-        };
+        }
         let path = self.workspace.root().join(&thread.file);
         if self.open(&path).is_err() {
             return;
         }
-        let area = self.focused_area();
-        let Some(editor) = self.editor_mut() else {
-            return;
-        };
-        // Its marks would stand in the code of a cell, which runs (#311, #319).
+        let index = self.active();
+        match self.put_rewrite(index, &thread, accept) {
+            Ok((_, said)) => {
+                let area = self.focused_area();
+                self.editors[index].reveal(area);
+                self.dock.focused = false;
+                self.say(said);
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// The caller identifies the editor. A state window must never open
+    /// another file or edit whichever tab a frame window last selected.
+    fn put_rewrite(
+        &mut self,
+        index: usize,
+        thread: &Thread,
+        accept: bool,
+    ) -> Result<(usize, String), String> {
+        let id = thread.id;
+        let words = thread
+            .replies
+            .last()
+            .and_then(|r| crate::threads::rewrite(&r.text))
+            .ok_or("The rewrite has changed")?
+            .to_owned();
+        let editor = self.editors.get_mut(index).ok_or("That file was closed")?;
+        if editor.buffer.read_only || editor.pdf.is_some() {
+            return Err(format!("{} is read only", editor.title()));
+        }
         if !accept && editor.notebook.is_some() {
-            self.say("A notebook takes no suggestions yet. Accept Rewrite puts it in");
-            return;
+            return Err("A notebook takes no suggestions yet. Accept Rewrite puts it in".into());
         }
         // The words as they read now, all of them, over every line they take: on its line,
         // else wherever they're nearest it. Only the quote's first line was replaced, with
@@ -24600,8 +24624,7 @@ impl App {
             cellix_review::threads::span_in(&editor.buffer.text(), &anchor, thread.line)
         });
         let Some((start, end)) = found.filter(|_| !thread.gone) else {
-            self.say("The words it's about aren't in the document any more");
-            return;
+            return Err("The words it's about aren't in the document any more".into());
         };
         let old = editor.buffer.rope().slice(start..end).to_string();
         let put = if accept {
@@ -24614,9 +24637,6 @@ impl App {
             .replace_range(&mut editor.selections, start, end, &put);
         let after = start + put.chars().count();
         editor.selections.set_single(Selection::cursor(after));
-        editor.reveal(area);
-        // The keyboard goes to the words, where Undo would put the old ones back.
-        self.dock.focused = false;
         if let Some(thread) = self.threads.iter_mut().find(|t| t.id == id) {
             thread.replies.push(Reply::new(
                 YOU.to_string(),
@@ -24642,10 +24662,11 @@ impl App {
         } else {
             "The rewrite is in as a suggestion: accept or reject it"
         };
-        match logged {
-            Ok(()) => self.say(said),
-            Err(e) => self.say(format!("{said}. Its decision couldn't be logged: {e}")),
-        }
+        let message = match logged {
+            Ok(()) => said.to_owned(),
+            Err(e) => format!("{said}. Its decision couldn't be logged: {e}"),
+        };
+        Ok((after, message))
     }
 
     /// Asks the agent to check the reviewer's comments on the document in view, and to

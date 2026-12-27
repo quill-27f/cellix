@@ -4,6 +4,8 @@
 //! move in; what changes the workspace goes out through the window.
 
 use std::collections::HashMap;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 
 use cellix_render::{Bounds, Grid, Rect, RegionKind, Style, region};
 use cellix_wire::Key;
@@ -28,6 +30,8 @@ pub struct DocView {
     pub top: u32,
     /// First source character of the top row when a plan wraps.
     pub top_column: usize,
+    /// Cells hidden to the left on lines that do not wrap.
+    pub left: usize,
     pub caret: Place,
     pub anchor: Option<Place>,
     /// The whole document is selected, as Select All leaves it at this revision: its bytes
@@ -47,6 +51,9 @@ pub struct Pane {
     area: Rect,
     text_left: u16,
     text_right: u16,
+    /// Source character for each painted cell, including wide glyphs.
+    hits: Vec<Vec<usize>>,
+    caret: Option<(u16, u16)>,
     /// The file it showed before the server restarted, by path, and where it stood in it,
     /// while the new server has no tab of that path: renamed or deleted meanwhile, which it
     /// says in its place.
@@ -54,6 +61,29 @@ pub struct Pane {
     /// How far it looks ahead, in the document it last paced (#111).
     pace: Pace,
     wrapped: Option<Wrapped>,
+}
+
+/// Grid shows control characters as single cells, including unwrapped tabs.
+fn glyph_width(glyph: &str) -> usize {
+    if glyph.as_bytes()[0].is_ascii_control() {
+        1
+    } else {
+        glyph.width()
+    }
+}
+
+/// Display column of the grapheme at the caret, in cells rather than chars.
+fn cell_column(text: &str, column: usize) -> usize {
+    let mut at = 0;
+    let mut cells = 0;
+    for glyph in text.graphemes(true) {
+        at += glyph.chars().count();
+        if at > column {
+            break;
+        }
+        cells += glyph_width(glyph);
+    }
+    cells
 }
 
 /// How far a pane looks ahead in one document, and what it noted there since it last asked
@@ -299,6 +329,11 @@ impl Pane {
         let track = (area.w > gutter + 3).then(|| Rect::new(area.right() - 1, area.y, 1, area.h));
         let right = track.map_or(area.right(), |t| t.x - 1);
         self.text_right = right;
+        self.caret = None;
+        self.hits.resize_with(usize::from(area.h), Vec::new);
+        for row in &mut self.hits {
+            row.clear();
+        }
         let height = self.rows();
         let mut view = self.view();
         let (top, total) = if let Some(wrap) = &mut self.wrapped {
@@ -307,6 +342,18 @@ impl Pane {
             self.views.insert(id, view);
             (wrap.first(view), wrap.total(doc.head.lines))
         } else {
+            let width = usize::from(right.saturating_sub(self.text_left));
+            if let Some(text) = doc.line(view.caret.0) {
+                let col = cell_column(text, view.caret.1);
+                // Leave room for the insertion bar and a little context.
+                let margin = 4.min(width / 4);
+                if col < view.left {
+                    view.left = col.saturating_sub(margin);
+                } else if col - view.left >= width {
+                    view.left = col.saturating_sub(width.saturating_sub(1 + margin));
+                }
+                self.views.insert(id, view);
+            }
             (view.top, doc.head.lines)
         };
         // The caret's line, while the pane has the keyboard, as the frame route marks it.
@@ -364,9 +411,8 @@ impl Pane {
                 let number = format!("{:>width$}  ", line + 1, width = digits as usize);
                 grid.put_str(area.x, y, &number, number_style, self.text_left);
             }
-            if let Some(wrap) = &mut self.wrapped {
-                wrap.hits.push(vec![start; usize::from(indent)]);
-            }
+            let hits = &mut self.hits[row as usize];
+            hits.resize(usize::from(indent), start);
             match doc.line(line) {
                 Some(text) => {
                     let mut x = self.text_left + indent;
@@ -377,26 +423,24 @@ impl Pane {
                     let found = marked(marks, line);
                     // The cells of the match Find is on, to ring where there are pixels.
                     let mut ring: Option<(u16, u16)> = None;
-                    use unicode_segmentation::UnicodeSegmentation;
-                    let mut glyphs = self
-                        .wrapped
-                        .as_ref()
-                        .map(|_| text[byte..].grapheme_indices(true));
-                    let mut chars = text[byte..].char_indices();
-                    while after < end {
-                        let next = if let Some(g) = &mut glyphs {
-                            g.next()
-                        } else {
-                            chars
-                                .next()
-                                .map(|(i, c)| (i, &text[byte + i..byte + i + c.len_utf8()]))
-                        };
-                        let Some((at, glyph)) = next else {
+                    let mut skip = if part.is_some() { 0 } else { view.left };
+                    for (at, glyph) in text[byte..].grapheme_indices(true) {
+                        if after >= end {
                             break;
-                        };
+                        }
                         let column = after;
                         let at = byte + at;
                         after += glyph.chars().count();
+                        if skip > 0 {
+                            let cells = glyph_width(glyph);
+                            // Leave a space for a wide glyph cut by the left edge.
+                            if cells > skip {
+                                x += (cells - skip) as u16;
+                                hits.resize(usize::from(x - self.text_left), column);
+                            }
+                            skip = skip.saturating_sub(cells);
+                            continue;
+                        }
                         let here = (line, column);
                         let extra = self.additional.partition_point(|(start, _)| *start <= here);
                         let secondary = extra.checked_sub(1).map(|i| self.additional[i]);
@@ -425,21 +469,17 @@ impl Pane {
                             s.bg = theme.accent;
                             s.fg = theme.text.bg;
                         }
-                        if let Some(wrap) = &mut self.wrapped {
-                            if view.caret.0 == line && (column..after).contains(&view.caret.1) {
-                                wrap.caret = Some((x, y));
-                            }
-                            if glyph == "\t" {
-                                let cells = width_of('\t', display, TAB);
-                                x = grid.put_str(x, y, &"    "[..cells], s, right);
-                            } else {
-                                x = grid.put_str(x, y, glyph, s, right);
-                            }
-                            display += usize::from(x - before);
-                            wrap.hits[row as usize].resize(usize::from(x - self.text_left), column);
+                        if view.caret.0 == line && (column..after).contains(&view.caret.1) {
+                            self.caret = Some((x, y));
+                        }
+                        if part.is_some() && glyph == "\t" {
+                            let cells = width_of('\t', display, TAB);
+                            x = grid.put_str(x, y, &"    "[..cells], s, right);
                         } else {
                             x = grid.put_str(x, y, glyph, s, right);
                         }
+                        display += usize::from(x - before);
+                        hits.resize(usize::from(x - self.text_left), column);
                         if on {
                             ring = Some((ring.map_or(before, |r| r.0), x));
                         }
@@ -464,12 +504,10 @@ impl Pane {
                             },
                         );
                     }
-                    if let Some(wrap) = &mut self.wrapped {
-                        if view.caret == (line, after) && end == usize::MAX {
-                            wrap.caret = Some((x, y));
-                        }
-                        wrap.hits[row as usize].push(after.min(end.saturating_sub(1)));
+                    if view.caret == (line, after) && end == usize::MAX {
+                        self.caret = Some((x, y));
                     }
+                    hits.push(after.min(end.saturating_sub(1)));
                     // Ringed in the focus colour, as the frame route's editor rings it, so
                     // it's told from the other matches and from a selection.
                     if let Some((from, to)) = ring.filter(|_| !look.measure.in_cells()) {
@@ -504,21 +542,9 @@ impl Pane {
         if let Some(track) = track {
             scrollbar(grid, track, (total, top), theme, id);
         }
-        if let Some(wrap) = &self.wrapped {
-            if focused && keys {
-                grid.cursor = wrap.caret.filter(|(x, _)| *x < right);
-            }
-            return;
-        }
-        let rows = u32::from(area.h);
-        if focused && keys && view.caret.0 >= view.top && view.caret.0 < view.top + rows {
-            let y = area.y + (view.caret.0 - view.top) as u16;
-            let x = doc.line(view.caret.0).map_or(0, |text| {
-                use unicode_width::UnicodeWidthStr;
-                let before: String = text.chars().take(view.caret.1).collect();
-                before.width() as u16
-            });
-            grid.cursor = Some(((self.text_left + x).min(right.saturating_sub(1)), y));
+        self.caret = self.caret.filter(|(x, _)| *x < right);
+        if focused && keys {
+            grid.cursor = self.caret;
         }
     }
 
@@ -527,33 +553,27 @@ impl Pane {
         if !self.area.contains(x, y) || x < self.text_left || x >= self.text_right {
             return None;
         }
-        if let Some(wrap) = &self.wrapped {
-            let at = y - self.area.y;
-            let row = wrap.row(wrap.first(self.view()) + u32::from(at));
-            let hits = wrap.hits.get(at as usize)?;
-            return Some((
-                row.line,
-                hits.get(usize::from(x - self.text_left))
-                    .or_else(|| hits.last())
-                    .copied()
-                    .unwrap_or(row.start),
-            ));
-        }
-        let line = self.view().top + u32::from(y - self.area.y);
-        Some((line, usize::from(x - self.text_left)))
+        let at = y - self.area.y;
+        let view = self.view();
+        let line = self.wrapped.as_ref().map_or_else(
+            || view.top + u32::from(at),
+            |wrap| wrap.row(wrap.first(view) + u32::from(at)).line,
+        );
+        let hits = self.hits.get(at as usize)?;
+        let col = usize::from(x - self.text_left);
+        Some((
+            line,
+            hits.get(col)
+                .or_else(|| hits.last())
+                .copied()
+                .unwrap_or(view.left + col),
+        ))
     }
 
     /// The cell the caret is in, as last drawn, while it's in view.
     pub fn caret_cell(&self) -> Option<(u16, u16)> {
         self.doc?;
-        let view = self.view();
-        if let Some(wrap) = &self.wrapped {
-            return wrap.caret;
-        }
-        let row = view.caret.0.checked_sub(view.top)?;
-        let x = self.text_left as usize + view.caret.1;
-        (row < self.rows() && x < usize::from(self.text_right))
-            .then(|| (x as u16, self.area.y + row as u16))
+        self.caret
     }
 
     pub fn visual_total(&self, lines: u32) -> u32 {

@@ -49,6 +49,15 @@ fn a_state_window_pastes_paths_files_and_pictures_into_its_own_document() {
     assert!(saved.ends_with(".png"), "{text}");
     assert_eq!(image::open(saved).unwrap().width(), 4);
 
+    // The paste scrolls to the end of the path. Bring column zero back
+    // into view and leave the caret elsewhere before choosing the drop.
+    let (x, y) = state.grid.cursor.expect("caret after the pasted path");
+    assert_eq!(state.grid.cell(x - 1, y).symbol, "g");
+    assert_eq!(state.grid.cell(x, y).symbol, "a");
+    state.key(cellix_wire::Key::Home, false);
+    state.key(cellix_wire::Key::Right, false);
+    settle(&mut core, &mut [&mut state]);
+
     // Drop a remote file at the start of the row, away from the caret.
     let client = &mut state.state;
     let y = client.window.layout().panes[0].y;
@@ -60,6 +69,7 @@ fn a_state_window_pastes_paths_files_and_pictures_into_its_own_document() {
             )
         })
         .unwrap();
+    assert_eq!(state.grid.cursor, Some((left + 1, y)));
     let file = cellix_wire::FileItem {
         name: "kept.txt".into(),
         bytes: b"kept bytes".to_vec(),

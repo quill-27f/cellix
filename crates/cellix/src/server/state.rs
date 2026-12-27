@@ -1480,6 +1480,22 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Rewrite {
+                thread,
+                card,
+                accept,
+            } if self.multiple.is_some() && self.shows.over().is_none() => self
+                .comments
+                .rewrite(app, &act, thread, card, accept)
+                .and_then(|(after, message)| {
+                    self.multiple
+                        .as_mut()
+                        .unwrap()
+                        .after_rewrite(app, &act, after)?;
+                    self.tell(message);
+                    Ok(())
+                })
+                .map_err(|why| (Outcome::Conflict, why)),
             Action::Carets { from, step }
                 if self.multiple.is_some() && self.shows.over().is_none() =>
             {
@@ -1652,6 +1668,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::Rewrite { .. }
             | Action::Carets { .. }
             | Action::SearchProject { .. }
             | Action::Definition { .. }

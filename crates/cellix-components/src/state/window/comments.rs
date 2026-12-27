@@ -677,6 +677,59 @@ impl Window {
             Some(hit @ (Press::Ask(_) | Press::Check | Press::SendAll)) => {
                 return self.ask_on_card(replica, shown, hit, (x as u16, y as u16 + 1));
             }
+            Some(hit @ (Press::Apply(id) | Press::AcceptRewrite(id) | Press::Decline(id))) => {
+                let Some(card) = shown.card(id) else {
+                    return Vec::new();
+                };
+                if replica.minor < cellix_wire::comments::REWRITE_SINCE {
+                    self.said = Some("Update Cellix to decide a rewrite".into());
+                    return Vec::new();
+                }
+                if matches!(hit, Press::Decline(_)) {
+                    return self.comment_action(
+                        replica,
+                        shown,
+                        id,
+                        cellix_wire::comments::Press::DeclineRewrite,
+                    );
+                }
+                if self.pending() != 0 || self.opening.is_some() {
+                    self.said = Some("Wait for the file before applying a rewrite".into());
+                    return Vec::new();
+                }
+                let Some(document) = self
+                    .file()
+                    .filter(|_| file.as_deref() == Some(&card.thread.file))
+                else {
+                    let out = self.show_card(replica, card);
+                    self.said =
+                        Some("Check the words in the file, then choose the rewrite again".into());
+                    return out;
+                };
+                if !replica.doc(document).is_some_and(|d| d.known) {
+                    self.said = Some("Wait for the file before applying a rewrite".into());
+                    return Vec::new();
+                }
+                self.comments.undo_keys = false;
+                self.comments.target = None;
+                self.side.focused = false;
+                if self.compact() {
+                    self.close_comments(replica);
+                }
+                self.clear_carets();
+                self.suggesting = None;
+                let out = self.act_on(
+                    replica,
+                    document,
+                    cellix_wire::state::Action::Rewrite {
+                        thread: id,
+                        card: card.revision,
+                        accept: matches!(hit, Press::AcceptRewrite(_)),
+                    },
+                );
+                self.expect_carets(document);
+                return out;
+            }
             Some(Press::NotDone(id)) => {
                 if let Some(card) = shown.card(id) {
                     self.begin_comment(replica, id, card.revision, Write::Reply);

@@ -2227,3 +2227,151 @@ fn a_newer_suggestion_cannot_be_kept_or_dismissed_from_an_older_state_card() {
         );
     }
 }
+
+fn rewrite_example() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = in_view();
+    let t = &mut core.app_mut().threads_for_test()[0];
+    t.replies.push(cellix_review::threads::Reply::new(
+        "agent",
+        "Rewrite: début",
+    ));
+    (dir, core)
+}
+
+#[test]
+fn accepting_a_state_rewrite_replaces_the_whole_quote_and_only_moves_the_deciding_caret() {
+    let (dir, mut core) = rewrite_example();
+    core.app_mut().threads_for_test()[0].quote = "one\ntwo".into();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Accept Rewrite");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        buffer_text(&core, "notes.md"),
+        "début\nthree\n",
+        "{}",
+        a.grid.text()
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.md")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
+    let cards = held(&b);
+    assert!(cards[0].resolved);
+    assert_eq!(cards[0].replies[1].text, "Accepted the rewrite.");
+    assert!(!cards[1].resolved);
+    a.typed("!");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.md"), "début!\nthree\n");
+    b.typed("B");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.md"), "Bdébut!\nthree\n");
+}
+
+#[test]
+fn a_state_rewrite_can_remain_a_tracked_suggestion_and_editor_undo_restores_the_original() {
+    let (_dir, mut core) = rewrite_example();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Apply as");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "notes.md"),
+        "{~~one~>début~~}\ntwo\nthree\n",
+        "{}",
+        a.grid.text()
+    );
+    let cards = held(&a);
+    assert!(!cards[0].resolved);
+    assert_eq!(
+        cards[0].replies[1].text,
+        "Applied the rewrite as a suggestion."
+    );
+    a.key(cellix_wire::Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "notes.md"),
+        "one\ntwo\nthree\n",
+        "{}",
+        a.grid.text()
+    );
+}
+
+#[test]
+fn declining_a_state_rewrite_only_replies_and_keeps_the_file_and_thread_open() {
+    let (_dir, mut core) = rewrite_example();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Not This");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+    let cards = held(&b);
+    assert!(!cards[0].resolved);
+    assert_eq!(cards[0].replies[1].text, "Not taking this rewrite.");
+    assert!(!b.grid.text().contains("Accept Rewrite"));
+}
+
+#[test]
+fn a_state_rewrite_refuses_a_newer_file_even_if_the_quote_is_unchanged() {
+    let (_dir, mut core) = rewrite_example();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    b.key(cellix_wire::Key::End, true);
+    b.typed("extra");
+    settle(&mut core, &mut [&mut b]);
+    let changed = buffer_text(&core, "notes.md");
+    assert!(
+        changed.contains("extra") && changed.starts_with("one"),
+        "{changed}"
+    );
+    press_word(&mut a, "Accept Rewrite");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.md"), changed);
+    assert_eq!(held(&a)[0].replies.len(), 1);
+    assert!(!held(&b)[0].resolved);
+    assert!(a.grid.text().contains("changed"), "{}", a.grid.text());
+}
+
+#[test]
+fn a_state_rewrite_refuses_replacement_words_or_a_newer_answer_before_either_decision() {
+    for which in ["Accept Rewrite", "Apply as", "Not This"] {
+        let (_dir, mut core) = rewrite_example();
+        let mut a = comments_window(&mut core);
+        press_word(&mut a, which);
+        core.app_mut().threads_for_test()[0].replies[0].text = "Rewrite: new words".into();
+        settle(&mut core, &mut [&mut a]);
+        let cards = held(&a);
+        assert_eq!(cards[0].replies.len(), 1, "{which}");
+        assert!(!cards[0].resolved);
+        assert_eq!(cards[0].replies[0].text, "Rewrite: new words");
+        assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+    }
+}
+
+#[test]
+fn a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable() {
+    let (_dir, mut core) = rewrite_example();
+    let words = format!("{} finish", "界".repeat(55));
+    core.app_mut().threads_for_test()[0].replies[0].text = format!("Rewrite: {words}");
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Apply as");
+    settle(&mut core, &mut [&mut a]);
+    let (x, y) = a.grid.cursor.expect("editor caret");
+    let row = a.grid.row_text(y);
+    assert!(row.contains("finish~~}"), "{}", a.grid.text());
+    assert_eq!(a.grid.cell(x - 1, y).symbol, "}");
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        a.input(cellix_wire::Input::Mouse {
+            kind,
+            x: f32::from(x) - 3.5,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    a.typed("!");
+    settle(&mut core, &mut [&mut a]);
+    assert!(buffer_text(&core, "notes.md").contains("finis!h~~}"));
+    a.key(cellix_wire::Key::Home, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.row_text(y).contains("{~~one~>"));
+}

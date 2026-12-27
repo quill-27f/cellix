@@ -27832,5 +27832,47 @@
     "title": "Refuse both Keep and Dismiss after a suggestion changes in another window (#449)",
     "test": "a_newer_suggestion_cannot_be_kept_or_dismissed_from_an_older_state_card",
     "passes": true
+  },
+  {
+    "id": "state-comments-rewrite-accept",
+    "milestone": 17,
+    "title": "Accept a rewrite across lines and type at its end in just the deciding window (#449)",
+    "test": "accepting_a_state_rewrite_replaces_the_whole_quote_and_only_moves_the_deciding_caret",
+    "passes": true
+  },
+  {
+    "id": "state-comments-rewrite-suggest",
+    "milestone": 17,
+    "title": "Apply a rewrite as a suggestion and restore the old words with editor Undo (#449)",
+    "test": "a_state_rewrite_can_remain_a_tracked_suggestion_and_editor_undo_restores_the_original",
+    "passes": true
+  },
+  {
+    "id": "state-comments-rewrite-decline",
+    "milestone": 17,
+    "title": "Decline a rewrite without editing the document or closing the discussion (#449)",
+    "test": "declining_a_state_rewrite_only_replies_and_keeps_the_file_and_thread_open",
+    "passes": true
+  },
+  {
+    "id": "state-comments-rewrite-revision",
+    "milestone": 17,
+    "title": "Refuse a rewrite after another window changes the document (#449)",
+    "test": "a_state_rewrite_refuses_a_newer_file_even_if_the_quote_is_unchanged",
+    "passes": true
+  },
+  {
+    "id": "state-comments-rewrite-reply",
+    "milestone": 17,
+    "title": "Reject decisions on a replaced rewrite or a new answer (#449)",
+    "test": "a_state_rewrite_refuses_replacement_words_or_a_newer_answer_before_either_decision",
+    "passes": true
+  },
+  {
+    "id": "state-comments-rewrite-long",
+    "milestone": 17,
+    "title": "Reveal the end of a long rewrite and hit the intended character across double-width text (#449)",
+    "test": "a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable",
+    "passes": true
   }
 ]

@@ -92,13 +92,17 @@ impl Window {
         };
         self.suggesting = None;
         let out = self.act_on(replica, id, Action::Carets { from, step });
+        self.expect_carets(id);
+        out
+    }
+
+    pub(super) fn expect_carets(&mut self, id: ObjectId) {
         self.multiple = Some(Multiple {
             id,
             pane: self.focus,
             serial: self.serial,
             confirmed: None,
         });
-        out
     }
 
     pub(super) fn take_carets(&mut self, replica: &Replica, applied: &Applied) {
