@@ -1261,6 +1261,16 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::ResolveAddressed(vec![1, 3]),
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 41,
+            target: cellix_wire::state::COMMENTS,
+            revision: 4,
+            action: Action::Comment {
+                thread: 2,
+                press: cellix_wire::comments::Press::Suggestion { keep: true },
+            },
+        })),
         Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
             epoch: 9,
             base: 3,

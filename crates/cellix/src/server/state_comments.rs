@@ -33,6 +33,7 @@ pub(crate) struct CommentsLink {
     pub pictures: pictures::Previews,
     pub choices: pictures::Choices,
     addressed: bool,
+    suggested: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -71,6 +72,7 @@ impl CommentsLink {
             sends: minor >= comments::SEND_SINCE,
             checks: minor >= comments::CHECK_SINCE,
             addressed: minor >= comments::ADDRESSED_SINCE,
+            suggested: minor >= comments::SUGGESTED_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
@@ -108,6 +110,11 @@ impl CommentsLink {
             return Err("Answer the delete question first".into());
         }
         use comments::Press;
+        if matches!(press, Press::Suggestion { .. })
+            && (!self.suggested || app.state_question().is_some())
+        {
+            return Err("This suggestion is unavailable".into());
+        }
         if let Press::ResolveAddressed(ids) = press {
             if !self.addressed
                 || app.state_question().is_some()

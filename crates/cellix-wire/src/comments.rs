@@ -39,6 +39,7 @@ pub const PICTURES_MOST: usize = 24;
 pub const INSPECT_SINCE: u16 = 72;
 pub const BROWSE_SINCE: u16 = 73;
 pub const ADDRESSED_SINCE: u16 = 74;
+pub const SUGGESTED_SINCE: u16 = 75;
 
 /// Project-relative names returned only to the window opening the picker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +134,9 @@ pub enum Press {
     Inspect(String),
     BrowsePictures(u64),
     ResolveAddressed(Vec<u32>),
+    Suggestion {
+        keep: bool,
+    },
     Check {
         reply: Option<u32>,
         step: CheckStep,

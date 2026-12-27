@@ -178,6 +178,21 @@ impl App {
                 }
                 self.open_page(link);
             }
+            Press::Suggestion { keep } => {
+                if current.suggested_by.is_empty() || current.resolved {
+                    return Err(stale.into());
+                }
+                if keep {
+                    self.keep_suggestion(id);
+                } else {
+                    self.dismiss_suggestion(id);
+                }
+                if self.threads_unsaved.borrow().is_some() {
+                    return Err(
+                        "Comments could not be saved to disk. Your changes are still here".into(),
+                    );
+                }
+            }
             Press::Resolve(resolve) => {
                 if current.resolved == resolve {
                     return Err(stale.into());

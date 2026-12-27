@@ -27811,5 +27811,26 @@
     "title": "Keep the waiting notes for addressed cards outside the chosen category (#449)",
     "test": "resolve_addressed_leaves_filtered_comments_and_their_queued_notes_intact",
     "passes": true
+  },
+  {
+    "id": "state-comments-keep-suggested",
+    "milestone": 17,
+    "title": "Keep an agent suggestion as a reviewer comment and let that window undo it (#449)",
+    "test": "keeping_a_suggested_state_comment_queues_it_for_the_reviewer_and_undo_restores_the_original",
+    "passes": true
+  },
+  {
+    "id": "state-comments-dismiss-suggested",
+    "milestone": 17,
+    "title": "Dismiss a suggested comment without sending it and offer Undo only in that window (#449)",
+    "test": "dismissing_a_state_suggestion_never_sends_it_and_can_be_undone_in_its_own_window",
+    "passes": true
+  },
+  {
+    "id": "state-comments-suggested-stale",
+    "milestone": 17,
+    "title": "Refuse both Keep and Dismiss after a suggestion changes in another window (#449)",
+    "test": "a_newer_suggestion_cannot_be_kept_or_dismissed_from_an_older_state_card",
+    "passes": true
   }
 ]

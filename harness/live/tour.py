@@ -1459,6 +1459,10 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-suggestion", [*cards, ["until", "Dismiss"]], "148x44", DARK),
+        ("50-state-suggestion-compact", [*cards, ["click", *ON("What time")], ["until", "Dismiss"]], "64x34", DARK),
+        ("50-state-suggestion-keep", [*cards, ["click", *ON("Keep")], ["until", "Undo"]], "148x44", "eff1f5"),
+        ("50-state-suggestion-dismiss", [*cards, ["click", *ON("Dismiss")], ["until", "Undo"]], "148x44", DARK),
         ("50-state-addressed", [*cards, ["until", "Not Done"]], "148x44", DARK),
         ("50-state-addressed-compact", [*cards, ["click", *ON("What time")], ["until", "Not Done"]], "64x34", DARK),
         ("50-state-addressed-reply", [*cards, ["click", *ON("Not Done")], ["until", "Not done:"],
@@ -1539,6 +1543,9 @@ pub struct Full;
             os.makedirs(f"{place}/figures", exist_ok=True)
             for leaf in ("rain map.svg", "route.svg", "elevation.svg"):
                 shutil.copyfile(photo, f"{place}/figures/{leaf}")
+        if name.startswith("50-state-suggestion"):
+            first["suggested_by"] = "Claude Code"
+            first["told"] = 0
         if name.startswith("50-state-addressed"):
             first["replies"] = [{"author": "Claude Code", "text": "Addressed: added the arrival time."}]
         if name in ("50-state-checks-compact", "50-state-checks-validate"):

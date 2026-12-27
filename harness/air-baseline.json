@@ -1473,6 +1473,37 @@
   "50-state-send-rest": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-suggestion": {
+    "'50-state-sug×estio+' above a line": 6,
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Suggested by Claude Code · #1' left of a line": 0,
+    "'Suggested by Claude Code · #1' right of a line": 0,
+    "'What time did we get there?' left of a line": 0,
+    "'What time did we get there?' right of a line": 0,
+    "'after sunrise' left of a line": 0,
+    "'after sunrise' right of a line": 0
+  },
+  "50-state-suggestion-compact": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Dismiss' left of a line": 0,
+    "'Keep' right of a line": 0,
+    "'Suggested by Claude Code · #1' left of a line": 0,
+    "'Suggested by Claude Code · #1' right of a line": 0,
+    "'What time did we get there?' left of a line": 0,
+    "'What time did we get there?' right of a line": 0,
+    "'after sunrise' left of a line": 0,
+    "'after sunrise' right of a line": 0
+  },
+  "50-state-suggestion-dismiss": {
+    "'50-state-suggesti×n-dism+ss' above a line": 6,
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-suggestion-keep": {
+    "'50-state-suggest×on-ke+p' above a line": 6,
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-undo-delete": {
     "'Check the name against https://example.com/map' above a line": 0
   },

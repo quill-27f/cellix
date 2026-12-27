@@ -10996,3 +10996,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - Not Done begins an unsent reply. Wire 1.74 binds Resolve addressed to the displayed revision and list. A newer reply invalidates the whole action. One Undo in the originating window restores the cards and waiting notes.
 - Both routes counted and the frame route resolved addressed comments hidden by the category filter. The count and the press now use the same test for membership. Checked separate documents, filtered notes and concurrent replies. Passed 60 focused tests, 15 wire goldens and Clippy. Captured seven scenes.
 - Windows compilation and verify passed for picture sources (3,938 features). Run both here. Next are decisions about suggested comments.
+
+## 2026-12-28 · Keep or dismiss a suggested comment (#449)
+
+- Wire 1.75 checks the card version and that the suggestion is still open. Keep and Dismiss use the same decisions as the frame pane, with Undo in the deciding window. Two windows pressing stale buttons leave newer words untouched.
+- Passed 63 focused tests including suggestions on plans and reviews, 15 wire goldens and Clippy. Reviewed seven scenes. The Air marks trace dashed card borders, URL underlines and the descenders of “gg” in three workspace names (6 px below, no clipping). Windows compilation and verify passed for addressed comments (3,942 features). Run both here. Next are rewrite decisions.

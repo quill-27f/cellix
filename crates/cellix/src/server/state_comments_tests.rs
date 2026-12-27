@@ -2155,3 +2155,75 @@ fn resolving_addressed_is_atomic_when_a_new_reply_overtakes_the_state_press() {
     );
     assert!(a.grid.text().contains("Resolve 2"));
 }
+
+fn suggested_card() -> (tempfile::TempDir, Core) {
+    let (dir, mut core) = in_view();
+    let t = &mut core.app_mut().threads_for_test()[0];
+    t.suggested_by = "Codex".into();
+    t.told = Some(0);
+    (dir, core)
+}
+
+#[test]
+fn keeping_a_suggested_state_comment_queues_it_for_the_reviewer_and_undo_restores_the_original() {
+    let (_dir, mut core) = suggested_card();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    assert!(
+        a.grid.text().contains("Suggested by Codex"),
+        "{}",
+        a.grid.text()
+    );
+    let original = held(&b);
+    press_word(&mut a, "Keep");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&b)[0].suggested_by.is_empty());
+    assert_eq!(held(&b)[0].told, None);
+    assert_eq!(held(&b)[0].text, original[0].text);
+    assert!(!b.grid.text().contains("Undo"));
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b), original);
+    assert!(b.grid.text().contains("Dismiss"));
+}
+
+#[test]
+fn dismissing_a_state_suggestion_never_sends_it_and_can_be_undone_in_its_own_window() {
+    let (_dir, mut core) = suggested_card();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    let original = held(&a);
+    press_word(&mut b, "Dismiss");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let cards = held(&a);
+    assert!(cards[0].resolved);
+    assert_eq!(cards[0].suggested_by, "Codex");
+    assert_eq!(cards[0].told, Some(0));
+    assert!(!a.grid.text().contains("Undo"));
+    press_word(&mut b, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&a), original);
+}
+
+#[test]
+fn a_newer_suggestion_cannot_be_kept_or_dismissed_from_an_older_state_card() {
+    let (_dir, mut core) = suggested_card();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Keep");
+    press_word(&mut b, "Dismiss");
+    core.app_mut().threads_for_test()[0].text = "Ask a different question.".into();
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&a, &b] {
+        let cards = held(client);
+        assert!(!cards[0].resolved);
+        assert_eq!(cards[0].suggested_by, "Codex");
+        assert_eq!(cards[0].text, "Ask a different question.");
+        assert_eq!(cards[0].told, Some(0));
+        assert!(
+            client.grid.text().contains("That comment has changed"),
+            "{}",
+            client.grid.text()
+        );
+    }
+}

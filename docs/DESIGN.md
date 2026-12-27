@@ -7001,6 +7001,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   document and category. A new reply invalidates the batch. One Undo
   in that window restores the cards and their queued notes together.
   Not Done starts a local reply that waits for the reviewer to send it.
+  On 1.75 Keep and Dismiss identify the exact suggested comment on
+  screen. Keep makes it the reviewer's own. Dismiss resolves it without
+  sending it. Only the deciding window can undo the action.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

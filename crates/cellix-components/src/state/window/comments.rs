@@ -446,6 +446,7 @@ impl Window {
             && matches!(
                 press,
                 Action::Resolve(_)
+                    | Action::Suggestion { .. }
                     | Action::Check {
                         step: cellix_wire::comments::CheckStep::DismissValidation
                             | cellix_wire::comments::CheckStep::UsePolish
@@ -511,6 +512,20 @@ impl Window {
                 };
                 self.said = Some("Copied".into());
                 return vec![Out::Clipboard(text.clone())];
+            }
+            Press::Keep(_) | Press::Dismiss(_) => {
+                if replica.minor < cellix_wire::comments::SUGGESTED_SINCE {
+                    self.said = Some("Update Cellix to keep or dismiss suggestions".into());
+                    return Vec::new();
+                }
+                return self.comment_action(
+                    replica,
+                    shown,
+                    id,
+                    Action::Suggestion {
+                        keep: matches!(hit, Press::Keep(_)),
+                    },
+                );
             }
             Press::Resolve(_) | Press::Reopen(_) => {
                 return self.comment_action(
@@ -685,6 +700,8 @@ impl Window {
                 | Press::KeepMine(id, _)
                 | Press::DismissValidation(id, _)
                 | Press::CopyWords(id, _)
+                | Press::Keep(id)
+                | Press::Dismiss(id)
                 | Press::Resolve(id)
                 | Press::Reopen(id)),
             ) => {
