@@ -282,6 +282,24 @@ impl App {
         self.put_rewrite(index, seen, accept)
     }
 
+    /// Tracking records new changes. Existing suggestions still need a
+    /// decision after tracking stops, including ones from an agent rewrite.
+    pub(crate) fn state_suggestion_counts(&self) -> Vec<(cellix_wire::state::ObjectId, u32)> {
+        self.editors
+            .iter()
+            .filter(|e| {
+                e.notebook.is_none()
+                    && e.pdf.is_none()
+                    && !e.buffer.incomplete()
+                    && e.dialect().is_writing()
+            })
+            .filter_map(|e| {
+                let count = e.suggestions().len();
+                (count > 0).then_some((e.object, count as u32))
+            })
+            .collect()
+    }
+
     pub(crate) fn state_threads_set(&self) -> u64 {
         self.threads_set
     }
@@ -322,6 +340,7 @@ impl App {
             asking: self.pending_ask,
         };
         let checks = Checks {
+            suggestions: Vec::new(),
             validate: checks_of(&self.checks.validate),
             polish: checks_of(&self.checks.polish),
             bulk: (self.bulk_shown()).map(|(what, started, of, stop)| Bulk {

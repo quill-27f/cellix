@@ -43,6 +43,8 @@ pub(super) struct Part {
     resolved: bool,
     kind: Option<&'static str>,
     changes: Option<u32>,
+    /// File, revision and count behind the displayed Next and bulk buttons.
+    suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
     lit: Option<u32>,
     pub(super) target: Option<(u32, u64)>,
     pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,
@@ -169,6 +171,7 @@ impl Part {
             lit: self.lit,
             kind: self.kind,
             changes: self.changes,
+            suggestions: self.suggestions.map(|(_, _, count)| (count, None)),
             compact,
             edge: edge(area, measure),
             quick: measure
@@ -263,6 +266,15 @@ impl Window {
             return;
         };
         let file = path(self, replica);
+        self.comments.suggestions = self.file().and_then(|id| {
+            let doc = replica.doc(id).filter(|d| d.known)?;
+            let &(_, count) = shown
+                .checks
+                .suggestions
+                .iter()
+                .find(|&&(file, _)| file == id)?;
+            Some((id, doc.head.revision, count as usize))
+        });
         self.comments.recipient = self.comment_recipient(replica, shown);
         let hint = if self.comments.undo_keys && self.comments.writing.is_none() {
             self.bindings
@@ -624,6 +636,17 @@ impl Window {
         self.menu = Some(menu);
     }
 
+    fn focus_comment_file(&mut self, replica: &Replica) {
+        self.comments.undo_keys = false;
+        self.comments.target = None;
+        self.side.focused = false;
+        if self.compact() {
+            self.close_comments(replica);
+        }
+        self.clear_carets();
+        self.suggesting = None;
+    }
+
     fn press_comment(
         &mut self,
         replica: &Replica,
@@ -677,6 +700,31 @@ impl Window {
             Some(hit @ (Press::Ask(_) | Press::Check | Press::SendAll)) => {
                 return self.ask_on_card(replica, shown, hit, (x as u16, y as u16 + 1));
             }
+            Some(hit @ (Press::AcceptAll | Press::RejectAll | Press::NextSuggestion)) => {
+                let Some((id, revision, _)) = self.comments.suggestions else {
+                    return Vec::new();
+                };
+                if self.file() != Some(id)
+                    || self.pending() != 0
+                    || self.opening.is_some()
+                    || replica
+                        .doc(id)
+                        .is_none_or(|d| !d.known || d.head.revision != revision)
+                {
+                    self.said = Some("Check the suggestions again after the file updates".into());
+                    return Vec::new();
+                }
+                let step = if hit == Press::NextSuggestion {
+                    cellix_wire::state::CaretStep::StepChange { forward: true }
+                } else {
+                    cellix_wire::state::CaretStep::SettleChange {
+                        accept: hit == Press::AcceptAll,
+                        all: true,
+                    }
+                };
+                self.focus_comment_file(replica);
+                return self.caret_step(replica, step);
+            }
             Some(hit @ (Press::Apply(id) | Press::AcceptRewrite(id) | Press::Decline(id))) => {
                 let Some(card) = shown.card(id) else {
                     return Vec::new();
@@ -710,14 +758,7 @@ impl Window {
                     self.said = Some("Wait for the file before applying a rewrite".into());
                     return Vec::new();
                 }
-                self.comments.undo_keys = false;
-                self.comments.target = None;
-                self.side.focused = false;
-                if self.compact() {
-                    self.close_comments(replica);
-                }
-                self.clear_carets();
-                self.suggesting = None;
+                self.focus_comment_file(replica);
                 let out = self.act_on(
                     replica,
                     document,

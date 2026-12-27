@@ -11008,3 +11008,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The first visual check found a long rewrite left its closing marks offscreen with a misleading caret. Reproduced it with double-width characters. Each pane now scrolls horizontally in cells and uses the same grapheme positions for text, clicks and caret placement.
 - The file-drop test assumed column zero stayed visible after a long paste. It now checks the caret between the path and the original text, brings the start back with Home, steps right and checks that dropping at column zero still inserts before the entire line.
 - Passed 70 focused tests, 118 state window tests, 15 wire goldens and Clippy. Reviewed 22 scenes. All five new Air marks were link underlines. Windows compilation and verify passed for suggestion cards (3,945 features). Run both here. Next are Next, Accept All and Reject All for changes in the document.
+
+## 2026-12-28 · Decide the document's suggestions from Comments (#449)
+
+- Wire 1.77 counts existing suggestions independently of whether new edits are tracked. Next moves the caret in this window. Accept All and Reject All work on its document revision and can be undone. An old press cannot change another window's newer text.
+- The first tour lost the suggestion number between mouse down and mouse up. A test with a server reply before release reproduced it. Finishing a click or moving the pointer now leaves the result visible.
+- Passed 72 focused tests, 15 wire goldens and Clippy. Reviewed nine scenes. The five new Air marks are link underlines. Windows compilation and verify passed for rewrites (3,951 features). Run both here. Next are selection and the context menu on comment cards.

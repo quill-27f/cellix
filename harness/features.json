@@ -27874,5 +27874,26 @@
     "title": "Reveal the end of a long rewrite and hit the intended character across double-width text (#449)",
     "test": "a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable",
     "passes": true
+  },
+  {
+    "id": "state-comment-next-suggestion",
+    "milestone": 17,
+    "title": "Step through existing suggestions from Comments in this window while tracking is off (#449)",
+    "test": "the_state_comments_pane_steps_through_existing_suggestions_with_tracking_off",
+    "passes": true
+  },
+  {
+    "id": "state-comment-decide-suggestions",
+    "milestone": 17,
+    "title": "Accept or reject all changes including marked rewrites from Comments, then undo (#449)",
+    "test": "either_bulk_decision_in_state_comments_settles_rewrites_and_can_be_undone",
+    "passes": true
+  },
+  {
+    "id": "state-comment-decide-stale",
+    "milestone": 17,
+    "title": "Refuse to decide all suggestions after another window changes the document (#449)",
+    "test": "a_state_comment_bulk_button_cannot_decide_newer_changes_in_the_same_document",
+    "passes": true
   }
 ]

@@ -1073,6 +1073,10 @@ fn golden_program() -> Vec<Either> {
             through: 28,
             objects: vec![Object::Comments(Box::new(cellix_wire::comments::Shown {
                 revision: 1,
+                checks: cellix_wire::comments::Checks {
+                    suggestions: vec![(17, 2)],
+                    ..Default::default()
+                },
                 threads: vec![cellix_wire::comments::Card {
                     revision: 1,
                     thread: cellix_wire::review::threads::Thread {

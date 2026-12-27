@@ -2375,3 +2375,86 @@ fn a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable() {
     settle(&mut core, &mut [&mut a]);
     assert!(a.grid.row_text(y).contains("{~~one~>"));
 }
+
+#[test]
+fn the_state_comments_pane_steps_through_existing_suggestions_with_tracking_off() {
+    let (_dir, mut core) = core_with(&[("notes.md", "Intro {--before--}{++after++}\n")]);
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    assert!(a.state.replica.shell.tracked.is_empty());
+    assert!(a.grid.text().contains("2 suggestions"), "{}", a.grid.text());
+    for place in ["1 of 2", "2 of 2"] {
+        let (x, y) = (0..a.grid.height())
+            .find_map(|y| {
+                let row = a.grid.row_text(y);
+                row.find("Next").map(|at| (row[..at].chars().count(), y))
+            })
+            .expect("Next suggestion button");
+        // On a fast link the reply arrives while the mouse is still down.
+        for kind in [
+            cellix_wire::MouseKind::Left,
+            cellix_wire::MouseKind::Up,
+            cellix_wire::MouseKind::Move,
+        ] {
+            a.input(cellix_wire::Input::Mouse {
+                kind,
+                x: x as f32 + 1.5,
+                y: f32::from(y) + 0.5,
+                steps: 1,
+                mods: Default::default(),
+            });
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert!(a.grid.text().contains(place), "{kind:?}\n{}", a.grid.text());
+        }
+    }
+    assert!(b.grid.text().contains("Col 1"), "{}", b.grid.text());
+    panel(&mut a, cellix_input::Command::AcceptChange);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.md"), "Intro {--before--}after\n");
+    assert!(b.grid.text().contains("1 suggestion"));
+}
+
+#[test]
+fn either_bulk_decision_in_state_comments_settles_rewrites_and_can_be_undone() {
+    for (choice, want) in [("Accept All", "début"), ("Reject All", "one")] {
+        let (_dir, mut core) = rewrite_example();
+        let mut a = comments_window(&mut core);
+        let mut b = comments_window(&mut core);
+        press_word(&mut a, "Apply as");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        press_word(&mut b, choice);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(
+            buffer_text(&core, "notes.md"),
+            format!("{want}\ntwo\nthree\n"),
+            "{}",
+            b.grid.text()
+        );
+        assert!(!a.grid.text().contains("Accept All"));
+        b.key(cellix_wire::Key::Char('z'), true);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(
+            buffer_text(&core, "notes.md"),
+            "{~~one~>début~~}\ntwo\nthree\n"
+        );
+        assert!(a.grid.text().contains("Accept All"));
+    }
+}
+
+#[test]
+fn a_state_comment_bulk_button_cannot_decide_newer_changes_in_the_same_document() {
+    for choice in ["Accept All", "Reject All"] {
+        let (_dir, mut core) = core_with(&[("notes.md", "First {++one++} and {--two--}.\n")]);
+        let mut a = comments_window(&mut core);
+        let mut b = comments_window(&mut core);
+        b.typed("New ");
+        settle(&mut core, &mut [&mut b]);
+        press_word(&mut a, choice);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(
+            buffer_text(&core, "notes.md"),
+            "New First {++one++} and {--two--}.\n"
+        );
+        assert!(a.grid.text().contains("2 suggestions"));
+    }
+}

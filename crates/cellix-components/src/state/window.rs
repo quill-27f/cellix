@@ -1471,18 +1471,23 @@ impl Window {
         input: &Input,
         measure: &dyn Measure,
     ) -> Vec<Out> {
-        self.said = None;
+        // A fast reply can arrive between press and release. Finishing
+        // the click or moving the pointer must leave its result readable.
+        let passive = matches!(
+            input,
+            Input::Mouse {
+                kind: MouseKind::Move | MouseKind::Up,
+                ..
+            }
+        );
+        if !passive {
+            self.said = None;
+        }
         self.lay_out();
-        if (self.definition.is_some()
-            || self.project.target.is_some()
-            || self.comments.target.is_some())
-            && !matches!(
-                input,
-                Input::Mouse {
-                    kind: MouseKind::Move | MouseKind::Up,
-                    ..
-                }
-            )
+        if !passive
+            && (self.definition.is_some()
+                || self.project.target.is_some()
+                || self.comments.target.is_some())
         {
             self.definition = None;
             if self.project.target.take().is_some() || self.comments.target.take().is_some() {

@@ -35,6 +35,7 @@ pub(crate) struct CommentsLink {
     addressed: bool,
     suggested: bool,
     rewrites: bool,
+    counts: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -75,6 +76,7 @@ impl CommentsLink {
             addressed: minor >= comments::ADDRESSED_SINCE,
             suggested: minor >= comments::SUGGESTED_SINCE,
             rewrites: minor >= comments::REWRITE_SINCE,
+            counts: minor >= comments::CHANGE_COUNT_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
@@ -262,6 +264,9 @@ impl CommentsLink {
     }
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
+        if self.counts {
+            shown.checks.suggestions = app.state_suggestion_counts();
+        }
         shown.pictures = self.pictures.show(app);
         shown.inspection = self.pictures.inspection();
         if !self.checks

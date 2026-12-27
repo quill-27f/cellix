@@ -1459,6 +1459,11 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-changes", [*cards, ["until", "2 suggestions"]], "148x44", DARK),
+        ("50-state-changes-compact", [*cards, ["until", "Reject All"]], "64x34", DARK),
+        ("50-state-changes-next", [*cards, ["click", *ON("Next")], ["until", "Ln 4, Col 15"], ["until", "Suggestion 2 of 2"]], "148x44", "eff1f5"),
+        ("50-state-changes-accept", [*cards, ["click", *ON("Accept All")], ["gone", "Reject All"], ["until", "Morning Field notes"]], "148x44", DARK),
+        ("50-state-changes-reject", [*cards, ["click", *ON("Reject All")], ["gone", "Accept All"], ["until", "very still."]], "148x44", DARK),
         ("50-state-rewrite", [*cards, ["until", "Accept Rewrite"]], "148x44", DARK),
         ("50-state-rewrite-compact", [*cards, ["click", *ON("What time")], ["until", "Accept Rewrite"]], "64x34", DARK),
         ("50-state-rewrite-apply", [*cards, ["click", *ON("Apply as")], ["until", "Applied the rewrite"]], "148x44", "eff1f5"),
@@ -1541,7 +1546,10 @@ pub struct Full;
         place = f"{scratch}/{name}"
         os.makedirs(f"{place}/.cellix", exist_ok=True)
         with open(f"{place}/report.md", "w") as f:
-            f.write("Field notes\n\nWe reached the bridge after sunrise.\nThe canal was still.\n")
+            if name.startswith("50-state-changes"):
+                f.write("{++Morning ++}Field notes\n\nWe reached the bridge after sunrise.\nThe canal was {--very --}still.\n")
+            else:
+                f.write("Field notes\n\nWe reached the bridge after sunrise.\nThe canal was still.\n")
         first = {"id": 1, "file": "report.md", "line": 3, "quote": "after sunrise",
                  "text": "What time did we get there?", "resolved": False}
         if name.startswith(("50-state-picture-list", "50-state-picture-filter", "50-state-picture-picked")):

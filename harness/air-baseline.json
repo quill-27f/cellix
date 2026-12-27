@@ -1280,6 +1280,21 @@
   "50-state-addressed-undo": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-changes": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-changes-accept": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-changes-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-changes-next": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-changes-reject": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-check-picker": {
     "'Check the name against https://example.com/map' above a line": 0,
     "'Open Gemini CLI' left of a line": 0

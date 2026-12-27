@@ -7012,6 +7012,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   Each unwrapped editor remembers the horizontal offset in cells for each
   file. The caret and mouse use the same positions as the rendered graphemes.
   A wide glyph across the left edge leaves a space beside the first whole glyph.
+  On 1.77 Comments shows the number of suggestions in the document even
+  with tracking off. Next moves only this window's caret. Accept All and
+  Reject All use the revision on display and make one undoable edit.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

@@ -41,6 +41,7 @@ pub const BROWSE_SINCE: u16 = 73;
 pub const ADDRESSED_SINCE: u16 = 74;
 pub const SUGGESTED_SINCE: u16 = 75;
 pub const REWRITE_SINCE: u16 = 76;
+pub const CHANGE_COUNT_SINCE: u16 = 77;
 
 /// Project-relative names returned only to the window opening the picker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -307,6 +308,9 @@ pub struct Bulk {
 /// What runs on comments: which a card says is "Polishing…", and waits on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Checks {
+    /// Document and number of open suggestions. Omit documents without changes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub suggestions: Vec<(crate::state::ObjectId, u32)>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub validate: Vec<Check>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
