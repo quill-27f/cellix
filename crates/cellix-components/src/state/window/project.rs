@@ -45,6 +45,7 @@ impl Window {
             self.said = Some("Update the server to search the project".into());
             return Vec::new();
         }
+        self.clear_carets();
         let out = self.close_find(replica);
         self.side.focused = false;
         self.project.shown = true;

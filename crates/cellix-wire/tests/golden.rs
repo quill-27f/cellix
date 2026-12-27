@@ -1013,6 +1013,38 @@ fn golden_program() -> Vec<Either> {
                 }],
             })],
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 27,
+            target: 42,
+            revision: 7,
+            action: Action::Carets {
+                from: cellix_wire::state::CaretsFrom::Selection { anchor: 2, head: 5 },
+                step: cellix_wire::state::CaretStep::Next,
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 27,
+            seq: 28,
+            through: 27,
+            changes: vec![Change::Carets(cellix_wire::state::Carets {
+                id: 42,
+                serial: 27,
+                revision: 7,
+                primary: 1,
+                spans: vec![
+                    cellix_wire::state::Match {
+                        from: (0, 2),
+                        to: (0, 5),
+                    },
+                    cellix_wire::state::Match {
+                        from: (1, 0),
+                        to: (1, 3),
+                    },
+                ],
+            })],
+        })),
     ]
 }
 

@@ -5463,3 +5463,38 @@ fn the_tree_never_pushes_a_focused_terminal_offscreen_or_its_typing_into_a_file(
         );
     }
 }
+
+#[test]
+fn syntax_colours_leave_a_secondary_caret_legible_in_both_themes() {
+    use cellix_wire::state::{Run, Token};
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("// hello\nnext\n");
+        f.window.theme = theme;
+        f.batch(
+            0,
+            vec![Change::Colours {
+                id: A,
+                revision: 1,
+                lines: vec![(
+                    0,
+                    vec![Run {
+                        start: 0,
+                        end: 8,
+                        token: Token::Comment,
+                    }],
+                )],
+            }],
+        );
+        let pane = &mut f.window.panes[0];
+        pane.place((1, 0), false);
+        pane.additional.push(((0, 0), (0, 0)));
+        f.draw();
+        let y = (0..f.grid.height())
+            .find(|y| f.grid.row_text(*y).contains("// hello"))
+            .unwrap();
+        let x = f.grid.row_text(y).find("// hello").unwrap() as u16;
+        let cursor = f.grid.cell(x, y).style;
+        assert_eq!((cursor.fg, cursor.bg), (theme.text.bg, theme.accent));
+        assert_ne!(cursor.fg, f.grid.cell(x + 1, y).style.fg);
+    }
+}

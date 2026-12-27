@@ -633,7 +633,29 @@
     "'Runs' right of a line": 0
   },
   "21-selection": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
+  },
+  "21-state-carets": {
+    "'//! A bounded queue.' below a line": 2,
+    "'//! A bounded queue.' left of a line": 5,
+    "'//! A bounded queue.' right of a line": 2
+  },
+  "21-state-carets-typed": {
+    "'// //! A bounded queue.' below a line": 2,
+    "'// //! A bounded queue.' left of a line": 5,
+    "'// //! A bounded queue.' right of a line": 2
+  },
+  "21-state-selection": {
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'pub fn new(limit: usize) -> Self {' right of a line": 2
+  },
+  "21-state-selection-all": {
+    "'Self { items: VecDeque::new(), limit }' right of a line": 2,
+    "'pub fn new(limit: usize) -> Self {' right of a line": 2
+  },
+  "21-state-selection-typed": {
+    "'pub fn new(limit: usize) -> Queue {' left of a line": 4,
+    "'pub fn new(limit: usize) -> Queue {' right of a line": 7
   },
   "210-compass-research-narrow": {
     "'recorded yet.' right of a line": 0,

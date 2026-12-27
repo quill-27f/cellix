@@ -9,19 +9,12 @@ use cellix_input::{Command, Key, KeyEvent, Mods, simple_keymap};
 use crate::commands::{COMMANDS, bare, goes_by, keys_of};
 
 /// Commands that have keys but no row in the palette, which the page lists too.
-const KEYS_ONLY: [(&str, Command); 17] = [
+const KEYS_ONLY: [(&str, Command); 13] = [
     ("View: Show All Commands", Command::CommandPalette),
     ("Navigate: Go to File", Command::QuickOpen),
     ("Edit: Copy", Command::Copy),
     ("Edit: Cut", Command::Cut),
     ("Edit: Paste", Command::Paste),
-    (
-        "Edit: Add Selection to Next Find Match",
-        Command::SelectNextMatch,
-    ),
-    ("Edit: Select All Occurrences", Command::SelectAllMatches),
-    ("Edit: Add Cursor Above", Command::AddCursorAbove),
-    ("Edit: Add Cursor Below", Command::AddCursorBelow),
     ("Edit: Move Line Down", Command::MoveLineDown),
     ("Edit: Delete Line", Command::DeleteLine),
     ("Edit: Insert Line Below", Command::InsertLineBelow),

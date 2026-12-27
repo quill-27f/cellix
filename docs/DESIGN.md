@@ -6916,6 +6916,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   checks the exact line in the open document. Replace All is an explicit
   action and follows the same dirty-file and read-only rules as on frames.
   A resync may repeat a search and never repeats a replacement.
+- Multiple selections (1.62) start with a selection in a specific revision.
+  Ctrl+D, Select All Occurrences and Add Cursor work across unwatched lines.
+  Each step names the preceding action from that connection, so fast typing
+  keeps its order. Changes from another writer invalidate the whole selection.
+  Each edit is one undo step. The server sends the primary index and sorted
+  ranges. The pane draws secondary cursors in cells and shows their count.
+  A window may have up to 10,000 selections with up to 8 MiB of input across
+  them per edit.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

@@ -72,6 +72,7 @@ impl Window {
             self.said = Some("This server can't find in files".into());
             return Vec::new();
         }
+        self.clear_carets();
         self.project.panel.focus = None;
         let selected = (self.panes[self.focus].selection())
             .and_then(|(from, to)| Self::text_of(&self.shown(replica, id)?, from, to))

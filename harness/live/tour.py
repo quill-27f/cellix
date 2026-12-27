@@ -5573,6 +5573,17 @@ with scene_home.tour_root(binary) as made:
     shoot("138-welcome-recent", [], size="150x44", cwd=fresh, env={"XDG_CACHE_HOME": recent_cache})
     shoot("20-prompt", [["right", 12, 2], ["click", *ON("New File")]])
     shoot("21-selection", [["double", *ON("Self {")], ["keys", CTRL("d")]], CODE_FILE)
+    selected = [["double", *ON("Self {")], ["keys", CTRL("d")], ["until", "2 selections"]]
+    all_matches = [["double", *ON("Self {")], *command("Select All Occurrences", F1), ["until", "selections"]]
+    added = [*command("Add Cursor Below", F1), ["until", "2 selections"]]
+    for name, keys, extra in [
+        ("21-state-selection", selected, {}),
+        ("21-state-selection-all", all_matches, {"background": "eff1f5"}),
+        ("21-state-selection-typed", [*selected, ["keys", "Queue"], ["until", "Queue {"]], {}),
+        ("21-state-carets", added, {"size": "64x30"}),
+        ("21-state-carets-typed", [*added, ["keys", "// "], ["wait", 0.4]], {}),
+    ]:
+        shoot(name, keys, CODE_FILE, env={"CELLIX_STATE": "on"}, **extra)
     shoot("22-narrow", [], CODE_FILE, size="64x30")
     shoot("23-narrow-menu", [["right", 20, 10]], PAGE_FILE, size="64x30")
     shoot("24-light-page", [], PAGE_FILE, background="eff1f5")

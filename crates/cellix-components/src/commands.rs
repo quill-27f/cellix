@@ -12,6 +12,10 @@ pub fn keys_of(command: Command) -> Option<&'static str> {
         Command::Undo => "Ctrl+Z",
         Command::Redo => "Ctrl+Y",
         Command::SelectAll => "Ctrl+A",
+        Command::SelectNextMatch => "Ctrl+D",
+        Command::SelectAllMatches => "Ctrl+Shift+L",
+        Command::AddCursorAbove => "Ctrl+Alt+Up",
+        Command::AddCursorBelow => "Ctrl+Alt+Down",
         Command::CloseTab => "Ctrl+W",
         Command::FindInFile => "Ctrl+F",
         Command::NextLayout => "Ctrl+Alt+L",
@@ -76,11 +80,18 @@ pub fn command_alias(command: Command) -> Option<&'static str> {
 
 /// Every command the palette can list, as its category and its name. The list is shown by
 /// title, so a category's commands stand together.
-pub const COMMANDS: [(&str, Command); 193] = [
+pub const COMMANDS: [(&str, Command); 197] = [
     ("File: Save", Command::Save),
     ("Edit: Undo", Command::Undo),
     ("Edit: Redo", Command::Redo),
     ("Edit: Select All", Command::SelectAll),
+    (
+        "Edit: Add Selection to Next Find Match",
+        Command::SelectNextMatch,
+    ),
+    ("Edit: Select All Occurrences", Command::SelectAllMatches),
+    ("Edit: Add Cursor Above", Command::AddCursorAbove),
+    ("Edit: Add Cursor Below", Command::AddCursorBelow),
     ("View: Close Tab", Command::CloseTab),
     ("View: Next Tab", Command::NextTab),
     ("View: Previous Tab", Command::PreviousTab),
@@ -321,11 +332,15 @@ pub const COMMANDS: [(&str, Command); 193] = [
 /// Each palette command's name on the state route (#115): given once and kept, whatever its
 /// title becomes, so a window and a server of other versions agree on what it names. A new
 /// command takes a new id, and an id is never given to another command.
-pub const IDS: [(&str, Command); 193] = [
+pub const IDS: [(&str, Command); 197] = [
     ("save", Command::Save),
     ("undo", Command::Undo),
     ("redo", Command::Redo),
     ("select_all", Command::SelectAll),
+    ("select_next_match", Command::SelectNextMatch),
+    ("select_all_matches", Command::SelectAllMatches),
+    ("add_cursor_above", Command::AddCursorAbove),
+    ("add_cursor_below", Command::AddCursorBelow),
     ("close_tab", Command::CloseTab),
     ("next_tab", Command::NextTab),
     ("previous_tab", Command::PreviousTab),

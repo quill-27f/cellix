@@ -76511,7 +76511,18 @@ while True:
         for _ in 0..2 {
             app.run(Command::SelectNextMatch);
         }
-        assert_eq!(app.editors[0].selections.len(), 3);
+        let grid = screen(&app);
+        let (x, y) = find(&grid, "cat and cat and cat");
+        for start in [0, 8, 16] {
+            for at in start..start + 3 {
+                assert_eq!(
+                    grid.cell(x + at, y).style.bg,
+                    Theme::default().selection,
+                    "{}",
+                    grid.text()
+                );
+            }
+        }
         typed(&mut app, "dog");
         assert_eq!(app.active_text().unwrap(), "dog and dog and dog\n");
     }

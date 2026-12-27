@@ -81,6 +81,46 @@ pub const STEP_PROBLEM_SINCE: u16 = 59;
 pub const DEFINITION_SINCE: u16 = 60;
 /// Tagged results of a window's own workspace search.
 pub const PROJECT_SEARCH_SINCE: u16 = 61;
+/// Multiple selections in the requesting window only.
+pub const CARETS_SINCE: u16 = 62;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaretsFrom {
+    /// Byte positions in the revision of the action.
+    Selection { anchor: u64, head: u64 },
+    /// A fast typist can continue a selection before its reply arrives.
+    After(u64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CaretStep {
+    Next,
+    All,
+    Above,
+    Below,
+    Insert(String),
+    Clipboard {
+        cut: bool,
+    },
+    Delete {
+        forward: bool,
+    },
+    Move {
+        key: crate::Key,
+        ctrl: bool,
+        extend: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Carets {
+    pub id: ObjectId,
+    pub serial: u64,
+    pub revision: u64,
+    pub primary: u32,
+    /// Anchor to head, sorted in document order. Columns count characters.
+    pub spans: Vec<Match>,
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectQuery {
@@ -550,6 +590,7 @@ pub enum Change {
         placed: Vec<program::Placed>,
     },
     /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.30).
+    /// Also used for a window's own multiple selection copy or cut (1.62).
     Copy { id: ObjectId, text: String },
     /// How lines of a document are coloured at `revision`, as the server's highlighter reads
     /// the whole file: each line's runs, by byte within the line (1.31).
@@ -562,6 +603,8 @@ pub enum Change {
     Compass(Box<crate::compass::Shown>),
     /// Only to the window which asked (1.61).
     ProjectResults(ProjectResults),
+    /// Multiple selections after the last operation in the batch (1.62).
+    Carets(Carets),
     /// Answer to this connection's Go to Definition request (1.60).
     Definition {
         serial: u64,
@@ -820,6 +863,11 @@ pub enum Action {
         seen: Box<Plan>,
         decision: PlanDecision,
         ms: u32,
+    },
+    /// Begin or continue multiple selections in this connection (1.62).
+    Carets {
+        from: CaretsFrom,
+        step: CaretStep,
     },
     /// Find in Project. Replace only on an explicit All or Enter in the
     /// replace field. An empty replacement deletes matches (1.61).

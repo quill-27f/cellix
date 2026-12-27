@@ -7,6 +7,7 @@
 //! A surface of its own (a tree, a dialog, the palette) is another part beside these: it
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
+mod carets;
 mod chrome;
 mod clicks;
 mod compass;
@@ -223,6 +224,7 @@ pub struct Window {
     /// Go to Line's question, while it's asked: what's typed.
     go_to: Option<crate::field::TextBox>,
     problem: Option<problems::Walk>,
+    multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
     project: project::Project,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
@@ -347,6 +349,7 @@ impl Window {
             palette: Palette::default(),
             go_to: None,
             problem: None,
+            multiple: None,
             definition: None,
             project: project::Project::default(),
             compass: CompassPart::default(),
@@ -502,6 +505,7 @@ impl Window {
     /// The person puts a tab in front: a file still opening, or one a program's output named,
     /// doesn't take its place when the server lists it later.
     fn pick(&mut self, id: Option<ObjectId>) {
+        self.clear_carets();
         self.opening = None;
         self.going = None;
         self.set_active(id);
@@ -656,6 +660,7 @@ impl Window {
         self.found(replica, applied);
         self.suggested(replica, applied);
         self.problem_arrived(replica, applied);
+        self.take_carets(replica, applied);
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -829,6 +834,15 @@ impl Window {
             self.definition = None;
         }
         self.project.refused(reply.serial);
+        if self
+            .multiple
+            .as_ref()
+            .is_some_and(|m| m.serial == reply.serial)
+        {
+            self.clear_carets();
+            let pane = &mut self.panes[self.focus];
+            pane.place(pane.view().caret, false);
+        }
         if self.prediction.reply(reply) {
             self.said = reply.correction.clone();
             if self
@@ -1058,8 +1072,16 @@ impl Window {
             ));
         }
         let mut said = Vec::new();
+        let count;
         if let Some(words) = &self.said {
             said.push(words.as_str());
+        } else if let Some(pane) = self.panes.get(self.focus)
+            && !pane.additional.is_empty()
+            && !page
+            && !self.side.focused
+        {
+            count = format!("{} selections", pane.additional.len() + 1);
+            said.push(&count);
         }
         if !self.waiting.is_empty() {
             said.push("Waiting for the file's lines…");
@@ -1720,6 +1742,9 @@ impl Window {
     }
 
     fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+        if let Some(out) = self.caret_input(replica, input) {
+            return out;
+        }
         // The list at the caret takes its keys and presses first (1.33).
         if let Some(out) = self.suggest_input(replica, input) {
             return out;
@@ -1860,6 +1885,7 @@ impl Window {
                 self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.plan = self.plan.palette();
+                self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
                 self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
@@ -1955,8 +1981,20 @@ impl Window {
     pub fn selected_text(&self, replica: &Replica) -> Option<String> {
         let id = self.active()?;
         let doc = self.shown(replica, id)?;
-        let (from, to) = self.panes[self.focus].selection()?;
-        Self::text_of(&doc, from, to)
+        let pane = &self.panes[self.focus];
+        if pane.additional.is_empty() {
+            let (from, to) = pane.selection()?;
+            return Self::text_of(&doc, from, to);
+        }
+        let mut ranges = pane.additional.clone();
+        ranges.extend(pane.selection());
+        ranges.sort_unstable();
+        let parts: Vec<_> = ranges
+            .into_iter()
+            .filter(|(a, b)| a != b)
+            .map(|(from, to)| Self::text_of(&doc, from, to))
+            .collect::<Option<_>>()?;
+        (!parts.is_empty()).then(|| parts.join("\n"))
     }
 
     fn total(&self, replica: &Replica, pane: usize) -> u32 {

@@ -101,6 +101,8 @@ struct Searching {
     told: Option<u64>,
 }
 
+#[path = "state_carets.rs"]
+mod carets;
 #[path = "state_project.rs"]
 mod project;
 
@@ -141,6 +143,7 @@ pub(super) struct Link {
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     step_problem: bool,
+    multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
     definitions: bool,
     definition_owed: Option<DefinitionOwed>,
@@ -548,6 +551,7 @@ impl Link {
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.multiple = (minor >= cellix_wire::state::CARETS_SINCE).then(carets::Multiple::default);
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
@@ -600,6 +604,7 @@ impl Link {
             bindings: false,
             problems: false,
             step_problem: false,
+            multiple: None,
             project: None,
             definitions: false,
             definition_owed: None,
@@ -968,6 +973,12 @@ impl Link {
     fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
         let origins = &shared.origins;
         let mut changes = Vec::new();
+        if let Some((id, text)) = self.multiple.as_mut().and_then(|m| m.copied.take()) {
+            changes.push(Change::Copy { id, text });
+        }
+        if let Some(reply) = self.multiple.as_mut().and_then(|m| m.reply.take()) {
+            changes.push(Change::Carets(reply));
+        }
         if let Some(results) = self.project.as_mut().and_then(project::Search::poll) {
             changes.push(Change::ProjectResults(results));
         }
@@ -1391,6 +1402,15 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Carets { from, step }
+                if self.multiple.is_some() && self.shows.over().is_none() =>
+            {
+                self.multiple
+                    .as_mut()
+                    .unwrap()
+                    .apply(app, &act, from, step)
+                    .map_err(|why| (Outcome::Conflict, why))
+            }
             Action::SearchProject { query, replace } if self.project.is_some() && id == SHELL => {
                 if replace.is_some() && (query.text.is_empty() || self.shows.over().is_some()) {
                     Err((
@@ -1553,6 +1573,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::Carets { .. }
             | Action::SearchProject { .. }
             | Action::Definition { .. }
             | Action::StepProblem { .. }

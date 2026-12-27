@@ -592,6 +592,7 @@ pub struct Applied {
     pub copies: Vec<(ObjectId, String)>,
     pub plan_machines: Option<PlanMachines>,
     pub problem: Option<ProblemStep>,
+    pub carets: Option<cellix_wire::state::Carets>,
     pub project_results: Option<cellix_wire::state::ProjectResults>,
     pub definition: Option<(u64, Result<cellix_wire::state::Definition, String>)>,
     /// The Settings page came, changed or went (1.37).
@@ -1165,6 +1166,7 @@ impl Replica {
                 Change::Problem { serial, found } => {
                     applied.problem = Some(ProblemStep { serial, found })
                 }
+                Change::Carets(positions) => applied.carets = Some(positions),
                 Change::ProjectResults(found) => applied.project_results = Some(found),
                 Change::Definition { serial, result } => {
                     applied.definition = Some((serial, result))

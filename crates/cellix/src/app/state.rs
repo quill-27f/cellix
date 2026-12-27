@@ -550,6 +550,23 @@ impl App {
         Ok(())
     }
 
+    /// Apply all the window's ranges as one undo step. Keep the shared
+    /// editor's own selections in place, as for a single state edit.
+    pub(crate) fn state_caret_edit(
+        &mut self,
+        id: ObjectId,
+        edits: &[(usize, usize, String)],
+    ) -> Result<(), String> {
+        let index = self.state_index(id).ok_or("That file was closed")?;
+        self.state_in_view(index)?;
+        let editor = &mut self.editors[index];
+        if editor.buffer.read_only || editor.pdf.is_some() {
+            return Err(format!("{} is read only", editor.title()));
+        }
+        editor.buffer.edit_ranges(&mut editor.selections, edits);
+        Ok(())
+    }
+
     /// Find's Replace in document `id` (1.39), as the frame route's bar replaces: where `query`
     /// matches with `options`, the words become `with`, a regular expression's groups put in.
     /// `only`, bytes from and to as they are now, is replaced only where the query still

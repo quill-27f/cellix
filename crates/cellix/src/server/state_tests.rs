@@ -1532,8 +1532,8 @@ fn an_app_tests_command_takes_the_windows_own_path_on_the_state_route() {
 #[should_panic(expected = "a state window has no way to run")]
 fn a_command_a_state_window_lacks_fails_an_app_test_on_the_state_route() {
     let (_dir, mut app, _grid) = routed("code.rs", "word\n");
-    // Ctrl+D waits for more than one caret (#192).
-    app.run(Command::SelectNextMatch);
+    // A command still unavailable on the state route.
+    app.run(Command::InsertLineAbove);
 }
 
 /// The App suite's state route attaches its window as a window of this version attaches, with
@@ -1848,4 +1848,149 @@ fn the_project_search_budget_counts_every_copy_of_a_long_line() {
     assert!(limited);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].text, line);
+}
+
+fn caret_chord(key: Key) -> Input {
+    Input::Key {
+        key,
+        mods: Mods {
+            ctrl: true,
+            shift: matches!(key, Key::Char(_)),
+            alt: matches!(key, Key::Up | Key::Down),
+            ..Default::default()
+        },
+        repeat: false,
+    }
+}
+
+#[test]
+fn a_state_window_can_type_ahead_of_its_multiple_selection_replies() {
+    let (_dir, mut core) = core_with(&[("notes.txt", "cat café cat\ncat\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    let mut b = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    // Nothing has been delivered back when the last letter is typed.
+    for _ in 0..3 {
+        a.key(Key::Char('d'), true);
+    }
+    a.typed("dog");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "dog café dog\ndog\n"
+    );
+    assert!(a.grid.text().contains("3 selections"), "{}", a.grid.text());
+    assert!(!b.grid.text().contains("3 selections"));
+    assert!(b.state.window.selected_text(&b.state.replica).is_none());
+    a.key(Key::Backspace, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "do café do\ndo\n"
+    );
+    a.key(Key::Esc, false);
+    a.typed("t");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "do café do\ndot\n"
+    );
+}
+
+#[test]
+fn add_cursor_clamps_to_short_lines_and_select_all_matches_is_one_undo_step() {
+    let (_dir, mut core) = core_with(&[("notes.txt", "🐾cat\r\nx\r\ncat\r\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    a.key(Key::Right, false);
+    a.input(caret_chord(Key::Char('l')));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("2 selections"), "{}", a.grid.text());
+    a.input(Input::Text("row\nnext".into()));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "🐾row\r\nnext\r\nx\r\nrow\r\nnext\r\n"
+    );
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "🐾cat\r\nx\r\ncat\r\n"
+    );
+    a.key(Key::Home, true);
+    a.key(Key::End, false);
+    a.input(caret_chord(Key::Down));
+    a.input(caret_chord(Key::Up));
+    a.typed("!");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "🐾!cat!\r\nx!\r\ncat\r\n"
+    );
+}
+
+#[test]
+fn a_second_window_edit_refuses_a_stale_multiple_replacement_as_a_whole() {
+    let (_dir, mut core) = core_with(&[("notes.txt", "one and one\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    let mut b = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    a.input(caret_chord(Key::Char('l')));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("2 selections"));
+    b.typed("X");
+    settle(&mut core, &mut [&mut b]);
+    // A hasn't read the change yet and is still looking at two selections.
+    a.typed("oops");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "Xone and one\n"
+    );
+    assert!(a.grid.text().contains("File changed"), "{}", a.grid.text());
+    assert!(!a.grid.text().contains("2 selections"));
+}
+
+#[test]
+fn escape_leaves_the_last_added_caret_in_charge_after_typing() {
+    let (_dir, mut core) = core_with(&[("notes.txt", "a\nb\n")]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    a.key(Key::Down, false);
+    a.input(caret_chord(Key::Up));
+    a.typed("X");
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Esc, false);
+    a.typed("Y");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(core.app().state_buffer(id).unwrap().text(), "XYa\nXb\n");
+}
+
+#[test]
+fn copying_and_cutting_multiple_matches_includes_unwatched_lines_in_that_window_only() {
+    let source = format!("cat\n{}cat\n", "line\n".repeat(900));
+    let (_dir, mut core) = core_with(&[("notes.txt", &source)]);
+    let mut a = StateClient::attach(&mut core, (100, 25));
+    let mut b = StateClient::attach(&mut core, (100, 25));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    assert!(a.state.replica.doc(id).unwrap().line(901).is_none());
+    a.input(caret_chord(Key::Char('l')));
+    a.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(a.copied, ["cat\ncat"]);
+    assert_eq!(core.app().state_buffer(id).unwrap().text(), source);
+    a.key(Key::Char('x'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(a.copied, ["cat\ncat", "cat\ncat"]);
+    assert!(b.copied.is_empty());
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        source.replace("cat", "")
+    );
 }

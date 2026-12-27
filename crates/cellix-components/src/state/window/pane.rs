@@ -41,6 +41,8 @@ pub struct Pane {
     /// The document it shows.
     pub doc: Option<ObjectId>,
     views: HashMap<ObjectId, DocView>,
+    /// Secondary ranges of this pane's active document, in source order.
+    pub(super) additional: Vec<(Place, Place)>,
     /// Where it was last drawn, and where its text starts and ends.
     area: Rect,
     text_left: u16,
@@ -395,8 +397,11 @@ impl Pane {
                         let column = after;
                         let at = byte + at;
                         after += glyph.chars().count();
-                        let chosen = selection
-                            .is_some_and(|(a, b)| (line, column) >= a && (line, column) < b);
+                        let here = (line, column);
+                        let extra = self.additional.partition_point(|(start, _)| *start <= here);
+                        let secondary = extra.checked_sub(1).map(|i| self.additional[i]);
+                        let chosen = selection.is_some_and(|(a, b)| here >= a && here < b)
+                            || secondary.is_some_and(|(_, end)| here < end);
                         let mut s = if chosen { chosen_style } else { line_style };
                         let place = (line, column as u32);
                         let on = match found.iter().find(|(m, _)| m.from <= place && place < m.to) {
@@ -415,6 +420,10 @@ impl Pane {
                         while runs.next_if(|r| r.end <= at).is_some() {}
                         if let Some(run) = runs.peek().filter(|r| r.start <= at) {
                             s.fg = token_colour(theme, run.token);
+                        }
+                        if secondary == Some((here, here)) && focused && keys {
+                            s.bg = theme.accent;
+                            s.fg = theme.text.bg;
                         }
                         if let Some(wrap) = &mut self.wrapped {
                             if view.caret.0 == line && (column..after).contains(&view.caret.1) {
@@ -437,6 +446,23 @@ impl Pane {
                         if x >= right {
                             break;
                         }
+                    }
+                    if focused
+                        && keys
+                        && x < right
+                        && end == usize::MAX
+                        && self
+                            .additional
+                            .binary_search(&((line, after), (line, after)))
+                            .is_ok()
+                    {
+                        grid.fill(
+                            Rect::new(x, y, 1, 1),
+                            Style {
+                                bg: theme.accent,
+                                ..line_style
+                            },
+                        );
                     }
                     if let Some(wrap) = &mut self.wrapped {
                         if view.caret == (line, after) && end == usize::MAX {

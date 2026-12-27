@@ -113,6 +113,7 @@ pub struct Palette {
     pub review: bool,
     pub(super) plan: bool,
     pub(super) ports: bool,
+    pub(super) carets: bool,
     pub(super) project: bool,
     pub(super) definition: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
@@ -138,6 +139,7 @@ impl Palette {
         let lists = |command| {
             offered(command, self.settings, self.review, self.setup)
                 || (self.ports && command == Command::ShowPorts)
+                || (self.carets && super::carets::command(command).is_some())
                 || (self.project
                     && matches!(command, Command::FindInProject | Command::ReplaceInProject))
                 || (self.definition && command == Command::GoToDefinition)
@@ -424,6 +426,10 @@ impl Window {
             self.said = Some("The plan changed. Check it again".into());
             return Vec::new();
         }
+        // An unrelated palette action can move the primary independently.
+        if super::carets::command(command).is_none() {
+            self.clear_carets();
+        }
         self.run_command(replica, command).unwrap_or_default()
     }
 
@@ -434,6 +440,14 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if let Some(step) = super::carets::command(command)
+            && replica.minor >= cellix_wire::state::CARETS_SINCE
+        {
+            if let Some(out) = self.kept_from_file(replica, command) {
+                return Some(out);
+            }
+            return Some(self.caret_step(replica, step));
+        }
         if matches!(command, Command::FindInProject | Command::ReplaceInProject) {
             if let Some(out) = self.kept_from_file(replica, command) {
                 return Some(out);

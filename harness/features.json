@@ -27321,5 +27321,47 @@
     "title": "Ctrl+Q reaches the terminal client while its project search has focus (#173)",
     "test": "a_state_client_quits_from_the_project_search_box",
     "passes": true
+  },
+  {
+    "id": "state-carets-typing",
+    "milestone": 17,
+    "title": "Type ahead of the window's multiple selection answers (#173)",
+    "test": "a_state_window_can_type_ahead_of_its_multiple_selection_replies",
+    "passes": true
+  },
+  {
+    "id": "state-carets-all",
+    "milestone": 17,
+    "title": "Select all occurrences across CRLF lines, undo together and add cursors on short lines (#173)",
+    "test": "add_cursor_clamps_to_short_lines_and_select_all_matches_is_one_undo_step",
+    "passes": true
+  },
+  {
+    "id": "state-carets-stale",
+    "milestone": 17,
+    "title": "A second window's edit prevents stale multiple replacements (#173)",
+    "test": "a_second_window_edit_refuses_a_stale_multiple_replacement_as_a_whole",
+    "passes": true
+  },
+  {
+    "id": "state-carets-primary",
+    "milestone": 17,
+    "title": "Keep the most recently added cursor on Escape even after editing (#173)",
+    "test": "escape_leaves_the_last_added_caret_in_charge_after_typing",
+    "passes": true
+  },
+  {
+    "id": "state-carets-clipboard",
+    "milestone": 17,
+    "title": "Copy and cut across unwatched lines only in the requesting window (#173)",
+    "test": "copying_and_cutting_multiple_matches_includes_unwatched_lines_in_that_window_only",
+    "passes": true
+  },
+  {
+    "id": "state-carets-contrast",
+    "milestone": 17,
+    "title": "Syntax colour leaves secondary cursors legible in both themes (#173)",
+    "test": "syntax_colours_leave_a_secondary_caret_legible_in_both_themes",
+    "passes": true
   }
 ]
