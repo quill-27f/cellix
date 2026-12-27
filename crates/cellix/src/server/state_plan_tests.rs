@@ -289,3 +289,128 @@ fn the_machine_menu_waits_for_a_visible_choice_and_keeps_keys_out_of_the_plan() 
     assert!(!a.grid.text().contains("Add a machine"));
     assert!(first.try_recv().is_err());
 }
+
+#[test]
+fn a_wrapped_plan_step_keeps_the_mouse_keys_and_edit_on_the_source_line() {
+    let line = "3. Review the README's usage section for the export. Independent of the others.";
+    let text = format!("Steps\n{line}\nNext item\n");
+    let (dir, mut core) = core_with(&[("plan.md", &text)]);
+    let mut a = StateClient::attach(&mut core, (64, 34));
+    let mut b = StateClient::attach(&mut core, (184, 38));
+    let answer = offer(&mut core, dir.path());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Independent of the others."),
+        "{}",
+        a.grid.text()
+    );
+    assert!(b.grid.text().contains(line));
+    press(&mut a, "Independent");
+    let col = line.find("Independent").unwrap();
+    assert_eq!(a.state.window.panes[0].view().caret, (1, col));
+    a.key(Key::Up, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.panes[0].view().caret, (1, 0));
+    a.key(Key::Down, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.panes[0].view().caret, (1, col));
+    a.key(Key::End, false);
+    a.typed(" Done");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("others. Done"));
+    assert!(b.grid.text().contains(&format!("{line} Done")));
+    press(&mut a, "[Approve]");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        answer.try_recv(),
+        Ok(Decision::Approve(Some(format!(
+            "Steps\n{line} Done\nNext item\n"
+        ))))
+    );
+}
+
+#[test]
+fn one_plan_line_taller_than_the_window_scrolls_to_its_last_word() {
+    let text = format!("{}lastword\n", "Review this step carefully. ".repeat(120));
+    let (dir, mut core) = core_with(&[("plan.md", &text)]);
+    let mut a = StateClient::attach(&mut core, (52, 22));
+    let _answer = offer(&mut core, dir.path());
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains("lastword"));
+    for _ in 0..12 {
+        a.key(Key::PageDown, false);
+        settle(&mut core, &mut [&mut a]);
+    }
+    assert!(a.grid.text().contains("lastword"), "{}", a.grid.text());
+    press(&mut a, "lastword");
+    assert_eq!(
+        a.state.window.panes[0].view().caret,
+        (0, text.find("lastword").unwrap())
+    );
+    a.key(Key::Home, false);
+    a.key(Key::Home, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.panes[0].view().caret, (0, 0));
+    assert!(a.grid.text().contains("Review this step"));
+    assert!(!a.grid.text().contains("lastword"));
+}
+
+#[test]
+fn scrolling_a_wrapped_plan_keeps_its_place_on_resize_and_selects_wide_text() {
+    let line = format!("{}界面 check", "Step with a long description. ".repeat(80));
+    let (dir, mut core) = core_with(&[("plan.md", &line)]);
+    let mut a = StateClient::attach(&mut core, (56, 25));
+    let answer = offer(&mut core, dir.path());
+    settle(&mut core, &mut [&mut a]);
+    a.input(Input::Mouse {
+        kind: MouseKind::ScrollDown,
+        x: 15.,
+        y: 6.,
+        steps: 100,
+        mods: Default::default(),
+    });
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("界面 check"), "{}", a.grid.text());
+    let out = a.state.resize((62, 25));
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("界面 check"), "{}", a.grid.text());
+    let at = (0..a.grid.height())
+        .find_map(|y| {
+            (0..a.grid.width())
+                .find(|&x| a.grid.cell(x, y).symbol == "界")
+                .map(|x| (x, y))
+        })
+        .unwrap();
+    // A wide character takes two cells. The word starts five cells later.
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            x: f32::from(at.0) + 5.5,
+            y: f32::from(at.1) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    assert_eq!(
+        a.state.window.panes[0].view().caret,
+        (0, line.chars().count() - 5)
+    );
+    a.input(Input::Key {
+        key: Key::End,
+        mods: Mods {
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.typed("review");
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("界面 review"), "{}", a.grid.text());
+    press(&mut a, "[Approve]");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        answer.try_recv(),
+        Ok(Decision::Approve(Some(line.replace("check", "review"))))
+    );
+}

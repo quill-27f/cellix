@@ -27237,5 +27237,33 @@
     "title": "Leave a new request for the same file waiting after a late handoff (#297, #444)",
     "test": "a_late_remote_approval_never_answers_a_new_request_for_the_same_file",
     "passes": true
+  },
+  {
+    "id": "state-plan-wrap",
+    "milestone": 17,
+    "title": "Edit a wrapped plan step by mouse or keyboard without changing its line breaks (#445)",
+    "test": "a_wrapped_plan_step_keeps_the_mouse_keys_and_edit_on_the_source_line",
+    "passes": true
+  },
+  {
+    "id": "state-plan-tall",
+    "milestone": 17,
+    "title": "Page through a plan step longer than the whole window (#445)",
+    "test": "one_plan_line_taller_than_the_window_scrolls_to_its_last_word",
+    "passes": true
+  },
+  {
+    "id": "state-plan-scroll",
+    "milestone": 17,
+    "title": "Preserve the scroll position across resize and select the intended text beside wide characters (#445)",
+    "test": "scrolling_a_wrapped_plan_keeps_its_place_on_resize_and_selects_wide_text",
+    "passes": true
+  },
+  {
+    "id": "code-row-boundaries",
+    "milestone": 17,
+    "title": "Keep graphemes together and tab stops in their source columns when wrapping (#445)",
+    "test": "wrapping_keeps_joined_characters_and_the_original_tab_stops",
+    "passes": true
   }
 ]

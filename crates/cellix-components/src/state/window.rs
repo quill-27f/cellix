@@ -35,6 +35,7 @@ mod side;
 mod suggesting;
 mod tree;
 mod typing;
+mod wrapped;
 
 use std::collections::HashMap;
 use std::ops::Range;
@@ -577,12 +578,7 @@ impl Window {
             self.close_machines();
             self.plan.unseen();
         }
-        let shown: Vec<bool> = (self.panes.iter())
-            .map(|pane| {
-                let view = pane.view();
-                view.caret.0 >= view.top && view.caret.0 < view.top + pane.rows()
-            })
-            .collect();
+        let shown: Vec<bool> = (self.panes.iter()).map(Pane::caret_row_visible).collect();
         self.size = size;
         self.lay_out();
         for (pane, shown) in self.panes.iter_mut().zip(shown) {
@@ -973,6 +969,14 @@ impl Window {
                     .as_ref()
                     .filter(|f| f.id == id && i == self.focus);
                 let marks = finding.map(|f| (f.matches.as_slice(), f.current));
+                // Keep every step readable while its author waits for approval.
+                let plan = replica
+                    .shell
+                    .plan
+                    .as_ref()
+                    .is_some_and(|p| p.document == id);
+                let stable = self.pending() == 0;
+                self.panes[i].wrap_plan(plan, stable);
                 self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
             }
             self.hits.push((

@@ -1,28 +1,11 @@
 //! The rows a code view shows: a line each, unless folds hide some lines or word wrap
 //! breaks a long line over several rows.
 
+use cellix_components::code_rows::wrap_line;
+pub use cellix_components::code_rows::{CodeRow, width_of};
 use cellix_core::Rope;
-use unicode_width::UnicodeWidthChar;
 
 use crate::fold::Range;
-
-/// One row on screen: chars `start..end` of a line, counted from the line's start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CodeRow {
-    pub line: usize,
-    pub start: usize,
-    /// `usize::MAX` for the rest of the line.
-    pub end: usize,
-    /// Columns of space before a wrapped line's later rows, so they keep its indent.
-    pub indent: u16,
-}
-
-impl CodeRow {
-    /// Whether this is the first row of its line.
-    pub fn first(&self) -> bool {
-        self.start == 0
-    }
-}
 
 /// Every row of a file, or just its line count when each line is one row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -33,15 +16,6 @@ pub enum Rows {
         /// Each line's first row, or `usize::MAX` where a fold hides it.
         first: Vec<usize>,
     },
-}
-
-/// The display width of `c` at `column`, with tabs to the next stop.
-pub fn width_of(c: char, column: usize, tab: usize) -> usize {
-    if c == '\t' {
-        tab - column % tab
-    } else {
-        c.width().unwrap_or(0)
-    }
 }
 
 impl Rows {
@@ -58,7 +32,13 @@ impl Rows {
         while line < lines {
             first[line] = rows.len();
             match wrap {
-                Some(width) => wrap_line(rope, line, width.max(1), tab, &mut rows),
+                Some(width) => wrap_line(
+                    &rope.line(line).to_string(),
+                    line,
+                    width.max(1),
+                    tab,
+                    &mut rows,
+                ),
                 None => rows.push(CodeRow {
                     line,
                     start: 0,
@@ -145,63 +125,6 @@ impl Rows {
             }
         }
     }
-}
-
-/// Breaks one line into rows of at most `width` columns, after a space where there is one.
-/// Later rows keep the line's indent, unless it would leave too little room.
-fn wrap_line(rope: &Rope, line: usize, width: usize, tab: usize, rows: &mut Vec<CodeRow>) {
-    let text = rope.line(line);
-    let chars: Vec<char> = text
-        .chars()
-        .take_while(|c| *c != '\n' && *c != '\r')
-        .collect();
-    let mut indent = 0;
-    for c in &chars {
-        if *c == ' ' || *c == '\t' {
-            indent += width_of(*c, indent, tab);
-        } else {
-            break;
-        }
-    }
-    let indent = if indent * 2 > width { 0 } else { indent };
-    let mut start = 0;
-    let mut column = 0;
-    let mut room = width;
-    let mut space = None;
-    let mut used = 0;
-    let mut at = 0;
-    while at < chars.len() {
-        let c = chars[at];
-        let w = width_of(c, column, tab);
-        if used + w > room && at > start {
-            // Break after the last space, unless that leaves the row empty of words.
-            let cut = space.filter(|s| *s > start).unwrap_or(at);
-            rows.push(CodeRow {
-                line,
-                start,
-                end: cut,
-                indent: if start == 0 { 0 } else { indent as u16 },
-            });
-            start = cut;
-            room = width - indent;
-            used = 0;
-            space = None;
-            at = cut;
-            continue;
-        }
-        used += w;
-        column += w;
-        if c == ' ' {
-            space = Some(at + 1);
-        }
-        at += 1;
-    }
-    rows.push(CodeRow {
-        line,
-        start,
-        end: usize::MAX,
-        indent: if start == 0 { 0 } else { indent as u16 },
-    });
 }
 
 #[cfg(test)]

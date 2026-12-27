@@ -2,6 +2,7 @@
 pub mod agent_task;
 pub mod agents;
 pub mod cdp;
+pub mod code_rows;
 pub mod commands;
 pub mod compass;
 pub mod console;

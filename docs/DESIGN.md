@@ -7191,7 +7191,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   Approval and feedback name the request, the document revision and the preview
   the person saw. A changed request invalidates an open palette choice or draft,
   including a second request for the same file. Manage shows each step and which
-  roles are occupied while the terminal still reports idle.
+  roles are occupied while the terminal still reports idle. While approval is
+  pending, a state window wraps the plan at its own pane width. The frame
+  editor and this view share word breaks. Continuations take screen rows,
+  while edits, selections and requests for more text use source positions.
 - **Approve on… (1.58).** Opening the menu asks the server for its configured
   machines. The choice names a row of that window's last list for this exact
   plan. The server checks the destination again and sends the reviewed text.

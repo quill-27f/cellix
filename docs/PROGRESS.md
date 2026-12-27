@@ -10888,3 +10888,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Local approval tests now press the whole [Approve] button because the two actions share a prefix. Both handoff PTYs passed with an isolated SSH stand-in, including agent input. The new PTY initially looked for a middle dot where the basic console draws a period. Verified 21 focused cases, 152 state component tests, 15 wire fixtures and workspace Clippy.
 - Three tours covered 17 distinct plan, feedback, team and remote terminal scenes with no new spacing findings. Moved the menu closer to the button wherever it leaves the author and preview visible. The compact line still clips in both plan fixtures (#445).
 - Windows compilation and full verification passed for #437 (3,855 features). Next verify #444 and tackle #445 under #134. The state route remains opt-in.
+
+## 2026-12-27 · Read long steps in a narrow plan (#445)
+
+- Reproduced the clipped third step, Page Down failing to reach the end of one tall line and a resize jumping back to an offscreen caret. A waiting plan now wraps at each pane's width. Only held lines contribute extra rows. Mouse presses, keyboard moves and selections still edit the original text. The frame editor shares the line breaks, with joined characters kept together and tab columns counted once.
+- All 48 focused cases, 153 component tests and workspace Clippy passed on the final layout. The earlier wider set of 62 included the frame's small approval cards. The compact scene now waits for the full sentence. Reviewed 13 scenes including the frame editor and both compact plans, with no new spacing findings.
+- Full verification and Windows compilation passed for #444 (3,860 features). Next verify #445, then continue command parity (#173) under #134. The state route remains opt-in.

@@ -4178,7 +4178,7 @@ def approved_brief_scene(scratch, brief):
                ["until", "Approving starts"]]
     for name, steps, extra in [
         ("310-state-plan-team", [["click", *ON("Team")], ["until", "Roles message"]], {"background": "eff1f5"}),
-        ("310-state-plan-compact", [["resize", 64, 40]], {}),
+        ("310-state-plan-compact", [["resize", 64, 40], ["until", "Independent of the others."]], {}),
         ("310-state-plan-feedback", [["resize", 64, 40], ["wait", 0.5], ["click", *ON("Send back")],
                                      ["until", "What should change?"], ["keys", "Check for empty rows"]], {"background": "eff1f5"}),
         ("310-state-plan-cells", [], {"CELLIX_TIER": "cells"}),

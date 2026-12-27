@@ -17,16 +17,13 @@ impl Window {
         let Some(track) = self.panes[pane].track() else {
             return;
         };
-        let total = self.total(replica, pane);
+        let lines = self.total(replica, pane);
+        let total = self.panes[pane].visual_total(lines);
         let rows = u64::from(track.h.max(1));
         let row = u64::from(y.saturating_sub(track.y)).min(rows - 1);
         let line = (row * u64::from(total) / rows) as u32;
         let line = line.min(total.saturating_sub(1));
         let half = self.panes[pane].rows() / 2;
-        if let Some(view) = self.panes[pane].view_mut() {
-            view.top = line.saturating_sub(half);
-        }
-        // Kept to the file, as the wheel keeps it.
-        self.panes[pane].scroll(total, 0);
+        self.panes[pane].scroll_to(lines, line.saturating_sub(half));
     }
 }
