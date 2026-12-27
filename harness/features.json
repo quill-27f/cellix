@@ -27279,5 +27279,12 @@
     "title": "Load a distant problem and discard a stale navigation reply after moving the caret (#173)",
     "test": "an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line",
     "passes": true
+  },
+  {
+    "id": "state-definition",
+    "milestone": 17,
+    "title": "Follow a definition in the waiting pane only and honor UTF-16 and UTF-32 server columns (#173)",
+    "test": "f12_uses_the_servers_columns_and_only_jumps_in_the_window_still_waiting",
+    "passes": true
   }
 ]

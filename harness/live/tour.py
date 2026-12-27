@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 930 if CELLS else 954
+SCENES_IN_ALL = 935 if CELLS else 959
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1388,6 +1388,19 @@ pub struct Full;
         env = {"FAKE_LSP_PROBLEMS": "1", "CELLIX_STATE": "on" if "state" in name else "off"}
         shoot(name, [["wait", 1.5], ["keys", key], ["until", words], ["wait", 0.3]],
               "src/queue.rs", cwd=root, env=env, **extra)
+    definition = [["wait", 1.0], ["click", *ON("Queue::new")], ["wait", 0.3]]
+    f12 = [["keys", "\x1b[24~"]]
+    for name, keys, extra in [
+        ("123-state-definition", f12, {}),
+        ("123-state-definition-compact", f12, {"size": "72x30"}),
+        ("123-state-definition-palette", command("Go to Definition", F1), {"background": "eff1f5"}),
+        ("123-frame-definition", f12, {}),
+    ]:
+        env = {"CELLIX_STATE": "on" if "state" in name else "off"}
+        shoot(name, [*definition, *keys, ["until", "pub struct Queue"], ["until", "Ln 5, Col 12"], ["wait", 0.4]],
+              "src/run.rs", cwd=root, env=env, **extra)
+    shoot("123-state-definition-none", [["wait", 1.0], *f12, ["until", "No definition found here"]],
+          "src/queue.rs", cwd=root, env={"CELLIX_STATE": "on"})
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 

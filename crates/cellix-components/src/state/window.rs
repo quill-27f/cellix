@@ -10,6 +10,7 @@
 mod chrome;
 mod clicks;
 mod compass;
+mod definition;
 mod finding;
 mod foot;
 mod go_to_line;
@@ -221,6 +222,7 @@ pub struct Window {
     /// Go to Line's question, while it's asked: what's typed.
     go_to: Option<crate::field::TextBox>,
     problem: Option<problems::Walk>,
+    definition: Option<definition::Jump>,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
@@ -343,6 +345,7 @@ impl Window {
             palette: Palette::default(),
             go_to: None,
             problem: None,
+            definition: None,
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
@@ -654,6 +657,7 @@ impl Window {
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
         // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
+        out.extend(self.follow_definition(replica, applied));
         out.extend(self.replay(replica));
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
@@ -810,6 +814,13 @@ impl Window {
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
         self.launch_reply(reply);
+        if self
+            .definition
+            .as_ref()
+            .is_some_and(|j| j.serial == reply.serial)
+        {
+            self.definition = None;
+        }
         if self.prediction.reply(reply) {
             self.said = reply.correction.clone();
             if self
@@ -1307,6 +1318,17 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
+        if self.definition.is_some()
+            && !matches!(
+                input,
+                Input::Mouse {
+                    kind: MouseKind::Move | MouseKind::Up,
+                    ..
+                }
+            )
+        {
+            self.definition = None;
+        }
         if self.problem.is_some() && !self.continues_walk(input) {
             self.problem = None;
         }
@@ -1806,6 +1828,7 @@ impl Window {
                 self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.plan = self.plan.palette();
+                self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();
                 Vec::new()
@@ -1816,6 +1839,10 @@ impl Window {
             Command::Save => self.act(replica, Action::Save),
             Command::CloseTab => self.act(replica, Action::Close),
             Command::Copy => self.copy(replica).into_iter().collect(),
+            Command::GoToDefinition if replica.minor < cellix_wire::state::DEFINITION_SINCE => {
+                self.said = Some("Update the server to use Go to Definition".into());
+                Vec::new()
+            }
             Command::NextProblem | Command::PreviousProblem
                 if replica.minor >= cellix_wire::state::STEP_PROBLEM_SINCE =>
             {

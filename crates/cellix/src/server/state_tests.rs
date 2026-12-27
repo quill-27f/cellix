@@ -1047,6 +1047,14 @@ while True:
     method, i = m.get("method"), m.get("id")
     if method == "initialize":
         send({"jsonrpc": "2.0", "id": i, "result": {"capabilities": {}}})
+    elif method == "textDocument/definition":
+        p = m["params"]["position"]
+        here = os.path.dirname(__file__)
+        with open(os.path.join(here, "definition.txt"), "a") as f:
+            f.write("%d:%d\n" % (p["line"], p["character"]))
+        uri = m["params"]["textDocument"]["uri"].rsplit("/", 1)[0] + "/target.rs"
+        result = {"uri": uri, "range": {"start": {"line": 170, "character": p["character"]}}}
+        send({"jsonrpc": "2.0", "id": i, "result": result if p["character"] else None})
     elif method == "textDocument/completion":
         p = m["params"]["position"]
         here = os.path.dirname(__file__)
@@ -1658,4 +1666,60 @@ fn an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line() {
     a.typed("HERE ");
     settle(&mut core, &mut [&mut a]);
     assert!(buffer_text(&core, "notes.txt").contains("HERE line number 211"));
+}
+
+#[test]
+fn f12_uses_the_servers_columns_and_only_jumps_in_the_window_still_waiting() {
+    for utf32 in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let script = if utf32 {
+            OFFERING_SERVER.replace(
+                r#""capabilities": {}"#,
+                r#""capabilities": {"positionEncoding": "utf-32"}"#,
+            )
+        } else {
+            OFFERING_SERVER.to_owned()
+        };
+        std::fs::write(root.join("server.py"), script).unwrap();
+        std::fs::create_dir(root.join(".cellix")).unwrap();
+        let settings = serde_json::json!({"language_servers":{"Rust":["python3","-I",root.join("server.py")]}});
+        std::fs::write(root.join(".cellix/settings.json"), settings.to_string()).unwrap();
+        std::fs::write(root.join("main.rs"), "🦀call()\n").unwrap();
+        std::fs::write(
+            root.join("target.rs"),
+            format!("{}🦀definition\n", "// before\n".repeat(170)),
+        )
+        .unwrap();
+        let mut app = App::new(root.clone(), (120, 30));
+        app.open(&root.join("main.rs")).unwrap();
+        let mut core = Core::new(app, None);
+        let mut a = StateClient::attach(&mut core, (124, 28));
+        let mut b = StateClient::attach(&mut core, (124, 28));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let source = a.state.window.active();
+        for window in [&mut b, &mut a] {
+            window.key(Key::Right, false);
+            window.key(Key::F(12), false);
+        }
+        // Cancel the other window's jump before the server reads its ask.
+        b.key(Key::Left, false);
+        settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+            clients[0].grid.text().contains("🦀definition")
+        });
+        let sent = std::fs::read_to_string(root.join("definition.txt")).unwrap();
+        assert_eq!(sent, if utf32 { "0:1\n0:1\n" } else { "0:2\n0:2\n" });
+        assert_eq!(a.state.window.panes[0].view().caret, (170, 1));
+        assert_eq!(b.state.window.active(), source);
+        assert_eq!(b.state.window.panes[0].view().caret, (0, 0));
+        // A null result must stop the lookup and say why, in B alone.
+        b.key(Key::F(12), false);
+        settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+            clients[1].grid.text().contains("No definition found here")
+        });
+        assert!(!a.grid.text().contains("No definition found here"));
+        a.typed("HERE ");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(buffer_text(&core, "target.rs").contains("🦀HERE definition"));
+    }
 }

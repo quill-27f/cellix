@@ -138,6 +138,8 @@ pub(super) struct Link {
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     step_problem: bool,
+    definitions: bool,
+    definition_owed: Option<DefinitionOwed>,
     plans: bool,
     remote_plan: Option<RemotePlan>,
     ports: bool,
@@ -288,6 +290,15 @@ impl Shows {
     fn awaits_batch(&self) -> bool {
         self.news.iter().any(|(after, _)| after.is_none())
     }
+}
+
+/// Only the link that asked can follow this language-server answer.
+#[derive(Debug)]
+struct DefinitionOwed {
+    id: ObjectId,
+    revision: u64,
+    tag: u64,
+    serial: u64,
 }
 
 /// A window's ask for what completes a word that the language server answers later: its words
@@ -533,6 +544,7 @@ impl Link {
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
         if minor >= cellix_wire::state::PLAN_MACHINE_SINCE {
@@ -582,6 +594,8 @@ impl Link {
             bindings: false,
             problems: false,
             step_problem: false,
+            definitions: false,
+            definition_owed: None,
             plans: false,
             remote_plan: None,
             ports: false,
@@ -1087,6 +1101,21 @@ impl Link {
         ));
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
+        if let Some(owed) = &self.definition_owed
+            && let Some(reply) = app.state_definitions.iter().find(|r| r.tag == owed.tag)
+        {
+            if self.shows.over().is_none()
+                && app
+                    .state_buffer(owed.id)
+                    .is_some_and(|b| b.revision() == owed.revision)
+            {
+                changes.push(Change::Definition {
+                    serial: owed.serial,
+                    result: reply.result.clone(),
+                });
+            }
+            self.definition_owed = None;
+        }
         changes.extend(self.compass.change(app, Instant::now()));
         let mut pages = Pages::default();
         if let Some(change) = self.setup.change(app) {
@@ -1351,6 +1380,30 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Definition { at } if self.definitions => {
+                if self.shows.over().is_some()
+                    || self.watched.get(&id).and_then(|w| w.revision) != Some(act.revision)
+                    || app
+                        .state_buffer(id)
+                        .is_none_or(|b| b.revision() != act.revision)
+                {
+                    Err((
+                        Outcome::Conflict,
+                        "The file changed. Ask for the definition again".into(),
+                    ))
+                } else {
+                    app.state_ask_definition(id, at)
+                        .map(|(tag, revision)| {
+                            self.definition_owed = Some(DefinitionOwed {
+                                id,
+                                revision,
+                                tag,
+                                serial: act.serial,
+                            });
+                        })
+                        .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
             Action::StepProblem {
                 line,
                 forward,
@@ -1471,6 +1524,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::Definition { .. }
             | Action::StepProblem { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }

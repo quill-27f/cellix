@@ -135,6 +135,12 @@ while True:
                   "params": {"uri": uri, "diagnostics": diagnostics}})
     elif method == "textDocument/didChange":
         texts[params["textDocument"]["uri"]] = params["contentChanges"][-1]["text"]
+    elif method == "textDocument/definition":
+        uri = params["textDocument"]["uri"]
+        answer = None
+        if uri.endswith("/run.rs"):
+            answer = where(uri.rsplit("/", 1)[0] + "/queue.rs", 4, 11, 16)
+        send({"jsonrpc": "2.0", "id": ident, "result": answer})
     elif method == "textDocument/documentSymbol":
         uri = params["textDocument"]["uri"]
         send({"jsonrpc": "2.0", "id": ident, "result": symbols(uri, texts.get(uri, ""))})

@@ -77,6 +77,17 @@ pub const PORTS_SINCE: u16 = 57;
 pub const PLAN_MACHINE_SINCE: u16 = 58;
 /// Answer F8 in the document this window is watching.
 pub const STEP_PROBLEM_SINCE: u16 = 59;
+/// Tagged language-server definitions from this window's caret.
+pub const DEFINITION_SINCE: u16 = 60;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Definition {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+    /// The server's default position encoding unless it chose UTF-32.
+    pub utf16: bool,
+}
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -522,6 +533,11 @@ pub enum Change {
     },
     /// Compass, whole, as it changed (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// Answer to this connection's Go to Definition request (1.60).
+    Definition {
+        serial: u64,
+        result: Result<Definition, String>,
+    },
     /// The requested diagnostic in one document, or no problems (1.59).
     Problem {
         serial: u64,
@@ -775,6 +791,10 @@ pub enum Action {
         seen: Box<Plan>,
         decision: PlanDecision,
         ms: u32,
+    },
+    /// Go to Definition at the document byte offset (1.60).
+    Definition {
+        at: u64,
     },
     /// Walk distinct diagnostic lines in this file. Additional key presses
     /// before the first answer count from that result (1.59).

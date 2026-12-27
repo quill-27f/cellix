@@ -2600,6 +2600,7 @@ pub struct App {
     pub(crate) state_symbols: VecDeque<(u64, Vec<String>)>,
     /// The tag of the last of those asks.
     state_symbols_asked: u64,
+    pub(crate) state_definitions: VecDeque<state::DefinitionReply>,
     /// Set when suggestions were asked for, so an empty prefix still gets them.
     suggest_asked: bool,
     /// While memory is short, the bytes free where the system says (#381).
@@ -3366,6 +3367,7 @@ impl App {
             server_words: Vec::new(),
             state_symbols: VecDeque::new(),
             state_symbols_asked: 0,
+            state_definitions: VecDeque::new(),
             suggest_asked: false,
             ide: None,
             queued_plans: VecDeque::new(),
@@ -6682,6 +6684,30 @@ impl App {
         match event {
             LspEvent::Diagnostics(path, items) => {
                 self.diagnostics.insert(path, items);
+            }
+            LspEvent::DefinitionFor(tag, result) => {
+                let root = self.workspace.root();
+                let result = result
+                    .and_then(|to| {
+                        let name = to.path.strip_prefix(root).unwrap_or(&to.path);
+                        Ok(cellix_wire::state::Definition {
+                            path: name
+                                .to_str()
+                                .ok_or("The definition's path isn't text")?
+                                .to_owned(),
+                            line: u32::try_from(to.line)
+                                .map_err(|_| "Definition line out of range")?,
+                            column: u32::try_from(to.column)
+                                .map_err(|_| "Definition column out of range")?,
+                            utf16: to.utf16,
+                        })
+                    })
+                    .map_err(|why: String| why.chars().take(1024).collect());
+                self.state_definitions
+                    .push_back(state::DefinitionReply { tag, result });
+                if self.state_definitions.len() > STATE_SYMBOLS_KEPT {
+                    self.state_definitions.pop_front();
+                }
             }
             LspEvent::Definition(path, line, column) => {
                 self.mark_jump();

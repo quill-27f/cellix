@@ -959,6 +959,28 @@ fn golden_program() -> Vec<Either> {
                 found: Some((8, "Missing comma".into())),
             }],
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 25,
+            target: 42,
+            revision: 7,
+            action: Action::Definition { at: 12 },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 25,
+            seq: 26,
+            through: 25,
+            changes: vec![Change::Definition {
+                serial: 25,
+                result: Ok(cellix_wire::state::Definition {
+                    path: "src/lib.rs".into(),
+                    line: 8,
+                    column: 11,
+                    utf16: true,
+                }),
+            }],
+        })),
     ]
 }
 

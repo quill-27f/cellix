@@ -726,18 +726,47 @@ impl App {
     /// `state_symbols` under the tag returned, with the document's revision it was asked at.
     /// None where no server runs for it.
     pub(crate) fn state_ask_symbols(&mut self, id: ObjectId, at: u64) -> Option<(u64, u64)> {
-        let index = self.state_index(id)?;
+        self.state_language_at(id, at, false).ok()
+    }
+
+    pub(crate) fn state_ask_definition(
+        &mut self,
+        id: ObjectId,
+        at: u64,
+    ) -> Result<(u64, u64), String> {
+        self.state_language_at(id, at, true)
+    }
+
+    fn state_language_at(
+        &mut self,
+        id: ObjectId,
+        at: u64,
+        definition: bool,
+    ) -> Result<(u64, u64), String> {
+        let index = self.state_index(id).ok_or("That file isn't open here")?;
         let editor = &mut self.editors[index];
         if editor.large() {
-            return None;
+            return Err("Language tools are unavailable for a large file".into());
         }
-        let path = editor.buffer.path()?.to_path_buf();
-        let client = Registry::language_name(&path).and_then(|l| self.servers.get_mut(l))?;
+        let path = editor
+            .buffer
+            .path()
+            .ok_or("Save the file to use language tools")?
+            .to_path_buf();
+        let language = Registry::language_name(&path).ok_or("No language server for this file")?;
+        let client = self
+            .servers
+            .get_mut(language)
+            .ok_or_else(|| format!("No language server for {language}"))?;
         let rope = editor.buffer.rope();
         let at = usize::try_from(at)
             .ok()
-            .filter(|at| *at <= rope.len_bytes())?;
+            .filter(|at| *at <= rope.len_bytes())
+            .ok_or("The file changed")?;
         let head = rope.byte_to_char(at);
+        if rope.char_to_byte(head) != at {
+            return Err("The file changed".into());
+        }
         let line = rope.char_to_line(head);
         let column = head - rope.line_to_char(line);
         // The server answers about the text it holds: the letter just typed goes first.
@@ -748,8 +777,17 @@ impl App {
         }
         self.state_symbols_asked += 1;
         let tag = self.state_symbols_asked;
-        client.completion_for(&path, line, column, tag);
-        Some((tag, revision))
+        if definition {
+            let utf16 = rope
+                .slice(rope.line_to_char(line)..head)
+                .chars()
+                .map(char::len_utf16)
+                .sum();
+            client.definition_for(&path, line, column, utf16, tag);
+        } else {
+            client.completion_for(&path, line, column, tag);
+        }
+        Ok((tag, revision))
     }
 
     /// The language server's words for the ask tagged `tag`, once they've come.
@@ -769,6 +807,11 @@ impl App {
             .map(|e| e.object)
             .ok_or_else(|| format!("{name} isn't a text file"))
     }
+}
+
+pub(crate) struct DefinitionReply {
+    pub tag: u64,
+    pub result: Result<cellix_wire::state::Definition, String>,
 }
 
 /// The most matches Find in a program sends, as the frame route's Find keeps.

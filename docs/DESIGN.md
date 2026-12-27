@@ -6903,6 +6903,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   A state window asks for the next stop from its own caret. Repeated presses
   count from the first stop until the answer arrives. The server sends only
   that line and message. A change of pane, revision or caret cancels the jump.
+- Go to Definition (1.60) sends the focused pane's byte position and document
+  revision. The language server chooses UTF-16 or UTF-32 at initialization.
+  The requesting window resolves the returned column against the destination
+  line once it arrives. Moving away cancels the jump before a late answer
+  can change the active tab.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

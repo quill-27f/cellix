@@ -75,10 +75,21 @@ pub struct InlayHint {
     pub kind: u64,
 }
 
+/// One tagged definition lookup. The editor converts the destination
+/// column once it holds that line, even in a different document.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DefinitionTarget {
+    pub path: PathBuf,
+    pub line: usize,
+    pub column: usize,
+    pub utf16: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LspEvent {
     Diagnostics(PathBuf, Vec<Diagnostic>),
     Definition(PathBuf, usize, usize),
+    DefinitionFor(u64, Result<DefinitionTarget, String>),
     Completion(Vec<String>),
     /// What completes the word at a place asked with `completion_for`, with its tag, so the
     /// answer goes to whoever asked and not to what the editor in front shows.
@@ -112,6 +123,10 @@ pub enum LspEvent {
 enum Pending {
     Initialize,
     Definition,
+    DefinitionFor {
+        tag: u64,
+        utf16: usize,
+    },
     /// The tag `completion_for` asked with, if it was.
     Completion(Option<u64>),
     Rename,
@@ -130,7 +145,10 @@ enum Pending {
 struct Writer {
     stdin: ChildStdin,
     ready: bool,
-    queue: Vec<Value>,
+    // A definition can be requested before initialize tells us the
+    // encoding. Keep its alternate column with the queued request.
+    queue: Vec<(Value, Option<usize>)>,
+    utf16: bool,
     /// Open documents, so their checks can run again once the server has loaded.
     opened: Vec<String>,
     /// Whether the server last said it was still loading.
@@ -151,11 +169,20 @@ impl Writer {
     }
 
     fn send(&mut self, message: Value) {
-        if self.ready {
-            let _ = self.write(&message);
-        } else {
-            self.queue.push(message);
+        self.send_at(message, None);
+    }
+
+    fn send_at(&mut self, mut message: Value, column: Option<usize>) {
+        if !self.ready {
+            self.queue.push((message, column));
+            return;
         }
+        if self.utf16
+            && let Some(column) = column
+        {
+            message["params"]["position"]["character"] = json!(column);
+        }
+        let _ = self.write(&message);
     }
 }
 
@@ -665,6 +692,10 @@ fn read_loop(
         let kind = pending.lock().ok().and_then(|mut p| p.remove(&id));
         let result = &message["result"];
         if let Some(error) = message["error"]["message"].as_str() {
+            if let Some(Pending::DefinitionFor { tag, .. }) = kind {
+                tell(events, LspEvent::DefinitionFor(tag, Err(error.into())));
+                continue;
+            }
             // Folds, hints and signatures are asked for in the background, not by the person, so
             // a refusal is no news to them; the next edit or scroll asks again.
             let background = matches!(
@@ -679,16 +710,29 @@ fn read_loop(
         let event = match kind {
             Some(Pending::Initialize) => {
                 if let Ok(mut writer) = writer.lock() {
+                    writer.utf16 = result["capabilities"]["positionEncoding"] != "utf-32";
                     writer.ready = true;
                     let _ = writer
                         .write(&json!({"jsonrpc": "2.0", "method": "initialized", "params": {}}));
-                    for queued in std::mem::take(&mut writer.queue) {
-                        let _ = writer.write(&queued);
+                    for (queued, alternate) in std::mem::take(&mut writer.queue) {
+                        writer.send_at(queued, alternate);
                     }
                 }
                 None
             }
             Some(Pending::Definition) => parse_location(result),
+            Some(Pending::DefinitionFor { tag, .. }) => {
+                let found = match parse_location(result) {
+                    Some(LspEvent::Definition(path, line, column)) => Ok(DefinitionTarget {
+                        path,
+                        line,
+                        column,
+                        utf16: writer.lock().map_or(true, |w| w.utf16),
+                    }),
+                    _ => Err("No definition found here".into()),
+                };
+                Some(LspEvent::DefinitionFor(tag, found))
+            }
             Some(Pending::Hover) => parse_hover(result),
             Some(Pending::Actions) => Some(LspEvent::Actions(parse_actions(result))),
             Some(Pending::Symbols(path)) => Some(LspEvent::Symbols(path, parse_symbols(result))),
@@ -742,6 +786,7 @@ impl Client {
             stdin,
             ready: false,
             queue: Vec::new(),
+            utf16: true,
             opened: Vec::new(),
             busy: true,
             quiet: None,
@@ -818,11 +863,18 @@ impl Client {
     fn request(&mut self, method: &str, params: Value, kind: Pending) {
         let id = self.next_id;
         self.next_id += 1;
+        let alternate = match &kind {
+            Pending::DefinitionFor { utf16, .. } => Some(*utf16),
+            _ => None,
+        };
         if let Ok(mut pending) = self.pending.lock() {
             pending.insert(id, kind);
         }
         if let Ok(mut writer) = self.writer.lock() {
-            writer.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}));
+            writer.send_at(
+                json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}),
+                alternate,
+            );
         }
     }
 
@@ -961,6 +1013,22 @@ impl Client {
         self.request("textDocument/definition", params, Pending::Definition);
     }
 
+    /// Ask for one window, using the encoding selected at initialization.
+    pub fn definition_for(
+        &mut self,
+        path: &Path,
+        line: usize,
+        column: usize,
+        utf16: usize,
+        tag: u64,
+    ) {
+        self.request(
+            "textDocument/definition",
+            Self::at(path, line, column),
+            Pending::DefinitionFor { tag, utf16 },
+        );
+    }
+
     pub fn completion(&mut self, path: &Path, line: usize, column: usize) {
         let params = Self::at(path, line, column);
         self.request("textDocument/completion", params, Pending::Completion(None));
@@ -1012,6 +1080,7 @@ mod tests {
             stdin: child.stdin.take().unwrap(),
             ready: true,
             queue: Vec::new(),
+            utf16: true,
             opened: vec!["file:///a.rs".to_string()],
             busy: true,
             quiet: None,
