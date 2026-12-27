@@ -124,7 +124,15 @@ while True:
             send({"jsonrpc": "2.0", "method": "$/progress",
                   "params": {"token": "index", "value": {"kind": "begin", "title": "Indexing"}}})
     elif method == "textDocument/didOpen":
-        texts[params["textDocument"]["uri"]] = params["textDocument"]["text"]
+        uri = params["textDocument"]["uri"]
+        texts[uri] = params["textDocument"]["text"]
+        if os.environ.get("FAKE_LSP_PROBLEMS"):
+            diagnostics = [
+                {"range": where(uri, line, 0, 1)["range"], "severity": severity, "message": message}
+                for line, severity, message in [(4, 2, "Unused field"), (18, 1, "Missing comma")]
+            ]
+            send({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics",
+                  "params": {"uri": uri, "diagnostics": diagnostics}})
     elif method == "textDocument/didChange":
         texts[params["textDocument"]["uri"]] = params["contentChanges"][-1]["text"]
     elif method == "textDocument/documentSymbol":

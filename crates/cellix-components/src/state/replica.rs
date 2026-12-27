@@ -591,6 +591,7 @@ pub struct Applied {
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
     pub plan_machines: Option<PlanMachines>,
+    pub problem: Option<ProblemStep>,
     /// The Settings page came, changed or went (1.37).
     pub settings: bool,
     pub setup: bool,
@@ -1159,6 +1160,9 @@ impl Replica {
                 Change::PlanMachines { serial, machines } => {
                     applied.plan_machines = Some(PlanMachines { serial, machines })
                 }
+                Change::Problem { serial, found } => {
+                    applied.problem = Some(ProblemStep { serial, found })
+                }
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
                 Change::Launched { id, serial } => {
                     applied.opened = Some((id, None));
@@ -1342,4 +1346,10 @@ fn without(lines: &[Lines], taken: &[Lines]) -> Vec<Lines> {
 pub struct PlanMachines {
     pub serial: u64,
     pub machines: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProblemStep {
+    pub serial: u64,
+    pub found: Option<(u32, String)>,
 }

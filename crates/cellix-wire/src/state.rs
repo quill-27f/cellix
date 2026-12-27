@@ -75,6 +75,8 @@ pub const PLAN_SINCE: u16 = 56;
 pub const PORTS_SINCE: u16 = 57;
 /// Offer destinations for a plan to this window only.
 pub const PLAN_MACHINE_SINCE: u16 = 58;
+/// Answer F8 in the document this window is watching.
+pub const STEP_PROBLEM_SINCE: u16 = 59;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -520,6 +522,11 @@ pub enum Change {
     },
     /// Compass, whole, as it changed (1.32).
     Compass(Box<crate::compass::Shown>),
+    /// The requested diagnostic in one document, or no problems (1.59).
+    Problem {
+        serial: u64,
+        found: Option<(u32, String)>,
+    },
     /// The document this window's `OpenFrom` opened, or its client's `OpenFile` command, to
     /// put in front with its caret on `line`, counting from one, where one was named (1.33).
     /// Also the program chosen from Agents or a notification, with no line (1.49).
@@ -768,6 +775,13 @@ pub enum Action {
         seen: Box<Plan>,
         decision: PlanDecision,
         ms: u32,
+    },
+    /// Walk distinct diagnostic lines in this file. Additional key presses
+    /// before the first answer count from that result (1.59).
+    StepProblem {
+        line: u32,
+        forward: bool,
+        extra: i32,
     },
     /// Add or close this window's Ports tab.
     WatchPorts(bool),

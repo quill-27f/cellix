@@ -5121,9 +5121,8 @@ fn ctrl_arrows_go_by_word_and_ctrl_home_and_end_to_the_ends() {
     assert_eq!(selected, Some(((0, 0), (0, 13))));
 }
 
-/// F8 and Ctrl+D, and the rest of what waits for 0.41 (#192: where the problems are, which
-/// the wire doesn't send yet, and more than one caret), say so when pressed rather than do
-/// nothing.
+/// A server before 1.59 cannot answer F8. Keep the explicit fallback for
+/// unavailable keys on old connections (#192).
 #[test]
 fn keys_for_what_a_state_window_lacks_yet_say_so() {
     let mut f = fixture("word word\n");

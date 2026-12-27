@@ -6899,6 +6899,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the wire: every client is sent the `Summary`, whose inbox gives the bell its count and colour
   (`inbox::count`, `bell_colour`) and whose `quit` says where a quit asked with
   `WireCommand::RequestQuit` has got to, as on frames.
+- F8 and Shift+F8 (1.59) walk distinct diagnostic lines in the focused file.
+  A state window asks for the next stop from its own caret. Repeated presses
+  count from the first stop until the answer arrives. The server sends only
+  that line and message. A change of pane, revision or caret cancels the jump.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

@@ -28280,32 +28280,50 @@ impl App {
         true
     }
 
+    /// F8 visits each reported line once. For more than one press in
+    /// flight, apply the rest relative to the first stop, even on reversal.
+    pub(crate) fn problem_from(
+        &self,
+        path: &Path,
+        here: usize,
+        forward: bool,
+        extra: i32,
+    ) -> Option<(usize, &str)> {
+        let mut lines: Vec<_> = self
+            .diagnostics
+            .get(path)?
+            .iter()
+            .map(|d| (d.line, d.message.as_str()))
+            .collect();
+        if lines.is_empty() {
+            return None;
+        }
+        lines.sort_unstable();
+        lines.dedup_by_key(|(line, _)| *line);
+        let first = if forward {
+            lines.partition_point(|(l, _)| *l <= here) as i64
+        } else {
+            lines.partition_point(|(l, _)| *l < here) as i64 - 1
+        };
+        let at = (first + i64::from(extra)).rem_euclid(lines.len() as i64);
+        Some(lines[at as usize])
+    }
+
     /// Moves to the next problem the language server reported in this file, or the one
     /// before, going round at the ends, and says what it is.
     fn step_problem(&mut self, forward: bool) {
         let Some((path, head)) = self.here() else {
             return;
         };
-        let mut lines: Vec<(usize, String)> = self
-            .diagnostics
-            .get(&path)
-            .map(|found| found.iter().map(|d| (d.line, d.message.clone())).collect())
-            .unwrap_or_default();
-        lines.sort();
-        lines.dedup_by_key(|(line, _)| *line);
         let Some(editor) = self.editors.get(self.active()) else {
             return;
         };
         let here = editor.buffer.rope().char_to_line(head);
-        let next = if forward {
-            lines.iter().find(|(l, _)| *l > here).or(lines.first())
-        } else {
-            lines.iter().rev().find(|(l, _)| *l < here).or(lines.last())
-        };
-        let Some((line, message)) = next.cloned() else {
+        let Some((line, message)) = self.problem_from(&path, here, forward, 0) else {
             self.say("No problems in this file");
             return;
         };
+        let message = message.to_owned();
         let area = self.focused_area();
         if let Some(editor) = self.editor_mut() {
             editor.go_to_line(line + 1, area);
@@ -74915,14 +74933,18 @@ def held():
         app.diagnostics
             .insert(path.clone(), vec![problem(1, "second is wrong")]);
         app.run(Command::NextProblem);
+        // The state client owns its caret. Check the actual position and
+        // where typing lands on both routes, independent of the frame view.
+        let grid = screen(&app);
         assert_eq!(
-            app.editors[app.active()]
-                .buffer
-                .rope()
-                .char_to_line(app.editors[app.active()].selections.primary().head),
-            1
+            grid.cursor,
+            Some(find(&grid, "second line")),
+            "{}",
+            grid.text()
         );
-        assert!(screen(&app).text().contains("second is wrong"));
+        assert!(grid.text().contains("second is wrong"), "{}", grid.text());
+        typed(&mut app, "Fix ");
+        assert_eq!(app.active_text().unwrap(), "first line\nFix second line\n");
     }
 
     #[test]

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 926 if CELLS else 950
+SCENES_IN_ALL = 930 if CELLS else 954
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1379,6 +1379,15 @@ pub struct Full;
     typing = [["wait", 1.0], ["keys", CTRL("l")], ["keys", "19\r"], ["keys", "\x1b[F"],
               ["keys", "\r"], ["keys", "self.items.insert(0, "], ["wait", 1.0]]
     shoot("123-signature-help", typing, "src/queue.rs", cwd=root)
+    for name, key, words, extra in [
+        ("123-state-next-problem", "\x1b[19~", "Unused field", {}),
+        ("123-state-previous-problem", "\x1b[19;2~", "Missing comma", {"background": "eff1f5"}),
+        ("123-state-problem-compact", "\x1b[19~", "Unused field", {"size": "84x32"}),
+        ("123-frame-next-problem", "\x1b[19~", "Unused field", {}),
+    ]:
+        env = {"FAKE_LSP_PROBLEMS": "1", "CELLIX_STATE": "on" if "state" in name else "off"}
+        shoot(name, [["wait", 1.5], ["keys", key], ["until", words], ["wait", 0.3]],
+              "src/queue.rs", cwd=root, env=env, **extra)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 

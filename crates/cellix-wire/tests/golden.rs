@@ -938,6 +938,27 @@ fn golden_program() -> Vec<Either> {
                 ms: 620,
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 24,
+            target: 42,
+            revision: 7,
+            action: Action::StepProblem {
+                line: 3,
+                forward: false,
+                extra: -1,
+            },
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 24,
+            seq: 25,
+            through: 24,
+            changes: vec![Change::Problem {
+                serial: 24,
+                found: Some((8, "Missing comma".into())),
+            }],
+        })),
     ]
 }
 

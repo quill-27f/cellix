@@ -1557,3 +1557,105 @@ fn the_app_suites_state_route_attaches_as_a_window_of_this_version() {
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
+
+#[test]
+fn f8_and_shift_f8_walk_distinct_problem_lines_in_only_the_requesting_window() {
+    use cellix_lang::lsp::Diagnostic;
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (124, 32));
+    let mut b = StateClient::attach(&mut core, (124, 32));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let root = core.app().workspace.root().to_path_buf();
+    let problem = |line, message: &str| Diagnostic {
+        line,
+        column: 0,
+        message: message.into(),
+        severity: 1,
+    };
+    core.app_mut().put_diagnostics(
+        root.join("notes.txt"),
+        vec![
+            problem(2, "Missing comma"),
+            problem(1, "Unknown name"),
+            problem(1, "Check the name"),
+        ],
+    );
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let step = |c: &mut StateClient, shift| {
+        c.input(Input::Key {
+            key: Key::F(8),
+            mods: Mods {
+                shift,
+                ..Default::default()
+            },
+            repeat: false,
+        })
+    };
+    let caret = |c: &StateClient| c.state.window.panes[0].view().caret;
+    for (shift, line, message) in [
+        (false, 1, "Check the name"),
+        (false, 2, "Missing comma"),
+        (false, 1, "Check the name"),
+        (true, 2, "Missing comma"),
+    ] {
+        step(&mut a, shift);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(caret(&a), (line, 0), "{}", a.grid.text());
+        assert!(a.grid.text().contains(message), "{}", a.grid.text());
+        assert_eq!(caret(&b), (0, 0));
+        assert!(!b.grid.text().contains(message));
+    }
+    step(&mut b, false);
+    step(&mut b, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(caret(&b), (2, 0));
+    a.press_tab("other.txt");
+    settle(&mut core, &mut [&mut a]);
+    step(&mut a, true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("No problems in this file"),
+        "{}",
+        a.grid.text()
+    );
+    assert_eq!(caret(&a), (0, 0));
+}
+
+#[test]
+fn an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line() {
+    let source = (0..240)
+        .map(|n| format!("line number {n}\n"))
+        .collect::<String>();
+    let (_dir, mut core) = core_with(&[("notes.txt", &source)]);
+    let mut a = StateClient::attach(&mut core, (124, 22));
+    settle(&mut core, &mut [&mut a]);
+    let path = core.app().workspace.root().join("notes.txt");
+    core.app_mut().put_diagnostics(
+        path,
+        vec![cellix_lang::lsp::Diagnostic {
+            line: 211,
+            column: 2,
+            message: "Late warning".into(),
+            severity: 2,
+        }],
+    );
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    assert!(a.state.replica.doc(id).unwrap().line(211).is_none());
+    a.key(Key::F(8), false);
+    a.key(Key::Right, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.panes[0].view().caret, (0, 1));
+    assert!(!a.grid.text().contains("Late warning"));
+    a.key(Key::F(8), false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.panes[0].view().caret, (211, 0));
+    let text = a.grid.text();
+    assert!(
+        text.contains("Late warning") && text.contains("line number 211"),
+        "{text}"
+    );
+    a.typed("HERE ");
+    settle(&mut core, &mut [&mut a]);
+    assert!(buffer_text(&core, "notes.txt").contains("HERE line number 211"));
+}

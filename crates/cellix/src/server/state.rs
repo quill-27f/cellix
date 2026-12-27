@@ -137,6 +137,7 @@ pub(super) struct Link {
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
+    step_problem: bool,
     plans: bool,
     remote_plan: Option<RemotePlan>,
     ports: bool,
@@ -532,6 +533,7 @@ impl Link {
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
         if minor >= cellix_wire::state::PLAN_MACHINE_SINCE {
             new.remote_plan = Some(RemotePlan::default());
@@ -579,6 +581,7 @@ impl Link {
             review: ReviewLink::default(),
             bindings: false,
             problems: false,
+            step_problem: false,
             plans: false,
             remote_plan: None,
             ports: false,
@@ -1348,6 +1351,39 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::StepProblem {
+                line,
+                forward,
+                extra,
+            } if self.step_problem => {
+                let buffer = app
+                    .state_buffer(id)
+                    .filter(|b| b.revision() == act.revision);
+                if let Some(buffer) = buffer
+                    && self.shows.over().is_none()
+                    && self.watched.get(&id).and_then(|w| w.revision) == Some(act.revision)
+                {
+                    let found = buffer
+                        .path()
+                        .and_then(|path| app.problem_from(path, line as usize, forward, extra))
+                        .map(|(line, why)| {
+                            (
+                                u32::try_from(line).unwrap_or(u32::MAX),
+                                why.chars().take(1024).collect(),
+                            )
+                        });
+                    self.programs.pending.push(Change::Problem {
+                        serial: act.serial,
+                        found,
+                    });
+                    Ok(())
+                } else {
+                    Err((
+                        Outcome::Conflict,
+                        "The file changed. Check its problems again".into(),
+                    ))
+                }
+            }
             // 1.33's Find in a document this window watches.
             Action::Search {
                 query,
@@ -1435,6 +1471,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::StepProblem { .. }
             | Action::Search { .. }
             | Action::Suggest { .. }
             | Action::ReviewFile { .. }

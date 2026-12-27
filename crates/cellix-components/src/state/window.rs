@@ -23,6 +23,7 @@ mod paste;
 mod plan;
 mod ports;
 mod prediction;
+mod problems;
 mod program;
 mod question;
 mod review;
@@ -68,10 +69,8 @@ use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
 use crate::theme::Theme;
 
-/// The name of a command a state window doesn't do yet and says so for, when its key is
-/// pressed (#192): where the problems are, which the wire doesn't send yet, and more than
-/// one caret, which a pane doesn't hold. Only on the key: the App suite's state route still
-/// finds them missing (`Window::command`).
+/// Shortcuts unavailable on this connection, including F8 with an older
+/// server. The App suite also checks the command itself (`Window::command`).
 fn not_yet(command: cellix_input::Command) -> Option<&'static str> {
     use cellix_input::Command::*;
     Some(match command {
@@ -221,6 +220,7 @@ pub struct Window {
     pub palette: Palette,
     /// Go to Line's question, while it's asked: what's typed.
     go_to: Option<crate::field::TextBox>,
+    problem: Option<problems::Walk>,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
@@ -342,6 +342,7 @@ impl Window {
             side: Side::default(),
             palette: Palette::default(),
             go_to: None,
+            problem: None,
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
@@ -645,6 +646,7 @@ impl Window {
         self.go(replica);
         self.found(replica, applied);
         self.suggested(replica, applied);
+        self.problem_arrived(replica, applied);
         for id in &applied.dropped {
             self.watched.remove(id);
         }
@@ -1305,6 +1307,9 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         self.lay_out();
+        if self.problem.is_some() && !self.continues_walk(input) {
+            self.problem = None;
+        }
         // Where the pointer is, for `pointer`, whoever takes the move, and while input waits.
         // A move alone, as on frames: a wheel or a press leaves what's lit where it was.
         if let Input::Mouse {
@@ -1788,6 +1793,8 @@ impl Window {
                 | Command::CloseTab
                 | Command::Copy
                 | Command::GoToLine
+                | Command::NextProblem
+                | Command::PreviousProblem
                 | Command::Move(..)
         );
         if on_file && let Some(out) = self.kept_from_file(replica, command) {
@@ -1809,6 +1816,11 @@ impl Window {
             Command::Save => self.act(replica, Action::Save),
             Command::CloseTab => self.act(replica, Action::Close),
             Command::Copy => self.copy(replica).into_iter().collect(),
+            Command::NextProblem | Command::PreviousProblem
+                if replica.minor >= cellix_wire::state::STEP_PROBLEM_SINCE =>
+            {
+                self.walk_problems(replica, command == Command::NextProblem)
+            }
             Command::GoToLine => {
                 self.go_to = Some(crate::field::TextBox::default());
                 Vec::new()

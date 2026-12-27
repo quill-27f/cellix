@@ -27265,5 +27265,19 @@
     "title": "Keep graphemes together and tab stops in their source columns when wrapping (#445)",
     "test": "wrapping_keeps_joined_characters_and_the_original_tab_stops",
     "passes": true
+  },
+  {
+    "id": "state-walk-problems",
+    "milestone": 17,
+    "title": "Walk the current file's distinct language diagnostics with F8 and Shift+F8 (#173)",
+    "test": "f8_and_shift_f8_walk_distinct_problem_lines_in_only_the_requesting_window",
+    "passes": true
+  },
+  {
+    "id": "state-problem-origin",
+    "milestone": 17,
+    "title": "Load a distant problem and discard a stale navigation reply after moving the caret (#173)",
+    "test": "an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line",
+    "passes": true
   }
 ]
