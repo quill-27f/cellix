@@ -1652,7 +1652,18 @@ fn golden_review() -> Vec<Either> {
                 number: 16,
             }),
         })),
-        delta(24, 14, Change::Gone(PAGE)),
+        Either::Client(ClientMsg::Act(cellix_wire::state::Act {
+            epoch: 9,
+            serial: 15,
+            target: PAGE,
+            revision: 3,
+            action: cellix_wire::state::Action::Review(cellix_wire::review::Press::DecideHunk {
+                header: 1,
+                ms: 460,
+                accept: true,
+            }),
+        })),
+        delta(24, 15, Change::Gone(PAGE)),
     ]
 }
 

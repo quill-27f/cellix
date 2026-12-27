@@ -10849,3 +10849,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - The two-window regression initially saw no question. It now covers cancel, paste, the keyboard and button, and the last untracked file. A separate test checks another window’s answer and an edit during the question. The older-peer test originally set just the client Hello. It now supplies the older server version too.
 - The tour exposed a clipped prompt, a spurious Review with… action and a last untracked file labeled M. Reproduced the status in the test and kept the real status even with one file. The prompt spans the cards and leaves both gutters clear. Scene 35 now hovers the unselected file. Reviewed six spacing marks at the inline highlight of “first” and added them to the baseline.
 - The wire suite, 150 state component tests and 35 Review and visibility tests passed. The previous checked file writes (#439) passed Windows compilation and verification of 3,833 features. Next verify this change and cover answering proposed edits. #134 remains open.
+
+## 2026-12-27 · Decide only proposed hunks shown in full (#134, #441)
+
+- The state Review buttons initially left the caller waiting. Wire 1.54 now returns just the accepted edits, once. The server refuses hidden, stale and incomplete decisions, including an identical replacement after the first caller leaves.
+- A long-line regression returned unseen text before the fix. Both routes now wrap at whole graphemes, keeping colour, tab widths and click targets. The state window counts each part and forgets partial rows on reflow. The test scrolls through the trailing context as well as the edit because it is part of the same hunk.
+- The wire and focused tests and Clippy passed. All 41 scenes passed the spacing check. The tour now waits for the actual Accept label and separately resizes the open proposal. Opening the program at 64 columns needs checking (#440). The frame proposal’s footer and whole-file buttons are tracked in #442.
+- Windows and full verification passed for Discard and Undo (3,836 features). Next verify this change, then continue #134. The state route remains opt-in.

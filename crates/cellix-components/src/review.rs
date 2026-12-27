@@ -166,7 +166,7 @@ pub enum Stacked<'a> {
     /// Space between two cards.
     Gap,
     Header(usize),
-    Line(&'a Side, RowKind),
+    Line(&'a Side, RowKind, Fragment<'a>),
     Note(&'a str),
     /// An agent's suggestion, by its place in `suggested`.
     Suggested(usize),
@@ -452,6 +452,8 @@ pub struct View<K> {
     pub ready: RefCell<std::collections::HashSet<KeepAt>>,
     /// The list's width: the sidebar's, so every sidebar is the same.
     pub list_width: Cell<u16>,
+    /// All card geometry, scrolling and hits use the same wrap width.
+    card_width: Cell<u16>,
     /// What agents have suggested, set before it's drawn or pressed.
     pub suggested: RefCell<Vec<Suggested>>,
     pub root: PathBuf,
@@ -528,33 +530,102 @@ pub struct SideStyle<'a, K> {
     pub colour: fn(&Theme, K) -> Rgb,
 }
 
-pub fn draw_side<K: Copy>(
+/// A visual line of a diff side. Colour runs address characters of the
+/// original line, while the grid uses the displayed width of each grapheme.
+#[derive(Clone, Copy)]
+pub struct Fragment<'a> {
+    text: &'a str,
+    first: usize,
+}
+
+fn code_width(letter: &str) -> usize {
+    if letter == "\t" {
+        4
+    } else if letter.starts_with(char::is_control) {
+        letter.chars().count()
+    } else {
+        letter.width()
+    }
+}
+
+/// Keep whole graphemes and the full four spaces of a tab together. The
+/// spare column keeps the last glyph away from the card's right edge.
+fn add_code<'a>(rows: &mut Vec<Stacked<'a>>, side: &'a Side, kind: RowKind, width: u16) {
+    let room = usize::from(width.saturating_sub(NUMBER_WIDTH + 1)).max(4);
+    let mut start = 0;
+    let mut first = 0;
+    if side.text.len() > room || side.text.contains('\t') {
+        let mut used = 0;
+        for (byte, letter) in side.text.grapheme_indices(true) {
+            let advance = code_width(letter);
+            if used > 0 && used + advance > room {
+                let text = &side.text[start..byte];
+                rows.push(Stacked::Line(side, kind, Fragment { text, first }));
+                first += text.chars().count();
+                start = byte;
+                used = 0;
+            }
+            used += advance;
+        }
+    }
+    rows.push(Stacked::Line(
+        side,
+        kind,
+        Fragment {
+            text: &side.text[start..],
+            first,
+        },
+    ));
+}
+
+fn draw_fragment<K: Copy>(
     grid: &mut Grid,
     area: Rect,
     y: u16,
-    side: Option<&Side>,
+    side: &Side,
+    part: Fragment<'_>,
     look: SideStyle<K>,
     theme: &Theme,
 ) {
     let style = look.base;
     grid.fill(Rect::new(area.x, y, area.w, 1), style);
-    let Some(side) = side else {
-        return;
-    };
-    let number = format!("{:>4} ", side.number);
     let gutter = Style {
         fg: look.number_fg,
         ..style
     };
+    let number = if part.first == 0 {
+        format!("{:>4} ", side.number)
+    } else {
+        "   ↳ ".into()
+    };
     grid.put_str(area.x, y, &number, gutter, area.right());
-    let text = side.text.replace('\t', "    ");
-    grid.put_str(area.x + NUMBER_WIDTH, y, &text, style, area.right());
-    // Tabs widen when shown, so char positions need mapping to columns.
-    let column = |at: usize| at + side.text.chars().take(at).filter(|c| *c == '\t').count() * 3;
-    let start = area.x + NUMBER_WIDTH;
+    let text = part.text.replace('\t', "    ");
+    let start = area.x.saturating_add(NUMBER_WIDTH);
+    grid.put_str(start, y, &text, style, area.right());
+    if look.tokens.is_none_or(Vec::is_empty) && side.changed.is_empty() {
+        return;
+    }
+    // For ASCII without tabs the character offset is already the cell offset.
+    let mut columns = Vec::new();
+    if !part.text.is_ascii() || part.text.contains('\t') {
+        let mut col = 0;
+        for letter in part.text.graphemes(true) {
+            columns.extend(std::iter::repeat_n(col, letter.chars().count()));
+            col += code_width(letter);
+        }
+        columns.push(col);
+    }
+    let column = |at: usize| {
+        let i = at.saturating_sub(part.first);
+        columns
+            .get(i)
+            .or_else(|| columns.last())
+            .copied()
+            .unwrap_or_else(|| i.min(part.text.len())) as u16
+    };
     let span = |from: usize, to: usize| {
-        let x = start.saturating_add(column(from) as u16);
-        let width = (column(to) - column(from)) as u16;
+        let x = start.saturating_add(column(from));
+        let width = column(to).saturating_sub(column(from));
         Rect::new(x, y, width.min(area.right().saturating_sub(x)), 1)
     };
     for (from, to, token) in look.tokens.into_iter().flatten() {
@@ -611,6 +682,7 @@ impl<K> View<K> {
             measure: None,
             close_at: Cell::new(u16::MAX),
             list_width: Cell::new(LIST_WIDTH),
+            card_width: Cell::new(u16::MAX),
             suggested: RefCell::new(Vec::new()),
             fixed: None,
             discarded: None,
@@ -676,7 +748,7 @@ impl<K: Copy> View<K> {
 
     /// Whether a hunk's Keep looks as if it can be pressed. The frame route's always does.
     fn keep_ready(&self, at: KeepAt) -> bool {
-        !self.offers(Offers::Keep) || self.ready.borrow().contains(&at)
+        self.page.is_none() || self.ready.borrow().contains(&at)
     }
 
     /// What was staged when Commit was last drawn, or None where it wasn't drawn.
@@ -775,11 +847,18 @@ impl<K: Copy> View<K> {
         self.changes.get(self.selected).map(|c| c.path.as_path())
     }
 
+    /// A wider frame can turn a long wrapped line into just one line.
+    /// If that leaves the old top off the end, draw and hit from the start.
+    fn first_line(&self, len: usize) -> usize {
+        if self.top < len { self.top } else { 0 }
+    }
+
     /// The part that scrolls, for Find: where it stands in `area`, how far it's scrolled
     /// and the furthest it goes.
     pub fn scrolling(&self, area: Rect) -> (Rect, usize, usize) {
         let (_, body) = self.layout(area);
-        (body, self.top, self.stacked(&[]).len().saturating_sub(1))
+        let len = self.stacked(&[]).len();
+        (body, self.first_line(len), len.saturating_sub(1))
     }
 
     pub fn scroll_to(&mut self, top: usize) {
@@ -787,8 +866,11 @@ impl<K: Copy> View<K> {
     }
 
     pub fn scroll_by(&mut self, delta: isize) {
-        let last = self.stacked(&[]).len().saturating_sub(1) as isize;
-        self.top = (self.top as isize + delta).clamp(0, last.max(0)) as usize;
+        let len = self.stacked(&[]).len();
+        self.top = self
+            .first_line(len)
+            .saturating_add_signed(delta)
+            .min(len.saturating_sub(1));
     }
 
     /// The file shown, to read or write; None for one whose name only shows it.
@@ -1144,13 +1226,13 @@ impl<K: Copy> View<K> {
 
     pub fn side_style<'a>(
         &self,
-        side: &Option<Side>,
+        side: &Side,
         bg: Rgb,
         tokens: Option<&'a LineTokens<K>>,
         number_fg: Rgb,
         theme: &Theme,
     ) -> SideStyle<'a, K> {
-        let moved = side.as_ref().is_some_and(|s| s.moved);
+        let moved = side.moved;
         SideStyle {
             colour: self.colour,
             base: tint(theme.text, if moved { theme.moved } else { bg }),
@@ -1249,16 +1331,16 @@ impl<K: Copy> View<K> {
                     kind: RowKind::Same,
                 } => {
                     if let Some(side) = right.as_ref().or(left.as_ref()) {
-                        rows.push(Stacked::Line(side, RowKind::Same));
+                        add_code(&mut rows, side, RowKind::Same, self.card_width.get());
                         note(&mut rows, side);
                     }
                 }
                 Row::Line { left, right, .. } => {
                     if let Some(side) = left {
-                        rows.push(Stacked::Line(side, RowKind::Removed));
+                        add_code(&mut rows, side, RowKind::Removed, self.card_width.get());
                     }
                     if let Some(side) = right {
-                        rows.push(Stacked::Line(side, RowKind::Added));
+                        add_code(&mut rows, side, RowKind::Added, self.card_width.get());
                         note(&mut rows, side);
                     }
                 }
@@ -1432,7 +1514,8 @@ impl<K: Copy> View<K> {
             };
         }
         let row = (y - body.y - 1) as usize;
-        match self.stacked(comments).get(self.top + row)? {
+        let stacked = self.stacked(comments);
+        match stacked.get(self.first_line(stacked.len()) + row)? {
             Stacked::Header(_) if self.only_read() => None,
             Stacked::Header(hunk) => {
                 let (accept, reject) = self.button_spots(body);
@@ -1446,7 +1529,7 @@ impl<K: Copy> View<K> {
                     None
                 }
             }
-            Stacked::Line(side, kind) => {
+            Stacked::Line(side, kind, _) => {
                 let file = self.current_path()?.to_string_lossy().into_owned();
                 // Only the numbers: a click in the code is someone reading it.
                 let in_numbers = x < body.x + LINE_NUMBER_WIDTH;
@@ -1790,7 +1873,11 @@ impl<K: Copy> View<K> {
                 fg: theme.git_added,
                 ..theme.text
             };
-            let word = if self.proposes() { "Kept" } else { "Staged" };
+            let word = if self.proposes() {
+                "Accepted"
+            } else {
+                "Staged"
+            };
             grid.label_right(card.right().saturating_sub(2), y, word, done, 90);
             return Vec::new();
         }
@@ -2098,7 +2185,13 @@ impl<K: Copy> View<K> {
         }
     }
 
+    /// Update the width before finding the scroll anchor and asking for rows.
+    pub(crate) fn set_card_width(&self, width: u16) -> bool {
+        self.card_width.replace(width) != width
+    }
+
     pub fn draw_cards(&self, grid: &mut Grid, body: Rect, theme: &Theme, comments: &[Comment]) {
+        self.set_card_width(body.w);
         let rows = self.stacked(comments);
         let mut hunks = Vec::new();
         let mut spans: Vec<(u16, u16)> = Vec::new();
@@ -2107,7 +2200,9 @@ impl<K: Copy> View<K> {
         let place = |index: usize| -> Option<PageLine> {
             let from = from.as_ref()?;
             let row = (*from.get(index)?)?;
-            let whole = |i: &usize| !matches!(rows[*i], Stacked::Gap | Stacked::Hole);
+            let whole = |i: &usize| {
+                !matches!(rows[*i], Stacked::Gap | Stacked::Hole) && body.w >= NUMBER_WIDTH + 5
+            };
             let first = (0..index)
                 .rev()
                 .take_while(|i| from[*i] == Some(row))
@@ -2124,11 +2219,10 @@ impl<K: Copy> View<K> {
         let (mut lines, mut heads) = (Vec::new(), Vec::new());
         let top = body.y + 1;
         let ground = theme.sidebar.bg;
-        for (index, entry) in rows.iter().enumerate().skip(self.top) {
-            let y = top + (index - self.top) as u16;
-            if y >= body.bottom() {
-                break;
-            }
+        let first = self.first_line(rows.len());
+        let visible = usize::from(body.bottom().saturating_sub(top));
+        for (index, entry) in rows.iter().enumerate().skip(first).take(visible) {
+            let y = top + (index - first) as u16;
             let row = Rect::new(body.x, y, body.w, 1);
             let line = place(index);
             lines.extend(line);
@@ -2172,7 +2266,7 @@ impl<K: Copy> View<K> {
                 Stacked::Shared => self.draw_shared(grid, body, (y, y == top), theme),
                 Stacked::Suggested(index) => self.draw_suggested(grid, body, y, *index, theme),
                 Stacked::Hole => grid.fill(row, theme.text),
-                Stacked::Line(side, kind) => {
+                Stacked::Line(side, kind, part) => {
                     if let Some((_, last)) = spans.last_mut() {
                         *last = y;
                     }
@@ -2191,9 +2285,8 @@ impl<K: Copy> View<K> {
                         None if removed => self.tokens.0.get(side.number - 1),
                         None => self.tokens.1.get(side.number - 1),
                     };
-                    let wrapped = Some((*side).clone());
-                    let look = self.side_style(&wrapped, bg, tokens, number_fg, theme);
-                    draw_side(grid, body, y, Some(side), look, theme);
+                    let look = self.side_style(side, bg, tokens, number_fg, theme);
+                    draw_fragment(grid, body, y, side, *part, look, theme);
                 }
             }
             let bounds = Bounds::inset(row, 0.0, 0.0);
@@ -2228,7 +2321,7 @@ impl<K: Copy> View<K> {
                 .iter()
                 .all(|row| matches!(row, Stacked::Gap | Stacked::Discarded | Stacked::Shared))
         {
-            self.draw_nothing(grid, body, rows.len().saturating_sub(self.top), theme);
+            self.draw_nothing(grid, body, rows.len().saturating_sub(first), theme);
         }
         self.hunks_drawn.replace(hunks);
         self.hunk_spans.replace(spans);
@@ -2246,16 +2339,16 @@ impl<K: Copy> View<K> {
         let (_, body) = self.layout(area);
         let row = y.checked_sub(body.y + 1)? as usize;
         let stacked = self.stacked(comments);
-        let index = self.top + row;
+        let index = self.first_line(stacked.len()) + row;
         match stacked.get(index)? {
-            Stacked::Line(side, RowKind::Added) => {
+            Stacked::Line(side, RowKind::Added, _) => {
                 let undo = LineUndo::Added(side.number - 1);
                 Some((undo, side.number, side.text.trim().to_string()))
             }
-            Stacked::Line(side, RowKind::Removed) => {
+            Stacked::Line(side, RowKind::Removed, _) => {
                 // Back before the next line the new text has, or at its end.
                 let next_new = stacked[index + 1..].iter().find_map(|s| match s {
-                    Stacked::Line(side, RowKind::Added | RowKind::Same) => Some(side.number - 1),
+                    Stacked::Line(side, RowKind::Added | RowKind::Same, _) => Some(side.number - 1),
                     Stacked::Header(_) => Some(usize::MAX),
                     _ => None,
                 });
@@ -3010,6 +3103,79 @@ mod tests {
             tokens: (by_number(&framed.tokens.0), by_number(&framed.tokens.1)),
         });
         view
+    }
+
+    #[test]
+    fn both_reviews_wrap_tabs_and_graphemes_and_keep_the_original_line_and_colours() {
+        let mut frame = framed();
+        // 34 columns for code in a 40 column card. A tab is four cells
+        // and the double-width character won't fit in the one left.
+        let code = format!("{}\t界e\u{301} end", "x".repeat(29));
+        let Row::Line {
+            right: Some(side), ..
+        } = &mut frame.diff.rows[1]
+        else {
+            panic!()
+        };
+        side.text = code.clone();
+        side.changed = vec![(30, 33)];
+        frame.tokens.1[1] = vec![(30, 33, 1)];
+        let page = paged(&frame, &[]);
+        for view in [&frame, &page] {
+            let grid = drawn(view, 40);
+            let text = grid.text();
+            let y = text
+                .lines()
+                .position(|l| l.contains("界e\u{301} end"))
+                .unwrap_or_else(|| panic!("{text}")) as u16;
+            let x = NUMBER_WIDTH;
+            assert_eq!(grid.cell(x, y).symbol.as_str(), "界");
+            assert_eq!(grid.cell(x + 2, y).symbol.as_str(), "e\u{301}");
+            for col in x..x + 3 {
+                let style = grid.cell(col, y).style;
+                assert_eq!(style.fg, Theme::default().accent);
+                assert_eq!(style.bg, Theme::default().added_word);
+            }
+            assert_eq!(grid.cell(x + 3, y).style.bg, Theme::default().added);
+            assert!(
+                matches!(view.hit(Rect::new(0,0,40,16),1,y,&[]),Some(Hit::Line(_,2,line,false)) if line==code)
+            );
+            let wider = drawn(view, 80).text();
+            assert!(
+                wider.lines().any(|l| l.contains("xxxx    界e\u{301} end")),
+                "{wider}"
+            );
+        }
+    }
+
+    #[test]
+    fn widening_a_scrolled_review_keeps_the_cards_and_hits_together() {
+        let mut frame = framed();
+        let Row::Line {
+            right: Some(side), ..
+        } = &mut frame.diff.rows[1]
+        else {
+            panic!()
+        };
+        side.text = "long ".repeat(200);
+        drawn(&frame, 40);
+        frame.scroll_to(26);
+        assert_eq!(frame.top, 26);
+        let grid = drawn(&frame, 180);
+        let y = grid
+            .text()
+            .lines()
+            .position(|l| l.contains("long long"))
+            .unwrap() as u16;
+        let area = Rect::new(0, 0, 180, 16);
+        let left = frame.layout(area).1.x;
+        assert!(matches!(
+            frame.hit(area, left + 1, y, &[]),
+            Some(Hit::Line(_, 2, _, false))
+        ));
+        assert_eq!(frame.scrolling(area).1, 0);
+        frame.scroll_by(1);
+        assert_eq!(frame.top, 1);
     }
 
     fn drawn(view: &View<u8>, width: u16) -> Grid {

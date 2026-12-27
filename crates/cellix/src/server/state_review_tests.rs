@@ -1025,9 +1025,14 @@ fn staged(dir: &tempfile::TempDir) -> String {
 }
 
 fn press_first(client: &mut StateClient, label: &str) {
+    press_nth(client, label, 0);
+}
+
+fn press_nth(client: &mut StateClient, label: &str, index: usize) {
     let text = text_of(&client.grid);
     let (y, x) = (text.lines().enumerate())
-        .find_map(|(y, line)| Some((y, line[..line.find(label)?].chars().count())))
+        .filter_map(|(y, line)| Some((y, line[..line.find(label)?].chars().count())))
+        .nth(index)
         .unwrap_or_else(|| panic!("no {label}:\n{text}"));
     client.input(Input::Mouse {
         kind: MouseKind::Left,
@@ -1518,4 +1523,253 @@ fn state_review_before_1_53_never_sends_or_accepts_discard() {
     );
     assert!(why.is_some_and(|w| w.contains("Not something this server does")));
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+/// Decide the individual hunks in both orders.
+/// The reply is the text the caller should write. Neither the file nor the index
+/// is written by the state window.
+#[test]
+fn state_proposal_answers_once_with_only_the_hunks_the_person_accepted() {
+    for accept_first in [true, false] {
+        let (dir, mut core, tree) = repo(18, 18);
+        let mut client = StateClient::attach(&mut core, (124, 40));
+        core.app_mut().arm_dialogs();
+        settle(&mut core, &mut [&mut client]);
+        open_review(&mut core, &mut client);
+        let chosen = tree.replace("row 001", "row 001 proposed");
+        let all = chosen.replace("row 016", "row 016 proposed");
+        let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &all);
+        settle_until(&mut core, &mut [&mut client], |c| {
+            text_of(&c[0].grid).contains("row 016 proposed")
+        });
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(page(&client).head.hunks.len(), 2);
+        if accept_first {
+            press_first(&mut client, "[Accept]");
+        } else {
+            press_nth(&mut client, "[Reject]", 1);
+        }
+        settle(&mut core, &mut [&mut client]);
+        assert!(reply.try_recv().is_err());
+        if accept_first {
+            assert!(
+                text_of(&client.grid).contains("Accepted"),
+                "{}",
+                client.grid.text()
+            );
+            press_first(&mut client, "[Reject]");
+        } else {
+            assert_eq!(page(&client).head.hunks.len(), 1);
+            press_first(&mut client, "[Accept]");
+        }
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(
+            reply.try_recv().unwrap(),
+            vec!["FILE_SAVED".to_string(), chosen]
+        );
+        assert!(reply.try_recv().is_err());
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
+            tree
+        );
+        assert_eq!(staged(&dir), "");
+    }
+}
+
+/// The revision changes even when every displayed byte is identical. Try a press
+/// before and after the replacement has been sent to the window.
+#[test]
+fn state_proposal_never_answers_a_replacement_with_the_same_path_and_text() {
+    let (dir, mut core, tree) = repo(4, 4);
+    let mut client = StateClient::attach(&mut core, (124, 29));
+    core.app_mut().arm_dialogs();
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let text = tree.replace("row 001", "row 001 proposed");
+    let file = Path::new("long.txt");
+    let (first, _) = core.app_mut().propose_to(file, &text);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("row 001 proposed")
+    });
+    let (at, row) = header(&client, 0);
+    let decide = |ms| Press::DecideHunk {
+        header: row,
+        ms,
+        accept: true,
+    };
+    drop(first);
+    let (_next, reply) = core.app_mut().propose_to(file, &text);
+    for _ in 0..2 {
+        let why = press_by_hand(&mut core, &mut client, at, decide(5000));
+        assert_eq!(why.as_deref(), Some(crate::app::HUNK_CHANGED));
+        assert!(reply.try_recv().is_err());
+    }
+    let (now, new_row) = header(&client, 0);
+    assert_ne!(now, at);
+    assert_eq!(row, new_row);
+    assert!(press_by_hand(&mut core, &mut client, now, decide(0)).is_some());
+    assert!(reply.try_recv().is_err());
+    settle(&mut core, &mut [&mut client]);
+    press_first(&mut client, "[Reject]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(reply.try_recv().unwrap()[0], "DIFF_REJECTED");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(file)).unwrap(),
+        tree
+    );
+    assert_eq!(staged(&dir), "");
+}
+
+#[test]
+fn state_proposal_requires_both_peers_and_never_acts_on_a_working_tree_hunk() {
+    let (dir, mut core, tree) = repo(4, 4);
+    let mut current = StateClient::attach(&mut core, (124, 29));
+    let before = cellix_wire::state::REVIEW_DECIDE_SINCE - 1;
+    let mut old = StateClient::attach_at(&mut core, (124, 29), before);
+    settle(&mut core, &mut [&mut current, &mut old]);
+    open_review(&mut core, &mut current);
+    open_review(&mut core, &mut old);
+    let (at, row) = header(&current, 0);
+    let press = |header| Press::DecideHunk {
+        header,
+        ms: 5000,
+        accept: false,
+    };
+    assert!(press_by_hand(&mut core, &mut current, at, press(row)).is_some());
+    let text = tree.replace("row 001", "row 001 proposed");
+    let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &text);
+    settle_until(&mut core, &mut [&mut current, &mut old], |c| {
+        c.iter()
+            .all(|w| text_of(&w.grid).contains("row 001 proposed"))
+    });
+    old.state.replica.minor = before;
+    press_first(&mut old, "[Accept]");
+    assert!(
+        old.state
+            .window
+            .said
+            .as_deref()
+            .is_some_and(|s| s.contains("Update the server"))
+    );
+    let (at, row) = header(&old, 0);
+    assert!(
+        press_by_hand(&mut core, &mut old, at, press(row))
+            .is_some_and(|w| w.contains("Not something this server does"))
+    );
+    assert!(reply.try_recv().is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
+        tree
+    );
+    assert_eq!(staged(&dir), "");
+}
+
+/// The window must have presented all the lines and the server must have sent
+/// them all. A press from a page now behind Settings is never a decision.
+#[test]
+fn state_proposal_waits_for_the_whole_hunk_in_the_foreground() {
+    let (dir, mut core, tree) = repo(300, 300);
+    let mut client = StateClient::attach(&mut core, (124, 24));
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let text = tree.replace("row ", "proposed row ");
+    let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &text);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("proposed row 000")
+    });
+    settle(&mut core, &mut [&mut client]);
+    let (at, row) = header(&client, 0);
+    for (accept, label) in [(true, "Accept"), (false, "Reject")] {
+        press_first(&mut client, &format!("[{label}]"));
+        let why = client.state.window.said.as_deref().unwrap_or_default();
+        assert!(why.contains("Scroll") && why.contains(label), "{why}");
+        let decide = Press::DecideHunk {
+            header: row,
+            ms: 5000,
+            accept,
+        };
+        let why = press_by_hand(&mut core, &mut client, at, decide);
+        assert!(why.is_some_and(|s| s.contains("Scroll through all")));
+    }
+    client.send(&ClientMsg::Command(WireCommand::OpenSettings(
+        SettingsScope::Window,
+    )));
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].state.replica.settings.is_some()
+    });
+    let decide = Press::DecideHunk {
+        header: row,
+        ms: 5000,
+        accept: true,
+    };
+    let why = press_by_hand(&mut core, &mut client, at, decide);
+    assert!(why.is_some_and(|w| w.contains("isn't in front")));
+    assert!(reply.try_recv().is_err());
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
+        tree
+    );
+    assert_eq!(staged(&dir), "");
+}
+
+/// The right end of one changed line may be several screens away. The window
+/// must show the end before it can return that line to the program.
+#[test]
+fn state_proposal_waits_for_the_last_wrapped_line_of_changed_code() {
+    let (dir, mut core, tree) = repo(4, 4);
+    let mut client = StateClient::attach(&mut core, (64, 18));
+    settle(&mut core, &mut [&mut client]);
+    open_review(&mut core, &mut client);
+    let new = format!("start {}\t界e\u{301} finish", "part ".repeat(295));
+    let text = tree.replace("row 001", &new);
+    let (_caller, reply) = core.app_mut().propose_to(Path::new("long.txt"), &text);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        text_of(&c[0].grid).contains("start part")
+    });
+    settle(&mut core, &mut [&mut client]);
+    assert!(!text_of(&client.grid).contains("finish"));
+    press_first(&mut client, "[Accept]");
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        reply.try_recv().is_err(),
+        "accepted text beyond the right edge"
+    );
+    let area = client.state.window.review.area;
+    let wheel = |kind| Input::Mouse {
+        kind,
+        steps: 1,
+        x: f32::from(area.x + area.w / 2),
+        y: f32::from(area.y + area.h / 2),
+        mods: Mods::default(),
+    };
+    for _ in 0..32 {
+        // The unchanged context after the edited line also belongs to this hunk.
+        if text_of(&client.grid).contains("End of this file's changes.") {
+            break;
+        }
+        client.input(wheel(MouseKind::ScrollDown));
+        settle(&mut core, &mut [&mut client]);
+    }
+    assert!(
+        text_of(&client.grid).contains("finish"),
+        "{}",
+        client.grid.text()
+    );
+    for _ in 0..32 {
+        if client.state.window.review.view.top == 0 {
+            break;
+        }
+        client.input(wheel(MouseKind::ScrollUp));
+        settle(&mut core, &mut [&mut client]);
+    }
+    press_first(&mut client, "[Accept]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(
+        reply.try_recv().unwrap(),
+        vec!["FILE_SAVED".to_string(), text]
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
+        tree
+    );
 }

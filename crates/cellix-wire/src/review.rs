@@ -264,6 +264,12 @@ pub enum Press {
         /// How long its button had stood where it was pressed, by the window's own clock.
         ms: u32,
     },
+    /// Decide a hunk of the proposal displayed at this revision (1.54).
+    DecideHunk {
+        header: crate::page::RowId,
+        ms: u32,
+        accept: bool,
+    },
     /// Discard takes two presses, on the hunk and then on its question.
     AskDiscard {
         header: crate::page::RowId,

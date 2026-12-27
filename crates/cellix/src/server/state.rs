@@ -528,6 +528,7 @@ impl Link {
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
         new.review.presses = minor >= cellix_wire::state::REVIEW_PRESS_SINCE;
         new.review.discards = minor >= cellix_wire::state::REVIEW_DISCARD_SINCE;
+        new.review.decisions = minor >= cellix_wire::state::REVIEW_DECIDE_SINCE;
         new.rows_checked = minor >= cellix_wire::settings::ROWS_CHECKED_MINOR;
         new
     }

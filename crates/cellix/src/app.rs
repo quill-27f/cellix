@@ -6301,7 +6301,7 @@ impl App {
 
     /// Changes whose agent has left go, before any is looked for: nobody waits for their
     /// answer, and nothing takes their turn but the next in line.
-    fn drop_left_changes(&mut self) {
+    pub(crate) fn drop_left_changes(&mut self) {
         let make = self.change_maker();
         if self.review.drop_left(&make) {
             self.next_change();

@@ -67,7 +67,7 @@ fn within(need: &[Lines], ranges: &[Lines]) -> Vec<Lines> {
 /// What one window was sent of the diff page its view's Review shows.
 #[derive(Debug)]
 struct Sent {
-    made: u64,
+    made: (u64, u64),
     id: ObjectId,
     revision: u64,
     head: DiffHead,
@@ -220,6 +220,7 @@ pub(crate) struct ReviewLink {
     pub lists: bool,
     pub presses: bool,
     pub discards: bool,
+    pub decisions: bool,
     asking: Option<Asking>,
     undo: Option<u64>,
     list_revision: u64,
@@ -310,8 +311,12 @@ impl ReviewLink {
         press: Press,
     ) -> Result<(), (Outcome, String)> {
         let unsupported = || (Outcome::Rejected, "Not something this server does".into());
-        if !matches!(press, Press::Keep { .. }) && !self.discards {
+        let proposal = matches!(press, Press::DecideHunk { .. });
+        if proposal && !self.decisions || !matches!(press, Press::Keep { .. }) && !self.discards {
             return Err(unsupported());
+        }
+        if proposal {
+            app.drop_left_changes();
         }
         let changed = || (Outcome::Conflict, crate::app::HUNK_CHANGED.to_string());
         let sent = (self.sent.as_ref())
@@ -354,7 +359,9 @@ impl ReviewLink {
                 self.undo = None;
                 return Ok(());
             }
-            Press::AskDiscard { header, ms } | Press::Keep { header, ms } => (*header, *ms),
+            Press::DecideHunk { header, ms, .. }
+            | Press::AskDiscard { header, ms }
+            | Press::Keep { header, ms } => (*header, *ms),
             _ => return Err(unsupported()),
         };
         // What was read of the files since, and hasn't gone to the window yet.
@@ -365,6 +372,7 @@ impl ReviewLink {
                 && head.path == sent.head.path
                 && head.basis == sent.head.basis
                 && hunks(&head) == hunks(&sent.head)
+                && (!proposal || head.hunks == sent.head.hunks)
                 && rows.iter().eq(sent.rows.iter().map(|(_, row)| row))
         });
         let at = (sent.rows.iter()).position(|(row, _)| *row == header);
@@ -380,7 +388,8 @@ impl ReviewLink {
             return Err((Outcome::Rejected, NOT_ALL_SENT.into()));
         }
         let stood = std::time::Duration::from_millis(u64::from(ms));
-        app.check_state_hunk(hunk, stood).map_err(rejected)?;
+        app.check_state_hunk(hunk, stood, proposal)
+            .map_err(rejected)?;
         if !matches!(press, Press::Keep { .. })
             && sent.head.hunks.get(hunk).is_none_or(|head| head.kept)
         {
@@ -388,6 +397,9 @@ impl ReviewLink {
         }
         match press {
             Press::Keep { .. } => app.state_keep(hunk).map_err(rejected),
+            Press::DecideHunk { accept, .. } => {
+                app.state_decide_hunk(hunk, accept).map_err(rejected)
+            }
             Press::AskDiscard { .. } => {
                 self.asking = Some(Asking {
                     number: crate::editor::next_object(),

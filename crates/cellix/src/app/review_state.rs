@@ -123,12 +123,16 @@ impl App {
         &self,
         hunk: usize,
         stood: std::time::Duration,
+        proposal: bool,
     ) -> Result<(), String> {
         if stood < self.dialog_arm {
             return Err(HUNK_JUST_MOVED.into());
         }
         let review = self.state_review_shown().ok_or(HUNK_CHANGED)?;
-        if review.is_proposal() || review.fixed.is_some() || review.until.is_some() {
+        if proposal && !review.is_proposal() {
+            return Err(HUNK_CHANGED.into());
+        }
+        if review.is_proposal() != proposal || review.fixed.is_some() || review.until.is_some() {
             return Err("There's nothing to keep in what's shown here".into());
         }
         let rows = &review.diff.rows;
@@ -140,6 +144,35 @@ impl App {
             .any(|row| matches!(row, Row::Line { left, right, .. } if cut(left) || cut(right)))
         {
             return Err(LINE_CUT.into());
+        }
+        Ok(())
+    }
+
+    /// The caller matched the proposal number and revision and the entire hunk.
+    /// Deciding the last one answers the waiting program, as on frames.
+    pub(crate) fn state_decide_hunk(&mut self, hunk: usize, accept: bool) -> Result<(), String> {
+        let version = self
+            .review
+            .version()
+            .filter(|_| self.asked_here())
+            .ok_or(HUNK_CHANGED)?;
+        let review = self.review.as_ref().ok_or(HUNK_CHANGED)?;
+        if !review.is_proposal() || review.is_accepted(hunk) || hunk >= review.diff.hunks.len() {
+            return Err(HUNK_CHANGED.into());
+        }
+        if !accept && review.diff.hunks.len() == 1 && self.kept_words().is_some() {
+            return Err(
+                "Your rejection draft is still open. Finish it before rejecting this change".into(),
+            );
+        }
+        let review = self.review.as_mut().ok_or(HUNK_CHANGED)?;
+        let decided = if accept {
+            review.keep_proposed(hunk)
+        } else {
+            review.drop_proposed(hunk)
+        };
+        if decided {
+            self.accept_change(version.number);
         }
         Ok(())
     }
@@ -201,9 +234,17 @@ impl App {
 
     /// The diff rows omit line endings. A press must also name the version
     /// of the complete file and index entry those rows came from.
-    pub(crate) fn state_review_generation(&self) -> u64 {
-        self.state_review_shown()
-            .map_or(0, |review| review.keep_generation)
+    /// Proposals have their own number and revision. Even an identical
+    /// replacement on the same path must be shown before it can be answered.
+    pub(crate) fn state_review_generation(&self) -> (u64, u64) {
+        if let Some(version) = self.review.version() {
+            return (version.number, version.revision);
+        }
+        (
+            0,
+            self.state_review_shown()
+                .map_or(0, |review| review.keep_generation),
+        )
     }
 
     /// Takes in what the state windows' Reviews read in the background; says whether anything

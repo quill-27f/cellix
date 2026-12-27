@@ -27069,5 +27069,54 @@
     "title": "A state window and a server decline Discard with peers before wire 1.53 (#134)",
     "test": "state_review_before_1_53_never_sends_or_accepts_discard",
     "passes": true
+  },
+  {
+    "id": "state-proposal-hunks",
+    "milestone": 17,
+    "title": "State Review returns just the accepted hunks to the waiting program once in either decision order (#134)",
+    "test": "state_proposal_answers_once_with_only_the_hunks_the_person_accepted",
+    "passes": true
+  },
+  {
+    "id": "state-proposal-replacement",
+    "milestone": 17,
+    "title": "A proposal replaced by identical text on the same path must be shown again before a state window can decide it (#134)",
+    "test": "state_proposal_never_answers_a_replacement_with_the_same_path_and_text",
+    "passes": true
+  },
+  {
+    "id": "state-proposal-version",
+    "milestone": 17,
+    "title": "Only matching peers can decide a proposal and that decision cannot act on a working tree change (#134)",
+    "test": "state_proposal_requires_both_peers_and_never_acts_on_a_working_tree_hunk",
+    "passes": true
+  },
+  {
+    "id": "state-proposal-in-front",
+    "milestone": 17,
+    "title": "A state proposal must be in front and the entire hunk sent and shown before Accept or Reject (#134)",
+    "test": "state_proposal_waits_for_the_whole_hunk_in_the_foreground",
+    "passes": true
+  },
+  {
+    "id": "state-proposal-wrap",
+    "milestone": 17,
+    "title": "An agent cannot get approval for text hidden beyond the right edge of a state Review window (#441)",
+    "test": "state_proposal_waits_for_the_last_wrapped_line_of_changed_code",
+    "passes": true
+  },
+  {
+    "id": "review-card-wrap",
+    "milestone": 17,
+    "title": "Review on both routes wraps at whole glyphs with tabs, word highlights, syntax colours and line hits intact (#441)",
+    "test": "both_reviews_wrap_tabs_and_graphemes_and_keep_the_original_line_and_colours",
+    "passes": true
+  },
+  {
+    "id": "review-card-wrap-resize",
+    "milestone": 17,
+    "title": "Widening a scrolled Review keeps hits on the same rows the person sees (#441)",
+    "test": "widening_a_scrolled_review_keeps_the_cards_and_hits_together",
+    "passes": true
   }
 ]

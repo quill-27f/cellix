@@ -6816,6 +6816,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   it, is never put away for a state window (`App::clear_review`), and nor are the App's Compass,
   setup and Task pages, with what's typed into them, as that window opens or closes a file. What refuses a window's own act
   (`App::refuse`) is said in that window alone: the bar the frame windows share keeps its words.
+- **Wire 1.54 lets a state window decide a proposed hunk (#134, #441).** Accept and
+  Reject identify a header in a particular revision. The server changes that revision
+  when another proposal takes the same place, even if the bytes match. It returns
+  the chosen text to the waiting program once every hunk has a decision. A proposal
+  never stages an edit. Both Review layouts wrap long lines and preserve the original
+  line number for comments. In a state window the person must see every wrapped part
+  of the change before answering. A resize keeps complete rows and starts partial rows
+  again because the same screen line can now show different text.
 - **Wire 1.53 adds Discard and Undo to state Review (#134).** Discard checks the same
   rows and timing as Keep. The server asks only that window for confirmation. The window
   keeps its draft until Enter and Esc cancels. Where there is no agent to hear a reason,

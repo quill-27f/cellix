@@ -63,6 +63,8 @@ pub const REVIEW_FILES_SINCE: u16 = 51;
 pub const REVIEW_PRESS_SINCE: u16 = 52;
 /// A window can ask to discard a hunk and answer only its own question.
 pub const REVIEW_DISCARD_SINCE: u16 = 53;
+/// The window can accept or reject a proposed hunk.
+pub const REVIEW_DECIDE_SINCE: u16 = 54;
 /// The first window that can bring a program forward on `Change::Opened`.
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
 

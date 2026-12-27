@@ -131,6 +131,13 @@ fn page_of(diff: &Diff) -> Page<Token> {
 }
 
 impl ReviewPart {
+    fn reflow(&mut self, area: Rect, replica: &Replica) -> u16 {
+        let width = self.view.layout(area).1.w;
+        if self.view.set_card_width(width) {
+            self.place(replica);
+        }
+        width
+    }
     /// The drawn lines each row starts at, by its place: what the scroll goes by.
     fn starts(&self) -> Vec<(usize, u32)> {
         let mut starts = Vec::new();
@@ -291,6 +298,7 @@ impl Window {
         let len = diff.rows.len();
         // As tall as it's about to be drawn, which after a resize isn't as it was.
         let area = Self::compass_area(&self.layout()).unwrap_or(self.review.area);
+        self.review.reflow(area, replica);
         let screen = u32::from(area.h.max(1));
         let from = self.review.view.rows_at(&[]);
         let top = self.review.view.top;
@@ -353,6 +361,7 @@ impl Window {
         self.hits.push((close, Hit::Close(id)));
         self.hits.push((tab, Hit::Tab(id)));
         self.review.area = area;
+        let width = self.review.reflow(area, replica);
         self.review.painted = replica.diff(id).and_then(|d| {
             d.head
                 .files
@@ -371,7 +380,10 @@ impl Window {
         // Consume a due redraw even with an older server. A disabled Keep
         // must never leave the window waking for an expired timer.
         let mut ready = self.review.read.light(of, std::time::Instant::now());
-        if replica.minor < cellix_wire::state::REVIEW_PRESS_SINCE {
+        if replica.minor < cellix_wire::state::REVIEW_PRESS_SINCE
+            || (matches!(diff.head.basis, Basis::Proposal)
+                && replica.minor < cellix_wire::state::REVIEW_DECIDE_SINCE)
+        {
             ready.clear();
         }
         self.review.view.ready.replace(ready);
@@ -385,6 +397,7 @@ impl Window {
             .collect();
         self.review.read.drew(Some(Drawn {
             of,
+            width,
             undo: diff.head.undo.as_ref().map(|u| u.number),
             lines,
             heads,
@@ -546,16 +559,24 @@ impl Window {
         let Some((button, head)) = self.review.read.button(x, y) else {
             return Vec::new();
         };
+        let Some(page) = &self.review.view.page else {
+            return Vec::new();
+        };
+        let proposal = match page.offers {
+            Offers::Keep => false,
+            Offers::Accept => true,
+            Offers::Nothing => return Vec::new(),
+        };
+        if proposal && replica.minor < cellix_wire::state::REVIEW_DECIDE_SINCE {
+            self.said = Some("Update the server to answer a proposed change".into());
+            return Vec::new();
+        }
         if button == HunkButton::Drop && replica.minor < cellix_wire::state::REVIEW_DISCARD_SINCE {
             self.said = Some("Update the server to discard a change from Review".into());
             return Vec::new();
         }
         if replica.minor < cellix_wire::state::REVIEW_PRESS_SINCE {
             self.said = Some("Update the server to keep a change from Review".into());
-            return Vec::new();
-        }
-        let page = &self.review.view.page;
-        if !page.as_ref().is_some_and(|p| p.offers == Offers::Keep) {
             return Vec::new();
         }
         let header = (self.review.id)
@@ -569,9 +590,14 @@ impl Window {
             (Some((id, revision, header)), Ok(stood)) => {
                 let ms = u32::try_from(stood.as_millis()).unwrap_or(u32::MAX);
                 self.serial += 1;
-                let press = match button {
-                    HunkButton::Take => Press::Keep { header, ms },
-                    HunkButton::Drop => Press::AskDiscard { header, ms },
+                let press = match (proposal, button) {
+                    (true, _) => Press::DecideHunk {
+                        header,
+                        ms,
+                        accept: button == HunkButton::Take,
+                    },
+                    (false, HunkButton::Take) => Press::Keep { header, ms },
+                    (false, HunkButton::Drop) => Press::AskDiscard { header, ms },
                 };
                 vec![self.send(id, revision, Action::Review(press))]
             }
@@ -581,11 +607,13 @@ impl Window {
                 Vec::new()
             }
             (_, Err(why)) => {
-                self.said = Some(if button == HunkButton::Drop {
-                    why.replace("Keep", "Discard")
-                } else {
-                    why.into()
-                });
+                let verb = match (proposal, button) {
+                    (true, HunkButton::Take) => "Accept",
+                    (true, HunkButton::Drop) => "Reject",
+                    (false, HunkButton::Take) => "Keep",
+                    (false, HunkButton::Drop) => "Discard",
+                };
+                self.said = Some(why.replace("Keep", verb));
                 Vec::new()
             }
         }

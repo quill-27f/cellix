@@ -25,6 +25,7 @@ pub struct Drawn {
     /// The page, and its revision.
     pub of: (ObjectId, u64),
     pub undo: Option<u64>,
+    pub width: u16,
     pub lines: Vec<PageLine>,
     pub heads: Vec<PageHead>,
     /// The headers' places among the rows held, with their hunks, on the screen or not: where a
@@ -42,6 +43,7 @@ pub struct Read {
     of: Option<(ObjectId, u64)>,
     pub undo: Option<u64>,
     /// Lines of rows presented that aren't whole yet, and the rows that are.
+    width: u16,
     lines: HashMap<usize, HashSet<usize>>,
     rows: BTreeSet<usize>,
     /// Each hunk's header, by its place, as far as they've come.
@@ -79,6 +81,12 @@ impl Read {
         let Some(drawn) = &self.drawn else {
             return;
         };
+        // Only complete rows survive a reflow. Fragment numbers from
+        // different widths may overlap or skip text between them.
+        if self.width != drawn.width {
+            self.lines.clear();
+            self.width = drawn.width;
+        }
         self.undo = drawn.undo;
         for PageLine { row, line, of } in &drawn.lines {
             if self.rows.contains(row) {
