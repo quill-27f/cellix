@@ -32,6 +32,7 @@ pub(crate) struct CommentsLink {
     checks: bool,
     pub pictures: pictures::Previews,
     pub choices: pictures::Choices,
+    addressed: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -69,6 +70,7 @@ impl CommentsLink {
             deletes: minor >= comments::DELETE_SINCE,
             sends: minor >= comments::SEND_SINCE,
             checks: minor >= comments::CHECK_SINCE,
+            addressed: minor >= comments::ADDRESSED_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
@@ -106,6 +108,19 @@ impl CommentsLink {
             return Err("Answer the delete question first".into());
         }
         use comments::Press;
+        if let Press::ResolveAddressed(ids) = press {
+            if !self.addressed
+                || app.state_question().is_some()
+                || !self.held.as_ref().is_some_and(|s| s.revision == revision)
+                || self.mark != Some(app.state_threads_mark())
+            {
+                return Err("The comments changed. Check them again".into());
+            }
+            let before = app.state_undo_token();
+            let result = app.resolve_addressed_comments(ids);
+            app.own_state_undo(before, self.owner);
+            return result;
+        }
         if matches!(
             press,
             Press::Check { .. } | Press::CheckAll { .. } | Press::StopChecks(_)

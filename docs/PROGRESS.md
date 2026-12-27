@@ -10990,3 +10990,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.73 lists project pictures off the event loop. The draft's picker searches locally, ignores replies to earlier openings and checks the chosen path again. A clipboard request uses the terminal or Desktop's focused press and rechecks the draft before sending bytes. A wait notice now clears when the last picture lands.
 - The first tests assumed a wrapped name fit on one row and a fuzzy match was literal. Check the actual saved words and use a more specific query. The tour's text clipped “Clipboard” while the paint showed it whole. Wait for the first label. Review found the menu covered the Escape hint and the compact chooser lost its right edge. Hang the menu below the buttons and inset the chooser. Recaptured 13 scenes.
 - Passed 59 focused tests, the separate Desktop clipboard test, Clippy and 15 wire goldens. Windows compilation and verify passed for opening pictures (3,934 features). Run both here. Next are Not Done and resolving addressed comments in one window.
+
+## 2026-12-27 · Respond to addressed comments (#449)
+
+- Not Done begins an unsent reply. Wire 1.74 binds Resolve addressed to the displayed revision and list. A newer reply invalidates the whole action. One Undo in the originating window restores the cards and waiting notes.
+- Both routes counted and the frame route resolved addressed comments hidden by the category filter. The count and the press now use the same test for membership. Checked separate documents, filtered notes and concurrent replies. Passed 60 focused tests, 15 wire goldens and Clippy. Captured seven scenes.
+- Windows compilation and verify passed for picture sources (3,938 features). Run both here. Next are decisions about suggested comments.

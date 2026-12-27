@@ -1268,6 +1268,18 @@
     "'judged.' left of a line": 0,
     "'judged.' right of a line": 0
   },
+  "50-state-addressed": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-addressed-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-addressed-reply": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-addressed-undo": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-check-picker": {
     "'Check the name against https://example.com/map' above a line": 0,
     "'Open Gemini CLI' left of a line": 0

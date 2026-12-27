@@ -89,7 +89,8 @@ pub const MAJOR: u16 = 1;
 /// 1.71 sends a window thumbnails for pictures on its comment cards.
 /// 1.72 opens one project picture from a comment at reading size.
 /// 1.73 lists project pictures for a comment draft on request.
-pub const MINOR: u16 = 73;
+/// 1.74 resolves just the addressed comments listed in this window.
+pub const MINOR: u16 = 74;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

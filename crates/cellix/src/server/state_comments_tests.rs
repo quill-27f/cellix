@@ -2061,3 +2061,97 @@ fn a_project_picture_is_rechecked_if_its_folder_was_swapped_before_selection() {
     assert!(!dir.path().join(".cellix/pasted").exists());
     assert!(held(&a)[0].replies.is_empty());
 }
+
+fn addressed_examples() -> (tempfile::TempDir, Core) {
+    use cellix_review::threads::Reply;
+    let (dir, mut core) = in_view();
+    let threads = core.app_mut().threads_for_test();
+    for (id, kind) in [(3, "Clarity"), (4, "Evidence"), (5, "Clarity")] {
+        let mut t = thread(id, 3, "three", "Check this too.");
+        if id != 5 {
+            t.file = "notes.md".into();
+        }
+        t.kind = kind.into();
+        threads.push(t);
+    }
+    threads[0].kind = "Clarity".into();
+    threads[1].kind = "Clarity".into();
+    for t in threads.iter_mut().filter(|t| t.id != 3) {
+        t.replies
+            .push(Reply::new("agent", "Addressed: fixed the text."));
+    }
+    (dir, core)
+}
+
+#[test]
+fn not_done_begins_an_unsent_state_reply_and_the_agents_answer_stays_open() {
+    let (_dir, mut core) = in_view();
+    core.app_mut().threads_for_test()[0]
+        .replies
+        .push(cellix_review::threads::Reply::new(
+            "agent",
+            "Addressed: added the price.",
+        ));
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Not Done");
+    assert!(a.grid.text().contains("Not done:"), "{}", a.grid.text());
+    a.typed("still missing units");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!b.grid.text().contains("still missing units"));
+    assert_eq!(held(&b)[0].replies.len(), 1);
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let cards = held(&b);
+    assert_eq!(cards[0].replies[1].text, "Not done: still missing units");
+    assert!(!cards[0].resolved);
+    assert!(cards[0].addressed_by().is_none());
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn resolving_addressed_comments_uses_the_state_windows_document_and_category_and_undoes_together() {
+    let (_dir, mut core) = addressed_examples();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    assert!(a.grid.text().contains("Resolve 3"), "{}", a.grid.text());
+    press_word(&mut a, "Clarity 3");
+    assert!(a.grid.text().contains("Resolve 2"), "{}", a.grid.text());
+    assert!(b.grid.text().contains("Resolve 3"));
+    press_word(&mut a, "Resolve 2");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        held(&b)
+            .iter()
+            .filter(|t| t.resolved)
+            .map(|t| t.id)
+            .collect::<Vec<_>>(),
+        [1, 2],
+        "{}",
+        a.grid.text()
+    );
+    assert!(!b.grid.text().contains("Undo"));
+    press_word(&mut a, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&b).iter().all(|t| !t.resolved));
+    assert!(a.grid.text().contains("Resolve 2"));
+}
+
+#[test]
+fn resolving_addressed_is_atomic_when_a_new_reply_overtakes_the_state_press() {
+    use cellix_review::threads::{Reply, YOU};
+    let (_dir, mut core) = addressed_examples();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Resolve 3");
+    core.app_mut().threads_for_test()[1]
+        .replies
+        .push(Reply::new(YOU, "One more thing."));
+    settle(&mut core, &mut [&mut a]);
+    assert!(held(&a).iter().all(|t| !t.resolved));
+    assert!(
+        a.grid.text().contains("comments changed"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(a.grid.text().contains("Resolve 2"));
+}

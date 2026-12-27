@@ -123,6 +123,7 @@ impl App {
             Press::Pictures(_)
             | Press::Inspect(_)
             | Press::BrowsePictures(_)
+            | Press::ResolveAddressed(_)
             | Press::CheckAll { .. }
             | Press::StopChecks(_)
             | Press::AskDelete(_)
@@ -188,6 +189,41 @@ impl App {
                 });
             }
         }
+        Ok(())
+    }
+
+    /// Validate the complete set before changing a single card. Removing
+    /// the waiting notes and resolving their cards is one undoable action.
+    pub(crate) fn resolve_addressed_comments(&mut self, ids: Vec<u32>) -> Result<(), String> {
+        let selected: std::collections::HashSet<_> = ids.iter().copied().collect();
+        if ids.is_empty()
+            || selected.len() != ids.len()
+            || self
+                .threads
+                .iter()
+                .filter(|t| selected.contains(&t.id) && t.addressed_by().is_some())
+                .count()
+                != ids.len()
+        {
+            return Err("The addressed comments changed. Check them again".into());
+        }
+        self.undoable("Addressed comments resolved", &ids, |app| {
+            for thread in app.threads.iter_mut().filter(|t| selected.contains(&t.id)) {
+                thread.resolved = true;
+            }
+            for &id in &ids {
+                app.take_note_out(id);
+            }
+            app.save_threads();
+        });
+        if self.threads_unsaved.borrow().is_some() {
+            return Err("Comments could not be saved to disk. Your changes are still here".into());
+        }
+        self.say_done(format!(
+            "Resolved {} addressed · {}",
+            comments_counted(ids.len()),
+            self.undo_hint()
+        ));
         Ok(())
     }
 

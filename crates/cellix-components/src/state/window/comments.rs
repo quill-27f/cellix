@@ -662,6 +662,12 @@ impl Window {
             Some(hit @ (Press::Ask(_) | Press::Check | Press::SendAll)) => {
                 return self.ask_on_card(replica, shown, hit, (x as u16, y as u16 + 1));
             }
+            Some(Press::NotDone(id)) => {
+                if let Some(card) = shown.card(id) {
+                    self.begin_comment(replica, id, card.revision, Write::Reply);
+                    self.comments.paste_literal("Not done: ");
+                }
+            }
             Some(Press::Sort) => {
                 if let Some(button) = button {
                     self.sort_menu(shown, button, measure);

@@ -24486,28 +24486,14 @@ impl App {
                 self.start_reply(id, TextBox::new("Not done: ".to_string()));
             }
             ThreadHit::ResolveAddressed => {
-                let shown: Vec<u32> = self.shown_threads().0.iter().map(|t| t.id).collect();
-                let mut count = 0;
-                let what = "Addressed comments resolved";
-                self.undoable(what, &shown, |app| {
-                    let mut done = Vec::new();
-                    for thread in app.threads.iter_mut().filter(|t| shown.contains(&t.id)) {
-                        if thread.addressed_by().is_some() {
-                            thread.resolved = true;
-                            done.push(thread.id);
-                        }
-                    }
-                    count = done.len();
-                    for id in done {
-                        app.take_note_out(id);
-                    }
-                    app.save_threads();
-                });
-                self.say_done(format!(
-                    "Resolved {} addressed \u{b7} {}",
-                    comments_counted(count),
-                    self.undo_hint()
-                ));
+                let shown = self
+                    .shown_threads()
+                    .0
+                    .iter()
+                    .filter(|t| threads::listed_as_addressed(t, self.comment_kind))
+                    .map(|t| t.id)
+                    .collect::<Vec<_>>();
+                let _ = self.resolve_addressed_comments(shown);
             }
             ThreadHit::Changes(id) => {
                 self.comment_changes = (self.comment_changes != Some(id)).then_some(id);
@@ -55674,6 +55660,40 @@ chmod +x terminal-browser"#,
         assert!(open.contains(&"Still open"), "{open:?}");
         let said = app.message.borrow().to_string();
         assert!(said.contains("no agent was told"), "{said}");
+    }
+
+    #[test]
+    fn resolve_addressed_leaves_filtered_comments_and_their_queued_notes_intact() {
+        let (dir, mut app) = project();
+        app.open(&dir.path().join("alpha.txt")).unwrap();
+        for (text, kind) in [
+            ("First", "Clarity"),
+            ("Second", "Evidence"),
+            ("Third", "Clarity"),
+        ] {
+            comment_on(&mut app, text);
+            let thread = app.threads.iter_mut().find(|t| t.text == text).unwrap();
+            thread.kind = kind.into();
+            thread.replies.push(Reply::new(
+                "Codex",
+                cellix_review::threads::addressed("Done"),
+            ));
+        }
+        app.thread_hit(ThreadHit::Kind("Clarity"));
+        app.thread_hit(ThreadHit::ResolveAddressed);
+        assert!(
+            app.threads
+                .iter()
+                .all(|t| t.resolved == (t.kind == "Clarity"))
+        );
+        {
+            let waiting = app.comments.lock().unwrap();
+            assert_eq!(waiting.len(), 1);
+            assert_eq!(waiting[0].text, "Second");
+        }
+        app.undo_comment();
+        assert!(app.threads.iter().all(|t| !t.resolved));
+        assert_eq!(app.comments.lock().unwrap().len(), 3);
     }
 
     /// Resolve Addressed takes the notes of what it resolves out of those waiting, as Resolve

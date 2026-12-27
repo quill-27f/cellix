@@ -2130,6 +2130,12 @@ pub fn verdict_tone(word: &str, theme: &Theme) -> cellix_render::Rgb {
     }
 }
 
+/// The count and the action cover the same open cards, including the
+/// current category filter. The caller has already selected the document.
+pub fn listed_as_addressed(thread: &Thread, kind: Option<&str>) -> bool {
+    kind.is_none_or(|k| thread.kind == k) && thread.addressed_by().is_some()
+}
+
 /// What the button that resolves every addressed comment says.
 fn resolve_all_label(count: usize) -> String {
     format!("Resolve {count} addressed")
@@ -3727,7 +3733,10 @@ fn lay_out(
         if !row.is_empty() {
             out.push(Line::Coverage(row));
         }
-        let addressed = open.iter().filter(|t| t.addressed_by().is_some()).count();
+        let addressed = open
+            .iter()
+            .filter(|t| listed_as_addressed(t, view.kind))
+            .count();
         out.push(Line::Sort(addressed));
         out.push(Line::Gap);
     }

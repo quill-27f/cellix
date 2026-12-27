@@ -27783,5 +27783,33 @@
     "title": "Recheck a selected project path before copying its picture into a comment (#449)",
     "test": "a_project_picture_is_rechecked_if_its_folder_was_swapped_before_selection",
     "passes": true
+  },
+  {
+    "id": "state-comments-not-done",
+    "milestone": 17,
+    "title": "Start a local Not Done reply on an addressed card and leave the thread open (#449)",
+    "test": "not_done_begins_an_unsent_state_reply_and_the_agents_answer_stays_open",
+    "passes": true
+  },
+  {
+    "id": "state-comments-resolve-addressed",
+    "milestone": 17,
+    "title": "Resolve only the addressed comments listed in this window and undo the group together (#449)",
+    "test": "resolving_addressed_comments_uses_the_state_windows_document_and_category_and_undoes_together",
+    "passes": true
+  },
+  {
+    "id": "state-comments-resolve-addressed-stale",
+    "milestone": 17,
+    "title": "Refuse the entire addressed group when a new reply overtakes the press (#449)",
+    "test": "resolving_addressed_is_atomic_when_a_new_reply_overtakes_the_state_press",
+    "passes": true
+  },
+  {
+    "id": "comments-resolve-addressed-category",
+    "milestone": 17,
+    "title": "Keep the waiting notes for addressed cards outside the chosen category (#449)",
+    "test": "resolve_addressed_leaves_filtered_comments_and_their_queued_notes_intact",
+    "passes": true
   }
 ]

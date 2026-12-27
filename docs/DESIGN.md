@@ -6997,6 +6997,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   Selection rechecks the resolved path inside the project. Paste from
   Clipboard asks the focused client for a picture after a press. It checks
   the draft and selection before uploading and again on arrival.
+  On 1.74 Resolve addressed acts on the exact group listed for this
+  document and category. A new reply invalidates the batch. One Undo
+  in that window restores the cards and their queued notes together.
+  Not Done starts a local reply that waits for the reviewer to send it.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as
