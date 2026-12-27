@@ -67,6 +67,8 @@ pub const REVIEW_DISCARD_SINCE: u16 = 53;
 pub const REVIEW_DECIDE_SINCE: u16 = 54;
 /// The first window that can bring a program forward on `Change::Opened`.
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
+/// A program's ID and the exact action that opened it.
+pub const LAUNCHED_SINCE: u16 = 55;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -485,6 +487,9 @@ pub enum Change {
     /// put in front with its caret on `line`, counting from one, where one was named (1.33).
     /// Also the program chosen from Agents or a notification, with no line (1.49).
     Opened { id: ObjectId, line: Option<u32> },
+    /// A program opened for this window's action. Only typing held for that
+    /// serial can go to the program. Since 1.55.
+    Launched { id: ObjectId, serial: u64 },
     /// Where Find found the words in a document at `revision`, for the `Search` this window
     /// asked last, and again each time the document changes until it asks for another
     /// (1.33). A regular expression that doesn't parse finds nothing, and `invalid` says why.

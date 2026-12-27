@@ -2078,13 +2078,25 @@ impl Core {
         );
         let before = told.then(|| self.app.take_said());
         self.app.take_refused();
+        let launch = match &msg {
+            ClientMsg::Act(act) if matches!(act.action, cellix_wire::state::Action::Command(_)) => {
+                Some(act.serial)
+            }
+            _ => None,
+        };
         let was = self.app.stand_for(view, Some(behalf));
         self.take_message(index, msg);
         let acted = self.app.stand_for(view, was);
         if let Some(id) = acted.and_then(|window| window.program) {
             let client = &mut self.clients[index];
             if let Some(link) = &mut client.state {
-                if client.minor >= cellix_wire::state::OPEN_PROGRAM_SINCE {
+                if let Some(serial) = launch
+                    && client.minor >= cellix_wire::state::LAUNCHED_SINCE
+                {
+                    link.programs
+                        .pending
+                        .push(cellix_wire::state::Change::Launched { id, serial });
+                } else if client.minor >= cellix_wire::state::OPEN_PROGRAM_SINCE {
                     link.programs
                         .pending
                         .push(cellix_wire::state::Change::Opened { id, line: None });

@@ -98,6 +98,16 @@ fn row_chars(row: &Row, column: usize) -> (Vec<char>, Option<usize>) {
     (chars, found)
 }
 
+/// Input method text has the same keys before and after the program appears.
+pub(super) fn typed_keys(text: &str) -> impl Iterator<Item = Key> + '_ {
+    text.chars().filter_map(|c| match c {
+        '\n' | '\r' => Some(Key::Enter),
+        '\t' => Some(Key::Tab),
+        c if c.is_control() => None,
+        c => Some(Key::Char(c)),
+    })
+}
+
 #[derive(Debug, Default)]
 pub struct ProgramPart {
     pub id: ObjectId,
@@ -298,10 +308,16 @@ impl ProgramPart {
     /// Takes the person's input over `area`.
     pub fn input(&mut self, replica: &mut Replica, input: &Input, area: Rect) -> Vec<Said> {
         let mut said = Vec::new();
-        let Some(prog) = replica.program(self.id) else {
+        // The tab identifies the running program before its first picture
+        // arrives. Only a pointer event needs that picture's mouse modes.
+        if !replica
+            .shell
+            .programs
+            .iter()
+            .any(|tab| tab.id == self.id && !tab.exited)
+        {
             return said;
-        };
-        let (mouse, alternate) = (prog.head.mouse, prog.head.alternate);
+        }
         match input {
             Input::Key { key, mods, .. } => {
                 if let Some(text) = self.copy_key(replica, *key, *mods) {
@@ -316,18 +332,12 @@ impl ProgramPart {
             }
             Input::Text(text) => {
                 self.at_screen();
-                for c in text.chars() {
-                    let key = match c {
-                        '\n' | '\r' => Key::Enter,
-                        '\t' => Key::Tab,
-                        c if c.is_control() => continue,
-                        c => Key::Char(c),
-                    };
-                    said.push(Said::Act(Action::Key {
+                said.extend(typed_keys(text).map(|key| {
+                    Said::Act(Action::Key {
                         key,
                         mods: Mods::default(),
-                    }));
-                }
+                    })
+                }));
             }
             Input::Mouse {
                 kind,
@@ -336,6 +346,10 @@ impl ProgramPart {
                 y,
                 mods,
             } => {
+                let Some(prog) = replica.program(self.id) else {
+                    return said;
+                };
+                let (mouse, alternate) = (prog.head.mouse, prog.head.alternate);
                 let wheel = matches!(kind, MouseKind::ScrollUp | MouseKind::ScrollDown);
                 let to_program = if wheel {
                     mouse || alternate
@@ -486,7 +500,7 @@ impl ProgramPart {
     }
 
     /// Back at the screen, nothing selected: as a key to the program leaves a terminal.
-    fn at_screen(&mut self) {
+    pub(super) fn at_screen(&mut self) {
         self.back = 0;
         self.selection = None;
         self.selecting = false;

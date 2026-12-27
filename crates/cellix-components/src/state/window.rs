@@ -13,6 +13,7 @@ mod compass;
 mod finding;
 mod foot;
 mod go_to_line;
+mod launch;
 mod link_menu;
 mod moves;
 mod over;
@@ -199,6 +200,7 @@ pub struct Window {
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
     opening: Option<(u64, String)>,
+    launching: Option<launch::Launch>,
     /// The document the server opened for this window's Ctrl+press on a program's output,
     /// and the line, counting from one, to put the caret on: put in front once the shell
     /// lists it (1.33).
@@ -326,6 +328,7 @@ impl Window {
             tree: Tree::default(),
             tree_on: false,
             opening: None,
+            launching: None,
             going: None,
             opens_links: false,
             asking: Asking::default(),
@@ -635,6 +638,7 @@ impl Window {
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         out.extend(self.replay(replica));
         out.extend(self.continue_setup(replica));
+        out.extend(self.finish_launch(replica, applied));
         if applied.compass {
             if replica.compass.is_none() {
                 self.compass.page = None;
@@ -787,6 +791,7 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        self.launch_reply(reply);
         if self.prediction.reply(reply) {
             self.said = reply.correction.clone();
             if self
@@ -1193,6 +1198,10 @@ impl Window {
         if question::asked(replica).is_some() {
             return Vec::new();
         }
+        if let Some(launch) = self.launching.as_mut() {
+            launch.paste(cellix_wire::Paste::Text(text.to_owned()));
+            return Vec::new();
+        }
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
         if self.discard_prompt() {
             if let Some(q) = &mut self.review.asking {
@@ -1219,6 +1228,12 @@ impl Window {
             if page.brief.typing {
                 page.brief.question.insert(line);
             }
+        } else if self.side.focused
+            && self.layout().side.is_some()
+            && let Some(id) = self.side.active
+        {
+            self.said = None;
+            return self.paste_program(replica, id, cellix_wire::Paste::Text(text.to_owned()));
         } else {
             return self.input(replica, &Input::Text(text.to_string()), measure);
         }
@@ -1251,6 +1266,15 @@ impl Window {
         }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if let Some(launch) = self.launching.as_mut() {
+            let palette = matches!(input, Input::Key { key, mods, .. }
+                if self.bindings.command(cellix_wire::key_event(*key, *mods))
+                    == Some(cellix_input::Command::CommandPalette));
+            if !palette && launch.hold(input) {
+                return Vec::new();
+            }
+            self.launching = None;
         }
         if self.discard_prompt() {
             return self.discard_input(replica, input, measure);
@@ -2136,6 +2160,17 @@ impl Window {
     /// Acts on an object, at the revision the replica holds of it.
     pub fn act_on(&mut self, replica: &Replica, id: ObjectId, action: Action) -> Vec<Out> {
         self.serial += 1;
+        if let Action::Command(name) = &action
+            && let Some(command) = crate::commands::by_id(name)
+            && crate::commands::on_workspace(command)
+            // While another page stands over the file, its fields still take
+            // input until the terminal appears.
+            && self.over().is_none()
+            && (command != cellix_input::Command::ToggleTerminal
+                || replica.shell.programs.is_empty())
+        {
+            self.launching = Some(launch::Launch::new(self.serial));
+        }
         let revision = replica.doc(id).map_or(0, |d| d.head.revision);
         vec![self.send(id, revision, action)]
     }

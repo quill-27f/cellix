@@ -27125,5 +27125,19 @@
     "title": "Open an agent in the requesting state window at 64 columns, keep the other window on its program and give the keyboard back to the file on Ctrl+J (#440)",
     "test": "opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_columns",
     "passes": true
+  },
+  {
+    "id": "state-launch-early-input",
+    "milestone": 17,
+    "title": "Keep typing ahead out of files and other terminals even when a launch fails (#443)",
+    "test": "typing_before_an_agent_launch_reply_only_reaches_the_program_that_started",
+    "passes": true
+  },
+  {
+    "id": "state-launch-confirmed",
+    "milestone": 17,
+    "title": "Deliver keys and multiline paste only to the matching terminal, even before its first picture (#443)",
+    "test": "a_new_terminal_only_receives_early_keys_and_paste_for_its_own_launch",
+    "passes": true
   }
 ]

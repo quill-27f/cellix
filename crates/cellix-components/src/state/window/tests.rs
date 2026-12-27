@@ -5329,3 +5329,110 @@ fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
     f.press(bell, 7);
     assert_eq!(f.window.said.as_deref(), Some("Nothing waits for you"));
 }
+
+/// The previous program being listed, a focus notification, or another
+/// request's reply cannot stand in for the new terminal's acknowledgement.
+#[test]
+fn a_new_terminal_only_receives_early_keys_and_paste_for_its_own_launch() {
+    use cellix_wire::state::{LAUNCHED_SINCE, ProgramTab};
+    const NEW: ObjectId = 41;
+    for case in ["matching", "previous", "older", "missing", "overflow"] {
+        let mut f = with_program();
+        f.replica.minor = if case == "older" {
+            LAUNCHED_SINCE - 1
+        } else {
+            LAUNCHED_SINCE
+        };
+        let out = f
+            .window
+            .act_on(&f.replica, SHELL, Action::Command("new_terminal".into()));
+        f.take(out);
+        let serial = f.window.serial;
+        f.sent.clear();
+        f.key(Key::Char('a'), false);
+        f.input(Input::Text("β".into()));
+        f.paste("line 1\nline 2");
+        if case == "overflow" {
+            f.input(Input::Text("x".repeat(4097)));
+        }
+        f.key(Key::Enter, false);
+        assert!(f.acts().is_empty(), "early input leaked: {case}");
+        let mut changes = vec![Change::Shell(Shell {
+            revision: 3,
+            tabs: vec![tab(A, "a.txt", false), tab(B, "b.txt", false)],
+            programs: vec![
+                ProgramTab {
+                    id: PROGRAM,
+                    label: "first".into(),
+                    shell: true,
+                    ..Default::default()
+                },
+                ProgramTab {
+                    id: NEW,
+                    label: "new".into(),
+                    shell: true,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        })];
+        match case {
+            "previous" => changes.push(Change::Launched {
+                id: NEW,
+                serial: serial - 1,
+            }),
+            "older" => changes.push(Change::Opened {
+                id: NEW,
+                line: None,
+            }),
+            "missing" => {}
+            _ => changes.push(Change::Launched { id: NEW, serial }),
+        }
+        f.batch(serial, changes);
+        let acts: Vec<_> = f
+            .acts()
+            .into_iter()
+            .filter(|a| !matches!(a.action, Action::Resize { .. }))
+            .map(|a| (a.target, a.action.clone()))
+            .collect();
+        if case == "matching" {
+            let press = |key| {
+                (
+                    NEW,
+                    Action::Key {
+                        key,
+                        mods: Mods::default(),
+                    },
+                )
+            };
+            assert_eq!(
+                acts,
+                [
+                    press(Key::Char('a')),
+                    press(Key::Char('β')),
+                    (NEW, Action::Paste("line 1\nline 2".into())),
+                    press(Key::Enter)
+                ]
+            );
+            // The first terminal picture can be another round trip away.
+            assert!(f.replica.program(NEW).is_none());
+            f.sent.clear();
+            f.key(Key::Char('b'), false);
+            f.paste("line 3\nline 4");
+            assert_eq!(
+                f.acts()
+                    .into_iter()
+                    .map(|a| (a.target, a.action.clone()))
+                    .collect::<Vec<_>>(),
+                [
+                    press(Key::Char('b')),
+                    (NEW, Action::Paste("line 3\nline 4".into()))
+                ]
+            );
+        } else {
+            assert!(acts.is_empty(), "{case}: {acts:?}");
+            assert!(f.window.said.is_some(), "{case}");
+        }
+        assert!(f.window.launching.is_none());
+    }
+}

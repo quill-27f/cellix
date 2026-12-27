@@ -598,6 +598,8 @@ pub struct Applied {
     /// The document this window's `OpenFrom` opened, and the line to put its caret on
     /// (1.33).
     pub opened: Option<(ObjectId, Option<u32>)>,
+    /// A launched program, only for the action whose serial is named.
+    pub launched: Option<(ObjectId, u64)>,
     /// Documents whose Find matches came (1.33).
     pub searched: Vec<ObjectId>,
     /// Words that complete the one before a document's caret, best first, how many
@@ -1154,6 +1156,10 @@ impl Replica {
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
+                Change::Launched { id, serial } => {
+                    applied.opened = Some((id, None));
+                    applied.launched = Some((id, serial));
+                }
                 Change::Suggestions {
                     id,
                     typed,

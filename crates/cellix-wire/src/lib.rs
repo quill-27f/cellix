@@ -68,7 +68,8 @@ pub const MAJOR: u16 = 1;
 /// 1.52 lets a state window keep a hunk it has shown in full (#134).
 /// 1.53 adds a checked Discard question and Undo in each Review window.
 /// 1.54 lets the window answer the proposed hunks it has shown.
-pub const MINOR: u16 = 54;
+/// 1.55 pairs each program launch with its action so early typing reaches it.
+pub const MINOR: u16 = 55;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

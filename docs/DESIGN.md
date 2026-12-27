@@ -7172,6 +7172,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   an agent row or a waiting notification to a program ID. Only the requesting window receives `Change::Opened` and gives that
   terminal the keyboard. Helpers stay under their lead. Frame windows keep their own
   preview. Older state windows get an update message.
+  From 1.55, a launch command returns `Change::Launched` with its serial. While the
+  terminal opens over a file, the window holds keys and paste for that command.
+  It sends them in order only to the matching, focused, running program. A failed
+  launch, an older peer or a change of destination drops that input. Keys and
+  paste can reach a confirmed program before its first picture. A paste stays
+  one paste even when it contains line breaks.
 - **Find in a file (1.33).** Ctrl+F (Cmd+F) opens the frame route's Find bar at the top right
   of the pane with the keyboard, holding the selection's words where they're on one line. Its
   state and drawing are `cellix_components::find`, which the frame route draws through too, so

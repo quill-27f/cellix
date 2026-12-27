@@ -10862,3 +10862,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Reproduced Open Claude Code leaving the file in front at 64 columns. The launch selected the frame’s dock. The requesting state window now gets the new program ID and gives it the keyboard. While the program has focus the status bar leaves out the file’s line and column.
 - The two-window regression starts stand-ins for Claude Code and Codex. Typing goes to the requested program. Ctrl+J brings the editor coordinates back. All 13 program tests and 150 state component tests passed. The tour now opens the agent directly at 64 columns and returns to Review as well as checking a resize.
 - Windows compilation, full verification (3,843 features) and Linux passed for the wrapped proposal changes. Next verify #440 and check typing before the launch reply (#443).
+
+## 2026-12-27 · Protect typing while a terminal starts (#443)
+
+- Reproduced early typing and paste inserting `early-words` into the open file. A second regression lost input after the launch reply but before the terminal's first picture. Wire 1.55 confirms the program and command together. A bounded queue holds that command's input. Keys and paste go to the confirmed terminal even before the first picture.
+- All 151 state component and 14 program tests passed, including failure, older servers, stale replies, overflow and multiline paste. The real client sent the launch and first sentence in one write. A stand-in read back the sentence in both themes. All 18 terminal and proposal scenes passed the spacing check.
+- Windows compilation and full verification passed for #440 (3,844 features). Next verify #443, then test pending plan approval in a state window (#436). The state route remains opt-in.

@@ -77,6 +77,10 @@ impl Window {
         if self.keeps_paste() {
             return Vec::new();
         }
+        if let Some(launch) = self.launching.as_mut() {
+            launch.paste(paste);
+            return Vec::new();
+        }
         let Some(target) = self.paste_target(replica) else {
             if let Paste::Paths(paths) = paste {
                 return self.paste(replica, &joined(&paths), measure);
@@ -96,6 +100,7 @@ impl Window {
     ) -> Vec<Out> {
         self.said = None;
         if items.is_empty()
+            || self.launching.is_some()
             || self.keeps_paste()
             || question::asked(replica).is_some()
             || self.palette.is_open()
@@ -159,6 +164,26 @@ impl Window {
             out.extend(self.paste_at(replica, target, Paste::Files(files)));
         }
         out
+    }
+
+    pub(super) fn paste_program(
+        &mut self,
+        replica: &mut Replica,
+        id: ObjectId,
+        paste: Paste,
+    ) -> Vec<Out> {
+        if !replica
+            .shell
+            .programs
+            .iter()
+            .any(|tab| tab.id == id && !tab.exited)
+        {
+            return Vec::new();
+        }
+        if let Some(part) = self.programs.iter_mut().find(|p| p.id == id) {
+            part.at_screen();
+        }
+        self.paste_at(replica, Target::Program(id), paste)
     }
 
     fn paste_at(&mut self, replica: &mut Replica, target: Target, paste: Paste) -> Vec<Out> {

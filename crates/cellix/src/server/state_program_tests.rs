@@ -884,3 +884,59 @@ fn opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_colu
         );
     }
 }
+
+/// Don't turn a fast first sentence into an edit of the file behind the
+/// palette, or hand it to an older terminal that happens to be listed.
+#[cfg(unix)]
+#[test]
+fn typing_before_an_agent_launch_reply_only_reaches_the_program_that_started() {
+    for succeeds in [true, false] {
+        let (dir, mut core) = two_files();
+        let program = dir.path().join("delayed-agent");
+        if succeeds {
+            crate::test_program::write_program(&program, "#!/bin/sh\necho READY_AGENT\nexec cat\n")
+                .unwrap();
+        }
+        core.app_mut()
+            .stand_in_for_agents(&program.display().to_string());
+        core.app_mut()
+            .start_stand_in("First", "echo FIRST_AGENT; exec cat");
+        let mut a = StateClient::attach(&mut core, (124, 40));
+        settle_until(&mut core, &mut [&mut a], |c| {
+            text_of(&c[0].grid).contains("FIRST_AGENT")
+        });
+        let old = a.state.window.side.active.unwrap();
+        let notes = buffer_text(&core, "notes.txt");
+        a.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        a.typed("Open Claude Code");
+        a.key(Key::Enter, false);
+        // No server step or reply at all until after the paste.
+        a.typed("early-");
+        let out = a.state.paste("words", &cellix_render::CellMeasure);
+        a.out(out);
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(buffer_text(&core, "notes.txt"), notes);
+        assert!(!printed(&core, old, "early-"));
+        if succeeds {
+            settle_until(&mut core, &mut [&mut a], |c| {
+                text_of(&c[0].grid).contains("early-words")
+            });
+            assert_ne!(a.state.window.side.active, Some(old));
+        } else {
+            assert_eq!(a.state.window.side.active, Some(old));
+            a.typed("editor");
+            settle(&mut core, &mut [&mut a]);
+            assert!(buffer_text(&core, "notes.txt").contains("editor"));
+        }
+        assert!(!printed(&core, old, "early-"));
+    }
+}

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 909 if CELLS else 933
+SCENES_IN_ALL = 911 if CELLS else 935
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2610,6 +2610,9 @@ def waiting_change_scenes(scratch):
     light = {"background": "eff1f5"}
     # A proposal on an open state Review. Two hunks let a decision remain visible
     # before the last answer goes back to the program.
+    # Submit the command and start typing in a single terminal write.
+    typing = [*command("Open Claude Code", F1)[:-2], ["keys", "\rfirst words\r"],
+              ["until", "Agent heard first words"], ["wait", 0.8]]
     launched = [*command("Open Claude Code", F1), ["until", "Proposing a change"], ["wait", 0.8]]
     inspect = [*command("Git: Review Changes", F1), ["until", "Retried once"], ["until", "Accept"], ["wait", 0.8]]
     # The program owns the keyboard. Click the file, or put the full-width
@@ -2620,6 +2623,8 @@ def waiting_change_scenes(scratch):
     # Exercise a resize with the pending proposal and its controls in view.
     compact = [*proposal, ["resize", 64, 40], ["until", "Retried once"], ["until", "Accept"], ["wait", 0.6]]
     for name, steps, extra in [
+        ("267-state-program-typing", typing, {}),
+        ("267-state-program-typing-light", typing, light),
         ("267-state-program", launched, {}),
         ("267-state-program-light", launched, light),
         ("267-state-program-narrow", launched, {"size": "64x40"}),
@@ -2645,6 +2650,8 @@ def waiting_change_scenes(scratch):
             env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
             if name.startswith("267-state-"):
                 env.update(CELLIX_STATE="on", TOUR_TWO_HUNKS="1")
+                if name.startswith("267-state-program-typing"):
+                    env["TOUR_EARLY_WORDS"] = "1"
             if "CELLIX_TIER" in extra:
                 env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")
             shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
@@ -2654,6 +2661,8 @@ def waiting_change_scenes(scratch):
 PROPOSES = r"""
 import base64, glob, json, os, socket, struct, time
 print("Claude Code\n\n  Proposing a change", flush=True)
+if os.environ.get("TOUR_EARLY_WORDS"):
+    print("Agent heard " + input(), flush=True)
 port = int(os.environ["CLAUDE_CODE_SSE_PORT"])
 config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
 with open(f"{config}/ide/{port}.lock") as f:

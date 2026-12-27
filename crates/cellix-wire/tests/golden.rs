@@ -827,6 +827,13 @@ fn golden_program() -> Vec<Either> {
                 cancel: Some(1),
             })],
         })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 20,
+            seq: 21,
+            through: 18,
+            changes: vec![Change::Launched { id: 42, serial: 18 }],
+        })),
     ]
 }
 
