@@ -112,6 +112,7 @@ pub struct Palette {
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
     pub review: bool,
     pub(super) plan: bool,
+    pub(super) ports: bool,
     /// The keys the person set for the window's view (1.38), shown beside their commands.
     pub keybindings: HashMap<String, Vec<String>>,
 }
@@ -134,6 +135,7 @@ impl Palette {
         let listed = |command: &Command| COMMANDS.iter().find(|(_, c)| c == command).copied();
         let lists = |command| {
             offered(command, self.settings, self.review, self.setup)
+                || (self.ports && command == Command::ShowPorts)
                 || (self.plan && matches!(command, Command::ApprovePlan | Command::SendBackPlan))
         };
         let used: Vec<Entry> = (self.used.iter())
@@ -427,6 +429,9 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if command == Command::ShowPorts && replica.minor >= cellix_wire::state::PORTS_SINCE {
+            return Some(self.toggle_ports(replica));
+        }
         if matches!(command, Command::ApprovePlan | Command::SendBackPlan)
             && replica.minor >= cellix_wire::state::PLAN_SINCE
         {

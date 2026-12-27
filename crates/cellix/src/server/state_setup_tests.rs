@@ -315,4 +315,17 @@ fn managing_a_role_links_and_opens_its_agent_in_only_the_window_that_asked() {
     assert!(client.state.window.side.focused);
     assert_eq!(other.state.window.side.active, other_tab);
     assert!(other.state.replica.setup.is_none());
+
+    // A linked agent must also come back over a different side tab (#437).
+    super::state_ports_tests::toggle(&mut client);
+    settle(&mut core, &mut [&mut client, &mut other]);
+    assert!(client.grid.text().contains("No ports yet"));
+    assert!(!client.grid.text().contains("CODEX_SCREEN"));
+    press(&mut client, "[Open]");
+    settle_until(&mut core, &mut [&mut client, &mut other], |clients| {
+        text_of(&clients[0].grid).contains("CODEX_SCREEN")
+    });
+    assert!(client.state.window.side.focused);
+    assert!(!client.grid.text().contains("No ports yet"));
+    assert_eq!(other.state.window.side.active, other_tab);
 }

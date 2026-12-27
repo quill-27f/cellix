@@ -5436,3 +5436,31 @@ fn a_new_terminal_only_receives_early_keys_and_paste_for_its_own_launch() {
         assert!(f.window.launching.is_none());
     }
 }
+
+/// An open tree used to leave too little room for a terminal at 70–94 columns.
+/// The pane kept the keyboard but disappeared, turning a command into a file edit.
+#[test]
+fn the_tree_never_pushes_a_focused_terminal_offscreen_or_its_typing_into_a_file() {
+    for width in [84, 69, 70, 72, 80, 88, 94, 95, 100, 109, 112, 114, 150] {
+        let mut f = with_program();
+        f.window.tree_on = true;
+        let out = f.window.resize(&mut f.replica, (width, 34));
+        f.take(out);
+        f.key(Key::Char('j'), true);
+        assert!(f.window.side.focused);
+        f.sent.clear();
+        f.input(Input::Text("serve".into()));
+        f.paste(" here");
+        let acts = f.acts();
+        assert!(
+            !acts.is_empty() && acts.iter().all(|act| act.target == PROGRAM),
+            "{width}: {acts:?}"
+        );
+        assert!(f.window.layout().side.is_some(), "{width}");
+        f.key(Key::Char('j'), true);
+        assert_eq!(
+            f.window.layout().tree.is_some(),
+            width >= crate::tree::COMPACT_WIDTH
+        );
+    }
+}

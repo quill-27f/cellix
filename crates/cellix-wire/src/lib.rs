@@ -22,6 +22,7 @@ mod history;
 pub mod ledger;
 mod msg;
 pub mod page;
+pub mod ports;
 pub mod profile;
 pub mod review;
 pub mod settings;
@@ -70,7 +71,8 @@ pub const MAJOR: u16 = 1;
 /// 1.54 lets the window answer the proposed hunks it has shown.
 /// 1.55 pairs each program launch with its action so early typing reaches it.
 /// 1.56 binds local plan decisions to a request and its displayed document.
-pub const MINOR: u16 = 56;
+/// 1.57 brings the Ports tab to state windows.
+pub const MINOR: u16 = 57;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent
 /// (`AgentRow::heading`).

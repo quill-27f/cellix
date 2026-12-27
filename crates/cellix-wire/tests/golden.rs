@@ -527,6 +527,7 @@ fn golden_tree() -> Vec<Either> {
                     keybindings: Default::default(),
                     problems: (0, 0),
                     plan: None,
+                    ports: None,
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -588,6 +589,15 @@ fn golden_program() -> Vec<Either> {
     use cellix_wire::state::{
         Act, Action, Button, Change, Delta, Lines, Mark, Object, Outcome, ProgramTab, Question,
         Refused, Reply, Shell, Snapshot, Watch,
+    };
+    let port = cellix_wire::ports::PortRow {
+        id: 5173,
+        local: Some(51173),
+        listener: Some(cellix_wire::ports::Listener {
+            port: 5173,
+            tab: "dev".into(),
+            command: "serve".into(),
+        }),
     };
     let plan = cellix_wire::state::Plan {
         request: 91,
@@ -864,6 +874,33 @@ fn golden_program() -> Vec<Either> {
                     cellix_wire::setup::Mode::Team,
                 )),
                 ms: 425,
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 20,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::WatchPorts(true),
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 22,
+            seq: 23,
+            through: 20,
+            changes: vec![Change::Shell(Shell {
+                ports: Some(vec![port.clone()]),
+                ..Default::default()
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 21,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Port {
+                row: port,
+                action: cellix_wire::ports::PortAction::Stop,
             },
         })),
     ]
@@ -2250,6 +2287,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         .into(),
         problems: (2, 5),
         plan: None,
+        ports: None,
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(

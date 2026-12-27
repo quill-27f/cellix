@@ -32869,15 +32869,24 @@ impl App {
                 };
                 Some((name, self.view.size.0 as f32 - wide(name) - 0.5, 1.2))
             }
-            // A Ports row's stop square: under it, as the pane's tips stand, ending before the
-            // squares' column. Centred under it, the tip hid the next row's square; on the
-            // square's own row it was grown over the next row's words and slid onto the square
-            // (the ui-expert's review of #156).
+            // Keep the tip clear of the stop squares (#156) and both addresses.
+            // Use the header when the next row needs that space (#437).
             Overlay::None if self.port_stop_at(x, y).is_some() => {
                 self.port_stop_at(x, y).map(|cell| {
-                    let name = cellix_components::ports::PortAction::Stop.label();
+                    use cellix_components::ports::PortAction;
+                    let name = PortAction::Stop.label();
                     let left = (cell.x as f32 - 0.3 - wide(name)).max(0.5);
-                    (name, left, cell.y as f32 + 1.2)
+                    let below = cell.y + 1;
+                    let overlap = self.port_buttons_at(below).is_some_and(|(_, places)| {
+                        places.0.iter().any(|(action, rect)| {
+                            *action == PortAction::Open && f32::from(rect.right()) + 1.0 > left
+                        })
+                    });
+                    let row = self
+                        .ports_screen()
+                        .filter(|_| overlap)
+                        .map_or(below, |screen| screen.y);
+                    (name, left, f32::from(row))
                 })
             }
             Overlay::None if self.action_at(x, y).is_some() => {

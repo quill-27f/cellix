@@ -21,6 +21,7 @@ mod palette;
 mod pane;
 mod paste;
 mod plan;
+mod ports;
 mod prediction;
 mod program;
 mod question;
@@ -124,6 +125,8 @@ pub enum Hit {
     },
     /// A program's tab in the side pane's strip.
     Program(ObjectId),
+    Ports,
+    PortsClose,
     /// The line between the editor and the side pane, dragged to size it.
     SideLine,
     /// Compass's button at the status row's right end.
@@ -230,6 +233,7 @@ pub struct Window {
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
     plan: plan::Bar,
+    ports: ports::Part,
     setup: Option<Box<setup::Part>>,
     opening_setup: Option<(u64, String)>,
     /// Review's page, while the view's Review shows a file (#134).
@@ -344,6 +348,7 @@ impl Window {
             suggesting: None,
             settings: None,
             plan: Default::default(),
+            ports: Default::default(),
             setup: None,
             opening_setup: None,
             review: ReviewPart::default(),
@@ -521,7 +526,12 @@ impl Window {
         if !self.tree_on || self.compact() {
             return 0;
         }
-        (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH)
+        let width = (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH);
+        if self.side.fits_beside_tree(w.saturating_sub(width)) {
+            width
+        } else {
+            0
+        }
     }
 
     /// The parts' areas: the tree at the left above the status row, the tab row on top of
@@ -974,7 +984,17 @@ impl Window {
         }
         if let Some(area) = layout.side {
             (self.side).draw_chrome(look, replica, area, hover, grid, &mut self.hits);
-            if let Some(part) = (self.programs.iter()).find(|p| Some(p.id) == self.side.active) {
+            if self.side.shows_ports() {
+                self.draw_ports(
+                    replica,
+                    area,
+                    grid,
+                    measure,
+                    !floats && self.plan.feedback.is_none(),
+                );
+            } else if let Some(part) =
+                (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
+            {
                 part.draw(look, replica, area.body, self.side.focused, grid);
             }
         }
@@ -1149,6 +1169,13 @@ impl Window {
             }
             // The arrow over a scrollbar, as over the frame route's.
             None if self.scrollbar_at(x, y).is_some() => Pointer::Default,
+            None if self.side.shows_ports() && layout.side.is_some_and(|s| over(s.body)) => {
+                if self.ports.points(x, y) {
+                    Pointer::Pointer
+                } else {
+                    Pointer::Default
+                }
+            }
             None if layout.panes.iter().any(|p| over(*p))
                 || layout.side.is_some_and(|s| over(s.body)) =>
             {
@@ -1481,6 +1508,10 @@ impl Window {
         } = input
             && mods.ctrl
         {
+            if self.side.shows_ports() && self.side.focused {
+                self.side.put_away();
+                return Some(Vec::new());
+            }
             if replica.shell.programs.is_empty() {
                 // The server starts one, as the frame route's key does; it shows when listed.
                 // A command goes to the file in front, as the palette's do, and to the shell
@@ -1494,10 +1525,30 @@ impl Window {
             self.side.focused = !away;
             return Some(Vec::new());
         }
+        // The palette is still reachable from a terminal, as on frames.
+        if self.side.focused
+            && let Input::Key { key, mods, .. } = input
+            && self.bindings.command(cellix_wire::key_event(*key, *mods))
+                == Some(cellix_input::Command::CommandPalette)
+        {
+            return self.key_command(replica, cellix_input::Command::CommandPalette);
+        }
         let area = self.layout().side;
+        if self.side.ports
+            && !self.side.dragging
+            && let Some(area) = area
+            && let Some(out) = self.ports_input(replica, input, area)
+        {
+            return Some(out);
+        }
         match input {
             Input::Key { .. } | Input::Text(_) if self.side.focused => {
-                Some(self.send_to_program(replica, input, area?.body))
+                // No typed input falls through to the document while a
+                // terminal has the keyboard, even during a resize.
+                Some(
+                    area.map(|area| self.send_to_program(replica, input, area.body))
+                        .unwrap_or_default(),
+                )
             }
             Input::Mouse {
                 kind, x, y, mods, ..
@@ -1718,6 +1769,7 @@ impl Window {
                 self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
                 self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
                 self.palette.plan = self.plan.palette();
+                self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();
                 Vec::new()
             }
@@ -1924,6 +1976,8 @@ impl Window {
                 // `find_input` did.
                 Some(
                     Hit::Program(_)
+                    | Hit::Ports
+                    | Hit::PortsClose
                     | Hit::SideLine
                     | Hit::Find
                     | Hit::Suggest

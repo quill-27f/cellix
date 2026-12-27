@@ -4,112 +4,10 @@
 //! draws from state can send it as it is.
 
 use cellix_render::{Font, Grid, Measure, Rect, Style};
-use serde::{Deserialize, Serialize};
+pub use cellix_wire::ports::{Listener, PortAction, PortRow};
 
 use crate::measures;
 use crate::theme::{Theme, readable};
-
-/// A port something of the workspace listens on.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub struct Listener {
-    pub port: u16,
-    /// The tab whose program, or one it started, listens.
-    pub tab: String,
-    /// What listens, as a person reads it: the program and its first words.
-    pub command: String,
-}
-
-/// A row: a port on the workspace's machine, who listens on it, and where this window
-/// forwards it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct PortRow {
-    /// The remote port: what a row is told by, however the list is sorted or scrolled.
-    pub id: u16,
-    pub listener: Option<Listener>,
-    /// The port this window listens on, on its own computer, when it forwards this one.
-    pub local: Option<u16>,
-}
-
-/// What a row's button does.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum PortAction {
-    /// Opens the port's page in the window's browser, forwarding it where it must.
-    Open,
-    /// Cancels this window's forward of the port.
-    Stop,
-}
-
-impl PortAction {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Open => "Open in browser",
-            Self::Stop => "Stop forwarding",
-        }
-    }
-}
-
-impl PortRow {
-    /// The buttons it has, first to last: Stop forwarding only where it's forwarded.
-    pub fn actions(&self) -> Vec<PortAction> {
-        let mut actions = vec![PortAction::Open];
-        if self.local.is_some() {
-            actions.push(PortAction::Stop);
-        }
-        actions
-    }
-
-    /// Whether the button does anything: Open needs something listening, or it opens a page
-    /// that isn't there.
-    pub fn can(&self, action: PortAction) -> bool {
-        match action {
-            PortAction::Open => self.listener.is_some(),
-            PortAction::Stop => true,
-        }
-    }
-
-    /// The address the row's page is at on this computer: where it's forwarded, else the
-    /// port itself (VS Code's Local Address). It is what a press opens.
-    pub fn address(&self) -> String {
-        format!("localhost:{}", self.local.unwrap_or(self.id))
-    }
-
-    /// What stands before the address: an arrow where the port goes somewhere else.
-    pub fn lead(&self) -> &'static str {
-        if self.local.is_some() {
-            "  \u{2192} "
-        } else {
-            "  "
-        }
-    }
-
-    /// Who listens, after the address; a port nothing listens on says so on a line of its own
-    /// (`reason`).
-    pub fn who(&self) -> String {
-        match &self.listener {
-            Some(l) => format!("  {} \u{b7} {}", l.command, l.tab),
-            None => String::new(),
-        }
-    }
-
-    /// Why Open is dimmed, for the quiet line under a row nothing listens behind: it stays in
-    /// view at any width, where beside two buttons it had no room.
-    pub fn reason(&self) -> Option<String> {
-        self.listener
-            .is_none()
-            .then(|| format!("nothing listens on {} yet", self.id))
-    }
-
-    /// How many lines the row takes: its own, and the reason's under it.
-    pub fn lines(&self) -> u16 {
-        1 + u16::from(self.listener.is_none())
-    }
-
-    /// The address with nothing but its port, for a list too narrow for "localhost:": a port
-    /// is never cut, so this is the least a row says of where it goes.
-    pub fn address_least(&self) -> String {
-        self.local.unwrap_or(self.id).to_string()
-    }
-}
 
 /// The rows: every port listened on, and forwards of ports nothing listens on now, by port.
 /// `forwards` are `(remote, local)`.
@@ -134,6 +32,21 @@ pub fn rows(listeners: &[Listener], forwards: &[(u16, u16)]) -> Vec<PortRow> {
     }
     rows.sort_by_key(|r| r.id);
     rows
+}
+
+/// First top row from which the remaining list fits, including reason lines.
+pub fn last(rows: &[PortRow], height: u16) -> usize {
+    let room = height.saturating_sub(HEADER_ROWS.min(height.saturating_sub(1)));
+    let mut lines = 0usize;
+    let fits = rows
+        .iter()
+        .rev()
+        .take_while(|row| {
+            lines += usize::from(row.lines());
+            lines <= usize::from(room)
+        })
+        .count();
+    rows.len().saturating_sub(fits.max(1))
 }
 
 /// The rows the list's heading takes above the first port.
@@ -278,6 +191,18 @@ impl PortsView<'_> {
         }
     }
 
+    /// The hit areas of exactly the rows drawn, for the state window to
+    /// retain until the next draw even when a new list is on its way.
+    pub(crate) fn controls<'a>(
+        &'a self,
+        measure: &'a dyn Measure,
+    ) -> impl Iterator<Item = (&'a PortRow, PortButtons)> {
+        self.slots().into_iter().map(move |(i, y)| {
+            let row = &self.rows[i];
+            (row, self.place(row, y, measure).places)
+        })
+    }
+
     /// The row at `y` and where its places that take a press stand.
     pub fn buttons_at(&self, y: u16, measure: &dyn Measure) -> Option<(&PortRow, PortButtons)> {
         let (index, _) = self.slots().into_iter().find(|(_, at)| *at == y)?;
@@ -334,13 +259,15 @@ impl PortsView<'_> {
             );
         }
         if self.rows.is_empty() {
-            for (line, words) in [
-                "No ports yet.",
-                "Start a dev server in a terminal and it appears here,",
-                "with its address as a link to open.",
-            ]
-            .into_iter()
-            .enumerate()
+            let help = measures::wrap_words(
+                "Start a dev server in a terminal and it appears here, with its address as a link to open.",
+                f32::from(screen.w.saturating_sub(4)),
+                &|s| measure.width(s, Font::default()).max(s.len() as f32),
+            );
+            for (line, words) in std::iter::once("No ports yet.")
+                .chain(help.iter().map(String::as_str))
+                .take(usize::from(screen.h))
+                .enumerate()
             {
                 // The first line says the state, in the text's colour; the others explain, quietly.
                 let style = if line == 0 {

@@ -45,6 +45,8 @@ pub struct Side {
     pub focused: bool,
     /// The program in front.
     pub active: Option<ObjectId>,
+    /// The Ports tab is present. No active program means it is in front.
+    pub(super) ports: bool,
     /// The line between it and the editor is being dragged.
     pub dragging: bool,
     strip: tabs::Strip,
@@ -52,10 +54,25 @@ pub struct Side {
 }
 
 impl Side {
+    /// The tree yields before squeezing a side tab out of the window.
+    pub(super) fn fits_beside_tree(&self, room: u16) -> bool {
+        !self.open || (self.active.is_none() && !self.ports) || room >= LEAST_EDITOR + 1 + LEAST
+    }
+
+    pub fn shows_ports(&self) -> bool {
+        self.open && self.ports && self.active.is_none()
+    }
+
     /// Takes the shell's programs: the pane opens the first time it lists any, and the
     /// program in front stays, or the first takes its place when it's gone.
     pub fn take_programs(&mut self, programs: &[ProgramTab]) {
+        if self.ports && self.active.is_none() {
+            return;
+        }
         if programs.is_empty() {
+            if self.active.is_some() && !self.ports {
+                self.focused = false;
+            }
             self.active = None;
             return;
         }
@@ -89,7 +106,7 @@ impl Side {
     /// away or has nothing to show. A window too narrow for it beside the editor shows it
     /// over the whole of the editor's room while it has the keyboard, and not otherwise.
     pub fn area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
-        if !self.open || self.active.is_none() {
+        if !self.open || (!self.ports && self.active.is_none()) {
             return None;
         }
         let (w, h) = size;
@@ -185,7 +202,7 @@ impl Side {
         );
         grid.hairline(under, theme.border);
         let programs = &replica.shell.programs;
-        let each: Vec<tabs::Tab> = (programs.iter().enumerate())
+        let mut each: Vec<tabs::Tab> = (programs.iter().enumerate())
             .map(|(i, p)| tabs::Tab {
                 name: &p.label,
                 mark: tabs::Mark::Program(crate::icons::program_icon(&p.name, p.shell, p.browser)),
@@ -194,17 +211,32 @@ impl Side {
                 key: tabs::key(i, &p.label),
             })
             .collect();
+        if self.ports {
+            each.push(tabs::Tab {
+                name: "Ports",
+                mark: tabs::Mark::Program(cellix_render::Icon::Ports),
+                dirty: false,
+                front: self.active.is_none(),
+                key: tabs::key(programs.len(), "Ports"),
+            });
+        }
         let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
         let front = (programs.iter())
             .position(|p| Some(p.id) == self.active)
-            .unwrap_or(0);
+            .unwrap_or(programs.len());
         let strip = tabs::strip(look.measure, tabs_area, &widths, front, self.turned);
         tabs::draw(grid, look, tabs_area, &each, &strip, hover);
         for &(i, x, w) in &strip.tabs {
-            hits.push((
-                Rect::new(x, tabs_area.y, w, 1),
-                Hit::Program(programs[i].id),
-            ));
+            if let Some(program) = programs.get(i) {
+                hits.push((Rect::new(x, tabs_area.y, w, 1), Hit::Program(program.id)));
+            } else {
+                let name = w.saturating_sub(3);
+                hits.push((Rect::new(x, tabs_area.y, name, 1), Hit::Ports));
+                hits.push((
+                    Rect::new(x + name, tabs_area.y, w - name, 1),
+                    Hit::PortsClose,
+                ));
+            }
         }
         self.strip = strip;
     }
@@ -213,7 +245,7 @@ impl Side {
     pub fn turn(&mut self, replica: &Replica, on: bool) {
         let front = (replica.shell.programs.iter())
             .position(|p| Some(p.id) == self.active)
-            .unwrap_or(0);
+            .unwrap_or(replica.shell.programs.len());
         if let Some(turned) = self.strip.turned(on, front) {
             self.turned = Some(turned);
         }

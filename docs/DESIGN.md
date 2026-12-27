@@ -7178,6 +7178,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   launch, an older peer or a change of destination drops that input. Keys and
   paste can reach a confirmed program before its first picture. A paste stays
   one paste even when it contains line breaks.
+- **Ports (1.57).** Show Ports opens a side tab in the requesting window.
+  The workspace shares the same listener observations with the frame route.
+  Each window sees only its own forwards. Open and Stop name the row as drawn.
+  If the listener or forwarding address has changed, the person must press
+  again. The terminal keeps the keyboard when the window narrows. The file
+  tree gives way when all three panes no longer fit.
 - **Waiting plans (1.56).** The plan stays an editable document. A window on
   another file offers Review plan without changing its active tab. The window
   showing the plan can choose how free roles take independent steps, approve

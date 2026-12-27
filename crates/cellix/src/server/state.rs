@@ -138,6 +138,7 @@ pub(super) struct Link {
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     plans: bool,
+    ports: bool,
     /// Its client sends, with a Settings press on a row named by place, the revision of the
     /// list it painted (1.43): one from before can't, and its such presses are refused.
     pub rows_checked: bool,
@@ -516,6 +517,7 @@ impl Link {
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
+        new.ports = minor >= cellix_wire::state::PORTS_SINCE;
         new.compass_opens = minor >= COMPASS_OPEN_MINOR;
         new.replaces = minor >= REPLACE_MINOR;
         new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, display);
@@ -559,6 +561,7 @@ impl Link {
             bindings: false,
             problems: false,
             plans: false,
+            ports: false,
             rows_checked: false,
             refusals_named: false,
             colours: false,
@@ -631,6 +634,9 @@ impl Link {
         }
         if !self.bindings {
             shell.keybindings.clear();
+        }
+        if !self.ports {
+            shell.ports = None;
         }
         if !self.plans {
             shell.plan = None;
@@ -1132,6 +1138,27 @@ impl Link {
                     .select(app, id, act.revision, list, index)
                     .map_err(|why| (Outcome::Conflict, why))
             }
+            Action::WatchPorts(open) if self.ports && id == cellix_wire::state::SHELL => {
+                app.watch_state_ports(open);
+                Ok(())
+            }
+            Action::Port { row, action } if self.ports && id == cellix_wire::state::SHELL => {
+                let sent = self.shell.as_ref().and_then(|shell| shell.ports.as_ref());
+                if !app.view.state_ports
+                    || !sent.is_some_and(|rows| rows.contains(&row))
+                    || !row.actions().contains(&action)
+                    || !row.can(action)
+                    || !app.port_rows().contains(&row)
+                {
+                    Err((
+                        Outcome::Conflict,
+                        "The port changed. Check its address again".into(),
+                    ))
+                } else {
+                    app.port_act(row.id, action);
+                    Ok(())
+                }
+            }
             Action::Plan { seen, decision, ms } if self.plans => {
                 let sent = self.shell.as_ref().and_then(|shell| shell.plan.as_ref());
                 if self.shows.over().is_some()
@@ -1379,6 +1406,8 @@ impl Link {
             | Action::Search { .. }
             | Action::Suggest { .. }
             | Action::ReviewFile { .. }
+            | Action::WatchPorts(_)
+            | Action::Port { .. }
             | Action::Plan { .. }
             | Action::Setup(_)
             | Action::Settings(_)

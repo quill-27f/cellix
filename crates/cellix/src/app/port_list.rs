@@ -41,7 +41,7 @@ impl App {
     /// Takes in a finished look, and starts the next once it's due. Says whether anything
     /// changed.
     pub(super) fn poll_ports(&mut self) -> bool {
-        if !self.dock.ports {
+        if !self.dock.ports && self.views_where(|view| view.state_ports).is_empty() {
             return false;
         }
         let mut changed = false;
@@ -70,8 +70,14 @@ impl App {
         self.ports.last = Some(std::time::Instant::now());
     }
 
+    pub(crate) fn watch_state_ports(&mut self, open: bool) {
+        // The workspace shares the latest observation across windows.
+        // Another tab opening within the polling interval can use it too.
+        self.view.state_ports = open;
+    }
+
     /// The rows: every port listened on, then forwards of ports nothing listens on now.
-    pub(super) fn port_rows(&self) -> Vec<PortRow> {
+    pub(crate) fn port_rows(&self) -> Vec<PortRow> {
         model::rows(&self.ports.now, &self.forwards())
     }
 
@@ -96,20 +102,7 @@ impl App {
     }
 
     pub(super) fn ports_last(&self) -> usize {
-        let height = self.ports_screen().map_or(0, |s| {
-            s.h.saturating_sub(model::HEADER_ROWS.min(s.h.saturating_sub(1))) as usize
-        });
-        // The first row from which the rest fit: a row nothing listens behind takes two lines.
-        let rows = self.port_rows();
-        let (mut lines, mut shown) = (0usize, 0usize);
-        for row in rows.iter().rev() {
-            lines += usize::from(row.lines());
-            if lines > height {
-                break;
-            }
-            shown += 1;
-        }
-        rows.len() - shown
+        model::last(&self.port_rows(), self.ports_screen().map_or(0, |s| s.h))
     }
 
     fn ports_top(&self) -> usize {

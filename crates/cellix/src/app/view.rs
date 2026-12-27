@@ -291,6 +291,7 @@ pub struct View {
     /// The remote ports this window forwards to its own computer, with where each listens
     /// there (`ClientMsg::Forwards`).
     pub(crate) forwards: Vec<(u16, u16)>,
+    pub(crate) state_ports: bool,
     /// A remote port the person stopped forwarding, for the window to cancel.
     pub(super) stop_forward: Option<u16>,
     /// Its window opens files on its own computer, and takes a file's bytes to do it
@@ -487,6 +488,7 @@ impl View {
             browser_taken: false,
             page_request: None,
             forwards: Vec::new(),
+            state_ports: false,
             stop_forward: None,
             files_to_client: false,
             files_remote: false,

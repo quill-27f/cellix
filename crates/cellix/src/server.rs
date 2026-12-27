@@ -3621,6 +3621,8 @@ mod state_palette_tests;
 #[cfg(test)]
 mod state_plan_tests;
 #[cfg(test)]
+mod state_ports_tests;
+#[cfg(test)]
 mod state_program_tests;
 #[cfg(test)]
 mod state_question_tests;

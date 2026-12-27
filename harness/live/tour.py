@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 919 if CELLS else 943
+SCENES_IN_ALL = 922 if CELLS else 946
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6658,6 +6658,19 @@ with scene_home.tour_root(binary) as made:
     for cache in caches:
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
+    # At 84 columns a tree used to squeeze the terminal out while leaving it
+    # focused. Only a shell running the command can print this whole line.
+    for width in (84, 100):
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            typed = [["keys", CTRL("j")], ["wait", 1.5], ["keys", "printf 'answer %s\\n' $((6*7))\r"],
+                     ["until", "answer 42"], ["wait", 0.5]]
+            shoot(f"108-state-terminal-{width}", typed, CODE_FILE, size=f"{width}x34",
+                  env={**in_shell(cache), "CELLIX_STATE":"on"}, expect="answer 42")
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("175-state-ports-compact", [*command("Show Ports"), ["until", "PORTS"], ["wait", 0.6]],
+              CODE_FILE, size="64x34",
+              env={**in_shell(cache), "CELLIX_STATE":"on", "CELLIX_TEST_FORWARDS":"8080:51080"},
+              expect="nothing listens on 8080 yet")
     # The Ports tab: a dev server the workspace's terminal started, listed with the program and
     # tab that hold its port, and a forward of another port, as a window on an SSH machine has
     # (CELLIX_TEST_FORWARDS stands in: this terminal client forwards nothing). Each width as
@@ -6670,9 +6683,14 @@ with scene_home.tour_root(binary) as made:
             # The same port in every scene, so pictures compare run to run; each scene ends
             # the server it started, so the next finds the port free.
             port = 5173
-            serve = f"python3 -m http.server {port} --bind 127.0.0.1 >/dev/null 2>&1 &\r"
+            # Serve only an empty scene folder. Use that unique path to end
+            # just this listener, even if a different server owns the port.
+            folder = tempfile.mkdtemp(prefix="ports-", dir=caches[-1])
+            serve = (f"python3 -m http.server {port} --bind 127.0.0.1 "
+                     f"--directory '{folder}' >/dev/null 2>&1 &\r")
             listed = [["keys", CTRL("j")], ["wait", 1.5], ["keys", serve], ["wait", 1.0],
-                      *command("Show Ports"), ["until", str(port)]]
+                      *command("Show Ports"), ["until", "PORTS"], ["until", str(port)],
+                      ["until", "51173"], ["gone", "nothing listens on 5173"]]
             # The pointer on the first row's stop square, which says what it does in a tip.
             if pointer:
                 # The tip is painted, not in the screen's text.
@@ -6680,8 +6698,8 @@ with scene_home.tour_root(binary) as made:
             listed.append(["wait", 0.6])
             env = {**in_shell(caches[-1]), forwards: f"{port}:51173,8080:51080"}
             shoot(f"175-ports-{kind}{variant}", listed, CODE_FILE, size=width, env=env,
-                  expect=str(port), **look)
-            subprocess.run(["pkill", "-9", "-f", f"http.server {port} --bind 127.0.0.1"])
+                  expect="51173", **look)
+            subprocess.run(["pkill", "-TERM", "-f", f"http.server {port} --bind 127.0.0.1 --directory {folder}"])
     # Nothing listens and nothing is forwarded: the list says what to do next.
     for variant, look, width in (("", {}, "170x44"), ("-light", {"background": "eff1f5"}, "100x34")):
         caches += [tempfile.mkdtemp(prefix="cx")]

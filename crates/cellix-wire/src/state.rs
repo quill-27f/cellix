@@ -71,6 +71,8 @@ pub const OPEN_PROGRAM_SINCE: u16 = 49;
 pub const LAUNCHED_SINCE: u16 = 55;
 /// The pending plan and the window's answer to that exact request.
 pub const PLAN_SINCE: u16 = 56;
+/// The window can subscribe to its own Ports list.
+pub const PORTS_SINCE: u16 = 57;
 
 /// The server's choice of the state route, after Welcome. Binds what follows to its runtime
 /// and view; a new epoch means everything held before is gone.
@@ -291,6 +293,9 @@ pub struct Shell {
     /// A request for review (1.56), independent of the selected tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
+    /// Present only while this window has the Ports tab (1.57).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ports: Option<Vec<crate::ports::PortRow>>,
 }
 
 /// One name in a folder of the tree (1.16).
@@ -749,6 +754,13 @@ pub enum Action {
         seen: Box<Plan>,
         decision: PlanDecision,
         ms: u32,
+    },
+    /// Add or close this window's Ports tab.
+    WatchPorts(bool),
+    /// Act on the row shown, including the forwarding address it had then.
+    Port {
+        row: crate::ports::PortRow,
+        action: crate::ports::PortAction,
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),

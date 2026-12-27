@@ -263,6 +263,7 @@ impl App {
                 .collect(),
             problems: self.problem_counts(),
             plan: self.state_plan(),
+            ports: self.view.state_ports.then(|| self.port_rows()),
         }
     }
 

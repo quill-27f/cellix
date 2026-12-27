@@ -27167,5 +27167,40 @@
     "title": "Run independent steps on the chosen team and show who holds them (#436)",
     "test": "the_state_plan_bar_starts_only_independent_steps_on_the_chosen_team",
     "passes": true
+  },
+  {
+    "id": "state-ports-local",
+    "milestone": 17,
+    "title": "Show only this window’s forwarding addresses and refuse stale Stop clicks (#437)",
+    "test": "ports_shows_only_this_windows_forwards_and_stops_only_the_row_it_saw",
+    "passes": true
+  },
+  {
+    "id": "state-ports-browser",
+    "milestone": 17,
+    "title": "Open a listening port in the requesting Desktop and guard older peers (#437)",
+    "test": "ports_opens_a_live_workspace_address_only_in_the_requesting_desktop",
+    "passes": true
+  },
+  {
+    "id": "state-ports-compact",
+    "milestone": 17,
+    "title": "Scroll Ports at compact widths and return safely to the file (#437)",
+    "test": "compact_ports_scrolls_without_typing_in_the_file_and_escape_returns_to_it",
+    "passes": true
+  },
+  {
+    "id": "state-terminal-room",
+    "milestone": 17,
+    "title": "Keep terminal input out of the editor when there is too little room for the tree (#437)",
+    "test": "the_tree_never_pushes_a_focused_terminal_offscreen_or_its_typing_into_a_file",
+    "passes": true
+  },
+  {
+    "id": "ports-stop-hint-address",
+    "milestone": 17,
+    "title": "Keep both forwarded addresses readable when the pointer rests over Stop in a narrow pane (#437)",
+    "test": "the_stop_hint_leaves_the_next_forwarded_address_readable",
+    "passes": true
   }
 ]

@@ -337,3 +337,25 @@ fn the_stop_square_says_stop_forwarding_under_the_pointer() {
         grid.text()
     );
 }
+
+/// A tip that clears the next stop square can still cover the last digits
+/// of the next forward. A narrow tab has room for it by the heading.
+#[test]
+fn the_stop_hint_leaves_the_next_forwarded_address_readable() {
+    let (_dir, mut app) = project();
+    app.dock.width = Some(40);
+    app.set_listeners(vec![dev_server(5173)]);
+    app.view.forwards = vec![(5173, 51173), (8080, 51080)];
+    app.run(Command::ShowPorts);
+    let (x, y) = stop_of(&app, "5173").unwrap();
+    let (_, below) = find(&app, "localhost:51080");
+    app.handle(mouse(MouseKind::Move, x, y));
+    let grid = screen(&app);
+    assert!(grid.text().contains("Stop forwarding"));
+    assert!(
+        grid.row_text(below).contains("localhost:51080"),
+        "{}",
+        grid.text()
+    );
+    assert!(grid.row_text(y).contains("localhost:51173"));
+}
