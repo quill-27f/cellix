@@ -10856,3 +10856,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - A long-line regression returned unseen text before the fix. Both routes now wrap at whole graphemes, keeping colour, tab widths and click targets. The state window counts each part and forgets partial rows on reflow. The test scrolls through the trailing context as well as the edit because it is part of the same hunk.
 - The wire and focused tests and Clippy passed. All 41 scenes passed the spacing check. The tour now waits for the actual Accept label and separately resizes the open proposal. Opening the program at 64 columns needs checking (#440). The frame proposal’s footer and whole-file buttons are tracked in #442.
 - Windows and full verification passed for Discard and Undo (3,836 features). Next verify this change, then continue #134. The state route remains opt-in.
+
+## 2026-12-27 · Bring a new program to the window that opened it (#440)
+
+- Reproduced Open Claude Code leaving the file in front at 64 columns. The launch selected the frame’s dock. The requesting state window now gets the new program ID and gives it the keyboard. While the program has focus the status bar leaves out the file’s line and column.
+- The two-window regression starts stand-ins for Claude Code and Codex. Typing goes to the requested program. Ctrl+J brings the editor coordinates back. All 13 program tests and 150 state component tests passed. The tour now opens the agent directly at 64 columns and returns to Review as well as checking a resize.
+- Windows compilation, full verification (3,843 features) and Linux passed for the wrapped proposal changes. Next verify #440 and check typing before the launch reply (#443).

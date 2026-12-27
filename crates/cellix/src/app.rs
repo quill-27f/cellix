@@ -16195,7 +16195,11 @@ impl App {
         env: &[String],
         folder: &Path,
     ) {
-        self.dock.open = true;
+        // An explicitly launched program goes to the requesting state
+        // window. Its focus and tab selection are independent of the frame.
+        if browser || self.view.behalf.is_none() {
+            self.dock.open = true;
+        }
         // The browser is nobody's to message.
         let member = (!browser).then(|| self.member_for(name, argv)).flatten();
         let started = if browser {
@@ -16204,6 +16208,7 @@ impl App {
             self.spawn_session(name, argv, env, folder, member)
         };
         match started {
+            Ok(index) if !browser && self.show_state_program(index) => {}
             Ok(index) => {
                 if browser {
                     let asker = self.page_asker.clone();

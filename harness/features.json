@@ -27118,5 +27118,12 @@
     "title": "Widening a scrolled Review keeps hits on the same rows the person sees (#441)",
     "test": "widening_a_scrolled_review_keeps_the_cards_and_hits_together",
     "passes": true
+  },
+  {
+    "id": "state-program-open-focus",
+    "milestone": 17,
+    "title": "Open an agent in the requesting state window at 64 columns, keep the other window on its program and give the keyboard back to the file on Ctrl+J (#440)",
+    "test": "opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_columns",
+    "passes": true
   }
 ]

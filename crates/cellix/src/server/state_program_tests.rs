@@ -817,3 +817,70 @@ fn a_state_window_opens_a_helper_in_its_own_terminal_and_leaves_peek_alone() {
         assert_eq!(core.app().peek_for_test(), Some("reviewer"));
     }
 }
+
+/// The narrow window hides the side pane until it has the keyboard. A new
+/// program should come to the front only in the window that asked for it.
+#[cfg(unix)]
+#[test]
+fn opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_columns() {
+    let (dir, mut core) = two_files();
+    let stand_in = dir.path().join("test-agent");
+    crate::test_program::write_program(&stand_in, "#!/bin/sh\necho NEW_AGENT_SCREEN\nexec cat\n")
+        .unwrap();
+    core.app_mut()
+        .stand_in_for_agents(&stand_in.display().to_string());
+    core.app_mut()
+        .start_stand_in("Lead", "echo FIRST_AGENT_SCREEN; exec cat");
+    let mut a = StateClient::attach(&mut core, (64, 40));
+    let mut b = StateClient::attach(&mut core, (140, 40));
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        text_of(&c[1].grid).contains("FIRST_AGENT_SCREEN")
+    });
+    let first = b.state.window.side.active;
+    assert!(a.state.window.layout().side.is_none());
+    let notes = buffer_text(&core, "notes.txt");
+    for name in ["Open Claude Code", "Open Codex"] {
+        a.input(Input::Key {
+            key: Key::Char('p'),
+            mods: Mods {
+                ctrl: true,
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+        a.typed(name);
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let programs = core.app().state_shell().programs;
+        let newest = programs.last().unwrap().id;
+        assert_ne!(Some(newest), first);
+        assert!(a.state.window.side.focused, "{}", a.grid.text());
+        assert_eq!(a.state.window.side.active, Some(newest));
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            text_of(&c[0].grid).contains("NEW_AGENT_SCREEN")
+        });
+        assert!(
+            !text_of(&a.grid).contains("Ln 1, Col 1"),
+            "{}",
+            a.grid.text()
+        );
+        a.typed("to-new-agent");
+        a.key(Key::Enter, false);
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            text_of(&c[0].grid).contains("to-new-agent")
+        });
+        assert_eq!(buffer_text(&core, "notes.txt"), notes);
+        assert_eq!(b.state.window.side.active, first);
+        assert!(text_of(&b.grid).contains("FIRST_AGENT_SCREEN"));
+        assert!(!text_of(&b.grid).contains("to-new-agent"));
+        a.key(Key::Char('j'), true);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(a.state.window.layout().side.is_none());
+        assert!(
+            text_of(&a.grid).contains("Ln 1, Col 1"),
+            "{}",
+            a.grid.text()
+        );
+    }
+}

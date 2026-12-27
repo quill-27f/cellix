@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 903 if CELLS else 927
+SCENES_IN_ALL = 909 if CELLS else 933
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2610,12 +2610,22 @@ def waiting_change_scenes(scratch):
     light = {"background": "eff1f5"}
     # A proposal on an open state Review. Two hunks let a decision remain visible
     # before the last answer goes back to the program.
-    proposal = [*command("Open Claude Code", F1), ["until", "Proposing a change"], ["wait", 0.8],
-                *command("Git: Review Changes", F1), ["until", "Retried once"], ["until", "Accept"], ["wait", 0.8]]
+    launched = [*command("Open Claude Code", F1), ["until", "Proposing a change"], ["wait", 0.8]]
+    inspect = [*command("Git: Review Changes", F1), ["until", "Retried once"], ["until", "Accept"], ["wait", 0.8]]
+    # The program owns the keyboard. Click the file, or put the full-width
+    # program away before using the editor's command palette at 64 columns.
+    proposal = [*launched, ["click", *ON("VecDeque")], *inspect]
+    returned = [*launched, ["keys", CTRL("j")], ["until", "VecDeque"], *inspect]
     accepted = [*proposal, ["click", *ON("Accept")], ["until", "Accepted"], ["wait", 0.6]]
     # Exercise a resize with the pending proposal and its controls in view.
     compact = [*proposal, ["resize", 64, 40], ["until", "Retried once"], ["until", "Accept"], ["wait", 0.6]]
     for name, steps, extra in [
+        ("267-state-program", launched, {}),
+        ("267-state-program-light", launched, light),
+        ("267-state-program-narrow", launched, {"size": "64x40"}),
+        ("267-state-program-narrow-light", launched, {"size": "64x40", **light}),
+        ("267-state-program-back", returned, {"size": "64x40"}),
+        ("267-state-program-back-light", returned, {"size": "64x40", **light}),
         ("267-state-proposal", proposal, {}),
         ("267-state-proposal-light", proposal, light),
         ("267-state-proposal-narrow", compact, {}),
@@ -2633,7 +2643,7 @@ def waiting_change_scenes(scratch):
     ]:
         with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
             env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
-            if name.startswith("267-state-proposal"):
+            if name.startswith("267-state-"):
                 env.update(CELLIX_STATE="on", TOUR_TWO_HUNKS="1")
             if "CELLIX_TIER" in extra:
                 env["CELLIX_TIER"] = extra.pop("CELLIX_TIER")

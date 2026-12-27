@@ -973,7 +973,7 @@ impl Window {
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut caret = String::new();
-        if active.is_some() && !page {
+        if active.is_some() && !page && !self.side.focused {
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
             // An edit the server hasn't answered yet.
