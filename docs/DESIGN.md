@@ -6980,6 +6980,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   can paste a quoted file path. If it names no picture, the text stays
   literal. Copies under `.cellix/pasted` can reuse a previous file only
   when the bytes match.
+  On 1.71 a Comments pane requests up to 24 project pictures by name.
+  An unsent draft contributes only names returned by AttachPictures. The
+  server checks the resolved paths, decodes thumbnails off the event loop
+  and sends pixels before the update that names them. A replacement file
+  updates the preview. Text terminals keep the filename. A web link after
+  a picture is checked against the original words, even when the picture
+  has replaced its name on the card.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

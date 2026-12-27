@@ -1698,3 +1698,76 @@ fn a_state_terminal_drop_recognizes_a_quoted_picture_and_preserves_a_missing_pat
         picture_bytes()
     );
 }
+
+fn picture_window(core: &mut Core) -> StateClient {
+    let mut client =
+        StateClient::attach_with_cell(core, (138, 46), cellix_wire::MINOR, Some((16, 36)));
+    settle(core, &mut [&mut client]);
+    panel(&mut client, cellix_input::Command::ShowComments);
+    settle(core, &mut [&mut client]);
+    client
+}
+
+fn thumbnails(client: &StateClient) -> &[comments::Thumbnail] {
+    &client.state.replica.comments.as_ref().unwrap().pictures
+}
+
+#[test]
+fn state_comment_thumbnails_stay_in_the_project_and_follow_replaced_files_only_in_pixel_windows() {
+    let (dir, mut core) = in_view();
+    let outside = tempfile::tempdir().unwrap();
+    let file = dir.path().join("chart.png");
+    std::fs::write(&file, picture_bytes()).unwrap();
+    std::fs::write(outside.path().join("other.png"), picture_bytes()).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("away")).unwrap();
+    core.app_mut().threads_for_test()[0].text = format!(
+        "See chart.png away/other.png ../chart.png {}",
+        outside.path().join("other.png").display()
+    );
+    let mut a = picture_window(&mut core);
+    let mut b = comments_window(&mut core);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        !thumbnails(c[0]).is_empty()
+    });
+    assert_eq!(thumbnails(&a).len(), 1);
+    let first = &thumbnails(&a)[0];
+    assert_eq!(first.name, "chart.png");
+    let id = first.bitmap;
+    assert!(a.said.iter().any(
+        |m| matches!(m,ServerMsg::Bitmap(head) if head.id==id && (head.width,head.height)==(4,3))
+    ));
+    assert!(thumbnails(&b).is_empty());
+    assert!(b.grid.text().contains("chart.png"));
+    image::RgbImage::new(72, 36).save(&file).unwrap();
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        thumbnails(c[0]).iter().any(|p| p.bitmap != id)
+    });
+    assert_eq!(thumbnails(&a)[0].height, 64);
+    assert!(thumbnails(&b).is_empty());
+    panel(&mut a, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut a]);
+    assert!(thumbnails(&a).is_empty());
+}
+
+#[test]
+fn a_state_comment_picture_is_previewed_only_in_its_own_draft_until_sent() {
+    let (_dir, mut core) = in_view();
+    let mut a = picture_window(&mut core);
+    let mut b = picture_window(&mut core);
+    press_word(&mut a, "Reply");
+    paste_png(&mut a);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        !thumbnails(c[0]).is_empty()
+    });
+    let picture = thumbnails(&a)[0].clone();
+    assert!(picture.name.starts_with(".cellix/pasted/"));
+    assert!(thumbnails(&b).is_empty());
+    assert!(held(&b)[0].replies.is_empty());
+    a.key(cellix_wire::Key::Enter, false);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        !thumbnails(c[1]).is_empty()
+    });
+    assert_eq!(thumbnails(&b), [picture]);
+    assert_eq!(thumbnails(&a), thumbnails(&b));
+}

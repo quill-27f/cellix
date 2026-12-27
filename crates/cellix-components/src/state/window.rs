@@ -810,6 +810,7 @@ impl Window {
             out.push(Out::Send(ClientMsg::Watch(replica.watch(id, ranges))));
         }
         out.extend(self.watch_programs(replica));
+        out.extend(self.watch_comment_pictures(replica));
         out.extend(self.watch_review(replica));
         // A page that took the file's place closes the list at its caret, and what the
         // server still answers for it finds none.

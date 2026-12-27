@@ -1444,7 +1444,7 @@ pub struct Full;
                 '<path d="M0 64 Q60 0 125 48 T240 22" fill="none" stroke="#4296ba" stroke-width="8"/>'
                 '<path d="M16 74 L88 24 164 72 220 20" fill="none" stroke="#925324" stroke-width="4"/>'
                 '</svg>')
-    attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"]]
+    attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
     # The overflow button is the small square at the end of the action row.
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
@@ -1454,7 +1454,7 @@ pub struct Full;
     for name, keys, size, colour in [
         ("50-state-picture-draft", [*reply, *attach], "148x44", DARK),
         ("50-state-picture-reply", [*reply, *attach, ["keys", "\r"], ["gone", "Enter sends"],
-                                    ["until", ".cellix/pasted"]], "148x44", "eff1f5"),
+                                    ["until", "Resolve"], ["wait", 1.2]], "148x44", "eff1f5"),
         ("50-state-picture-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], *attach], "148x44", DARK),
         ("50-state-picture-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
                                       *replying, *attach], "64x34", DARK),

@@ -486,7 +486,7 @@ impl Window {
         }
         if command == Command::ShowComments && replica.minor >= cellix_wire::comments::SINCE {
             self.toggle_comments(replica);
-            return Some(Vec::new());
+            return Some(self.watch_comment_pictures(replica));
         }
         if command == Command::ShowPorts && replica.minor >= cellix_wire::state::PORTS_SINCE {
             return Some(self.toggle_ports(replica));

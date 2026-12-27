@@ -120,7 +120,8 @@ impl App {
             Press::Check { reply, step } => {
                 return self.check_state_comment(seen, reply.map(|n| n as usize), step);
             }
-            Press::CheckAll { .. }
+            Press::Pictures(_)
+            | Press::CheckAll { .. }
             | Press::StopChecks(_)
             | Press::AskDelete(_)
             | Press::Undo(_)
@@ -162,7 +163,10 @@ impl App {
                 }
             }
             Press::Web { index, address } => {
-                let Some(links::Linked::Web(link)) = self.comment_linked(id, index as usize) else {
+                let Some(link) = threads::links(current, threads::View::default())
+                    .into_iter()
+                    .nth(index as usize)
+                else {
                     return Err(stale.into());
                 };
                 if link != address || !(link.starts_with("https://") || link.starts_with("http://"))
@@ -262,6 +266,7 @@ impl App {
             closed,
             // Marks on other surfaces come with their stamps in step 2 of the plan.
             placed: Vec::new(),
+            pictures: Vec::new(),
         }
     }
 }

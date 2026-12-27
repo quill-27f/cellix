@@ -348,7 +348,7 @@ impl Window {
             } else {
                 self.comments.add_pictures(&paths);
             }
-            Vec::new()
+            self.watch_comment_pictures(replica)
         } else {
             self.paste_at(replica, target, Paste::Paths(paths))
         };

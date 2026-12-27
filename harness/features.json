@@ -27727,5 +27727,19 @@
     "title": "Recognize quoted terminal picture drops and keep missing paths as literal text (#449)",
     "test": "a_state_terminal_drop_recognizes_a_quoted_picture_and_preserves_a_missing_path_verbatim",
     "passes": true
+  },
+  {
+    "id": "state-comments-picture-preview",
+    "milestone": 17,
+    "title": "Preview only project pictures, follow replacements and leave filenames on text terminals (#449)",
+    "test": "state_comment_thumbnails_stay_in_the_project_and_follow_replaced_files_only_in_pixel_windows",
+    "passes": true
+  },
+  {
+    "id": "state-comments-picture-preview-private",
+    "milestone": 17,
+    "title": "Keep thumbnails local to the writing window until the reply is sent (#449)",
+    "test": "a_state_comment_picture_is_previewed_only_in_its_own_draft_until_sent",
+    "passes": true
   }
 ]

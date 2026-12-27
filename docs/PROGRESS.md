@@ -10972,3 +10972,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.70 accepts picture data, files, local paths and quoted terminal drops. The state window inserts relative names at the requested selection only while the same draft is unchanged. Enter before the upload completes leaves the draft in place. A later press submits it. Missing terminal paths stay literal.
 - The two-window test found an unnecessary copy when the workspace used /private/tmp and the source used /tmp. Resolve both before comparing. Both routes now check the bytes before reusing a pasted picture that happens to have the same name and size.
 - Passed 50 focused cases, 15 wire goldens and workspace Clippy. The headless terminal's text ended at “canal-” where the painted path continued. The scene waits for the stored folder, with full names checked in the tests and screenshots. Eight scenes include compact and both routes. Windows and verify passed for the shared picker (3,925 features). Run both here. Next are inline previews and opening pictures. The state route currently shows the name.
+
+## 2026-12-27 · Preview pictures on state comment cards (#449)
+
+- Wire 1.71 sends a window the pictures named by its cards. A draft can request its own uploads before submission. The server bounds the list, checks resolved paths against the project, decodes off the main loop, notices replacements and sends pixels ahead of each card update. Text terminals keep the filename.
+- A new test caught a lingering subscription when Show Comments closed the pane. That command now updates the watch immediately. All 52 focused tests, 15 wire goldens and workspace Clippy passed. Reviewed eight headless scenes. Accepted the eight spacing marks on the two ends of the blue line inside the four charts.
+- Windows compilation and verify passed for picture paste and drop (3,930 features). Run both on this change. Next are opening a picture and the remaining card controls.

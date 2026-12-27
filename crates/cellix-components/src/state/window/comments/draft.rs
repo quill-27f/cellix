@@ -90,6 +90,7 @@ impl Window {
 
     fn stop_writing(&mut self) {
         self.comments.writing = None;
+        self.comments.pictures.clear_draft();
         self.comments.emoji = None;
         self.comments.reveal = false;
         self.side.focused = self.compact();

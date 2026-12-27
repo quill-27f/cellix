@@ -575,7 +575,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
-        new.comments = CommentsLink::new(minor);
+        new.comments = CommentsLink::new(minor, display);
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
@@ -989,6 +989,7 @@ impl Link {
         // The pictures the batch names go before it, and those let go of with them.
         let mut pictures = self.programs.take_bitmaps();
         pictures.extend(self.compass.take_bitmaps());
+        pictures.extend(self.comments.pictures.take_bitmaps());
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
         self.counted = (0, 0, 0);

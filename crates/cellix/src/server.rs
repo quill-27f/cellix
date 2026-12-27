@@ -836,11 +836,10 @@ impl Core {
         }
         // What a look at the folders state clients watch found, as soon as it has.
         changed |= self.shared.folders.poll(&self.app);
-        // A research paper's figures decoded for a state window: that window's Compass is
-        // looked at again.
+        // Pixel clients can receive paper figures and comment thumbnails independently.
         for client in &mut self.clients {
             if let Some(link) = client.state.as_mut()
-                && link.compass.poll()
+                && (link.compass.poll() | link.comments.pictures.poll())
             {
                 client.stale = true;
             }

@@ -2033,7 +2033,7 @@ fn format_with(tool: &[&str], path: &str, text: &str) -> Result<String, String> 
 const IMAGE_FOLDER: &str = "images";
 
 /// The most columns and rows a picture on a comment's card is read at.
-const THUMBNAIL: (f32, f32) = (64.0, 8.0);
+pub(crate) const THUMBNAIL: (f32, f32) = (64.0, 8.0);
 
 /// Saves the clipboard's picture to the file named last, on this platform.
 fn clipboard_image_command() -> Vec<String> {

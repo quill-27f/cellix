@@ -1092,6 +1092,12 @@ fn golden_program() -> Vec<Either> {
             seq: 31,
             through: 28,
             changes: vec![Change::Comments(Box::new(cellix_wire::comments::Changed {
+                pictures: Some(vec![cellix_wire::comments::Thumbnail {
+                    name: "chart.png".into(),
+                    bitmap: 74,
+                    width: 1024,
+                    height: 384,
+                }]),
                 from: 1,
                 to: 2,
                 moved: vec![cellix_wire::comments::Moved {
@@ -1215,6 +1221,16 @@ fn golden_program() -> Vec<Either> {
             paths: vec![".cellix/pasted/chart-one.png".into()],
             warning: None,
         }),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 37,
+            target: cellix_wire::state::COMMENTS,
+            revision: 4,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::Pictures(vec!["chart.png".into()]),
+            },
+        })),
     ]
 }
 

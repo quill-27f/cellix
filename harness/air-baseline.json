@@ -1370,17 +1370,24 @@
     "'Goes to an agent' left of a line": 0
   },
   "50-state-picture-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 64x832 right of a line": 0,
+    "ink at 832x736 left of a line": 0
   },
   "50-state-picture-draft": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 1856x832 right of a line": 0,
+    "ink at 2592x736 left of a line": 0
   },
   "50-state-picture-edit": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 1856x736 right of a line": 0,
+    "ink at 2592x608 left of a line": 0
   },
   "50-state-picture-reply": {
-    "'At the bridge before eight .cellix/pasted/canal-r' above a line": 0,
-    "'Check the name against https://example.com/map' above a line": 0
+    "'Check the name against https://example.com/map' above a line": 0,
+    "ink at 1856x832 right of a line": 0,
+    "ink at 2592x736 left of a line": 0
   },
   "50-state-reply": {
     "'Check the name against https://example.com/map' above a line": 0

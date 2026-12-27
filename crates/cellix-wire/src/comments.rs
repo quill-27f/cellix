@@ -34,6 +34,18 @@ pub const DELETE_SINCE: u16 = 67;
 /// A comment can go only to the agent the window named.
 pub const SEND_SINCE: u16 = 68;
 pub const CHECK_SINCE: u16 = 69;
+pub const PICTURES_SINCE: u16 = 71;
+pub const PICTURES_MOST: usize = 24;
+
+/// The bitmap precedes this batch. The dimensions are in sixty-fourths
+/// of this window's cells, like the bounds on the grid.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Thumbnail {
+    pub name: String,
+    pub bitmap: u64,
+    pub width: u32,
+    pub height: u32,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CheckKind {
@@ -85,6 +97,8 @@ pub enum Write {
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    /// Project-relative picture names in this pane. Empty when closed.
+    Pictures(Vec<String>),
     Check {
         reply: Option<u32>,
         step: CheckStep,
@@ -291,6 +305,8 @@ pub struct Shown {
     pub agent: Agent,
     #[serde(default)]
     pub checks: Checks,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pictures: Vec<Thumbnail>,
     #[serde(default)]
     pub order: Order,
     /// Threads the review closed: they stay out of the list of every file's comments.
@@ -317,6 +333,8 @@ pub struct Changed {
     pub agent: Option<Agent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<Checks>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pictures: Option<Vec<Thumbnail>>,
     #[serde(default, skip_serializing_if = "Option::is_none", rename = "sort")]
     pub order_by: Option<Order>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -420,6 +438,9 @@ impl Shown {
         if let Some(agent) = change.agent {
             self.agent = agent;
         }
+        if let Some(pictures) = change.pictures {
+            self.pictures = pictures;
+        }
         if let Some(checks) = change.checks {
             self.checks = checks;
         }
@@ -476,6 +497,9 @@ impl Shown {
         if now.agent != self.agent {
             change.agent = Some(now.agent.clone());
         }
+        if now.pictures != self.pictures {
+            change.pictures = Some(now.pictures.clone());
+        }
         if now.checks != self.checks {
             change.checks = Some(now.checks.clone());
         }
@@ -502,6 +526,7 @@ impl Shown {
             && change.threads.is_empty()
             && change.moved.is_empty()
             && change.agent.is_none()
+            && change.pictures.is_none()
             && change.checks.is_none()
             && change.order_by.is_none()
             && change.closed.is_none()

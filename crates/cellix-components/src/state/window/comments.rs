@@ -4,6 +4,7 @@ mod checks;
 mod delivery;
 mod draft;
 mod emoji;
+mod pictures;
 use cellix_render::{Grid, Icon, Measure, Rect};
 use cellix_wire::comments::Write;
 use cellix_wire::comments::{Goes, Order, Shown};
@@ -21,6 +22,7 @@ use crate::threads::{self, Hit as Press, Sort};
 pub(super) struct Part {
     pub(super) writing: Option<Writing>,
     draft_number: u64,
+    pictures: pictures::Pictures,
     pub(super) emoji: Option<crate::emoji::Picker>,
     emoji_drag: bool,
     recent_emoji: Vec<&'static str>,
@@ -94,6 +96,7 @@ impl Part {
             .is_some_and(|c| !c.is_whitespace());
         let lead = if join { " " } else { "" };
         text.insert(&format!("{lead}{} ", names.join(" ")));
+        self.pictures.attached(names);
         self.reveal = true;
     }
 
@@ -148,6 +151,7 @@ impl Part {
         let validate = checks::pending(&shown.checks.validate);
         let polish = checks::pending(&shown.checks.polish);
         let view = threads::View {
+            pictures: self.pictures.for_cards(measure),
             validate: Some(&validate),
             polish: Some(&polish),
             bulk: shown
@@ -264,6 +268,7 @@ impl Window {
             None
         };
         self.comments.undo_key.set(hint);
+        self.comments.pictures.take(shown);
         if self
             .comments
             .drawn
@@ -735,15 +740,30 @@ impl Window {
             }
             Some(Press::Link(id, index)) => {
                 if let Some(address) = shown.card(id).and_then(|c| {
-                    threads::links(&c.thread, threads::View::default())
-                        .into_iter()
-                        .nth(index)
+                    threads::links(
+                        &c.thread,
+                        threads::View {
+                            pictures: self.comments.pictures.for_cards(measure),
+                            ..Default::default()
+                        },
+                    )
+                    .into_iter()
+                    .nth(index)
                 }) {
                     if let Some(target) = threads::comment_ref(&address) {
                         if let Some(card) = shown.card(target) {
                             return self.show_card(replica, card);
                         }
                     } else {
+                        // Pictures drawn inline no longer count as links. Send the
+                        // position in the original card, independent of the frame view.
+                        let Some(index) = shown.card(id).and_then(|c| {
+                            threads::links(&c.thread, threads::View::default())
+                                .iter()
+                                .position(|name| name == &address)
+                        }) else {
+                            return Vec::new();
+                        };
                         return self.comment_action(
                             replica,
                             shown,

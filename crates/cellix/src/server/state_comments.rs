@@ -19,6 +19,7 @@ use cellix_wire::state::{Change, Object, Question};
 
 use crate::App;
 mod delivery;
+mod pictures;
 
 /// What a state window was sent of the comments.
 #[derive(Debug, Default)]
@@ -29,6 +30,7 @@ pub(crate) struct CommentsLink {
     deletes: bool,
     sends: bool,
     checks: bool,
+    pub pictures: pictures::Previews,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -57,7 +59,7 @@ struct Deleting {
 
 impl CommentsLink {
     /// For a window that reads the comments where `on`.
-    pub fn new(minor: u16) -> Self {
+    pub fn new(minor: u16, display: cellix_wire::Link) -> Self {
         Self {
             on: minor >= comments::SINCE,
             presses: minor >= comments::PRESS_SINCE,
@@ -66,6 +68,7 @@ impl CommentsLink {
             deletes: minor >= comments::DELETE_SINCE,
             sends: minor >= comments::SEND_SINCE,
             checks: minor >= comments::CHECK_SINCE,
+            pictures: pictures::Previews::new(minor, display),
             ..Self::default()
         }
     }
@@ -83,6 +86,9 @@ impl CommentsLink {
         revision: u64,
         press: comments::Press,
     ) -> Result<(), String> {
+        if let comments::Press::Pictures(names) = press {
+            return self.pictures.watch(names);
+        }
         if self.set != app.state_threads_set()
             || (!self.writes && matches!(press, comments::Press::Write { .. }))
         {
@@ -195,6 +201,7 @@ impl CommentsLink {
     }
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
+        shown.pictures = self.pictures.show(app);
         if !self.checks
             && let Some(bulk) = &mut shown.checks.bulk
         {
