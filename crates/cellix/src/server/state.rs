@@ -149,6 +149,7 @@ pub(super) struct Link {
     project: Option<project::Search>,
     definitions: bool,
     add_comments: bool,
+    agent_form: bool,
     remote_docs: bool,
     reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
@@ -563,6 +564,7 @@ impl Link {
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
+        new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
@@ -620,6 +622,7 @@ impl Link {
             project: None,
             definitions: false,
             add_comments: false,
+            agent_form: false,
             remote_docs: false,
             reading: None,
             definition_owed: None,
@@ -1466,9 +1469,29 @@ impl Link {
                 _ => Err((Outcome::Rejected, REVIEW_BEHIND.into())),
             },
             // 1.37's presses on the Settings page, from a window that draws it.
-            Action::Settings(press) if self.settings.on() && id == SETTINGS => app
-                .state_settings_press(&press, self.rows_checked.then_some(act.revision))
-                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Settings(press) if self.settings.on() && id == SETTINGS => {
+                use cellix_wire::settings::Press;
+                let save = matches!(press, Press::SaveAgent { .. });
+                if (save || matches!(press, Press::SetAgent { .. })) && !self.agent_form {
+                    Err((
+                        Outcome::Rejected,
+                        "This window cannot change agent settings".into(),
+                    ))
+                } else {
+                    let result =
+                        app.state_settings_press(&press, self.rows_checked.then_some(act.revision));
+                    if save && result.is_ok() {
+                        self.replies.push(Reply {
+                            serial: act.serial,
+                            revision: act.revision,
+                            outcome: Outcome::Done,
+                            correction: None,
+                            refused: None,
+                        });
+                    }
+                    result.map_err(|why| (Outcome::Rejected, why))
+                }
+            }
             // 1.32's presses in Compass, from a window that reads it.
             // 1.38's Open from Compass: what it opened goes to this window.
             Action::Compass(cellix_wire::compass::Press::Open {

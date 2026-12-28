@@ -2475,6 +2475,24 @@ fn golden_settings() -> Vec<Either> {
         delta(16, 5, Change::Settings(Box::new(shown))),
         act(6, Action::Settings(Press::Minimap)),
         act(7, Action::Settings(Press::Theme("light".into()))),
+        act(
+            8,
+            Action::Settings(Press::SaveAgent {
+                editing: Some(0),
+                runner: cellix_wire::settings::CustomAgent {
+                    name: "Quick".into(),
+                    command: "codex-quick".into(),
+                    like: "codex".into(),
+                },
+            }),
+        ),
+        act(
+            9,
+            Action::Settings(Press::SetAgent {
+                key: "Quick".into(),
+                enabled: false,
+            }),
+        ),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
             serial: 8,

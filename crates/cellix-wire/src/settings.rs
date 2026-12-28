@@ -161,6 +161,16 @@ pub enum Press {
     AddFound(usize),
     AddAgent,
     ToggleAgent(String),
+    /// A window edits its own copy. Save checks the list it opened on.
+    SaveAgent {
+        editing: Option<usize>,
+        runner: CustomAgent,
+    },
+    /// A delayed press must not reverse the same change made elsewhere.
+    SetAgent {
+        key: String,
+        enabled: bool,
+    },
     /// A press from a newer window this server doesn't know.
     #[serde(untagged)]
     Unknown(rmpv::Value),
@@ -250,6 +260,9 @@ pub struct Shown {
 /// The first minor whose servers send the Settings page and take its presses.
 pub const SETTINGS_MINOR: u16 = 37;
 
+/// First server that accepts local agent drafts and explicit agent switches.
+pub const AGENT_FORM_SINCE: u16 = 85;
+
 /// The first minor whose window sends, with a press that names a row by its place in a list,
 /// the revision of that list it painted, and whose server refuses the press where the list has
 /// changed since: another window had deleted a layout, and Delete took the one after it (#134).
@@ -298,7 +311,11 @@ impl Press {
             Press::LayoutDefault(_) | Press::LayoutRename(_) | Press::LayoutDelete(_) => {
                 List::Layouts
             }
-            Press::DefaultCustom(_) | Press::EditAgent(_) | Press::RemoveAgent(_) => List::Agents,
+            Press::DefaultCustom(_)
+            | Press::EditAgent(_)
+            | Press::RemoveAgent(_)
+            | Press::SaveAgent { .. }
+            | Press::SetAgent { .. } => List::Agents,
             Press::AddFound(_) => List::Found,
             Press::InstallServer(_) | Press::CopyServer(_) => List::Servers,
             _ => return None,

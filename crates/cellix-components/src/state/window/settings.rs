@@ -3,10 +3,13 @@
 //! and its filter are the window's own; a press that changes something goes to the server on
 //! `SETTINGS`, and what it changed comes back in the page it sends.
 
-use cellix_input::{Key as InputKey, KeyEvent};
+use crate::agent_form::{AgentForm, Intent, Layout};
+use cellix_input::{Command, Key as InputKey, KeyEvent};
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect};
+use cellix_wire::settings::{AGENT_FORM_SINCE, Press};
 use cellix_wire::settings::{List, ROWS_CHECKED_MINOR};
 use cellix_wire::state::{Action, SETTINGS};
+use cellix_wire::state::{Outcome, Reply};
 use cellix_wire::{Input, MouseKind};
 
 use super::{Hit, Out, Window};
@@ -31,6 +34,7 @@ pub struct SettingsPart {
     /// The revision of each list a press names by place, as the page was last drawn: a press
     /// acts on the row that was painted, never on what has come since (#134).
     painted: [Option<u64>; 4],
+    disabled: Vec<String>,
 }
 
 /// Where a list's revision is kept in `SettingsPart::painted`.
@@ -67,6 +71,7 @@ impl Window {
             page: SettingsPage::new(Found::default()),
             opened: None,
             painted: [None; 4],
+            disabled: Vec::new(),
         });
         part.page.take(shown);
         if part.opened != Some(shown.opened) {
@@ -135,6 +140,7 @@ impl Window {
             .collect();
         let values = Values::sent(&shown.values, &names);
         (part.page).draw(grid, area, &values, (hover, look.measure), look.theme);
+        part.disabled.clone_from(&shown.disabled);
         part.painted = LISTS.map(|list| Some(shown.revision(list)));
         self.hits.push((area, Hit::Settings));
         true
@@ -253,7 +259,44 @@ impl Window {
             return Vec::new();
         }
         let painted = part.painted;
-        let press = control.press();
+        if matches!(&control, Control::AddAgent | Control::EditAgent(_)) {
+            if replica.minor < AGENT_FORM_SINCE {
+                self.said =
+                    Some("Restart the workspace with the updated Cellix to edit agents".into());
+                return Vec::new();
+            }
+            let Some(revision) = painted[slot(List::Agents)].filter(|r| {
+                replica
+                    .settings
+                    .as_ref()
+                    .is_some_and(|p| p.revision(List::Agents) == *r)
+            }) else {
+                self.said = Some(List::Agents.changed().into());
+                return Vec::new();
+            };
+            let form = if let Control::EditAgent(i) = control {
+                let Some(agent) = part.page.agents.get(i) else {
+                    return Vec::new();
+                };
+                AgentForm::edit(i, agent)
+            } else {
+                AgentForm::default()
+            };
+            self.runner = Some(Box::new(Runner {
+                form,
+                revision,
+                pending: None,
+                disconnected: false,
+            }));
+            return Vec::new();
+        }
+        let press = match control {
+            Control::ToggleAgent(key) if replica.minor >= AGENT_FORM_SINCE => Press::SetAgent {
+                enabled: part.disabled.contains(&key),
+                key,
+            },
+            other => other.press(),
+        };
         let Some(list) = press.list() else {
             return self.act_on(replica, SETTINGS, Action::Settings(press));
         };
@@ -278,5 +321,164 @@ impl Window {
     pub(super) fn close_settings(&mut self, replica: &Replica) -> Vec<Out> {
         self.settings = None;
         self.act_on(replica, SETTINGS, Action::Close)
+    }
+}
+
+// Runner text stays in this window until Save. The page may be refreshed
+// underneath the form, but the revision the edit began on must not change.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Runner {
+    form: AgentForm,
+    revision: u64,
+    pending: Option<u64>,
+    disconnected: bool,
+}
+
+impl Runner {
+    pub(super) fn disconnected(mut self) -> Self {
+        self.disconnected = true;
+        self.form.error = Some(
+            if self.pending.take().is_some() {
+                "Connection lost. Check Your agents before saving again."
+            } else {
+                "Reconnected. Copy your draft and reopen the form."
+            }
+            .into(),
+        );
+        self
+    }
+}
+
+impl Window {
+    pub(super) fn editing_runner(&self) -> bool {
+        self.runner.is_some()
+    }
+
+    pub(super) fn draw_runner(&self, grid: &mut Grid, measure: &dyn Measure) {
+        let Some(runner) = &self.runner else { return };
+        let cmd = runner.form.command.text().trim();
+        // Only report commands the workspace has actually found. A remote
+        // window's own PATH says nothing about the workspace machine.
+        let found = !runner.disconnected
+            && self.settings.as_ref().is_some_and(|part| {
+                part.page.runners.iter().any(|(c, _)| c == cmd)
+                    || (part.page.agents.iter().any(|a| a.command == cmd)
+                        && !part.page.missing.iter().any(|c| c == cmd))
+            });
+        Layout {
+            size: self.size,
+            measure,
+            theme: &self.theme,
+        }
+        .draw(grid, &runner.form, found, self.hover.map(|_| self.pointer));
+    }
+
+    pub(super) fn runner_command(&mut self, command: Command) -> Vec<Out> {
+        let Some(runner) = self.runner.as_mut() else {
+            return Vec::new();
+        };
+        let field = runner.form.field_mut();
+        if command == Command::Copy || (command == Command::Cut && runner.pending.is_none()) {
+            let text = field.selected().map(str::to_owned);
+            if command == Command::Cut {
+                field.delete_selection();
+            }
+            return text.into_iter().map(Out::Clipboard).collect();
+        }
+        if runner.pending.is_none() {
+            field.run(command);
+        }
+        Vec::new()
+    }
+
+    pub(super) fn runner_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let Some(runner) = &mut self.runner else {
+            return Vec::new();
+        };
+        if runner.pending.is_some() {
+            return Vec::new();
+        }
+        let intent = match input {
+            Input::Mouse {
+                kind: MouseKind::Left,
+                x,
+                y,
+                ..
+            } => Layout {
+                size: self.size,
+                measure,
+                theme: &self.theme,
+            }
+            .click(&mut runner.form, (*x, *y)),
+            Input::Mouse { .. } => return Vec::new(),
+            Input::Key { key, mods, repeat } => {
+                let key = cellix_wire::key_event(*key, *mods);
+                if *repeat && matches!(key.key, InputKey::Enter | InputKey::Esc) {
+                    return Vec::new();
+                }
+                if let Some(command @ (Command::Copy | Command::Cut)) = self.bindings.command(key) {
+                    return self.runner_command(command);
+                }
+                runner.form.key(key)
+            }
+            Input::Text(text) => {
+                let line = text.split(['\r', '\n']).next().unwrap_or_default();
+                if !line.is_empty() {
+                    runner.form.field_mut().insert(line);
+                }
+                Intent::Stay
+            }
+        };
+        match intent {
+            Intent::Stay => {}
+            Intent::Cancel => self.runner = None,
+            Intent::Save => {
+                if runner.disconnected {
+                    return Vec::new();
+                }
+                if replica.settings.as_ref().map(|p| p.revision(List::Agents))
+                    != Some(runner.revision)
+                {
+                    runner.form.error =
+                        Some("Agents changed. Copy your edits and reopen the form.".into());
+                    return Vec::new();
+                }
+                self.serial += 1;
+                runner.pending = Some(self.serial);
+                let press = Press::SaveAgent {
+                    editing: runner.form.editing,
+                    runner: runner.form.runner(),
+                };
+                let revision = runner.revision;
+                return vec![self.send(SETTINGS, revision, Action::Settings(press))];
+            }
+        }
+        Vec::new()
+    }
+
+    pub(super) fn runner_reply(&mut self, reply: &Reply) -> bool {
+        let Some(runner) = &mut self.runner else {
+            return false;
+        };
+        if runner.pending != Some(reply.serial) {
+            return false;
+        }
+        if reply.outcome == Outcome::Done {
+            self.runner = None;
+        } else {
+            runner.pending = None;
+            runner.form.error = Some(
+                reply
+                    .correction
+                    .clone()
+                    .unwrap_or_else(|| "Could not save your agent".to_string()),
+            );
+        }
+        true
     }
 }

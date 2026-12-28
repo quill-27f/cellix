@@ -555,6 +555,11 @@ pub(super) struct Views {
 
 impl Views {
     /// The views not in front, each as it was left.
+    pub(super) fn parked_settings(&mut self) -> impl Iterator<Item = &mut SettingsPage> {
+        self.parked_views_mut()
+            .filter_map(|view| view.appearance.page.as_mut())
+    }
+
     pub(super) fn parked_views_mut(&mut self) -> impl Iterator<Item = &mut View> {
         self.parked.iter_mut().map(|(_, view)| view)
     }

@@ -368,6 +368,9 @@ fn two_drafts() -> (TempDir, Core, StateClient) {
         ("Traffic and capacity", "Discuss the estimate?"),
         ("At launch", "Check the timing?"),
     ] {
+        // The toolbar and comments can arrive before the first watched
+        // lines. Wait for the passage the mouse is about to select.
+        wait_for(&mut core, &mut a, where_);
         press_word(&mut a, where_);
         command(&mut a, Command::AddComment);
         a.typed(words);

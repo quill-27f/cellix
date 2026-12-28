@@ -247,6 +247,7 @@ pub struct Window {
     pub suggesting: Option<Suggesting>,
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
+    runner: Option<Box<settings::Runner>>,
     plan: plan::Bar,
     ports: ports::Part,
     comments: comments::Part,
@@ -303,6 +304,7 @@ const WAITING_MOST: usize = 4096;
 pub struct Kept {
     writing: Option<comments::Writing>,
     todo: Option<Box<comments::Linked>>,
+    runner: Option<Box<settings::Runner>>,
     focus: usize,
     panes: Vec<KeptPane>,
 }
@@ -370,6 +372,7 @@ impl Window {
             pressed: None,
             suggesting: None,
             settings: None,
+            runner: None,
             plan: Default::default(),
             ports: Default::default(),
             comments: Default::default(),
@@ -428,6 +431,11 @@ impl Window {
             })
             .collect();
         Kept {
+            runner: self
+                .runner
+                .as_deref()
+                .cloned()
+                .map(|r| Box::new(r.disconnected())),
             todo: self
                 .comments
                 .todo
@@ -452,6 +460,7 @@ impl Window {
             .map(|_| Pane::default())
             .collect();
         window.focus = kept.focus.min(window.panes.len() - 1);
+        window.runner = kept.runner.clone();
         if let Some(todo) = kept.todo.clone() {
             window.side.show(side::Panel::Comments, true);
             window.comments.todo = Some(todo);
@@ -892,6 +901,10 @@ impl Window {
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
         self.remote.refused(reply.serial);
+        if self.runner_reply(reply) {
+            // The form already shows any refusal beside its fields.
+            return;
+        }
         self.todo_reply(reply);
         self.comment_reply(reply);
         self.launch_reply(reply);
@@ -1033,7 +1046,8 @@ impl Window {
             None => {}
         }
         // Nothing of Review is read while it's behind another page, or something floats over it.
-        let floats = self.comments.todo.is_some()
+        let floats = self.editing_runner()
+            || self.comments.todo.is_some()
             || self.comments.inspecting.is_some()
             || question::asked(replica).is_some()
             || self.palette.is_open()
@@ -1274,6 +1288,7 @@ impl Window {
         self.draw_prompt(grid, screen, measure);
         self.draw_discard(grid, measure, question::asked(replica).is_none());
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
+        self.draw_runner(grid, measure);
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         let screen = self.question_screen(replica, Rect::new(0, 0, w, h));
@@ -1300,7 +1315,7 @@ impl Window {
         {
             return Pointer::Default;
         }
-        if self.comments.todo.is_some() {
+        if self.editing_runner() || self.comments.todo.is_some() {
             return Pointer::Default;
         }
         if self.comments.inspecting.is_some() {
@@ -1465,6 +1480,9 @@ impl Window {
         if self.comments.inspecting.is_some() || question::asked(replica).is_some() {
             return Vec::new();
         }
+        if self.editing_runner() {
+            return self.runner_input(replica, &Input::Text(text.to_owned()), measure);
+        }
         if self.comments.todo.is_some() {
             return self.todo_input(replica, &Input::Text(text.to_owned()), measure);
         }
@@ -1576,6 +1594,9 @@ impl Window {
         }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if self.editing_runner() {
+            return self.runner_input(replica, input, measure);
         }
         if self.comments.todo.is_some() {
             return self.todo_input(replica, input, measure);
@@ -2177,6 +2198,7 @@ impl Window {
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
         if self.prompt.is_none()
+            && !self.editing_runner()
             && self.comments.todo.is_none()
             && self.comments.writing.is_none()
             && let Some(out) = self.card_copy(replica, command, measure)
@@ -2227,6 +2249,13 @@ impl Window {
             }
             field.run(command);
             return Some(Vec::new());
+        }
+        if self.editing_runner() {
+            return Some(if question::asked(replica).is_some() {
+                Vec::new()
+            } else {
+                self.runner_command(command)
+            });
         }
         if self.comments.todo.is_some() {
             return Some(self.todo_command(command, measure));

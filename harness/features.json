@@ -28280,5 +28280,47 @@
     "title": "The pane divider continues just below a dialog that ends partway down a row (#448)",
     "test": "the_sheet_edge_resumes_at_the_dialog_foot",
     "passes": true
+  },
+  {
+    "id": "state-runner-form",
+    "milestone": 17,
+    "title": "A state window keeps a draft local and cannot overwrite a removed runner (#452)",
+    "test": "state_runner_edits_are_private_and_cannot_restore_a_removed_runner",
+    "passes": true
+  },
+  {
+    "id": "state-runner-reconnect",
+    "milestone": 17,
+    "title": "An interrupted runner save preserves both fields and cannot be submitted twice (#452)",
+    "test": "reconnecting_keeps_the_runner_draft_for_copy_and_never_resubmits_it",
+    "passes": true
+  },
+  {
+    "id": "state-agent-switch-intent",
+    "milestone": 17,
+    "title": "Two windows turning an agent off leave it off (#452)",
+    "test": "overlapping_agent_switch_presses_keep_the_choice_both_windows_made",
+    "passes": true
+  },
+  {
+    "id": "settings-remove-one-runner",
+    "milestone": 17,
+    "title": "Remove acts on the chosen runner when two have the same display name (#452)",
+    "test": "remove_agent_only_removes_the_selected_runner_when_names_match",
+    "passes": true
+  },
+  {
+    "id": "settings-form-click-placement",
+    "milestone": 17,
+    "title": "The agent form clears a label behind it and moves the press targets with its buttons (#452)",
+    "test": "the_agent_form_clears_a_background_label_and_its_buttons_move_with_it",
+    "passes": true
+  },
+  {
+    "id": "settings-agent-card-background",
+    "milestone": 17,
+    "title": "The background of the agent card stays even under the edge of a dialog (#452)",
+    "test": "the_agent_card_keeps_one_background_below_a_dialog",
+    "passes": true
   }
 ]

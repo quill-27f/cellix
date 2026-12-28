@@ -438,3 +438,141 @@ fn a_window_on_an_older_workspace_sends_no_row_press_and_says_what_to_do() {
         text_of(&window.grid)
     );
 }
+
+fn your_agents(core: &mut Core, client: &mut StateClient) {
+    settle(core, &mut [client]);
+    open_settings(core, client);
+    press(
+        client,
+        Control::Section(cellix_components::settings_page::Section::Integrations),
+    );
+    settle(core, &mut [client]);
+    let area = client.state.window.settings_area().unwrap();
+    for _ in 0..50 {
+        client.input(Input::Mouse {
+            kind: MouseKind::ScrollDown,
+            steps: 1,
+            x: area.x as f32 + 3.5,
+            y: area.y as f32 + 3.5,
+            mods: Default::default(),
+        });
+    }
+    settle(core, &mut [client]);
+    assert!(
+        text_of(&client.grid).contains("Your agents"),
+        "{}",
+        client.grid.text()
+    );
+}
+
+/// A paste stays in the field. Another window sees the new runner only
+/// after Save and an old edit can never put a removed runner back.
+#[test]
+fn state_runner_edits_are_private_and_cannot_restore_a_removed_runner() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (150, 50));
+    let mut b = StateClient::attach(&mut core, (150, 50));
+    your_agents(&mut core, &mut a);
+    your_agents(&mut core, &mut b);
+    press(&mut a, Control::AddAgent);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        a.grid.text().matches("Enter an agent name").count(),
+        1,
+        "show the error in the form only: {}",
+        a.grid.text()
+    );
+    a.input(Input::Text("Quick review\rnot a command".into()));
+    a.key(Key::Tab, false);
+    a.typed("codex-quick");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("Quick review"));
+    assert!(!b.grid.text().contains("Quick review"));
+    assert!(held(&b).unwrap().agents.is_empty());
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!a.grid.text().contains("Works like"), "{}", a.grid.text());
+    assert_eq!(held(&b).unwrap().agents[0].name, "Quick review");
+    assert_eq!(held(&b).unwrap().agents[0].command, "codex-quick");
+    press(&mut a, Control::EditAgent(0));
+    a.key(Key::Char('a'), true);
+    a.typed("My draft");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!b.grid.text().contains("My draft"));
+    press(&mut b, Control::RemoveAgent(0));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.grid.text().contains("Remove Quick review?"),
+        "{}",
+        b.grid.text()
+    );
+    std::thread::sleep(crate::app::DIALOG_ARM);
+    press_word(&mut b, "[Remove]");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&a).unwrap().agents.is_empty());
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&a).unwrap().agents.is_empty());
+    assert!(
+        a.grid.text().contains("Agents changed"),
+        "{}",
+        a.grid.text()
+    );
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    assert_eq!(a.copied.last().map(String::as_str), Some("My draft"));
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!a.grid.text().contains("My draft"));
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\n");
+}
+
+/// Two windows turning the same agent off before either sees the
+/// updated switch must not turn it back on.
+#[test]
+fn overlapping_agent_switch_presses_keep_the_choice_both_windows_made() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (150, 50));
+    let mut b = StateClient::attach(&mut core, (150, 50));
+    your_agents(&mut core, &mut a);
+    your_agents(&mut core, &mut b);
+    for client in [&mut a, &mut b] {
+        press(client, Control::ToggleAgent("codex".into()));
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&a, &b] {
+        assert_eq!(held(client).unwrap().disabled, ["codex"]);
+    }
+    press(&mut a, Control::ToggleAgent("codex".into()));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&b).unwrap().disabled.is_empty());
+}
+
+#[test]
+fn reconnecting_keeps_the_runner_draft_for_copy_and_never_resubmits_it() {
+    let (_dir, mut core) = two_files();
+    let mut first = StateClient::attach(&mut core, (150, 50));
+    your_agents(&mut core, &mut first);
+    press(&mut first, Control::AddAgent);
+    first.typed("One runner");
+    first.key(Key::Tab, false);
+    first.typed("claude-ds");
+    first.key(Key::Enter, false);
+    let kept = first.state.kept();
+    let mut back = StateClient::attach(&mut core, (150, 50));
+    back.state = cellix_components::state::Client::resuming((150, 50), kept);
+    settle(&mut core, &mut [&mut first, &mut back]);
+    assert!(
+        back.grid.text().contains("Connection lost"),
+        "{}",
+        back.grid.text()
+    );
+    back.key(Key::Enter, false);
+    back.key(Key::Char('a'), true);
+    back.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut first, &mut back]);
+    assert_eq!(back.copied.last().map(String::as_str), Some("claude-ds"));
+    assert_eq!(held(&first).unwrap().agents.len(), 1);
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\n");
+}

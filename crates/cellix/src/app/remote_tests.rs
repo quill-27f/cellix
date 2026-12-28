@@ -1003,6 +1003,80 @@ fn codex_printed(answer: &str) -> Vec<String> {
     ]
 }
 
+// State settings keep the section and scroll offset in the window.
+// Locate controls there and scroll the actual page before pressing them.
+fn agent_controls(app: &App) -> Vec<(cellix_render::Rect, crate::settings_page::Control)> {
+    screen(app);
+    app.route
+        .window(|w| {
+            w.settings
+                .as_ref()
+                .unwrap()
+                .page
+                .controls(w.settings_area().unwrap())
+        })
+        .unwrap_or_else(|| {
+            app.settings_page
+                .as_ref()
+                .unwrap()
+                .controls(app.sheet_area())
+        })
+}
+
+fn show_integrations(app: &mut App) {
+    use crate::settings_page::{Control, Section};
+    app.run(Command::OpenSettings);
+    let at = agent_controls(app)
+        .into_iter()
+        .find(|(_, c)| *c == Control::Section(Section::Integrations))
+        .unwrap()
+        .0;
+    click(app, at.x + 1, at.y);
+    screen(app);
+}
+
+fn scroll_agents(app: &mut App, rows: usize) {
+    if let Some(area) = app.route.window(|w| w.settings_area().unwrap()) {
+        for _ in 0..rows {
+            let (x, y) = (area.x + 2, area.y + 2);
+            app.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::ScrollDown,
+                x,
+                y,
+                fine_x: x as f32,
+                fine_y: y as f32 + 0.5,
+                mods: Mods::default(),
+            }));
+        }
+    } else {
+        let area = app.sheet_area();
+        app.settings_page
+            .as_mut()
+            .unwrap()
+            .scroll_by(rows as isize, area);
+    }
+    screen(app);
+}
+
+pub(super) fn open_runner(app: &mut App, editing: Option<usize>) {
+    if !app.route.enabled() {
+        app.open_agent_form(editing);
+        return;
+    }
+    use crate::settings_page::Control;
+    if app.route.window(|w| w.settings.is_some()) != Some(true) {
+        show_integrations(app);
+    }
+    scroll_agents(app, 50);
+    let wanted = editing.map_or(Control::AddAgent, Control::EditAgent);
+    let at = agent_controls(app)
+        .into_iter()
+        .find(|(_, c)| *c == wanted)
+        .unwrap_or_else(|| panic!("missing {wanted:?} in {}", screen(app).text()))
+        .0;
+    click(app, at.x + 1, at.y);
+}
+
 /// The row of the screen that says `words`, and the column `then` starts at on it.
 fn on_row_of(grid: &Grid, words: &str, then: &str) -> (u16, u16) {
     let (_, y) = find(grid, words);
@@ -1783,23 +1857,10 @@ fn the_your_agents_card_lists_adds_edits_and_removes_runners() {
         command: "claude-ds".to_string(),
         like: "claude".to_string(),
     });
-    app.run(Command::OpenSettings);
-    let integrations = {
-        let page = app.settings_page.as_ref().unwrap();
-        let spots = page.controls(app.sheet_area());
-        let section = crate::settings_page::Section::Integrations;
-        let tab = spots
-            .iter()
-            .find(|(_, c)| *c == crate::settings_page::Control::Section(section));
-        tab.unwrap().0
-    };
-    click(&mut app, integrations.x + 1, integrations.y);
+    show_integrations(&mut app);
     // The card is below the agents' cards: the page scrolls whole, and its rows come into
     // view.
-    let area = app.sheet_area();
-    if let Some(page) = app.settings_page.as_mut() {
-        page.scroll_by(50, area);
-    }
+    scroll_agents(&mut app, 50);
     let grid = screen(&app);
     let text = grid.text();
     // The added runner, its command and what it works like; the found one, offered, added
@@ -1837,6 +1898,7 @@ fn the_your_agents_card_lists_adds_edits_and_removes_runners() {
     let row = grid.row_text(buttons);
     let at = row.find("Remove").expect("the dialog's Remove");
     let x = row[..at].chars().count() as u16 + 1;
+    app.dialog_stood();
     click(&mut app, x, buttons);
     assert_eq!(app.settings.agents.len(), 1);
     assert!(
@@ -1852,7 +1914,7 @@ fn the_your_agents_card_lists_adds_edits_and_removes_runners() {
 #[test]
 fn the_add_agent_dialogs_add_answers_a_press_on_the_button() {
     let (dir, mut app) = project();
-    app.open_agent_form(None);
+    open_runner(&mut app, None);
     typed(&mut app, "DeepSeek");
     key(&mut app, Key::Tab);
     typed(&mut app, "claude-ds");
@@ -1879,7 +1941,7 @@ fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
     app.set_measure(std::rc::Rc::new(
         cellix_render::FontMeasure::new(17, 50).with_type_row(36),
     ));
-    app.open_agent_form(None);
+    open_runner(&mut app, None);
     typed(&mut app, "DeepSeek");
     key(&mut app, Key::Tab);
     typed(&mut app, "claude-ds");
@@ -1894,7 +1956,7 @@ fn the_add_agent_forms_raised_add_answers_where_it_is_painted() {
     let (_, buttons) = find(&grid, "Cancel");
     let (bx, _) = find_from(&grid, "Add", buttons).expect("the Add button");
     let _ = x;
-    let (_, raise) = app.agent_form_lifts();
+    let (_, raise) = app.agent_form_layout().lifts();
     // Where it's painted: the button's middle, raised as its paint is.
     let press = |app: &mut App, fine_y: f32| {
         for kind in [MouseKind::Left, MouseKind::Up] {
@@ -1935,7 +1997,7 @@ fn the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press() {
         command: "claude-ds".to_string(),
         like: "claude".to_string(),
     });
-    app.open_agent_form(Some(0));
+    open_runner(&mut app, Some(0));
     let grid = screen(&app);
     let text = grid.text();
     for words in [
@@ -1997,7 +2059,7 @@ fn the_add_agent_dialog_lists_what_a_runner_works_like_and_picks_by_a_press() {
 
     // A narrow window: one column, every agent on a row of its own.
     app.handle(Event::Resize(60, 40));
-    app.open_agent_form(Some(0));
+    open_runner(&mut app, Some(0));
     let grid = screen(&app);
     let text = grid.text();
     let first = (0..grid.height())
@@ -2072,25 +2134,10 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     let sessions = app.dock.sessions.len();
     assert_eq!(sessions, 1);
     // Turn Codex and Gemini off, on the Your agents card's switches.
-    app.run(Command::OpenSettings);
-    let integrations = {
-        let page = app.settings_page.as_ref().unwrap();
-        let spots = page.controls(app.sheet_area());
-        let section = crate::settings_page::Section::Integrations;
-        let tab = spots
-            .iter()
-            .find(|(_, c)| *c == crate::settings_page::Control::Section(section));
-        tab.unwrap().0
-    };
-    click(&mut app, integrations.x + 1, integrations.y);
-    let area = app.sheet_area();
-    if let Some(page) = app.settings_page.as_mut() {
-        page.scroll_by(20, area);
-    }
+    show_integrations(&mut app);
+    scroll_agents(&mut app, 20);
     let off = |app: &mut App, key: &str| {
-        let page = app.settings_page.as_ref().unwrap();
-        let spot = page
-            .controls(app.sheet_area())
+        let spot = agent_controls(app)
             .into_iter()
             .find(|(_, c)| matches!(c, crate::settings_page::Control::ToggleAgent(k) if k == key))
             .map(|(rect, _)| rect)
@@ -2134,22 +2181,9 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     // The running Codex tab is untouched, and it can still be resumed.
     assert_eq!(app.dock.sessions.len(), sessions);
     // The Default agent row offers neither, and Auto answers.
-    app.run(Command::OpenSettings);
-    let integrations = {
-        let page = app.settings_page.as_ref().unwrap();
-        let spots = page.controls(app.sheet_area());
-        let section = crate::settings_page::Section::Integrations;
-        let tab = spots
-            .iter()
-            .find(|(_, c)| *c == crate::settings_page::Control::Section(section));
-        tab.unwrap().0
-    };
-    click(&mut app, integrations.x + 1, integrations.y);
+    show_integrations(&mut app);
     let has = |app: &App, name: &str| {
-        app.settings_page
-            .as_ref()
-            .unwrap()
-            .controls(app.sheet_area())
+        agent_controls(app)
             .iter()
             .any(|(_, c)| matches!(c, crate::settings_page::Control::DefaultAgent(n) if *n == name))
     };
@@ -2159,10 +2193,7 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
         "turned off: not in the row"
     );
     // Turned back on, they're offered again.
-    let area = app.sheet_area();
-    if let Some(page) = app.settings_page.as_mut() {
-        page.scroll_by(20, area);
-    }
+    scroll_agents(&mut app, 20);
     off(&mut app, "codex");
     off(&mut app, "gemini");
     assert!(app.settings.disabled_agents.is_empty());
@@ -5771,4 +5802,29 @@ fn whose_comments_are_kept_is_the_persons_choice_and_none_are_lost() {
             }
         }
     }
+}
+
+/// A runner's display name alone cannot identify the row Remove belongs to.
+#[test]
+fn remove_agent_only_removes_the_selected_runner_when_names_match() {
+    let (_dir, mut app) = project();
+    for command in ["codex-dev", "codex-other"] {
+        app.settings.agents.push(crate::settings::CustomAgent {
+            name: "Quick".into(),
+            command: command.into(),
+            like: "codex".into(),
+        });
+    }
+    show_integrations(&mut app);
+    scroll_agents(&mut app, 50);
+    let at = agent_controls(&app)
+        .into_iter()
+        .find(|(_, c)| *c == crate::settings_page::Control::RemoveAgent(1))
+        .unwrap()
+        .0;
+    click(&mut app, at.x + 1, at.y);
+    assert!(screen(&app).text().contains("Remove Quick?"));
+    app.press_button("Remove");
+    assert_eq!(app.settings.agents.len(), 1);
+    assert_eq!(app.settings.agents[0].command, "codex-dev");
 }

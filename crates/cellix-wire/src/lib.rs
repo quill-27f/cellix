@@ -101,7 +101,8 @@ pub const MAJOR: u16 = 1;
 /// 1.82 identifies a card whose only changes were posting progress.
 /// 1.83 shows unsaved comments and lets the person ask whose version to keep.
 /// 1.84 preserves a draft's original anchor when the card goes away.
-pub const MINOR: u16 = 84;
+/// 1.85 saves a window's own runner draft and sets agent switches explicitly.
+pub const MINOR: u16 = 85;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

@@ -1589,7 +1589,7 @@ fn a_message_sent_while_an_acp_turn_runs_waits_for_it() {
 #[cfg(unix)]
 fn the_add_agent_dialog_offers_an_acp_agent() {
     let (_dir, mut app) = project();
-    app.open_agent_form(None);
+    super::remote_tests::open_runner(&mut app, None);
     let grid = screen(&app);
     assert!(grid.text().contains("ACP agent"), "{}", grid.text());
     let (x, y) = place_of(&grid, "ACP agent");

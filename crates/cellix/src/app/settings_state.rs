@@ -34,6 +34,25 @@ impl App {
             let painted = painted.ok_or(OLDER_WINDOW)?;
             self.rows_as_painted(list, painted)?;
         }
+        match press {
+            Press::SaveAgent { editing, runner } => {
+                return self.keep_runner(*editing, runner.clone());
+            }
+            Press::SetAgent { key, enabled } => {
+                if !crate::agents::AGENTS
+                    .iter()
+                    .any(|(_, program)| program == key)
+                    && !self.settings.agents.iter().any(|agent| agent.name == *key)
+                {
+                    return Err("That agent is no longer available".into());
+                }
+                if self.settings.disabled_agents.contains(key) == *enabled {
+                    self.use_control(Control::ToggleAgent(key.clone()));
+                }
+                return Ok(());
+            }
+            _ => {}
+        }
         let control = Control::from_press(press).ok_or("Not something Settings does")?;
         self.use_control(control);
         Ok(())

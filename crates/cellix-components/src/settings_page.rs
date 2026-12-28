@@ -4228,13 +4228,9 @@ fn draw_card(grid: &mut Grid, rect: Rect, name: &str, (on, hovered): (bool, bool
     );
 }
 
-fn badge(grid: &mut Grid, x: f32, y: u16, word: &str, color: Rgb, theme: &Theme) {
+fn badge(grid: &mut Grid, x: f32, y: u16, word: &str, style: Style) {
     let dot = Bounds::cells(x, y as f32 + 0.36, 0.42, 0.28);
-    grid.panel(dot, 14, Some(color), None);
-    let style = Style {
-        fg: color,
-        ..theme.text
-    };
+    grid.panel(dot, 14, Some(style.fg), None);
     let cell = x.ceil() as u16 + 1;
     grid.label_at(x + 1.0, cell, y, word, style, grid.width(), NOTE_SIZE);
 }
@@ -4264,6 +4260,15 @@ fn draw_block(
         bg,
         ..theme.text
     };
+    // A dialog that ends partway down a row clears the remaining
+    // letters to each cell's background. Keep the whole card under
+    // those cells so no stripes of page show through the empty spaces.
+    if !measure.in_cells() {
+        grid.fill(
+            Rect::new(page.x, top, page.w, 2),
+            Style { bg, ..theme.text },
+        );
+    }
     let x = page.x + 2;
     let end = grid.label(x, top, name, style, page.right());
     let bold = Font {
@@ -4283,7 +4288,17 @@ fn draw_block(
         word
     };
     let word = crate::measures::elide(word, room, measure);
-    badge(grid, at, top, &word, color, theme);
+    badge(
+        grid,
+        at,
+        top,
+        &word,
+        Style {
+            fg: color,
+            bg,
+            ..theme.text
+        },
+    );
     let quiet = Style {
         fg: theme.popup_dim,
         bg,
@@ -4724,6 +4739,29 @@ mod tests {
                     assert!(apart, "{a:?} and {b:?}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_agent_card_keeps_one_background_below_a_dialog() {
+        let measure = cellix_render::FontMeasure::new(19, 56).with_type_row(36);
+        let theme = Theme::default();
+        let mut grid = Grid::new(120, 40, theme.text);
+        let card = Rect::new(52, 18, 62, 2);
+        draw_block(
+            &mut grid,
+            card,
+            (18, &measure),
+            ("Kiro CLI", "installed", theme.git_added),
+            "kiro-cli",
+            96,
+            &theme,
+        );
+        for y in 18..20 {
+            for x in card.x..card.right() {
+                assert_eq!(grid.cell(x, y).style.bg, theme.popup, "at {x}, {y}");
+            }
+            assert_eq!(grid.cell(card.x - 1, y).style.bg, theme.text.bg);
         }
     }
 

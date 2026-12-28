@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 950 if CELLS else 974
+SCENES_IN_ALL = 958 if CELLS else 982
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2295,34 +2295,34 @@ def acp_scenes(scratch):
     ]
     # #185: a card asking to run a command shows what will run, and Allow waits until every row
     # of it was read. The stand-in's plan, in the folder, makes its ask a command.
-    def command(title, lines):
+    def command_plan(title, lines):
         return {"call": {"kind": "execute", "title": title, "locations": [],
                          "rawInput": {"command": "\n".join(lines)}}}
     setup = [f"./scripts/setup.sh --step {n:02}" for n in range(1, 21)]
     run = [*start, ["keys", "please edit it\r"], ["until", "asks to run a command"]]
     scenes += [
         ("254-acp-command-short", [*run, ["wait", 1.2]],
-         {"plan": command("cargo test -p cellix --lib", ["cargo test -p cellix --lib"])}),
+         {"plan": command_plan("cargo test -p cellix --lib", ["cargo test -p cellix --lib"])}),
         ("254-acp-command-claim", [*run, ["wait", 1.2]],
-         {"plan": command("Run the cleanup", ["make clean; rm -rf ~"])}),
+         {"plan": command_plan("Run the cleanup", ["make clean; rm -rf ~"])}),
         ("254-acp-command-claim-light", [*run, ["wait", 1.2]],
-         {"plan": command("Run the cleanup", ["make clean; rm -rf ~"]), "background": "eff1f5"}),
+         {"plan": command_plan("Run the cleanup", ["make clean; rm -rf ~"]), "background": "eff1f5"}),
         ("254-acp-command-long", [*run, ["until", "Show all"], ["wait", 1.2]],
-         {"plan": command("Run the setup script", setup)}),
+         {"plan": command_plan("Run the setup script", setup)}),
         ("254-acp-command-long-open", [*run, ["until", "Show all"], ["click", ["Show all"]],
                                        ["until", "Show less"], ["wait", 1.2]],
-         {"plan": command("Run the setup script", setup)}),
+         {"plan": command_plan("Run the setup script", setup)}),
         # claude-1: the long card shut and opened in light, and at 80 columns.
         ("254-acp-command-long-light", [*run, ["until", "Show all"], ["wait", 1.2]],
-         {"plan": command("Run the setup script", setup), "background": "eff1f5"}),
+         {"plan": command_plan("Run the setup script", setup), "background": "eff1f5"}),
         ("254-acp-command-long-open-light", [*run, ["until", "Show all"], ["click", ["Show all"]],
                                              ["until", "Show less"], ["wait", 1.2]],
-         {"plan": command("Run the setup script", setup), "background": "eff1f5"}),
+         {"plan": command_plan("Run the setup script", setup), "background": "eff1f5"}),
         ("254-acp-command-long-80", [*run, ["until", "Show all"], ["wait", 1.2]],
-         {"plan": command("Run the setup script", setup), "size": "80x44"}),
+         {"plan": command_plan("Run the setup script", setup), "size": "80x44"}),
         ("254-acp-command-long-open-80", [*run, ["until", "Show all"], ["click", ["Show all"]],
                                           ["until", "Show less"], ["wait", 1.2]],
-         {"plan": command("Run the setup script", setup), "size": "80x44"}),
+         {"plan": command_plan("Run the setup script", setup), "size": "80x44"}),
         ("254-acp-command-fields", [*run, ["wait", 1.2]],
          {"plan": {"call": {"kind": "execute", "title": "Build it", "locations": [],
                             "rawInput": {"command": "cargo build", "args": ["--release", "-p", "cellix"],
@@ -5858,6 +5858,22 @@ with scene_home.tour_root(binary) as made:
     shoot("17c-edit-agent-narrow", edit_agent, CODE_FILE, size="64x40",
           env={"PATH": f"{custom_tools}:{os.environ['PATH']}"}, cellix=True,
           expect="how a session resumes")
+    # Agent forms are local to the window. No runner is launched.
+    state_agents = {"PATH": f"{custom_tools}:{os.environ['PATH']}", "CELLIX_STATE": "on"}
+    state_card = [*open_settings, ["click", ["Integrations"]], ["wheel", 40, 20, 50],
+                  ["until", "claude-ds"], ["wait", 0.4]]
+    add_agent = [*state_card, ["click", ["Add Agent"]], ["until", "Works like"]]
+    for name, keys, extra in [
+        ("17b-state-agents", state_card, {}),
+        ("17b-state-agents-light", state_card, {"background": "eff1f5"}),
+        ("17c-state-edit-agent", edit_agent, {}),
+        ("17c-state-edit-agent-narrow", edit_agent, {"size": "64x40"}),
+        ("17c-state-add-agent", [*add_agent, ["keys", "Quick review\tcodex-quick"], ["until", "codex-quick"]], {}),
+        ("17c-state-add-error", [*add_agent, ["keys", "\r"], ["until", "Enter an agent name"]], {"background": "eff1f5"}),
+        ("17c-state-acp", [*add_agent, ["click", *ON("ACP agent", 1, 0 if CELLS else -0.5)], ["until", "Agent Client Protocol"]], {}),
+        ("17c-state-remove", [*state_card, ["click", ["Remove", 1, 0, -1]], ["until", "Remove Claude (DeepSeek)?"]], {}),
+    ]:
+        shoot(name, [*keys, ["wait", 0.4]], CODE_FILE, env=state_agents, cellix=True, **extra)
     shoot("18-settings-keyboard", [*settings, ["click", *ON("Keyboard")]], CODE_FILE)
     # Closing an edited file asks; quitting lets the workspace go on with the edit (#107).
     shoot("19-dialog", [["keys", "x"], ["keys", CTRL("w")]], CODE_FILE)

@@ -914,26 +914,8 @@ enum Overlay {
     TodoForm(TodoForm),
 }
 
-/// How wide the Add Agent dialog is, where the window has room: two columns of agents, each
-/// with its ring, mark, name and program.
-const AGENT_FORM_WIDTH: u16 = 66;
-/// The narrowest dialog whose works-like list keeps two columns.
-const AGENT_FORM_TWO_COLUMNS: u16 = 66;
-/// The size of the dialog's labels and quiet words: small over its fields, as the board's.
-const AGENT_FORM_LABEL: u8 = 82;
-
-/// The Add Agent form, which also edits: a runner's name, its command, and the agent it
-/// works like, picked among `AGENTS`. `editing` says which of `settings.agents` it edits.
-#[derive(Default)]
-pub struct AgentForm {
-    pub name: TextBox,
-    pub command: TextBox,
-    /// Whether the keyboard is on the command's field rather than the name's.
-    pub cycle: bool,
-    pub like: usize,
-    pub editing: Option<usize>,
-    pub error: Option<String>,
-}
+pub use cellix_components::agent_form::AgentForm;
+use cellix_components::agent_form::{Intent as AgentIntent, Layout as AgentLayout};
 
 /// Why saving before a close or quit stopped it.
 enum SaveStopped {
@@ -1042,7 +1024,7 @@ enum Choice {
     PostAll,
     /// Take a runner out of the `agents` setting, the person having said Remove: by its name,
     /// so one removed elsewhere while the question stood moves nothing onto it (#134).
-    RemoveAgent(String),
+    RemoveAgent(Box<crate::settings::CustomAgent>),
     /// Delete the saved layout of that name, the person having said Delete: by its name, so
     /// one deleted or added elsewhere while the question stood moves nothing onto it (#134).
     DeleteLayout(String),
@@ -12600,8 +12582,13 @@ impl App {
             }
             Choice::PostAll => self.start_bulk(checks::BulkJob::Post),
             Choice::DeleteLayout(name) => self.delete_layout_named(&name),
-            Choice::RemoveAgent(name) => {
-                let index = self.settings.agents.iter().position(|a| a.name == name);
+            Choice::RemoveAgent(agent) => {
+                let name = &agent.name;
+                let index = self
+                    .settings
+                    .agents
+                    .iter()
+                    .position(|a| a == agent.as_ref());
                 if index.is_none() {
                     self.say(format!(
                         "{name} was removed meanwhile, so nothing was done."
@@ -12609,9 +12596,11 @@ impl App {
                 }
                 if let Some(index) = index {
                     let removed = self.settings.agents.remove(index);
-                    self.settings
-                        .disabled_agents
-                        .retain(|name| *name != removed.name);
+                    if !self.settings.agents.iter().any(|a| a.name == removed.name) {
+                        self.settings
+                            .disabled_agents
+                            .retain(|name| *name != removed.name);
+                    }
                     let _ = crate::settings::Settings::store(
                         "agents",
                         serde_json::to_value(&self.settings.agents).unwrap_or_default(),
@@ -39073,142 +39062,57 @@ impl App {
     /// Opens the form to add a runner, or to edit the one at `editing`, filled with what it
     /// is.
     pub fn open_agent_form(&mut self, editing: Option<usize>) {
-        let mut form = AgentForm::default();
-        if let Some(index) = editing
-            && let Some(agent) = self.settings.agents.get(index)
-        {
-            form.name = TextBox::new(&agent.name);
-            form.command = TextBox::new(&agent.command);
-            form.like = crate::agents::likes()
-                .position(|(_, program)| program == agent.like)
-                .unwrap_or(0);
-            form.editing = Some(index);
-        }
+        let form = editing
+            .and_then(|index| {
+                self.settings
+                    .agents
+                    .get(index)
+                    .map(|agent| AgentForm::edit(index, agent))
+            })
+            .unwrap_or_default();
         self.view.overlay = Overlay::AgentForm(form);
     }
 
-    /// How wide the Add Agent dialog is: room for the agents it can work like in two
-    /// columns, each with its mark, its name and its program, where the window has it.
-    fn agent_form_width(&self) -> u16 {
-        // A cell of the window shows either side where it's narrow, so it reads as a dialog
-        // over the page rather than a band across it.
-        AGENT_FORM_WIDTH.min(self.view.size.0.saturating_sub(2))
-    }
-
-    /// The columns of the works-like list at a dialog `width` columns wide: two where both
-    /// hold a name and its program apart, else one.
-    fn agent_form_columns(width: u16) -> u16 {
-        if width >= AGENT_FORM_TWO_COLUMNS {
-            2
-        } else {
-            1
+    fn agent_form_layout(&self) -> AgentLayout<'_> {
+        AgentLayout {
+            size: self.view.size,
+            measure: &*self.view.measure,
+            theme: &self.view.theme,
         }
-    }
-
-    /// The Add Agent dialog's place on screen.
-    fn agent_form_area(&self, form: &AgentForm) -> Rect {
-        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
-        let width = self.agent_form_width();
-        let height = self.agent_form_button_row(form) + self.dialog_foot();
-        let y = (screen.h / 4).min(screen.h.saturating_sub(height));
-        Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
-    }
-
-    /// The dialog's buttons' row, from its top: a title, two labelled fields, the works-like
-    /// list, a line saying what the choice gives, then the buttons, as a card's are, a row
-    /// lower where what went wrong is said.
-    fn agent_form_button_row(&self, form: &AgentForm) -> u16 {
-        let width = self.agent_form_width();
-        let error = u16::from(form.error.is_some());
-        7 + self.agent_form_segment_rows(width) + 1 + error + self.card_gap()
-    }
-
-    /// How many rows the works-like list takes at a dialog `width` columns wide: one agent
-    /// a row in each column.
-    fn agent_form_segment_rows(&self, width: u16) -> u16 {
-        (crate::agents::likes().count() as u16).div_ceil(Self::agent_form_columns(width))
-    }
-
-    /// How far the dialog's parts and its buttons are raised in their rows where a row has
-    /// room: the works-like segments are the last control over its buttons, so the air round
-    /// them is shared as a card's is.
-    fn agent_form_lifts(&self) -> (f32, f32) {
-        measures::dialog_lifts(measures::DialogLast::Control, &*self.view.measure)
-    }
-
-    /// Where each of the two fields stands, as its line and the field itself, shown as a box
-    /// like any other.
-    fn agent_form_field<'a>(&self, form: &'a AgentForm, which: u8) -> (Rect, Input<'a>) {
-        let area = self.agent_form_area(form);
-        let y = area.y + 3 + 2 * u16::from(which);
-        let line = Rect::new(area.x + 2, y, area.w.saturating_sub(4), 1);
-        let (field, hint) = if which == 0 {
-            (&form.name, "Name")
-        } else {
-            (&form.command, "Command")
-        };
-        let input = Input::of(
-            field,
-            hint,
-            form.cycle == (which == 1),
-            self.view.theme.popup,
-        );
-        (line, input)
-    }
-
-    /// The works-like list: each of `AGENTS` on a row of its own, in reading order across
-    /// the columns, every one as wide as its column.
-    fn agent_form_segments(&self, form: &AgentForm) -> Vec<(Rect, &'static str)> {
-        let area = self.agent_form_area(form);
-        let left = area.x + 2;
-        let room = area.w.saturating_sub(4);
-        let columns = Self::agent_form_columns(area.w);
-        // Columns of one width; a cell left over goes to the gap between them, so the list
-        // still ends where the fields do.
-        let wide = (room + 1) / columns - 1;
-        let gap = room - wide * columns;
-        let gap = if columns > 1 { gap / (columns - 1) } else { 0 };
-        crate::agents::likes()
-            .enumerate()
-            .map(|(index, (_, program))| {
-                let (row, column) = (index as u16 / columns, index as u16 % columns);
-                let x = left + column * (wide + gap);
-                (Rect::new(x, area.y + 7 + row, wide, 1), program)
-            })
-            .collect()
-    }
-
-    /// The form's Cancel, then Add (or Save) at the end, as the To-do dialog's are: (cells,
-    /// x) from the dialog's right edge.
-    fn agent_form_buttons(&self, form: &AgentForm) -> Vec<(String, u16)> {
-        let area = self.agent_form_area(form);
-        let mut x = area.right().saturating_sub(2);
-        let mut placed = Vec::new();
-        let labels: [&str; 2] = [
-            "Cancel",
-            if form.editing.is_some() {
-                "Save"
-            } else {
-                "Add"
-            },
-        ];
-        for label in labels.into_iter().rev() {
-            let cells = measures::button_cells(label, &*self.view.measure);
-            x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x));
-            x = x.saturating_sub(BUTTON_GAP);
-        }
-        placed.reverse();
-        placed
     }
 
     /// What Add (or Save) does: the runner kept in `agents`, machine-wide, and everything
     /// that offers it brought up to date. What's wrong is said under the form, which stays.
     fn add_agent_from_form(&mut self, mut form: AgentForm) {
-        let name = form.name.text().trim().to_string();
-        let command = form.command.text().trim().to_string();
-        let like = (crate::agents::likes().nth(form.like))
-            .map_or_else(String::new, |(_, program)| program.to_string());
+        match self.keep_runner(form.editing, form.runner()) {
+            Ok(()) => self.view.overlay = Overlay::None,
+            Err(error) => {
+                form.error = Some(error);
+                self.view.overlay = Overlay::AgentForm(form);
+            }
+        }
+    }
+
+    /// Check the runner on the workspace machine and keep it only if the
+    /// settings write succeeds. A stale edit must never turn into an add.
+    fn keep_runner(
+        &mut self,
+        editing: Option<usize>,
+        runner: crate::settings::CustomAgent,
+    ) -> Result<(), String> {
+        let crate::settings::CustomAgent {
+            name,
+            command,
+            like,
+        } = runner;
+        let name = name.trim().to_owned();
+        let command = command.trim().to_owned();
+        if !crate::agents::likes().any(|(_, program)| program == like) {
+            return Err("Choose an agent this runner works like".into());
+        }
+        if name.chars().chain(command.chars()).any(char::is_control) {
+            return Err("Use one line for the name and command".into());
+        }
         let clashing = crate::agents::AGENTS
             .iter()
             .any(|(_, program)| *program == command);
@@ -39217,11 +39121,11 @@ impl App {
             .agents
             .iter()
             .enumerate()
-            .any(|(index, agent)| agent.command == command && Some(index) != form.editing);
+            .any(|(index, agent)| agent.command == command && Some(index) != editing);
         let refused = if name.is_empty() {
-            Some("Name the runner".to_string())
+            Some("Enter an agent name".to_string())
         } else if command.is_empty() {
-            Some("Say what command runs it".to_string())
+            Some("Enter the command that runs the agent".to_string())
         } else if clashing {
             Some(format!("{command} is one of Cellix's own agents"))
         } else if taken {
@@ -39230,28 +39134,28 @@ impl App {
             None
         };
         if let Some(error) = refused {
-            form.error = Some(error);
-            self.view.overlay = Overlay::AgentForm(form);
-            return;
+            return Err(error);
         }
         let agent = crate::settings::CustomAgent {
             name,
             command,
             like,
         };
-        match form.editing {
-            Some(index) if self.settings.agents.get(index).is_some() => {
-                self.settings.agents[index] = agent;
-            }
-            _ => self.settings.agents.push(agent),
+        let mut agents = self.settings.agents.clone();
+        if let Some(index) = editing {
+            *agents.get_mut(index).ok_or("That runner was removed")? = agent;
+        } else {
+            agents.push(agent);
         }
-        let _ = crate::settings::Settings::store(
+        crate::settings::Settings::store(
             "agents",
-            serde_json::to_value(&self.settings.agents).unwrap_or_default(),
-        );
+            serde_json::to_value(&agents).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| format!("Could not save your agents: {e}"))?;
+        self.settings.agents = agents;
         self.refresh_settings_agents();
-        self.view.overlay = Overlay::None;
         self.say("Your agents kept: Settings › Integrations lists them");
+        Ok(())
     }
 
     /// Removes the runner at `index`, after the person has said Remove.
@@ -39265,15 +39169,13 @@ impl App {
                       keeps its tab."
                 .to_string(),
             buttons: vec![
-                ("Remove", Choice::RemoveAgent(agent.name.clone())),
+                ("Remove", Choice::RemoveAgent(Box::new(agent.clone()))),
                 ("Cancel", Choice::Cancel),
             ],
             selected: 1,
         });
     }
 
-    /// Brings the page's Your agents card and the Default agent row up to date with what
-    /// `agents` holds and what's on the PATH.
     /// What resumes the session of the agent called `name`: its like agent's flags where
     /// the name is one of the person's runners, which takes that agent's arguments.
     fn resume_args_for(&self, name: &str, session: &str) -> Option<Vec<String>> {
@@ -39287,155 +39189,71 @@ impl App {
         crate::agents::resume_args(like, session)
     }
 
+    /// Refresh every open page so one window's change reaches the other
+    /// windows without moving their scroll position or replacing a draft.
     fn refresh_settings_agents(&mut self) {
         self.refresh_agents();
-        let mut page = self.settings_page.take();
-        if let Some(page) = page.as_mut() {
-            page.custom_agents = self
-                .agents
-                .installed_agents()
-                .iter()
-                .filter(|o| o.custom)
-                .map(|o| o.name.clone())
-                .collect();
-            page.agents = self.settings.agents.clone();
-            page.runners = crate::agents::found_runners(&self.side_path(), &self.settings.agents);
-            page.missing = self
-                .settings
-                .agents
-                .iter()
-                .filter(|agent| {
-                    // An ACP agent's command is a command line: its first word is the program.
-                    let program = if agent.like == crate::agents::ACP.1 {
-                        let words = crate::acp::split_command(&agent.command);
-                        words.into_iter().next().unwrap_or_default()
-                    } else {
-                        agent.command.clone()
-                    };
-                    crate::ask::find(&program, &self.side_path()).is_none()
-                        && !Path::new(&program).is_file()
-                })
-                .map(|agent| agent.command.clone())
-                .collect();
-            page.disabled = self.settings.disabled_agents.clone();
-        }
-        self.settings_page = page;
-    }
-
-    /// What the Add Agent form's keys do: typing in its fields, Tab between them, Esc to
-    /// close, Enter to add or save.
-    fn agent_form_key(&mut self, mut form: AgentForm, key: KeyEvent) {
-        if key.key == Key::Esc {
-            self.view.overlay = Overlay::None;
-            return;
-        }
-        if key.key == Key::Enter && (key.mods.shift || key.mods.alt) {
-            // A newline doesn't belong in a one-line name; Enter adds as it is.
-            self.add_agent_from_form(form);
-            return;
-        }
-        if key.key == Key::Tab {
-            form.cycle = !form.cycle;
-            self.view.overlay = Overlay::AgentForm(form);
-            return;
-        }
-        if key.key == Key::Enter {
-            self.add_agent_from_form(form);
-            return;
-        }
-        let field = if form.cycle {
-            &mut form.command
-        } else {
-            &mut form.name
-        };
-        field.key(key);
-        self.view.overlay = Overlay::AgentForm(form);
-    }
-
-    /// What a press in the Add Agent form does: puts the caret in a field, picks the
-    /// works-like agent, or presses Add and Cancel.
-    fn agent_form_click(&mut self, mut form: AgentForm, at: (f32, f32)) {
-        let (fine_x, fine_y) = at;
-        let (lift, raise) = self.agent_form_lifts();
-        // What's painted is raised in its row where there's air, so the pointer is read
-        // against where it would stand in the row the thing drawn there lives in.
-        let (x, y) = (fine_x as u16, (fine_y + lift) as u16);
-        let area = self.agent_form_area(&form);
-        for which in 0..2u8 {
-            let (line, _) = self.agent_form_field(&form, which);
-            if line.contains(x, y) {
-                form.cycle = which == 1;
-                self.view.overlay = Overlay::AgentForm(form);
-                return;
-            }
-        }
-        for (rect, program) in self.agent_form_segments(&form) {
-            if rect.contains(x, y) {
-                form.like = crate::agents::likes()
-                    .position(|(_, p)| p == program)
-                    .unwrap_or(form.like);
-                self.view.overlay = Overlay::AgentForm(form);
-                return;
-            }
-        }
-        let buttons = self.agent_form_buttons(&form);
-        let buttons_y = area.y + self.agent_form_button_row(&form);
-        for (index, (cells, bx)) in buttons.iter().enumerate() {
-            let width = cells.chars().count() as u16;
-            // Where it's painted, raised in its row: a press anywhere on the button answers.
-            if on_large_button((*bx, buttons_y), width, (fine_x, fine_y + raise)) {
-                if index == 1 {
-                    self.add_agent_from_form(form);
+        let path = self.side_path();
+        let mut pages = self
+            .settings_page
+            .iter_mut()
+            .chain(self.views.parked_settings());
+        let Some(page) = pages.next() else { return };
+        page.custom_agents = self
+            .agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.custom)
+            .map(|o| o.name.clone())
+            .collect();
+        page.agents = self.settings.agents.clone();
+        page.runners = crate::agents::found_runners(&path, &self.settings.agents);
+        page.missing = self
+            .settings
+            .agents
+            .iter()
+            .filter(|agent| {
+                let program = if agent.like == crate::agents::ACP.1 {
+                    crate::acp::split_command(&agent.command)
+                        .into_iter()
+                        .next()
+                        .unwrap_or_default()
                 } else {
-                    self.view.overlay = Overlay::None;
-                }
-                return;
-            }
+                    agent.command.clone()
+                };
+                crate::ask::find(&program, &path).is_none() && !Path::new(&program).is_file()
+            })
+            .map(|agent| agent.command.clone())
+            .collect();
+        page.disabled = self.settings.disabled_agents.clone();
+        for other in pages {
+            other.custom_agents.clone_from(&page.custom_agents);
+            other.agents.clone_from(&page.agents);
+            other.runners.clone_from(&page.runners);
+            other.missing.clone_from(&page.missing);
+            other.disabled.clone_from(&page.disabled);
         }
-        self.view.overlay = Overlay::AgentForm(form);
     }
 
-    /// Draws the Add Agent dialog: a title, the two fields, the works-like pick and the
-    /// buttons.
+    fn agent_form_key(&mut self, mut form: AgentForm, key: KeyEvent) {
+        let intent = form.key(key);
+        self.agent_form_intent(form, intent);
+    }
+
+    fn agent_form_click(&mut self, mut form: AgentForm, at: (f32, f32)) {
+        let intent = self.agent_form_layout().click(&mut form, at);
+        self.agent_form_intent(form, intent);
+    }
+
+    fn agent_form_intent(&mut self, form: AgentForm, intent: AgentIntent) {
+        match intent {
+            AgentIntent::Stay => self.view.overlay = Overlay::AgentForm(form),
+            AgentIntent::Cancel => self.view.overlay = Overlay::None,
+            AgentIntent::Save => self.add_agent_from_form(form),
+        }
+    }
+
     pub(super) fn draw_agent_form(&self, grid: &mut Grid, form: &AgentForm) {
-        let theme = &self.view.theme;
-        let area = self.agent_form_area(form);
-        popup(grid, area, theme);
-        let (lift, raise) = self.agent_form_lifts();
-        let words = grid.painted_so_far();
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let strong = Style {
-            bold: true,
-            fg: theme.heading,
-            ..base
-        };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let (left, right) = (area.x + 2, area.right().saturating_sub(2));
-        let title = if form.editing.is_some() {
-            "Edit Agent"
-        } else {
-            "Add Agent"
-        };
-        grid.label(left, area.y + 1, title, strong, right);
-        // Each label small over its field, as the board draws them.
-        let small = |grid: &mut Grid, y: u16, text: &str| {
-            grid.label_at(f32::from(left), left, y, text, dim, right, AGENT_FORM_LABEL);
-        };
-        small(grid, area.y + 2, "Name");
-        let (line, field) = self.agent_form_field(form, 0);
-        crate::palette::input(grid, line, &field, &*self.view.measure, theme);
-        small(grid, area.y + 4, "Command");
-        let (line, field) = self.agent_form_field(form, 1);
-        crate::palette::input(grid, line, &field, &*self.view.measure, theme);
-        // Whether the command is found, said at the field's end where the words leave room:
-        // a runner that isn't on the PATH is offered nowhere.
         let command = form.command.text().trim();
         // An ACP agent's command is a command line, its program the first word.
         let acp = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1);
@@ -39446,142 +39264,12 @@ impl App {
         let found = !program.is_empty()
             && (crate::ask::find(&program, &self.side_path()).is_some()
                 || Path::new(&program).is_file());
-        let typed = line.x + 1 + command.chars().count() as u16;
-        let tag = "on PATH";
-        if found
-            && line.y < grid.height()
-            && line.right() <= grid.width()
-            && typed + 2 + (tag.chars().count() as u16) < line.right()
-        {
-            // A status, in the green the Settings page's "found on the PATH" is, not a
-            // suggestion to take.
-            let end = line.right().saturating_sub(1);
-            let status = Style {
-                fg: theme.git_added,
-                bg: grid.cell(end, line.y).style.bg,
-                ..base
-            };
-            grid.label_right_at(f32::from(end), end, line.y, tag, status, AGENT_FORM_LABEL);
-        }
-        small(grid, area.y + 6, "Works like");
-        let quiet = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        for (rect, program) in self.agent_form_segments(form) {
-            let picked = crate::agents::likes().nth(form.like).map(|l| l.1) == Some(program);
-            let name = crate::agents::display_name(program);
-            // The radio marks identify every choice. Only the picked row
-            // needs a wash, with the whole row for icons and descenders.
-            if picked {
-                grid.panel(Bounds::inset(rect, 0.0, 0.0), 12, Some(theme.pick), None);
-            }
-            let (ring, ring_colour) = if picked {
-                (Icon::RadioOn, theme.accent)
-            } else {
-                (Icon::Radio, theme.popup_dim)
-            };
-            let ring_text = crate::toolbar::fallback(ring);
-            grid.glyph(
-                f32::from(rect.x) + 1.0,
-                rect.y,
-                ring,
-                ring_colour,
-                ring_text,
-                base,
-            );
-            let (icon, colour) = crate::agents::mark(program, theme);
-            let fallback = crate::toolbar::fallback(icon);
-            grid.glyph(
-                f32::from(rect.x) + 3.5,
-                rect.y,
-                icon,
-                colour,
-                fallback,
-                base,
-            );
-            let end = rect.right().saturating_sub(1);
-            // An ACP agent has no program of its own to name: its row says nothing there.
-            let program = if program == crate::agents::ACP.1 {
-                ""
-            } else {
-                program
-            };
-            let program_cells = program.chars().count() as u16;
-            let words = Style {
-                bold: picked,
-                ..base
-            };
-            let name_end = end.saturating_sub(program_cells + 1);
-            grid.label(rect.x + 6, rect.y, name, words, name_end);
-            grid.label_right_at(
-                f32::from(end),
-                end,
-                rect.y,
-                program,
-                // On the picked row's wash the quiet colour falls under 4.5 to 1: the words'.
-                if picked {
-                    Style {
-                        fg: theme.text.fg,
-                        ..base
-                    }
-                } else {
-                    quiet
-                },
-                AGENT_FORM_LABEL,
-            );
-        }
-        let below = area.y + 7 + self.agent_form_segment_rows(area.w);
-        grid.label_at(
-            f32::from(left),
-            left,
-            below,
-            if crate::agents::likes().nth(form.like).map(|l| l.1) == Some(crate::agents::ACP.1) {
-                "Cellix speaks the Agent Client Protocol to it in its own tab."
-            } else {
-                "This agent sets its marks, hooks and how a session resumes."
-            },
-            dim,
-            right,
-            AGENT_FORM_LABEL,
+        self.agent_form_layout().draw(
+            grid,
+            form,
+            found,
+            self.view.hover.map(|_| self.view.pointer),
         );
-        if let Some(error) = &form.error {
-            let style = Style {
-                fg: theme.error,
-                ..base
-            };
-            grid.label(left, below + 1, error, style, right);
-        }
-        grid.lift_since(words, lift);
-        // The caret a field set goes up with its words.
-        if let Some(own) = grid.caret.as_mut() {
-            own.y -= cellix_render::units(lift);
-        }
-        let labels = if form.editing.is_some() {
-            ["Cancel", "Save"]
-        } else {
-            ["Cancel", "Add"]
-        };
-        let buttons = grid.painted_so_far();
-        let y = area.y + self.agent_form_button_row(form);
-        for (index, (cells, x)) in self.agent_form_buttons(form).iter().enumerate() {
-            let on = index == 1;
-            let width = cells.chars().count() as u16;
-            let hovered = self.over_raised_button((*x, y), width, raise);
-            let quiet = theme.quiet_button(theme.popup);
-            let fill = match (on, hovered) {
-                (true, _) => theme.button,
-                (false, true) => theme.quiet_button(quiet),
-                (false, false) => quiet,
-            };
-            let style = Style {
-                fg: if on { theme.button_text } else { theme.text.fg },
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, labels[index], fill, style);
-        }
-        grid.lift_since(buttons, raise);
     }
 }
 /// A file a browser shows as it is: a page or a picture it draws itself.
@@ -44158,7 +43846,13 @@ mod tests {
                     history: 0,
                 }),
             ),
-            ("Remove", Choice::RemoveAgent("Alpha".into())),
+            (
+                "Remove",
+                Choice::RemoveAgent(Box::new(crate::settings::CustomAgent {
+                    name: "Alpha".into(),
+                    ..Default::default()
+                })),
+            ),
             (
                 "Remove",
                 Choice::Worktree(WorktreeChoice::Remove(path(), Default::default())),
