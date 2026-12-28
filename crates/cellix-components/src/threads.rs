@@ -1009,8 +1009,9 @@ enum Line {
     /// chip each, to pick its kind by. As many to a row as fit.
     Kinds(Vec<&'static str>),
     /// Under what's being written: the button that sends it, named for what it does, and
-    /// Cancel. The comment it's on, so its card ends here while it's answered or changed.
-    Send(u32, &'static str),
+    /// Cancel. Carry the card id and how many rows of that card follow the
+    /// buttons, since editing an earlier reply leaves later replies below it.
+    Send(u32, &'static str, usize),
     /// Reopen, under a resolved comment.
     Reopen(u32),
     /// The button that shows the resolved comments, how many there are, and whether they show.
@@ -3030,7 +3031,7 @@ pub fn card_at(area: Rect, shown: Shown, top: usize, y: u16, measure: &dyn Measu
         | Line::BoxChoice(id, ..)
         | Line::ReplyPost(id, ..)
         | Line::Replies(id, ..)
-        | Line::Send(id, _) => *id,
+        | Line::Send(id, ..) => *id,
         Line::Picture { thread, .. } => *thread,
         _ => return None,
     };
@@ -3773,7 +3774,7 @@ fn lay_out(
         ));
         draft_lines(new, view, width, measure, &mut out);
         let on_remote = crate::remote::slug_of(&new.file).is_some();
-        out.push(Line::Send(NEW_DRAFT, send_label(new, on_remote)));
+        out.push(Line::Send(NEW_DRAFT, send_label(new, on_remote), 0));
         out.push(Line::Gap);
     } else if open.is_empty() {
         out.push(Line::Empty(resolved.0 > 0));
@@ -3882,9 +3883,11 @@ fn lay_out(
         let short = is_short(id, draft, view);
         // Its pictures are counted through its words and then its answers.
         let mut which = 0;
+        let mut edit_end = None;
         match editing {
             Some(edit) => {
                 draft_lines(edit, view, width, measure, &mut out);
+                edit_end = Some(out.len());
                 // Its own pictures are still counted, so its answers' keep their places.
                 which += shown(&thread.text, view).1.len();
             }
@@ -3983,6 +3986,7 @@ fn lay_out(
                 draft.filter(|d| d.thread == Some(id) && d.editing && d.reply == Some(n));
             if let Some(edit) = changing {
                 draft_lines(edit, view, width, measure, &mut out);
+                edit_end = Some(out.len());
                 which += pictures.len();
                 continue;
             }
@@ -4083,7 +4087,15 @@ fn lay_out(
             None => Some(Deck::Local(send_words(agent), !deciding && !sent)),
         };
         if let Some(written) = writing {
-            out.push(Line::Send(id, send_label(written, posting.is_some())));
+            let at = edit_end.unwrap_or(out.len());
+            if at < out.len() {
+                out.insert(at, Line::Gap);
+            }
+            let following = out.len() - at;
+            out.insert(
+                at,
+                Line::Send(id, send_label(written, posting.is_some()), following),
+            );
         } else if let Some(deck) = deck {
             let rows = deck_labels(deck, short, width, measure).rows.len().max(1);
             out.extend((0..rows).map(|row| Line::Deck(id, deck, row)));
@@ -4732,7 +4744,7 @@ pub fn hit(
         Line::BoxHead(id, ..) | Line::BoxRow(id, ..) | Line::Replies(id, ..) => {
             Some(Hit::Open(*id))
         }
-        Line::Send(_, label) => {
+        Line::Send(_, label, _) => {
             let pressed = row_of(
                 area,
                 &[label, CANCEL][usize::from(view.draft_hint.is_some())..],
@@ -5156,12 +5168,16 @@ pub fn draw(
             | Line::Reopen(_)
             | Line::Send(..) => {
                 if let Some(first) = start.take() {
+                    let index = match line {
+                        Line::Send(_, _, following) => index + following,
+                        _ => index,
+                    };
                     let (y, height) = (row_y(first), (index - first + 1) as f32);
                     let bounds =
                         Bounds::cells(a.left, y - over, a.right - a.left, height + over + under);
                     let of = match line {
                         Line::Deck(id, ..) | Line::Choices(id) | Line::Addressed(id) => Some(*id),
-                        Line::Reopen(id) | Line::Send(id, _) => Some(*id),
+                        Line::Reopen(id) | Line::Send(id, ..) => Some(*id),
                         _ => None,
                     };
                     if let Some(of) = of {
@@ -6341,7 +6357,7 @@ pub fn draw(
                     grid.button(x, y, &cells, label, fill, style);
                 }
             }
-            Line::Send(_, label) => {
+            Line::Send(_, label, _) => {
                 // What's being written is the one thing under way, so its button is filled.
                 for (name, cells, x) in row_of(
                     area,

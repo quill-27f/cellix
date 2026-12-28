@@ -480,3 +480,152 @@ fn ending_a_state_review_waits_for_the_same_local_review_and_preserves_a_new_rep
     assert!(b.grid.text().contains("New reply while confirming"));
     assert_eq!(runs(dir.path()), 1);
 }
+
+fn point_at_reply(a: &mut StateClient) {
+    let (x, y) = find(&a.grid, "Draft on capacity");
+    a.input(cellix_wire::Input::Mouse {
+        kind: cellix_wire::MouseKind::Move,
+        x: f32::from(x) + 0.5,
+        y: f32::from(y) + 0.5,
+        steps: 1,
+        mods: Default::default(),
+    });
+}
+
+#[test]
+fn a_reply_being_posted_in_a_second_window_survives_an_earlier_delete_confirmation() {
+    let (dir, mut core, mut a) = with_reply();
+    let mut b = second_reader(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    holding_stand_in(dir.path(), r#"{"id":"posted-43"}"#);
+    point_at_reply(&mut a);
+    press_word(&mut a, "Delete");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Delete reply 2 on #1?"),
+        "{}",
+        a.grid.text()
+    );
+    press_word(&mut b, "Post Reply");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        core.app().threads[0].replies[1]
+            .remote
+            .as_ref()
+            .unwrap()
+            .posting()
+    );
+    a.key(WireKey::Char('y'), false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    fs::write(dir.path().join("go"), "").unwrap();
+    let screen = a.grid.text();
+    assert!(
+        screen.contains("That comment has changed") && !screen.contains("Delete reply 2"),
+        "{screen}"
+    );
+    crate::server::state_harness::settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients[1].grid.text().contains("Posted")
+    });
+    let reply = &core.app().threads[0].replies[1];
+    assert_eq!(reply.text, "Draft on capacity");
+    assert_eq!(reply.remote.as_ref().unwrap().id, "posted-43");
+    assert_eq!(held_runs(dir.path()), 1);
+}
+
+fn editing_a_remote_reply() -> (TempDir, Core, StateClient, StateClient) {
+    let (dir, mut core, mut a) = with_reply();
+    let mut b = second_reader(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    point_at_reply(&mut a);
+    press_word(&mut a, "Edit");
+    a.key(WireKey::Char('a'), true);
+    a.typed("More capacity needed");
+    assert!(
+        a.grid.text().contains("More capacity needed"),
+        "{}",
+        a.grid.text()
+    );
+    (dir, core, a, b)
+}
+
+#[test]
+fn editing_a_reply_another_state_window_posts_needs_confirmation_to_make_a_new_draft() {
+    let (dir, mut core, mut a, mut b) = editing_a_remote_reply();
+    holding_stand_in(dir.path(), r#"{"id":"reply-42"}"#);
+    press_word(&mut b, "Post Reply");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.key(WireKey::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let during = a.grid.text();
+    fs::write(dir.path().join("go"), "").unwrap();
+    assert!(
+        during.contains("being posted") && during.contains("More capacity needed"),
+        "{during}"
+    );
+    wait_for(&mut core, &mut a, "Already posted");
+    let before = core.app().threads[0].replies.clone();
+    assert_eq!(before.last().unwrap().text, "Draft on capacity");
+    assert_eq!(
+        before.last().unwrap().remote.as_ref().unwrap().id,
+        "reply-42"
+    );
+    a.key(WireKey::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let text = a.grid.text();
+    assert!(
+        text.contains("as it was") && text.contains("More capacity needed"),
+        "{text}"
+    );
+    assert_eq!(core.app().threads[0].replies, before);
+    a.key(WireKey::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let replies = &core.app().threads[0].replies;
+    assert_eq!(replies.len(), before.len() + 1);
+    assert_eq!(&replies[..before.len()], &before);
+    let new = replies.last().unwrap();
+    assert_eq!(new.text, "More capacity needed");
+    assert!(new.remote.as_ref().unwrap().unposted());
+    assert_eq!(held_runs(dir.path()), 1, "the new reply stays local");
+    assert!(core.app().remote.posts.is_empty());
+}
+
+#[test]
+fn a_state_edit_survives_a_failed_post_but_not_an_identical_replacement_reply() {
+    for replace in [false, true] {
+        let (dir, mut core, mut a, mut b) = editing_a_remote_reply();
+        let reply = core.app_mut().threads[0].replies.last_mut().unwrap();
+        reply.remote.as_mut().unwrap().state = Sent::Posting;
+        wait_for(&mut core, &mut a, "being posted");
+        a.key(WireKey::Enter, false);
+        assert!(a.grid.text().contains("being posted"), "{}", a.grid.text());
+        let reply = core.app_mut().threads[0].replies.last_mut().unwrap();
+        reply.remote.as_mut().unwrap().state = Sent::Failed {
+            why: "no answer".into(),
+        };
+        if replace {
+            reply.id = Default::default();
+        }
+        let before = a.comment_changes.len();
+        crate::server::state_harness::settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+            clients[0].comment_changes.len() > before
+        });
+        a.key(WireKey::Enter, false);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let text = a.grid.text();
+        let saved = core.app().threads[0].replies.last().unwrap();
+        if replace {
+            assert_eq!(saved.text, "Draft on capacity");
+            assert!(
+                text.contains("Comment changed") && text.contains("More capacity needed"),
+                "{text}"
+            );
+            a.key(WireKey::Char('a'), true);
+            a.key(WireKey::Char('c'), true);
+            assert_eq!(a.copied.last().unwrap(), "More capacity needed");
+        } else {
+            assert_eq!(saved.text, "More capacity needed", "{text}");
+        }
+        assert!(saved.remote.as_ref().unwrap().unposted());
+        assert_eq!(runs(dir.path()), 1);
+    }
+}

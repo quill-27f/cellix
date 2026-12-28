@@ -28168,5 +28168,33 @@
     "title": "A tab selected by command fetches its own text before the reviewer adds a comment (#451)",
     "test": "a_direct_tab_command_fetches_the_file_before_adding_a_comment",
     "passes": true
+  },
+  {
+    "id": "state-post-while-editing",
+    "milestone": 17,
+    "title": "Editing a reply posted from another window preserves the words for a separately confirmed local reply (#451)",
+    "test": "editing_a_reply_another_state_window_posts_needs_confirmation_to_make_a_new_draft",
+    "passes": true
+  },
+  {
+    "id": "state-post-during-delete",
+    "milestone": 17,
+    "title": "A reply being posted in another window survives an earlier Delete confirmation (#451)",
+    "test": "a_reply_being_posted_in_a_second_window_survives_an_earlier_delete_confirmation",
+    "passes": true
+  },
+  {
+    "id": "state-post-editor-recovery",
+    "milestone": 17,
+    "title": "A failed post preserves a local edit and an identical replacement reply keeps the old draft for copying only (#451)",
+    "test": "a_state_edit_survives_a_failed_post_but_not_an_identical_replacement_reply",
+    "passes": true
+  },
+  {
+    "id": "remote-edit-reply-placement",
+    "milestone": 17,
+    "title": "Save and Cancel appear under the edited reply and leave later replies alone (#451)",
+    "test": "save_and_cancel_sit_under_the_reply_being_edited_before_later_replies",
+    "passes": true
   }
 ]

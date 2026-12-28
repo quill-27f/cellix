@@ -1080,7 +1080,8 @@ fn golden_program() -> Vec<Either> {
                 },
                 threads: vec![cellix_wire::comments::Card {
                     uncertain: None,
-                    revision: 1,
+                    post_from: Some(1),
+                    revision: 2,
                     thread: cellix_wire::review::threads::Thread {
                         id: 8,
                         file: "report.md".into(),

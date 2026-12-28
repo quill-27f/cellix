@@ -45,6 +45,7 @@ pub const CHANGE_COUNT_SINCE: u16 = 77;
 pub const TODO_SINCE: u16 = 78;
 pub const ADD_SINCE: u16 = 79;
 pub const POST_SINCE: u16 = 81;
+pub const POST_PROGRESS_SINCE: u16 = 82;
 
 /// The byte range and words the reviewer saw in the targeted file revision.
 /// The server derives the line, occurrence and remote context itself.
@@ -222,6 +223,10 @@ pub struct Card {
     /// Runtime warning, never stored in the project's comment file (1.81).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub uncertain: Option<Box<Uncertain>>,
+    /// First revision with the same words and reply identities before a
+    /// post changed status. Only a local draft can follow this change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub post_from: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -725,6 +730,7 @@ mod tests {
                 .map(|(revision, thread)| Card {
                     revision: *revision,
                     uncertain: None,
+                    post_from: None,
                     thread: thread.clone(),
                 })
                 .collect(),
@@ -856,6 +862,7 @@ mod tests {
             threads: vec![Card {
                 revision: 1,
                 uncertain: None,
+                post_from: None,
                 thread: thread(8, 1, "stray"),
             }],
             ..Changed::default()

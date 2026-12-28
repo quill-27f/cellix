@@ -254,6 +254,11 @@ impl Window {
             .then_some(self.comments.count)
     }
 
+    /// Words still being edited in this window, including a refused edit.
+    pub fn comment_draft(&self) -> Option<&str> {
+        self.comments.writing.as_ref().map(|w| w.draft.text.text())
+    }
+
     pub fn lit_comment(&self) -> Option<u32> {
         self.comments.lit
     }

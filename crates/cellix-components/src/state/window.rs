@@ -648,7 +648,7 @@ impl Window {
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
         if let Some(writing) = self.comments.writing.as_mut() {
-            writing.follow_file(replica);
+            writing.follow_source(replica);
         }
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         self.take_machines(replica, applied);

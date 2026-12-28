@@ -3338,6 +3338,9 @@ def remote_scenes(scratch):
     first = [*command("Review Remote Doc"), ["until", "Link to the doc"], ["keys", link + "\r"],
              ["until", "tracker"], ["wait", 0.6]]
     read_it = [*first, ["click", *ON("team-docs")], ["until", "From team-docs"], ["wait", 1.2]]
+    edit_reply = [*comments, ["move", *ON("I think we should link", 7, -1)],
+                  ["click", ["Edit", 1, 0, 0, True]], ["keys", "\x01Check this year's source. "],
+                  ["until", "Check this year's source."], ["wait", 0.6]]
     scenes = [
         ("r1-state-remote-link", [*command("Review Remote Doc"), ["until", "Link to the doc"],
                                   ["keys", link], ["wait", 0.6]], "ok", None),
@@ -3368,6 +3371,13 @@ def remote_scenes(scratch):
                                     ["wait", 0.6]], "fail", {"is": "draft"}),
         ("r1-state-remote-unsure", [*comments, ["until", "1 unsure"], ["until", "Retry"]], "ok", {"is": "posting"}),
         ("r1-state-remote-unsure-light", [*comments, ["until", "1 unsure"], ["until", "Retry"]], "ok", {"is": "posting"}),
+        ("r1-state-remote-edit-hover", [*comments, ["move", *ON("I think we should link", 7, -1)], ["wait", 0.6]],
+                                       "ok", {"is": "draft"}),
+        ("r1-state-remote-edit-reply", edit_reply, "ok", {"is": "draft"}),
+        ("r1-remote-edit-reply", edit_reply, "ok", {"is": "draft"}),
+        ("r1-state-remote-edit-posted", [*comments, ["move", *ON("Thanks, that answers", 6, -1)],
+                                          ["click", ["Edit", 1, 0, 0, True]], ["until", "Add a reply instead"], ["wait", 0.6]],
+                                         "ok", {"is": "draft"}),
         ("r1-state-remote-reply", [*comments, ["until", "Post Reply"]], "ok", {"is": "draft"}),
         ("r1-state-remote-reply-sent", [*comments, ["click", *ON("Post Reply")], ["wait", 1.2]],
                                       "ok", {"is": "draft"}),
@@ -3435,6 +3445,7 @@ def remote_scenes(scratch):
             "remote": {"id": "r5", "state": {"is": "posted", "at": now - 100}}}]
     replied = {name: own for name in ("r9-remote-reply", "r9-remote-reply-light",
                                                   "r1-state-remote-reply", "r1-state-remote-reply-sent",
+                                                  "r1-remote-edit-reply", "r1-state-remote-edit-hover", "r1-state-remote-edit-reply", "r1-state-remote-edit-posted",
                                                   "r1-state-remote-end-drafts")}
     for name, steps, kind, state in scenes:
         shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)

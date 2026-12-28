@@ -38,6 +38,7 @@ pub(crate) struct CommentsLink {
     counts: bool,
     todos: bool,
     posting: bool,
+    post_progress: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -93,6 +94,7 @@ impl CommentsLink {
             counts: minor >= comments::CHANGE_COUNT_SINCE,
             todos: minor >= comments::TODO_SINCE,
             posting: minor >= comments::POST_SINCE,
+            post_progress: minor >= comments::POST_PROGRESS_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
@@ -418,6 +420,14 @@ impl CommentsLink {
     /// Gives each thread its revision: the one it had where its body is as it was, else the
     /// next. Those gone are forgotten.
     fn number(&mut self, shown: &mut Shown, set: u64) {
+        let previous: HashMap<_, _> = self
+            .held
+            .iter()
+            .filter(|_| self.post_progress && self.set == set)
+            .flat_map(|shown| &shown.threads)
+            .filter(|c| c.thread.remote.is_some())
+            .map(|c| (c.thread.id, c))
+            .collect();
         if self.set != set {
             self.set = set;
             self.bodies.clear();
@@ -441,8 +451,59 @@ impl CommentsLink {
                     self.counted
                 }
             };
+            if let Some(old) = previous.get(&id) {
+                if old.revision == card.revision {
+                    card.post_from = old.post_from;
+                } else if post_only(old, card) {
+                    card.post_from = Some(old.post_from.unwrap_or(old.revision));
+                }
+            }
             bodies.insert(id, (card.revision, hash));
         }
         self.bodies = bodies;
     }
+}
+
+/// The file format omits reply identities. Only the server can prove that
+/// a post finished on the same reply, even for two identical replies.
+fn post_only(old: &comments::Card, now: &comments::Card) -> bool {
+    use cellix_review::threads::{Remote, Sent};
+    fn follow(remote: &mut Option<Remote>, next: &Option<Remote>) {
+        if let (Some(from), Some(to)) = (remote, next)
+            && !from.doubted
+            && !to.doubted
+            && (from.unposted() || from.posting())
+            && !matches!(to.state, Sent::Draft)
+        {
+            *from = to.clone();
+        }
+    }
+    if old.uncertain != now.uncertain {
+        return false;
+    }
+    let mut before = comments::body(&old.thread);
+    let mut after = comments::body(&now.thread);
+    // Older clients may leave Polish suggestions on already posted words.
+    // They cannot be applied, so their presence needn't strand a new reply.
+    fn posted(remote: &Option<Remote>) -> bool {
+        remote
+            .as_ref()
+            .is_some_and(|r| matches!(r.state, Sent::Posted { .. }))
+    }
+    follow(&mut before.remote, &after.remote);
+    if posted(&after.remote) {
+        before.polished = None;
+        after.polished = None;
+    }
+    for (a, b) in before.replies.iter_mut().zip(&mut after.replies) {
+        if a.id != b.id {
+            return false;
+        }
+        follow(&mut a.remote, &b.remote);
+        if posted(&b.remote) {
+            a.polished = None;
+            b.polished = None;
+        }
+    }
+    before == after
 }

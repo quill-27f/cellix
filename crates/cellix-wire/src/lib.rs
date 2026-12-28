@@ -98,7 +98,8 @@ pub const MAJOR: u16 = 1;
 /// 1.79 starts a discussion on a selection or the line under the caret.
 /// 1.80 reads a remote document through a server chosen in this window.
 /// 1.81 posts just the comment or reply whose card the reviewer pressed.
-pub const MINOR: u16 = 81;
+/// 1.82 identifies a card whose only changes were posting progress.
+pub const MINOR: u16 = 82;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

@@ -455,6 +455,7 @@ impl App {
                 .map(|thread| Card {
                     revision: 0,
                     uncertain: None,
+                    post_from: None,
                     thread: thread.clone(),
                 })
                 .collect(),

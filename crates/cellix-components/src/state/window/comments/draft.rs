@@ -3,8 +3,21 @@
 use super::*;
 use cellix_input::Command;
 use cellix_wire::comments::{Card, Write};
+use cellix_wire::review::threads::Remote;
 use cellix_wire::state::{Outcome, Reply};
 use threads::Draft;
+
+const POSTING: &str = "It's being posted: wait a moment";
+const POSTED: &str = "The doc has it as it was. Press Enter to save your words as a new reply.";
+
+fn fixed(card: &Card, mode: Write) -> Option<&Remote> {
+    let remote = match mode {
+        Write::Reply => None,
+        Write::Edit => card.thread.remote.as_ref(),
+        Write::EditReply(n) => card.thread.replies.get(n as usize)?.remote.as_ref(),
+    };
+    remote.filter(|r| r.fixed())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
@@ -33,7 +46,20 @@ impl Writing {
         }
     }
 
-    pub(in crate::state::window) fn follow_file(&mut self, replica: &Replica) {
+    pub(in crate::state::window) fn follow_source(&mut self, replica: &Replica) {
+        // Only the server knows whether identical replies are still the
+        // originals. Never follow a replacement, a reconnect or a changed set.
+        if !self.stale
+            && let Source::Card(card, _) = &mut self.source
+            && let Some(now) = replica
+                .comments
+                .as_ref()
+                .and_then(|s| s.card(card.thread.id))
+            && now.revision > card.revision
+            && now.post_from.is_some_and(|first| first <= card.revision)
+        {
+            **card = now.clone();
+        }
         if let Source::File { id, revision, .. } = self.source {
             self.stale |= replica.doc(id).is_none_or(|d| d.head.revision != revision)
                 || !replica
@@ -52,6 +78,14 @@ impl Writing {
                 "File changed. Copy draft or press Esc."
             } else {
                 "Comment changed. Copy draft or press Esc."
+            })
+        } else if let Source::Card(card, mode) = &self.source {
+            fixed(card, *mode).map(|r| {
+                if r.posting() {
+                    POSTING
+                } else {
+                    "Already posted. Enter prepares a new reply."
+                }
             })
         } else {
             None
@@ -172,6 +206,22 @@ impl Window {
             self.said = Some("That comment has changed. Check it again".into());
             return;
         };
+        if let Some(remote) = fixed(card, mode) {
+            self.said = Some(
+                if remote.posting() {
+                    POSTING
+                } else {
+                    match mode {
+                        Write::EditReply(_) => {
+                            "Posted replies can't be edited. Add a reply instead."
+                        }
+                        _ => "Posted comments can't be edited. Add a reply instead.",
+                    }
+                }
+                .into(),
+            );
+            return;
+        }
         let Some(draft) = Draft::on_card(&card.thread, mode) else {
             self.said = Some("These words can't be edited".into());
             return;
@@ -212,6 +262,26 @@ impl Window {
             self.said = Some("Comment changed. Copy your draft or press Esc to cancel".into());
             return Vec::new();
         };
+        if let Source::Card(card, mode) = &writing.source
+            && let Some(remote) = fixed(card, *mode)
+        {
+            if remote.posting() {
+                self.said = Some(POSTING.into());
+            } else {
+                // Changing an edit to a reply requires a second, deliberate
+                // press. The first leaves every typed word in the box.
+                let writing = self.comments.writing.as_mut().unwrap();
+                if let Source::Card(_, mode) = &mut writing.source {
+                    *mode = Write::Reply;
+                }
+                writing.draft.editing = false;
+                writing.draft.reply = None;
+                writing.draft.kind.clear();
+                self.comments.reveal = true;
+                self.said = Some(POSTED.into());
+            }
+            return Vec::new();
+        }
         let text = writing.draft.text.text().to_owned();
         if text.trim().is_empty() {
             self.said = Some("Enter some text or press Esc to cancel".into());

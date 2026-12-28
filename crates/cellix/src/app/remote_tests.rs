@@ -336,6 +336,18 @@ fn ours_state(app: &App, text: &str) -> Option<Sent> {
     ours(app, text).remote.as_ref().map(|r| r.state.clone())
 }
 
+fn show_comments(app: &mut App) {
+    if app.route.enabled() {
+        let _ = screen(app);
+        if visible_comments(app).is_none() {
+            app.run(Command::ShowComments);
+        }
+    } else {
+        app.dock.open = true;
+        app.dock.show_comments();
+    }
+}
+
 fn visible_comments(app: &App) -> Option<usize> {
     app.route.window(|w| w.shown_comments()).unwrap_or_else(|| {
         app.dock
@@ -1123,14 +1135,12 @@ fn validate_says_whether_a_comment_holds_up_and_never_changes_it() {
     // A new Cellix shows it from the comments file.
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
     again.open(&path).unwrap();
-    again.dock.open = true;
-    again.dock.show_comments();
+    show_comments(&mut again);
     assert!(screen(&again).text().contains("Already answered"));
     assert_eq!(runs(dir.path()), 1, "nothing ran again");
 
     // Edited, the comment's words are new, and what was said of the old ones goes.
-    let id = thread_saying(&app, words).id;
-    app.thread_hit(crate::threads::Hit::Edit(id));
+    press_on_card(&mut app, words, "Edit");
     typed(&mut app, " And who is told?");
     key(&mut app, Key::Enter);
     let text = screen(&app).text();
@@ -1194,8 +1204,7 @@ fn validate_on_a_draft_is_kept_through_sync_and_reopening_till_dismissed() {
     app.keep_state().unwrap();
     let mut again = App::new(dir.path().to_path_buf(), (210, 46));
     again.restore_state();
-    again.dock.open = true;
-    again.dock.show_comments();
+    show_comments(&mut again);
     let text = screen(&again).text();
     assert!(text.contains("Holds up"), "{text}");
     assert!(text.contains("Use This"), "{text}");
@@ -1578,6 +1587,7 @@ fn bulk_buttons_flow_where_the_narrow_pane_has_no_room() {
         r#"{"mcpServers":{"team-docs":{"command":"docs-mcp"}}}"#,
     )
     .unwrap();
+    stand_in(dir.path());
     let mut app = App::new(dir.path().to_path_buf(), (64, 40));
     app.side_path = Some(bin.into_os_string());
     app.remote.env = Some(HashMap::from([(
@@ -1626,8 +1636,7 @@ fn bulk_buttons_flow_where_the_narrow_pane_has_no_room() {
         });
     }
     app.open(&dir.path().join(&doc_file)).unwrap();
-    app.dock.open = true;
-    app.dock.show_comments();
+    show_comments(&mut app);
     let text = screen(&app).text();
     assert!(text.contains("Validate All"), "{text}");
     assert!(text.contains("Polish All"), "{text}");
@@ -2973,11 +2982,17 @@ fn press_undo(app: &mut App) {
     click(app, x + 1, y);
 }
 
-/// Presses `words` in the dialog that has just asked, on the row of its buttons, the one that
-/// also says Cancel.
-fn confirm(app: &mut App, title: &str, words: &str) {
+/// Press Delete in the question for the intended card, away from the buttons behind it.
+fn confirm_comment_delete(app: &mut App, text: &str) {
+    let words = "Delete";
     let grid = screen(app);
-    let (_, top) = find(&grid, title);
+    let title = if app.route.enabled() {
+        std::thread::sleep(super::DIALOG_ARM);
+        format!("Delete comment #{}?", thread_saying(app, text).id)
+    } else {
+        "Delete this comment?".to_owned()
+    };
+    let (_, top) = find(&grid, &title);
     let y = (top + 1..grid.height())
         .find(|y| {
             let row = grid.row_text(*y);
@@ -3029,7 +3044,7 @@ fn comment_actions_can_be_undone_by_press_and_by_ctrl_z_newest_first() {
 
     // Delete asks first, then can be undone: its order and words are as they were.
     press_on_card(&mut app, first, "Delete");
-    confirm(&mut app, "Delete this comment?", "Delete");
+    confirm_comment_delete(&mut app, first);
     assert!(app.threads.iter().all(|t| t.text != first));
     assert!(screen(&app).text().contains("Comment deleted"));
     ctrl_z(&mut app);
@@ -3131,7 +3146,7 @@ fn comment_actions_on_a_remote_doc_can_be_undone_and_reach_nothing_remote() {
 
     // Delete the draft: asked first.
     press_on_card(&mut app, short, "Delete");
-    confirm(&mut app, "Delete this comment?", "Delete");
+    confirm_comment_delete(&mut app, short);
     assert!(app.threads.iter().all(|t| t.text != short));
 
     // Newest first: the delete, then the dismissal, then Use This.
@@ -3172,7 +3187,12 @@ fn answered(app: &mut App, text: &str, answer: &str) {
 /// The comment's words changed to `to` by its card's Edit and Enter.
 fn reworded(app: &mut App, text: &str, to: &str) {
     let id = thread_saying(app, text).id;
-    app.thread_hit(crate::threads::Hit::Edit(id));
+    if app.route.enabled() {
+        show_comments(app);
+        press_on_card(app, text, "Edit");
+    } else {
+        app.thread_hit(crate::threads::Hit::Edit(id));
+    }
     app.handle(Event::Key(KeyEvent::ctrl('a')));
     typed(app, to);
     key(app, Key::Enter);
@@ -3221,8 +3241,7 @@ fn undoing_a_comment_action_keeps_the_answers_that_came_since() {
     // Two in a row, with an answer after each.
     reworded(&mut app, ASKED, changed);
     answered(&mut app, changed, "An alert, too.");
-    let id = thread_saying(&app, changed).id;
-    app.thread_hit(crate::threads::Hit::Resolve(id));
+    press_on_card(&mut app, changed, "Resolve");
     answered(&mut app, changed, "Added to the plan.");
     let all = [both[0], both[1], "An alert, too.", "Added to the plan."];
     ctrl_z(&mut app);
@@ -3722,10 +3741,93 @@ fn what_is_being_posted_isnt_deleted() {
         app.thread_hit(hit);
         assert!(app.asking.is_some());
         state(&mut app, Sent::Posting);
+        if app.route.enabled() {
+            let _ = screen(&app);
+            std::thread::sleep(super::DIALOG_ARM);
+        }
         app.press_button("Delete");
+        assert!(app.asking.is_none(), "{}", screen(&app).text());
         assert_eq!(*app.message.borrow(), wait);
         assert_eq!(app.threads[0].replies.len(), 3);
     }
+}
+
+fn editing_post(reply: Option<usize>) -> (TempDir, App, u32) {
+    let (dir, mut app, id) = posting();
+    // Editing a comment is available only on the reviewer's own card.
+    if reply.is_none() {
+        app.threads[0].author.clear();
+        app.threads[0].remote = Some(Remote::draft());
+    }
+    app.threads[0].replies[2].text = "Second local reply".into();
+    app.threads[0].replies[2].remote = Some(Remote::draft());
+    (dir, app, id)
+}
+
+fn edit_post(app: &mut App, id: u32, reply: Option<usize>) {
+    if app.route.enabled() {
+        let card = &app.threads[0];
+        let text = reply.map_or(&card.text, |i| &card.replies[i].text).clone();
+        if reply.is_some() {
+            let (x, y) = find(&screen(app), &text);
+            app.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Move,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+            let (x, y) = find(&screen(app), "Edit");
+            click(app, x + 1, y);
+        } else {
+            let (x, y) = find(&screen(app), "Edit");
+            click(app, x + 1, y);
+        }
+    } else {
+        app.thread_hit(reply.map_or(super::ThreadHit::Edit(id), |n| {
+            super::ThreadHit::EditReply(id, n)
+        }));
+    }
+}
+
+#[test]
+fn save_and_cancel_sit_under_the_reply_being_edited_before_later_replies() {
+    let (dir, mut app, id) = editing_post(Some(2));
+    let mut later = cellix_review::threads::Reply::new("You", "Posted later");
+    later.remote = Some(Remote::posted("later", 10));
+    app.threads[0].replies.push(later.clone());
+    edit_post(&mut app, id, Some(2));
+    app.handle(Event::Key(KeyEvent::ctrl('a')));
+    typed(&mut app, "Changed reply");
+    let grid = screen(&app);
+    let (_, edit) = find(&grid, "Changed reply");
+    let (x, save) = find(&grid, "Save");
+    let (_, cancel) = find(&grid, "Cancel");
+    let (_, after) = find(&grid, "Posted later");
+    assert!(
+        edit < save && save == cancel && cancel < after,
+        "{}",
+        grid.text()
+    );
+    click(&mut app, x + 1, save);
+    assert!(draft_words(&app).is_none(), "{}", screen(&app).text());
+    let replies = &app.threads[0].replies;
+    assert_eq!(replies[2].text, "Changed reply");
+    assert_eq!(replies[3], later);
+    assert_eq!(runs(dir.path()), 1);
+}
+
+fn draft_words(app: &App) -> Option<String> {
+    app.route
+        .window(|w| w.comment_draft().map(str::to_owned))
+        .unwrap_or_else(|| app.dock.draft.as_ref().map(|d| d.text.to_string()))
+}
+
+fn edit_notice(app: &App) -> String {
+    app.route
+        .window(|w| w.said.clone().unwrap_or_default())
+        .unwrap_or_else(|| app.message.borrow().to_string())
 }
 
 /// Words on their way to the doc aren't changed, by Edit, its Save or Polish: they'd be marked
@@ -3748,8 +3850,7 @@ fn words_being_posted_arent_changed() {
         Some(n) => app.threads[0].replies[n].text.clone(),
     };
     for reply in [None, Some(2)] {
-        let (_dir, mut app, id) = posting();
-        app.threads[0].replies[2].remote = Some(Remote::draft());
+        let (_dir, mut app, id) = editing_post(reply);
         let edit = || reply.map_or(ThreadHit::Edit(id), |n| ThreadHit::EditReply(id, n));
         let before = words(&app, reply);
 
@@ -3766,20 +3867,19 @@ fn words_being_posted_arent_changed() {
 
         // Its post begins while the words are changed.
         state(&mut app, reply, Sent::Draft);
-        app.thread_hit(edit());
+        edit_post(&mut app, id, reply);
         app.handle(Event::Key(KeyEvent::ctrl('a')));
         typed(&mut app, "Other words");
         state(&mut app, reply, Sent::Posting);
         key(&mut app, Key::Enter);
-        assert_eq!(*app.message.borrow(), wait);
+        assert_eq!(edit_notice(&app), wait);
         assert_eq!(words(&app, reply), before);
-        let draft = app.dock.draft.as_ref().expect("still in the box");
-        assert_eq!(draft.text.to_string(), "Other words");
+        assert_eq!(draft_words(&app).as_deref(), Some("Other words"));
 
         let why = "no answer".to_string();
         state(&mut app, reply, Sent::Failed { why });
         key(&mut app, Key::Enter);
-        assert!(app.dock.draft.is_none());
+        assert!(draft_words(&app).is_none(), "{}", screen(&app).text());
         assert_eq!(words(&app, reply), "Other words");
     }
 }
@@ -3804,14 +3904,13 @@ fn polished(app: &mut App, reply: Option<usize>) {
 /// Enter sends it as a new reply (codex-review).
 #[test]
 fn words_the_doc_has_arent_changed() {
-    use super::ThreadHit;
     for (reply, saved_during) in [
         (None, true),
         (None, false),
         (Some(2), true),
         (Some(2), false),
     ] {
-        let (_dir, mut app, id) = posting();
+        let (_dir, mut app, id) = editing_post(reply);
         let of = reply.map(|n: usize| app.threads[0].replies[n].id);
         let set = |app: &mut App, state: Sent| {
             let thread = &mut app.threads[0];
@@ -3824,7 +3923,7 @@ fn words_the_doc_has_arent_changed() {
         app.threads[0].replies[2].remote = Some(Remote::draft());
         set(&mut app, Sent::Draft);
         polished(&mut app, reply);
-        app.thread_hit(reply.map_or(ThreadHit::Edit(id), |n| ThreadHit::EditReply(id, n)));
+        edit_post(&mut app, id, reply);
         app.handle(Event::Key(KeyEvent::ctrl('a')));
         typed(&mut app, "Other words");
         set(&mut app, Sent::Posting);
@@ -3844,10 +3943,9 @@ fn words_the_doc_has_arent_changed() {
 
         key(&mut app, Key::Enter);
         assert_eq!(app.threads, posted, "{reply:?}, {saved_during}");
-        let said = app.message.borrow().to_string();
+        let said = edit_notice(&app);
         assert!(said.contains("as it was"), "{said}");
-        let draft = app.dock.draft.as_ref().expect("still in the box");
-        assert_eq!(draft.text.to_string(), "Other words");
+        assert_eq!(draft_words(&app).as_deref(), Some("Other words"));
 
         // A suggestion left from before, as an older Cellix leaves a reply's, isn't taken.
         polished(&mut app, reply);
@@ -3858,7 +3956,7 @@ fn words_the_doc_has_arent_changed() {
         assert!(app.message.borrow().contains("as it was"));
 
         key(&mut app, Key::Enter);
-        assert!(app.dock.draft.is_none());
+        assert!(draft_words(&app).is_none(), "{}", screen(&app).text());
         let now = &app.threads[0];
         assert_eq!(now.replies.len(), before[0].replies.len() + 1);
         let new = now.replies.last().unwrap();
@@ -4579,8 +4677,7 @@ fn a_post_of_another_cellix_is_neither_failed_nor_left_posting() {
                 app = App::new(dir.path().to_path_buf(), (210, 46));
                 let path = remote::doc_file(&remote::slug(LINK));
                 app.open(&dir.path().join(path)).unwrap();
-                app.dock.open = true;
-                app.dock.show_comments();
+                show_comments(&mut app);
             }
             let text = screen(&app).text();
             assert!(text.contains(DOUBT), "own: {own}, again: {again}: {text}");
