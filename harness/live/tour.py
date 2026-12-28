@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 972 if CELLS else 996
+SCENES_IN_ALL = 980 if CELLS else 1004
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1372,6 +1372,13 @@ pub struct Full;
     git(root, "commit", "-qm", "First")
     symbols = [["wait", 1.0], ["keys", "\x1b[111;6u"], ["wait", 1.0]]
     down = [["keys", "\x1b[B"]] * 5
+    for name, query, words, extra in [
+        ("120-state-symbols", "@", "structs (", {}),
+        ("121-state-typed-symbol", "@pu", "methods (", {"background": "eff1f5"}),
+        ("122-state-workspace-symbols", "#push", "push_job", {"size": "90x32"}),
+    ]:
+        shoot(name, [["wait", 1.0], ["keys", CTRL("p")], ["until", "Search files"], ["keys", query],
+                     ["until", words], ["wait", 0.4]], "src/queue.rs", cwd=root, env={"CELLIX_STATE": "on"}, **extra)
     shoot("120-go-to-symbol", [*symbols, *down, ["wait", 0.5]], "src/queue.rs", cwd=root)
     shoot("121-go-to-symbol-typed", [*symbols, ["keys", "pu"], ["wait", 0.5]], "src/queue.rs", cwd=root)
     shoot("122-workspace-symbols", [["wait", 1.0], ["keys", CTRL("t")], ["keys", "push"], ["wait", 1.0]],
@@ -5514,6 +5521,15 @@ with scene_home.tour_root(binary) as made:
     again = [["keys", CTRL("p")], ["until", "Search files"], ["keys", "readme"], ["until", "README.md"],
              ["keys", "\r"], ["wait", 0.6], ["keys", CTRL("p")], ["wait", 0.4]]
     shoot("08-open-file-recent", again, CODE_FILE)
+    quick = [["keys", CTRL("p")], ["until", "Search files"]]
+    for name, steps, extra in [
+        ("08-state-open-file", quick, {}),
+        ("08-state-open-path", [*quick, ["keys", "src/queue.rs:12"], ["until", "line 12"]], {"background": "eff1f5"}),
+        ("08-state-open-command", [*quick, ["keys", ">sidebar"], ["until", "Toggle Sidebar"]], {"size": "78x27"}),
+        ("08-state-open-from-search", [*command("Find in Project", F1), ["until", "SEARCH"], *quick], {"size": "100x30"}),
+        ("08-state-open-recent", [*again, ["until", "RECENTLY OPENED"]], {}),
+    ]:
+        shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, env={"CELLIX_STATE": "on"}, **extra)
     shoot("09-commands", [["keys", F1], ["until", PALETTE_UP], ["keys", "op"]], CODE_FILE)
     # A command run from the palette leads it the next time.
     ran = [["keys", F1], ["until", PALETTE_UP], ["keys", "word wrap"], ["until", "Toggle Word Wrap"],

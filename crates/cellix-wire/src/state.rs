@@ -96,6 +96,65 @@ pub const TYPING_SINCE: u16 = 88;
 pub const FACTS_MINOR: u16 = 89;
 /// The window can draw severity and problem underlines on watched lines.
 pub const DIAGNOSTICS_MINOR: u16 = 90;
+/// Server-side file search and window-local Quick Open (1.91).
+pub const QUICK_SINCE: u16 = 91;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Quick {
+    /// Start a search, or refine it while the same walk continues.
+    Search {
+        here: Option<ObjectId>,
+        text: String,
+        pasted: bool,
+    },
+    More {
+        search: u64,
+        from: u32,
+    },
+    Pick {
+        search: u64,
+        token: u32,
+    },
+    Close,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum QuickRow {
+    Gap,
+    Recent,
+    Files,
+    File {
+        token: u32,
+        label: String,
+    },
+    Line {
+        token: u32,
+        label: String,
+    },
+    Symbol {
+        token: u32,
+        name: String,
+        kind: u64,
+        detail: String,
+        far: Option<String>,
+        /// The current file's zero-based row and word, in characters, for a preview.
+        preview: Option<(u32, u32, u32)>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct QuickList {
+    /// Serial of the search whose result is shown.
+    pub search: u64,
+    pub from: u32,
+    pub rows: Vec<QuickRow>,
+    pub more: bool,
+    pub walking: bool,
+    pub status: Option<String>,
+    pub query: String,
+    pub needle: String,
+    pub place: Option<String>,
+}
 
 /// A diagnostic's position in characters, without its message. Lower severity
 /// numbers take precedence in the gutter, as in the language server protocol.
@@ -756,6 +815,13 @@ pub enum Change {
         revision: u64,
         marks: Vec<ProblemMark>,
     },
+    QuickList(QuickList),
+    QuickPicked {
+        serial: u64,
+        id: ObjectId,
+        /// One-based line and column, if the person supplied a location.
+        place: Option<(u32, u32)>,
+    },
     Words(Words),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
@@ -1000,6 +1066,7 @@ pub enum Action {
     /// Follow the word count of a watched document. None selects the entire file,
     /// an empty list selects nothing, and other selections are in document order.
     CountWords(Option<Vec<Match>>),
+    Quick(Quick),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
     /// As Edit, for a typed character. Only a preceding character from

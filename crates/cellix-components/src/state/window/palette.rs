@@ -10,6 +10,8 @@
 //! The rest open surfaces of the server's own view, which a state window doesn't draw yet, or
 //! act on the server's process, as Quit would.
 
+mod quick;
+
 use std::collections::HashMap;
 
 use cellix_input::{Command, Format as F, Key as InputKey, KeyEvent};
@@ -71,21 +73,27 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
 /// A row of the list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Entry {
+    Gap,
     Header(&'static str),
     Command(&'static str, Command),
     Picture(usize),
+    File(usize),
+    Agent(usize),
 }
 
 impl Entry {
     fn divider(self) -> bool {
-        matches!(self, Self::Header(_))
+        matches!(self, Self::Gap | Self::Header(_))
     }
 }
 
 /// The palette while it's open: what's typed, the list, what matches it, the picked row and
 /// the first in view.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct Open {
+    files: Option<Box<quick::Files>>,
+    quick_commands: bool,
+    agents: Option<Vec<(cellix_wire::state::ObjectId, String)>>,
     pictures: Option<cellix_wire::comments::PictureFiles>,
     waiting: Option<u64>,
     query: TextBox,
@@ -107,6 +115,13 @@ enum Pressed {
 /// The window's command palette, and the commands picked from it lately, the last first.
 #[derive(Debug, Default)]
 pub struct Palette {
+    pub(super) quick: bool,
+    walking: bool,
+    preview: Option<quick::Origin>,
+    pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
+    before_jump: Vec<quick::Origin>,
+    /// Ctrl+V can use the first line of the last file selection copied here.
+    pub(super) copied_line: String,
     open: Option<Open>,
     used: Vec<Command>,
     /// Whether the server sends the Settings page (1.37), so Open Settings is offered.
@@ -131,6 +146,14 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn field(&self) -> Option<&TextBox> {
+        self.open.as_ref().map(|o| &o.query)
+    }
+
+    pub fn bounds(&self, screen: Rect) -> Option<Rect> {
+        self.open.as_ref().map(|o| o.shown().shown(screen))
+    }
+
     pub fn is_open(&self) -> bool {
         self.open.is_some()
     }
@@ -139,6 +162,9 @@ impl Palette {
         if let Some(open) = &mut self.open {
             open.query.insert(line);
             open.filter();
+            if let Some(files) = &mut open.files {
+                files.pasted = true;
+            }
         }
     }
 
@@ -148,6 +174,16 @@ impl Palette {
         let listed = |command: &Command| COMMANDS.iter().find(|(_, c)| c == command).copied();
         let lists = |command| {
             offered(command, self.settings, self.review, self.setup)
+                || (self.quick
+                    && matches!(
+                        command,
+                        Command::QuickOpen
+                            | Command::GoToSymbol
+                            | Command::GoToWorkspaceSymbol
+                            | Command::GoToLine
+                            | Command::ListAgents
+                            | Command::ToggleSidebar
+                    ))
                 || (self.ports && command == Command::ShowPorts)
                 || (self.comments && command == Command::ShowComments)
                 || (self.remote && command == Command::ReviewRemoteDoc)
@@ -181,6 +217,9 @@ impl Palette {
         let keys = crate::keys::shortcuts(&self.keybindings).into_iter();
         let keys = keys.filter_map(|s| Some((s.command, s.keys.first()?.clone())));
         let mut open = Open {
+            files: None,
+            quick_commands: false,
+            agents: None,
             pictures: None,
             waiting: None,
             query: TextBox::default(),
@@ -196,6 +235,9 @@ impl Palette {
 
     pub(super) fn browse_pictures(&mut self, serial: u64) {
         self.open = Some(Open {
+            files: None,
+            quick_commands: false,
+            agents: None,
             pictures: None,
             waiting: Some(serial),
             query: TextBox::default(),
@@ -248,11 +290,18 @@ impl Palette {
         let Some(open) = &self.open else {
             return;
         };
-        let typed = open.query.text();
+        let typed = open.typed();
         let row = |at: usize, _picked: bool| {
             let index = open.matches[at];
             let shown = match open.items[index] {
+                Entry::Gap => Row::Gap,
                 Entry::Header(name) => Row::Header(name.into()),
+                Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
+                Entry::Agent(index) => Row::Pick(command_parts(
+                    &open.agents.as_ref().unwrap()[index].1,
+                    typed,
+                    None,
+                )),
                 Entry::Picture(index) => {
                     let name = &open.pictures.as_ref().unwrap().files[index];
                     let mut parts = command_parts(name, typed, None);
@@ -272,23 +321,46 @@ impl Palette {
 }
 
 impl Open {
+    fn typed(&self) -> &str {
+        let text = self.query.text();
+        if self.quick_commands {
+            text.strip_prefix('>').unwrap_or(text)
+        } else {
+            text
+        }
+    }
     fn shown(&self) -> Shown<'_> {
+        let files = self.files.as_deref();
         Shown {
             query: &self.query,
-            hint: if self.waiting.is_some() || self.pictures.is_some() {
+            hint: if files.is_some() {
+                palette::QUICK_HINT
+            } else if self.agents.is_some() {
+                "Find a running agent"
+            } else if self.waiting.is_some() || self.pictures.is_some() {
                 "Find a project picture"
             } else {
                 "Type to search"
             },
-            status: self
-                .pictures
-                .as_ref()
-                .filter(|p| p.limited)
-                .map(|_| "First pictures only"),
-            icons: false,
+            status: files
+                .and_then(|f| f.list.as_ref()?.status.as_deref())
+                .or_else(|| {
+                    self.pictures
+                        .as_ref()
+                        .filter(|p| p.limited)
+                        .map(|_| "First pictures only")
+                }),
+            icons: files.is_some(),
             floating: false,
             nothing: match self.query.is_empty() {
+                _ if files.is_some_and(|f| f.list.as_ref().is_none_or(|l| l.walking)) => {
+                    "Looking for files…"
+                }
                 _ if self.waiting.is_some() => "Looking for pictures…",
+                _ if files.is_some() && self.query.trim_start().starts_with(':') => {
+                    "Type the number of a line to go to"
+                }
+                true if self.agents.is_some() => "No agents running",
                 true if self.pictures.is_some() => "No pictures in this project",
                 true => "Nothing to list",
                 false => "No matches",
@@ -312,7 +384,15 @@ impl Open {
     /// Lists what fits what's typed, best first, from the top: with nothing typed, the list
     /// in its own order, the first command picked.
     fn filter(&mut self) {
-        let typed = self.query.text().to_string();
+        if let Some(files) = &mut self.files {
+            files.changed();
+            self.items.clear();
+            self.matches.clear();
+            self.top = 0;
+            self.selected = 0;
+            return;
+        }
+        let typed = self.typed().to_string();
         if typed.is_empty() {
             self.matches = (0..self.items.len()).collect();
             self.selected = (0..self.matches.len())
@@ -324,7 +404,11 @@ impl Open {
                     Entry::Command(label, command) => {
                         Some((command_rank(&typed, label, *command)?, i))
                     }
-                    Entry::Header(_) => None,
+                    Entry::Gap | Entry::Header(_) | Entry::File(_) => None,
+                    Entry::Agent(index) => Some((
+                        palette::fuzzy_score(&typed, &self.agents.as_ref()?[*index].1)?,
+                        i,
+                    )),
                     Entry::Picture(index) => Some((
                         palette::fuzzy_score(&typed, &self.pictures.as_ref()?.files[*index])?,
                         i,
@@ -395,6 +479,25 @@ impl Open {
 }
 
 impl Window {
+    pub(super) fn open_commands(&mut self, replica: &Replica) {
+        self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
+        self.palette.settings = replica.minor >= SETTINGS_MINOR;
+        self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
+        self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
+        self.palette.plan = self.plan.palette();
+        self.palette.tracking = replica.minor >= cellix_wire::state::TRACKING_SINCE;
+        self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
+        self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
+        self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
+        self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
+        self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
+        self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
+        self.palette.worktree = replica.minor >= cellix_wire::state::WORKTREE_SINCE;
+        self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
+        self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
+        self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
+        self.palette.open();
+    }
     /// The screen the palette is centred on: the window's, moved off the panes' outer lines
     /// where it would stand on one, as a frame window moves it off its sheets'.
     pub(super) fn palette_screen(&self, measure: &dyn Measure) -> Rect {
@@ -454,13 +557,29 @@ impl Window {
         };
         let mut out = Vec::new();
         for key in keys {
+            if self.bindings.command(key) == Some(Command::Paste)
+                && self
+                    .palette
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| open.files.is_some())
+            {
+                let text = self.palette.copied_line.clone();
+                if !text.is_empty() {
+                    self.palette.paste(&text);
+                }
+                continue;
+            }
             let Some(open) = &mut self.palette.open else {
                 break;
             };
             match key.key {
                 InputKey::Esc => self.palette.close(),
                 InputKey::Enter => out.extend(self.run_picked(replica)),
-                _ => open.key(key),
+                _ => {
+                    open.key(key);
+                    self.quick_mode(replica);
+                }
             }
         }
         out
@@ -498,8 +617,31 @@ impl Window {
     /// Closes the palette and runs the command picked: what the window does itself at once,
     /// the rest as an action on the file in front.
     fn run_picked(&mut self, replica: &mut Replica) -> Vec<Out> {
+        if let Some(files) = self.palette.open.as_mut().and_then(|o| o.files.as_mut()) {
+            files.enter = true;
+            return Vec::new();
+        }
         if let Some(open) = self.palette.open.as_ref() {
             if open.waiting.is_some() {
+                return Vec::new();
+            }
+            if let Some(agents) = &open.agents {
+                let Some(Entry::Agent(index)) = open.current() else {
+                    return Vec::new();
+                };
+                let id = agents[index].0;
+                self.palette.close();
+                if replica
+                    .shell
+                    .programs
+                    .iter()
+                    .any(|p| p.id == id && super::program::drawn_as_agent(p) && !p.exited)
+                {
+                    self.side.bring();
+                    self.side.active = Some(id);
+                } else {
+                    self.said = Some("That agent has stopped".into());
+                }
                 return Vec::new();
             }
             if let Some(pictures) = &open.pictures {
@@ -534,6 +676,39 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if matches!(
+            command,
+            Command::QuickOpen | Command::GoToSymbol | Command::GoToWorkspaceSymbol
+        ) {
+            return self.open_quick(replica, command);
+        }
+        if command == Command::GoToLine {
+            return self.key_command(replica, command);
+        }
+        if command == Command::ToggleSidebar {
+            self.project.panel.focus = None;
+            self.project.target = None;
+            self.tree_hidden = !self.tree_hidden;
+            self.lay_out();
+            return Some(Vec::new());
+        }
+        if command == Command::ListAgents {
+            let agents: Vec<_> = replica
+                .shell
+                .programs
+                .iter()
+                .filter(|p| super::program::drawn_as_agent(p) && !p.exited && !p.task)
+                .map(|p| (p.id, p.whole.clone()))
+                .collect();
+            let items = (0..agents.len()).map(Entry::Agent).collect();
+            self.palette.open = Some(Open {
+                agents: Some(agents),
+                items,
+                ..Open::default()
+            });
+            self.palette.open.as_mut().unwrap().filter();
+            return Some(Vec::new());
+        }
         if command == Command::NewWorktree && replica.minor >= cellix_wire::state::WORKTREE_SINCE {
             return Some(self.new_worktree(replica));
         }

@@ -17,6 +17,32 @@ pub const WIDTH: u16 = 64;
 pub const INTERFACE_SIZE_PERCENT: u8 = 100;
 /// Rows of the list in view at once.
 pub const ROWS: u16 = 12;
+/// A kind's icon, what the cell tier shows instead, and its colour: VS Code's purple for
+/// what runs, orange for types, blue for fields and teal for the rest.
+pub fn kind_icon(kind: u64, theme: &Theme) -> (Icon, &'static str, Rgb) {
+    let light = theme.is_light();
+    let pick = |dark: Rgb, lightened: Rgb| if light { lightened } else { dark };
+    match kind {
+        6 | 9 | 12 | 24 | 25 => (
+            Icon::SymbolFunction,
+            "ƒ",
+            pick(Rgb(0xcb, 0xa6, 0xf7), Rgb(0x88, 0x39, 0xef)),
+        ),
+        5 | 10 | 11 | 19 | 23 | 26 => (
+            Icon::SymbolType,
+            "◆",
+            pick(Rgb(0xfa, 0xb3, 0x87), Rgb(0xd2, 0x4f, 0x0b)),
+        ),
+        7 | 8 | 20 => (Icon::SymbolField, "▪", theme.accent),
+        _ => (
+            Icon::SymbolValue,
+            "≡",
+            pick(Rgb(0x94, 0xe2, 0xd5), Rgb(0x17, 0x92, 0x99)),
+        ),
+    }
+}
+
+pub const QUICK_HINT: &str = "Search files, :line, @ symbols, # all symbols, > commands";
 /// The most rows a picker dropped from a control lists, so it stays near what opened it and
 /// covers less of the page, above it as under it (ui-expert, 0.39).
 pub const DROPPED_ROWS: u16 = 8;
@@ -262,6 +288,9 @@ impl Shown<'_> {
         let start = grid.painted_so_far();
         let area = self.shown(screen);
         let fine = !measure.in_cells();
+        if fine && !self.floating && !self.above && screen.y == 0 {
+            clear_shadow(grid, area);
+        }
         if self.floating && fine {
             // The folder picker can float over several different surfaces.
             // Let the rounded panel supply its own background at the corners.
@@ -390,7 +419,7 @@ impl Shown<'_> {
         let inside = Rect::new(area.x + 1, y, area.w.saturating_sub(2), 1);
         // In cells the box is a band of the field's colour.
         grid.fill(inside, base);
-        let boxed = Bounds::inset(inside, 0.0, BOX_AIR);
+        let boxed = Bounds::inset(inside, 0.0, palette_inset(measure, BOX_AIR));
         grid.panel(boxed, 22, Some(base.bg), Some(theme.focus));
         grid.tag_since(
             grid.painted_so_far() - 1,
@@ -566,11 +595,12 @@ fn draw_row(
             let cells = Rect::new(area.x + 1, y, area.w.saturating_sub(2), 1);
             grid.fill(cells, base);
         }
+        let inset = palette_inset(measure, BAND_AIR);
         let band = Bounds::cells(
             area.x as f32 + BAND_INSET,
-            y as f32 + BAND_AIR,
+            y as f32 + inset,
             area.w as f32 - BAND_INSET * 2.0,
-            BAND_HEIGHT,
+            1.0 - 2.0 * inset,
         );
         grid.panel(band, 18, Some(fill), None);
     }
@@ -786,6 +816,32 @@ pub fn path_cut_at(text: &str, room: f32, size: u8, measure: &dyn Measure) -> St
         }
     }
     "…".to_string()
+}
+
+/// Where rows have extra leading, use it for the icon and the tails of
+/// letters. A fractional box on those rows is reduced to the type height
+/// by the rasterizer. A full row keeps the extra space inside the box.
+fn palette_inset(measure: &dyn Measure, inset: f32) -> f32 {
+    if measure.row_air() > 1.0 { 0.0 } else { inset }
+}
+
+/// A centred palette can split a line of code on either edge. Leave a column
+/// for the shadow over that line, including labels drawn in the UI font.
+fn clear_shadow(grid: &mut Grid, area: Rect) {
+    for x in [area.x.checked_sub(1), Some(area.right())]
+        .into_iter()
+        .flatten()
+    {
+        if x >= grid.width() {
+            continue;
+        }
+        for y in area.y..area.bottom().min(grid.height()) {
+            let style = grid.cell(x, y).style;
+            let at = Rect::new(x, y, 1, 1);
+            grid.fill(at, style);
+            grid.panel(Bounds::inset(at, 0.0, 0.0), 0, Some(style.bg), None);
+        }
+    }
 }
 
 /// A floating panel with room above and below its rows. Paint reaches past the cells, so the
@@ -1475,4 +1531,16 @@ pub fn raised_bar(grid: &mut Grid, area: Rect, theme: &Theme) {
     grid.fill(area, base);
     let bounds = Bounds::inset(area, 0.0, -BAR_AIR);
     grid.popup(bounds, 28, theme.popup, theme.popup_border);
+}
+
+/// Put the name first, with its folder and matching letters alongside.
+pub fn name_file(parts: &mut Parts, label: &str, sought: &str) {
+    let (folder, name) = label.rsplit_once(['/', '\\']).unwrap_or(("", label));
+    let all = picked_out(sought, label, true);
+    let start = label.chars().count() - name.chars().count();
+    parts.hits = all.iter().filter_map(|at| at.checked_sub(start)).collect();
+    parts.aside_hits = all.into_iter().filter(|at| at + 1 < start).collect();
+    parts.words = name.to_string();
+    parts.aside = folder.to_string();
+    parts.aside_path = true;
 }

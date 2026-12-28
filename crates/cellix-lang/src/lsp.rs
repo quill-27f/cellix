@@ -136,6 +136,7 @@ enum Pending {
     Symbols(PathBuf),
     Folds(PathBuf),
     WorkspaceSymbols(String),
+    WorkspaceSymbolsFor(Sender<Vec<Symbol>>),
     Signature,
     InlayHints(PathBuf, u64),
     Actions,
@@ -737,6 +738,10 @@ fn read_loop(
             Some(Pending::Actions) => Some(LspEvent::Actions(parse_actions(result))),
             Some(Pending::Symbols(path)) => Some(LspEvent::Symbols(path, parse_symbols(result))),
             Some(Pending::Folds(path)) => Some(LspEvent::Folds(path, parse_folds(result))),
+            Some(Pending::WorkspaceSymbolsFor(reply)) => {
+                let _ = reply.send(parse_workspace_symbols(result));
+                Some(LspEvent::Activity)
+            }
             Some(Pending::WorkspaceSymbols(query)) => Some(LspEvent::WorkspaceSymbols(
                 query,
                 parse_workspace_symbols(result),
@@ -981,6 +986,15 @@ impl Client {
         let params = json!({"query": query});
         let kind = Pending::WorkspaceSymbols(query.to_string());
         self.request("workspace/symbol", params, kind);
+    }
+
+    /// Replies go to the window and query that asked, even for identical searches.
+    pub fn workspace_symbols_for(&mut self, query: &str, reply: Sender<Vec<Symbol>>) {
+        self.request(
+            "workspace/symbol",
+            json!({"query":query}),
+            Pending::WorkspaceSymbolsFor(reply),
+        );
     }
 
     /// Asks about the call at a place, as a `(` or `,` is typed.

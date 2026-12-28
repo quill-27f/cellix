@@ -48,7 +48,6 @@ use std::collections::HashMap;
 use std::ops::Range;
 
 use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
-use cellix_wire::settings::SETTINGS_MINOR;
 use cellix_wire::state::{Act, Action, Lines, ObjectId, Refused, Reply, SHELL, Token};
 use cellix_wire::{ClientMsg, Input, Key, Mods, MouseKind, Pointer};
 
@@ -214,6 +213,7 @@ pub struct Window {
     pub tree: Tree,
     /// Whether the server sends the tree's folders (1.16).
     pub tree_on: bool,
+    tree_hidden: bool,
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
     opening: Option<(u64, String)>,
@@ -363,6 +363,7 @@ impl Window {
             pastes: paste::Pastes::default(),
             tree: Tree::default(),
             tree_on: false,
+            tree_hidden: false,
             opening: None,
             launching: None,
             going: None,
@@ -599,7 +600,7 @@ impl Window {
         if self.project.focused() && self.over().is_none() {
             return crate::tree::WIDTH.min(w.saturating_sub(1));
         }
-        if !self.tree_on || self.compact() {
+        if !self.tree_on || self.tree_hidden || self.compact() {
             return 0;
         }
         let width = (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH);
@@ -779,6 +780,7 @@ impl Window {
                 self.asking_reviewers = None;
             }
         }
+        self.take_quick(replica, applied);
         self.go(replica);
         self.found(replica, applied);
         self.suggested(replica, applied);
@@ -829,6 +831,11 @@ impl Window {
         }
         let text = Self::text_of(&doc, copying.from, copying.to)?;
         self.done_copying();
+        self.palette.copied_line = text
+            .lines()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or_default()
+            .into();
         Some(Out::Clipboard(text))
     }
 
@@ -849,6 +856,8 @@ impl Window {
     /// Asks for what the panes lack of the documents they show, and lets go of the others.
     pub fn watch(&mut self, replica: &mut Replica) -> Vec<Out> {
         self.lay_out();
+        self.preview_quick(replica);
+        self.finish_quick_jump(replica);
         let mut out = Vec::new();
         if self.layout().tree.is_some() && !self.project.shown {
             self.tree.forget_gone(replica);
@@ -932,6 +941,7 @@ impl Window {
         // After the watches, so the server has the file when its search comes.
         out.extend(self.follow_find(replica));
         out.extend(self.watch_words(replica));
+        out.extend(self.watch_quick(replica));
         out
     }
 
@@ -967,6 +977,7 @@ impl Window {
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
         self.remote.refused(reply.serial);
         if !matches!(reply.outcome, cellix_wire::state::Outcome::Done) {
+            self.quick_refused(reply.serial);
             if self.asking_reviewers == Some(reply.serial) {
                 self.asking_reviewers = None;
             }
@@ -1103,7 +1114,13 @@ impl Window {
         let hover = self.hover;
         if let Some(area) = layout.tree {
             if self.project.shown {
+                // Keep the search caret for Esc, but only the palette has the keyboard.
+                let focus = self.project.panel.focus;
+                if self.palette.is_open() {
+                    self.project.panel.focus = None;
+                }
                 self.project.panel.draw(grid, area, hover, measure, &theme);
+                self.project.panel.focus = focus;
             } else {
                 (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
             }
@@ -1643,6 +1660,7 @@ impl Window {
         );
         self.break_typing(input);
         if !passive {
+            self.palette.loading = None;
             self.said = None;
         }
         self.lay_out();
@@ -1783,6 +1801,17 @@ impl Window {
             return self
                 .setup_input(replica, input, measure)
                 .unwrap_or_default();
+        }
+        // Quick Open is global, including while Search or a terminal has the keys.
+        if let Input::Key { key, mods, .. } = input
+            && let Some(
+                command @ (cellix_input::Command::QuickOpen
+                | cellix_input::Command::GoToSymbol
+                | cellix_input::Command::GoToWorkspaceSymbol),
+            ) = self.bindings.command(cellix_wire::key_event(*key, *mods))
+            && let Some(out) = self.open_quick(replica, command)
+        {
+            return out;
         }
         if let Some(mut out) = self.project_input(replica, input, measure) {
             self.lay_out();
@@ -2250,23 +2279,15 @@ impl Window {
             return Some(out);
         }
         Some(match command {
+            Command::ToggleSidebar | Command::ListAgents => {
+                return self.run_command(replica, command);
+            }
+            Command::QuickOpen | Command::GoToSymbol | Command::GoToWorkspaceSymbol => {
+                return self.open_quick(replica, command);
+            }
+            Command::GoBack if self.quick_back(replica) => Vec::new(),
             Command::CommandPalette => {
-                self.palette.settings = replica.minor >= SETTINGS_MINOR;
-                self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
-                self.palette.review = replica.minor >= cellix_wire::state::REVIEW_SINCE;
-                self.palette.plan = self.plan.palette();
-                self.palette.tracking = replica.minor >= cellix_wire::state::TRACKING_SINCE;
-                self.palette.carets = replica.minor >= cellix_wire::state::CARETS_SINCE;
-                self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
-                self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
-                self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
-                self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
-                self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
-                self.palette.worktree = replica.minor >= cellix_wire::state::WORKTREE_SINCE;
-                self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
-                self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
-                self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
-                self.palette.open();
+                self.open_commands(replica);
                 Vec::new()
             }
             Command::FindInFile => self.open_find(replica),
@@ -2580,6 +2601,11 @@ impl Window {
         let (from, to) = self.panes[self.focus].selection()?;
         if let Some(text) = Self::text_of(&doc, from, to) {
             self.done_copying();
+            self.palette.copied_line = text
+                .lines()
+                .find(|line| !line.trim().is_empty())
+                .unwrap_or_default()
+                .into();
             return Some(Out::Clipboard(text));
         }
         self.done_copying();

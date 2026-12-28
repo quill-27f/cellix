@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use cellix_input::{Command, Key, KeyEvent, MouseEvent};
-use cellix_render::{Grid, Icon, Measure, Rect, Rgb};
+use cellix_render::{Grid, Icon, Measure, Rect};
 
 use crate::field::TextBox;
 use crate::theme::Theme;
@@ -122,30 +122,7 @@ pub fn kind_group(kind: u64) -> (u8, &'static str) {
     }
 }
 
-/// A kind's icon, what the cell tier shows instead, and its colour: VS Code's purple for
-/// what runs, orange for types, blue for fields and teal for the rest.
-pub fn kind_icon(kind: u64, theme: &Theme) -> (Icon, &'static str, Rgb) {
-    let light = theme.is_light();
-    let pick = |dark: Rgb, lightened: Rgb| if light { lightened } else { dark };
-    match kind {
-        6 | 9 | 12 | 24 | 25 => (
-            Icon::SymbolFunction,
-            "ƒ",
-            pick(Rgb(0xcb, 0xa6, 0xf7), Rgb(0x88, 0x39, 0xef)),
-        ),
-        5 | 10 | 11 | 19 | 23 | 26 => (
-            Icon::SymbolType,
-            "◆",
-            pick(Rgb(0xfa, 0xb3, 0x87), Rgb(0xd2, 0x4f, 0x0b)),
-        ),
-        7 | 8 | 20 => (Icon::SymbolField, "▪", theme.accent),
-        _ => (
-            Icon::SymbolValue,
-            "≡",
-            pick(Rgb(0x94, 0xe2, 0xd5), Rgb(0x17, 0x92, 0x99)),
-        ),
-    }
-}
+pub use shared::kind_icon;
 
 impl Item {
     /// A row that only divides the others, which the keyboard and filtering step over.
@@ -591,7 +568,7 @@ impl Palette {
     }
 
     /// What the rows are matched against: what Quick Open made of a path, or what's typed.
-    fn sought(&self) -> &str {
+    pub(crate) fn sought(&self) -> &str {
         match &self.needle {
             Some(needle) => needle,
             None => self.typed(),
@@ -753,7 +730,7 @@ impl Palette {
     }
 
     /// The group label at the right of row `row`, on the first row of each group.
-    fn group_label(&self, row: usize) -> Option<String> {
+    pub(crate) fn group_label(&self, row: usize) -> Option<String> {
         if !self.grouped {
             return None;
         }
@@ -812,8 +789,7 @@ impl Palette {
     }
 
     /// How many items it holds.
-    #[cfg(test)]
-    pub fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.items.len() - usize::from(self.direct.is_some())
     }
 
@@ -1008,6 +984,13 @@ impl Palette {
         self.top = shared::in_view_of(len, rows, self.selected, self.top, divider);
     }
 
+    /// The backing item stays at this index when a later walk batch changes the ranking.
+    pub(crate) fn quick_matches(&self) -> impl ExactSizeIterator<Item = (usize, &Item)> {
+        self.matches
+            .iter()
+            .map(|&index| (index, &self.items[index]))
+    }
+
     pub fn current(&self) -> Option<&Item> {
         self.items.get(*self.matches.get(self.selected)?)
     }
@@ -1152,16 +1135,7 @@ impl Palette {
         };
         // A path as its name, then the folder it's in, with what was typed picked out of
         // whichever holds it.
-        let named = |parts: &mut Parts, label: &str, sought: &str| {
-            let (folder, name) = label.rsplit_once(['/', '\\']).unwrap_or(("", label));
-            let all = picked_out(sought, label, true);
-            let start = label.chars().count() - name.chars().count();
-            parts.hits = all.iter().filter_map(|at| at.checked_sub(start)).collect();
-            parts.aside_hits = all.into_iter().filter(|at| at + 1 < start).collect();
-            parts.words = name.to_string();
-            parts.aside = folder.to_string();
-            parts.aside_path = true;
-        };
+        let named = shared::name_file;
         let file = |path: &Path| {
             let name = path.file_name().map(|name| name.to_string_lossy());
             let name = name.unwrap_or_default();

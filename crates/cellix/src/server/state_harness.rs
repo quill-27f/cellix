@@ -73,6 +73,7 @@ pub(crate) struct StateClient {
     pub(crate) program_lines: usize,
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
+    pub(crate) quick_lists: Vec<cellix_wire::state::QuickList>,
     /// Lines whose colours came, over every batch (1.31).
     pub(crate) colour_lines: usize,
     /// The changes to the comments that came, in order, and the bytes of each batch that
@@ -169,6 +170,7 @@ impl StateClient {
             streams: streams(),
             program_lines: 0,
             replies: Vec::new(),
+            quick_lists: Vec::new(),
             colour_lines: 0,
             picture_reads: Vec::new(),
             comment_changes: Vec::new(),
@@ -221,6 +223,9 @@ impl StateClient {
                     })
                     .sum::<usize>();
                 for change in &delta.changes {
+                    if let cellix_wire::state::Change::QuickList(list) = change {
+                        self.quick_lists.push(list.clone());
+                    }
                     if let cellix_wire::state::Change::Comments(change) = change {
                         self.comment_changes.push(((**change).clone(), plain));
                     }
@@ -543,6 +548,10 @@ impl RouteCell {
         self.route.borrow().as_ref().map(|r| read(&r.client.window))
     }
 
+    pub(crate) fn quick_walk(&self) -> Option<(bool, usize)> {
+        self.route.borrow().as_ref()?.link.quick_walk()
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         self.on
     }
@@ -561,6 +570,24 @@ impl RouteCell {
         pane.place(start, false);
         pane.place(end, true);
         pane.show_caret();
+    }
+
+    /// Test setup when a program is started directly by the App rather than this client.
+    pub(crate) fn focus_program(&mut self) {
+        if let Some(route) = self.route.get_mut() {
+            let window = &mut route.client.window;
+            window.side.active = Some(
+                route
+                    .client
+                    .replica
+                    .shell
+                    .programs
+                    .first()
+                    .expect("started program")
+                    .id,
+            );
+            window.side.bring();
+        }
     }
 
     pub(crate) fn set_pane_width(&mut self, columns: u16) {
@@ -793,6 +820,7 @@ impl Route {
     /// size, so a taller one lost its last rows (#134).
     fn draw(&mut self, app: &App, grid: &mut Grid) {
         // Its foot has what the App's would, as a terminal client tells its window (#153).
+        self.client.window.theme = *app.theme();
         self.client.window.foot = app.foot_facts();
         self.client.window.chrome.room = app.view.status_room.get();
         if (grid.width(), grid.height()) == app.size() {
@@ -882,7 +910,11 @@ impl Route {
                 mods: crate::client::mods_out(key.mods),
                 repeat: false,
             }),
-            Event::Paste(text) => Some(Input::Text(text)),
+            Event::Paste(text) => {
+                let out = self.client.paste(&text, app.measure().as_ref());
+                self.out(out);
+                None
+            }
             Event::Mouse(mouse) => Some(crate::client::mouse_out(mouse, 1)),
             Event::Resize(cols, rows) => {
                 app.handle(Event::Resize(cols, rows));

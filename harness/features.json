@@ -28462,5 +28462,47 @@
     "title": "Horizontal scrolling keeps the underline on the word it names (#446)",
     "test": "diagnostics_stay_under_the_visible_word_after_horizontal_scrolling",
     "passes": true
+  },
+  {
+    "id": "state-quick-open-windows",
+    "milestone": 17,
+    "title": "Quick Open keeps each window's query and honours early Enter, Escape and mouse picks (#447)",
+    "test": "state_quick_open_keeps_typeahead_and_dismissal_in_their_own_windows",
+    "passes": true
+  },
+  {
+    "id": "state-quick-open-pages",
+    "milestone": 17,
+    "title": "Quick Open pages through matches and rejects unseen rows and picks for superseded searches (#447)",
+    "test": "state_quick_open_pages_results_and_rejects_an_old_or_unseen_pick",
+    "passes": true
+  },
+  {
+    "id": "state-quick-open-compatibility",
+    "milestone": 17,
+    "title": "Ctrl+P tells an older server's window to update without sending an unsupported action (#447)",
+    "test": "state_quick_open_never_asks_an_older_server_for_matches",
+    "passes": true
+  },
+  {
+    "id": "state-quick-open-position",
+    "milestone": 17,
+    "title": "File jumps stop at the last character of a short Unicode line (#447)",
+    "test": "state_quick_open_clamps_a_pasted_position_to_the_files_character_boundaries",
+    "passes": true
+  },
+  {
+    "id": "state-quick-open-agents",
+    "milestone": 17,
+    "title": "List Agents focuses an existing program without launching another (#447)",
+    "test": "state_quick_open_can_focus_an_existing_agent_without_starting_another",
+    "passes": true
+  },
+  {
+    "id": "state-quick-open-focus",
+    "milestone": 17,
+    "title": "Quick Open takes the only focus outline and returns it to Search on Escape (#447)",
+    "test": "state_quick_open_borrows_focus_from_search_and_gives_it_back_on_escape",
+    "passes": true
   }
 ]

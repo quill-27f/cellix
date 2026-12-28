@@ -172,6 +172,7 @@ pub(super) struct Link {
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
+    quick: Option<crate::app::quick::Picker>,
     definitions: bool,
     add_comments: bool,
     agent_form: bool,
@@ -599,6 +600,7 @@ impl Link {
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
         }
+        new.quick = (minor >= cellix_wire::state::QUICK_SINCE).then(Default::default);
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
@@ -663,6 +665,7 @@ impl Link {
             step_problem: false,
             multiple: None,
             project: None,
+            quick: None,
             definitions: false,
             add_comments: false,
             agent_form: false,
@@ -943,6 +946,12 @@ impl Link {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn quick_walk(&self) -> Option<(bool, usize)> {
+        let q = self.quick.as_ref()?;
+        Some((q.walking(), q.file_count()?))
+    }
+
     pub fn poll_comment_delivery(&mut self, app: &mut App) -> bool {
         let Some((serial, result)) = self.comments.poll_delivery(app, &self.programs.sizes) else {
             return false;
@@ -1081,6 +1090,7 @@ impl Link {
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
             || self.review.owed()
+            || self.quick.as_ref().is_some_and(|q| q.walking())
             || self.project.as_ref().is_some_and(project::Search::waiting);
         (out, owed)
     }
@@ -1117,6 +1127,9 @@ impl Link {
         }
         if let Some(reply) = self.multiple.as_mut().and_then(|m| m.reply.take()) {
             changes.push(Change::Carets(reply));
+        }
+        if let Some(files) = self.quick.as_mut().and_then(|q| q.poll(app)) {
+            changes.push(Change::QuickList(files));
         }
         if let Some(results) = self.project.as_mut().and_then(project::Search::poll) {
             changes.push(Change::ProjectResults(results));
@@ -1758,6 +1771,19 @@ impl Link {
                 }
                 result.map_err(|why| (Outcome::Conflict, why))
             }
+            Action::Quick(step)
+                if id == SHELL
+                    && (matches!(step, cellix_wire::state::Quick::Close)
+                        || app.state_question().is_none())
+                    && self.quick.is_some() =>
+            {
+                self.quick
+                    .as_mut()
+                    .unwrap()
+                    .act(app, act.serial, step)
+                    .map(|opened| self.programs.pending.extend(opened))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::SearchProject { query, replace } if self.project.is_some() && id == SHELL => {
                 if replace.is_some() && (query.text.is_empty() || self.shows.over().is_some()) {
                     Err((
@@ -1924,6 +1950,7 @@ impl Link {
             | Action::AddComment(_)
             | Action::Rewrite { .. }
             | Action::Carets { .. }
+            | Action::Quick(_)
             | Action::SearchProject { .. }
             | Action::Definition { .. }
             | Action::StepProblem { .. }

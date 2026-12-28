@@ -277,6 +277,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_setup())
         .chain(golden_facts())
         .chain(golden_diagnostics())
+        .chain(golden_quick())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2450,6 +2451,85 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// Quick Open searches by name and opens only a row of that result (1.91).
+fn golden_quick() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, Quick, QuickList, QuickRow};
+    let act = |serial, step| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Quick(step),
+        }))
+    };
+    let say = |base, through, change| {
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base,
+            seq: base + 1,
+            through,
+            changes: vec![change],
+        }))
+    };
+    vec![
+        act(
+            9,
+            Quick::Search {
+                here: Some(7),
+                text: "lib:3".into(),
+                pasted: false,
+            },
+        ),
+        say(
+            22,
+            9,
+            Change::QuickList(QuickList {
+                search: 9,
+                from: 0,
+                rows: vec![
+                    QuickRow::File {
+                        token: 42,
+                        label: "src/lib.rs".into(),
+                    },
+                    QuickRow::Gap,
+                    QuickRow::Symbol {
+                        token: 43,
+                        name: "push".into(),
+                        kind: 12,
+                        detail: "Queue".into(),
+                        far: Some("functions (1)".into()),
+                        preview: Some((3, 4, 8)),
+                    },
+                ],
+                more: false,
+                walking: false,
+                status: None,
+                query: "lib:3".into(),
+                needle: "lib".into(),
+                place: Some("line 3".into()),
+            }),
+        ),
+        act(
+            10,
+            Quick::Pick {
+                search: 9,
+                token: 42,
+            },
+        ),
+        say(
+            23,
+            10,
+            Change::QuickPicked {
+                serial: 10,
+                id: 8,
+                place: Some((3, 1)),
+            },
+        ),
+        act(11, Quick::Close),
+    ]
+}
+
 /// A warning on a watched line and its removal at the same revision (1.90).
 fn golden_diagnostics() -> Vec<Either> {
     use cellix_wire::state::{Change, Delta, ProblemMark};
@@ -2687,6 +2767,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_setup())
         .chain(golden_facts())
         .chain(golden_diagnostics())
+        .chain(golden_quick())
         .chain(restart_refused())
     {
         match msg {

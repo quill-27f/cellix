@@ -40,7 +40,7 @@ fn found_of(prog: &Prog) -> &[Found] {
 
 /// Whether a program's tab is an agent's, drawn as the frame route draws one
 /// (`Session::drawn_as_agent`): an agent run in the pane, or one in front in a shell.
-fn drawn_as_agent(tab: &ProgramTab) -> bool {
+pub(super) fn drawn_as_agent(tab: &ProgramTab) -> bool {
     (!tab.exited && !tab.shell && !tab.browser) || tab.agent.is_some()
 }
 

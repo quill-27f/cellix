@@ -108,6 +108,7 @@ mod peek;
 mod port_list;
 mod remote;
 pub(crate) use remote::RemoteRead;
+pub(crate) mod quick;
 mod report;
 mod review_place;
 pub(crate) mod review_state;
@@ -2949,6 +2950,7 @@ pub struct App {
     /// Code's symbols from its language server, for the Outline and Go to Symbol, and the file
     /// and revision last asked about, so it's asked once a change.
     symbols: HashMap<PathBuf, Vec<Symbol>>,
+    symbol_epoch: u64,
     symbols_asked: Option<(PathBuf, u64)>,
     /// Where Go to Symbol started, as an editor, its selections and its view, put back if
     /// nothing is picked.
@@ -3202,6 +3204,7 @@ impl App {
             code_actions_on: None,
             editing_reply: None,
             symbols: HashMap::new(),
+            symbol_epoch: 0,
             symbols_asked: None,
             symbol_origin: None,
             workspace_found: (String::new(), Vec::new()),
@@ -3700,8 +3703,8 @@ impl App {
     /// The files Quick Open offers before anything is typed: those looked at in this run,
     /// the last first, then the ones this folder had open before, without the file in view,
     /// which needs no going to. Each is still there.
-    fn recent_files(&mut self) -> Vec<PathBuf> {
-        let here = self.editors.get(self.active());
+    fn recent_files(&mut self, here: Option<usize>) -> Vec<PathBuf> {
+        let here = here.and_then(|index| self.editors.get(index));
         let here = here.and_then(|e| e.buffer.path()).map(Path::to_path_buf);
         let root = self.workspace.root().to_path_buf();
         let before = self.workflow.recent.files();
@@ -6784,6 +6787,7 @@ impl App {
                 }
             }
             LspEvent::Symbols(path, found) => {
+                self.symbol_epoch = self.symbol_epoch.wrapping_add(1);
                 self.symbols.insert(path.clone(), found);
                 self.refresh_outline();
                 self.fill_symbol_palette(&path);
@@ -8602,6 +8606,21 @@ impl App {
     /// Puts what was pasted into a palette's field: its first line, and where a path is
     /// asked for, in Quick Open and the folder finder, the path that names without what it
     /// was copied with.
+    fn palette_paste(&self, text: &str, quick: bool) -> String {
+        use crate::palette::{pasted_path, path_and_place};
+        let names_a_file = |text: &str| self.file_named(path_and_place(text).0).is_some();
+        let whole = pasted_path(text);
+        // A sentence that names a file is that file: `see src/app.rs:120 for it`.
+        let within = || {
+            let words = whole.split_whitespace().map(pasted_path);
+            words.into_iter().find(|word| names_a_file(word))
+        };
+        match quick && whole.contains(char::is_whitespace) && !names_a_file(&whole) {
+            true => within().unwrap_or(whole),
+            false => whole,
+        }
+    }
+
     fn paste_into_palette(&mut self, text: &str) {
         let Overlay::Palette(mut palette) =
             std::mem::replace(&mut self.view.overlay, Overlay::None)
@@ -8610,18 +8629,7 @@ impl App {
         };
         let path = palette.folders.is_some() || palette.quick && palette.prefix.is_none();
         let pasted = if path {
-            use crate::palette::{pasted_path, path_and_place};
-            let names_a_file = |text: &str| self.file_named(path_and_place(text).0).is_some();
-            let whole = pasted_path(text);
-            // A sentence that names a file is that file: `see src/app.rs:120 for it`.
-            let within = || {
-                let words = whole.split_whitespace().map(pasted_path);
-                words.into_iter().find(|word| names_a_file(word))
-            };
-            match palette.quick && whole.contains(char::is_whitespace) && !names_a_file(&whole) {
-                true => within().unwrap_or(whole),
-                false => whole,
-            }
+            self.palette_paste(text, palette.quick)
         } else {
             let line = text.lines().map(str::trim).find(|line| !line.is_empty());
             line.unwrap_or("").to_string()
@@ -14311,6 +14319,10 @@ impl App {
     /// file that's there is listed first, found by the walk or not. `:120` alone is a line
     /// of the file in view.
     fn seek(&self, palette: &mut Palette) {
+        self.seek_file(palette, self.editors.get(self.active()).is_some());
+    }
+
+    fn seek_file(&self, palette: &mut Palette, here: bool) {
         use crate::palette::{Place, Sought, path_and_place};
         let (typed, place) = path_and_place(&palette.query);
         if palette.query.trim_start().starts_with(':') {
@@ -14318,7 +14330,6 @@ impl App {
                 Some(column) => format!("Go to line {}, column {column}", place.line),
                 None => format!("Go to line {}", place.line),
             };
-            let here = self.editors.get(self.active()).is_some();
             let direct = place.filter(|_| here).map(|at| Item::Line(said(at), at));
             palette.seek(Sought {
                 direct,
@@ -14439,6 +14450,15 @@ impl App {
             return;
         };
         self.symbol_origin = Some((index, editor.selections.clone(), editor.view()));
+        let (palette, path) = self.file_symbol_list(index, typed);
+        self.view.overlay = Overlay::Palette(palette);
+        if let Some(path) = path {
+            self.fill_symbol_palette(&path);
+        }
+    }
+
+    fn file_symbol_list(&mut self, index: usize, typed: &str) -> (Palette, Option<PathBuf>) {
+        let editor = &self.editors[index];
         let path = editor.buffer.path().map(Path::to_path_buf);
         let revision = editor.buffer.revision();
         let mut palette = Palette::symbols(Vec::new(), '@', typed, "Go to a symbol in this file");
@@ -14457,10 +14477,7 @@ impl App {
             }
             _ => palette.status = Some("No language server for this file".to_string()),
         }
-        self.view.overlay = Overlay::Palette(palette);
-        if let Some(path) = path {
-            self.fill_symbol_palette(&path);
-        }
+        (palette, path)
     }
 
     /// Go to Symbol in the workspace: Quick Open with `#` typed, asking every running server
@@ -14506,7 +14523,20 @@ impl App {
         {
             return;
         }
-        let root = self.workspace.root();
+        Self::add_workspace_symbols(
+            self.workspace.root(),
+            palette,
+            &mut self.workspace_found.1,
+            found,
+        );
+    }
+
+    fn add_workspace_symbols(
+        root: &Path,
+        palette: &mut Palette,
+        items: &mut Vec<Item>,
+        found: Vec<Symbol>,
+    ) {
         for symbol in found {
             let Some(path) = symbol.path else {
                 continue;
@@ -14526,17 +14556,17 @@ impl App {
                 column: symbol.column,
             };
             let item = Item::Symbol(Box::new(row));
-            if !self.workspace_found.1.contains(&item) {
-                self.workspace_found.1.push(item);
+            if !items.contains(&item) {
+                items.push(item);
             }
         }
-        let count = self.workspace_found.1.len();
+        let count = items.len();
         palette.status = Some(match count {
             0 => "No symbols found".to_string(),
             1 => "1 symbol".to_string(),
             n => format!("{n} symbols"),
         });
-        palette.set_items(self.workspace_found.1.clone());
+        palette.set_items(items.clone());
     }
 
     /// Lists a file's symbols in Go to Symbol, if it's open for that file.
@@ -14557,6 +14587,11 @@ impl App {
         if palette.prefix != Some('@') {
             return;
         }
+        Self::show_file_symbols(palette, path, found);
+        self.preview_symbol();
+    }
+
+    fn show_file_symbols(palette: &mut Palette, path: &Path, found: &[Symbol]) {
         let items: Vec<Item> = found
             .iter()
             .map(|symbol| {
@@ -14577,7 +14612,6 @@ impl App {
             n => format!("{n} symbols"),
         });
         palette.set_items(items);
-        self.preview_symbol();
     }
 
     /// Moves the file to the symbol picked out in Go to Symbol, its name selected, as VS Code
@@ -34976,8 +35010,17 @@ impl App {
     /// Opens Quick Open at once and fills it from a walk of the folder on another thread: a
     /// big tree takes seconds, and everything used to wait for the whole walk.
     fn quick_open(&mut self) {
+        if let Some(old) = self.finding.take() {
+            old.stop.store(true, Ordering::Relaxed);
+        }
+        let (palette, finding) = self.start_quick(Some(self.active()));
+        self.view.overlay = Overlay::Palette(palette);
+        self.finding = finding;
+    }
+
+    fn start_quick(&mut self, here: Option<usize>) -> (Palette, Option<Finding>) {
         // Every sign it takes, in the cells the field has: 58 beside the icon.
-        let hint = "Search files, :line, @ symbols, # all symbols, > commands";
+        let hint = cellix_components::palette::QUICK_HINT;
         let root = self.workspace.root().to_path_buf();
         let home = self.home.clone();
         // A file as the list writes it: from the folder, or from home when it's outside.
@@ -34990,7 +35033,7 @@ impl App {
         };
         // The files last looked at come first, the one before this at the top, so Ctrl+P
         // and Enter goes back to it. The walk leaves them out of what it lists after.
-        let recent = self.recent_files();
+        let recent = self.recent_files(here);
         let mut items = Vec::new();
         if !recent.is_empty() {
             items.push(Item::Header(RECENTLY_OPENED.into()));
@@ -35001,10 +35044,6 @@ impl App {
         let mut palette = Palette::asking(items, hint);
         palette.quick = true;
         palette.status = Some("0 files…".to_string());
-        self.view.overlay = Overlay::Palette(palette);
-        if let Some(old) = self.finding.take() {
-            old.stop.store(true, Ordering::Relaxed);
-        }
         let (send, found) = crate::wake::channel();
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();
@@ -35029,16 +35068,17 @@ impl App {
             });
             let _ = send.send(batch);
         });
-        self.finding = Some(Finding {
+        let mut finding = Some(Finding {
             found,
             stop,
             count: 0,
         });
         let until = std::time::Instant::now() + self.finding_wait;
-        while self.finding.is_some() && std::time::Instant::now() < until {
-            self.poll_finding();
+        while finding.is_some() && std::time::Instant::now() < until {
+            Self::advance_quick(&mut finding, &mut palette);
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
+        (palette, finding)
     }
 
     /// Takes what the walk found since last time into Quick Open.
@@ -35050,6 +35090,13 @@ impl App {
         let Overlay::Palette(palette) = &mut self.view.overlay else {
             finding.stop.store(true, Ordering::Relaxed);
             self.finding = None;
+            return false;
+        };
+        Self::advance_quick(&mut self.finding, palette)
+    }
+
+    fn advance_quick(walk: &mut Option<Finding>, palette: &mut Palette) -> bool {
+        let Some(finding) = walk.as_mut() else {
             return false;
         };
         let mut items = Vec::new();
@@ -35079,7 +35126,7 @@ impl App {
             None
         };
         if ended {
-            self.finding = None;
+            *walk = None;
         }
         true
     }
@@ -39864,24 +39911,35 @@ mod tests {
         assert_eq!(thousands(999), "999");
         typed(&mut app, "needle");
         let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        while app.finding.is_some() && std::time::Instant::now() < until {
+        let walking = |app: &App| {
+            app.route
+                .quick_walk()
+                .map_or_else(|| app.finding.is_some(), |w| w.0)
+        };
+        while walking(&app) && std::time::Instant::now() < until {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         let text = screen(&app).text();
         assert!(text.contains("needle.rs"), "found while typing");
         assert!(!text.contains("files…"), "and it says when it's done");
-        let Overlay::Palette(palette) = &app.view.overlay else {
-            panic!("Quick Open closed");
-        };
-        assert_eq!(palette.len(), 10_004, "every file once");
+        let count = app.route.quick_walk().map(|w| w.1).unwrap_or_else(|| {
+            let Overlay::Palette(palette) = &app.view.overlay else {
+                panic!("Quick Open closed");
+            };
+            palette.len()
+        });
+        assert_eq!(count, 10_004, "every file once");
         enter(&mut app);
         assert!(screen(&app).text().contains("fn needle()"));
 
         app.run(Command::QuickOpen);
         key(&mut app, Key::Esc);
         app.poll();
-        assert!(app.finding.is_none(), "closing it stops the walk");
+        assert!(
+            app.finding.is_none() && app.route.quick_walk().is_none(),
+            "closing it stops the walk"
+        );
     }
 
     #[test]
@@ -40014,7 +40072,9 @@ mod tests {
         typed(&mut app, "sidebar");
         press(&mut app, x + 1, f32::from(y) + 0.9);
         assert!(
-            matches!(app.view.overlay, Overlay::Palette(_)),
+            app.route
+                .window(|w| w.palette.is_open())
+                .unwrap_or(matches!(app.view.overlay, Overlay::Palette(_))),
             "a press in the panel and off the list leaves it open"
         );
         key(&mut app, Key::Esc);
@@ -40080,6 +40140,17 @@ mod tests {
         };
         // Where the caret is: the file, and its line and column from one.
         let at = |app: &App| {
+            if let Some((id, (line, column))) = app
+                .route
+                .window(|w| (w.active().unwrap(), w.panes[w.focus].view().caret))
+            {
+                let file = app.state_buffer(id).unwrap().path().unwrap();
+                return (
+                    file.file_name().unwrap().to_string_lossy().into_owned(),
+                    line as usize + 1,
+                    column + 1,
+                );
+            }
             let editor = &app.editors[app.active()];
             let rope = editor.buffer.rope();
             let head = editor.selections.primary().head;
@@ -40097,15 +40168,24 @@ mod tests {
                 head - rope.line_to_char(line) + 1,
             )
         };
-        let query = |app: &App| match &app.view.overlay {
-            Overlay::Palette(palette) => palette.query.clone(),
-            _ => panic!("Quick Open isn't open"),
+        let query = |app: &App| {
+            app.route
+                .window(|w| w.palette.field().expect("Quick Open").clone())
+                .unwrap_or_else(|| match &app.view.overlay {
+                    Overlay::Palette(palette) => palette.query.clone(),
+                    _ => panic!("Quick Open isn't open"),
+                })
         };
         // The first row of the list, under the field and the air.
         let first = |app: &App| {
             let grid = screen(app);
             let (_, field) = find(&grid, "⌕");
-            grid.row_text(field + 2).trim().to_string()
+            let area = Palette::area(grid.area());
+            (area.x..area.right())
+                .map(|x| grid.cell(x, field + 2).symbol.as_str())
+                .collect::<String>()
+                .trim()
+                .to_string()
         };
 
         // Pasted by the terminal, as a chat writes a place, with the line break it was
@@ -40122,7 +40202,10 @@ mod tests {
 
         // Ctrl+V, with what Cellix last copied: a line of a file that names a path.
         fs::write(root.join("said.txt"), "see (src/lib.rs:2).\n").unwrap();
-        app.open(&root.join("said.txt")).unwrap();
+        app.run(Command::QuickOpen);
+        typed(&mut app, "said.txt");
+        enter(&mut app);
+        assert!(screen(&app).text().contains("see (src/lib.rs:2)."));
         app.run(Command::SelectAll);
         app.run(Command::Copy);
         app.run(Command::QuickOpen);
@@ -40213,23 +40296,36 @@ mod tests {
                 },
             }));
         };
+        if app.route.enabled() {
+            let _ = screen(&app);
+            app.route.focus_program();
+        }
+        let focused = |app: &App| {
+            app.route
+                .window(|w| w.side.focused)
+                .unwrap_or(app.dock.focused)
+        };
+        let opened = |app: &App| {
+            app.route
+                .window(|w| w.palette.is_open())
+                .unwrap_or(matches!(app.view.overlay, Overlay::Palette(_)))
+        };
+        assert!(focused(&app));
         ctrl_p(&mut app);
-        assert!(
-            matches!(app.view.overlay, Overlay::Palette(_)),
-            "Quick Open"
-        );
+        assert!(opened(&app), "Quick Open");
         // Esc leaves the keyboard where it was.
         key(&mut app, Key::Esc);
-        assert!(matches!(app.view.overlay, Overlay::None) && app.dock.focused);
+        assert!(!opened(&app) && focused(&app));
         ctrl_p(&mut app);
         typed(&mut app, "src/lib.rs:1");
         enter(&mut app);
         assert!(screen(&app).text().contains("pub fn x()"));
-        assert!(!app.dock.focused, "the keyboard is in the file");
+        assert!(!focused(&app), "the keyboard is in the file");
         typed(&mut app, "// ");
         assert!(app.active_text().unwrap().starts_with("// pub fn x()"));
         // Other keys still reach the program: Ctrl+L is the shell's, not Go to Line.
         app.dock.focused = true;
+        app.route.focus_program();
         app.handle(Event::Key(KeyEvent {
             key: Key::Char('l'),
             mods: Mods {
@@ -40237,7 +40333,7 @@ mod tests {
                 ..Mods::default()
             },
         }));
-        assert!(matches!(app.view.overlay, Overlay::None));
+        assert!(!opened(&app) && matches!(app.view.overlay, Overlay::None));
     }
 
     /// Twelve rows were drawn and nothing moved them: the thirteenth match could be picked
@@ -40377,9 +40473,13 @@ mod tests {
         let (dir, mut app) = project();
         // A file in front, for Go to Line to be among the commands.
         app.open(&dir.path().join("beta.rs")).unwrap();
-        let query = |app: &App| match &app.view.overlay {
-            Overlay::Palette(palette) => palette.query.clone(),
-            _ => panic!("the palette closed"),
+        let query = |app: &App| {
+            app.route
+                .window(|w| w.palette.field().expect("the palette closed").clone())
+                .unwrap_or_else(|| match &app.view.overlay {
+                    Overlay::Palette(palette) => palette.query.clone(),
+                    _ => panic!("the palette closed"),
+                })
         };
         let with = |app: &mut App, key: Key, mods: Mods| {
             app.handle(Event::Key(KeyEvent { key, mods }));
@@ -40436,9 +40536,17 @@ mod tests {
         assert_eq!(query(&app), "> go into lines");
         // A press on the air under the field leaves it open too, and one outside closes it.
         app.handle(mouse(MouseKind::Left, x, y + 1));
-        assert!(matches!(app.view.overlay, Overlay::Palette(_)));
+        assert!(
+            app.route
+                .window(|w| w.palette.is_open())
+                .unwrap_or(matches!(app.view.overlay, Overlay::Palette(_)))
+        );
         app.handle(mouse(MouseKind::Left, 2, y));
-        assert!(matches!(app.view.overlay, Overlay::None));
+        assert!(
+            app.route
+                .window(|w| !w.palette.is_open())
+                .unwrap_or(matches!(app.view.overlay, Overlay::None))
+        );
 
         // A group's name is not a row to pick: a press on it leaves the list as it was.
         fs::write(
@@ -40451,7 +40559,9 @@ mod tests {
         let (x, y) = find(&grid, "MAKE");
         app.handle(mouse(MouseKind::Left, x + 1, y));
         assert!(
-            matches!(app.view.overlay, Overlay::Palette(_)),
+            app.route
+                .window(|w| w.palette.is_open())
+                .unwrap_or(matches!(app.view.overlay, Overlay::Palette(_))),
             "still open"
         );
         key(&mut app, Key::Esc);
@@ -40552,10 +40662,15 @@ mod tests {
         // The rows of the list, as they're shown inside the panel.
         let rows = |app: &App| -> Vec<String> {
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.view.overlay else {
-                panic!("Quick Open isn't open");
-            };
-            let area = palette.shown(grid.area());
+            let area = app
+                .route
+                .window(|w| w.palette.bounds(grid.area()).expect("Quick Open"))
+                .unwrap_or_else(|| {
+                    let Overlay::Palette(palette) = &app.view.overlay else {
+                        panic!("Quick Open isn't open");
+                    };
+                    palette.shown(grid.area())
+                });
             let row = |y: u16| -> String {
                 let cells = (area.x + 1..area.right() - 1).map(|x| grid.cell(x, y));
                 let text: String = cells.map(|cell| cell.symbol.as_str()).collect();
@@ -40603,7 +40718,12 @@ mod tests {
         app.run(Command::QuickOpen);
         typed(&mut app, "alpha");
         let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while app.finding.is_some() && std::time::Instant::now() < until {
+        let walking = |app: &App| {
+            app.route
+                .quick_walk()
+                .map_or_else(|| app.finding.is_some(), |w| w.0)
+        };
+        while walking(&app) && std::time::Instant::now() < until {
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -41209,10 +41329,15 @@ mod tests {
         // What the panel shows, without what's behind it.
         let panel = |app: &App| -> String {
             let grid = screen(app);
-            let Overlay::Palette(palette) = &app.view.overlay else {
-                panic!("Quick Open isn't open");
-            };
-            let area = palette.shown(grid.area());
+            let area = app
+                .route
+                .window(|w| w.palette.bounds(grid.area()).expect("Quick Open"))
+                .unwrap_or_else(|| {
+                    let Overlay::Palette(palette) = &app.view.overlay else {
+                        panic!("Quick Open isn't open");
+                    };
+                    palette.shown(grid.area())
+                });
             let row = |y: u16| -> String {
                 let cells = (area.x..area.right()).map(|x| grid.cell(x, y));
                 cells.map(|cell| cell.symbol.as_str()).collect()
@@ -75710,6 +75835,9 @@ while True:
     }
 
     fn line_of_caret(app: &App) -> usize {
+        if let Some(line) = app.route.window(|w| w.panes[w.focus].view().caret.0) {
+            return line as usize;
+        }
         let editor = &app.editors[app.active()];
         editor
             .buffer
@@ -75751,13 +75879,17 @@ while True:
         // Typing narrows the list, and the file moves to the symbol picked out.
         typed(&mut app, "far");
         assert_eq!(line_of_caret(&app), 68);
-        let editor = &app.editors[app.active()];
-        assert!(editor.top() > 0, "scrolled to it");
-        assert_eq!(editor.selected_text().as_deref(), Some("far_away"));
+        let top = |a: &App| {
+            a.route
+                .window(|w| w.panes[w.focus].view().top as usize)
+                .unwrap_or_else(|| a.editors[a.active()].top())
+        };
+        assert!(top(&app) > 0, "scrolled to it");
+        assert_eq!(app.selected_text().as_deref(), Some("far_away"));
         // Esc puts the file back as it was.
         key(&mut app, Key::Esc);
         assert_eq!(line_of_caret(&app), 0);
-        assert_eq!(app.editors[app.active()].top(), 0);
+        assert_eq!(top(&app), 0);
         // Enter goes there, and going back returns to where it started.
         app.run(Command::GoToSymbol);
         wait(&mut app, |a| screen(a).text().contains("functions (3)"));
@@ -75766,9 +75898,13 @@ while True:
         assert_eq!(line_of_caret(&app), 2, "previewing limit");
         typed(&mut app, "far");
         enter(&mut app);
-        assert!(matches!(app.view.overlay, Overlay::None));
+        assert!(
+            app.route
+                .window(|w| !w.palette.is_open())
+                .unwrap_or(matches!(app.view.overlay, Overlay::None))
+        );
         assert_eq!(line_of_caret(&app), 68);
-        assert!(app.editors[app.active()].selected_text().is_none());
+        assert!(app.selected_text().is_none());
         app.run(Command::GoBack);
         assert_eq!(line_of_caret(&app), 0);
     }
@@ -75815,19 +75951,28 @@ while True:
         let (_, there) = find(&grid, "jobs.rs  2");
         assert!(grid.row_text(there).contains("push_job"), "{}", grid.text());
         // Picking one opens its file there.
-        for _ in 0..4 {
-            let on_push = matches!(
-                &app.view.overlay,
-                Overlay::Palette(p) if matches!(p.current(), Some(Item::Symbol(s)) if s.name == "push")
-            );
-            if on_push {
-                break;
+        if app.route.enabled() {
+            let (x, y) = find(&grid, "queue.rs  6");
+            click(&mut app, x, y);
+        } else {
+            for _ in 0..4 {
+                let on_push = matches!(
+                    &app.view.overlay,
+                    Overlay::Palette(p) if matches!(p.current(), Some(Item::Symbol(s)) if s.name == "push")
+                );
+                if on_push {
+                    break;
+                }
+                key(&mut app, Key::Down);
             }
-            key(&mut app, Key::Down);
+            enter(&mut app);
         }
-        enter(&mut app);
-        let editor = &app.editors[app.active()];
-        assert!(editor.buffer.path().unwrap().ends_with("queue.rs"));
+        let buffer = app
+            .route
+            .window(|w| w.active().unwrap())
+            .map(|id| app.state_buffer(id).unwrap())
+            .unwrap_or_else(|| &app.editors[app.active()].buffer);
+        assert!(buffer.path().unwrap().ends_with("queue.rs"));
         assert_eq!(line_of_caret(&app), 5);
         // # in Quick Open is the same list.
         app.run(Command::QuickOpen);

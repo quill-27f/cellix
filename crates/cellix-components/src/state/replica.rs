@@ -585,6 +585,9 @@ pub struct Replica {
     pub comments: Option<cellix_wire::comments::Shown>,
 }
 
+/// The picking action, its document and any one-based line and column.
+pub type QuickPick = (u64, ObjectId, Option<(u32, u32)>);
+
 /// What a batch changed, for the window to redraw and to watch again.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Applied {
@@ -603,6 +606,8 @@ pub struct Applied {
     pub programs: Vec<ObjectId>,
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
+    pub quick_list: Option<cellix_wire::state::QuickList>,
+    pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
     pub reviewers: Option<cellix_wire::state::Reviewers>,
     pub worktree: Option<cellix_wire::state::WorktreeInfo>,
@@ -1192,6 +1197,10 @@ impl Replica {
                     }
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
+                Change::QuickList(list) => applied.quick_list = Some(list),
+                Change::QuickPicked { serial, id, place } => {
+                    applied.quick_picked = Some((serial, id, place))
+                }
                 Change::Words(words) => applied.words = Some(words),
                 Change::Reviewers(menu) => applied.reviewers = Some(menu),
                 Change::Worktree(info) => applied.worktree = Some(info),

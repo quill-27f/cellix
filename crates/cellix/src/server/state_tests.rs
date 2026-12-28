@@ -2452,3 +2452,245 @@ fn state_typing_undo_stops_between_windows_and_at_the_saved_text() {
         saved
     );
 }
+
+#[test]
+fn state_quick_open_keeps_typeahead_and_dismissal_in_their_own_windows() {
+    let (dir, mut core) = two_files();
+    std::fs::write(dir.path().join("picked.txt"), "alpha\nbravo\ncharlie\n").unwrap();
+    let mut a = StateClient::attach(&mut core, (106, 30));
+    let mut b = StateClient::attach(&mut core, (106, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let other = b.state.window.active();
+    // Enter and Esc reach the clients before either search has an answer.
+    a.key(Key::Char('p'), true);
+    a.typed("picked:2:4");
+    a.key(Key::Enter, false);
+    b.key(Key::Char('p'), true);
+    b.typed("other");
+    b.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let id = a.state.window.active().unwrap();
+    assert_eq!(
+        core.app().state_buffer(id).unwrap().text(),
+        "alpha\nbravo\ncharlie\n"
+    );
+    assert_eq!(a.state.window.panes[0].view().caret, (1, 3));
+    assert_eq!(b.state.window.active(), other);
+    assert!(!b.state.window.palette.is_open());
+    assert!(!a.state.window.palette.is_open());
+    // Each sees its own query and can pick from it by mouse.
+    a.key(Key::Char('p'), true);
+    a.typed("notes");
+    b.key(Key::Char('p'), true);
+    b.typed("picked");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(a.state.window.palette.field().unwrap().text(), "notes");
+    assert_eq!(b.state.window.palette.field().unwrap().text(), "picked");
+    let area = b.state.window.palette.bounds(b.grid.area()).unwrap();
+    let y = (area.y + 2..area.bottom())
+        .find(|&y| b.grid.row_text(y).contains("picked.txt"))
+        .unwrap();
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        b.input(Input::Mouse {
+            kind,
+            x: f32::from(area.x + 6),
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(b.state.window.active(), Some(id));
+    assert!(!b.state.window.palette.is_open());
+    assert!(a.state.window.palette.is_open());
+    assert_eq!(a.state.window.panes[0].view().caret, (1, 3));
+}
+
+#[test]
+fn state_quick_open_pages_results_and_rejects_an_old_or_unseen_pick() {
+    use cellix_wire::state::{Action, Quick, QuickRow, SHELL};
+    let (dir, mut core) = two_files();
+    for n in 0..165 {
+        std::fs::write(dir.path().join(format!("chapter{n:03}.txt")), n.to_string()).unwrap();
+    }
+    let mut a = StateClient::attach(&mut core, (105, 26));
+    settle(&mut core, &mut [&mut a]);
+    let initial = a.state.window.active();
+    a.key(Key::Char('p'), true);
+    a.typed("chapter");
+    settle_until(&mut core, &mut [&mut a], |cs| {
+        cs[0]
+            .quick_lists
+            .last()
+            .is_some_and(|l| l.query == "chapter" && !l.walking)
+    });
+    let lists = |a: &StateClient| {
+        a.quick_lists
+            .iter()
+            .filter(|l| l.query == "chapter")
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let first = lists(&a).pop().unwrap();
+    assert!(first.more);
+    let QuickRow::File { token, .. } = first.rows[0] else {
+        panic!()
+    };
+    for _ in 0..20 {
+        a.key(Key::PageDown, false);
+        settle(&mut core, &mut [&mut a]);
+        if lists(&a).iter().any(|page| page.from > 0) {
+            break;
+        }
+    }
+    let pages = lists(&a);
+    assert!(pages.iter().all(|l| l.rows.len() <= 128));
+    let last = pages.last().unwrap();
+    assert_eq!(last.from as usize + last.rows.len(), 165);
+    assert!(!last.more);
+    let send = |a: &mut StateClient, search, token| {
+        let out = a.state.window.act_on(
+            &a.state.replica,
+            SHELL,
+            Action::Quick(Quick::Pick { search, token }),
+        );
+        a.out(out);
+    };
+    send(&mut a, first.search, u32::MAX);
+    a.typed("16");
+    send(&mut a, first.search, token);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.active(), initial);
+    assert_eq!(a.state.replica.shell.tabs.len(), 2);
+    assert!(a.state.window.palette.is_open());
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    assert!(
+        core.app()
+            .state_buffer(id)
+            .unwrap()
+            .text()
+            .starts_with("16")
+    );
+}
+
+#[test]
+fn state_quick_open_never_asks_an_older_server_for_matches() {
+    let (_dir, mut core) = two_files();
+    let mut old = StateClient::attach_at(&mut core, (110, 24), cellix_wire::state::QUICK_SINCE - 1);
+    settle(&mut core, &mut [&mut old]);
+    // The test server itself advertises today's version on Start.
+    old.state.replica.minor = cellix_wire::state::QUICK_SINCE - 1;
+    let sent = old.up;
+    old.key(Key::Char('p'), true);
+    settle(&mut core, &mut [&mut old]);
+    assert_eq!(sent, old.up);
+    assert_eq!(
+        old.state.window.said.as_deref(),
+        Some("Update the server to use Quick Open")
+    );
+    assert!(!old.state.window.palette.is_open());
+    assert!(!old.grid.text().contains("Search files,"));
+    assert!(!old.grid.text().contains("Not something this server does"));
+}
+
+#[test]
+fn state_quick_open_clamps_a_pasted_position_to_the_files_character_boundaries() {
+    let (dir, mut core) = two_files();
+    std::fs::write(dir.path().join("end.txt"), "one\né石").unwrap();
+    let mut a = StateClient::attach(&mut core, (106, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Char('p'), true);
+    let out = a
+        .state
+        .paste("end.txt:999999999:1000\n", &cellix_render::CellMeasure);
+    a.out(out);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.panes[0].view().caret, (1, 2));
+    a.typed("!");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        core.app()
+            .state_buffer(a.state.window.active().unwrap())
+            .unwrap()
+            .text(),
+        "one\né石!"
+    );
+}
+
+#[test]
+fn state_quick_open_can_focus_an_existing_agent_without_starting_another() {
+    let (_dir, mut core) = two_files();
+    core.app_mut().start_stand_in("Codex", "cat");
+    let id = core.app().state_shell().programs[0].id;
+    let mut a = StateClient::attach(&mut core, (140, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.state.window.side.put_away();
+    a.key(Key::Char('p'), true);
+    a.typed(">list agents");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Find a running agent"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(a.grid.text().contains("Codex"), "{}", a.grid.text());
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.side.active, Some(id));
+    assert!(a.state.window.side.open && a.state.window.side.focused);
+    assert_eq!(core.app().state_shell().programs.len(), 1);
+}
+
+#[test]
+fn state_quick_open_borrows_focus_from_search_and_gives_it_back_on_escape() {
+    use cellix_render::{FontMeasure, Measure, Paint, UNIT};
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (124, 32));
+    settle(&mut core, &mut [&mut a]);
+    let measure: std::rc::Rc<dyn Measure> =
+        std::rc::Rc::new(FontMeasure::new(19, 56).with_type_row(40));
+    let focused = |a: &mut StateClient| {
+        a.state.draw(&mut a.grid, &measure);
+        let focus = a.state.window.theme.focus;
+        a.grid
+            .paint
+            .iter()
+            .filter_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    border: Some(c),
+                    ..
+                } if *c == focus => Some((bounds.x, bounds.h)),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    a.input(Input::Key {
+        key: Key::Char('f'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.typed("two");
+    settle(&mut core, &mut [&mut a]);
+    let search = focused(&mut a);
+    assert_eq!(search.len(), 1, "{search:?}");
+    a.key(Key::Char('p'), true);
+    settle(&mut core, &mut [&mut a]);
+    let quick = focused(&mut a);
+    assert_eq!(quick.len(), 1, "{quick:?}");
+    assert!(quick[0].0 > search[0].0);
+    assert_eq!(quick[0].1, UNIT, "a padded row keeps room inside the field");
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(focused(&mut a), search);
+    a.typed("!");
+    assert!(a.grid.text().contains("two!"), "{}", a.grid.text());
+}
