@@ -3342,6 +3342,8 @@ def remote_scenes(scratch):
         ("r0-remote-pick", first, "ok", None),
         ("r1-remote-page", read_it, "ok", None),
         ("r1-remote-page-light", read_it, "ok", None),
+        ("r1-remote-narrow", [["until", "From team-docs"], ["until", "Sync"]], "ok", {"is": "draft"}),
+        ("r1-remote-compact", [["until", "Queue service"], ["wait", 0.6]], "ok", {"is": "draft"}),
         ("r2-remote-polish", [*comments, ["click", *ON("Polish")], ["until", "Use This"], ["wait", 0.8]],
          "ok", {"is": "draft"}),
         ("r3-remote-posting", [*comments, ["click", *ON("Post to Doc")], ["until", "Posting to the doc"],
@@ -3409,7 +3411,8 @@ def remote_scenes(scratch):
         extra = {"background": "eff1f5"} if name.endswith("-light") else {}
         # A fresh cache has no restored tabs. Open the seeded doc explicitly.
         files = [doc_file] if state is not None else []
-        shoot(name, steps, *files, size="170x46", env=env, cellix=state is not None, **extra)
+        size = {"r1-remote-narrow": "94x36", "r1-remote-compact": "64x34"}.get(name, "170x46")
+        shoot(name, steps, *files, size=size, env=env, cellix=state is not None, **extra)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)
         # The server picked is kept machine-wide, in the throwaway home: each scene asks anew.

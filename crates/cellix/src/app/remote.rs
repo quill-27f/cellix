@@ -29,9 +29,7 @@ pub(super) enum Fixed {
 /// Codex and Gemini CLI would each need their own way to allow one server's tools only.
 const READER: Cli = Cli::Claude;
 /// The strip's buttons, from its right end: the menu with End Review, then these.
-pub(super) const SYNC: &str = "Sync";
-pub(super) const OPEN_IN_BROWSER: &str = "Open in Browser";
-const STRIP_MENU: &str = "\u{22ef}";
+use cellix_components::remote::{OPEN_IN_BROWSER, SYNC};
 
 /// A read of a doc under way: its link and folder, the server it's read through, and whether
 /// it's a Sync of one already here.
@@ -854,141 +852,27 @@ impl App {
         }
     }
 
-    /// The strip's buttons, each its words, its cells and the column it starts at, from the
-    /// left: Sync, Open in Browser and the menu, the last a column short of the sheet's end.
-    pub(super) fn remote_strip_buttons(&self) -> Vec<(&'static str, String, u16)> {
-        let main = self.main_area();
-        let mut end = main.right().saturating_sub(1);
-        let mut placed = Vec::new();
-        for label in [STRIP_MENU, OPEN_IN_BROWSER, SYNC] {
-            let cells = measures::button_cells(label, &*self.view.measure);
-            let x = end.saturating_sub(cells.chars().count() as u16);
-            placed.push((label, cells, x));
-            end = x.saturating_sub(BUTTON_GAP);
-        }
-        placed.reverse();
-        placed
-    }
-
-    /// The strip under the tabs of a remote doc: where it's from and who read it, its
-    /// version, when it was synced and how many comments are others', then its buttons.
+    /// The remote doc's strip is shared with state windows.
     pub(super) fn draw_remote_strip(&self, grid: &mut Grid) -> bool {
         let Some((_, meta)) = self.remote_in_view().filter(|_| self.chrome_rows() == 2) else {
             return false;
         };
         let main = self.main_area();
-        let theme = &self.view.theme;
-        let style = theme.breadcrumb;
-        let y = 1;
-        grid.fill(Rect::new(main.x, y, main.w, 1), style);
-        let buttons = self.remote_strip_buttons();
-        let end = buttons
-            .first()
-            .map_or(main.right(), |(_, _, x)| x.saturating_sub(2));
-        // The cloud's left edge under the tab's.
-        let mut x = main.x as f32 + 1.05;
-        if !self.view.measure.in_cells() {
-            let size = 0.62;
-            let across = size * 2.0;
-            grid.paint.push(cellix_render::Paint::Icon {
-                bounds: Bounds::cells(x, f32::from(y) + (1.0 - size) / 2.0, across, size),
-                icon: Icon::Cloud,
-                color: theme.status.fg,
-            });
-            x += across + 0.6;
-        } else {
-            x += 0.45;
+        cellix_components::remote::Strip {
+            server: &meta.server,
+            reader: READER.name(),
+            version: &meta.version,
+            synced: meta.synced,
+            others: meta.others,
+            syncing: self.remote.reading.as_ref().is_some_and(|r| r.sync),
         }
-        let from = format!("From {}, read by {}", meta.server, READER.name());
-        let strong = Style {
-            fg: theme.text.fg,
-            ..style
-        };
-        let after = grid.label_at(x, x.floor() as u16, y, &from, strong, end, 90);
-        let ago = crate::threads::age(meta.synced, cellix_review::threads::now());
-        let version = (!meta.version.is_empty()).then(|| format!("version {}", meta.version));
-        let synced = ago.map(|ago| {
-            if ago == "now" {
-                "synced just now".to_string()
-            } else {
-                format!("synced {ago} ago")
-            }
-        });
-        let others = Some(match meta.others {
-            1 => "1 comment from others".to_string(),
-            n => format!("{n} comments from others"),
-        });
-        let quiet = Style {
-            fg: theme.status.fg,
-            ..style
-        };
-        let font = cellix_render::Font {
-            size: 90,
-            ..cellix_render::Font::default()
-        };
-        // Two columns after the words as they're painted, which are narrower than their
-        // cells: placed by the cells, the rest had no room beside Sync.
-        let at = x + self.view.measure.width(&from, font) + 2.0;
-        let cell = (after + 2).min(end);
-        // As many of them as fit whole: the version goes first, then the count of others'
-        // comments, which the Comments pane says too; when it was synced, beside Sync, stays.
-        // Cut, "version 12" read "vers".
-        let room = f32::from(end) - at;
-        let mut parts = [version, synced, others];
-        let joined = |parts: &[Option<String>; 3]| {
-            parts
-                .iter()
-                .flatten()
-                .cloned()
-                .collect::<Vec<_>>()
-                .join(" \u{b7} ")
-        };
-        for drop in [0, 2, 1] {
-            if self.view.measure.width(&joined(&parts), font) <= room {
-                break;
-            }
-            parts[drop] = None;
-        }
-        grid.label_at(at, cell, y, &joined(&parts), quiet, end, 90);
-        // Its buttons quiet words, as a card's are, washed only under the pointer; the menu
-        // its mark, as the toolbar's are.
-        for (label, cells, x) in buttons {
-            let width = cells.chars().count() as u16;
-            let behind = grid.cell(x, y).style.bg;
-            let on_it = self
-                .view
-                .hover
-                .is_some_and(|h| h.1 == y && h.0 >= x && h.0 < x + width);
-            let fill = if on_it {
-                theme.secondary(behind, false)
-            } else {
-                behind
-            };
-            let words = Style {
-                fg: theme.text.fg,
-                bg: fill,
-                ..style
-            };
-            let busy = label == SYNC && self.remote.reading.as_ref().is_some_and(|r| r.sync);
-            let label = if busy { "Syncing" } else { label };
-            if label == STRIP_MENU && !self.view.measure.in_cells() {
-                grid.button(x, y, &cells, "", fill, words);
-                let spot = Rect::new(x, y, width, 1);
-                crate::toolbar::draw_icon(grid, (Icon::More, 0.6), spot, theme.text.fg, words);
-            } else {
-                grid.button(x, y, &cells, label, fill, words);
-            }
-        }
-        // A line under it, as under the tabs, where rows have room for one.
-        if !self.view.measure.in_cells() {
-            let line = Bounds::cells(
-                f32::from(main.x),
-                f32::from(y) + 1.0,
-                f32::from(main.w),
-                0.0,
-            );
-            grid.hairline(line, theme.border);
-        }
+        .draw(
+            grid,
+            Rect::new(main.x, 1, main.w, 1),
+            self.view.hover,
+            &*self.view.measure,
+            &self.view.theme,
+        );
         true
     }
 
@@ -997,8 +881,7 @@ impl App {
         let Some((slug, _)) = self.remote_in_view() else {
             return false;
         };
-        let pressed = self
-            .remote_strip_buttons()
+        let pressed = cellix_components::remote::buttons(self.main_area(), &*self.view.measure)
             .into_iter()
             .find(|(_, cells, at)| x >= *at && x < at + cells.chars().count() as u16);
         match pressed.map(|(label, _, at)| (label, at)) {

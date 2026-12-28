@@ -28056,5 +28056,12 @@
     "title": "Direct clipboard commands use the draft while the document retains its own selection (#450)",
     "test": "direct_edit_commands_stay_in_a_new_state_comment_while_the_file_has_a_selection",
     "passes": true
+  },
+  {
+    "id": "remote-strip-widths",
+    "milestone": 17,
+    "title": "Keep each remote document button and its hit target inside the pane on narrow screens (#451)",
+    "test": "the_remote_strip_keeps_every_button_inside_its_pane_at_each_width",
+    "passes": true
   }
 ]

@@ -4723,6 +4723,12 @@
     "'he weghscome roma ofm x versm ary sore:' left of a line": 1,
     "'he weghscome roma ofm x versm ary sore:' right of a line": 1
   },
+  "r1-remote-compact": {
+    "ink at 64x192 right of a line": 0
+  },
+  "r1-remote-narrow": {
+    "'•' right of a line": 0
+  },
   "r1-remote-page": {
     "ink at 640x256 right of a line": 0
   },
@@ -4762,21 +4768,22 @@
   "r8-remote-post-all": {
     "'Cpactys evewedw eky orte' left of a line": 0,
     "'ly' right of a line": 0,
-    "'rst holiday week' right of a line": 4,
+    "'st holiday week' right of a line": 4,
     "'t year's growth on the same week, rounded up.' right of a line": 0,
-    "'· 9 min · #6' right of a line": 0
+    "'· 8 min · #6' right of a line": 0
   },
   "r8-remote-post-all-light": {
     "'Cpactys evewedw eky orte' left of a line": 0,
     "'ly' right of a line": 0,
-    "'rst holiday week' right of a line": 4,
+    "'st holiday week' right of a line": 4,
     "'t year's growth on the same week, rounded up.' right of a line": 0,
-    "'· 9 min · #6' right of a line": 0
+    "'· 8 min · #6' right of a line": 0
   },
   "r9-remote-reply": {
     "'•' right of a line": 0
   },
   "r9-remote-reply-light": {
+    "'Posted 6 min' above a line": 5,
     "'•' right of a line": 0
   },
   "s1-page-drag-scroll": {
