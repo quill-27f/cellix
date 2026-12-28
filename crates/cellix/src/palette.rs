@@ -1251,7 +1251,9 @@ impl Palette {
     }
 }
 
-pub use cellix_components::palette::{Input, input, input_press};
+#[cfg(test)]
+pub use cellix_components::palette::input;
+pub use cellix_components::palette::{Input, input_press};
 pub use cellix_components::sidebar::title as sidebar_title;
 pub use cellix_components::sidebar::{SECTION_SIZE, section_heading};
 

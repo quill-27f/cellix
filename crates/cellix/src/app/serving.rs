@@ -579,9 +579,13 @@ impl App {
 
     /// What the workspace asks of the client's workspaces, which only a client can do.
     pub(crate) fn take_workspace_ask(&mut self) -> Option<cellix_wire::WorkspaceAsk> {
+        self.workspace_request.take().map(Self::workspace_ask)
+    }
+
+    pub(crate) fn workspace_ask(request: WorkspaceRequest) -> cellix_wire::WorkspaceAsk {
         use cellix_wire::{AboveTab, WorkspaceAsk as Ask};
         let path = |p: PathBuf| p.display().to_string();
-        Some(match self.workspace_request.take()? {
+        match request {
             WorkspaceRequest::Open(p) => Ask::Open(path(p)),
             WorkspaceRequest::SetupHarness(p) => Ask::SetupHarness(path(p)),
             WorkspaceRequest::AdoptHarness(p) => Ask::AdoptHarness(path(p)),
@@ -601,7 +605,7 @@ impl App {
                 crate::above::Tab::Notifications => AboveTab::Notifications,
                 crate::above::Tab::Machine => AboveTab::Machine,
             }),
-        })
+        }
     }
 
     /// Files copied on the client's machine and pasted or dropped here, whole: each is kept

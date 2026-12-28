@@ -41,6 +41,7 @@ mod side;
 mod suggesting;
 mod tree;
 mod typing;
+mod worktree;
 mod wrapped;
 
 use std::collections::HashMap;
@@ -248,6 +249,7 @@ pub struct Window {
     /// The Settings page, while it's open in this window (1.37).
     pub settings: Option<SettingsPart>,
     runner: Option<Box<settings::Runner>>,
+    worktree: Option<Box<worktree::Draft>>,
     plan: plan::Bar,
     asking_reviewers: Option<u64>,
     setting_up_reviewers: Option<u64>,
@@ -308,6 +310,7 @@ pub struct Kept {
     writing: Option<comments::Writing>,
     todo: Option<Box<comments::Linked>>,
     runner: Option<Box<settings::Runner>>,
+    worktree: Option<Box<worktree::Draft>>,
     focus: usize,
     panes: Vec<KeptPane>,
 }
@@ -376,6 +379,7 @@ impl Window {
             suggesting: None,
             settings: None,
             runner: None,
+            worktree: None,
             plan: Default::default(),
             asking_reviewers: None,
             setting_up_reviewers: None,
@@ -437,6 +441,10 @@ impl Window {
             })
             .collect();
         Kept {
+            worktree: self.worktree.clone().map(|mut draft| {
+                draft.disconnect();
+                draft
+            }),
             runner: self
                 .runner
                 .as_deref()
@@ -467,6 +475,7 @@ impl Window {
             .collect();
         window.focus = kept.focus.min(window.panes.len() - 1);
         window.runner = kept.runner.clone();
+        window.worktree = kept.worktree.clone();
         if let Some(todo) = kept.todo.clone() {
             window.side.show(side::Panel::Comments, true);
             window.comments.todo = Some(todo);
@@ -734,6 +743,7 @@ impl Window {
         }
         self.take_setup(replica, applied.setup);
         self.take_review(replica, applied);
+        self.take_worktree(applied);
         if applied.snapshot || self.over() != Some(Over::Review) {
             self.reviewers = None;
             if matches!(
@@ -949,7 +959,7 @@ impl Window {
                 self.setting_up_reviewers = None;
             }
         }
-        if self.runner_reply(reply) {
+        if self.worktree_reply(reply) || self.runner_reply(reply) {
             // The form already shows any refusal beside its fields.
             return;
         }
@@ -1094,7 +1104,8 @@ impl Window {
             None => {}
         }
         // Nothing of Review is read while it's behind another page, or something floats over it.
-        let floats = self.editing_runner()
+        let floats = self.worktree.is_some()
+            || self.editing_runner()
             || self.comments.todo.is_some()
             || self.comments.inspecting.is_some()
             || question::asked(replica).is_some()
@@ -1338,6 +1349,7 @@ impl Window {
         self.draw_discard(grid, measure, question::asked(replica).is_none());
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
         self.draw_runner(grid, measure);
+        self.draw_worktree(grid, measure);
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
         let screen = self.question_screen(replica, Rect::new(0, 0, w, h));
@@ -1364,7 +1376,7 @@ impl Window {
         {
             return Pointer::Default;
         }
-        if self.editing_runner() || self.comments.todo.is_some() {
+        if self.worktree.is_some() || self.editing_runner() || self.comments.todo.is_some() {
             return Pointer::Default;
         }
         if self.comments.inspecting.is_some() {
@@ -1529,6 +1541,9 @@ impl Window {
         if self.comments.inspecting.is_some() || question::asked(replica).is_some() {
             return Vec::new();
         }
+        if self.worktree.is_some() {
+            return self.worktree_input(replica, &Input::Text(text.to_owned()), measure);
+        }
         if self.editing_runner() {
             return self.runner_input(replica, &Input::Text(text.to_owned()), measure);
         }
@@ -1643,6 +1658,9 @@ impl Window {
         }
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
+        }
+        if self.worktree.is_some() {
+            return self.worktree_input(replica, input, measure);
         }
         if self.editing_runner() {
             return self.runner_input(replica, input, measure);
@@ -2209,6 +2227,7 @@ impl Window {
                 self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
                 self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
                 self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
+                self.palette.worktree = replica.minor >= cellix_wire::state::WORKTREE_SINCE;
                 self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
                 self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
@@ -2267,6 +2286,7 @@ impl Window {
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
         if self.prompt.is_none()
+            && self.worktree.is_none()
             && !self.editing_runner()
             && self.comments.todo.is_none()
             && self.comments.writing.is_none()
@@ -2318,6 +2338,13 @@ impl Window {
             }
             field.run(command);
             return Some(Vec::new());
+        }
+        if self.worktree.is_some() {
+            return Some(if question::asked(replica).is_some() {
+                Vec::new()
+            } else {
+                self.worktree_command(command)
+            });
         }
         if self.editing_runner() {
             return Some(if question::asked(replica).is_some() {

@@ -2126,6 +2126,15 @@ fn polish_runs_a_runner_as_the_default_agent() {
 #[test]
 fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     let (dir, mut app) = project();
+    // Without a repository the form never opens and an absent choice proves nothing.
+    assert!(
+        std::process::Command::new("git")
+            .current_dir(dir.path())
+            .args(["init", "-q"])
+            .status()
+            .unwrap()
+            .success()
+    );
     app.agents.pretend_installed(&["claude", "codex", "gemini"]);
     // A Codex session already running, as one going keeps its tab however the switch stands.
     stand_in(dir.path());
@@ -2182,6 +2191,18 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     key(&mut app, Key::Esc);
     app.run(Command::NewWorktree);
     let shown = screen(&app).text();
+    let choices = shown
+        .lines()
+        .find(|line| line.contains("Start in it"))
+        .unwrap_or_else(|| panic!("no worktree choices: {shown}"));
+    assert!(
+        choices.contains("Claude Code") && choices.contains("Nothing"),
+        "{choices}"
+    );
+    assert!(
+        !choices.contains("Codex") && !choices.contains("Gemini"),
+        "{choices}"
+    );
     assert!(
         !shown.contains("Gemini CLI") && !shown.contains("  Codex  "),
         "not a choice in New Worktree: {shown}"
@@ -2213,6 +2234,19 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
         menu.iter().any(|l| l == "Codex") && menu.iter().any(|l| l == "Gemini CLI"),
         "{menu:?}"
     );
+    key(&mut app, Key::Esc);
+    app.run(Command::NewWorktree);
+    // When all labels cannot fit, Tab steps through the compact selector.
+    for expected in ["Claude Code", "Codex", "Gemini CLI", "Nothing"] {
+        let shown = screen(&app).text();
+        assert!(
+            shown
+                .lines()
+                .any(|line| line.contains("Start in it") && line.contains(expected)),
+            "{expected}: {shown}"
+        );
+        key(&mut app, Key::Tab);
+    }
     key(&mut app, Key::Esc);
 }
 

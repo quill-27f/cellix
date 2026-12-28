@@ -391,10 +391,10 @@
     "ink at 800x1184 above a line": 0
   },
   "14-new-worktree": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "14-new-worktree-long": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "14-worktree-menu": {
     "'fi Review Changes' left of a line": 0

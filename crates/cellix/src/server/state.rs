@@ -150,6 +150,10 @@ pub(super) struct Link {
     definitions: bool,
     add_comments: bool,
     agent_form: bool,
+    worktrees: bool,
+    worktree: Option<(u64, crate::app::WorktreeOffer)>,
+    // Send it with this link's answer. The active window can change before relay.
+    opened_worktree: Option<cellix_wire::WorkspaceAsk>,
     review_with: bool,
     reviewers: Option<ReviewOffer>,
     remote_docs: bool,
@@ -566,6 +570,7 @@ impl Link {
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
+        new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
         new.review_with = minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
@@ -626,6 +631,9 @@ impl Link {
             definitions: false,
             add_comments: false,
             agent_form: false,
+            worktrees: false,
+            worktree: None,
+            opened_worktree: None,
             review_with: false,
             reviewers: None,
             remote_docs: false,
@@ -942,6 +950,7 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        self.worktree = None;
         self.reviewers = None;
         self.resync = true;
     }
@@ -979,7 +988,7 @@ impl Link {
         let more = replies[r..].iter().map(size).sum::<usize>()
             + pending[p..].iter().map(size).sum::<usize>();
         self.counted = (replies.len(), pending.len(), bytes + more);
-        self.counted.2
+        self.counted.2 + self.opened_worktree.as_ref().map_or(0, size)
     }
 
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
@@ -1014,6 +1023,7 @@ impl Link {
         pictures.extend(self.comments.pictures.take_bitmaps());
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
+        out.extend(self.opened_worktree.take().map(ServerMsg::Workspace));
         self.counted = (0, 0, 0);
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty())
@@ -1470,6 +1480,9 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Worktree(press) if self.worktrees && id == SHELL => self
+                .worktree_press(app, act.serial, press)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::ReviewWith(press) if self.review_with && id == SHELL => self
                 .review_with_agent(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -1789,6 +1802,7 @@ impl Link {
             | Action::Plan { .. }
             | Action::Setup(_)
             | Action::Settings(_)
+            | Action::Worktree(_)
             | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }
@@ -1974,7 +1988,7 @@ impl Link {
             let range = app
                 .state_review_range()
                 .ok_or("Review with is for changes in the working tree")?;
-            let agents = app.review_agents();
+            let agents = app.available_agents();
             self.programs.pending.push(Change::Reviewers(Reviewers {
                 serial,
                 agents: agents
@@ -2005,12 +2019,58 @@ impl Link {
         }
         if let Some(index) = index {
             let agent = shown.agents.get(index as usize).ok_or(moved)?;
-            if !app.review_agents().contains(agent) {
+            if !app.available_agents().contains(agent) {
                 return Err("That agent changed or is no longer available. Choose again.".into());
             }
             app.review_range_with(&agent.program, Some(&shown.range));
         } else {
             app.state_set_up_agents();
+        }
+        Ok(())
+    }
+}
+
+impl Link {
+    fn worktree_press(
+        &mut self,
+        app: &mut App,
+        serial: u64,
+        press: cellix_wire::state::WorktreePress,
+    ) -> Result<(), String> {
+        use cellix_wire::state::WorktreePress;
+        if self.opened_worktree.is_some() {
+            return Err("A worktree is already opening".into());
+        }
+        match press {
+            WorktreePress::New => {
+                self.worktree = None;
+                let offer = app.worktree_offer()?;
+                self.programs
+                    .pending
+                    .push(Change::Worktree(offer.info(serial)));
+                self.worktree = Some((serial, offer));
+            }
+            WorktreePress::Create {
+                serial: asked,
+                branch,
+                agent,
+            } => {
+                let (_, offer) = self
+                    .worktree
+                    .as_ref()
+                    .filter(|(n, _)| *n == asked)
+                    .ok_or("Open New Worktree again before creating a branch")?;
+                let request = app.make_worktree(offer, &branch, agent.map(|i| i as usize))?;
+                self.worktree = None;
+                self.opened_worktree = Some(App::workspace_ask(request));
+                self.replies.push(Reply {
+                    serial,
+                    revision: 0,
+                    outcome: Outcome::Done,
+                    correction: None,
+                    refused: None,
+                });
+            }
         }
         Ok(())
     }

@@ -6,32 +6,38 @@ use super::agent_branch::Large;
 use super::*;
 use cellix_review::unkept::{self, Unkept};
 
-/// The dialog's measures: its width in columns and its rows (an edge, the title, the box,
-/// where it goes, which agent, the buttons, an edge). A row of air before the agents as well
-/// left four pieces floating, the inner gaps as wide as the edges.
-const WIDTH: u16 = 62;
-/// The row of each part, from the dialog's top.
-const TITLE_ROW: u16 = 1;
-const FIELD_ROW: u16 = 2;
-const NOTE_ROW: u16 = 3;
-const AGENT_ROW: u16 = 4;
-/// What the last choice of agent says: start nothing.
-const NOTHING: &str = "Nothing";
-const BUTTONS: [&str; 2] = ["Cancel", "Create"];
+#[cfg(test)]
+use cellix_components::worktree::NOTE_ROW;
+use cellix_components::worktree::{Form, Intent, Layout, slug};
+use cellix_wire::state::WorktreeInfo;
 
-/// New Worktree, as it's being filled in.
 pub(super) struct NewWorktree {
-    /// The branch's name, with its caret.
-    pub branch: TextBox,
-    /// Where it starts from: the branch in view, and its commit, short.
-    from: (String, String),
-    /// The project's own checkout, beside which the folder goes.
+    pub draft: Form,
+    offer: WorktreeOffer,
+}
+
+/// Workspace data that never comes back from the window as a path or command.
+#[derive(Debug)]
+pub(crate) struct WorktreeOffer {
     main: PathBuf,
-    /// The agents that can be started in it; the one after the last is Nothing.
+    from: (String, String),
     agents: Vec<crate::agents::Offered>,
-    pub picked: usize,
-    /// What went wrong the last time Create was pressed.
-    error: Option<String>,
+}
+
+impl WorktreeOffer {
+    pub(crate) fn info(&self, serial: u64) -> WorktreeInfo {
+        let (branch, commit) = &self.from;
+        WorktreeInfo {
+            serial,
+            from: (branch.clone(), commit.chars().take(7).collect()),
+            prefix: format!(
+                "{}.worktrees{}",
+                checkout_name(&self.main),
+                std::path::MAIN_SEPARATOR
+            ),
+            agents: self.agents.iter().map(|o| o.name.clone()).collect(),
+        }
+    }
 }
 
 /// What's asked before a worktree is taken away.
@@ -101,353 +107,169 @@ pub(super) fn unkept_since(
 /// after it, `queue.worktrees/fix-pop-order` beside `queue`. A `/` in the branch's name is a
 /// `-` in the folder's, so each is one folder there.
 pub(super) fn folder_for(main: &Path, branch: &str) -> PathBuf {
-    let name = main
-        .file_name()
-        .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned());
-    let slug: String = branch
-        .trim()
-        .chars()
-        .map(|c| if c == '/' || c == '\\' { '-' } else { c })
-        .collect();
-    main.with_file_name(format!("{name}.worktrees")).join(slug)
+    main.with_file_name(format!("{}.worktrees", checkout_name(main)))
+        .join(slug(branch))
 }
 
-impl NewWorktree {
-    /// Where it goes, as the dialog says it: from the folder the project is in.
-    fn place(&self) -> String {
-        let folder = folder_for(&self.main, &self.branch);
-        let parent = self.main.parent().unwrap_or(&self.main);
-        let shown = folder.strip_prefix(parent).unwrap_or(&folder);
-        shown.display().to_string()
-    }
+fn checkout_name(main: &Path) -> String {
+    main.file_name()
+        .map_or_else(|| "project".into(), |n| n.to_string_lossy().into_owned())
+}
 
-    fn choices(&self) -> Vec<String> {
-        let mut names: Vec<String> = self.agents.iter().map(|o| o.name.clone()).collect();
-        names.push(NOTHING.to_string());
-        names
-    }
-
-    /// The agent to start in it, by its command.
-    pub fn agent(&self) -> Option<String> {
-        self.agents.get(self.picked).map(|o| o.program.clone())
-    }
+fn worktree_base(root: &Path) -> (String, String) {
+    (
+        cellix_review::current_branch(root).unwrap_or_else(|| "HEAD".into()),
+        cellix_review::head(root).unwrap_or_default(),
+    )
 }
 
 impl App {
-    /// Asks for a branch's name and the agent to start in it.
-    pub(super) fn ask_new_worktree(&mut self) {
-        let root = self.workspace.root().to_path_buf();
-        let Some(main) = main_checkout(&root) else {
-            self.say("A worktree needs a git repository");
-            return;
-        };
-        self.agents.look_for_agents(
-            &self.settings.agents,
-            &self.settings.disabled_agents,
-            &self.side_path(),
-        );
-        let agents: Vec<crate::agents::Offered> = self
-            .agents
-            .installed_agents()
-            .iter()
-            .filter(|o| o.program != crate::agents::SHELL.1)
-            .cloned()
-            .collect();
-        let branch = cellix_review::current_branch(&root).unwrap_or_else(|| "HEAD".into());
-        let commit = cellix_review::head(&root).unwrap_or_default();
-        let short = commit.chars().take(7).collect();
-        self.view.overlay = Overlay::NewWorktree(NewWorktree {
-            branch: TextBox::default(),
-            from: (branch, short),
+    pub(crate) fn worktree_offer(&mut self) -> Result<WorktreeOffer, String> {
+        let root = self.workspace.root();
+        let main = main_checkout(root).ok_or("A worktree needs a git repository")?;
+        Ok(WorktreeOffer {
             main,
-            agents,
-            picked: 0,
-            error: None,
-        });
+            from: worktree_base(root),
+            agents: self.available_agents(),
+        })
     }
 
-    /// Makes the worktree, opens it as a workspace and starts the agent picked there. What
-    /// goes wrong is said under the box, which stays.
-    fn create_worktree(&mut self, mut form: NewWorktree) {
-        let branch = form.branch.trim().to_string();
+    pub(super) fn ask_new_worktree(&mut self) {
+        match self.worktree_offer() {
+            Err(why) => self.say(why),
+            Ok(offer) => {
+                let info = offer.info(0);
+                let draft = Form::new(info.from, info.prefix, info.agents);
+                self.view.overlay = Overlay::NewWorktree(NewWorktree { draft, offer });
+            }
+        }
+    }
+
+    /// Check the full base and exact agent again while the form is open. An
+    /// index in the old list must never select a different runner.
+    pub(crate) fn make_worktree(
+        &mut self,
+        offer: &WorktreeOffer,
+        branch: &str,
+        picked: Option<usize>,
+    ) -> Result<WorkspaceRequest, String> {
+        let branch = branch.trim();
         let root = self.workspace.root().to_path_buf();
-        let folder = folder_for(&form.main, &branch);
-        let refused = if branch.is_empty() {
-            Some("Name the branch".to_string())
-        } else if !cellix_review::valid_branch(&root, &branch) {
-            Some(format!("{branch} can't be a branch's name"))
-        } else if folder.exists() {
-            Some(format!("{} is already there", form.place()))
+        if branch.is_empty() {
+            return Err("Name the branch".into());
+        }
+        if !cellix_review::valid_branch(&root, branch) {
+            return Err(format!("{branch} can't be a branch's name"));
+        }
+        let folder = folder_for(&offer.main, branch);
+        if folder.exists() {
+            return Err(format!(
+                "{}.worktrees{}{} is already there",
+                checkout_name(&offer.main),
+                std::path::MAIN_SEPARATOR,
+                slug(branch)
+            ));
+        }
+        let program = if let Some(index) = picked {
+            let agent = offer
+                .agents
+                .get(index)
+                .ok_or("Choose an agent from this list")?;
+            if !self.available_agents().contains(agent) {
+                return Err("Agent no longer available. Choose again.".into());
+            }
+            Some(agent.program.clone())
         } else {
             None
         };
-        let made = match refused {
-            Some(why) => Err(why),
-            None => {
-                if let Some(parent) = folder.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                cellix_review::add_worktree(&root, &branch, &folder)
-            }
-        };
-        if let Err(why) = made {
-            form.error = Some(why);
-            self.view.overlay = Overlay::NewWorktree(form);
-            return;
+        if main_checkout(&root).as_ref() != Some(&offer.main) || worktree_base(&root) != offer.from
+        {
+            return Err("The checkout changed. Open New Worktree again.".into());
         }
+        if let Some(parent) = folder.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        cellix_review::add_worktree(&root, branch, &folder)?;
         self.refresh_agents();
         self.say(format!("Made a worktree of {branch} beside the project"));
-        self.workspace_request = Some(match form.agent() {
+        Ok(match program {
             Some(program) => WorkspaceRequest::OpenAndStart(folder, program),
             None => WorkspaceRequest::Open(folder),
-        });
+        })
+    }
+
+    fn worktree_intent(&mut self, mut form: NewWorktree, intent: Intent) {
+        match intent {
+            Intent::Cancel => return,
+            Intent::Stay => {}
+            Intent::Create => {
+                let picked = form.draft.picked;
+                let agent = (picked < form.draft.agents.len()).then_some(picked);
+                match self.make_worktree(&form.offer, &form.draft.branch, agent) {
+                    Ok(request) => {
+                        self.workspace_request = Some(request);
+                        return;
+                    }
+                    Err(why) => form.draft.error = Some(why),
+                }
+            }
+        }
+        self.view.overlay = Overlay::NewWorktree(form);
     }
 
     pub(super) fn new_worktree_key(&mut self, mut form: NewWorktree, key: KeyEvent) {
-        let count = form.agents.len() + 1;
-        match key.key {
-            Key::Esc => {}
-            Key::Enter => self.create_worktree(form),
-            // The box has the keyboard; Tab moves along the agents to start in it.
-            Key::Tab | Key::BackTab => {
-                let step = if key.key == Key::Tab { 1 } else { count - 1 };
-                form.picked = (form.picked + step) % count;
-                self.view.overlay = Overlay::NewWorktree(form);
-            }
-            _ => {
-                let was = form.branch.text().to_string();
-                form.branch.key_as(key, self.workflow.keys.command(key));
-                if form.branch != was {
-                    form.error = None;
-                }
-                self.view.overlay = Overlay::NewWorktree(form);
-            }
-        }
+        let intent = form.draft.key(key, self.workflow.keys.command(key));
+        self.worktree_intent(form, intent);
     }
 
     pub(super) fn new_worktree_paste(&mut self, text: &str) {
         if let Overlay::NewWorktree(form) = &mut self.view.overlay {
-            let line = text.lines().next().unwrap_or_default().trim();
-            form.branch.insert(line);
-            form.error = None;
+            form.draft.paste(text);
         }
     }
 
-    pub(super) fn new_worktree_area(&self) -> Rect {
-        let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
-        let width = WIDTH.min(screen.w);
-        let height = self.worktree_button_row() + self.dialog_foot();
-        let y = (screen.h / 4).min(screen.h.saturating_sub(height));
-        Rect::new(screen.x + (screen.w - width) / 2, y, width, height)
+    fn worktree_layout(&self) -> Layout<'_> {
+        Layout {
+            size: self.view.size,
+            measure: &*self.view.measure,
+            theme: &self.view.theme,
+        }
     }
 
-    /// The buttons' row, from the dialog's top: the row after its last control, as a card's
-    /// are, with a row between them only where a button all but fills its row
-    /// (`App::card_gap`). The empty row there stood 62 px of nothing between the choice of
-    /// agent and the buttons.
-    fn worktree_button_row(&self) -> u16 {
-        AGENT_ROW + 1 + self.card_gap()
+    #[cfg(test)]
+    fn new_worktree_area(&self) -> Rect {
+        self.worktree_layout().area()
     }
 
-    /// The choices of agent, each as the columns it takes on its row, at the dialog's right:
-    /// all as wide as the widest, as Settings' are.
+    #[cfg(test)]
     fn worktree_segments(&self, form: &NewWorktree) -> Vec<(Rect, String)> {
-        let area = self.new_worktree_area();
-        let choices = form.choices();
-        let cells = |c: &String| {
-            measures::button_cells(c, &*self.view.measure)
-                .chars()
-                .count() as u16
-        };
-        let width = choices.iter().map(cells).max().unwrap_or(0);
-        let count = choices.len() as u16;
-        let start = area.right().saturating_sub(2 + width * count);
-        let y = area.y + AGENT_ROW;
-        let place =
-            |(i, name): (usize, String)| (Rect::new(start + width * i as u16, y, width, 1), name);
-        choices.into_iter().enumerate().map(place).collect()
+        self.worktree_layout()
+            .segments(&form.draft)
+            .into_iter()
+            .map(|(r, n, _)| (r, n))
+            .collect()
     }
 
-    /// Cancel and Create, each as (cells, x), from the dialog's right edge.
-    fn worktree_buttons(&self) -> Vec<(String, u16)> {
-        let area = self.new_worktree_area();
-        let mut x = area.right().saturating_sub(2);
-        let mut placed = Vec::new();
-        for label in BUTTONS.iter().rev() {
-            let cells = measures::button_cells(label, &*self.view.measure);
-            x = x.saturating_sub(cells.chars().count() as u16);
-            placed.push((cells, x));
-            x = x.saturating_sub(BUTTON_GAP);
-        }
-        placed.reverse();
-        placed
-    }
-
-    /// How far its parts and its buttons are raised in their rows (`measures::dialog_lifts`):
-    /// its last control is the choice of agent.
     pub(super) fn worktree_lifts(&self) -> (f32, f32) {
-        measures::dialog_lifts(measures::DialogLast::Control, &*self.view.measure)
+        self.worktree_layout().lifts()
     }
 
     pub(super) fn new_worktree_click(&mut self, mut form: NewWorktree, at: (f32, f32)) {
-        let area = self.new_worktree_area();
-        let y = area.y + self.worktree_button_row();
-        let width = |cells: &String| cells.chars().count() as u16;
-        let buttons = self.worktree_buttons();
-        // Each where it's painted, raised in its row.
-        let (lift, raise) = self.worktree_lifts();
-        let pressed = buttons
-            .iter()
-            .position(|(c, x)| on_large_button((*x, y), width(c), (at.0, at.1 + raise)));
-        let fine = at;
-        let at = (at.0 as u16, (at.1 + lift) as u16);
-        let segment = self
-            .worktree_segments(&form)
-            .iter()
-            .position(|(rect, _)| rect.contains(at.0, at.1));
-        // A press in the box puts the caret at the letter pressed.
-        let (line, field) = self.worktree_field(&form);
-        if line.contains(at.0, at.1) {
-            let at = input_press(line, &field, fine.0, &*self.view.measure);
-            form.branch.set_caret(at);
-        }
-        match (pressed, segment) {
-            (Some(0), _) => {}
-            (Some(_), _) => self.create_worktree(form),
-            (None, Some(index)) => {
-                form.picked = index;
-                self.view.overlay = Overlay::NewWorktree(form);
-            }
-            // A press elsewhere in it leaves it be, and one outside it leaves, as Escape does.
-            (None, None) if area.contains(at.0, at.1) => {
-                self.view.overlay = Overlay::NewWorktree(form);
-            }
-            (None, None) => {}
-        }
+        let intent = self.worktree_layout().click(&mut form.draft, at);
+        self.worktree_intent(form, intent);
     }
 
-    /// The branch's box: its line, on the dialog's text edges, and what it shows.
     pub(super) fn worktree_field<'a>(&self, form: &'a NewWorktree) -> (Rect, Input<'a>) {
-        let area = self.new_worktree_area();
-        let (left, right) = (area.x + 2, area.right().saturating_sub(2));
-        let line = Rect::new(left, area.y + FIELD_ROW, right - left, 1);
-        let field = Input::of(&form.branch, "Branch name", true, self.view.theme.popup);
-        (line, field)
+        self.worktree_layout().field(&form.draft)
     }
 
     pub(super) fn draw_new_worktree(&self, grid: &mut Grid, form: &NewWorktree) {
-        let theme = &self.view.theme;
-        let area = self.new_worktree_area();
-        popup(grid, area, theme);
-        let (lift, raise) = self.worktree_lifts();
-        let words = grid.painted_so_far();
-        let caret = grid.caret;
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let strong = Style {
-            bold: true,
-            fg: theme.heading,
-            ..base
-        };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let (left, right) = (area.x + 2, area.right().saturating_sub(2));
-        let title = "New Worktree";
-        let end = grid.label(left, area.y + TITLE_ROW, title, strong, right);
-        let (branch, commit) = &form.from;
-        let from = format!("from {branch} at {commit}");
-        // A column after the title as it's painted, and after its cells where it isn't.
-        let bold = Font {
-            bold: true,
-            ..Font::default()
-        };
-        let after = f32::from(left) + self.view.measure.width(title, bold) + 1.0;
-        grid.label_at(after, end + 1, area.y + TITLE_ROW, &from, dim, right, 90);
-        let (line, field) = self.worktree_field(form);
-        crate::palette::input(grid, line, &field, &*self.view.measure, theme);
-        let room = f32::from(right.saturating_sub(left));
-        let note_font = Font {
-            size: 90,
-            ..Font::default()
-        };
-        let note = match &form.error {
-            Some(error) => (
-                error.clone(),
-                Style {
-                    fg: theme.error,
-                    ..base
-                },
-            ),
-            None if form.branch.trim().is_empty() => (
-                "A new branch from here, in a folder beside the project".to_string(),
-                dim,
-            ),
-            None => {
-                let place = form.place();
-                let full = format!("Beside the project, in {place}");
-                if self.view.measure.width(&full, note_font) > room {
-                    (format!("..{}{place}", std::path::MAIN_SEPARATOR), dim)
-                } else {
-                    (full, dim)
-                }
-            }
-        };
-        let preview =
-            crate::source::clip_middle_as(&note.0, room, note_font, self.view.measure.as_ref());
-        grid.label_at(
-            left as f32,
-            left,
-            area.y + NOTE_ROW,
-            &preview,
-            note.1,
-            right,
-            90,
+        self.worktree_layout().draw(
+            grid,
+            &form.draft,
+            self.view.hover.map(|_| self.view.pointer),
+            true,
         );
-        grid.label(left, area.y + AGENT_ROW, "Start in it", base, right);
-        let segments: Vec<(Rect, String, bool)> = self
-            .worktree_segments(form)
-            .into_iter()
-            .enumerate()
-            .map(|(index, (rect, name))| (rect, name, index == form.picked))
-            .collect();
-        // The pointer as it stands on what's raised.
-        let (px, py) = self.view.pointer;
-        let hover = self.view.hover.map(|_| (px as u16, (py + lift) as u16));
-        let pointed = (hover, theme.popup, self.view.measure.in_cells());
-        crate::settings_page::draw_segments(grid, &segments, pointed, theme);
-        grid.lift_since(words, lift);
-        // The field's caret, which it set, goes up with its words.
-        if let Some(own) = grid.caret.as_mut().filter(|own| Some(**own) != caret) {
-            own.y -= cellix_render::units(lift);
-        }
-        let buttons = grid.painted_so_far();
-        let y = area.y + self.worktree_button_row();
-        for (i, (cells, x)) in self.worktree_buttons().iter().enumerate() {
-            let primary = i == 1;
-            let width = cells.chars().count() as u16;
-            let hovered = self.over_raised_button((*x, y), width, raise);
-            let fill = if primary {
-                theme.button
-            } else {
-                theme.secondary(theme.popup, hovered)
-            };
-            let style = Style {
-                fg: if primary {
-                    theme.button_text
-                } else {
-                    theme.text.fg
-                },
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, BUTTONS[i], fill, style);
-        }
-        grid.lift_since(buttons, raise);
     }
 
     /// The menu on a worktree's row in the Agents list.
@@ -667,7 +489,7 @@ mod tests {
         assert_eq!(cursor, Some((line.x + 1 + 7, line.y)), "after \"fix/the\"");
         typed(&mut app, "-whole");
         let branch = |app: &App| match &app.view.overlay {
-            Overlay::NewWorktree(form) => form.branch.clone(),
+            Overlay::NewWorktree(form) => form.draft.branch.clone(),
             _ => panic!("the dialog"),
         };
         assert!(branch(&app).starts_with("fix/the-whole-pop-order"));
@@ -773,7 +595,7 @@ mod tests {
                 let Overlay::NewWorktree(form) = &app.view.overlay else {
                     panic!("still open");
                 };
-                assert_eq!(&form.choices()[form.picked], name);
+                assert_eq!(&form.draft.choices()[form.draft.picked], name);
             }
             app.handle(Event::Key(KeyEvent::plain(Key::Esc)));
 

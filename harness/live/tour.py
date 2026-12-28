@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 962 if CELLS else 986
+SCENES_IN_ALL = 968 if CELLS else 992
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -5697,6 +5697,29 @@ with scene_home.tour_root(binary) as made:
                     ["keys", "\r"], ["until", "Branch name"], ["keys", "fix/pop-order"],
                     ["until", "fix-pop-order"], ["move", *ON("Create")], ["wait", 0.4]]
     shoot("14-new-worktree", new_worktree, CODE_FILE)
+    # Force the compact picker with stand-ins. Only submit an empty branch.
+    tools = f"{scratch}/worktree-tools"
+    os.makedirs(tools, exist_ok=True)
+    for program in ("claude", "codex", "gemini", "opencode"):
+        path = f"{tools}/{program}"
+        with open(path, "w") as f:
+            f.write("#!/bin/sh\nexit 1\n")
+        os.chmod(path, 0o755)
+    checkout = [*new_worktree[:6], ["until", "from main"]]
+    compact = [*checkout, ["keys", "fix/pop-order"], ["keys", "\t"], ["until", "Codex"]]
+    for name, steps, width, state, light, many in (
+        ("14-state-worktree", new_worktree, 120, True, False, False),
+        ("14-state-worktree-light", new_worktree, 120, True, True, False),
+        ("14-state-worktree-many", compact, 120, True, False, True),
+        ("14-state-worktree-narrow", compact, 40, True, True, True),
+        ("14-new-worktree-narrow", compact, 40, False, False, True),
+        ("14-state-worktree-error", [*checkout, ["keys", "\r"], ["until", "Name the branch"]], 88, True, False, False),
+    ):
+        env = {"CELLIX_STATE": "on"} if state else {}
+        if many:
+            env["PATH"] = f"{tools}:{os.environ['PATH']}"
+        shoot(name, [*steps, ["wait", 0.6]], CODE_FILE, size=f"{width}x38",
+              env=env, background="eff1f5" if light else DARK)
     # A name longer than the box, with the caret moved back to its second word: the box shows
     # the part the caret is in, cut short of its far edge.
     long_name = ("fix/the-pop-order-of-the-bounded-queue-when-a-fast-producer-outruns-a-slow-consumer"

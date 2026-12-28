@@ -88,6 +88,8 @@ pub const CARETS_SINCE: u16 = 62;
 pub const TRACKING_SINCE: u16 = 63;
 /// Review with an installed agent in the window that asked.
 pub const REVIEW_WITH_SINCE: u16 = 86;
+/// New Worktree with the checkout and enabled agents held by the workspace.
+pub const WORKTREE_SINCE: u16 = 87;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretsFrom {
@@ -352,6 +354,25 @@ pub struct Plan {
     pub author: String,
     pub comments: u32,
     pub preview: Option<(String, crate::setup::Mode)>,
+}
+
+/// The workspace keeps the checkout, full commit and commands for this offer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorktreeInfo {
+    pub serial: u64,
+    pub from: (String, String),
+    pub prefix: String,
+    pub agents: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum WorktreePress {
+    New,
+    Create {
+        serial: u64,
+        branch: String,
+        agent: Option<u32>,
+    },
 }
 
 /// Only display names and the kind of agent cross the connection.
@@ -677,6 +698,7 @@ pub enum Change {
         serial: u64,
     },
     Reviewers(Reviewers),
+    Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).
     PlanMachines {
         serial: u64,
@@ -916,6 +938,7 @@ pub enum Action {
     /// A press on Review's page that decides something, on the page (1.52).
     Review(crate::review::Press),
     ReviewWith(ReviewWith),
+    Worktree(WorktreePress),
     /// Decide the displayed plan. The target and revision are the document's.
     Plan {
         seen: Box<Plan>,

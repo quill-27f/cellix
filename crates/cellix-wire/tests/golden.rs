@@ -950,6 +950,36 @@ fn golden_program() -> Vec<Either> {
             revision: 0,
             action: Action::ReviewWith(cellix_wire::state::ReviewWith::Settings { serial: 61 }),
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 64,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Worktree(cellix_wire::state::WorktreePress::New),
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 62,
+            seq: 63,
+            through: 64,
+            changes: vec![Change::Worktree(cellix_wire::state::WorktreeInfo {
+                serial: 64,
+                from: ("main".into(), "0123456".into()),
+                prefix: "queue.worktrees/".into(),
+                agents: vec!["Codex".into()],
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 65,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::Worktree(cellix_wire::state::WorktreePress::Create {
+                serial: 64,
+                branch: "fix/pop".into(),
+                agent: Some(0),
+            }),
+        })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
             base: 23,

@@ -121,6 +121,7 @@ pub struct Palette {
     pub(super) remote: bool,
     pub(super) delivery: bool,
     pub(super) review_with: bool,
+    pub(super) worktree: bool,
     pub(super) tracking: bool,
     pub(super) carets: bool,
     pub(super) project: bool,
@@ -151,6 +152,7 @@ impl Palette {
                 || (self.comments && command == Command::ShowComments)
                 || (self.remote && command == Command::ReviewRemoteDoc)
                 || (self.add_comment && command == Command::AddComment)
+                || (self.worktree && command == Command::NewWorktree)
                 || (self.review_with && command == Command::ReviewWith)
                 || (self.delivery && matches!(command, Command::CheckReview | Command::SendToAgent))
                 || (self.tracking && super::carets::track_command(command, false).is_some())
@@ -532,6 +534,9 @@ impl Window {
         replica: &mut Replica,
         command: Command,
     ) -> Option<Vec<Out>> {
+        if command == Command::NewWorktree && replica.minor >= cellix_wire::state::WORKTREE_SINCE {
+            return Some(self.new_worktree(replica));
+        }
         if command == Command::ReviewWith && replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE
         {
             return Some(self.ask_reviewers(replica));

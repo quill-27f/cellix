@@ -145,6 +145,7 @@ use available::GitNow;
 use cellix_agent::context::Agent as ContextAgent;
 use gitops::GitChoice;
 use review_place::{ReviewDrawn, ReviewPlace, Until, Version};
+pub(crate) use worktree::WorktreeOffer;
 use worktree::{NewWorktree, WorktreeChoice};
 
 /// Columns the rail takes. Five where icons are painted, which is the room a 24 pt icon and
@@ -9108,7 +9109,7 @@ impl App {
             Overlay::Palette(palette) => return Some(&palette.query),
             Overlay::Prompt(prompt) => return Some(&prompt.input),
             Overlay::Find(find) => return Some(find.field()),
-            Overlay::NewWorktree(form) => return Some(&form.branch),
+            Overlay::NewWorktree(form) => return Some(&form.draft.branch),
             Overlay::AgentForm(form) => {
                 return Some(if form.cycle {
                     &form.command
@@ -9171,7 +9172,7 @@ impl App {
                 Overlay::Palette(palette) => Some(&mut palette.query),
                 Overlay::Prompt(prompt) => Some(&mut prompt.input),
                 Overlay::Find(find) => Some(find.field_mut()),
-                Overlay::NewWorktree(form) => Some(&mut form.branch),
+                Overlay::NewWorktree(form) => Some(&mut form.draft.branch),
                 Overlay::AgentForm(form) => Some(if form.cycle {
                     &mut form.command
                 } else {
@@ -12894,19 +12895,6 @@ impl App {
             lines.extend(self.wrap(OLDER_WINDOW, room));
         }
         lines
-    }
-
-    /// The rows a dialog has from its buttons' row to its foot: that row alone where a row
-    /// has room, since its parts are raised to share the air round them
-    /// (`measures::dialog_lifts`), and an empty row under it on the terminal's line.
-    pub(crate) fn dialog_foot(&self) -> u16 {
-        dialog::foot(&*self.view.measure)
-    }
-
-    /// Whether the pointer is on a large button at `(x, y)` that's painted `raised` rows up.
-    pub(crate) fn over_raised_button(&self, (x, y): (u16, u16), width: u16, raised: f32) -> bool {
-        let (px, py) = self.view.pointer;
-        self.view.hover.is_some() && on_large_button((x, y), width, (px, py + raised))
     }
 
     /// The button a letter names, the same at every width: n the one that says Don't, as

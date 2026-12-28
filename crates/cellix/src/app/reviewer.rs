@@ -19,7 +19,7 @@ impl App {
     /// what a press acts on: four of its six rows were agents not installed, dimmed, that did
     /// nothing (0.11.0's review of `next`, 175). From the button, it stands 8 px under it.
     pub(super) fn show_review_with_menu(&mut self, (at, button): ((u16, u16), bool)) {
-        let agents = self.review_agents();
+        let agents = self.available_agents();
         let theme = &self.view.theme;
         let mut items: Vec<MenuItem> = agents
             .iter()
@@ -80,7 +80,7 @@ impl App {
         self.settings.disabled_agents = disabled.iter().map(|s| s.to_string()).collect();
     }
 
-    pub(crate) fn review_agents(&mut self) -> Vec<crate::agents::Offered> {
+    pub(crate) fn available_agents(&mut self) -> Vec<crate::agents::Offered> {
         self.agents.look_for_agents(
             &self.settings.agents,
             &self.settings.disabled_agents,

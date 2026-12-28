@@ -47,6 +47,7 @@ pub mod tree;
 pub mod vscode_import;
 pub mod want;
 pub mod whole;
+pub mod worktree;
 pub mod wrap;
 
 // Every test build stands in a home of its own (#166).

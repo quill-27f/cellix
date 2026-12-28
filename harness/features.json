@@ -28343,5 +28343,40 @@
     "title": "Review from the palette waits for a deliberate choice and brings the reviewer to this window (#452)",
     "test": "the_state_palette_starts_only_the_reviewer_picked_by_this_window",
     "passes": true
+  },
+  {
+    "id": "state-new-worktree",
+    "milestone": 17,
+    "title": "New Worktree opens once in the requesting state window with the chosen agent (#452)",
+    "test": "the_state_worktree_opens_once_in_the_window_that_chose_its_agent",
+    "passes": true
+  },
+  {
+    "id": "state-worktree-agent-changed",
+    "milestone": 17,
+    "title": "A disabled worktree agent is refused and the branch stays for a new choice (#452)",
+    "test": "a_state_worktree_rechecks_the_agent_and_keeps_the_branch_for_another_choice",
+    "passes": true
+  },
+  {
+    "id": "state-worktree-base",
+    "milestone": 17,
+    "title": "New Worktree refuses a changed base and only appears on a supporting peer (#452)",
+    "test": "a_moved_checkout_refuses_a_state_worktree_and_old_peers_cannot_offer_one",
+    "passes": true
+  },
+  {
+    "id": "state-worktree-reconnect",
+    "milestone": 17,
+    "title": "A reconnect preserves the branch for copying without creating the worktree twice (#452)",
+    "test": "reconnecting_keeps_the_branch_name_without_repeating_worktree_creation",
+    "passes": true
+  },
+  {
+    "id": "state-worktree-narrow",
+    "milestone": 17,
+    "title": "At 40 columns a mouse can reach every worktree agent and Nothing (#452)",
+    "test": "a_narrow_worktree_lets_the_mouse_choose_any_agent_or_nothing",
+    "passes": true
   }
 ]
