@@ -1257,7 +1257,8 @@ impl Window {
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
         // The workspace's question, over all of it, as a frame window shows it.
         let pointer = self.hover.map(|_| self.pointer);
-        (self.asking).draw(look, replica, Rect::new(0, 0, w, h), pointer, grid);
+        let screen = self.question_screen(replica, Rect::new(0, 0, w, h));
+        (self.asking).draw(look, replica, screen, pointer, grid);
     }
 
     /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
@@ -1975,7 +1976,7 @@ impl Window {
         input: &Input,
         measure: &dyn Measure,
     ) -> Vec<Out> {
-        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let screen = self.question_screen(replica, Rect::new(0, 0, self.size.0, self.size.1));
         let answer = match input {
             Input::Key { key, .. } => self.asking.key(measure, replica, screen, *key),
             // A letter typed is a key to the question.

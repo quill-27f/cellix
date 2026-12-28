@@ -21,6 +21,14 @@ use super::{Hit, Out, Replica, SideArea, Window};
 use crate::menu::{Item, Menu};
 use crate::threads::{self, Hit as Press, Sort};
 
+impl threads::Docs for Shown {
+    fn has_link(&self, file: &str) -> bool {
+        self.threads
+            .iter()
+            .any(|c| c.thread.file == file && c.uncertain.as_ref().is_some_and(|u| u.linked))
+    }
+}
+
 #[derive(Default, Debug)]
 pub(super) struct Part {
     markdown: Option<&'static dyn crate::markdown::Markdown>,
@@ -162,6 +170,7 @@ impl Part {
         let validate = checks::pending(&shown.checks.validate);
         let polish = checks::pending(&shown.checks.polish);
         let view = threads::View {
+            docs: Some(shown),
             markdown: self.markdown.unwrap_or(&crate::markdown::Plain),
             pictures: self.pictures.for_cards(measure),
             validate: Some(&validate),
@@ -524,6 +533,39 @@ impl Window {
             return self.comment_action(replica, shown, id, action);
         }
         match hit {
+            Press::Post(..) | Press::OpenInDoc(_) => {
+                let Some(document) = self
+                    .remote_tab()
+                    .filter(|tab| {
+                        replica
+                            .shell
+                            .tabs
+                            .iter()
+                            .any(|t| t.id == tab.id && t.path == card.thread.file)
+                    })
+                    .cloned()
+                else {
+                    self.said = Some("Open the remote doc to act on this comment".into());
+                    return Vec::new();
+                };
+                if let Press::Post(_, reply) = hit {
+                    if replica.minor < cellix_wire::comments::POST_SINCE {
+                        self.said = Some("Update Cellix to post this draft".into());
+                        return Vec::new();
+                    }
+                    return self.comment_action(
+                        replica,
+                        shown,
+                        id,
+                        Action::Post {
+                            document,
+                            reply: reply.map(|n| n as u32),
+                        },
+                    );
+                }
+                return self
+                    .remote_press(replica, cellix_wire::remote::Press::Browser(document.id));
+            }
             Press::MakeTodo(_) if replica.minor >= cellix_wire::comments::TODO_SINCE => {
                 self.comments.words = None;
                 self.comments.todo = Some(Box::new(Linked::new(card)));
@@ -771,7 +813,12 @@ impl Window {
                     ],
                     _ => Vec::new(),
                 };
-                (press, button, menu, checks::batch(press, list, shown))
+                (
+                    press,
+                    button,
+                    menu,
+                    checks::batch(press, list, shown, self.remote_tab()),
+                )
             },
         );
         if matches!(press, Some(Press::Open(_))) {
@@ -882,6 +929,8 @@ impl Window {
                 | Press::KeepMine(id, _)
                 | Press::DismissValidation(id, _)
                 | Press::CopyWords(id, _)
+                | Press::Post(id, _)
+                | Press::OpenInDoc(id)
                 | Press::Keep(id)
                 | Press::Dismiss(id)
                 | Press::Resolve(id)
@@ -903,6 +952,8 @@ impl Window {
                                 threads::Draft::on_card(&card.thread, Write::EditReply(*n as u32))
                                     .is_some()
                             }
+                            Press::Post(..) => replica.minor >= cellix_wire::comments::POST_SINCE,
+                            Press::OpenInDoc(_) => replica.minor >= cellix_wire::remote::SINCE,
                             Press::MakeTodo(_) => {
                                 replica.minor >= cellix_wire::comments::TODO_SINCE
                             }
@@ -977,7 +1028,7 @@ impl Window {
                     return self.open_card_link(replica, shown, id, address);
                 }
             }
-            Some(Press::File(id) | Press::Open(id) | Press::OpenInDoc(id)) => {
+            Some(Press::File(id) | Press::Open(id)) => {
                 if let Some(card) = shown.card(id) {
                     return self.show_card(replica, card);
                 }

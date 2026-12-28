@@ -4735,6 +4735,25 @@
   "r1-remote-page-light": {
     "ink at 640x256 right of a line": 0
   },
+  "r1-state-remote-confirm": {
+    "'## Ro' left of a line": 4,
+    "'Capaci' left of a line": 4,
+    "'again' left of a line": 4
+  },
+  "r1-state-remote-end": {
+    "'## Ro' left of a line": 4,
+    "'Capaci' left of a line": 4,
+    "'again' left of a line": 4
+  },
+  "r1-state-remote-end-drafts": {
+    "'## Ro' left of a line": 4,
+    "'Capaci' left of a line": 4,
+    "'again' left of a line": 4,
+    "'ith' right of a line": 2
+  },
+  "r1-state-remote-unsure-light": {
+    "'Posted 6 min' above a line": 5
+  },
   "r10-remote-undo": {
     "ink at 640x256 right of a line": 0
   },

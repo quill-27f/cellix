@@ -35,7 +35,12 @@ pub(super) fn on_card(hit: Press) -> Option<Action> {
     })
 }
 
-pub(super) fn batch(hit: Option<Press>, list: threads::Shown, shown: &Shown) -> Option<Action> {
+pub(super) fn batch(
+    hit: Option<Press>,
+    list: threads::Shown,
+    shown: &Shown,
+    doc: Option<&cellix_wire::remote::Doc>,
+) -> Option<Action> {
     let kind = match hit? {
         Press::ResolveAddressed => {
             let ids = list
@@ -45,6 +50,18 @@ pub(super) fn batch(hit: Option<Press>, list: threads::Shown, shown: &Shown) -> 
                 .map(|t| t.id)
                 .collect();
             return Some(Action::ResolveAddressed(ids));
+        }
+        Press::PostAll => {
+            let ids = list
+                .0
+                .iter()
+                .filter(|t| !t.resolved && t.unposted() && list.4.kind.is_none_or(|k| k == t.kind))
+                .map(|t| t.id)
+                .collect();
+            return Some(Action::AskReview {
+                document: doc?.clone(),
+                action: cellix_wire::comments::ReviewAction::PostAll(ids),
+            });
         }
         Press::ValidateAll => CheckKind::Validate,
         Press::PolishAll => CheckKind::Polish,
@@ -67,6 +84,12 @@ impl Window {
         shown: &Shown,
         action: Action,
     ) -> Vec<Out> {
+        if matches!(action, Action::AskReview { .. })
+            && replica.minor < cellix_wire::comments::POST_SINCE
+        {
+            self.said = Some("Update Cellix to post drafts".into());
+            return Vec::new();
+        }
         if matches!(action, Action::ResolveAddressed(_))
             && replica.minor < cellix_wire::comments::ADDRESSED_SINCE
         {

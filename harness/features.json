@@ -28105,5 +28105,54 @@
     "title": "Keep an attributed remote comment out of the reviewer’s draft count and posting actions (#451)",
     "test": "an_attributed_remote_comment_is_counted_once_and_never_offered_for_posting",
     "passes": true
+  },
+  {
+    "id": "state-post-reply",
+    "milestone": 17,
+    "title": "Post a reply once even when two windows press its button together (#451)",
+    "test": "two_state_windows_posting_the_same_reply_send_its_words_only_once",
+    "passes": true
+  },
+  {
+    "id": "state-post-stale",
+    "milestone": 17,
+    "title": "Refuse a post when the saved words differ from those shown to the reviewer (#451)",
+    "test": "a_state_post_reply_cannot_send_words_changed_after_the_card_was_drawn",
+    "passes": true
+  },
+  {
+    "id": "state-post-server",
+    "milestone": 17,
+    "title": "Never redirect a post when a document server disappears (#451)",
+    "test": "a_state_post_cannot_switch_servers_or_send_through_a_removed_server",
+    "passes": true
+  },
+  {
+    "id": "state-post-unsure",
+    "milestone": 17,
+    "title": "Warn that retrying an uncertain post may send it twice, including after reconnecting (#451)",
+    "test": "an_uncertain_post_warns_before_retry_in_a_state_snapshot_and_a_delta",
+    "passes": true
+  },
+  {
+    "id": "state-post-confirm",
+    "milestone": 17,
+    "title": "Ask before posting listed drafts and refuse changes while confirming (#451)",
+    "test": "post_all_confirms_only_in_the_window_that_asked_and_rejects_replaced_drafts",
+    "passes": true
+  },
+  {
+    "id": "state-post-queue",
+    "milestone": 17,
+    "title": "Skip a draft edited while earlier posts are still running (#451)",
+    "test": "a_state_post_queue_leaves_a_draft_edited_while_the_previous_post_was_running",
+    "passes": true
+  },
+  {
+    "id": "state-end-review",
+    "milestone": 17,
+    "title": "Keep local comments if a reply arrives while the reviewer confirms End Review (#451)",
+    "test": "ending_a_state_review_waits_for_the_same_local_review_and_preserves_a_new_reply",
+    "passes": true
   }
 ]

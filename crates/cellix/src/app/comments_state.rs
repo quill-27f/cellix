@@ -174,10 +174,14 @@ impl App {
         let id = seen.id;
         let current = self.state_current_comment(seen)?;
         match press {
+            Press::Post { document, reply } => {
+                return self.state_post_comment(id, &document, reply.map(|n| n as usize));
+            }
             Press::Check { reply, step } => {
                 return self.check_state_comment(seen, reply.map(|n| n as usize), step);
             }
-            Press::Pictures(_)
+            Press::AskReview { .. }
+            | Press::Pictures(_)
             | Press::Inspect(_)
             | Press::BrowsePictures(_)
             | Press::ResolveAddressed(_)
@@ -384,6 +388,15 @@ impl App {
         self.threads.hash(&mut hasher);
         self.threads_set.hash(&mut hasher);
         for thread in &self.threads {
+            // A missing link changes an uncertain post's available actions.
+            if thread
+                .remote
+                .iter()
+                .chain(thread.replies.iter().filter_map(|r| r.remote.as_ref()))
+                .any(|r| r.doubted)
+            {
+                self.state_remote_linked(&thread.file).hash(&mut hasher);
+            }
             for reply in &thread.replies {
                 reply.id.hash(&mut hasher);
             }
@@ -441,6 +454,7 @@ impl App {
                 .filter(|_| with_threads)
                 .map(|thread| Card {
                     revision: 0,
+                    uncertain: None,
                     thread: thread.clone(),
                 })
                 .collect(),

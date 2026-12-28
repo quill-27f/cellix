@@ -44,6 +44,7 @@ pub const REWRITE_SINCE: u16 = 76;
 pub const CHANGE_COUNT_SINCE: u16 = 77;
 pub const TODO_SINCE: u16 = 78;
 pub const ADD_SINCE: u16 = 79;
+pub const POST_SINCE: u16 = 81;
 
 /// The byte range and words the reviewer saw in the targeted file revision.
 /// The server derives the line, occurrence and remote context itself.
@@ -141,9 +142,25 @@ pub enum Write {
     EditReply(u32),
 }
 
+/// Actions that must wait for an explicit answer in this window.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReviewAction {
+    PostAll(Vec<u32>),
+    End,
+}
+
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    AskReview {
+        document: crate::remote::Doc,
+        action: ReviewAction,
+    },
+    /// The exact remote document and the position in this card, if a reply.
+    Post {
+        document: crate::remote::Doc,
+        reply: Option<u32>,
+    },
     /// Project-relative picture names in this pane. Empty when closed.
     Pictures(Vec<String>),
     /// Replace the pane's subscription until the window asks for Pictures again.
@@ -202,6 +219,60 @@ pub struct Card {
     pub revision: u64,
     #[serde(rename = "t")]
     pub thread: Thread,
+    /// Runtime warning, never stored in the project's comment file (1.81).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uncertain: Option<Box<Uncertain>>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Uncertain {
+    pub comment: bool,
+    pub replies: Vec<u32>,
+    pub linked: bool,
+}
+
+impl Card {
+    /// A persisted Posting can belong to another process. Keep that distinction
+    /// on the connection even though the thread's file format omits it.
+    pub fn note_uncertain(&mut self, linked: impl FnOnce(&str) -> bool) {
+        let comment = self.thread.remote.as_ref().is_some_and(|r| r.doubted);
+        let replies: Vec<_> = self
+            .thread
+            .replies
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| r.remote.as_ref().is_some_and(|r| r.doubted))
+            .map(|(i, _)| i as u32)
+            .collect();
+        if comment || !replies.is_empty() {
+            self.uncertain = Some(Box::new(Uncertain {
+                comment,
+                replies,
+                linked: linked(&self.thread.file),
+            }));
+        }
+    }
+
+    pub fn restore_uncertain(&mut self) {
+        let Some(warning) = &self.uncertain else {
+            return;
+        };
+        if warning.comment
+            && let Some(remote) = self.thread.remote.as_mut()
+        {
+            remote.doubted = true;
+        }
+        for &n in &warning.replies {
+            if let Some(remote) = self
+                .thread
+                .replies
+                .get_mut(n as usize)
+                .and_then(|r| r.remote.as_mut())
+            {
+                remote.doubted = true;
+            }
+        }
+    }
 }
 
 /// Where a thread stands in its file now: what following an edit changes, and nothing a
@@ -653,6 +724,7 @@ mod tests {
             threads: (threads.iter())
                 .map(|(revision, thread)| Card {
                     revision: *revision,
+                    uncertain: None,
                     thread: thread.clone(),
                 })
                 .collect(),
@@ -783,6 +855,7 @@ mod tests {
             to: 5,
             threads: vec![Card {
                 revision: 1,
+                uncertain: None,
                 thread: thread(8, 1, "stray"),
             }],
             ..Changed::default()

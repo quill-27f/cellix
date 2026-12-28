@@ -1079,6 +1079,7 @@ fn golden_program() -> Vec<Either> {
                     ..Default::default()
                 },
                 threads: vec![cellix_wire::comments::Card {
+                    uncertain: None,
                     revision: 1,
                     thread: cellix_wire::review::threads::Thread {
                         id: 8,
@@ -1309,6 +1310,44 @@ fn golden_program() -> Vec<Either> {
                     description: "> Next Friday".into(),
                     priority: cellix_wire::review::todos::Priority::High,
                     owner: Some((8, "Codex".into())),
+                },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 48,
+            target: cellix_wire::state::COMMENTS,
+            revision: 13,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::AskReview {
+                    document: cellix_wire::remote::Doc {
+                        id: 22,
+                        version: "3".into(),
+                        synced: 17,
+                        server: "team-docs".into(),
+                        others: 2,
+                    },
+                    action: cellix_wire::comments::ReviewAction::PostAll(vec![3, 4]),
+                },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 47,
+            target: cellix_wire::state::COMMENTS,
+            revision: 12,
+            action: Action::Comment {
+                thread: 3,
+                press: cellix_wire::comments::Press::Post {
+                    document: cellix_wire::remote::Doc {
+                        id: 22,
+                        version: "3".into(),
+                        synced: 17,
+                        server: "team-docs".into(),
+                        others: 2,
+                    },
+                    reply: Some(1),
                 },
             },
         })),

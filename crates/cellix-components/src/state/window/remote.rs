@@ -145,6 +145,52 @@ impl Window {
         );
     }
 
+    /// Keep the cards in view while the reviewer decides what to post or remove.
+    pub(super) fn question_screen(&self, replica: &Replica, whole: Rect) -> Rect {
+        if replica.questions.is_empty()
+            && self.remote_tab().is_some()
+            && replica
+                .comments
+                .as_ref()
+                .is_some_and(|s| s.checks.deleting.is_some())
+        {
+            let tabs = self.layout().tabs;
+            if tabs.w >= crate::dialog::WIDTH + 2 {
+                return Rect::new(tabs.x, whole.y, tabs.w, whole.h);
+            }
+        }
+        whole
+    }
+
+    pub(super) fn end_remote_review(
+        &mut self,
+        replica: &Replica,
+        document: Doc,
+        revision: u64,
+    ) -> Vec<Out> {
+        if self.remote_tab() != Some(&document)
+            || replica
+                .comments
+                .as_ref()
+                .is_none_or(|c| c.revision != revision)
+        {
+            self.said = Some("The review changed. Check it again".into());
+            return Vec::new();
+        }
+        self.serial += 1;
+        vec![self.send(
+            cellix_wire::state::COMMENTS,
+            revision,
+            Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::AskReview {
+                    document,
+                    action: cellix_wire::comments::ReviewAction::End,
+                },
+            },
+        )]
+    }
+
     pub(super) fn remote_input(
         &mut self,
         replica: &Replica,
@@ -174,10 +220,18 @@ impl Window {
             OPEN_IN_BROWSER => Some(self.remote_press(replica, Press::Browser(id))),
             _ => {
                 let screen = Rect::new(0, 0, self.size.0, self.size.1);
-                let items = vec![Item::new(
+                let mut items = vec![Item::new(
                     "Read Through Another Server…",
                     LinkPick::Remote(Press::Choose),
                 )];
+                if replica.minor >= cellix_wire::comments::POST_SINCE
+                    && let Some(shown) = &replica.comments
+                {
+                    items.push(Item::new(
+                        "End Review",
+                        LinkPick::EndReview(self.remote_tab()?.clone(), shown.revision),
+                    ));
+                }
                 // Keep the menu over its own document so the comment beside it stays readable.
                 let at = at.min(tabs.right().saturating_sub(Menu::width(&items, measure)));
                 self.menu = Some(Menu::new((at, 2), items, measure, screen));

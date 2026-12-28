@@ -445,12 +445,19 @@ pub(super) enum BulkJob {
 /// How many runs of Validate All or Polish All go at once.
 const AT_ONCE: usize = 2;
 
-/// One of those under way: the comments it takes, in the order they're listed, those not
-/// started yet, and how many it has started.
+/// The drafts on screen when the reviewer confirmed Post All.
+struct ApprovedPosts {
+    document: cellix_wire::remote::Doc,
+    drafts: std::collections::HashMap<u32, cellix_review::Thread>,
+}
+
+/// The comments in order, those waiting, and how many jobs have started.
 pub(super) struct Bulk {
     pub serial: u64,
     // A check waiting its turn must never send new words written after the press.
     originals: std::collections::HashMap<u32, (String, String)>,
+    /// Only the exact drafts confirmed in the state window may leave this machine.
+    posts: Option<Box<ApprovedPosts>>,
     pub job: BulkJob,
     pub ids: Vec<u32>,
     pub queue: std::collections::VecDeque<u32>,
@@ -491,6 +498,25 @@ impl App {
     }
 
     pub(super) fn start_listed_bulk(&mut self, job: BulkJob, ids: Vec<u32>) {
+        self.start_batch(job, ids, None);
+    }
+
+    pub(super) fn post_listed_drafts(&mut self, document: cellix_wire::remote::Doc, ids: Vec<u32>) {
+        let wanted: std::collections::HashSet<_> = ids.iter().copied().collect();
+        let drafts = self
+            .threads
+            .iter()
+            .filter(|t| wanted.contains(&t.id))
+            .map(|t| (t.id, t.clone()))
+            .collect();
+        self.start_batch(
+            BulkJob::Post,
+            ids,
+            Some(Box::new(ApprovedPosts { document, drafts })),
+        );
+    }
+
+    fn start_batch(&mut self, job: BulkJob, ids: Vec<u32>, posts: Option<Box<ApprovedPosts>>) {
         if ids.is_empty() || self.checks.bulk.is_some() {
             return;
         }
@@ -502,6 +528,7 @@ impl App {
             }
         }
         self.checks.bulk = Some(Bulk {
+            posts,
             serial: crate::editor::next_object(),
             originals,
             job,
@@ -514,20 +541,25 @@ impl App {
     }
 
     /// Asks before Post All Drafts posts anything: how many, Post or Cancel.
+    pub(super) fn post_all_words(count: usize) -> (String, String) {
+        if count == 1 {
+            ("Post 1 comment to the doc?".into(),
+                "The draft will be visible to others in the document. If posting fails, the draft stays here.".into())
+        } else {
+            (format!("Post {count} comments to the doc?"),
+                "Cellix posts each comment in turn. If one fails, its card shows the reason and the remaining comments still go through.".into())
+        }
+    }
+
     pub(super) fn ask_post_all(&mut self) {
         let count = self.bulk_ids(BulkJob::Post).len();
         if count == 0 {
             return;
         }
-        let title = match count {
-            1 => "Post 1 comment to the doc?".to_string(),
-            n => format!("Post {n} comments to the doc?"),
-        };
+        let (title, detail) = Self::post_all_words(count);
         self.put_question(Confirm {
             title,
-            detail: "Each is posted on its own, one at a time, as its Post to Doc posts it. A \
-                     comment the doc tool refuses says why on its card, and the rest still go."
-                .to_string(),
+            detail,
             buttons: vec![("Post", Choice::PostAll), ("Cancel", Choice::Cancel)],
             selected: 1,
         });
@@ -595,7 +627,19 @@ impl App {
                     self.start_check(id, None, job)
                 }
                 BulkJob::Post => {
-                    self.post_remote(id, None);
+                    if let Some(approved) = self.checks.bulk.as_mut().and_then(|b| b.posts.as_mut())
+                    {
+                        let same = approved.drafts.remove(&id).is_some_and(|seen| {
+                            self.threads.iter().find(|t| t.id == id) == Some(&seen)
+                        });
+                        let doc = approved.document.clone();
+                        if !same || self.state_post_comment(id, &doc, None).is_err() {
+                            changed = true;
+                            continue;
+                        }
+                    } else {
+                        self.post_remote(id, None);
+                    }
                     self.remote.posts.iter().any(|p| p.thread == id)
                 }
             };

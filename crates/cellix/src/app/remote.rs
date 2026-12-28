@@ -927,30 +927,57 @@ impl App {
         true
     }
 
+    /// The local drafts lost by End Review, including unposted replies.
+    pub(super) fn remote_drafts(&self, file: &str) -> (usize, usize) {
+        let mut comments = 0;
+        let mut replies = 0;
+        for t in self.threads.iter().filter(|t| t.file == file) {
+            comments += usize::from(t.unposted());
+            replies += t
+                .replies
+                .iter()
+                .filter(|r| r.remote.as_ref().is_some_and(|r| r.unposted()))
+                .count();
+        }
+        (comments, replies)
+    }
+
     /// Asks before End Review takes the doc and its comments off this machine.
-    pub(super) fn ask_end_review(&mut self, slug: String) {
+    fn end_review_detail(&self, slug: &str) -> String {
         let title = self
             .remote
             .docs
-            .get(&slug)
+            .get(slug)
             .map_or_else(|| "this doc".to_string(), |m| m.title.clone());
-        let file = doc::doc_file(&slug);
-        let drafts = self
-            .threads
-            .iter()
-            .filter(|t| t.file == file && t.unposted())
-            .count();
-        let drafts = match drafts {
-            0 => String::new(),
-            1 => " Your 1 draft that isn't posted goes too.".to_string(),
-            n => format!(" Your {n} drafts that aren't posted go too."),
+        let file = doc::doc_file(slug);
+        let (comments, replies) = self.remote_drafts(&file);
+        let mut drafts = Vec::new();
+        if comments > 0 {
+            drafts.push(format!(
+                "{comments} draft {}",
+                if comments == 1 { "comment" } else { "comments" }
+            ));
+        }
+        if replies > 0 {
+            drafts.push(format!(
+                "{replies} draft {}",
+                if replies == 1 { "reply" } else { "replies" }
+            ));
+        }
+        let warning = if drafts.is_empty() {
+            String::new()
+        } else {
+            format!("This deletes {}. ", drafts.join(" and "))
         };
+        format!(
+            "{warning}Cellix will remove {title} and its comments from this machine. The original doc stays unchanged."
+        )
+    }
+
+    pub(super) fn ask_end_review(&mut self, slug: String) {
         self.put_question(Confirm {
             title: "End this review?".to_string(),
-            detail: format!(
-                "{title} and its comments are removed from this machine. The doc itself \
-                 stays as it is.{drafts}"
-            ),
+            detail: self.end_review_detail(&slug),
             buttons: vec![
                 ("End Review", Choice::EndReview(slug)),
                 ("Cancel", Choice::Cancel),

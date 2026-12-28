@@ -24073,18 +24073,8 @@ impl App {
         if crate::remote::slug_of(&file).is_none() {
             return;
         }
-        let unsent: usize = self
-            .threads
-            .iter()
-            .filter(|t| t.file == file)
-            .map(|t| {
-                usize::from(t.unposted())
-                    + t.replies
-                        .iter()
-                        .filter(|r| r.remote.as_ref().is_some_and(|r| r.unposted()))
-                        .count()
-            })
-            .sum();
+        let (comments, replies) = self.remote_drafts(&file);
+        let unsent = comments + replies;
         match unsent {
             0 => {}
             1 => self.say("1 unsent comment kept: open the review again to send it"),

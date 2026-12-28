@@ -3348,6 +3348,26 @@ def remote_scenes(scratch):
         ("r1-state-remote-compact", [["until", "Queue service"], ["wait", 0.6]], "ok", {"is": "draft"}),
         ("r1-state-remote-menu", [*read_it, ["click", *ON("…", 0)], ["until", "Read Through Another"], ["wait", 0.6]], "ok", None),
         ("r1-state-remote-sync", [*read_it, ["click", *ON("Sync")], ["until", "Synced:"]], "ok", None),
+        ("r1-state-remote-confirm", [*comments, ["click", *ON("Post All Drafts")],
+                                      ["until", "Post 1 comment"], ["wait", 0.6]], "ok", {"is": "draft"}),
+        ("r1-state-remote-end", [*read_it, ["click", *ON("…", 0)], ["until", "End Review"],
+                                  ["click", *ON("End Review")], ["until", "End this review?"], ["wait", 0.6]],
+                                 "ok", None),
+        ("r1-state-remote-end-drafts", [*comments, ["click", *ON("…", 0)], ["until", "End Review"],
+                                        ["click", *ON("End Review")], ["until", "End this review?"], ["wait", 0.6]],
+                                       "ok", {"is": "draft"}),
+        ("r1-state-remote-draft", comments, "ok", {"is": "draft"}),
+        ("r1-state-remote-posting", [*comments, ["click", *ON("Post to Doc")], ["until", "Posting"],
+                                     ["wait", 0.6]], "hang", {"is": "draft"}),
+        ("r1-state-remote-posted", [*comments, ["click", *ON("Post to Doc")], ["until", "2 posted"],
+                                    ["wait", 0.6]], "ok", {"is": "draft"}),
+        ("r1-state-remote-failed", [*comments, ["click", *ON("Post to Doc")], ["until", "Retry"],
+                                    ["wait", 0.6]], "fail", {"is": "draft"}),
+        ("r1-state-remote-unsure", [*comments, ["until", "1 unsure"], ["until", "Retry"]], "ok", {"is": "posting"}),
+        ("r1-state-remote-unsure-light", [*comments, ["until", "1 unsure"], ["until", "Retry"]], "ok", {"is": "posting"}),
+        ("r1-state-remote-reply", [*comments, ["until", "Post Reply"]], "ok", {"is": "draft"}),
+        ("r1-state-remote-reply-sent", [*comments, ["click", *ON("Post Reply")], ["wait", 1.2]],
+                                      "ok", {"is": "draft"}),
         ("r0-remote-pick", first, "ok", None),
         ("r1-remote-page", read_it, "ok", None),
         ("r1-remote-page-light", read_it, "ok", None),
@@ -3410,7 +3430,9 @@ def remote_scenes(scratch):
                          "by": "Claude Code", "from": 22, "on": draft_reply}},
            {"author": "You", "text": "Thanks, that answers it.", "at": now - 100,
             "remote": {"id": "r5", "state": {"is": "posted", "at": now - 100}}}]
-    replied = {name: own for name in ("r9-remote-reply", "r9-remote-reply-light")}
+    replied = {name: own for name in ("r9-remote-reply", "r9-remote-reply-light",
+                                                  "r1-state-remote-reply", "r1-state-remote-reply-sent",
+                                                  "r1-state-remote-end-drafts")}
     for name, steps, kind, state in scenes:
         shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)
         if state is not None:

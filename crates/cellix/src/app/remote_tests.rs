@@ -643,7 +643,10 @@ fn a_failed_post_keeps_the_draft_and_says_why() {
     assert!(text.contains("asked to sign in again"), "{text}");
     assert!(text.contains("Retry"), "{text}");
     press_on_card(&mut app, words, "Copy");
-    assert_eq!(app.clipboard, words);
+    assert_eq!(app.view.outgoing_clipboard.as_deref(), Some(words));
+    if !app.route.enabled() {
+        assert_eq!(app.clipboard, words);
+    }
     assert_eq!(runs(dir.path()), 2);
     answers(dir.path(), 3, &printed(r#"{"id": "c-7"}"#));
     press_beside(&mut app, words, "Copy", "Retry");
@@ -775,7 +778,15 @@ fn replies_post_one_by_one_and_end_review_takes_the_doc_away() {
     let grid = screen(&app);
     assert!(grid.text().contains("End this review?"), "{}", grid.text());
     assert!(folder.is_dir(), "nothing gone before it's agreed to");
+    assert!(
+        grid.text().contains("1 draft reply"),
+        "an unsent reply is a draft too: {}",
+        grid.text()
+    );
     let (x, y) = find(&grid, "End Review");
+    if app.route.enabled() {
+        std::thread::sleep(super::DIALOG_ARM);
+    }
     click(&mut app, x + 1, y);
     assert!(!folder.exists());
     let file = remote::doc_file(&slug);
@@ -1220,7 +1231,10 @@ fn the_same_buttons_stand_on_both_and_polish_works_on_a_page() {
         "{said}"
     );
     press_on_card(&mut app, words, "Copy");
-    assert_eq!(app.clipboard, words);
+    assert_eq!(app.view.outgoing_clipboard.as_deref(), Some(words));
+    if !app.route.enabled() {
+        assert_eq!(app.clipboard, words);
+    }
 
     // Told to an agent, then polished and used: an edited comment, its words new.
     let id = thread_saying(&app, words).id;
@@ -1460,6 +1474,9 @@ fn post_all_drafts_asks_first_and_posts_each_once_one_at_a_time() {
         .expect("the question's buttons");
     let row = grid.row_text(y);
     let x = row[..row.find("Post").expect("its Post")].chars().count() as u16;
+    if app.route.enabled() {
+        std::thread::sleep(super::DIALOG_ARM);
+    }
     click(&mut app, x + 1, y);
     // One at a time: never two posts under way, each card saying where it stands.
     let deadline = Instant::now() + PATIENCE;
@@ -2597,11 +2614,18 @@ fn a_passage_removed_under_a_comment_refuses_rather_than_moving_it() {
     );
     let thread = thread_saying(&app, "Where did this go?");
     assert_eq!(thread.text, "Where did this go?", "the draft stays");
-    assert!(
-        screen(&app).text().contains("can't be told apart"),
-        "{}",
-        screen(&app).text()
-    );
+    // The warning can wrap between "be" and "told" with the state pane's width.
+    let grid = screen(&app);
+    let (x, y) = find(&grid, "Couldn't post it:");
+    let notice = (y..grid.height())
+        .take(5)
+        .map(|row| {
+            let text: String = grid.row_text(row).chars().skip(x as usize).collect();
+            text.trim().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(notice.contains("can't be told apart"), "{}", grid.text());
 }
 
 /// When the changed document holds two copies the words around the comment fit equally, the
@@ -2637,11 +2661,18 @@ fn a_change_that_leaves_two_like_copies_refuses_the_guess() {
     );
     let thread = thread_saying(&app, "Which count is this?");
     assert_eq!(thread.text, "Which count is this?", "the draft stays");
-    assert!(
-        screen(&app).text().contains("can't be told apart"),
-        "{}",
-        screen(&app).text()
-    );
+    // The warning can wrap between "be" and "told" with the state pane's width.
+    let grid = screen(&app);
+    let (x, y) = find(&grid, "Couldn't post it:");
+    let notice = (y..grid.height())
+        .take(5)
+        .map(|row| {
+            let text: String = grid.row_text(row).chars().skip(x as usize).collect();
+            text.trim().to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(notice.contains("can't be told apart"), "{}", grid.text());
 }
 
 /// Words gone from the document after a Sync keep the draft and say so, rather than post a

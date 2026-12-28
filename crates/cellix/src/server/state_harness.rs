@@ -568,6 +568,11 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     let route = slot.get_or_insert_with(|| Box::new(Route::new(app)));
     route.settle(app);
     route.draw(app, grid);
+    // Only the test's visible grid presents the question. The scratch
+    // draws before an input cannot arm an unseen confirmation.
+    if grid.width() >= app.size().0 && grid.height() >= app.size().1 {
+        route.client.presented_at(Instant::now());
+    }
     cell.busy.set(false);
     true
 }

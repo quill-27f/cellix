@@ -848,7 +848,12 @@ impl Replica {
                 Object::Compass(shown) => compass = Some(*shown),
                 Object::Settings(shown) => settings = Some(*shown),
                 Object::Setup(shown) => setup = Some(*shown),
-                Object::Comments(shown) => comments = Some(*shown),
+                Object::Comments(mut shown) => {
+                    for card in &mut shown.threads {
+                        card.restore_uncertain();
+                    }
+                    comments = Some(*shown);
+                }
                 Object::Diff { head, fills } => {
                     diffs.push(self.snapshot_diff(*head, fills, snapshot.seq)?)
                 }
@@ -1230,7 +1235,10 @@ impl Replica {
                 Change::Compass(shown) => compass = Some(*shown),
                 Change::Settings(shown) => settings = Some(Some(*shown)),
                 Change::Setup(shown) => setup = Some(Some(*shown)),
-                Change::Comments(change) => {
+                Change::Comments(mut change) => {
+                    for card in &mut change.threads {
+                        card.restore_uncertain();
+                    }
                     let id = cellix_wire::state::COMMENTS;
                     let held = match comments.as_mut() {
                         Some(held) => held,

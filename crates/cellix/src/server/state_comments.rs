@@ -37,10 +37,11 @@ pub(crate) struct CommentsLink {
     rewrites: bool,
     counts: bool,
     todos: bool,
+    posting: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
-    asking: Option<Deleting>,
+    asking: Option<Asking>,
     owner: u64,
     set: u64,
     /// What the window holds, as it was last sent.
@@ -56,11 +57,23 @@ pub(crate) struct CommentsLink {
 }
 
 #[derive(Debug)]
-struct Deleting {
+struct Asking {
     question: Question,
-    id: u32,
-    revision: u64,
-    reply: Option<u32>,
+    action: Confirm,
+}
+
+#[derive(Debug)]
+enum Confirm {
+    Delete {
+        id: u32,
+        revision: u64,
+        reply: Option<u32>,
+    },
+    Review {
+        document: cellix_wire::remote::Doc,
+        action: comments::ReviewAction,
+        mark: u64,
+    },
 }
 
 impl CommentsLink {
@@ -79,6 +92,7 @@ impl CommentsLink {
             rewrites: minor >= comments::REWRITE_SINCE,
             counts: minor >= comments::CHANGE_COUNT_SINCE,
             todos: minor >= comments::TODO_SINCE,
+            posting: minor >= comments::POST_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
@@ -137,9 +151,33 @@ impl CommentsLink {
             return Err("The comments have changed. Check them again".into());
         }
         if self.asking.is_some() {
-            return Err("Answer the delete question first".into());
+            return Err("Answer the open question first".into());
         }
         use comments::Press;
+        if let Press::AskReview { document, action } = press {
+            let mark = app.state_threads_mark();
+            if !self.posting
+                || app.state_question().is_some()
+                || self.mark != Some(mark)
+                || !self.held.as_ref().is_some_and(|s| s.revision == revision)
+            {
+                return Err("The review changed. Check the comments again".into());
+            }
+            let question = app.state_review_question(&document, &action)?;
+            self.asking = Some(Asking {
+                question,
+                action: Confirm::Review {
+                    document,
+                    action,
+                    mark,
+                },
+            });
+            return Ok(());
+        }
+        if matches!(press, Press::Post { .. }) && (!self.posting || app.state_question().is_some())
+        {
+            return Err("Posting is unavailable here".into());
+        }
         if matches!(press, Press::MakeTodo { .. })
             && (!self.todos || app.state_question().is_some())
         {
@@ -216,16 +254,26 @@ impl CommentsLink {
             .and_then(|s| s.card(id))
             .filter(|card| self.presses && card.revision == revision)
             .ok_or("That comment has changed. Check it again")?;
+        if matches!(press, Press::Post { .. })
+            && card
+                .uncertain
+                .as_ref()
+                .is_some_and(|u| u.linked != app.state_remote_linked(&card.thread.file))
+        {
+            return Err("The link changed. Check the document before retrying".into());
+        }
         if let comments::Press::AskDelete(reply) = press {
             if !self.deletes {
                 return Err("Update Cellix to delete comments".into());
             }
             let question = app.state_ask_delete(&card.thread, reply)?;
-            self.asking = Some(Deleting {
+            self.asking = Some(Asking {
                 question,
-                id,
-                revision,
-                reply,
+                action: Confirm::Delete {
+                    id,
+                    revision,
+                    reply,
+                },
             });
             return Ok(());
         }
@@ -249,28 +297,51 @@ impl CommentsLink {
             return Err("Another question is open".into());
         }
         if index > 1 {
-            return Err("Choose Delete or Cancel".into());
+            return Err("Choose a button in the question".into());
         }
         if index == 0 && std::time::Duration::from_millis(u64::from(ms)) < crate::app::DIALOG_ARM {
-            return Err("Wait for the question before deleting".into());
+            return Err("Wait for the question before confirming".into());
         }
         let ask = self.asking.take().ok_or("That question is gone")?;
         if index == 1 {
             return Ok(());
         }
-        let card = self
-            .held
-            .as_ref()
-            .and_then(|s| s.card(ask.id))
-            .filter(|card| self.set == app.state_threads_set() && card.revision == ask.revision)
-            .ok_or("That comment has changed. Check it again")?;
-        let before = app.state_undo_token();
-        app.state_delete_comment(&card.thread, ask.reply)?;
-        app.own_state_undo(before, self.owner);
-        Ok(())
+        match ask.action {
+            Confirm::Delete {
+                id,
+                revision,
+                reply,
+            } => {
+                let card = self
+                    .held
+                    .as_ref()
+                    .and_then(|s| s.card(id))
+                    .filter(|card| self.set == app.state_threads_set() && card.revision == revision)
+                    .ok_or("That comment has changed. Check it again")?;
+                let before = app.state_undo_token();
+                app.state_delete_comment(&card.thread, reply)?;
+                app.own_state_undo(before, self.owner);
+                Ok(())
+            }
+            Confirm::Review {
+                document,
+                action,
+                mark,
+            } => {
+                if app.state_threads_mark() != mark {
+                    return Err("The review changed. Check the comments again".into());
+                }
+                app.state_confirm_review(document, action)
+            }
+        }
     }
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
+        if self.posting {
+            for card in &mut shown.threads {
+                card.note_uncertain(|file| app.state_remote_linked(file));
+            }
+        }
         if self.counts {
             shown.checks.suggestions = app.state_suggestion_counts();
         }
@@ -355,6 +426,7 @@ impl CommentsLink {
         for card in &mut shown.threads {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             comments::body(&card.thread).hash(&mut hasher);
+            card.uncertain.hash(&mut hasher);
             // Reply identity is deliberately absent from the stored words.
             // Replacing a reply with identical text must invalidate its edit.
             for reply in &card.thread.replies {
