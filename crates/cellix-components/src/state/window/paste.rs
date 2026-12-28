@@ -57,6 +57,7 @@ fn joined(paths: &[String]) -> String {
 impl Window {
     fn paste_target(&self, replica: &Replica) -> Option<Target> {
         if question::asked(replica).is_some()
+            || self.comments.todo.is_some()
             || self.project.focused()
             || self.palette.is_open()
             || self.go_to.is_some()
@@ -150,7 +151,7 @@ impl Window {
         at: (f32, f32),
         items: &[Dropped],
     ) -> Vec<Out> {
-        if self.comments.inspecting.is_some() {
+        if self.comments.inspecting.is_some() || self.comments.todo.is_some() {
             return Vec::new();
         }
         self.said = None;

@@ -2610,3 +2610,196 @@ fn the_state_card_context_menu_copies_the_visible_pictures_path() {
     assert_eq!(a.copied, ["chart.png"]);
     assert!(!a.grid.text().contains("bytes"));
 }
+
+fn linked_todo(core: &mut Core) -> StateClient {
+    let mut a = comments_window(core);
+    card_point(&mut a, cellix_wire::MouseKind::Right, "Say which", 1, false);
+    press_word(&mut a, "Make a To-do");
+    assert!(a.grid.text().contains("New To-do"), "{}", a.grid.text());
+    a
+}
+
+#[test]
+fn a_state_comment_becomes_one_linked_to_do_with_edited_words() {
+    use cellix_review::todos;
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut a = linked_todo(&mut core);
+    let mut b = comments_window(&mut core);
+    let file = a.state.window.active().unwrap();
+    a.key(Key::Char('a'), true);
+    let pasted = a
+        .state
+        .paste("Café notes\nextra", &cellix_render::CellMeasure);
+    a.out(pasted);
+    a.key(Key::Enter, false);
+    a.key(Key::End, false);
+    let pasted = a.state.paste("\nAdd details", &cellix_render::CellMeasure);
+    a.out(pasted);
+    press_word(&mut a, "High");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(todos::list(dir.path()).is_empty());
+    assert!(!b.grid.text().contains("Café notes"));
+    a.key(Key::Enter, true);
+    a.key(Key::Enter, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let items = todos::list(dir.path());
+    assert_eq!(items.len(), 1, "{}", a.grid.text());
+    let saved = &items[0];
+    assert_eq!(saved.text, "Café notes");
+    assert_eq!(saved.description, "> one\nAdd details");
+    assert_eq!(saved.priority, todos::Priority::High);
+    assert_eq!(saved.owner, todos::YOU);
+    let link = saved.comment.as_ref().unwrap();
+    assert_eq!(link.file, "notes.md");
+    assert_eq!(link.comment, 1);
+    assert!(!a.grid.text().contains("New To-do"));
+    assert_eq!(
+        core.app().state_buffer(file).unwrap().text(),
+        "one\ntwo\nthree\n"
+    );
+}
+
+#[test]
+fn a_state_comment_to_do_can_be_cancelled_or_corrected_before_adding() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "⋯");
+    press_word(&mut a, "Make a To-do");
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('x'), true);
+    assert_eq!(a.copied.last().map(String::as_str), Some("Say which one."));
+    a.key(Key::Enter, true);
+    assert!(
+        a.grid.text().contains("Name the to-do"),
+        "{}",
+        a.grid.text()
+    );
+    a.typed("keep local");
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(!a.grid.text().contains("New To-do"));
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+}
+
+#[test]
+fn changing_a_comment_in_flight_refuses_the_state_to_do_and_keeps_its_title() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut a = linked_todo(&mut core);
+    a.key(Key::Char('a'), true);
+    a.typed("keep local");
+    a.key(Key::Enter, true);
+    core.app_mut().threads_for_test()[0].text = "New words".into();
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, true);
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.copied.last().map(String::as_str), Some("keep local"));
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+}
+
+#[test]
+fn a_state_to_do_save_is_never_replayed_after_a_disconnect() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut first = linked_todo(&mut core);
+    first.key(Key::Enter, true);
+    // The server received the save but this client has not received its reply.
+    core.step(Instant::now());
+    assert_eq!(cellix_review::todos::list(dir.path()).len(), 1);
+    let kept = first.state.kept();
+    let mut back = StateClient::attach(&mut core, (138, 46));
+    back.state = cellix_components::state::Client::resuming((138, 46), kept);
+    settle(&mut core, &mut [&mut back]);
+    back.key(Key::Enter, true);
+    back.key(Key::Char('a'), true);
+    back.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut back]);
+    assert_eq!(
+        back.copied.last().map(String::as_str),
+        Some("Say which one.")
+    );
+    assert_eq!(cellix_review::todos::list(dir.path()).len(), 1);
+}
+
+#[test]
+fn direct_edit_commands_stay_in_the_state_comment_to_do() {
+    use cellix_input::Command;
+    let (dir, mut core) = in_view();
+    let mut a = linked_todo(&mut core);
+    let file = a.state.window.active().unwrap();
+    panel(&mut a, Command::SelectAll);
+    panel(&mut a, Command::Cut);
+    assert_eq!(a.copied.last().map(String::as_str), Some("Say which one."));
+    panel(&mut a, Command::Type('Z'));
+    panel(&mut a, Command::SelectAll);
+    panel(&mut a, Command::Copy);
+    panel(&mut a, Command::Save);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.copied.last().map(String::as_str), Some("Z"));
+    assert_eq!(
+        core.app().state_buffer(file).unwrap().text(),
+        "one\ntwo\nthree\n"
+    );
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+}
+
+#[test]
+fn the_state_comment_to_do_assigns_an_owner_without_sending_the_agent_a_message() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > agent-input.txt");
+    let mut a = linked_todo(&mut core);
+    press_word(&mut a, "you  ");
+    a.key(Key::Up, false);
+    a.key(Key::Enter, false);
+    press_word(&mut a, "Add");
+    settle(&mut core, &mut [&mut a]);
+    let items = cellix_review::todos::list(dir.path());
+    assert_eq!(items.len(), 1, "{}", a.grid.text());
+    assert_eq!(items[0].owner, "Codex");
+    assert_eq!(items[0].source, cellix_review::todos::YOU);
+    assert!(received(&dir, "agent-input.txt").is_empty());
+}
+
+#[test]
+fn a_state_comment_to_do_refuses_a_replaced_or_renamed_owner() {
+    use cellix_wire::state::{Act, Action, COMMENTS};
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > agent-input.txt");
+    let mut a = comments_window(&mut core);
+    let p = &a.state.replica.shell.programs[0];
+    for owner in [
+        (p.serial + 1, p.label.clone()),
+        (p.serial, "Elsewhere".to_string()),
+    ] {
+        let replica = &a.state.replica;
+        let serial = replica.through + 1;
+        a.send(&cellix_wire::ClientMsg::Act(Act {
+            epoch: replica.epoch,
+            serial,
+            target: COMMENTS,
+            revision: replica.comments.as_ref().unwrap().card(1).unwrap().revision,
+            action: Action::Comment {
+                thread: 1,
+                press: comments::Press::MakeTodo {
+                    title: "Follow up".into(),
+                    description: String::new(),
+                    priority: Default::default(),
+                    owner: Some(owner),
+                },
+            },
+        }));
+        settle(&mut core, &mut [&mut a]);
+        assert!(
+            a.replies.iter().any(|r| r.serial == serial
+                && r.correction.as_deref().is_some_and(|s| s.contains("owner")))
+        );
+    }
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+}

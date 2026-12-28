@@ -7022,6 +7022,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   line and Shift extends the selection. A right click offers the selected
   words, comment, full quote and any link or picture under the pointer.
   Copying here never cuts text from the file behind the cards.
+  On 1.78 Make a To-do opens a local draft with the comment’s first line
+  and a quote. Add checks the comment again and, for an agent owner, the
+  open tab’s serial and label. Assigning an owner sends no message. The
+  server supplies the link from the comment it checked and confirms the
+  write explicitly. A reconnect keeps the words for copying and never
+  repeats a save that may already have reached the log.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

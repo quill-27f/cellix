@@ -1,7 +1,6 @@
 //! Frame input handling and persistence for the shared to-do form.
 use super::*;
 pub(super) use cellix_components::todos::form::*;
-#[cfg(test)]
 use cellix_review::todos::Priority;
 
 /// What removing a to-do came to.
@@ -101,6 +100,58 @@ impl App {
         if let Some(thread) = self.threads.iter().find(|t| t.id == id) {
             self.view.overlay = Overlay::TodoForm(TodoForm::from_comment(thread));
         }
+    }
+
+    /// The author can choose a live owner, but creating a task never
+    /// sends an agent a prompt. Giving it is a separate action.
+    pub(super) fn state_todo_from_comment(
+        &mut self,
+        link: cellix_review::todos::CommentLink,
+        title: &str,
+        description: &str,
+        priority: Priority,
+        owner: Option<(u64, String)>,
+    ) -> Result<(), String> {
+        use cellix_review::todos as store;
+        let title = title.trim();
+        if title.is_empty() || title.contains(['\n', '\r']) {
+            return Err("Name the to-do on one line".into());
+        }
+        if title.len() + description.len() > 1024 * 1024 {
+            return Err("Use up to 1 MiB for the to-do".into());
+        }
+        let owner = if let Some((serial, name)) = owner {
+            self.dock
+                .sessions
+                .iter()
+                .enumerate()
+                .find(|(i, s)| {
+                    s.agent() && s.serial() == serial && self.dock.session_label(*i) == name
+                })
+                .ok_or("Choose the owner again. The agent tab changed")?;
+            name
+        } else {
+            store::YOU.to_string()
+        };
+        self.add_todo_record(store::New {
+            text: title,
+            owner: &owner,
+            source: store::YOU,
+            parent: None,
+            active: "",
+            description: description.trim_end(),
+            comment: Some(link),
+            priority,
+        })
+        .map(|_| ())
+    }
+
+    fn add_todo_record(&mut self, record: cellix_review::todos::New<'_>) -> Result<String, String> {
+        let root = self.workspace.root().to_path_buf();
+        let id = cellix_review::todos::add_new(&root, record)
+            .map_err(|e| format!("Could not save the to-do: {e}"))?;
+        self.todos.reload(&root);
+        Ok(id)
     }
 
     /// Opens the dialog for a new to-do, under `parent` when it's a child.
@@ -466,27 +517,23 @@ impl App {
         let Some(id) = form.id.clone() else {
             // A new one, in a line of the log: a create that fails leaves nothing, so a
             // press again writes one and not two.
-            let result = store::add_new(
-                &root,
-                store::New {
-                    text: &title,
-                    owner: &owner,
-                    source: store::YOU,
-                    parent: form.parent.as_deref(),
-                    active: "",
-                    description: &description,
-                    comment: form.comment.clone(),
-                    priority: form.priority,
-                },
-            );
+            let result = self.add_todo_record(store::New {
+                text: &title,
+                owner: &owner,
+                source: store::YOU,
+                parent: form.parent.as_deref(),
+                active: "",
+                description: &description,
+                comment: form.comment.clone(),
+                priority: form.priority,
+            });
             return match result {
                 Ok(id) => {
                     self.view.overlay = Overlay::None;
-                    self.todos.reload(&root);
                     Some(id)
                 }
                 Err(e) => {
-                    form.error = Some(format!("Could not save the to-do: {e}"));
+                    form.error = Some(e);
                     self.view.overlay = Overlay::TodoForm(form);
                     None
                 }

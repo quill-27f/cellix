@@ -27937,5 +27937,54 @@
     "title": "Edit a comment’s title and priority in the shared to-do form without losing its quote or discussion link (#449)",
     "test": "a_linked_to_do_starts_with_an_editable_title_and_quote_and_keeps_its_comment",
     "passes": true
+  },
+  {
+    "id": "state-comment-todo",
+    "milestone": 17,
+    "title": "Edit the quote, title and priority in one window and add exactly one task linked to the original comment (#449)",
+    "test": "a_state_comment_becomes_one_linked_to_do_with_edited_words",
+    "passes": true
+  },
+  {
+    "id": "state-comment-todo-cancel",
+    "milestone": 17,
+    "title": "Require a title and allow cancellation without writing a task (#449)",
+    "test": "a_state_comment_to_do_can_be_cancelled_or_corrected_before_adding",
+    "passes": true
+  },
+  {
+    "id": "state-comment-todo-changed",
+    "milestone": 17,
+    "title": "Keep the title available to copy when the comment changes while adding a task (#449)",
+    "test": "changing_a_comment_in_flight_refuses_the_state_to_do_and_keeps_its_title",
+    "passes": true
+  },
+  {
+    "id": "state-comment-todo-resume",
+    "milestone": 17,
+    "title": "Retain the draft without repeating a save when its confirmation was lost (#449)",
+    "test": "a_state_to_do_save_is_never_replayed_after_a_disconnect",
+    "passes": true
+  },
+  {
+    "id": "state-comment-todo-commands",
+    "milestone": 17,
+    "title": "Direct editing commands reach the linked task’s fields while the file remains untouched (#449)",
+    "test": "direct_edit_commands_stay_in_the_state_comment_to_do",
+    "passes": true
+  },
+  {
+    "id": "state-comment-todo-owner",
+    "milestone": 17,
+    "title": "Assign a task to an agent without sending a prompt (#449)",
+    "test": "the_state_comment_to_do_assigns_an_owner_without_sending_the_agent_a_message",
+    "passes": true
+  },
+  {
+    "id": "state-comment-todo-owner-changed",
+    "milestone": 17,
+    "title": "Refuse assignment if an agent tab was renamed or replaced (#449)",
+    "test": "a_state_comment_to_do_refuses_a_replaced_or_renamed_owner",
+    "passes": true
   }
 ]

@@ -42,6 +42,7 @@ pub const ADDRESSED_SINCE: u16 = 74;
 pub const SUGGESTED_SINCE: u16 = 75;
 pub const REWRITE_SINCE: u16 = 76;
 pub const CHANGE_COUNT_SINCE: u16 = 77;
+pub const TODO_SINCE: u16 = 78;
 
 /// Project-relative names returned only to the window opening the picker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -137,6 +138,14 @@ pub enum Press {
     BrowsePictures(u64),
     ResolveAddressed(Vec<u32>),
     DeclineRewrite,
+    /// The server supplies the link from the exact thread. An owner
+    /// other than the reviewer names a live tab by serial and label.
+    MakeTodo {
+        title: String,
+        description: String,
+        priority: crate::review::todos::Priority,
+        owner: Option<(u64, String)>,
+    },
     Suggestion {
         keep: bool,
     },

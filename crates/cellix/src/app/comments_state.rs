@@ -178,6 +178,21 @@ impl App {
                 }
                 self.open_page(link);
             }
+            Press::MakeTodo {
+                title,
+                description,
+                priority,
+                owner,
+            } => {
+                if current != seen {
+                    return Err(stale.into());
+                }
+                let link = cellix_review::todos::CommentLink {
+                    file: current.file.clone(),
+                    comment: id,
+                };
+                return self.state_todo_from_comment(link, &title, &description, priority, owner);
+            }
             Press::DeclineRewrite => {
                 if current.resolved
                     || !current

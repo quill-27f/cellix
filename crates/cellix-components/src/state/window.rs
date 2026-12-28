@@ -300,6 +300,7 @@ const WAITING_MOST: usize = 4096;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
     writing: Option<comments::Writing>,
+    todo: Option<Box<comments::Linked>>,
     focus: usize,
     panes: Vec<KeptPane>,
 }
@@ -424,6 +425,12 @@ impl Window {
             })
             .collect();
         Kept {
+            todo: self
+                .comments
+                .todo
+                .as_deref()
+                .cloned()
+                .map(|t| Box::new(t.disconnected())),
             writing: self
                 .comments
                 .writing
@@ -442,6 +449,10 @@ impl Window {
             .map(|_| Pane::default())
             .collect();
         window.focus = kept.focus.min(window.panes.len() - 1);
+        if let Some(todo) = kept.todo.clone() {
+            window.side.show(side::Panel::Comments, true);
+            window.comments.todo = Some(todo);
+        }
         if let Some(writing) = kept.writing.clone() {
             window.side.show(side::Panel::Comments, true);
             window.comments.writing = Some(writing);
@@ -858,6 +869,7 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        self.todo_reply(reply);
         self.comment_reply(reply);
         self.launch_reply(reply);
         if self
@@ -997,7 +1009,8 @@ impl Window {
             None => {}
         }
         // Nothing of Review is read while it's behind another page, or something floats over it.
-        let floats = self.comments.inspecting.is_some()
+        let floats = self.comments.todo.is_some()
+            || self.comments.inspecting.is_some()
             || question::asked(replica).is_some()
             || self.palette.is_open()
             || self.go_to.is_some()
@@ -1209,6 +1222,7 @@ impl Window {
         }
         self.machine_menu(measure, !floats);
         self.comment_agent_menu(measure);
+        self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
         if let Some(menu) = &self.menu {
             menu.draw(grid, menu.pointer, &theme);
@@ -1245,6 +1259,9 @@ impl Window {
             || self.discard_prompt()
             || self.menu.is_some()
         {
+            return Pointer::Default;
+        }
+        if self.comments.todo.is_some() {
             return Pointer::Default;
         }
         if self.comments.inspecting.is_some() {
@@ -1407,6 +1424,9 @@ impl Window {
         if self.comments.inspecting.is_some() || question::asked(replica).is_some() {
             return Vec::new();
         }
+        if self.comments.todo.is_some() {
+            return self.todo_input(replica, &Input::Text(text.to_owned()), measure);
+        }
         if let Some(launch) = self.launching.as_mut() {
             launch.paste(cellix_wire::Paste::Text(text.to_owned()));
             return Vec::new();
@@ -1516,6 +1536,9 @@ impl Window {
         if question::asked(replica).is_some() {
             return self.question_input(replica, input, measure);
         }
+        if self.comments.todo.is_some() {
+            return self.todo_input(replica, input, measure);
+        }
         if self.comments.inspecting.is_some() {
             return self.inspect_input(replica, input);
         }
@@ -1533,7 +1556,7 @@ impl Window {
                 return self.palette_input(replica, input, measure);
             }
             if self.menu.is_some() {
-                return self.menu_input(replica, input).unwrap_or_default();
+                return self.menu_input(replica, input, measure).unwrap_or_default();
             }
             return self.comment_draft_input(replica, input, measure);
         }
@@ -1572,14 +1595,14 @@ impl Window {
             if matches!(input, Input::Key { repeat: true, .. }) {
                 return Vec::new();
             }
-            let out = self.menu_input(replica, input).unwrap_or_default();
+            let out = self.menu_input(replica, input, measure).unwrap_or_default();
             if self.menu.is_none() {
                 self.close_machines();
             }
             return out;
         }
         // A link's menu takes every key and press while it's open.
-        if let Some(mut out) = self.menu_input(replica, input) {
+        if let Some(mut out) = self.menu_input(replica, input, measure) {
             out.extend(self.watch(replica));
             return out;
         }
@@ -2088,7 +2111,9 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
-        if let Some(out) = self.card_copy(replica, command, measure) {
+        if self.comments.todo.is_none()
+            && let Some(out) = self.card_copy(replica, command, measure)
+        {
             return Some(out);
         }
         let key = match command {
@@ -2121,6 +2146,9 @@ impl Window {
                 repeat: false,
             };
             return Some(self.input(replica, &input, measure));
+        }
+        if self.comments.todo.is_some() {
+            return Some(self.todo_command(command, measure));
         }
         self.key_command(replica, command)
     }

@@ -209,6 +209,12 @@ impl Window {
                         copy(quote.clone(), "Copied the words it's about"),
                     ));
                 }
+                if replica.minor >= cellix_wire::comments::TODO_SINCE {
+                    items.push(Item::new(
+                        "Make a To-do",
+                        LinkPick::Comment(t.id, card.revision, Press::MakeTodo(t.id)),
+                    ));
+                }
                 let address = match threads::hit(pane, list, top, (x, y as u16, y), measure) {
                     Some(Press::Link(_, index)) => threads::links(t, list.4).into_iter().nth(index),
                     Some(Press::Picture(_, index)) => {

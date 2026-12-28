@@ -1282,12 +1282,14 @@
     "'We reached the bridge after sunrise.' right of a line": 2
   },
   "50-state-card-menu": {
-    "'Check the name against https://example.com/map' above a line": 0,
     "'We reached the bridge after sunrise.' right of a line": 2,
-    "'What time did we get there?' above a line": 5
+    "'What time did we get there?' above a line": 5,
+    "'against https://example.com/map' above a line": 0,
+    "'against https://example.com/map' right of a line": 1
   },
   "50-state-card-menu-compact": {
-    "'Check the name against https://example.com/map' above a line": 0
+    "'against https://example.com/map' above a line": 0,
+    "'against https://example.com/map' right of a line": 1
   },
   "50-state-card-menu-copied": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1559,6 +1561,35 @@
   },
   "50-state-suggestion-keep": {
     "'50-state-suggest×on-ke+p' above a line": 6,
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-todo": {
+    "'What time did we get there?' above a line": 4,
+    "'against https://example.com/map' above a line": 0,
+    "'against https://example.com/map' right of a line": 1,
+    "'t with its next prompt. Send to Ag' right of a line": 6
+  },
+  "50-state-todo-cancel": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-todo-compact": {
+    "'Add' left of a line": 0,
+    "'What time did we get there?' above a line": 4,
+    "ink at 0x1248 right of a line": 0
+  },
+  "50-state-todo-owner": {
+    "'What time did we get there?' above a line": 4,
+    "'against https://example.com/map' above a line": 0,
+    "'against https://example.com/map' right of a line": 1,
+    "'t with its next prompt. Send to Ag' right of a line": 6
+  },
+  "50-state-todo-priority": {
+    "'What time did we get there?' above a line": 4,
+    "'against https://example.com/map' above a line": 0,
+    "'against https://example.com/map' right of a line": 1,
+    "'t with its next prompt. Send to Ag' right of a line": 6
+  },
+  "50-state-todo-save": {
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-undo-delete": {

@@ -1296,6 +1296,21 @@ fn golden_program() -> Vec<Either> {
                 press: cellix_wire::comments::Press::DeclineRewrite,
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 44,
+            target: cellix_wire::state::COMMENTS,
+            revision: 4,
+            action: Action::Comment {
+                thread: 2,
+                press: cellix_wire::comments::Press::MakeTodo {
+                    title: "Correct the date".into(),
+                    description: "> Next Friday".into(),
+                    priority: cellix_wire::review::todos::Priority::High,
+                    owner: Some((8, "Codex".into())),
+                },
+            },
+        })),
         Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
             epoch: 9,
             base: 3,

@@ -11026,3 +11026,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Moved the form, drawing, keyboard navigation and mouse hits to the components crate. It returns the action to the caller. The frame window still owns file writes, agents and child dialogs. The page and notebook toolbar moved with its tests.
 - A linked comment with an accented title exposed a caret bug in Make a To-do. The form passed a character count as a byte offset. The title field already starts at the end. Tested typing after “Élargir le pont”, picking a priority and preserving the link and quote.
 - Passed 60 focused tests and Clippy. Reviewed 18 scenes. Air found details inside minimaps and text and an icon behind the heading menu. Windows compilation and verify passed for card selection (3,959 features). Run both here. Next is opening and saving a linked to-do in a state window.
+
+## 2026-12-28 · Make a To-do from a comment in a state window (#449)
+
+- Wire 1.78 opens the shared dialog from More or the card’s context menu. Add uses the current comment’s link, checks the chosen agent’s tab and sends no prompt. A repeated save waits for the first reply. A lost reply leaves the draft copyable on reconnect.
+- The first tests caught a missing success reply. They now cover disconnect after the server writes the task, concurrent changes, cancellation, priority, owner and direct editing commands. Passed 82 state comments tests, 50 frame tests, 10 component tests, 15 wire tests and Clippy.
+- Checked 13 scenes. A click at row center missed the lifted controls. The tour now clicks their visible centers and waits for Add and Cancel to close the form. Reviewed the 4 px under the title’s descender, the compact dialog’s rounded corners, obscured text and underlined links.
+- Windows compilation and verify passed for the shared form (3,960 features). Run both for this change. Still open are the full To-dos panel, Give, richer insert pickers, Markdown cards, starting a comment on a selection (#450) and remote review (#451).

@@ -17,6 +17,8 @@ pub enum LinkPick {
     ProjectPicture,
     ClipboardPicture,
     CommentOrder(crate::threads::Sort),
+    TodoOwner(Option<u64>, String),
+    TodoTool(crate::toolbar::Tool),
     CardCopy(u64, String, &'static str),
     CardLink(u64, u32, String),
     Deliver(
@@ -94,7 +96,12 @@ impl Window {
     /// Input while a link's menu is open: it takes every key and press, as a frame window's
     /// does. A press on a row, or Enter on the one picked, does what it says; Esc, or a press
     /// outside, closes it. Another secondary press closes it and is taken afresh.
-    pub(super) fn menu_input(&mut self, replica: &Replica, input: &Input) -> Option<Vec<Out>> {
+    pub(super) fn menu_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
         let menu = self.menu.as_mut()?;
         let outcome = match input {
             Input::Mouse {
@@ -135,7 +142,7 @@ impl Window {
         Some(match outcome {
             Outcome::Chose(pick) => {
                 self.menu = None;
-                self.pick_from_menu(replica, pick)
+                self.pick_from_menu(replica, pick, measure)
             }
             Outcome::Stay => Vec::new(),
             Outcome::Outside => {
@@ -145,8 +152,24 @@ impl Window {
         })
     }
 
-    fn pick_from_menu(&mut self, replica: &Replica, pick: LinkPick) -> Vec<Out> {
+    fn pick_from_menu(
+        &mut self,
+        replica: &Replica,
+        pick: LinkPick,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
         match pick {
+            LinkPick::TodoOwner(serial, label) => {
+                if let Some(todo) = self.comments.todo.as_mut() {
+                    todo.owner = serial;
+                    todo.form.owner = label;
+                }
+                Vec::new()
+            }
+            LinkPick::TodoTool(tool) => {
+                self.todo_tool(tool, measure);
+                Vec::new()
+            }
             LinkPick::CardCopy(revision, ..) | LinkPick::CardLink(revision, ..)
                 if replica
                     .comments

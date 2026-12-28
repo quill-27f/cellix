@@ -62,7 +62,7 @@ const SEGMENT_TOP: f32 = 0.05;
 /// The to-do dialog: a new one, or the one `id` names, which `parent` ties to a to-do when
 /// the new one is its child. The words as they were opened are kept, so a save writes only
 /// what the person changed and can tell a change made meanwhile from their own.
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TodoForm {
     pub id: Option<String>,
     /// Its number, `#12`, which the header shows: what the list and every agent call it.
@@ -548,7 +548,7 @@ impl Layout<'_> {
         let mut placed = Vec::new();
         // Give at the right, the one filled: its words, or Give alone where the foot is
         // narrow, and its ▾.
-        if form.asking.is_none() {
+        if form.asking.is_none() && self.give.is_some() {
             let (label, icon) = self.form_give();
             let pair_room: u16 = pair
                 .iter()
@@ -892,30 +892,27 @@ impl Layout<'_> {
             "▾",
             style,
         );
+        let hint = if self.give.is_none() {
+            "Choosing an agent won’t send a message"
+        } else {
+            OWNER_HINT
+        };
         let hint_at = field.right() + 2;
         let font = Font {
             size: 90,
             ..Font::default()
         };
         let wide = if self.measure.in_cells() {
-            OWNER_HINT.chars().count() as f32
+            hint.chars().count() as f32
         } else {
-            self.measure.width(OWNER_HINT, font)
+            self.measure.width(hint, font)
         };
         if f32::from(hint_at) + wide <= f32::from(right) {
             let quiet = Style {
                 fg: theme.gutter.fg,
                 ..base
             };
-            grid.label_at(
-                f32::from(hint_at),
-                hint_at,
-                field.y,
-                OWNER_HINT,
-                quiet,
-                right,
-                90,
-            );
+            grid.label_at(f32::from(hint_at), hint_at, field.y, hint, quiet, right, 90);
         }
     }
 
@@ -1024,8 +1021,8 @@ impl Layout<'_> {
             // Drawn with Give's words, as one button.
             Foot::GiveMenu => {}
             Foot::Save | Foot::Cancel | Foot::Keep => {
-                // Quiet: Give is the dialog's one filled button.
-                let on = false;
+                // When there is no Give action, Add is the primary button.
+                let on = button.foot == Foot::Save && self.give.is_none();
                 let fill = match (on, hovered) {
                     (true, _) => theme.button,
                     (false, true) => theme.quiet_button(quiet),

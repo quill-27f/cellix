@@ -1280,7 +1280,11 @@ impl Link {
             Action::Comment { thread, press }
                 if id == cellix_wire::state::COMMENTS && self.shows.over().is_none() =>
             {
-                let write = matches!(press, cellix_wire::comments::Press::Write { .. });
+                let write = matches!(
+                    press,
+                    cellix_wire::comments::Press::Write { .. }
+                        | cellix_wire::comments::Press::MakeTodo { .. }
+                );
                 let result = self.comments.press(app, thread, act.revision, press);
                 // A delta through a serial includes rejected actions too.
                 // Keep the text until an explicit success follows the batch.

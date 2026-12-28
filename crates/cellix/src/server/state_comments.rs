@@ -36,6 +36,7 @@ pub(crate) struct CommentsLink {
     suggested: bool,
     rewrites: bool,
     counts: bool,
+    todos: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -77,6 +78,7 @@ impl CommentsLink {
             suggested: minor >= comments::SUGGESTED_SINCE,
             rewrites: minor >= comments::REWRITE_SINCE,
             counts: minor >= comments::CHANGE_COUNT_SINCE,
+            todos: minor >= comments::TODO_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
             ..Self::default()
@@ -138,6 +140,11 @@ impl CommentsLink {
             return Err("Answer the delete question first".into());
         }
         use comments::Press;
+        if matches!(press, Press::MakeTodo { .. })
+            && (!self.todos || app.state_question().is_some())
+        {
+            return Err("Cannot add a to-do from this card right now".into());
+        }
         if matches!(press, Press::DeclineRewrite)
             && (!self.rewrites || app.state_question().is_some())
         {

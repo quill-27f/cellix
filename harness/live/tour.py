@@ -1454,11 +1454,18 @@ pub struct Full;
                        ["until", "bytes"]]
     # The overflow button is the small square at the end of the action row.
     edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
+    make_todo = [*cards, ["right", *ON("What time")], ["click", *ON("Make a To-do")], ["until", "New To-do"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
     deleted = [*deleting, ["wait", 0.45], ["keys", "y"], ["until", "Comment deleted"]]
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-todo", make_todo, "148x44", DARK),
+        ("50-state-todo-compact", make_todo, "64x34", DARK),
+        ("50-state-todo-priority", [*make_todo, ["click", *ON("High", 1, 0 if CELLS else -0.3)]], "148x44", "eff1f5"),
+        ("50-state-todo-owner", [*make_todo, ["click", *ON("Owner", 2, 1 if CELLS else 0.7)], ["until", "you"]], "148x44", DARK),
+        ("50-state-todo-save", [*make_todo, ["click", *ON("Add", 1, 0 if CELLS else -0.5)], ["gone", "New To-do"], ["until", "To-do added"]], "148x44", DARK),
+        ("50-state-todo-cancel", [*make_todo, ["click", *ON("Cancel", 2, 0 if CELLS else -0.5)], ["gone", "New To-do"]], "64x34", DARK),
         ("50-state-card-drag", [*cards, ["drag", *ON("What time", 0), *ON("What time", 10)], ["until", "What time"]], "148x44", DARK),
         ("50-state-card-word", [*cards, ["double", *ON("What time", 5)], ["until", "What time"]], "148x44", "eff1f5"),
         ("50-state-card-menu", [*cards, ["triple", *ON("What time")], ["right", *ON("What time")], ["until", "Copy Quote"]], "148x44", DARK),

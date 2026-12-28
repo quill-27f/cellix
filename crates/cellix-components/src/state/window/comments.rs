@@ -5,6 +5,7 @@ mod delivery;
 mod draft;
 mod emoji;
 mod pictures;
+mod todo;
 mod words;
 use cellix_render::{Grid, Icon, Measure, Rect};
 use cellix_wire::comments::Write;
@@ -12,6 +13,7 @@ use cellix_wire::comments::{Goes, Order, Shown};
 use cellix_wire::review::threads::{About, Thread};
 use cellix_wire::{Input, Key, MouseKind};
 pub(super) use draft::Writing;
+pub(super) use todo::Linked;
 
 use super::link_menu::LinkPick;
 use super::side::Panel;
@@ -45,6 +47,7 @@ pub(super) struct Part {
     kind: Option<&'static str>,
     changes: Option<u32>,
     words: Option<words::Selection>,
+    pub(super) todo: Option<Box<Linked>>,
     /// File, revision and count behind the displayed Next and bulk buttons.
     suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
     lit: Option<u32>,
@@ -510,6 +513,10 @@ impl Window {
             return self.comment_action(replica, shown, id, action);
         }
         match hit {
+            Press::MakeTodo(_) if replica.minor >= cellix_wire::comments::TODO_SINCE => {
+                self.comments.words = None;
+                self.comments.todo = Some(Box::new(Linked::new(card)));
+            }
             Press::Edit(_) | Press::EditReply(..) | Press::Reply(_) => {
                 let mode = match hit {
                     Press::Edit(_) => Write::Edit,
@@ -884,6 +891,9 @@ impl Window {
                             Press::EditReply(_, n) => {
                                 threads::Draft::on_card(&card.thread, Write::EditReply(*n as u32))
                                     .is_some()
+                            }
+                            Press::MakeTodo(_) => {
+                                replica.minor >= cellix_wire::comments::TODO_SINCE
                             }
                             Press::Ask(_) => self.comments.recipient.to.is_some(),
                             hit if checks::on_card(*hit).is_some() => {
