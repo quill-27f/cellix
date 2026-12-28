@@ -34984,7 +34984,8 @@ impl App {
         match editor.and_then(|e| e.notebook.as_ref()) {
             // As wide as its kernel's words get, so the bar stays as it is while cells run.
             Some(book) => Bar::Notebook(kernel_words_width(&book.kernel(), &*self.measure())),
-            None => Bar::Page(self.page_dialect()),
+            None if self.page_dialect() == Dialect::Latex => Bar::Latex,
+            None => Bar::Page,
         }
     }
 
@@ -56163,7 +56164,7 @@ chmod +x terminal-browser"#,
         app.run(Command::Move(cellix_input::Direction::WordRight, true));
         let grid = screen(&app);
         let row = app.toolbar_row().unwrap();
-        let first = toolbar::layout(row, Bar::Page(Dialect::Markdown))[1].x;
+        let first = toolbar::layout(row, Bar::Page)[1].x;
         assert_eq!(grid.row_text(1).chars().nth(first as usize + 1), Some('B'));
         app.handle(mouse(MouseKind::Left, first + 1, 1));
         assert_eq!(app.active_text().as_deref(), Some("**one** two\n"));

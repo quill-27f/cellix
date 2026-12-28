@@ -105,7 +105,7 @@ mod theme;
 mod threads;
 mod timeline;
 mod todos;
-mod toolbar;
+pub(crate) use cellix_components::toolbar;
 mod transcript;
 mod transfer;
 mod wake;

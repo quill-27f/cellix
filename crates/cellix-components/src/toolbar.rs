@@ -5,7 +5,6 @@
 use cellix_input::Format;
 use cellix_render::{Bounds, Font, Grid, Icon, Paint, Rect, Rgb, Style, units};
 
-use crate::rendered::Dialect;
 use crate::theme::Theme;
 
 /// A button's width, with air either side of its mark.
@@ -177,7 +176,8 @@ fn placed(button: &Button, x: u16) -> Placed {
 /// Which bar a document gets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bar {
-    Page(Dialect),
+    Page,
+    Latex,
     /// With the cells its kernel's words want at the far end, at their longest.
     Notebook(u16),
     /// The one inside a Markdown box, as a to-do's description has: a note's tools, less
@@ -200,7 +200,7 @@ fn buttons(bar: Bar) -> impl Iterator<Item = &'static Button> {
     list.iter()
         .filter(move |button| bar != Bar::Description || !reviews(button.tool))
         .map(move |button| {
-            if bar == Bar::Page(Dialect::Latex) && button.tool == Tool::Format(Format::Task) {
+            if bar == Bar::Latex && button.tool == Tool::Format(Format::Task) {
                 &CITE
             } else {
                 button
@@ -246,7 +246,7 @@ pub fn layout(row: Rect, bar: Bar) -> Vec<Placed> {
     let export = row
         .right()
         .saturating_sub(if exports { WIDTH + 1 } else { 1 });
-    let build = bar == Bar::Page(Dialect::Latex);
+    let build = bar == Bar::Latex;
     let edge = export.saturating_sub(if build { WIDTH } else { 0 });
     let mut end = row.x + 1 + STYLES_WIDTH + GAP;
     let last = edge.saturating_sub(WIDTH + GAP);
@@ -371,9 +371,9 @@ fn draw_face(grid: &mut Grid, face: Face, cell: Rect, color: Rgb, style: Style) 
     }
 }
 
-pub use cellix_components::icons::fallback;
+pub use crate::icons::fallback;
 
-pub use cellix_components::icons::draw_icon;
+pub use crate::icons::draw_icon;
 
 /// Draws the bar across `row`. `style` names the caret's paragraph, and `active` the formats
 /// it's already in.
@@ -484,7 +484,7 @@ mod tests {
                     ..Style::default()
                 },
             };
-            let shown = cellix_components::console::symbol(&cell);
+            let shown = crate::console::symbol(&cell);
             assert!(
                 shown.chars().all(|c| font.glyph_index(c).is_some()),
                 "missing console control {mark} rendered as {shown}"
@@ -592,9 +592,9 @@ mod tests {
     #[test]
     fn a_wide_bar_shows_everything() {
         let row = Rect::new(10, 1, 100, 1);
-        let buttons = layout(row, Bar::Page(Dialect::Markdown));
+        let buttons = layout(row, Bar::Page);
         assert_eq!(buttons.len(), BUTTONS.len() + 2);
-        assert!(overflow(row, Bar::Page(Dialect::Markdown)).is_empty());
+        assert!(overflow(row, Bar::Page).is_empty());
         assert_eq!(buttons.last().unwrap().tool, Tool::Export);
         assert_eq!(
             buttons.last().unwrap().x + WIDTH + 1,
@@ -606,9 +606,9 @@ mod tests {
     #[test]
     fn what_doesnt_fit_moves_to_the_menu() {
         let row = Rect::new(0, 1, 40, 1);
-        let buttons = layout(row, Bar::Page(Dialect::Markdown));
+        let buttons = layout(row, Bar::Page);
         assert!(buttons.iter().any(|b| b.tool == Tool::More));
-        let hidden = overflow(row, Bar::Page(Dialect::Markdown));
+        let hidden = overflow(row, Bar::Page);
         assert_eq!(buttons.len() - 3 + hidden.len(), BUTTONS.len());
         assert!(hidden.iter().any(|(name, _)| *name == "Comment"));
         for pair in buttons.windows(2) {
@@ -619,10 +619,10 @@ mod tests {
     #[test]
     fn a_click_finds_its_button() {
         let row = Rect::new(0, 1, 100, 1);
-        let bold = layout(row, Bar::Page(Dialect::Markdown))[1];
-        let found = hit(row, bold.x + 1, Bar::Page(Dialect::Markdown));
+        let bold = layout(row, Bar::Page)[1];
+        let found = hit(row, bold.x + 1, Bar::Page);
         assert_eq!(found.map(|p| p.name), Some("Bold"));
-        assert_eq!(hit(row, 70, Bar::Page(Dialect::Markdown)), None);
+        assert_eq!(hit(row, 70, Bar::Page), None);
     }
 
     /// A box's bar has a note's tools less the review's, and no Export: its tools fold into
@@ -667,10 +667,7 @@ mod tests {
     #[test]
     fn a_paper_cites_and_builds() {
         let row = Rect::new(0, 1, 100, 1);
-        let tools: Vec<Tool> = layout(row, Bar::Page(Dialect::Latex))
-            .iter()
-            .map(|b| b.tool)
-            .collect();
+        let tools: Vec<Tool> = layout(row, Bar::Latex).iter().map(|b| b.tool).collect();
         assert!(tools.contains(&Tool::Cite));
         assert!(tools.contains(&Tool::Build));
         assert!(!tools.contains(&Tool::Format(Format::Task)));

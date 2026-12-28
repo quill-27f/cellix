@@ -500,13 +500,13 @@
     "ink at 3744x1760 above a line": 3
   },
   "164-todo-dialog": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "164-todo-dialog-long": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "164-todo-dialog-scrolled": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "165-todo-title-tip": {
     "'☑#2 Read the sort you' right of a line": 0
@@ -518,8 +518,7 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
   },
   "168-todo-dialog-light": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1,
-    "'Read the sort' left of a line": 0,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'☐#6 ! Add the export' left of a line": 6
   },
   "169-todo-dialog-narrow": {
@@ -546,12 +545,11 @@
     "'▸ target' right of a line": 4
   },
   "171-todo-dialog-heading-menu": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'Code Block' right of a line": 2,
-    "'Heading 3' left of a line": 2,
+    "', then by time' right of a line": 2,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
+    "'Code Block' right of a line": 0,
     "'None' below a line": 0,
-    "'Read the sort' left of a line": 0,
-    "'Text' right of a line": 0,
+    "'Text' right of a line": 1,
     "'☐#6 ! Add the export' left of a line": 6
   },
   "172-todo-delete-ask": {
@@ -567,8 +565,7 @@
     "ink at 0x1248 right of a line": 0
   },
   "172-todo-delete-focus": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2,
-    "'Read the sort' left of a line": 0,
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'☐#6 ! Add the export' left of a line": 6
   },
   "173-pdf-scan-ask": {
@@ -1951,9 +1948,9 @@
   },
   "77-paper-top": {
     "'D o' right of a line": 3,
-    "'QUEUE main' right of a line": 5,
     "'m passed uneried o ypewritr,andafoonoe Foonots eeptherpace nd how o hepage)siswher ts' above a line": 1,
     "'rembe,2 nes' right of a line": 3,
+    "'⎇ main' right of a line": 5,
     "'▸ target' above a line": 1,
     "ink at 1472x1760 left of a line": 7,
     "ink at 1504x2080 below a line": 1,

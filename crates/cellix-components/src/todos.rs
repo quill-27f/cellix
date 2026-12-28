@@ -9,6 +9,8 @@
 //! two columns in under an elbow, as the Agents list draws one. A parent's fold mark stands
 //! at the row's end before its progress, so every row starts on the title's column.
 
+pub mod form;
+
 use std::collections::{HashMap, HashSet};
 
 use cellix_render::{Bounds, Grid, Icon, Measure, Paint, Rect, Rgb, Style};

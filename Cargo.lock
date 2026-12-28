@@ -907,6 +907,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "ttf-parser",
  "unicode-segmentation",
  "unicode-width",
  "url",

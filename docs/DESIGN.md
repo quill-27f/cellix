@@ -4201,10 +4201,12 @@ drawer. At 26 to 28 columns the badge would sit on the checklist's right lines o
 after it, so the title and section counts carry it there.
 
 A press on a row's words opens its dialog, and so does the add control; a + opens it for a child
-under its parent. The dialog is the app's own: the title in a box (the whole of it, where a
-narrow sidebar cuts the row short), the to-do's number at the right, `#12`, with who owns it
-beside it (it showed the id's first four letters until numbers came), and what it's about in a
-Markdown box with the Markdown page's own toolbar along its top, inside its border, over five
+under its parent. The dialog lives in `cellix_components::todos::form`. It draws the fields,
+handles keys and clicks and tells the caller which action needs the workspace. Its toolbar
+shares the page and notebook layout code in `cellix_components::toolbar`.
+The title box holds the full title even where a narrow sidebar cuts the row short.
+The number, such as `#12`, and the owner appear at the right. The description has a
+Markdown box with the page's toolbar along its top, inside its border, over five
 rows of words that scroll under the caret (the user, 29 November 2026: "toolbox should be within
 the text box on top similar to markdown editor with same features"). It is the same component
 (`toolbar::layout`, `hit`, `draw`, `overflow`) as a `Bar::Description`: the page's tools — the

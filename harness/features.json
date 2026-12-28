@@ -27930,5 +27930,12 @@
     "title": "Copy the path of a picture from its thumbnail menu (#449)",
     "test": "the_state_card_context_menu_copies_the_visible_pictures_path",
     "passes": true
+  },
+  {
+    "id": "comment-todo-form",
+    "milestone": 17,
+    "title": "Edit a comment’s title and priority in the shared to-do form without losing its quote or discussion link (#449)",
+    "test": "a_linked_to_do_starts_with_an_editable_title_and_quote_and_keeps_its_comment",
+    "passes": true
   }
 ]

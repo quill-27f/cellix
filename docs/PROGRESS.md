@@ -11020,3 +11020,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Drag selects text, a double-click selects a word, a third press selects the line and Shift extends it. The selection tracks the layout it came from. A changed card can't supply different words to a copy. Right-click offers the selection, full comment, quote, link and picture path as applicable.
 - Passed 75 focused tests and Clippy. The thumbnail test now paints the menu after it sends the mouse event. Reviewed 11 scenes, including the compact menu and selection in light and dark themes. Air flagged link underlines, selection edges, the SVG illustration and text behind menus.
 - Windows compilation and verify passed for document suggestions (3,954 features). Run both here. Next is making a linked to-do from a comment.
+
+## 2026-12-28 · Share the to-do dialog and the page toolbar (#449)
+
+- Moved the form, drawing, keyboard navigation and mouse hits to the components crate. It returns the action to the caller. The frame window still owns file writes, agents and child dialogs. The page and notebook toolbar moved with its tests.
+- A linked comment with an accented title exposed a caret bug in Make a To-do. The form passed a character count as a byte offset. The title field already starts at the end. Tested typing after “Élargir le pont”, picking a priority and preserving the link and quote.
+- Passed 60 focused tests and Clippy. Reviewed 18 scenes. Air found details inside minimaps and text and an icon behind the heading menu. Windows compilation and verify passed for card selection (3,959 features). Run both here. Next is opening and saving a linked to-do in a state window.
