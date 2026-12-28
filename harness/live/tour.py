@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 935 if CELLS else 959
+SCENES_IN_ALL = 941 if CELLS else 965
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1564,6 +1564,12 @@ pub struct Full;
         ("50-state-reply-saved", [*reply, ["keys", "\r"], ["gone", "Enter sends"], ["until", "before eight"]], "148x44", DARK),
         ("50-state-reply-emoji", [*reply, ["keys", " :rocke"], ["until", "rocket"]], "148x44", DARK),
         ("50-state-edit-kind", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], ["click", *ON("Evidence")]], "148x44", "eff1f5"),
+        ("50-state-unsaved", [], "148x44", DARK),
+        ("50-state-unsaved-light", [], "148x44", "eff1f5"),
+        ("50-state-unsaved-compact", [], "64x40", DARK),
+        ("50-state-unsaved-question", [], "148x44", DARK),
+        ("50-state-unsaved-question-compact", [], "64x40", "eff1f5"),
+        ("50-state-unsaved-restored", [], "148x44", "eff1f5"),
         ("50-state-delete-beside-reply", delete_beside_reply, "148x44", DARK),
         ("50-state-undo-beside-reply", undo_beside_reply, "148x44", "eff1f5"),
         ("50-state-reply-restored", [*undo_beside_reply, ["click", *ON("Undo")],
@@ -1645,6 +1651,18 @@ pub struct Full;
                 f.write("#!/bin/sh\nstty -echo\necho 'stand-in ready'\nexec cat\n")
             os.chmod(f"{tools}/claude", 0o755)
             env["PATH"] = f"{tools}:{os.environ['PATH']}"
+        if name.startswith("50-state-unsaved"):
+            # A competing writer leaves an unreadable file just before Enter.
+            path = shlex.quote(os.path.abspath(f"{place}/.cellix/threads.json"))
+            start = [*cards, ["click", *ON("What time")], ["until", "Reply"], *replying] if "compact" in name else reply
+            keys = [*start, ["run", f"cat > {path}", "{"], ["keys", "\r"],
+                    ["until", "can't be read"], ["until", "Save Mine"]]
+            if "question" in name or name.endswith("restored"):
+                keys += [["click", *ON("Save Mine", 2, 0, 1)], ["until", "Put the comments file aside?"]]
+            if name.endswith("restored"):
+                keys += [["wait", 0.45], ["click", *ON("Cancel", 12, 0 if CELLS else -1)],
+                         ["gone", "Put the comments file aside?"], ["gone", "Press Save Mine"],
+                         ["until", "before eight"]]
         document = "report.md"
         if name == "50-state-add-remote":
             document = ".cellix/remote/notes/doc.md"

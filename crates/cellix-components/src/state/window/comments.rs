@@ -66,6 +66,7 @@ pub(super) struct Part {
     sending: u64,
     pub(super) undo_keys: bool,
     last_undo: u64,
+    warning: Option<String>,
     top: usize,
     last: usize,
     count: usize,
@@ -251,6 +252,8 @@ impl Part {
                 .as_deref()
                 .zip(shown.checks.undo_token)
                 .map(|(what, _)| (what, &self.undo_key)),
+            unsaved: shown.checks.warning.as_ref().map(|w| w.reason),
+            kept: shown.checks.warning.as_ref().and_then(|w| w.kept),
             laid: Some(&self.laid),
             ..Default::default()
         };
@@ -297,8 +300,10 @@ impl Window {
 
     /// Number of cards in the list last drawn in the open Comments pane.
     pub fn shown_comments(&self) -> Option<usize> {
-        (self.side.shows(Panel::Comments) && self.comments.drawn.is_some())
-            .then_some(self.comments.count)
+        (self.side.shows(Panel::Comments)
+            && self.layout().side.is_some()
+            && self.comments.drawn.is_some())
+        .then_some(self.comments.count)
     }
 
     /// Words still being edited in this window, including a refused edit.
@@ -310,14 +315,15 @@ impl Window {
         self.comments.lit
     }
 
-    /// Keep the cards in view while the reviewer decides what to post or remove.
+    /// Keep the cards and backup path visible during comment questions.
     pub(super) fn question_screen(&self, replica: &Replica, whole: Rect) -> Rect {
-        if replica.questions.is_empty()
-            && replica
-                .comments
-                .as_ref()
-                .is_some_and(|s| s.checks.deleting.is_some())
-        {
+        if replica.comments.as_ref().is_some_and(|s| {
+            if replica.questions.is_empty() {
+                s.checks.deleting.is_some()
+            } else {
+                s.checks.warning.is_some() && self.side.shows(Panel::Comments)
+            }
+        }) {
             let tabs = self.layout().tabs;
             if tabs.w >= crate::dialog::WIDTH + 2 {
                 return Rect::new(tabs.x, whole.y, tabs.w, whole.h);
@@ -341,6 +347,13 @@ impl Window {
         let Some(checks) = replica.comments.as_ref().map(|s| &s.checks) else {
             return;
         };
+        let warning = checks.warning.as_ref().map(|w| &w.detail);
+        if self.comments.warning.as_ref() != warning {
+            if warning.is_some() || self.said == self.comments.warning {
+                self.said = warning.cloned();
+            }
+            self.comments.warning = warning.cloned();
+        }
         let (Some(token), Some(what)) = (checks.undo_token, &checks.undo) else {
             return;
         };
@@ -348,7 +361,11 @@ impl Window {
             return;
         }
         self.comments.last_undo = token;
-        if !snapshot && self.side.shows(Panel::Comments) && self.comments.undo_keys {
+        if warning.is_none()
+            && !snapshot
+            && self.side.shows(Panel::Comments)
+            && self.comments.undo_keys
+        {
             let hint = self.comment_undo_key().map_or_else(
                 || "Undo is at the top of Comments".to_string(),
                 |key| format!("Undo ({key})"),
@@ -358,7 +375,7 @@ impl Window {
     }
 
     pub(super) fn toggle_comments(&mut self, replica: &Replica) {
-        if self.side.shows(Panel::Comments) {
+        if self.side.shows(Panel::Comments) && (!self.compact() || self.side.focused) {
             self.close_comments(replica);
         } else {
             self.side.show(Panel::Comments, self.compact());
@@ -1093,6 +1110,17 @@ impl Window {
                         self.card_menu((x as u16, y as u16 + 1), items, measure);
                     }
                 }
+            }
+            Some(Press::ChooseComments) => {
+                self.serial += 1;
+                return vec![self.send(
+                    cellix_wire::state::COMMENTS,
+                    shown.revision,
+                    cellix_wire::state::Action::Comment {
+                        thread: 0,
+                        press: cellix_wire::comments::Press::ChooseComments,
+                    },
+                )];
             }
             Some(Press::Undo) => return self.undo_in_comments(replica),
             Some(Press::ToggleResolved) => self.comments.resolved = !self.comments.resolved,

@@ -1076,6 +1076,11 @@ fn golden_program() -> Vec<Either> {
                 revision: 1,
                 checks: cellix_wire::comments::Checks {
                     suggestions: vec![(17, 2)],
+                    warning: Some(cellix_wire::comments::Warning {
+                        reason: cellix_wire::comments::Unsaved::Changed,
+                        kept: Some(3),
+                        detail: "Kept in .cellix/threads.mine-3.json".into(),
+                    }),
                     ..Default::default()
                 },
                 threads: vec![cellix_wire::comments::Card {
@@ -1312,6 +1317,16 @@ fn golden_program() -> Vec<Either> {
                     priority: cellix_wire::review::todos::Priority::High,
                     owner: Some((8, "Codex".into())),
                 },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 47,
+            target: cellix_wire::state::COMMENTS,
+            revision: 12,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::ChooseComments,
             },
         })),
         Either::Client(ClientMsg::Act(Act {

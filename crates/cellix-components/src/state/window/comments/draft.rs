@@ -486,7 +486,7 @@ impl Window {
                 match hit {
                     // The draft keeps the keyboard. Delete on a different
                     // card and the Undo button still belong to that card.
-                    Some(Press::Undo) => {
+                    Some(Press::Undo | Press::ChooseComments) => {
                         return self.press_comment(replica, area, measure, (*x, *y), mods.shift);
                     }
                     Some(

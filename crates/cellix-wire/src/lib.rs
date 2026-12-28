@@ -99,7 +99,8 @@ pub const MAJOR: u16 = 1;
 /// 1.80 reads a remote document through a server chosen in this window.
 /// 1.81 posts just the comment or reply whose card the reviewer pressed.
 /// 1.82 identifies a card whose only changes were posting progress.
-pub const MINOR: u16 = 82;
+/// 1.83 shows unsaved comments and lets the person ask whose version to keep.
+pub const MINOR: u16 = 83;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

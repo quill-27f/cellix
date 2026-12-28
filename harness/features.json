@@ -28217,5 +28217,26 @@
     "title": "While replying to one comment, Ctrl+Z edits that draft and the Undo button restores a separately deleted card (#449)",
     "test": "the_undo_button_restores_another_deleted_card_while_a_state_reply_keeps_the_keyboard",
     "passes": true
+  },
+  {
+    "id": "state-choose-whose-comments",
+    "milestone": 17,
+    "title": "Choose whose comments to keep from either state window and keep both files after Take Theirs (#449)",
+    "test": "the_state_comments_warning_keeps_both_files_and_one_windows_choice_reaches_both",
+    "passes": true
+  },
+  {
+    "id": "state-reply-without-backup",
+    "milestone": 17,
+    "title": "If no copy can be saved, keep the reply available to copy locally without duplicating it on Enter (#449)",
+    "test": "an_unwritable_state_reply_without_a_backup_keeps_the_local_words_to_copy",
+    "passes": true
+  },
+  {
+    "id": "state-comments-save-mine",
+    "milestone": 17,
+    "title": "Save Mine at 64 columns restores the reply and preserves the unreadable file (#449)",
+    "test": "the_state_backup_path_survives_a_narrow_window_and_save_mine_restores_the_reply",
+    "passes": true
   }
 ]

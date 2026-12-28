@@ -1774,7 +1774,12 @@ impl App {
                 Some((row[..at].chars().count() as u16, y))
             })
             .unwrap_or_else(|| panic!("{cells} not drawn:\n{}", grid.text()));
-        self.dialog_stood();
+        if self.route.enabled() {
+            // The state client arms its own buttons from presentation.
+            std::thread::sleep(DIALOG_ARM);
+        } else {
+            self.dialog_stood();
+        }
         self.handle(Event::Mouse(MouseEvent {
             kind: MouseKind::Left,
             x: x + 1,

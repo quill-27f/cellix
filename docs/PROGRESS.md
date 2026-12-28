@@ -11089,3 +11089,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The Undo button restores a deleted card while another reply keeps the keyboard. Ctrl+Z stays with the text field. The window names the bound key only when it reaches the button. In wide windows a local Delete question now stands over the document, clear of the list and divider.
 - Tests use the displayed card numbers where two notes say the same words, including after a restart. The new draft test initially assumed Ctrl+Z would leave draft text untouched. It actually undid the last word, as it should. It now checks the word went, retypes it and verifies that the button preserves the reply through restoring the other card.
 - Passed 11 state cases, 203 focused tests and Clippy. Visually reviewed 17 scenes. Accepted four marks on the example link's underline, including where the moved question uncovered it. The state diagnostic now passes 84 of 108 cases. Next are unsaved comments, file conflicts and recovery, then the separate Quit and Settings gaps.
+
+## 2026-12-28 · Recover unsaved comments in state windows (#449)
+
+- Wire 1.83 carries the save warning and backup location. Choose and Save Mine ask the workspace about the current file only. A stale press cannot start a second question. A reply saved separately appears once, and without any backup its words remain available to copy.
+- The App tests now open the actual pane and file tab and give the state client's own dialog time to arm. Tested Take Theirs across two clients, Save Mine at 64 columns, and failure to save either copy. Reviewed ten headless scenes, shortened the compact warning and moved the wide question clear of the cards.
+- The experimental remote suite passes 93 of 108. Next are two cases where a draft loses its original card, eight that reach Quit (#448) and five for agent settings (#452). Release checks are still ahead.

@@ -3225,8 +3225,7 @@ fn commented(text: &str) -> (TempDir, App) {
     fs::write(&path, DOC).unwrap();
     app.open(&path).unwrap();
     comment(&mut app, "slow consumer", text);
-    app.dock.open = true;
-    app.dock.show_comments();
+    show_comments(&mut app);
     (dir, app)
 }
 
@@ -4457,7 +4456,18 @@ fn edits_without_a_copy_are_told_beside_the_comments_and_after_them() {
     let notes = dir.path().join("notes.txt");
     fs::write(&notes, "a line\n").unwrap();
     app.open(&notes).unwrap();
-    app.dock.focused = false;
+    if app.route.enabled() {
+        let _ = screen(&app);
+        let index = app
+            .editors
+            .iter()
+            .position(|editor| editor.buffer.path() == Some(notes.as_path()))
+            .unwrap();
+        app.run(Command::ShowTab((index + 1) as u8));
+        let _ = screen(&app);
+    } else {
+        app.dock.focused = false;
+    }
     typed(&mut app, "EDIT ");
     assert!(app.editors.iter().any(|e| e.holds_unsaved()), "not typed");
     replaced(&dir, &app);
@@ -5124,6 +5134,7 @@ fn the_pane_names_the_file_unsaved_comments_are_kept_in() {
                 let on = format!("{there}, {cols} columns, a copy: {had}");
                 let (dir, mut app) = commented(ASKED);
                 app.handle(Event::Resize(cols, rows));
+                show_comments(&mut app);
                 app.tick();
                 let folder = dir.path().join(".cellix");
                 let file = folder.join("threads.json");

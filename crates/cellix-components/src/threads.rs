@@ -3603,39 +3603,7 @@ pub fn place_of(thread: &Thread) -> String {
     }
 }
 
-/// Why the comments aren't in their file, which stands over the list while it's so.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Unsaved {
-    /// It can't be written now, and is tried again.
-    Trying,
-    /// Another program wrote it since: the person says whose are kept.
-    Changed,
-    /// What's there can't be read: the person says whether it's put aside.
-    Unread,
-    /// A folder or a link is there, which only the person moves.
-    InTheWay,
-}
-
-impl Unsaved {
-    /// What to do first, then why: in the pane, the status line and the question alike.
-    pub fn said(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Trying => ("Your comments aren't saved yet.", "Cellix keeps trying"),
-            Self::Changed => (
-                "Choose whose comments to keep: yours aren't saved.",
-                "Another program changed the comments file.",
-            ),
-            Self::Unread => (
-                "Press Save Mine in Comments: yours aren't saved.",
-                "The comments file can't be read.",
-            ),
-            Self::InTheWay => (
-                "Move .cellix/threads.json away: your comments aren't saved.",
-                "It isn't a file.",
-            ),
-        }
-    }
-}
+pub use cellix_wire::comments::Unsaved;
 
 fn lay_out(
     (threads, draft, agent, resolved, view): Shown,

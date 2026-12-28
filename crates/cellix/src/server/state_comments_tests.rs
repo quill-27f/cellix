@@ -3213,3 +3213,160 @@ fn the_undo_button_restores_another_deleted_card_while_a_state_reply_keeps_the_k
     assert_eq!(cards[0].replies.last().unwrap().text, "Still writing here");
     assert!(cards[1].replies.is_empty());
 }
+
+#[test]
+fn the_state_comments_warning_keeps_both_files_and_one_windows_choice_reaches_both() {
+    use cellix_review::threads::{load, save};
+    use cellix_wire::Key;
+
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Keep the reply");
+    let previous = b.state.replica.comments.as_ref().unwrap().revision;
+    // A competing file with a reused number arrives just before Enter.
+    let other = thread(1, 1, "one", "A different comment");
+    save(dir.path(), std::slice::from_ref(&other)).unwrap();
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(load(dir.path()).unwrap()[0].text, other.text);
+    assert_eq!(held(&b)[0].replies.len(), 1);
+    assert_eq!(
+        a.state.window.comment_draft(),
+        None,
+        "already kept in the copy"
+    );
+    let copy = dir.path().join(".cellix/threads.mine-1.json");
+    assert!(
+        std::fs::read_to_string(&copy)
+            .unwrap()
+            .contains("Keep the reply")
+    );
+    for client in [&a, &b] {
+        let grid = client.grid.text();
+        assert!(
+            grid.contains("Choose whose") && grid.contains("threads.mine-1.json"),
+            "{grid}"
+        );
+    }
+    // A click for an older picture cannot even raise the question.
+    use cellix_wire::state::{Act, Action, COMMENTS};
+    b.send(&cellix_wire::ClientMsg::Act(Act {
+        epoch: b.state.replica.epoch,
+        serial: b.state.replica.through + 1,
+        target: COMMENTS,
+        revision: previous,
+        action: Action::Comment {
+            thread: 0,
+            press: comments::Press::ChooseComments,
+        },
+    }));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(core.app().state_question().is_none());
+    press_word(&mut a, "Choose…");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.grid.text().contains("Keep your comments or theirs?"),
+        "{}",
+        b.grid.text()
+    );
+    press_word(&mut a, "Take Theirs");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&a, &b] {
+        assert_eq!(held(client)[0].text, other.text, "{}", client.grid.text());
+        assert!(!client.grid.text().contains("Choose whose"));
+    }
+    assert!(
+        std::fs::read_to_string(&copy)
+            .unwrap()
+            .contains("Keep the reply")
+    );
+    assert_eq!(load(dir.path()).unwrap()[0].text, other.text);
+}
+
+#[test]
+fn an_unwritable_state_reply_without_a_backup_keeps_the_local_words_to_copy() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Keep even without a backup");
+    let folder = dir.path().join(".cellix");
+    if folder.exists() {
+        std::fs::rename(&folder, dir.path().join("aside")).unwrap();
+    }
+    std::fs::write(&folder, "blocked").unwrap();
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.state.window.comment_draft(),
+        Some("Keep even without a backup")
+    );
+    let warning = a
+        .state
+        .replica
+        .comments
+        .as_ref()
+        .unwrap()
+        .checks
+        .warning
+        .as_ref()
+        .unwrap();
+    assert_eq!(warning.kept, None);
+    assert!(a.grid.text().contains("aren't saved"), "{}", a.grid.text());
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a)[0].replies.len(), 1);
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    assert_eq!(
+        a.copied.last().map(String::as_str),
+        Some("Keep even without a backup")
+    );
+}
+
+#[test]
+fn the_state_backup_path_survives_a_narrow_window_and_save_mine_restores_the_reply() {
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Before sunrise");
+    let folder = dir.path().join(".cellix");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("threads.json"), "{broken").unwrap();
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let out = a.state.resize((64, 40));
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    if a.state.window.shown_comments().is_none() {
+        panel(&mut a, cellix_input::Command::ShowComments);
+        settle(&mut core, &mut [&mut a]);
+    }
+    let text = a.grid.text();
+    assert!(text.contains("threads.mine-1.json"), "{text}");
+    press_word(&mut a, "Save Mine…");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.grid.text().contains("Put the comments file aside?"),
+        "{}",
+        a.grid.text()
+    );
+    a.key(cellix_wire::Key::Tab, false);
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        !a.grid.text().contains("threads.mine-1.json"),
+        "{}",
+        a.grid.text()
+    );
+    let saved = cellix_review::threads::load(dir.path()).unwrap();
+    assert_eq!(saved[0].replies.len(), 1);
+    assert_eq!(saved[0].replies[0].text, "Before sunrise");
+    assert!(std::fs::read_dir(folder).unwrap().flatten().any(|entry| {
+        std::fs::read_to_string(entry.path())
+            .as_deref()
+            .is_ok_and(|s| s == "{broken")
+    }));
+}

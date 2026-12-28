@@ -46,6 +46,7 @@ pub const TODO_SINCE: u16 = 78;
 pub const ADD_SINCE: u16 = 79;
 pub const POST_SINCE: u16 = 81;
 pub const POST_PROGRESS_SINCE: u16 = 82;
+pub const UNSAVED_SINCE: u16 = 83;
 
 /// The byte range and words the reviewer saw in the targeted file revision.
 /// The server derives the line, occurrence and remote context itself.
@@ -153,6 +154,8 @@ pub enum ReviewAction {
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    /// Ask about the file behind the current warning, without deciding for the person.
+    ChooseComments,
     AskReview {
         document: crate::remote::Doc,
         action: ReviewAction,
@@ -403,9 +406,53 @@ pub struct Bulk {
     pub stop: bool,
 }
 
+/// Why the comments aren't in their file, which stands over the list while it's so.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Unsaved {
+    /// It can't be written now, and is tried again.
+    Trying,
+    /// Another program wrote it since: the person says whose are kept.
+    Changed,
+    /// What's there can't be read: the person says whether it's put aside.
+    Unread,
+    /// A folder or a link is there, which only the person moves.
+    InTheWay,
+}
+
+impl Unsaved {
+    /// What to do first, then why: in the pane, the status line and the question alike.
+    pub fn said(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Trying => ("Your comments aren't saved yet.", "Cellix keeps trying"),
+            Self::Changed => (
+                "Choose whose comments to keep: yours aren't saved.",
+                "Another program changed the comments file.",
+            ),
+            Self::Unread => (
+                "Press Save Mine in Comments: yours aren't saved.",
+                "The comments file can't be read.",
+            ),
+            Self::InTheWay => (
+                "Move .cellix/threads.json away: your comments aren't saved.",
+                "It isn't a file.",
+            ),
+        }
+    }
+}
+
+/// Where the workspace kept the comments when it couldn't write their usual file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct Warning {
+    pub reason: Unsaved,
+    pub kept: Option<u32>,
+    pub detail: String,
+}
+
 /// What runs on comments: which a card says is "Polishing…", and waits on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Checks {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub warning: Option<Warning>,
     /// Document and number of open suggestions. Omit documents without changes.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub suggestions: Vec<(crate::state::ObjectId, u32)>,

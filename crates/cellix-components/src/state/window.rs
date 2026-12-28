@@ -1152,7 +1152,18 @@ impl Window {
         let mut said = Vec::new();
         let count;
         if let Some(words) = &self.said {
-            said.push(words.as_str());
+            let warning = replica
+                .comments
+                .as_ref()
+                .and_then(|s| s.checks.warning.as_ref());
+            if self.compact()
+                && let Some(warning) = warning.filter(|w| w.detail == *words)
+            {
+                // Leave the full reason and backup path in the Comments pane.
+                said.push(warning.reason.said().0);
+            } else {
+                said.push(words.as_str());
+            }
         } else if let Some(pane) = self.panes.get(self.focus)
             && !pane.additional.is_empty()
             && !page

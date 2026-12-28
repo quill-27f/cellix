@@ -39,6 +39,7 @@ pub(crate) struct CommentsLink {
     todos: bool,
     posting: bool,
     post_progress: bool,
+    warnings: bool,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -94,6 +95,7 @@ impl CommentsLink {
             counts: minor >= comments::CHANGE_COUNT_SINCE,
             todos: minor >= comments::TODO_SINCE,
             posting: minor >= comments::POST_SINCE,
+            warnings: minor >= comments::UNSAVED_SINCE,
             post_progress: minor >= comments::POST_PROGRESS_SINCE,
             pictures: pictures::Previews::new(minor, display),
             choices: pictures::Choices::new(minor),
@@ -156,6 +158,23 @@ impl CommentsLink {
             return Err("Answer the open question first".into());
         }
         use comments::Press;
+        if press == Press::ChooseComments {
+            let warning = self
+                .held
+                .as_ref()
+                .filter(|s| s.revision == revision)
+                .and_then(|s| s.checks.warning.as_ref());
+            if !self.warnings
+                || id != 0
+                || app.state_question().is_some()
+                || warning.is_none()
+                || warning != app.state_comment_warning().as_ref()
+                || self.mark != Some(app.state_threads_mark())
+            {
+                return Err("The comments changed. Check them again".into());
+            }
+            return app.state_choose_comments();
+        }
         if let Press::AskReview { document, action } = press {
             let mark = app.state_threads_mark();
             if !self.posting
@@ -280,8 +299,17 @@ impl CommentsLink {
             return Ok(());
         }
         let before = app.state_undo_token();
+        let needs_warning = !self.warnings && matches!(press, Press::Write { .. });
         let result = app.state_comment_press(&card.thread, press);
         app.own_state_undo(before, self.owner);
+        // Older clients have no warning row. Keep their local text and
+        // explain any conflict even when a separate file holds the reply.
+        if needs_warning
+            && result.is_ok()
+            && let Some(warning) = app.state_comment_warning()
+        {
+            return Err(warning.detail);
+        }
         result
     }
 
@@ -339,6 +367,9 @@ impl CommentsLink {
     }
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
+        if !self.warnings {
+            shown.checks.warning = None;
+        }
         if self.posting {
             for card in &mut shown.threads {
                 card.note_uncertain(|file| app.state_remote_linked(file));

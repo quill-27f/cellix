@@ -1658,6 +1658,28 @@
   "50-state-undo-delete": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-unsaved": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-unsaved-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-unsaved-light": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-unsaved-question": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-unsaved-question-compact": {
+    "'A' left of a line": 0,
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'G' left of a line": 0,
+    "'Y' left of a line": 0,
+    "'name in .cellix, and saves yours.' right of a line": 0
+  },
+  "50-state-unsaved-restored": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "51-agent-copilot-asks": {
     "ink at 640x256 right of a line": 0
   },

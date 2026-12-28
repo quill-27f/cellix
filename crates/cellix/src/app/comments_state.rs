@@ -174,6 +174,7 @@ impl App {
         let id = seen.id;
         let current = self.state_current_comment(seen)?;
         match press {
+            Press::ChooseComments => return Err(stale.into()),
             Press::Post { document, reply } => {
                 return self.state_post_comment(id, &document, reply.map(|n| n as usize));
             }
@@ -220,7 +221,9 @@ impl App {
                     let answering = self.reply_waiting(id).map(|(answer, _)| (id, answer));
                     self.write_draft(draft, None, answering);
                 }
-                if self.threads_unsaved.borrow().is_some() {
+                // A reply already kept in the separate file belongs on
+                // the card once. Keep the local text too if no copy exists.
+                if self.threads_unsaved.borrow().is_some() && !self.threads_kept() {
                     return Err(
                         "Comments could not be saved to disk. Your words are still here".into(),
                     );
@@ -404,6 +407,24 @@ impl App {
         hasher.finish()
     }
 
+    pub(crate) fn state_comment_warning(&self) -> Option<cellix_wire::comments::Warning> {
+        let unsaved = self.threads_unsaved.borrow();
+        let unsaved = unsaved.as_ref()?;
+        Some(cellix_wire::comments::Warning {
+            reason: unsaved_shown(unsaved.refused),
+            kept: unsaved.kept(),
+            detail: self.comments_unsaved()?,
+        })
+    }
+
+    pub(crate) fn state_choose_comments(&mut self) -> Result<(), String> {
+        if self.ask_whose_comments() {
+            Ok(())
+        } else {
+            Err("The comments file changed. Check it again".into())
+        }
+    }
+
     /// The project's comments as a state window draws them, every thread at revision 0: the
     /// link that sends them counts their revisions. Without `with_threads` they're left out, for a
     /// link that knows them unchanged.
@@ -425,6 +446,7 @@ impl App {
             asking: self.pending_ask,
         };
         let checks = Checks {
+            warning: self.state_comment_warning(),
             suggestions: Vec::new(),
             validate: checks_of(&self.checks.validate),
             polish: checks_of(&self.checks.polish),
