@@ -1726,6 +1726,80 @@ fn the_app_suites_state_route_attaches_as_a_window_of_this_version() {
     }
 }
 
+// Text before the code can include multi-byte Explorer icons. Locate cells, not bytes.
+fn code_cells(grid: &cellix_render::Grid, word: &str) -> (u16, u16) {
+    (0..grid.height())
+        .find_map(|y| {
+            grid.row(y)
+                .windows(word.chars().count())
+                .position(|cells| {
+                    cells
+                        .iter()
+                        .zip(word.chars())
+                        .all(|(cell, ch)| cell.symbol.chars().eq([ch]))
+                })
+                .map(|x| (x as u16, y))
+        })
+        .unwrap_or_else(|| panic!("missing {word} on screen"))
+}
+
+#[test]
+fn diagnostics_move_and_clear_without_an_edit_or_total_change() {
+    use cellix_lang::lsp::Diagnostic;
+    let (_dir, mut core) = core_with(&[("src.rs", "let value = item;\n")]);
+    let mut current = StateClient::attach(&mut core, (120, 25));
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (120, 25),
+        cellix_wire::state::DIAGNOSTICS_MINOR - 1,
+    );
+    settle(&mut core, &mut [&mut current, &mut old]);
+    let file = core.app().workspace.root().join("src.rs");
+    let mark = |column, severity| Diagnostic {
+        line: 0,
+        column,
+        severity,
+        message: format!("problem {column}"),
+    };
+    core.app_mut()
+        .put_diagnostics(file.clone(), vec![mark(5, 2), mark(12, 1)]);
+    settle_until(&mut core, &mut [&mut current, &mut old], |clients| {
+        clients
+            .iter()
+            .all(|c| c.state.replica.shell.problems == (1, 1))
+    });
+    let grid = &current.grid;
+    let (x, y) = code_cells(grid, "let value");
+    assert_eq!(grid.cell(x - 3, y).symbol, "1");
+    let theme = current.state.window.theme;
+    assert_eq!(grid.cell(x - 3, y).style.fg, theme.error);
+    let underlined = |window: &StateClient| {
+        (0..17)
+            .filter(|col| window.grid.cell(x + col, y).style.underline)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(underlined(&current), [4, 5, 6, 7, 8, 12, 13, 14, 15]);
+    assert!(underlined(&old).is_empty());
+    assert_eq!(old.state.replica.shell.problems, (1, 1));
+
+    // Same total and revision, new locations. Punctuation stands alone.
+    core.app_mut()
+        .put_diagnostics(file.clone(), vec![mark(10, 2), mark(16, 1)]);
+    settle_until(&mut core, &mut [&mut current, &mut old], |clients| {
+        underlined(clients[0]).contains(&10)
+    });
+    assert_eq!(underlined(&current), [10, 16]);
+    core.app_mut().put_diagnostics(file, Vec::new());
+    settle_until(&mut core, &mut [&mut current, &mut old], |clients| {
+        clients
+            .iter()
+            .all(|c| c.state.replica.shell.problems == (0, 0))
+    });
+    assert!(underlined(&current).is_empty());
+    assert_eq!(current.grid.cell(x - 3, y).style.fg, theme.number_active);
+    assert!(old.state.problems.is_empty());
+}
+
 #[test]
 fn f8_and_shift_f8_walk_distinct_problem_lines_in_only_the_requesting_window() {
     use cellix_lang::lsp::Diagnostic;
@@ -1810,6 +1884,7 @@ fn an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line() {
     settle(&mut core, &mut [&mut a]);
     let id = a.state.window.active().unwrap();
     assert!(a.state.replica.doc(id).unwrap().line(211).is_none());
+    assert!(a.state.replica.doc(id).unwrap().diagnostics(211).is_empty());
     a.key(Key::F(8), false);
     a.key(Key::Right, false);
     settle(&mut core, &mut [&mut a]);
@@ -1822,6 +1897,13 @@ fn an_f8_reply_cannot_move_a_new_caret_and_a_far_problem_loads_its_line() {
     assert!(
         text.contains("Late warning") && text.contains("line number 211"),
         "{text}"
+    );
+    let (x, y) = code_cells(&a.grid, "line number 211");
+    assert!(a.grid.cell(x, y).style.underline);
+    assert!(!a.grid.cell(x + 4, y).style.underline);
+    assert_eq!(
+        a.grid.cell(x - 3, y).style.fg,
+        a.state.window.theme.warning()
     );
     a.typed("HERE ");
     settle(&mut core, &mut [&mut a]);

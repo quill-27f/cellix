@@ -11145,3 +11145,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - Reviewed 16 distinct headless scenes. Replaced an unreliable terminal Select All step with Shift+End on the first heading and fixed a tour variable collision. Both routes show 1 of 4 words. Accepted only four marks at the intentional selection edges. The frame Review footer remains tracked under #435.
 - Full verification found an obsolete route check that identified frames by the UTF-8 label. The harness now requires it on both routes, checks the active state tab and moves the state caret to line two. The frame keeps its caret on line one and shows the shared edit. Both route tests passed.
 - Next up is diagnostic severity and underlining in state windows (#446). Release hand checks are still ahead.
+
+## 2026-12-28 · Diagnostics on watched lines (#446)
+
+- Wire 1.90 sends the positions and severity of diagnostics on watched lines, including a replacement when a report moves or clears at the same revision. Older windows retain their existing problem counts and navigation.
+- Both routes use the same word boundaries, severity colours and underlines. The state pane uses the cells it drew to position marks across wide glyphs and horizontal scrolls. A wrapped line resolves its spans once per draw.
+- The App test located both gutters using frame geometry. It now reads the active pane's origin and the original assertions pass on both routes. The new server fixture waits for reports and locates rendered cells past multi-byte Explorer icons. F8 also checks that a distant warning arrives with the watched line.
+- Reviewed ten headless pictures across cell and pixel tiers, including F8, Shift+F8, light and compact layouts and frame comparisons. Accepted four intentional cell underline marks. Clippy and the focused regressions passed. Next is Quick Open (#447). Release hand checks are still ahead.
+- The first verify found a stale review in the two-draft posting test. The draft's words can already be visible in the composer before the server delivers its card. The fixture now waits for each card in the replica and asks for the two-comment confirmation before answering. The queue and stale-confirmation tests passed ten consecutive paired runs with the production rejection checks unchanged.

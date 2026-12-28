@@ -276,6 +276,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_review())
         .chain(golden_setup())
         .chain(golden_facts())
+        .chain(golden_diagnostics())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2449,6 +2450,36 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// A warning on a watched line and its removal at the same revision (1.90).
+fn golden_diagnostics() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, ProblemMark};
+    [
+        vec![ProblemMark {
+            line: 3,
+            column: 7,
+            severity: 2,
+        }],
+        Vec::new(),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(i, marks)| {
+        let base = 20 + i as u64;
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base,
+            seq: base + 1,
+            through: 8,
+            changes: vec![Change::Diagnostics {
+                id: 7,
+                revision: 3,
+                marks,
+            }],
+        }))
+    })
+    .collect()
+}
+
 /// What the status bar says of a file, on its tab in the shell (1.89): its language, its
 /// indent, that it ends with a newline and that its changes are tracked.
 fn golden_facts() -> Vec<Either> {
@@ -2655,6 +2686,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_review())
         .chain(golden_setup())
         .chain(golden_facts())
+        .chain(golden_diagnostics())
         .chain(restart_refused())
     {
         match msg {

@@ -75583,7 +75583,11 @@ while True:
             app.diagnostics
                 .insert(file.clone(), vec![problem(1, 11, 1), problem(0, 4, 2)]);
             let grid = screen(&app);
-            let left = app.focused_area().x;
+            // The state window owns its pane geometry, including the gutter.
+            let left = app
+                .route
+                .window(|w| w.layout().panes[w.focus].x)
+                .unwrap_or_else(|| app.focused_area().x);
             let number = |grid: &Grid, y: u16, digit: char| {
                 (left..grid.width())
                     .map(|x| grid.cell(x, y))

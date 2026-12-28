@@ -94,6 +94,17 @@ pub const WORKTREE_SINCE: u16 = 87;
 pub const TYPING_SINCE: u16 = 88;
 /// A tab carries the facts the status bar reads of the file.
 pub const FACTS_MINOR: u16 = 89;
+/// The window can draw severity and problem underlines on watched lines.
+pub const DIAGNOSTICS_MINOR: u16 = 90;
+
+/// A diagnostic's position in characters, without its message. Lower severity
+/// numbers take precedence in the gutter, as in the language server protocol.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct ProblemMark {
+    pub line: u32,
+    pub column: u32,
+    pub severity: u8,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretsFrom {
@@ -738,6 +749,12 @@ pub enum Change {
     Launched {
         id: ObjectId,
         serial: u64,
+    },
+    /// Replaces the marks for the current watch, including an empty list to clear them.
+    Diagnostics {
+        id: ObjectId,
+        revision: u64,
+        marks: Vec<ProblemMark>,
     },
     Words(Words),
     Reviewers(Reviewers),

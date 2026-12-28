@@ -11,7 +11,7 @@ use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    Refused, Reply, Run, SETTINGS, SETUP, SHELL, Shell, Snapshot, Start, Suggestion,
+    ProblemMark, Refused, Reply, Run, SETTINGS, SETUP, SHELL, Shell, Snapshot, Start, Suggestion,
     SuggestionKind, Token, VERSION, Watch, Words, break_ends,
 };
 
@@ -89,8 +89,32 @@ struct Watched {
     /// The colours it holds (1.31): the revision they're of, and a hash of each line's runs,
     /// moved with the lines across a splice as its replica moves them.
     coloured: Option<(u64, BTreeMap<u32, u64>)>,
+    diagnostics: Option<(u64, Vec<ProblemMark>)>,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
+}
+
+impl Watched {
+    fn marks(&self, found: &[cellix_lang::lsp::Diagnostic]) -> Vec<ProblemMark> {
+        let mut marks: Vec<_> = found
+            .iter()
+            .filter_map(|item| {
+                let line = u32::try_from(item.line).ok()?;
+                if line >= self.lines || !self.interest.iter().any(|r| r.contains(line)) {
+                    return None;
+                }
+                Some(ProblemMark {
+                    line,
+                    column: u32::try_from(item.column).unwrap_or(u32::MAX),
+                    severity: u8::try_from(item.severity).unwrap_or(u8::MAX),
+                })
+            })
+            .collect();
+        marks.sort_unstable();
+        // Keep only the highest severity at each location.
+        marks.dedup_by_key(|m| (m.line, m.column));
+        marks
+    }
 }
 
 /// A client's Find in a document: the words, its switches, and the revision it was last told
@@ -144,6 +168,7 @@ pub(super) struct Link {
     pub bindings: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
+    diagnostics: bool,
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
@@ -569,6 +594,7 @@ impl Link {
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
+        new.diagnostics = minor >= cellix_wire::state::DIAGNOSTICS_MINOR;
         new.multiple = (minor >= cellix_wire::state::CARETS_SINCE).then(carets::Multiple::default);
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
@@ -633,6 +659,7 @@ impl Link {
             review: ReviewLink::default(),
             bindings: false,
             problems: false,
+            diagnostics: false,
             step_problem: false,
             multiple: None,
             project: None,
@@ -701,7 +728,7 @@ impl Link {
     /// The first snapshot: the shell, and the document in front with a screen and more of
     /// its lines, so the window shows it without asking first.
     pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
-        let shell = self.shell_of(app);
+        let shell = self.shell_of(app, app.state_shell());
         if let Some(id) = shell.active
             && let Some(buffer) = app.state_buffer(id)
         {
@@ -715,6 +742,7 @@ impl Link {
                     revision: Some(buffer.revision()),
                     lines: buffer.rope().len_lines() as u32,
                     coloured: None,
+                    diagnostics: None,
                     search: None,
                 },
             );
@@ -723,8 +751,7 @@ impl Link {
     }
 
     /// The shell as this client reads it: no programs before 1.30.
-    fn shell_of(&self, app: &App) -> Shell {
-        let mut shell = app.state_shell();
+    fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
         if !self.facts {
             for tab in &mut shell.tabs {
                 tab.facts = None;
@@ -772,6 +799,7 @@ impl Link {
             watched.revision = Some(buffer.revision());
             watched.lines = buffer.rope().len_lines() as u32;
             watched.coloured = None;
+            watched.diagnostics = None;
             watched.need.clear();
             // A snapshot carries no matches: they go in the batch after it.
             if let Some(search) = &mut watched.search {
@@ -862,6 +890,7 @@ impl Link {
             revision: None,
             lines: 0,
             coloured: None,
+            diagnostics: None,
             search: None,
         });
         if watch.generation < entry.generation {
@@ -1033,7 +1062,7 @@ impl Link {
         }
         let mut out = Vec::new();
         if self.resync {
-            let shell = self.shell_of(app);
+            let shell = self.shell_of(app, app.state_shell());
             out.push(ServerMsg::Snapshot(self.snapshot(app, shared, shell)));
         } else if self.seq - self.acked >= IN_FLIGHT {
             return (out, true);
@@ -1095,7 +1124,8 @@ impl Link {
         if let Some(files) = self.comments.choices.take() {
             changes.push(Change::PictureFiles(files));
         }
-        let mut shell = self.shell_of(app);
+        let problems = app.all_problems();
+        let mut shell = self.shell_of(app, app.state_shell_for(&problems));
         shell.active = None;
         // Anything the shell carries, the branch as much as the tabs.
         let changed = (self.shell.as_ref()).is_none_or(|s| {
@@ -1210,6 +1240,24 @@ impl Link {
                         id: *id,
                         revision: now,
                         lines,
+                    });
+                }
+            }
+            // Reports can arrive or disappear without an edit, even while the total
+            // stays fixed. Send no messages or paths, only this watch's positions.
+            if self.diagnostics {
+                let found = buffer.path().and_then(|path| problems.get(path));
+                let marks = watched.marks(found.map_or(&[], Vec::as_slice));
+                let changed = match &watched.diagnostics {
+                    Some((revision, sent)) => *revision != now || *sent != marks,
+                    None => !marks.is_empty(),
+                };
+                if changed {
+                    watched.diagnostics = (!marks.is_empty()).then(|| (now, marks.clone()));
+                    changes.push(Change::Diagnostics {
+                        id: *id,
+                        revision: now,
+                        marks,
                     });
                 }
             }

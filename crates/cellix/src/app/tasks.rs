@@ -390,7 +390,7 @@ impl App {
     }
 
     /// Every problem known, from the language servers and from tasks, by file.
-    pub(super) fn all_problems(&self) -> HashMap<PathBuf, Vec<Diagnostic>> {
+    pub(crate) fn all_problems(&self) -> HashMap<PathBuf, Vec<Diagnostic>> {
         let mut all = self.diagnostics.clone();
         for (_, file, problem) in &self.workflow.tasks.problems {
             let list = all.entry(file.clone()).or_default();

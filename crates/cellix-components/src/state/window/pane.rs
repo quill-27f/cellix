@@ -14,6 +14,7 @@ use cellix_wire::state::{Lines, Match, ObjectId};
 use super::token_colour;
 use super::wrapped::{TAB, Wrapped};
 use crate::code_rows::width_of;
+use crate::diagnostics;
 use crate::look::Look;
 use crate::state::replica::Doc;
 use crate::theme::Theme;
@@ -376,6 +377,8 @@ impl Pane {
             ..text_style
         };
         let from = grid.paint.len();
+        let mut marked_line = None;
+        let mut spans = Vec::new();
         for row in 0..area.h {
             let visual = top + u32::from(row);
             let part = self.wrapped.as_ref().map(|w| w.row(visual));
@@ -398,8 +401,11 @@ impl Pane {
             if active {
                 grid.fill(Rect::new(area.x, y, area.w, 1), line_style);
             }
+            let problems = doc.diagnostics(line);
             let number_style = Style {
-                fg: if active {
+                fg: if let Some(worst) = problems.iter().map(|m| m.severity).min() {
+                    diagnostics::colour(u64::from(worst), theme)
+                } else if active {
                     theme.number_active
                 } else {
                     theme.gutter.fg
@@ -424,6 +430,7 @@ impl Pane {
                     // The cells of the match Find is on, to ring where there are pixels.
                     let mut ring: Option<(u16, u16)> = None;
                     let mut skip = if part.is_some() { 0 } else { view.left };
+                    let mut first_glyph = hits.len();
                     for (at, glyph) in text[byte..].grapheme_indices(true) {
                         if after >= end {
                             break;
@@ -438,6 +445,7 @@ impl Pane {
                                 x += (cells - skip) as u16;
                                 hits.resize(usize::from(x - self.text_left), column);
                             }
+                            first_glyph = hits.len();
                             skip = skip.saturating_sub(cells);
                             continue;
                         }
@@ -506,6 +514,41 @@ impl Pane {
                     }
                     if view.caret == (line, after) && end == usize::MAX {
                         self.caret = Some((x, y));
+                    }
+                    if !problems.is_empty() {
+                        // Each hit is the logical character at a visible cell. Reuse it for
+                        // wrapped rows, wide glyphs and tabs, skipping continuation indents.
+                        let visible = &hits[first_glyph..];
+                        // Resolve a long wrapped line only once per draw.
+                        if marked_line != Some(line) {
+                            marked_line = Some(line);
+                            spans.clear();
+                            let chars: Vec<_> = text.chars().collect();
+                            for mark in problems {
+                                if let Some((from, to)) =
+                                    diagnostics::span(&chars, mark.column as usize)
+                                {
+                                    spans.push((from, to, mark.severity));
+                                }
+                            }
+                            spans.sort_unstable();
+                            spans.dedup_by_key(|s| (s.0, s.1));
+                        }
+                        for &(from, to, severity) in &spans {
+                            let left = visible.partition_point(|&col| col < from);
+                            let end = visible.partition_point(|&col| col < to);
+                            if left < end {
+                                let x = self.text_left + (first_glyph + left) as u16;
+                                let cells = Rect::new(x, y, (end - left) as u16, 1);
+                                let colour = diagnostics::colour(u64::from(severity), theme);
+                                diagnostics::underline(
+                                    grid,
+                                    cells,
+                                    colour,
+                                    look.measure.in_cells(),
+                                );
+                            }
+                        }
                     }
                     hits.push(after.min(end.saturating_sub(1)));
                     // Ringed in the focus colour, as the frame route's editor rings it, so

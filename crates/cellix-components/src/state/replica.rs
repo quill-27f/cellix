@@ -6,8 +6,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use cellix_wire::state::{
-    Change, Chunk, Delta, Folder, Head, Lines, Match, Object, ObjectId, Question, Run, Shell,
-    Snapshot, Start, Suggestion, Watch, break_ends, ends_with_break, without_break,
+    Change, Chunk, Delta, Folder, Head, Lines, Match, Object, ObjectId, ProblemMark, Question, Run,
+    Shell, Snapshot, Start, Suggestion, Watch, break_ends, ends_with_break, without_break,
 };
 
 mod folders;
@@ -109,6 +109,7 @@ pub struct Doc {
     /// How held lines are coloured, by line, as the server's highlighter read them: only
     /// lines held, so the server, which knows what it sent, knows what's kept.
     colours: BTreeMap<u32, Vec<Run>>,
+    diagnostics: Vec<ProblemMark>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
 }
@@ -131,8 +132,17 @@ impl Doc {
             coming: Vec::new(),
             ranges: Vec::new(),
             colours: BTreeMap::new(),
+            diagnostics: Vec::new(),
             searched: None,
         }
+    }
+
+    /// Diagnostic positions on this logical line, sorted by character column.
+    pub fn diagnostics(&self, line: u32) -> &[ProblemMark] {
+        let marks = &self.diagnostics;
+        let first = marks.partition_point(|m| m.line < line);
+        let last = marks.partition_point(|m| m.line <= line);
+        &marks[first..last]
     }
 
     /// How line `line` is coloured: runs by byte within it, none until they come.
@@ -440,6 +450,8 @@ impl Doc {
             return Err("a splice past the document's end".into());
         }
         let bytes = self.head.bytes - remove + insert.len() as u64;
+        // An optimistic edit cannot use the previous revision's positions.
+        self.diagnostics.clear();
         self.move_colours(at, remove, lines, insert);
         if at == 0 && end == self.head.bytes {
             // The whole document replaced: all of it is known again, as what was put in.
@@ -1221,6 +1233,21 @@ impl Replica {
                             invalid,
                         });
                         applied.searched.push(id);
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
+                Change::Diagnostics {
+                    id,
+                    revision,
+                    mut marks,
+                } => {
+                    if let Some(doc) = staged(&mut work, &self.docs, id)
+                        && doc.head.revision == revision
+                    {
+                        marks.sort_unstable();
+                        doc.diagnostics = marks;
                         if !applied.docs.contains(&id) {
                             applied.docs.push(id);
                         }

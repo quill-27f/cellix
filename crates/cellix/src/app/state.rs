@@ -234,6 +234,11 @@ impl App {
 
     /// The open documents, with the one in front of the current view as the hint.
     pub(crate) fn state_shell(&self) -> Shell {
+        self.state_shell_for(&self.all_problems())
+    }
+
+    /// The bar and the watched lines use one merged set of task and language diagnostics.
+    pub(crate) fn state_shell_for(&self, problems: &HashMap<PathBuf, Vec<Diagnostic>>) -> Shell {
         let root = self.workspace.root();
         let tabs = (self.editors.iter().enumerate())
             .map(|(index, editor)| {
@@ -276,7 +281,7 @@ impl App {
             keybindings: (self.settings.keybindings.iter())
                 .map(|(name, keys)| (name.clone(), keys.clone()))
                 .collect(),
-            problems: self.problem_counts(),
+            problems: Self::problem_counts(problems),
             plan: self.state_plan(),
             ports: self.view.state_ports.then(|| self.port_rows()),
             remote: None,
@@ -354,8 +359,7 @@ impl App {
     }
 
     /// The workspace's problems as the status bar counts them: the errors, and the rest.
-    fn problem_counts(&self) -> (u32, u32) {
-        let found = self.all_problems();
+    fn problem_counts(found: &HashMap<PathBuf, Vec<Diagnostic>>) -> (u32, u32) {
         let all = found.values().map(Vec::len).sum::<usize>();
         let errors = (found.values().flatten())
             .filter(|item| item.severity == 1)

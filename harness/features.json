@@ -28441,5 +28441,26 @@
     "title": "A paper's word count includes unsaved changes in other chapters (#195)",
     "test": "state_word_counts_follow_unsaved_edits_to_other_chapters",
     "passes": true
+  },
+  {
+    "id": "state-diagnostic-refresh",
+    "milestone": 17,
+    "title": "Moving and clearing diagnostics updates the visible file without an edit (#446)",
+    "test": "diagnostics_move_and_clear_without_an_edit_or_total_change",
+    "passes": true
+  },
+  {
+    "id": "state-diagnostic-theme",
+    "milestone": 17,
+    "title": "Diagnostic marks follow wide characters in both themes and on cells and pixels (#446)",
+    "test": "diagnostics_follow_characters_across_wide_glyphs_in_both_themes_and_tiers",
+    "passes": true
+  },
+  {
+    "id": "state-diagnostic-scroll",
+    "milestone": 17,
+    "title": "Horizontal scrolling keeps the underline on the word it names (#446)",
+    "test": "diagnostics_stay_under_the_visible_word_after_horizontal_scrolling",
+    "passes": true
   }
 ]

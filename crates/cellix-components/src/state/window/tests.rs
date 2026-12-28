@@ -5646,3 +5646,87 @@ fn a_state_window_links_only_typed_letters_on_a_supporting_connection() {
         }
     }
 }
+
+#[test]
+fn diagnostics_follow_characters_across_wide_glyphs_in_both_themes_and_tiers() {
+    use cellix_wire::state::ProblemMark;
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        let mut f = fixture("界 café_2!\n");
+        f.window.theme = theme;
+        let change = |revision, column| Change::Diagnostics {
+            id: A,
+            revision,
+            marks: vec![ProblemMark {
+                line: 0,
+                column,
+                severity: 2,
+            }],
+        };
+        f.batch(0, vec![change(1, 5)]);
+        f.draw();
+        let (x, y) = (0..f.grid.height())
+            .find_map(|y| {
+                (0..f.grid.width())
+                    .find(|&x| f.grid.cell(x, y).symbol == "界")
+                    .map(|x| (x, y))
+            })
+            .expect("wide glyph");
+        assert_eq!(f.grid.cell(x - 3, y).style.fg, theme.warning());
+        for col in 0..10 {
+            assert_eq!(
+                f.grid.cell(x + col, y).style.underline,
+                (3..9).contains(&col),
+                "column {col}"
+            );
+        }
+        // An answer for an older revision cannot move the underline.
+        f.batch(0, vec![change(0, 8)]);
+        f.window.draw(&f.replica, &mut f.grid, &Pictures);
+        let dots: Vec<_> = f
+            .grid
+            .paint
+            .iter()
+            .filter_map(|p| match p {
+                cellix_render::Paint::Panel {
+                    bounds,
+                    fill: Some(colour),
+                    ..
+                } if *colour == theme.warning() => Some(*bounds),
+                _ => None,
+            })
+            .collect();
+        let start = cellix_render::Bounds::cells(f32::from(x + 3), f32::from(y) + 0.9, 0.18, 0.07);
+        assert!(dots.contains(&start), "{dots:?}");
+        assert_eq!(dots.len(), 15);
+    }
+}
+
+#[test]
+fn diagnostics_stay_under_the_visible_word_after_horizontal_scrolling() {
+    use cellix_wire::state::ProblemMark;
+    let text = format!("{}missing;", "a ".repeat(100));
+    let mut f = fixture(&text);
+    f.batch(
+        0,
+        vec![Change::Diagnostics {
+            id: A,
+            revision: 1,
+            marks: vec![ProblemMark {
+                line: 0,
+                column: 203,
+                severity: 1,
+            }],
+        }],
+    );
+    f.draw();
+    assert!(!(0..f.grid.height()).any(|y| f.grid.row(y).iter().any(|cell| cell.style.underline)));
+    f.key(Key::End, false);
+    f.draw();
+    let (x, y) = (0..f.grid.height())
+        .find_map(|y| f.grid.row_text(y).find("missing;").map(|x| (x as u16, y)))
+        .unwrap();
+    for col in x..x + 7 {
+        assert!(f.grid.cell(col, y).style.underline);
+    }
+    assert!(!f.grid.cell(x + 7, y).style.underline);
+}

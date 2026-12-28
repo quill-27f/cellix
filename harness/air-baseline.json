@@ -2487,6 +2487,16 @@
   "cells-123-signature-help": {
     "'pub fn insert(&mut self, index: usize, value: T)' above a line": 6
   },
+  "cells-123-state-next-problem": {
+    "'self.items.push_back(item);' above a line": 4
+  },
+  "cells-123-state-previous-problem": {
+    "'pub struct Queue<T> {' above a line": 7,
+    "'self.items.push_back(item);' above a line": 4
+  },
+  "cells-123-state-problem-compact": {
+    "'self.items.push_back(item);' above a line": 4
+  },
   "cells-13-agents-click": {
     "'23▎' left of a line": 4,
     "'24▎/// Returned when the queue is full.' left of a line": 4,

@@ -375,7 +375,16 @@ fn two_drafts() -> (TempDir, Core, StateClient) {
         command(&mut a, Command::AddComment);
         a.typed(words);
         a.key(WireKey::Enter, false);
-        settle(&mut core, &mut [&mut a]);
+        // The text is visible in the composer before the saved card arrives.
+        // Post All must use the revision containing both of the new cards.
+        crate::server::state_harness::settle_until(&mut core, &mut [&mut a], |clients| {
+            clients[0]
+                .state
+                .replica
+                .comments
+                .as_ref()
+                .is_some_and(|shown| shown.threads.iter().any(|card| card.thread.text == words))
+        });
         assert!(a.grid.text().contains(words), "{}", a.grid.text());
     }
     assert_eq!(runs(dir.path()), 1);
@@ -418,7 +427,7 @@ fn a_state_post_queue_leaves_a_draft_edited_while_the_previous_post_was_running(
     let (dir, mut core, mut a) = two_drafts();
     holding_stand_in(dir.path(), r#"{"id":"c-77"}"#);
     press_word(&mut a, "Post All Drafts");
-    settle(&mut core, &mut [&mut a]);
+    wait_for(&mut core, &mut a, "Post 2 comments to the doc?");
     a.key(WireKey::Char('y'), false);
     settle(&mut core, &mut [&mut a]);
     assert_eq!(core.app().remote.posts.len(), 1, "{}", a.grid.text());
