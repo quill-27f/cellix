@@ -484,6 +484,24 @@ impl Window {
                     },
                 );
                 match hit {
+                    // The draft keeps the keyboard. Delete on a different
+                    // card and the Undo button still belong to that card.
+                    Some(Press::Undo) => {
+                        return self.press_comment(replica, area, measure, (*x, *y), mods.shift);
+                    }
+                    Some(
+                        Press::Delete(id)
+                        | Press::DeleteReply(id, _)
+                        | Press::More(id)
+                        | Press::ReplyMore(id, _),
+                    ) if self
+                        .comments
+                        .writing
+                        .as_ref()
+                        .is_some_and(|w| w.draft.thread != Some(id)) =>
+                    {
+                        return self.press_comment(replica, area, measure, (*x, *y), mods.shift);
+                    }
                     Some(Press::Send) => return self.send_comment(replica),
                     Some(Press::Cancel) => self.stop_writing(),
                     Some(Press::DraftKind(kind)) => {

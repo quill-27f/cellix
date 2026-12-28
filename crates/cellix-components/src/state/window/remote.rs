@@ -145,23 +145,6 @@ impl Window {
         );
     }
 
-    /// Keep the cards in view while the reviewer decides what to post or remove.
-    pub(super) fn question_screen(&self, replica: &Replica, whole: Rect) -> Rect {
-        if replica.questions.is_empty()
-            && self.remote_tab().is_some()
-            && replica
-                .comments
-                .as_ref()
-                .is_some_and(|s| s.checks.deleting.is_some())
-        {
-            let tabs = self.layout().tabs;
-            if tabs.w >= crate::dialog::WIDTH + 2 {
-                return Rect::new(tabs.x, whole.y, tabs.w, whole.h);
-            }
-        }
-        whole
-    }
-
     pub(super) fn end_remote_review(
         &mut self,
         replica: &Replica,

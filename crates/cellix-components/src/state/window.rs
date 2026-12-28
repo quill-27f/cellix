@@ -697,6 +697,9 @@ impl Window {
         if applied.settings {
             self.take_settings(replica);
         }
+        if applied.comments {
+            self.comment_notice(replica, applied.snapshot);
+        }
         self.take_setup(replica, applied.setup);
         self.take_review(replica, applied);
         self.go(replica);

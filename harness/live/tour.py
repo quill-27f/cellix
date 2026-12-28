@@ -1444,6 +1444,10 @@ pub struct Full;
     replying = [["click", *ON("Reply")], ["until", "Enter sends"],
                 ["keys", "At the bridge before eight"], ["until", "before eight"]]
     reply = [*cards, *replying]
+    delete_beside_reply = [*reply, ["click", *ON("Resolve", 22)], ["until", "Delete"],
+                           ["click", *ON("Delete")], ["until", "Delete comment #2?"]]
+    undo_beside_reply = [*delete_beside_reply, ["wait", 0.45], ["keys", "y"],
+                         ["until", "Comment deleted"], ["until", "before eight"]]
     every_emoji = [*reply, ["click", *EMOJI_BUTTON], ["until", "Search emoji"]]
     photo = os.path.abspath(f"{scratch}/canal route.svg")
     with open(photo, "w") as f:
@@ -1560,6 +1564,10 @@ pub struct Full;
         ("50-state-reply-saved", [*reply, ["keys", "\r"], ["gone", "Enter sends"], ["until", "before eight"]], "148x44", DARK),
         ("50-state-reply-emoji", [*reply, ["keys", " :rocke"], ["until", "rocket"]], "148x44", DARK),
         ("50-state-edit-kind", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], ["click", *ON("Evidence")]], "148x44", "eff1f5"),
+        ("50-state-delete-beside-reply", delete_beside_reply, "148x44", DARK),
+        ("50-state-undo-beside-reply", undo_beside_reply, "148x44", "eff1f5"),
+        ("50-state-reply-restored", [*undo_beside_reply, ["click", *ON("Undo")],
+                                      ["until", "Check the name"], ["until", "before eight"]], "148x44", DARK),
         ("50-state-delete", deleting, "148x44", DARK),
         ("50-state-delete-compact", [*cards, ["click", *ON("What time")], ["until", "Resolve"],
                                       ["click", *ON("Resolve", 32)], ["until", "Delete"],

@@ -28203,5 +28203,19 @@
     "title": "Post Reply waits until the updated card is visible and the reviewer presses again (#451)",
     "test": "post_reply_waits_for_the_replacement_card_to_reach_the_screen",
     "passes": true
+  },
+  {
+    "id": "state-delete-keeps-cards-visible",
+    "milestone": 17,
+    "title": "In wide windows Delete stays over the document, clear of the cards and their divider (#449)",
+    "test": "a_wide_delete_confirmation_leaves_the_comments_pane_clear_and_cancel_still_works",
+    "passes": true
+  },
+  {
+    "id": "state-undo-while-writing",
+    "milestone": 17,
+    "title": "While replying to one comment, Ctrl+Z edits that draft and the Undo button restores a separately deleted card (#449)",
+    "test": "the_undo_button_restores_another_deleted_card_while_a_state_reply_keeps_the_keyboard",
+    "passes": true
   }
 ]

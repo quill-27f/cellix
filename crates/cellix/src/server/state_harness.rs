@@ -510,6 +510,19 @@ pub(crate) struct RouteCell {
 }
 
 impl RouteCell {
+    pub(crate) fn comment_question(&self) -> Option<cellix_wire::state::Question> {
+        self.route
+            .borrow()
+            .as_ref()?
+            .client
+            .replica
+            .comments
+            .as_ref()?
+            .checks
+            .deleting
+            .clone()
+    }
+
     pub(crate) fn present_picture(&mut self) {
         self.hold_picture = false;
         if let Some(route) = self.route.get_mut() {

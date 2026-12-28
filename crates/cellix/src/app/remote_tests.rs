@@ -2984,11 +2984,20 @@ fn press_undo(app: &mut App) {
 
 /// Press Delete in the question for the intended card, away from the buttons behind it.
 fn confirm_comment_delete(app: &mut App, text: &str) {
+    confirm_delete(app, thread_saying(app, text).id, None);
+}
+
+fn confirm_delete(app: &mut App, id: u32, reply: Option<usize>) {
     let words = "Delete";
     let grid = screen(app);
     let title = if app.route.enabled() {
         std::thread::sleep(super::DIALOG_ARM);
-        format!("Delete comment #{}?", thread_saying(app, text).id)
+        match reply {
+            Some(n) => format!("Delete reply {} on #{id}?", n + 1),
+            None => format!("Delete comment #{id}?"),
+        }
+    } else if reply.is_some() {
+        "Delete this reply?".to_owned()
     } else {
         "Delete this comment?".to_owned()
     };
@@ -3262,8 +3271,15 @@ fn undoing_a_deleted_reply_keeps_the_answers_that_came_since() {
         answered(&mut app, ASKED, "Second.");
         app.threads[0].told = Some(told);
         let id = app.threads[0].id;
-        app.thread_hit(crate::threads::Hit::DeleteReply(id, 0));
-        app.press_button("Delete");
+        if app.route.enabled() {
+            point_at_words(&mut app, "First.");
+            let (x, y) = find(&screen(&app), "Delete");
+            click(&mut app, x + 1, y);
+            confirm_delete(&mut app, id, Some(0));
+        } else {
+            app.thread_hit(crate::threads::Hit::DeleteReply(id, 0));
+            app.press_button("Delete");
+        }
         assert_eq!(replies_on(dir, &app, ASKED), ["Second."]);
         answered(&mut app, ASKED, "Third.");
         ctrl_z(&mut app);
@@ -3281,8 +3297,7 @@ fn undoing_a_deleted_reply_keeps_the_answers_that_came_since() {
 fn undoing_a_deleted_comment_keeps_the_comment_made_since() {
     let (dir, mut app) = commented(ASKED);
     let id = app.threads[0].id;
-    app.thread_hit(crate::threads::Hit::Delete(id));
-    app.press_button("Delete");
+    delete_card(&mut app, id);
     assert!(app.threads.is_empty());
     let new = "Which week exactly?";
     comment(&mut app, "holiday week", new);
@@ -3446,8 +3461,29 @@ fn alike() -> (TempDir, App, u32, u32) {
     (dir, app, first, second)
 }
 
+// Several notes can quote and say the same words. Use the displayed
+// number to reach the intended card, including after a restart.
+fn numbered_card(app: &mut App, id: u32, action: &str) {
+    show_comments(app);
+    press_on_card(app, &format!("#{id}"), action);
+}
+
+fn delete_card(app: &mut App, id: u32) {
+    if app.route.enabled() {
+        numbered_card(app, id, "Delete");
+        confirm_delete(app, id, None);
+    } else {
+        app.thread_hit(crate::threads::Hit::Delete(id));
+        app.press_button("Delete");
+    }
+}
+
 fn edited(app: &mut App, id: u32, to: &str) {
-    app.thread_hit(crate::threads::Hit::Edit(id));
+    if app.route.enabled() {
+        numbered_card(app, id, "Edit");
+    } else {
+        app.thread_hit(crate::threads::Hit::Edit(id));
+    }
     app.handle(Event::Key(KeyEvent::ctrl('a')));
     typed(app, to);
     key(app, Key::Enter);
@@ -3468,8 +3504,7 @@ fn each_comments_note_is_its_own_though_another_says_the_same() {
     edited(&mut app, second, "B");
     for delete in [false, true] {
         if delete {
-            app.thread_hit(crate::threads::Hit::Delete(second));
-            app.press_button("Delete");
+            delete_card(&mut app, second);
         } else {
             app.thread_hit(crate::threads::Hit::Resolve(second));
         }
@@ -3598,8 +3633,7 @@ fn a_note_tied_to_none_stays_so_when_one_comment_alike_is_left() {
     app.finish().unwrap();
     let kept = fs::read_to_string(app.unsent_file()).unwrap();
     let mut next = reopened(&dir, &as_0_41_kept(&kept));
-    next.thread_hit(ThreadHit::Delete(first));
-    next.press_button("Delete");
+    delete_card(&mut next, first);
     next.finish().unwrap();
     let kept = fs::read_to_string(next.unsent_file()).unwrap();
     let mut last = reopened(&dir, &kept);
@@ -3633,8 +3667,7 @@ fn a_note_that_may_be_anothers_is_left_alone() {
         let mut next = reopened(&dir, &as_0_41_kept(&kept));
         next.thread_hit(ThreadHit::Resolve(first));
         assert_eq!(notes(&next), [(2, "B".to_string())], "moved: {moved}");
-        next.thread_hit(ThreadHit::Delete(second));
-        next.press_button("Delete");
+        delete_card(&mut next, second);
         assert_eq!(notes(&next), [(2, "B".to_string())], "moved: {moved}");
     }
 
@@ -3670,8 +3703,7 @@ fn a_note_that_may_be_anothers_is_left_alone() {
         let both = [(1, "B".to_string()), (3, "A".to_string())];
         edited(&mut next, first, "Reworded");
         assert_eq!(notes(&next), both, "there: {there}");
-        next.thread_hit(ThreadHit::Delete(first));
-        next.press_button("Delete");
+        delete_card(&mut next, first);
         assert_eq!(notes(&next), both, "there: {there}");
     }
 }
@@ -3764,20 +3796,24 @@ fn editing_post(reply: Option<usize>) -> (TempDir, App, u32) {
     (dir, app, id)
 }
 
+fn point_at_words(app: &mut App, text: &str) {
+    let (x, y) = find(&screen(app), text);
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::Move,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+}
+
 fn edit_post(app: &mut App, id: u32, reply: Option<usize>) {
     if app.route.enabled() {
         let card = &app.threads[0];
         let text = reply.map_or(&card.text, |i| &card.replies[i].text).clone();
         if reply.is_some() {
-            let (x, y) = find(&screen(app), &text);
-            app.handle(Event::Mouse(MouseEvent {
-                kind: MouseKind::Move,
-                x,
-                y,
-                fine_x: f32::from(x) + 0.5,
-                fine_y: f32::from(y) + 0.5,
-                mods: Mods::default(),
-            }));
+            point_at_words(app, &text);
             let (x, y) = find(&screen(app), "Edit");
             click(app, x + 1, y);
         } else {
@@ -4012,16 +4048,33 @@ fn undo_is_named_by_the_button_and_by_a_key_only_where_it_reaches() {
     comment(&mut app, "holiday week", "Which week exactly?");
     app.dock.show_comments();
     let (first, second) = (app.threads[0].id, app.threads[1].id);
-    app.thread_hit(ThreadHit::Reply(first));
+    let state = app.route.enabled();
+    if state {
+        numbered_card(&mut app, first, "Reply");
+    } else {
+        app.thread_hit(ThreadHit::Reply(first));
+    }
     typed(&mut app, "Half a thou");
-    app.thread_hit(ThreadHit::Delete(second));
-    let asked = app.asking.as_ref().unwrap().detail.clone();
+    let asked = if state {
+        numbered_card(&mut app, second, "Delete");
+        app.route
+            .comment_question()
+            .unwrap_or_else(|| panic!("{}", screen(&app).text()))
+            .detail
+    } else {
+        app.thread_hit(ThreadHit::Delete(second));
+        app.asking.as_ref().unwrap().detail.clone()
+    };
     assert!(
         asked.ends_with("press Undo at the top of Comments to bring it back."),
         "{asked}"
     );
-    app.press_button("Delete");
-    let said = app.message.borrow().to_string();
+    if state {
+        confirm_delete(&mut app, second, None);
+    } else {
+        app.press_button("Delete");
+    }
+    let said = edit_notice(&app);
     assert_eq!(
         said,
         "Comment deleted \u{b7} Undo is at the top of Comments"
@@ -4033,16 +4086,19 @@ fn undo_is_named_by_the_button_and_by_a_key_only_where_it_reaches() {
     );
     press_undo(&mut app);
     assert_eq!(app.threads.len(), 2);
-    let draft = app.dock.draft.as_ref().expect("still being written");
-    assert_eq!(draft.text.to_string(), "Half a thou");
+    assert_eq!(draft_words(&app).as_deref(), Some("Half a thou"));
 
     // Nothing being written, and Undo on a key of the person's.
     key(&mut app, Key::Esc);
     let own = ("Undo".to_string(), vec!["Ctrl+Alt+U".to_string()]);
     app.settings.keybindings.extend([own]);
     app.workflow.keys = crate::keys::Bindings::new(&app.settings.keybindings);
-    app.thread_hit(ThreadHit::Resolve(second));
-    let said = app.message.borrow().to_string();
+    if state {
+        numbered_card(&mut app, second, "Resolve");
+    } else {
+        app.thread_hit(ThreadHit::Resolve(second));
+    }
+    let said = edit_notice(&app);
     assert_eq!(said, "Comment resolved \u{b7} Undo (Ctrl+Alt+U)");
     let shown = screen(&app).text();
     assert!(shown.contains("Comment resolved (Ctrl+Alt+U)"), "{shown}");

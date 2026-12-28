@@ -65,6 +65,7 @@ pub(super) struct Part {
     choosing: Option<delivery::Choice>,
     sending: u64,
     pub(super) undo_keys: bool,
+    last_undo: u64,
     top: usize,
     last: usize,
     count: usize,
@@ -309,6 +310,53 @@ impl Window {
         self.comments.lit
     }
 
+    /// Keep the cards in view while the reviewer decides what to post or remove.
+    pub(super) fn question_screen(&self, replica: &Replica, whole: Rect) -> Rect {
+        if replica.questions.is_empty()
+            && replica
+                .comments
+                .as_ref()
+                .is_some_and(|s| s.checks.deleting.is_some())
+        {
+            let tabs = self.layout().tabs;
+            if tabs.w >= crate::dialog::WIDTH + 2 {
+                return Rect::new(tabs.x, whole.y, tabs.w, whole.h);
+            }
+        }
+        whole
+    }
+
+    fn comment_undo_key(&self) -> Option<String> {
+        (self.comments.undo_keys && self.comments.writing.is_none())
+            .then(|| {
+                self.bindings
+                    .hint(cellix_input::Command::Undo, "Ctrl+Z", false)
+            })
+            .flatten()
+    }
+
+    /// The server names the action. Only this window knows whether the
+    /// keyboard is in a draft and which shortcut reaches the Undo button.
+    pub(super) fn comment_notice(&mut self, replica: &Replica, snapshot: bool) {
+        let Some(checks) = replica.comments.as_ref().map(|s| &s.checks) else {
+            return;
+        };
+        let (Some(token), Some(what)) = (checks.undo_token, &checks.undo) else {
+            return;
+        };
+        if token <= self.comments.last_undo {
+            return;
+        }
+        self.comments.last_undo = token;
+        if !snapshot && self.side.shows(Panel::Comments) && self.comments.undo_keys {
+            let hint = self.comment_undo_key().map_or_else(
+                || "Undo is at the top of Comments".to_string(),
+                |key| format!("Undo ({key})"),
+            );
+            self.said = Some(format!("{what} · {hint}"));
+        }
+    }
+
     pub(super) fn toggle_comments(&mut self, replica: &Replica) {
         if self.side.shows(Panel::Comments) {
             self.close_comments(replica);
@@ -361,12 +409,7 @@ impl Window {
             Some((id, doc.head.revision, count as usize))
         });
         self.comments.recipient = self.comment_recipient(replica, shown);
-        let hint = if self.comments.undo_keys && self.comments.writing.is_none() {
-            self.bindings
-                .hint(cellix_input::Command::Undo, "Ctrl+Z", false)
-        } else {
-            None
-        };
+        let hint = self.comment_undo_key();
         self.comments.undo_key.set(hint);
         self.comments.pictures.take(shown);
         if self
@@ -1000,6 +1043,10 @@ impl Window {
                 if let Some(card) = shown.card(id) {
                     let items: Vec<_> = menu
                         .into_iter()
+                        .filter(|(_, hit)| {
+                            self.comments.writing.is_none()
+                                || matches!(hit, Press::Delete(_) | Press::DeleteReply(..))
+                        })
                         .filter(|(_, hit)| match hit {
                             Press::Edit(_) => {
                                 threads::Draft::on_card(&card.thread, Write::Edit).is_some()

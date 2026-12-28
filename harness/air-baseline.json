@@ -1407,10 +1407,10 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-delete": {
-    "'k the name against https://example.com/map' above a line": 0,
-    "'k the name against https://example.com/map' right of a line": 2,
-    "'to Agent' right of a line": 0,
-    "'to an agent with its next prompt. Send to Ag' right of a line": 5
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-delete-beside-reply": {
+    "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-delete-cancel": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1421,11 +1421,7 @@
     "'Y' left of a line": 1
   },
   "50-state-delete-light": {
-    "'1 resol' right of a line": 0,
-    "'k the name against https://example.com/map' above a line": 0,
-    "'k the name against https://example.com/map' right of a line": 2,
-    "'to Agent' right of a line": 0,
-    "'to an agent with its next prompt. Send to Ag' right of a line": 5
+    "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-deleted": {
     "'Check the name against https://example.com/map' above a line": 0
@@ -1556,6 +1552,9 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-reply-emoji": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-reply-restored": {
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-reply-saved": {

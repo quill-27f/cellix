@@ -3141,3 +3141,75 @@ fn a_direct_tab_command_fetches_the_file_before_adding_a_comment() {
     assert_eq!(cards[0].quote, "alpha");
     assert_eq!(cards[0].text, "On the new tab");
 }
+
+#[test]
+fn a_wide_delete_confirmation_leaves_the_comments_pane_clear_and_cancel_still_works() {
+    let (_dir, mut core) = in_view();
+    let mut client = StateClient::attach(&mut core, (190, 46));
+    settle(&mut core, &mut [&mut client]);
+    panel(&mut client, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut client]);
+    open_delete(&mut client);
+    settle(&mut core, &mut [&mut client]);
+    let tabs = client.state.window.layout().tabs;
+    let grid = &client.grid;
+    let right = (0..grid.height())
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find("Cancel")?;
+            Some(row[..at].chars().count() + "Cancel".len())
+        })
+        .expect("a visible Cancel button");
+    let end = tabs.x + (tabs.w + cellix_components::dialog::WIDTH) / 2;
+    assert!(
+        right <= usize::from(end) && right + 10 >= usize::from(end),
+        "{}",
+        grid.text()
+    );
+    assert!(grid.text().contains("Delete comment #1?"));
+    press_word(&mut client, "Cancel");
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.grid.text().contains("Delete comment #1?"));
+    assert_eq!(held(&client).len(), 2);
+}
+
+#[test]
+fn the_undo_button_restores_another_deleted_card_while_a_state_reply_keeps_the_keyboard() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut client = comments_window(&mut core);
+    press_word(&mut client, "Reply");
+    client.typed("Still writing");
+    open_delete(&mut client);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Delete comment #2?"),
+        "{}",
+        client.grid.text()
+    );
+    client.key(Key::Char('y'), false);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(held(&client).len(), 1);
+    let text = client.grid.text();
+    assert!(
+        text.contains("Undo is at the top of Comments") && !text.contains("Ctrl+Z"),
+        "{text}"
+    );
+    assert_eq!(client.state.window.comment_draft(), Some("Still writing"));
+    // Ctrl+Z undoes the last word in the text box, not the card deletion.
+    client.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(held(&client).len(), 1);
+    assert_eq!(client.state.window.comment_draft(), Some("Still "));
+    client.typed("writing");
+    press_word(&mut client, "Undo");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(held(&client).len(), 2);
+    assert_eq!(client.state.window.comment_draft(), Some("Still writing"));
+    client.typed(" here");
+    client.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut client]);
+    let cards = held(&client);
+    assert_eq!(cards[0].replies.last().unwrap().text, "Still writing here");
+    assert!(cards[1].replies.is_empty());
+}
