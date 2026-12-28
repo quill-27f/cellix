@@ -19,17 +19,10 @@ impl App {
     /// what a press acts on: four of its six rows were agents not installed, dimmed, that did
     /// nothing (0.11.0's review of `next`, 175). From the button, it stands 8 px under it.
     pub(super) fn show_review_with_menu(&mut self, (at, button): ((u16, u16), bool)) {
-        self.agents.look_for_agents(
-            &self.settings.agents,
-            &self.settings.disabled_agents,
-            &self.side_path(),
-        );
+        let agents = self.review_agents();
         let theme = &self.view.theme;
-        let mut items: Vec<MenuItem> = self
-            .agents
-            .installed_agents()
+        let mut items: Vec<MenuItem> = agents
             .iter()
-            .filter(|o| o.program != crate::agents::SHELL.1)
             .map(|offered| {
                 let (icon, color) = crate::agents::mark(&offered.like, theme);
                 MenuItem::new(
@@ -78,7 +71,35 @@ impl App {
     /// before a commit or a push.
     pub(super) fn review_with(&mut self, program: &str) {
         let range = self.review.as_ref().map(|review| review.agent_range());
-        if self.start_reviewer(program, range.as_deref()) {
+        self.review_range_with(program, range.as_deref());
+    }
+
+    #[cfg(test)]
+    pub(crate) fn review_test_agents(&mut self, disabled: &[&str]) {
+        self.agents.pretend_installed(&["codex", "gemini"]);
+        self.settings.disabled_agents = disabled.iter().map(|s| s.to_string()).collect();
+    }
+
+    pub(crate) fn review_agents(&mut self) -> Vec<crate::agents::Offered> {
+        self.agents.look_for_agents(
+            &self.settings.agents,
+            &self.settings.disabled_agents,
+            &self.side_path(),
+        );
+        self.agents
+            .installed_agents()
+            .iter()
+            .filter(|o| o.program != crate::agents::SHELL.1)
+            .cloned()
+            .collect()
+    }
+
+    pub(crate) fn state_set_up_agents(&mut self) {
+        self.as_let_through(|app| app.menu_action(MenuAction::SetUpAgents));
+    }
+
+    pub(crate) fn review_range_with(&mut self, program: &str, range: Option<&str>) {
+        if self.start_reviewer(program, range) {
             let name = self.agent_called(program);
             self.say(format!(
                 "{name} is reviewing: what it finds shows in Review, to keep or dismiss"

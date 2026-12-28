@@ -2165,7 +2165,16 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     );
     key(&mut app, Key::Esc);
     app.run(Command::ReviewWith);
-    let menu = labels(&app);
+    let menu = if app.route.enabled() {
+        let grid = screen(&app);
+        app.route
+            .window(|w| w.menu.as_ref().map(|m| m.labels()))
+            .flatten()
+            .unwrap_or_else(|| panic!("no Review with menu: {}", grid.text()))
+    } else {
+        labels(&app)
+    };
+    assert!(menu.iter().any(|l| l == "Claude Code"), "{menu:?}");
     assert!(
         !menu.iter().any(|l| l == "Codex" || l == "Gemini CLI"),
         "{menu:?}"

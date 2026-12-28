@@ -2097,6 +2097,9 @@ impl Core {
                 if matches!(
                     act.action,
                     cellix_wire::state::Action::Command(_)
+                        | cellix_wire::state::Action::ReviewWith(
+                            cellix_wire::state::ReviewWith::Pick { .. }
+                        )
                         | cellix_wire::state::Action::Comment {
                             press: cellix_wire::comments::Press::Deliver {
                                 to: cellix_wire::comments::Destination::Start(_),

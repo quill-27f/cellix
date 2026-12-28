@@ -500,6 +500,8 @@ pub struct View<K> {
     pub discarded: Option<Discarded>,
     /// What another machine can undo for this window. The file contents stay there.
     pub state_undo: Option<cellix_wire::review::Undo>,
+    /// A paged Review with a workspace that can start a reviewer.
+    pub state_review_with: bool,
     /// The agents' turns whose changes wait for the person's review, oldest first.
     pub waiting: Vec<Waiting>,
     /// Which agents changed each file since the last commit, by their turns.
@@ -687,6 +689,7 @@ impl<K> View<K> {
             fixed: None,
             discarded: None,
             state_undo: None,
+            state_review_with: false,
             waiting: Vec::new(),
             authors: HashMap::new(),
             agent_order: Vec::new(),
@@ -937,6 +940,9 @@ impl<K: Copy> View<K> {
             };
             rows.extend([ListRow::Heading(heading), ListRow::Space]);
             rows.extend((self.first_file..self.changes.len()).map(ListRow::File));
+            if self.state_review_with {
+                rows.extend([ListRow::Space, ListRow::Actions(false, true)]);
+            }
             return rows;
         }
         if self.proposes() {

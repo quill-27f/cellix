@@ -35,6 +35,7 @@ pub enum LinkPick {
         cellix_wire::comments::Destination,
     ),
     Comment(u32, u64, crate::threads::Hit),
+    Reviewer(cellix_wire::state::ReviewWith),
     Machine {
         serial: u64,
         index: u32,
@@ -110,6 +111,12 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         let menu = self.menu.as_mut()?;
+        // Holding Enter to choose the palette command must not also start an agent.
+        if matches!(menu.action(0), Some(LinkPick::Reviewer(_)))
+            && matches!(input, Input::Key { repeat: true, .. })
+        {
+            return Some(Vec::new());
+        }
         let outcome = match input {
             Input::Mouse {
                 kind: MouseKind::Move,
@@ -226,6 +233,7 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         match pick {
+            LinkPick::Reviewer(press) => self.pick_reviewer(replica, press),
             LinkPick::Remote(press) => self.remote_press(replica, press),
             LinkPick::EndReview(document, revision) => {
                 self.end_remote_review(replica, document, revision)

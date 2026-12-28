@@ -591,6 +591,7 @@ pub struct Applied {
     pub programs: Vec<ObjectId>,
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
     pub copies: Vec<(ObjectId, String)>,
+    pub reviewers: Option<cellix_wire::state::Reviewers>,
     pub plan_machines: Option<PlanMachines>,
     pub problem: Option<ProblemStep>,
     pub carets: Option<cellix_wire::state::Carets>,
@@ -1177,6 +1178,7 @@ impl Replica {
                     }
                 }
                 Change::Copy { id, text } => applied.copies.push((id, text)),
+                Change::Reviewers(menu) => applied.reviewers = Some(menu),
                 Change::PlanMachines { serial, machines } => {
                     applied.plan_machines = Some(PlanMachines { serial, machines })
                 }

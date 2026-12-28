@@ -75,6 +75,7 @@ pub const PLAN_SINCE: u16 = 56;
 pub const PORTS_SINCE: u16 = 57;
 /// Offer destinations for a plan to this window only.
 pub const PLAN_MACHINE_SINCE: u16 = 58;
+
 /// Answer F8 in the document this window is watching.
 pub const STEP_PROBLEM_SINCE: u16 = 59;
 /// Tagged language-server definitions from this window's caret.
@@ -85,6 +86,8 @@ pub const PROJECT_SEARCH_SINCE: u16 = 61;
 pub const CARETS_SINCE: u16 = 62;
 /// Track Changes follows the document, not a particular tab (1.63).
 pub const TRACKING_SINCE: u16 = 63;
+/// Review with an installed agent in the window that asked.
+pub const REVIEW_WITH_SINCE: u16 = 86;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretsFrom {
@@ -351,6 +354,21 @@ pub struct Plan {
     pub preview: Option<(String, crate::setup::Mode)>,
 }
 
+/// Only display names and the kind of agent cross the connection.
+/// The workspace retains the actual commands and review range.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Reviewers {
+    pub serial: u64,
+    pub agents: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ReviewWith {
+    List,
+    Pick { serial: u64, index: u32 },
+    Settings { serial: u64 },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanDecision {
     Approve(Option<crate::setup::Mode>),
@@ -572,7 +590,10 @@ pub enum Change {
         chunk: Chunk,
     },
     /// The document changed in a way not sent as splices: everything held of it goes.
-    Invalidate { id: ObjectId, head: Head },
+    Invalidate {
+        id: ObjectId,
+        head: Head,
+    },
     /// The object is gone, as a closed document, a folder let go or a question answered.
     Gone(ObjectId),
     /// A folder, whole: its first send to a window, or one changed past listing (1.16).
@@ -590,7 +611,10 @@ pub enum Change {
     Question(Question),
     /// A program's head, whole: lines held from another epoch, or above its history, go
     /// (1.30).
-    Program { id: ObjectId, head: program::Head },
+    Program {
+        id: ObjectId,
+        head: program::Head,
+    },
     /// A program's lines that changed, or that the window asked for with `generation` (1.30).
     Lines {
         id: ObjectId,
@@ -610,7 +634,10 @@ pub enum Change {
     },
     /// A program asked this window to copy `text` (OSC 52), soon after it was pressed (1.30).
     /// Also used for a window's own multiple selection copy or cut (1.62).
-    Copy { id: ObjectId, text: String },
+    Copy {
+        id: ObjectId,
+        text: String,
+    },
     /// How lines of a document are coloured at `revision`, as the server's highlighter reads
     /// the whole file: each line's runs, by byte within the line (1.31).
     Colours {
@@ -639,10 +666,17 @@ pub enum Change {
     /// The document this window's `OpenFrom` opened, or its client's `OpenFile` command, to
     /// put in front with its caret on `line`, counting from one, where one was named (1.33).
     /// Also the program chosen from Agents or a notification, with no line (1.49).
-    Opened { id: ObjectId, line: Option<u32> },
+    Opened {
+        id: ObjectId,
+        line: Option<u32>,
+    },
     /// A program opened for this window's action. Only typing held for that
     /// serial can go to the program. Since 1.55.
-    Launched { id: ObjectId, serial: u64 },
+    Launched {
+        id: ObjectId,
+        serial: u64,
+    },
+    Reviewers(Reviewers),
     /// Machine names and SSH destinations for the requesting window (1.58).
     PlanMachines {
         serial: u64,
@@ -881,6 +915,7 @@ pub enum Action {
     },
     /// A press on Review's page that decides something, on the page (1.52).
     Review(crate::review::Press),
+    ReviewWith(ReviewWith),
     /// Decide the displayed plan. The target and revision are the document's.
     Plan {
         seen: Box<Plan>,

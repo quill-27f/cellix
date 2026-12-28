@@ -282,6 +282,12 @@ impl App {
         Some(held.borrow())
     }
 
+    pub(crate) fn state_review_range(&self) -> Option<String> {
+        self.state_review_shown()
+            .filter(|r| !r.is_proposal() && r.fixed.is_none())
+            .map(|r| r.agent_range())
+    }
+
     /// The Review this state window shows: a change an agent proposes while one waits, else its
     /// own, where it's open.
     fn state_review_shown(&self) -> Option<&Review> {

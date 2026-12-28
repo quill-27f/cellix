@@ -150,6 +150,8 @@ pub(super) struct Link {
     definitions: bool,
     add_comments: bool,
     agent_form: bool,
+    review_with: bool,
+    reviewers: Option<ReviewOffer>,
     remote_docs: bool,
     reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
@@ -564,6 +566,7 @@ impl Link {
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
+        new.review_with = minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
@@ -623,6 +626,8 @@ impl Link {
             definitions: false,
             add_comments: false,
             agent_form: false,
+            review_with: false,
+            reviewers: None,
             remote_docs: false,
             reading: None,
             definition_owed: None,
@@ -937,6 +942,7 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        self.reviewers = None;
         self.resync = true;
     }
 
@@ -1371,6 +1377,7 @@ impl Link {
             // 1.49's Review, closed in the window that shows it.
             Action::Close if self.review.shows(id) => {
                 app.state_close_review();
+                self.reviewers = None;
                 self.review.close();
                 self.shows.closed_review(id);
                 Ok(())
@@ -1463,6 +1470,9 @@ impl Link {
                 app.state_program_act(id, &act.action, &self.programs.sizes)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::ReviewWith(press) if self.review_with && id == SHELL => self
+                .review_with_agent(app, act.serial, press)
+                .map_err(|why| (Outcome::Rejected, why)),
             // 1.52's presses on Review's page, while that's what the window shows.
             Action::Review(press) if self.review.presses => match self.shows.over() {
                 Some(Over::Review) => self.review.press(app, (id, act.revision), press),
@@ -1779,6 +1789,7 @@ impl Link {
             | Action::Plan { .. }
             | Action::Setup(_)
             | Action::Settings(_)
+            | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }
             | Action::Unknown(_) => {
@@ -1934,4 +1945,73 @@ fn rebase(
         }
     }
     Ok(at.max(0) as u64)
+}
+
+/// One menu per connection. A client can name only a row of the list it
+/// was sent. The command itself is never accepted from the connection.
+#[derive(Debug)]
+struct ReviewOffer {
+    serial: u64,
+    agents: Vec<crate::agents::Offered>,
+    range: String,
+}
+
+impl Link {
+    fn review_with_agent(
+        &mut self,
+        app: &mut App,
+        serial: u64,
+        press: cellix_wire::state::ReviewWith,
+    ) -> Result<(), String> {
+        use cellix_wire::state::{ReviewWith, Reviewers};
+        let moved = "Review changed. Open Review with again.";
+        if press == ReviewWith::List {
+            self.reviewers = None;
+            if !matches!(self.shows.over(), None | Some(Over::Review)) {
+                return Err(REVIEW_BEHIND.into());
+            }
+            app.state_open_review();
+            let range = app
+                .state_review_range()
+                .ok_or("Review with is for changes in the working tree")?;
+            let agents = app.review_agents();
+            self.programs.pending.push(Change::Reviewers(Reviewers {
+                serial,
+                agents: agents
+                    .iter()
+                    .map(|o| (o.name.clone(), o.like.clone()))
+                    .collect(),
+            }));
+            self.reviewers = Some(ReviewOffer {
+                serial,
+                agents,
+                range,
+            });
+            return Ok(());
+        }
+        let (asked, index) = match press {
+            ReviewWith::List => unreachable!(),
+            ReviewWith::Pick { serial, index } => (serial, Some(index)),
+            ReviewWith::Settings { serial } => (serial, None),
+        };
+        let shown = self
+            .reviewers
+            .take_if(|shown| shown.serial == asked)
+            .ok_or(moved)?;
+        if self.shows.over() != Some(Over::Review)
+            || app.state_review_range().as_ref() != Some(&shown.range)
+        {
+            return Err(moved.into());
+        }
+        if let Some(index) = index {
+            let agent = shown.agents.get(index as usize).ok_or(moved)?;
+            if !app.review_agents().contains(agent) {
+                return Err("That agent changed or is no longer available. Choose again.".into());
+            }
+            app.review_range_with(&agent.program, Some(&shown.range));
+        } else {
+            app.state_set_up_agents();
+        }
+        Ok(())
+    }
 }

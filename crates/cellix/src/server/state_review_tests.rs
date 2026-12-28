@@ -534,6 +534,7 @@ fn a_review_with_nothing_to_show_says_so_and_stays_closed_once_closed() {
             let tabs = shown.lines().next().unwrap_or_default().to_string();
             assert!(client.state.window.review.id.is_some(), "no page: {shown}");
             assert!(shown.contains("No changes to review"), "{width}: {shown}");
+            assert!(!shown.contains("Review with"), "{width}: {shown}");
             assert!(tabs.contains("Review") && tabs.contains('\u{d7}'), "{tabs}");
         };
         settle(&mut core, &mut [&mut client]);
@@ -1376,7 +1377,12 @@ fn keep_twice_and_from_two_windows_stages_its_own_block_alone() {
 
 #[test]
 fn state_discard_asks_and_undo_belongs_only_to_the_window_that_discarded() {
-    for key in [false, true] {
+    let previous = cellix_wire::state::REVIEW_WITH_SINCE - 1;
+    for (key, minor) in [
+        (false, cellix_wire::MINOR),
+        (true, previous),
+        (true, cellix_wire::MINOR),
+    ] {
         let (dir, mut core, new) = repo(4, 4);
         let file = dir.path().join("long.txt");
         let disk = || std::fs::read_to_string(&file).unwrap();
@@ -1384,9 +1390,10 @@ fn state_discard_asks_and_undo_belongs_only_to_the_window_that_discarded() {
             std::fs::write(dir.path().join("z-note.txt"), "Another change\n").unwrap();
         }
         core.app_mut().arm_dialogs();
-        let mut a = StateClient::attach(&mut core, (124, 29));
+        let mut a = StateClient::attach_at(&mut core, (124, 29), minor);
         let mut b = StateClient::attach(&mut core, (88, 24));
         settle(&mut core, &mut [&mut a, &mut b]);
+        a.state.replica.minor = minor;
         open_review(&mut core, &mut a);
         open_review(&mut core, &mut b);
         settle(&mut core, &mut [&mut a, &mut b]);
@@ -1427,7 +1434,23 @@ fn state_discard_asks_and_undo_belongs_only_to_the_window_that_discarded() {
             assert_eq!(left.len(), 1);
             assert_eq!(left[0].path, Path::new("z-note.txt"));
             assert_eq!(left[0].status, '?');
-            assert!(!text_of(&a.grid).contains("Review with"));
+            // The one remaining file still has working-tree changes. Only a
+            // peer that supports choosing a reviewer can offer this action.
+            if minor == previous {
+                assert!(!text_of(&a.grid).contains("Review with"));
+            } else {
+                assert!(
+                    text_of(&a.grid).contains("Review with"),
+                    "{}",
+                    a.grid.text()
+                );
+            }
+        } else {
+            assert!(
+                !text_of(&a.grid).contains("Review with"),
+                "{}",
+                a.grid.text()
+            );
         }
         b.key(Key::Char('z'), true);
         both(&mut core, &mut a, &mut b);
@@ -1772,4 +1795,129 @@ fn state_proposal_waits_for_the_last_wrapped_line_of_changed_code() {
         std::fs::read_to_string(dir.path().join("long.txt")).unwrap(),
         tree
     );
+}
+
+#[test]
+fn the_state_review_menu_opens_integrations_in_its_own_window() {
+    let (_dir, mut core, _) = repo(15, 5);
+    core.app_mut().review_test_agents(&["gemini"]);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    let mut b = StateClient::attach_at(
+        &mut core,
+        (150, 40),
+        cellix_wire::state::REVIEW_WITH_SINCE - 1,
+    );
+    settle(&mut core, &mut [&mut a, &mut b]);
+    // The old Hello limits what the server sends. Model an old server here too.
+    b.state.replica.minor = cellix_wire::state::REVIEW_WITH_SINCE - 1;
+    open_review(&mut core, &mut b);
+    assert!(!text_of(&b.grid).contains("Review with"));
+    open_review(&mut core, &mut a);
+    press_word(&mut a, "Review with");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let shown = text_of(&a.grid);
+    assert!(
+        shown.contains("Codex") && shown.contains("Set up more") && !shown.contains("Gemini"),
+        "{shown}"
+    );
+    assert!(b.state.window.menu.is_none());
+    press_word(&mut a, "Set up more");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.state.window.settings_area().is_some(),
+        "{}",
+        a.grid.text()
+    );
+    assert!(text_of(&a.grid).contains("Integrations"));
+    assert!(
+        text_of(&a.grid).contains("Your agents") && text_of(&a.grid).contains("Gemini"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(b.state.window.settings_area().is_none());
+    assert!(text_of(&b.grid).contains("changed"));
+}
+
+#[test]
+fn a_state_reviewer_disabled_after_the_menu_opened_cannot_start() {
+    let (_dir, mut core, _) = repo(15, 5);
+    core.app_mut().review_test_agents(&[]);
+    core.app_mut()
+        .stand_in_for_agents("cellix-test-missing-reviewer");
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a]);
+    open_review(&mut core, &mut a);
+    press_word(&mut a, "Review with");
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.menu.is_none());
+    press_word(&mut a, "Review with");
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("Codex"), "{}", a.grid.text());
+    core.app_mut().review_test_agents(&["codex"]);
+    press_word(&mut a, "Codex");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        text_of(&a.grid).contains("no longer available"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(!a.state.window.side.focused);
+    press_word(&mut a, "Review with");
+    settle(&mut core, &mut [&mut a]);
+    let shown = text_of(&a.grid);
+    assert!(
+        !shown.contains("Codex") && shown.contains("Gemini"),
+        "{shown}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn the_state_palette_starts_only_the_reviewer_picked_by_this_window() {
+    let (_dir, mut core, _) = repo(15, 5);
+    let aside = tempfile::tempdir().unwrap();
+    let stand_in = aside.path().join("reviewer");
+    crate::test_program::write_program(
+        &stand_in,
+        "#!/bin/sh\necho REVIEW_AGENT_STARTED\nexec cat\n",
+    )
+    .unwrap();
+    core.app_mut()
+        .stand_in_for_agents(&stand_in.display().to_string());
+    core.app_mut().review_test_agents(&[]);
+    let mut a = StateClient::attach(&mut core, (150, 40));
+    let mut b = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.typed("Agent: Review Changes with");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.input(Input::Key {
+        key: Key::Enter,
+        mods: Mods::default(),
+        repeat: true,
+    });
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        text_of(&a.grid).contains("Set up more"),
+        "{}",
+        a.grid.text()
+    );
+    assert!(b.state.window.review.id.is_none());
+    press_word(&mut a, "Codex");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        text_of(&c[0].grid).contains("REVIEW_AGENT_STARTED")
+    });
+    assert!(a.state.window.side.focused);
+    assert!(!b.state.window.side.focused);
+    assert!(b.state.window.review.id.is_none());
 }

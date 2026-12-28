@@ -28322,5 +28322,26 @@
     "title": "The background of the agent card stays even under the edge of a dialog (#452)",
     "test": "the_agent_card_keeps_one_background_below_a_dialog",
     "passes": true
+  },
+  {
+    "id": "state-review-agents-menu",
+    "milestone": 17,
+    "title": "Review with lists enabled agents and opens Integrations for this window alone (#452)",
+    "test": "the_state_review_menu_opens_integrations_in_its_own_window",
+    "passes": true
+  },
+  {
+    "id": "state-review-agents-stale",
+    "milestone": 17,
+    "title": "A Review with menu cannot launch a reviewer disabled since it opened (#452)",
+    "test": "a_state_reviewer_disabled_after_the_menu_opened_cannot_start",
+    "passes": true
+  },
+  {
+    "id": "state-review-agent-palette",
+    "milestone": 17,
+    "title": "Review from the palette waits for a deliberate choice and brings the reviewer to this window (#452)",
+    "test": "the_state_palette_starts_only_the_reviewer_picked_by_this_window",
+    "passes": true
   }
 ]

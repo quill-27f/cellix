@@ -130,6 +130,11 @@ fn page_of(diff: &Diff) -> Page<Token> {
     }
 }
 
+fn file_capacity(height: u16, with_review: bool) -> usize {
+    // Heading and gap, then (where supported) a gap and the Review with button.
+    usize::from(height.saturating_sub(if with_review { 4 } else { 2 })).max(1)
+}
+
 impl ReviewPart {
     fn reflow(&mut self, area: Rect, replica: &Replica) -> u16 {
         let width = self.view.layout(area).1.w;
@@ -240,6 +245,12 @@ impl Window {
         let Some(diff) = replica.diff(id) else {
             return;
         };
+        self.review.view.state_review_with = !diff.head.path.is_empty()
+            && replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE
+            && matches!(
+                diff.head.basis,
+                Basis::Tree | Basis::Turn { until: None, .. }
+            );
         if let Some(files) = diff
             .head
             .files
@@ -251,7 +262,7 @@ impl Window {
             if view.selected != selected || view.changes != files.changes {
                 view.changes.clone_from(&files.changes);
                 view.selected = selected;
-                let rows = usize::from(self.review.area.h.saturating_sub(2)).max(1);
+                let rows = file_capacity(self.review.area.h, view.state_review_with);
                 view.first_file = view
                     .first_file
                     .min(selected)
@@ -373,7 +384,7 @@ impl Window {
             .view
             .changes
             .len()
-            .saturating_sub(usize::from(area.h.saturating_sub(2)).max(1));
+            .saturating_sub(file_capacity(area.h, self.review.view.state_review_with));
         self.review.view.first_file = self.review.view.first_file.min(last);
         let hover = self.hover.filter(|(x, y)| area.contains(*x, *y));
         let of = (id, diff.rows.revision());
@@ -486,6 +497,7 @@ impl Window {
                 };
                 let n = view.changes.len();
                 let index = match pick {
+                    Some(Pick::ReviewWith(_)) => return Some(self.ask_reviewers(replica)),
                     Some(Pick::UndoDiscard) => return Some(self.review_undo(replica)),
                     _ if n <= 1 => return Some(self.press_review(replica, (x, y))),
                     Some(Pick::File(index)) => index,
@@ -529,7 +541,7 @@ impl Window {
                     let max = view
                         .changes
                         .len()
-                        .saturating_sub(usize::from(list.h.saturating_sub(2)).max(1));
+                        .saturating_sub(file_capacity(list.h, view.state_review_with));
                     self.review.view.first_file = view
                         .first_file
                         .saturating_add_signed(if down { lines } else { -lines })
@@ -617,5 +629,96 @@ impl Window {
                 Vec::new()
             }
         }
+    }
+}
+
+impl Window {
+    pub(super) fn ask_reviewers(&mut self, replica: &Replica) -> Vec<Out> {
+        use cellix_wire::state::{ReviewWith, SHELL};
+        if !matches!(self.over(), None | Some(super::Over::Review)) {
+            self.said = Some("Close the page covering Review to choose a reviewer".into());
+            return Vec::new();
+        }
+        self.side.focused = false;
+        let out = self.act_on(replica, SHELL, Action::ReviewWith(ReviewWith::List));
+        self.asking_reviewers = Some(self.serial);
+        out
+    }
+
+    pub(super) fn reviewer_menu(&mut self, measure: &dyn cellix_render::Measure, clear: bool) {
+        use super::{LinkPick, Over};
+        use crate::menu::{Item, Menu};
+        use cellix_wire::state::ReviewWith;
+        let Some(shown) = self.reviewers.take() else {
+            return;
+        };
+        if !clear || self.menu.is_some() || self.over() != Some(Over::Review) {
+            return;
+        }
+        let serial = shown.serial;
+        let area = self.review.area;
+        let at = self.review.view.review_with_at(area);
+        let mut items: Vec<_> = shown
+            .agents
+            .into_iter()
+            .enumerate()
+            .map(|(index, (name, like))| {
+                let (icon, color) = crate::agents::mark(&like, &self.theme);
+                Item::new(
+                    name,
+                    LinkPick::Reviewer(ReviewWith::Pick {
+                        serial,
+                        index: index as u32,
+                    }),
+                )
+                .icon(icon, color)
+            })
+            .collect();
+        let more = Item::new(
+            "Set up more agents…",
+            LinkPick::Reviewer(ReviewWith::Settings { serial }),
+        )
+        .icon(Icon::Settings, self.theme.activity.fg);
+        items.push(if items.is_empty() {
+            more
+        } else {
+            more.after_rule()
+        });
+        let screen = Rect::new(0, 0, self.size.0.saturating_sub(1), self.size.1);
+        // Without a file list, hang the menu below the hunk controls
+        // on the right so the start of the change stays readable.
+        let origin = at.unwrap_or_else(|| {
+            let width = Menu::width(&items, measure);
+            (area.right().saturating_sub(width + 2), area.y + 4)
+        });
+        let mut menu = Menu::new(origin, items, measure, screen);
+        if let Some((_, row)) = measure.cell_pixels().filter(|_| at.is_some()) {
+            let row = row as f32;
+            let clear = cellix_render::air_under_button(row, row / measure.row_air().max(1.0));
+            menu.hang_under(measure, screen, clear);
+        }
+        self.menu = Some(menu);
+    }
+
+    pub(super) fn pick_reviewer(
+        &mut self,
+        replica: &Replica,
+        press: cellix_wire::state::ReviewWith,
+    ) -> Vec<Out> {
+        if self.over() != Some(super::Over::Review) {
+            return Vec::new();
+        }
+        let launch = matches!(press, cellix_wire::state::ReviewWith::Pick { .. });
+        let out = self.act_on(
+            replica,
+            cellix_wire::state::SHELL,
+            Action::ReviewWith(press),
+        );
+        if launch {
+            self.launching = Some(super::launch::Launch::new(self.serial));
+        } else {
+            self.setting_up_reviewers = Some(self.serial);
+        }
+        out
     }
 }

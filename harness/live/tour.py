@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 958 if CELLS else 982
+SCENES_IN_ALL = 962 if CELLS else 986
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -3055,6 +3055,13 @@ def reviewer_scenes(scratch):
     found = [*menu, ["click", *ON("Codex")], ["until", "Suggested by Codex"], ["wait", 1.0]]
     scenes = [
         ("175-review-with", menu, {}),
+        ("175-state-review", menu[:2] + [["wait", 0.6]], {}),
+        ("175-state-review-with", menu, {}),
+        ("175-state-review-narrow", [*command("Agent: Review Changes with"),
+                                     ["until", "Set up more"], ["wait", 0.4]],
+                                     {"size": "72x34", "background": "eff1f5"}),
+        ("175-state-review-settings", [*menu, ["click", *ON("Set up more")],
+                                       ["until", "Your agents"], ["wait", 0.5]], {}),
         ("176-review-suggested", found, {}),
         ("176-review-suggested-light", found, {"background": "eff1f5"}),
     ]
@@ -3066,6 +3073,8 @@ def reviewer_scenes(scratch):
             os.unlink(threads)
         cache = tempfile.mkdtemp(prefix="cx")
         env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
+        if name.startswith("175-state-"):
+            env["CELLIX_STATE"] = "on"
         shoot(name, steps, CODE_FILE, **{"size": "150x44", **extra}, env=env)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)

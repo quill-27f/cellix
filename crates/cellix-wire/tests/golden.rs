@@ -916,6 +916,40 @@ fn golden_program() -> Vec<Either> {
                 ms: 460,
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 61,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::ReviewWith(cellix_wire::state::ReviewWith::List),
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 61,
+            seq: 62,
+            through: 61,
+            changes: vec![Change::Reviewers(cellix_wire::state::Reviewers {
+                serial: 61,
+                agents: vec![("Quick review".into(), "codex".into())],
+            })],
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 62,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::ReviewWith(cellix_wire::state::ReviewWith::Pick {
+                serial: 61,
+                index: 0,
+            }),
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 63,
+            target: cellix_wire::state::SHELL,
+            revision: 0,
+            action: Action::ReviewWith(cellix_wire::state::ReviewWith::Settings { serial: 61 }),
+        })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
             base: 23,

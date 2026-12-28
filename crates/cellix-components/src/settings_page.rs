@@ -1383,6 +1383,15 @@ impl SettingsPage {
         BLOCKS_ROW + self.blocks().len() as u16 * BLOCK_STEP + AGENTS_HEADING_ROWS
     }
 
+    /// A menu led straight to Your agents. Keep its heading with the switches.
+    pub(crate) fn show_agents(&mut self, area: Rect) {
+        let start = self.agents_card_row().saturating_sub(AGENTS_HEADING_ROWS);
+        let last = self
+            .integration_rows()
+            .saturating_sub(Self::content(area).h);
+        self.top = usize::from(start.min(last));
+    }
+
     /// How many rows the Your agents card takes: one per agent (built-ins and the person's
     /// runners alike, each with its switch), one per found runner, and a row for Add Agent.
     fn agent_rows_len(&self) -> u16 {

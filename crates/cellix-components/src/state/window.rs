@@ -249,6 +249,9 @@ pub struct Window {
     pub settings: Option<SettingsPart>,
     runner: Option<Box<settings::Runner>>,
     plan: plan::Bar,
+    asking_reviewers: Option<u64>,
+    setting_up_reviewers: Option<u64>,
+    reviewers: Option<cellix_wire::state::Reviewers>,
     ports: ports::Part,
     comments: comments::Part,
     setup: Option<Box<setup::Part>>,
@@ -374,6 +377,9 @@ impl Window {
             settings: None,
             runner: None,
             plan: Default::default(),
+            asking_reviewers: None,
+            setting_up_reviewers: None,
+            reviewers: None,
             ports: Default::default(),
             comments: Default::default(),
             setup: None,
@@ -710,11 +716,45 @@ impl Window {
         if applied.settings {
             self.take_settings(replica);
         }
+        if let Some(serial) = self.setting_up_reviewers
+            && (applied.snapshot || replica.through >= serial)
+        {
+            self.setting_up_reviewers = None;
+            if !applied.snapshot
+                && applied.settings
+                && let Some(area) = self.settings_area()
+                && let Some(part) = &mut self.settings
+                && part.page.section == crate::settings_page::Section::Integrations
+            {
+                part.page.show_agents(area);
+            }
+        }
         if applied.comments {
             self.comment_notice(replica, applied.snapshot);
         }
         self.take_setup(replica, applied.setup);
         self.take_review(replica, applied);
+        if applied.snapshot || self.over() != Some(Over::Review) {
+            self.reviewers = None;
+            if matches!(
+                self.menu.as_ref().and_then(|m| m.action(0)),
+                Some(LinkPick::Reviewer(_))
+            ) {
+                self.menu = None;
+            }
+        }
+        if let Some(serial) = self.asking_reviewers {
+            if applied.snapshot {
+                self.asking_reviewers = None;
+            } else if let Some(menu) = &applied.reviewers
+                && menu.serial == serial
+            {
+                self.reviewers = Some(menu.clone());
+                self.asking_reviewers = None;
+            } else if replica.through >= serial {
+                self.asking_reviewers = None;
+            }
+        }
         self.go(replica);
         self.found(replica, applied);
         self.suggested(replica, applied);
@@ -901,6 +941,14 @@ impl Window {
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
         self.remote.refused(reply.serial);
+        if !matches!(reply.outcome, cellix_wire::state::Outcome::Done) {
+            if self.asking_reviewers == Some(reply.serial) {
+                self.asking_reviewers = None;
+            }
+            if self.setting_up_reviewers == Some(reply.serial) {
+                self.setting_up_reviewers = None;
+            }
+        }
         if self.runner_reply(reply) {
             // The form already shows any refusal beside its fields.
             return;
@@ -1272,6 +1320,7 @@ impl Window {
             self.hits.insert(0, (area, Hit::Suggest));
         }
         self.machine_menu(measure, !floats);
+        self.reviewer_menu(measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
         self.draw_linked_todo(grid, measure);
@@ -1604,10 +1653,15 @@ impl Window {
         if self.comments.inspecting.is_some() {
             return self.inspect_input(replica, input);
         }
+        let palette = matches!(input, Input::Key { key, mods, .. }
+            if self.bindings.command(cellix_wire::key_event(*key, *mods))
+                == Some(cellix_input::Command::CommandPalette));
+        if palette {
+            // A new command replaces the pending menu, even if its answer is still in flight.
+            self.asking_reviewers = None;
+            self.reviewers = None;
+        }
         if let Some(launch) = self.launching.as_mut() {
-            let palette = matches!(input, Input::Key { key, mods, .. }
-                if self.bindings.command(cellix_wire::key_event(*key, *mods))
-                    == Some(cellix_input::Command::CommandPalette));
             if !palette && launch.hold(input) {
                 return Vec::new();
             }
@@ -1640,6 +1694,20 @@ impl Window {
             let mut out = self.prompt_input(replica, input, measure);
             out.extend(self.watch(replica));
             return out;
+        }
+        if self.asking_reviewers.is_some() || self.reviewers.is_some() {
+            if matches!(
+                input,
+                Input::Key { key: Key::Esc, .. }
+                    | Input::Mouse {
+                        kind: MouseKind::Left,
+                        ..
+                    }
+            ) {
+                self.asking_reviewers = None;
+                self.reviewers = None;
+            }
+            return Vec::new();
         }
         if self.plan.choosing.is_some() {
             if self.menu.is_none() {
@@ -2141,6 +2209,7 @@ impl Window {
                 self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
                 self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
                 self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
+                self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
                 self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();
