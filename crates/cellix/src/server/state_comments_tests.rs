@@ -2458,3 +2458,155 @@ fn a_state_comment_bulk_button_cannot_decide_newer_changes_in_the_same_document(
         assert!(a.grid.text().contains("2 suggestions"));
     }
 }
+
+fn card_point(
+    client: &mut StateClient,
+    kind: cellix_wire::MouseKind,
+    word: &str,
+    offset: usize,
+    shift: bool,
+) {
+    let (x, y) = (0..client.grid.height())
+        .find_map(|y| {
+            let row = client.grid.row_text(y);
+            row.find(word)
+                .map(|i| (row[..i].chars().count() + offset, y))
+        })
+        .unwrap_or_else(|| panic!("missing {word} in {}", client.grid.text()));
+    client.input(cellix_wire::Input::Mouse {
+        kind,
+        x: x as f32 + 0.5,
+        y: y as f32 + 0.5,
+        steps: 1,
+        mods: cellix_wire::Mods {
+            shift,
+            ..Default::default()
+        },
+    });
+}
+
+#[test]
+fn dragging_on_a_state_card_tints_and_copies_only_its_words_in_this_window() {
+    use cellix_wire::MouseKind::*;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    card_point(&mut a, Left, "which", 0, false);
+    card_point(&mut a, Drag, "which", 5, false);
+    card_point(&mut a, Up, "which", 5, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let (col, row) = (0..a.grid.height())
+        .find_map(|y| {
+            let line = a.grid.row_text(y);
+            line.find("which")
+                .map(|i| (line[..i].chars().count() as u16, y))
+        })
+        .unwrap();
+    assert_ne!(
+        a.grid.cell(col, row).style.bg,
+        a.grid.cell(col + 5, row).style.bg
+    );
+    a.key(cellix_wire::Key::Char('c'), true);
+    assert_eq!(a.copied, ["which"]);
+    card_point(&mut a, Right, "which", 2, false);
+    press_word(&mut a, "Copy");
+    assert_eq!(a.copied, ["which", "which"]);
+    assert!(b.copied.is_empty());
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn a_state_card_double_click_selects_a_word_a_third_the_line_and_shift_extends_it() {
+    use cellix_wire::MouseKind::*;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    for _ in 0..2 {
+        card_point(&mut a, Left, "which", 2, false);
+        card_point(&mut a, Up, "which", 2, false);
+    }
+    panel(&mut a, cellix_input::Command::Copy);
+    assert_eq!(a.copied, ["which"]);
+    card_point(&mut a, Left, "which", 2, false);
+    card_point(&mut a, Up, "which", 2, false);
+    panel(&mut a, cellix_input::Command::Copy);
+    assert_eq!(a.copied.last().unwrap(), "Say which one.");
+    card_point(&mut a, Left, "which", 5, true);
+    card_point(&mut a, Up, "which", 5, true);
+    panel(&mut a, cellix_input::Command::Copy);
+    assert_eq!(a.copied.last().unwrap(), "Say which");
+}
+
+#[test]
+fn a_state_card_context_menu_copies_the_comment_selection_quote_and_link_without_opening_it() {
+    use cellix_wire::MouseKind::*;
+    let (_dir, mut core) = in_view();
+    let t = &mut core.app_mut().threads_for_test()[0];
+    t.selection = "one\ntwo".into();
+    t.text = "Follow https://example.com/canal".into();
+    let mut a = comments_window(&mut core);
+    for (choice, want) in [
+        ("Copy Comment", "Follow https://example.com/canal"),
+        ("Copy Quote", "one\ntwo"),
+        ("Copy Link", "https://example.com/canal"),
+    ] {
+        card_point(&mut a, Right, "example.com", 2, false);
+        card_point(&mut a, Up, "example.com", 2, false);
+        press_word(&mut a, choice);
+        assert_eq!(a.copied.last().map(String::as_str), Some(want));
+    }
+}
+
+#[test]
+fn a_state_card_never_copies_different_words_after_a_reply_or_comment_is_replaced() {
+    use cellix_wire::MouseKind::*;
+    let (_dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    card_point(&mut a, Left, "which", 0, false);
+    card_point(&mut a, Drag, "which", 5, false);
+    card_point(&mut a, Up, "which", 5, false);
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().threads_for_test()[0].text = "New words".into();
+    settle_until(&mut core, &mut [&mut a], |c| {
+        held(c[0])[0].text == "New words"
+    });
+    a.key(cellix_wire::Key::Char('c'), true);
+    assert!(a.copied.is_empty(), "{:?}", a.copied);
+    card_point(&mut a, Right, "New words", 1, false);
+    core.app_mut().threads_for_test()[0].quote = "two".into();
+    settle_until(&mut core, &mut [&mut a], |c| held(c[0])[0].quote == "two");
+    press_word(&mut a, "Copy Quote");
+    assert!(a.copied.is_empty());
+}
+
+#[test]
+fn the_state_card_context_menu_copies_the_visible_pictures_path() {
+    let (dir, mut core) = in_view();
+    image::RgbImage::new(840, 600)
+        .save(dir.path().join("chart.png"))
+        .unwrap();
+    core.app_mut().threads_for_test()[0].text = "See chart.png".into();
+    let mut a = picture_window(&mut core);
+    settle_until(&mut core, &mut [&mut a], |c| !thumbnails(c[0]).is_empty());
+    let bitmap = thumbnails(&a)[0].bitmap;
+    let small = drawn_picture(&mut a, bitmap);
+    for kind in [MouseKind::Right, MouseKind::Up] {
+        let out = a.state.input(
+            &Input::Mouse {
+                kind,
+                x: (small.x + small.w / 2) as f32 / 64.,
+                y: (small.y + small.h / 2) as f32 / 64.,
+                steps: 1,
+                mods: Default::default(),
+            },
+            &PictureMeasure,
+        );
+        a.out(out);
+    }
+    a.state
+        .window
+        .draw(&a.state.replica, &mut a.grid, &PictureMeasure);
+    assert!(a.grid.text().contains("Open Picture"), "{}", a.grid.text());
+    press_word(&mut a, "Copy Path");
+    assert_eq!(a.copied, ["chart.png"]);
+    assert!(!a.grid.text().contains("bytes"));
+}

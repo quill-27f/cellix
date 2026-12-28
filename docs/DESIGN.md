@@ -7015,6 +7015,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   On 1.77 Comments shows the number of suggestions in the document even
   with tracking off. Next moves only this window's caret. Accept All and
   Reject All use the revision on display and make one undoable edit.
+  The window keeps selections on cards by row and letter while the same
+  words occupy those rows. Double-click selects a word, triple-click the
+  line and Shift extends the selection. A right click offers the selected
+  words, comment, full quote and any link or picture under the pointer.
+  Copying here never cuts text from the file behind the cards.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

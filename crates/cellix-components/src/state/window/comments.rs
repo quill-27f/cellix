@@ -5,6 +5,7 @@ mod delivery;
 mod draft;
 mod emoji;
 mod pictures;
+mod words;
 use cellix_render::{Grid, Icon, Measure, Rect};
 use cellix_wire::comments::Write;
 use cellix_wire::comments::{Goes, Order, Shown};
@@ -43,6 +44,7 @@ pub(super) struct Part {
     resolved: bool,
     kind: Option<&'static str>,
     changes: Option<u32>,
+    words: Option<words::Selection>,
     /// File, revision and count behind the displayed Next and bulk buttons.
     suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
     lit: Option<u32>,
@@ -235,6 +237,7 @@ impl Window {
     }
 
     fn close_comments(&mut self, replica: &Replica) {
+        self.comments.words = None;
         self.side.close(Panel::Comments, &replica.shell.programs);
         self.comments.drawn = None;
     }
@@ -302,7 +305,10 @@ impl Window {
             file.as_deref(),
             self.compact(),
             (area, measure),
-            |list| {
+            |mut list| {
+                if let Some(selection) = self.comments.words.filter(|s| !s.empty()) {
+                    list.4.selected = selection.range(pane, list, measure);
+                }
                 let last = threads::last_top(pane, list, measure);
                 let mut top = self.comments.top.min(last);
                 if self.comments.reveal
@@ -570,7 +576,28 @@ impl Window {
         &mut self,
         replica: &Replica,
         input: &Input,
+        measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
+        if self.comments.words.is_some() && self.menu.is_none() {
+            if let Input::Key { key, mods, .. } = input
+                && let Some(command) = self.bindings.command(cellix_wire::key_event(*key, *mods))
+                && let Some(out) = self.card_copy(replica, command, measure)
+            {
+                return Some(out);
+            }
+            if matches!(
+                input,
+                Input::Text(_)
+                    | Input::Key { .. }
+                    | Input::Mouse {
+                        kind: MouseKind::Middle,
+                        ..
+                    }
+            ) || matches!(input,Input::Mouse{kind:MouseKind::Left,x,y,..} if !self.side.shows(Panel::Comments) || self.layout().side.is_none_or(|a|!panel(a).contains(*x as u16,*y as u16)))
+            {
+                self.comments.words = None;
+            }
+        }
         if !self.comments.undo_keys {
             return None;
         }
@@ -647,13 +674,49 @@ impl Window {
         self.suggesting = None;
     }
 
+    pub(super) fn open_card_link(
+        &mut self,
+        replica: &Replica,
+        shown: &Shown,
+        id: u32,
+        address: String,
+    ) -> Vec<Out> {
+        if let Some(target) = threads::comment_ref(&address) {
+            if let Some(card) = shown.card(target) {
+                return self.show_card(replica, card);
+            }
+        } else if threads::picture_spans(&address) == [(0, address.len())] {
+            return self.inspect_picture(replica, shown, address);
+        } else {
+            // Pictures drawn inline no longer count as links. Send the
+            // position in the original card, independent of the frame view.
+            let Some(index) = shown.card(id).and_then(|c| {
+                threads::links(&c.thread, threads::View::default())
+                    .iter()
+                    .position(|name| name == &address)
+            }) else {
+                return Vec::new();
+            };
+            return self.comment_action(
+                replica,
+                shown,
+                id,
+                cellix_wire::comments::Press::Web {
+                    index: index as u32,
+                    address,
+                },
+            );
+        }
+        Vec::new()
+    }
+
     fn press_comment(
         &mut self,
         replica: &Replica,
         area: SideArea,
         measure: &dyn Measure,
-        x: f32,
-        y: f32,
+        (x, y): (f32, f32),
+        extend: bool,
     ) -> Vec<Out> {
         let Some(shown) = &replica.comments else {
             return Vec::new();
@@ -693,6 +756,13 @@ impl Window {
                 (press, button, menu, checks::batch(press, list, shown))
             },
         );
+        if matches!(press, Some(Press::Open(_))) {
+            if !self.point_on_card(shown, file.as_deref(), area, measure, (x, y as u16), extend) {
+                return Vec::new();
+            }
+        } else {
+            self.comments.words = None;
+        }
         if let Some(action) = batch {
             return self.check_list(replica, shown, action);
         }
@@ -883,32 +953,7 @@ impl Window {
                     .into_iter()
                     .nth(index)
                 }) {
-                    if let Some(target) = threads::comment_ref(&address) {
-                        if let Some(card) = shown.card(target) {
-                            return self.show_card(replica, card);
-                        }
-                    } else if threads::picture_spans(&address) == [(0, address.len())] {
-                        return self.inspect_picture(replica, shown, address);
-                    } else {
-                        // Pictures drawn inline no longer count as links. Send the
-                        // position in the original card, independent of the frame view.
-                        let Some(index) = shown.card(id).and_then(|c| {
-                            threads::links(&c.thread, threads::View::default())
-                                .iter()
-                                .position(|name| name == &address)
-                        }) else {
-                            return Vec::new();
-                        };
-                        return self.comment_action(
-                            replica,
-                            shown,
-                            id,
-                            cellix_wire::comments::Press::Web {
-                                index: index as u32,
-                                address,
-                            },
-                        );
-                    }
+                    return self.open_card_link(replica, shown, id, address);
                 }
             }
             Some(Press::File(id) | Press::Open(id) | Press::OpenInDoc(id)) => {
@@ -933,9 +978,25 @@ impl Window {
     ) -> Option<Vec<Out>> {
         match input {
             Input::Mouse {
-                kind, x, y, steps, ..
+                kind,
+                x,
+                y,
+                steps,
+                mods,
             } => {
                 let (col, row) = (*x as u16, *y as u16);
+                if self.comments.words.is_some_and(|s| s.dragging) {
+                    if *kind == MouseKind::Drag {
+                        self.drag_card(replica, area, measure, (*x, row));
+                        return Some(Vec::new());
+                    }
+                    if *kind == MouseKind::Up {
+                        if let Some(words) = self.comments.words.as_mut() {
+                            words.dragging = false;
+                        }
+                        return Some(Vec::new());
+                    }
+                }
                 if matches!(kind, MouseKind::Left | MouseKind::Middle) {
                     match self.hit(col, row) {
                         Some(Hit::CommentsClose) => {
@@ -958,8 +1019,15 @@ impl Window {
                 }
                 match kind {
                     MouseKind::Left => {
-                        return Some(self.press_comment(replica, area, measure, *x, *y));
+                        return Some(self.press_comment(
+                            replica,
+                            area,
+                            measure,
+                            (*x, *y),
+                            mods.shift,
+                        ));
                     }
+                    MouseKind::Right => self.card_context(replica, area, measure, (*x, *y)),
                     MouseKind::ScrollUp | MouseKind::ScrollDown => self.comments.scroll(
                         *kind == MouseKind::ScrollDown,
                         3 * usize::from((*steps).max(1)),

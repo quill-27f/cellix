@@ -1280,6 +1280,28 @@
   "50-state-addressed-undo": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-card-drag": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'We reached the bridge after sunrise.' right of a line": 2
+  },
+  "50-state-card-menu": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'We reached the bridge after sunrise.' right of a line": 2,
+    "'What time did we get there?' above a line": 5
+  },
+  "50-state-card-menu-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-card-menu-copied": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-card-menu-link": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-card-word": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'We reached the bridge after sunrise.' right of a line": 2
+  },
   "50-state-changes": {
     "'Check the name against https://example.com/map' above a line": 0
   },
@@ -1405,6 +1427,14 @@
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 64x832 right of a line": 0,
     "ink at 832x736 left of a line": 0
+  },
+  "50-state-picture-context": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Send to' left of a line": 0,
+    "'Validat' left of a line": 6,
+    "'ts next prompt. Send to Ag' right of a line": 4,
+    "ink at 1856x832 right of a line": 0,
+    "ink at 2592x736 left of a line": 0
   },
   "50-state-picture-draft": {
     "'Check the name against https://example.com/map' above a line": 0,

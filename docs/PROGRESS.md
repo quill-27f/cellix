@@ -11014,3 +11014,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.77 counts existing suggestions independently of whether new edits are tracked. Next moves the caret in this window. Accept All and Reject All work on its document revision and can be undone. An old press cannot change another window's newer text.
 - The first tour lost the suggestion number between mouse down and mouse up. A test with a server reply before release reproduced it. Finishing a click or moving the pointer now leaves the result visible.
 - Passed 72 focused tests, 15 wire goldens and Clippy. Reviewed nine scenes. The five new Air marks are link underlines. Windows compilation and verify passed for rewrites (3,951 features). Run both here. Next are selection and the context menu on comment cards.
+
+## 2026-12-28 · Select and copy the words on a comment card (#449)
+
+- Drag selects text, a double-click selects a word, a third press selects the line and Shift extends it. The selection tracks the layout it came from. A changed card can't supply different words to a copy. Right-click offers the selection, full comment, quote, link and picture path as applicable.
+- Passed 75 focused tests and Clippy. The thumbnail test now paints the menu after it sends the mouse event. Reviewed 11 scenes, including the compact menu and selection in light and dark themes. Air flagged link underlines, selection edges, the SVG illustration and text behind menus.
+- Windows compilation and verify passed for document suggestions (3,954 features). Run both here. Next is making a linked to-do from a comment.

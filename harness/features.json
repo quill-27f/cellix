@@ -27895,5 +27895,40 @@
     "title": "Refuse to decide all suggestions after another window changes the document (#449)",
     "test": "a_state_comment_bulk_button_cannot_decide_newer_changes_in_the_same_document",
     "passes": true
+  },
+  {
+    "id": "state-comment-card-selection",
+    "milestone": 17,
+    "title": "Drag across words on one comment card and copy only the selection (#449)",
+    "test": "dragging_on_a_state_card_tints_and_copies_only_its_words_in_this_window",
+    "passes": true
+  },
+  {
+    "id": "state-comment-card-clicks",
+    "milestone": 17,
+    "title": "Select a word or line on a comment, then extend the selection with Shift (#449)",
+    "test": "a_state_card_double_click_selects_a_word_a_third_the_line_and_shift_extends_it",
+    "passes": true
+  },
+  {
+    "id": "state-comment-card-menu",
+    "milestone": 17,
+    "title": "Right click to copy a comment, its complete quote or a link without opening it (#449)",
+    "test": "a_state_card_context_menu_copies_the_comment_selection_quote_and_link_without_opening_it",
+    "passes": true
+  },
+  {
+    "id": "state-comment-card-moved",
+    "milestone": 17,
+    "title": "Never substitute newer words when copying an existing selection or using its menu (#449)",
+    "test": "a_state_card_never_copies_different_words_after_a_reply_or_comment_is_replaced",
+    "passes": true
+  },
+  {
+    "id": "state-comment-card-image-menu",
+    "milestone": 17,
+    "title": "Copy the path of a picture from its thumbnail menu (#449)",
+    "test": "the_state_card_context_menu_copies_the_visible_pictures_path",
+    "passes": true
   }
 ]

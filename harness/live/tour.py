@@ -1459,6 +1459,12 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-card-drag", [*cards, ["drag", *ON("What time", 0), *ON("What time", 10)], ["until", "What time"]], "148x44", DARK),
+        ("50-state-card-word", [*cards, ["double", *ON("What time", 5)], ["until", "What time"]], "148x44", "eff1f5"),
+        ("50-state-card-menu", [*cards, ["triple", *ON("What time")], ["right", *ON("What time")], ["until", "Copy Quote"]], "148x44", DARK),
+        ("50-state-card-menu-compact", [*cards, ["right", *ON("What time")], ["until", "Copy Quote"]], "64x34", DARK),
+        ("50-state-card-menu-link", [*cards, ["right", *ON("example.com")], ["until", "Copy Link"]], "148x44", "eff1f5"),
+        ("50-state-card-menu-copied", [*cards, ["right", *ON("What time")], ["click", *ON("Copy Quote")], ["until", "Copied the words"]], "148x44", DARK),
         ("50-state-changes", [*cards, ["until", "2 suggestions"]], "148x44", DARK),
         ("50-state-changes-compact", [*cards, ["until", "Reject All"]], "64x34", DARK),
         ("50-state-changes-next", [*cards, ["click", *ON("Next")], ["until", "Ln 4, Col 15"], ["until", "Suggestion 2 of 2"]], "148x44", "eff1f5"),
@@ -1489,6 +1495,7 @@ pub struct Full;
                                            *replying, *picker_steps], "64x34", DARK),
         ("50-state-picture-draft", [*reply, *attach], "148x44", DARK),
         ("50-state-picture-reply", [*reply, *saved_picture], "148x44", "eff1f5"),
+        ("50-state-picture-context", [*reply, *saved_picture, ["right", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))], ["until", "Copy Path"]], "148x44", DARK),
         ("50-state-picture-open", [*reply, *saved_picture, *inspect_picture], "148x44", DARK),
         ("50-state-picture-open-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"],
                                            *replying, *saved_picture, *inspect_picture], "64x34", "eff1f5"),

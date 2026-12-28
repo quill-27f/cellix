@@ -17,6 +17,8 @@ pub enum LinkPick {
     ProjectPicture,
     ClipboardPicture,
     CommentOrder(crate::threads::Sort),
+    CardCopy(u64, String, &'static str),
+    CardLink(u64, u32, String),
     Deliver(
         u64,
         u32,
@@ -145,6 +147,20 @@ impl Window {
 
     fn pick_from_menu(&mut self, replica: &Replica, pick: LinkPick) -> Vec<Out> {
         match pick {
+            LinkPick::CardCopy(revision, ..) | LinkPick::CardLink(revision, ..)
+                if replica
+                    .comments
+                    .as_ref()
+                    .is_none_or(|shown| shown.revision != revision) =>
+            {
+                self.said = Some("The comments changed. Open the menu again".into());
+                Vec::new()
+            }
+            LinkPick::CardLink(_, id, address) => {
+                replica.comments.as_ref().map_or_else(Vec::new, |shown| {
+                    self.open_card_link(replica, shown, id, address)
+                })
+            }
             LinkPick::Comment(id, revision, hit) => self.pick_comment(replica, id, revision, hit),
             LinkPick::Deliver(revision, thread, what, to) => {
                 self.send_comment_to(replica, revision, thread, what, to)
@@ -158,7 +174,7 @@ impl Window {
             LinkPick::Machine { serial, index } => self.choose_machine(replica, serial, index),
             LinkPick::Setup { revision, row } => self.choose_setup(replica, revision, row),
             LinkPick::Open(named) => self.open_from(replica, named),
-            LinkPick::Copy(words, copied) => {
+            LinkPick::CardCopy(_, words, copied) | LinkPick::Copy(words, copied) => {
                 self.said = Some(copied.into());
                 vec![Out::Clipboard(words)]
             }

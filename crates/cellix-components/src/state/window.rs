@@ -1537,7 +1537,7 @@ impl Window {
             }
             return self.comment_draft_input(replica, input, measure);
         }
-        if let Some(out) = self.comment_shortcut(replica, input) {
+        if let Some(out) = self.comment_shortcut(replica, input, measure) {
             return out;
         }
         if self.plan.feedback.is_some() {
@@ -2088,6 +2088,9 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
+        if let Some(out) = self.card_copy(replica, command, measure) {
+            return Some(out);
+        }
         let key = match command {
             Command::Newline => Some((Key::Enter, false)),
             Command::DeleteBackward => Some((Key::Backspace, false)),
