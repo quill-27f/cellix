@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 945 if CELLS else 969
+SCENES_IN_ALL = 950 if CELLS else 974
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1410,6 +1410,25 @@ pub struct Full;
         ("12-state-search-pick", [*search, ["click", *ON("push_job")], ["until", "jobs.rs"], ["wait", 0.4]], {}),
     ]:
         shoot(name, keys, "src/run.rs", cwd=root, env={"CELLIX_STATE": "on"}, **extra)
+    # Close a dirty tab by key or from the Search pane by mouse. Each terminal has
+    # a separate project so the next one never inherits the previous edit.
+    changed = [["until", "A bounded queue"], ["keys", "// Unsaved edit\r"], ["until", "Unsaved edit"]]
+    close = [*changed, ["keys", CTRL("w")], ["until", "Save changes to"]]
+    from_search = [*changed, *command("Find in Project", F1), ["until", "SEARCH"], ["keys", "queue"],
+                ["until", "results"], ["click", *ON("●", 0)], ["until", "Save changes to"]]
+    for name, keys, extra in [
+        ("19-state-dialog", close, {}),
+        ("19-state-dialog-small", close, {"size": "80x24"}),
+        ("19-state-dialog-light", close, {"background": "eff1f5"}),
+        ("19-state-close-search", from_search, {}),
+        ("19-state-close-cancel", [*from_search, ["keys", "\x1b"], ["gone", "Save changes to"],
+                                  ["until", "SEARCH"], ["until", "Unsaved edit"]], {"background": "eff1f5"}),
+    ]:
+        if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
+            continue
+        place = f"{scratch}/{name}"
+        project(place)
+        shoot(name, [*keys, ["wait", 0.4]], CODE_FILE, cwd=place, env={"CELLIX_STATE": "on"}, **extra)
     # Each workspace remembers its tracked files. Keep these choices separate.
     track = [*command("Toggle Track Changes", F1), ["until", "Track changes is on"]]
     written = [*track, ["keys", "Revised "], ["until", "{++Revised ++}"]]

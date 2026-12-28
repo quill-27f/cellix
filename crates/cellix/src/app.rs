@@ -1742,6 +1742,11 @@ impl App {
     /// The dialog this window shows has stood there `DIALOG_ARM`, as it has for a person who
     /// reads it before answering.
     pub(crate) fn dialog_stood(&self) {
+        if self.route.enabled() {
+            // The state client arms its own buttons from presentation.
+            std::thread::sleep(DIALOG_ARM);
+            return;
+        }
         if let Some(drawn) = self.view.dialog_drawn.borrow_mut().as_mut()
             && let Some(since) = &mut drawn.shown_since
         {
@@ -1774,12 +1779,7 @@ impl App {
                 Some((row[..at].chars().count() as u16, y))
             })
             .unwrap_or_else(|| panic!("{cells} not drawn:\n{}", grid.text()));
-        if self.route.enabled() {
-            // The state client arms its own buttons from presentation.
-            std::thread::sleep(DIALOG_ARM);
-        } else {
-            self.dialog_stood();
-        }
+        self.dialog_stood();
         self.handle(Event::Mouse(MouseEvent {
             kind: MouseKind::Left,
             x: x + 1,
@@ -12926,22 +12926,14 @@ impl App {
     /// Save (`Choice::loses_work`), so a letter never deletes, discards or grants more than it
     /// says (Codex's review of a8cdda61, 3 and 4).
     fn confirm_letter(confirm: &Confirm, c: char) -> Option<usize> {
-        let letter = c.to_lowercase().next()?;
-        let labels = || {
+        dialog::letter(
             confirm
                 .buttons
                 .iter()
-                .map(|(label, _)| label.to_lowercase())
-        };
-        let named = match letter {
-            'n' => {
-                let dont = labels().position(|l| l.starts_with("don't") || l.starts_with("don’t"));
-                return dont.or(confirm.safe());
-            }
-            'y' => (!confirm.buttons.is_empty()).then_some(0),
-            _ => labels().position(|l| l.starts_with(letter)),
-        };
-        named.filter(|i| !confirm.buttons[*i].1.loses_work())
+                .map(|(label, choice)| (*label, choice.loses_work())),
+            confirm.safe(),
+            c,
+        )
     }
 
     /// A dialog's question as `DialogDrawn` keeps it: the question asked, by its asker's id,
@@ -43812,6 +43804,7 @@ mod tests {
         dirty(&dir, &mut app);
         app.run(Command::CloseTab);
         screen(&app);
+        app.dialog_stood();
         for mods in [
             Mods {
                 ctrl: true,
@@ -44248,9 +44241,15 @@ mod tests {
         typed(&mut app, "x");
         app.run(Command::CloseTab);
         assert!(screen(&app).text().contains("Save changes to"));
+        app.dialog_stood();
         typed(&mut app, "n");
+        assert!(!app.overlay_is_open(), "a plain n is Don't Save");
         enter(&mut app);
         assert!(!screen(&app).text().contains("xfirst line"));
+        assert_eq!(
+            fs::read_to_string(dir.path().join("alpha.txt")).unwrap(),
+            "first line\nsecond line\n"
+        );
     }
 
     #[test]
@@ -62371,7 +62370,7 @@ def held():
             let (id, revision) = (app.editors[0].object, app.editors[0].buffer.revision());
             let close = |app: &mut App| match discard {
                 true => app.state_discard(id, revision),
-                false => app.state_close(id).map(|_| ()),
+                false => app.state_close(id, false).map(|_| ()),
             };
             let said = close(&mut app).unwrap_err();
             assert!(said.contains("run.ipynb has"), "{said}");

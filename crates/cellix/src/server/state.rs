@@ -1379,7 +1379,13 @@ impl Link {
                 Ok(())
             }
             Action::Close => app
-                .state_close(id)
+                .state_close(
+                    id,
+                    self.tree.on()
+                        && self.shell.as_ref().is_some_and(|shell| {
+                            shell.tabs.iter().any(|tab| tab.id == id && tab.dirty)
+                        }),
+                )
                 .map(|message| {
                     if let Some(words) = message {
                         self.tell(words);

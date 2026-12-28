@@ -1074,6 +1074,52 @@ fn the_question_takes_the_window_s_keys_and_answers_by_its_id() {
     );
 }
 
+/// Waiting arms deliberate choices. It must not turn a letter meant for
+/// an editor, or a shortcut, into permission to overwrite a comments file.
+#[test]
+fn state_dialog_letters_cannot_replace_a_file_even_after_the_wait() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = cellix_wire::MINOR;
+    let question = Question {
+        id: 47,
+        title: "Keep your comments or theirs?".into(),
+        detail: "The comments file changed.".into(),
+        buttons: ["Cancel", "Take Theirs", "Save Mine"]
+            .map(|label| Button {
+                label: label.into(),
+                destructive: false,
+                waits: label != "Cancel",
+            })
+            .to_vec(),
+        default: Some(0),
+        cancel: Some(0),
+    };
+    f.batch(1, vec![Change::Question(question)]);
+    f.draw_only();
+    f.window
+        .presented_at(Instant::now() - Duration::from_secs(2));
+    f.sent.clear();
+    f.input(Input::Text("s".into()));
+    f.key(Key::Char('T'), false);
+    f.key(Key::Char('n'), true);
+    f.key(Key::Char('c'), true);
+    assert!(f.acts().is_empty(), "{:?}", f.acts());
+    f.key(Key::Char('n'), false);
+    let actions: Vec<_> = f.acts().iter().map(|act| act.action.clone()).collect();
+    assert!(
+        matches!(
+            actions[..],
+            [Action::AnswerSeen {
+                index: 0,
+                ms: 300..
+            }]
+        ),
+        "{actions:?}"
+    );
+}
+
 /// Input answers only the question on the screen: a question that came after the last one
 /// shown, not drawn yet or drawn but not yet presented, takes keys and presses but answers
 /// nothing, nor after a resize until it's shown at the new size; and a pasted n is never an

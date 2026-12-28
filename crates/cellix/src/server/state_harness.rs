@@ -491,6 +491,8 @@ fn route_from_env() -> bool {
 /// What crosses between the App and the window here, and nothing more, since each crossing is
 /// one a real state client doesn't have and a test could pass on it while the product fails
 /// (#134); add to it only with the lead's yes:
+/// - Quit is the terminal client's own command. It goes through the connection before
+///   the server asks about the last window's unsaved work (#448).
 /// - A test's `app.run(command)` is done by the window (`Window::command`), as a person's key
 ///   or palette pick is, and one the window has no way to do fails the test: that's the gap.
 ///   What the App runs itself, as it handles the server's actions or an agent's tools, is the
@@ -676,7 +678,7 @@ pub(crate) struct Route {
     shared: state::Shared,
     client: Client,
     /// Actions that came while the App could only be read, for its next turn.
-    acts: Vec<cellix_wire::state::Act>,
+    acts: Vec<ClientMsg>,
     /// What the window copied last, for the App's `outgoing_clipboard`.
     copied: Option<String>,
 }
@@ -718,7 +720,9 @@ impl Route {
                 ClientMsg::Watch(watch) => self.link.watch(watch),
                 ClientMsg::Applied { seq } => self.link.applied(seq),
                 ClientMsg::Resync(_) => self.link.resync(),
-                ClientMsg::Act(act) => self.acts.push(act),
+                ClientMsg::Act(_) | ClientMsg::Command(WireCommand::RequestQuit) => {
+                    self.acts.push(msg)
+                }
                 _ => {}
             }
         }
@@ -753,11 +757,18 @@ impl Route {
             let moved = self.turn(app);
             let acts = std::mem::take(&mut self.acts);
             let acted = !acts.is_empty();
-            for act in acts {
-                let view = app.test_state_view();
-                let was = app.stand_for(view, Some(self.link.behalf()));
-                self.link.act(app, &mut self.shared, act);
-                app.stand_for(view, was);
+            for message in acts {
+                match message {
+                    ClientMsg::Act(act) => {
+                        let view = app.test_state_view();
+                        let was = app.stand_for(view, Some(self.link.behalf()));
+                        self.link.act(app, &mut self.shared, act);
+                        app.stand_for(view, was);
+                    }
+                    // One attached terminal, the last-window branch of Core::command_bidden.
+                    ClientMsg::Command(WireCommand::RequestQuit) => app.run(Command::Quit),
+                    _ => unreachable!("only actions and Quit are queued"),
+                }
             }
             if !moved && !acted {
                 break;
@@ -814,12 +825,22 @@ impl Route {
         });
     }
 
+    fn request_quit(&mut self, app: &mut App) {
+        self.conn
+            .send(&ClientMsg::Command(crate::client::quit_request(false)))
+            .unwrap();
+        self.settle_acting(app);
+    }
+
     /// A test's command, done as the window does it (`Window::command`), drawn first as a
     /// person's key is. One the window has no way to run fails here.
     fn command(&mut self, app: &mut App, command: Command) {
         self.settle_acting(app);
         let mut scratch = Grid::new(1, 1, cellix_render::Style::default());
         self.draw(app, &mut scratch);
+        if command == Command::Quit {
+            return self.request_quit(app);
+        }
         let measure = app.measure();
         let client = &mut self.client;
         let Some(out) = (client.window).command(&mut client.replica, command, measure.as_ref())
@@ -850,6 +871,12 @@ impl Route {
         let mut scratch = Grid::new(1, 1, cellix_render::Style::default());
         self.draw(app, &mut scratch);
         let input = match event {
+            // The state client has no frame shortcut recorder.
+            Event::Key(key)
+                if crate::client::quit_key(&self.client.window.bindings, key, false) =>
+            {
+                return self.request_quit(app);
+            }
             Event::Key(key) => Some(Input::Key {
                 key: crate::client::key_out(key.key),
                 mods: crate::client::mods_out(key.mods),
@@ -887,6 +914,41 @@ mod route_tests {
         let mut grid = Grid::new(app.size().0, app.size().1, app.background());
         app.draw(&mut grid);
         text_of(&grid)
+    }
+
+    /// Search owns ordinary keys, but the terminal client handles Quit
+    /// above the search field and still asks about the dirty file.
+    #[test]
+    fn both_quit_requests_from_state_search_ask_about_unsaved_edits() {
+        for shortcut in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dunce::canonicalize(dir.path()).unwrap();
+            let file = root.join("notes.txt");
+            std::fs::write(&file, "original\n").unwrap();
+            let mut app = App::new(root, (120, 40));
+            app.route.set(true);
+            app.open(&file).unwrap();
+            let _ = screen(&app);
+            app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Char('x'))));
+            assert!(screen(&app).contains("xoriginal"));
+            app.run(Command::FindInProject);
+            app.handle(Event::Paste("notes".into()));
+            assert!(screen(&app).contains("SEARCH"));
+            if shortcut {
+                app.handle(Event::Key(KeyEvent::ctrl('q')));
+            } else {
+                app.run(Command::Quit);
+            }
+            let question = screen(&app);
+            assert!(question.contains("Don't Save"), "{question}");
+            assert!(!app.quit);
+            app.press_button("Cancel");
+            assert!(!app.quit);
+            assert!(!screen(&app).contains("Don't Save"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), "original\n");
+            let id = app.route.window(|w| w.active()).flatten().unwrap();
+            assert!(app.state_buffer(id).unwrap().text().contains("xoriginal"));
+        }
     }
 
     /// `harness/x test-state` runs the App suite with every App on the state route. This is

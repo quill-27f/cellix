@@ -29,6 +29,20 @@ use crate::compass::Compass;
 use crate::inbox::{Listed, Waiting};
 use crate::theme::Theme;
 
+/// Quit belongs to the terminal window even when a field has the
+/// keyboard. Recording a shortcut is the one place that listens for it.
+pub(crate) fn quit_key(keys: &crate::keys::Bindings, key: KeyEvent, recording: bool) -> bool {
+    !recording && keys.command(key) == Some(Command::Quit)
+}
+
+pub(crate) fn quit_request(closing_workspace: bool) -> WireCommand {
+    if closing_workspace {
+        WireCommand::CloseWorkspace
+    } else {
+        WireCommand::RequestQuit
+    }
+}
+
 /// One workspace as the window holds it.
 pub enum Space {
     /// The `App` itself, in this process: `cellix --wait`, `CELLIX_SERVER=local`, Windows,
@@ -1930,10 +1944,7 @@ impl Remote {
         match event {
             // Quit asked here is this window's: with other windows on the workspace it goes
             // alone, and only the last asks what Quit asks of the workspace.
-            Event::Key(key)
-                if !self.facts.recording_shortcut
-                    && self.keys.command(key) == Some(Command::Quit) =>
-            {
+            Event::Key(key) if quit_key(&self.keys, key, self.facts.recording_shortcut) => {
                 self.run(Command::Quit);
             }
             // A numbered tab's key is one a server older than 1.28 cannot read: it gets nothing,
@@ -2019,11 +2030,7 @@ impl Remote {
         let wire = match command {
             Command::Quit => {
                 self.quitting = true;
-                if self.closing {
-                    WireCommand::CloseWorkspace
-                } else {
-                    WireCommand::RequestQuit
-                }
+                quit_request(self.closing)
             }
             Command::OpenWorkspace => WireCommand::OpenWorkspace,
             Command::SetupProjectHarness => WireCommand::SetupProjectHarness,

@@ -356,20 +356,31 @@ fn visible_comments(app: &App) -> Option<usize> {
     })
 }
 
+// A file opened directly on the workspace may still be a background
+// tab in this state window. Select it before typing or undoing its edits.
+fn focus_file(app: &mut App, path: &std::path::Path) {
+    if app.route.enabled() {
+        let _ = screen(app);
+        let index = app
+            .editors
+            .iter()
+            .position(|editor| editor.buffer.path() == Some(path))
+            .unwrap();
+        assert!(index < 8);
+        app.run(Command::ShowTab((index + 1) as u8));
+        let _ = screen(app);
+    } else {
+        app.dock.focused = false;
+    }
+}
+
 // Opening a cached review from the fixture sets up the App's tabs. A state
 // window chooses its own active tab and side pane independently of the App.
 fn open_cached(app: &mut App, slug: &str) {
     app.open_remote(slug);
     if app.route.enabled() {
         let path = app.workspace.root().join(remote::doc_file(slug));
-        let index = app
-            .editors
-            .iter()
-            .position(|editor| editor.buffer.path() == Some(path.as_path()))
-            .unwrap();
-        assert!(index < 8);
-        app.run(Command::ShowTab((index + 1) as u8));
-        let _ = screen(app);
+        focus_file(app, &path);
         if visible_comments(app).is_none() {
             app.run(Command::ShowComments);
         }
@@ -4224,7 +4235,14 @@ fn edits_not_saved_at_a_quit_that_doesnt_happen_are_kept() {
         fs::write(&path, "as saved\n").unwrap();
         app.restore_state();
         app.open(&path).unwrap();
+        focus_file(&mut app, &path);
         typed(&mut app, "Unsaved words ");
+        assert!(
+            app.editors
+                .iter()
+                .any(|e| e.buffer.path() == Some(path.as_path())
+                    && e.buffer.text().contains("Unsaved words"))
+        );
         blocked(&dir);
         let id = app.threads[0].id;
         app.thread_hit(super::ThreadHit::Resolve(id));
@@ -4268,7 +4286,14 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
         app.served = true;
         app.view.steady = true;
         app.open(&path).unwrap();
+        focus_file(&mut app, &path);
         typed(&mut app, "Unsaved words ");
+        assert!(
+            app.editors
+                .iter()
+                .any(|e| e.buffer.path() == Some(path.as_path())
+                    && e.buffer.text().contains("Unsaved words"))
+        );
         app.keep_state_said().unwrap();
         (dir, app)
     };
@@ -4282,6 +4307,25 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
         };
         assert!(find(&next).unwrap().contains("Unsaved words"));
         next.open(&dir.path().join("notes.txt")).unwrap();
+        focus_file(&mut next, &dir.path().join("notes.txt"));
+        // Frame groups typing by word. On the state route an edit can be a
+        // single letter (#456). Check every restored step up to the saved
+        // text, then make sure five further Undos cannot take out that text.
+        if next.route.enabled() {
+            for _ in "Unsaved words ".chars() {
+                let before = find(&next).unwrap();
+                if before == "as saved\n" {
+                    break;
+                }
+                next.run(Command::Undo);
+                let after = find(&next).unwrap();
+                assert!(
+                    after.len() < before.len() && after.ends_with("as saved\n"),
+                    "{before:?} -> {after:?}"
+                );
+            }
+            assert_eq!(find(&next).unwrap(), "as saved\n");
+        }
         for _ in 0..5 {
             next.run(Command::Undo);
         }
@@ -4456,18 +4500,7 @@ fn edits_without_a_copy_are_told_beside_the_comments_and_after_them() {
     let notes = dir.path().join("notes.txt");
     fs::write(&notes, "a line\n").unwrap();
     app.open(&notes).unwrap();
-    if app.route.enabled() {
-        let _ = screen(&app);
-        let index = app
-            .editors
-            .iter()
-            .position(|editor| editor.buffer.path() == Some(notes.as_path()))
-            .unwrap();
-        app.run(Command::ShowTab((index + 1) as u8));
-        let _ = screen(&app);
-    } else {
-        app.dock.focused = false;
-    }
+    focus_file(&mut app, &notes);
     typed(&mut app, "EDIT ");
     assert!(app.editors.iter().any(|e| e.holds_unsaved()), "not typed");
     replaced(&dir, &app);
@@ -5645,7 +5678,7 @@ fn answer_whose(app: &mut App, how: Answered, answer: &str) {
             let buttons = &app.asking.as_ref().unwrap().buttons;
             let at = buttons.iter().position(|(label, _)| *label == answer);
             for _ in 0..at.expect("no such answer") {
-                seen(app);
+                screen(app);
                 key(app, Key::Right);
             }
             seen(app);

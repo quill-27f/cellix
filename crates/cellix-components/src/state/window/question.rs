@@ -192,8 +192,8 @@ impl Asking {
     }
 
     /// The question and the answer a key gives, as a frame window's dialog takes keys: Enter
-    /// the picked button, the arrows and Tab move the pick, y and n the first and second, a
-    /// letter the first whose label starts with it, and Esc Cancel. Only buttons the dialog
+    /// the picked button, the arrows and Tab move the pick, a letter names the
+    /// same answer at every width, and Esc cancels. Only buttons the dialog
     /// shows on `screen` answer: in a window too narrow for all of them, the others can't
     /// be picked.
     pub fn key(
@@ -225,14 +225,16 @@ impl Asking {
                 self.moved = true;
                 None
             }
-            Key::Char('y' | 'Y') => Some(0),
-            Key::Char('n' | 'N') => Some(1),
-            Key::Char(c) => {
-                let letter = c.to_ascii_lowercase();
-                let starts =
-                    |i: &usize| (question.buttons[*i].label.to_lowercase()).starts_with(letter);
-                on.iter().copied().find(starts)
-            }
+            // The local comment confirmation has an explicit Yes key.
+            Key::Char('y' | 'Y') if replica.questions.is_empty() => Some(0),
+            Key::Char(c) => dialog::letter(
+                question
+                    .buttons
+                    .iter()
+                    .map(|b| (b.label.as_str(), b.waits || b.destructive)),
+                safe(question),
+                c,
+            ),
             _ => None,
         };
         picked.filter(|i| on.contains(i)).map(|i| (question.id, i))

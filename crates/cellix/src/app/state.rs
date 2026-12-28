@@ -729,14 +729,29 @@ impl App {
         Ok(())
     }
 
-    /// Closes document `id`. One with unsaved edits stays: the state window has no question
-    /// to ask yet, and closing it would lose them.
-    pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<Option<String>, String> {
+    /// A background tab has no watched document revision. Closing a tab
+    /// shown as dirty can only ask. The question binds its answer to the
+    /// actual file and revision, even if a different window answers it.
+    pub(crate) fn state_close(
+        &mut self,
+        id: ObjectId,
+        shown_dirty: bool,
+    ) -> Result<Option<String>, String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
         self.state_in_view(index)?;
         // What has come from its kernel is saved first, or makes it unsaved.
         self.save_results();
         if self.editors[index].buffer.is_dirty() {
+            if shown_dirty {
+                self.in_front(Some(index), |app| {
+                    app.as_person(|app| {
+                        if !app.asks_to_stop_cells(Leaving::CloseTab) {
+                            app.confirm_leaving(Leaving::CloseTab);
+                        }
+                    })
+                });
+                return Ok(None);
+            }
             return Err(format!(
                 "{} has unsaved changes: save it first",
                 self.editors[index].title()

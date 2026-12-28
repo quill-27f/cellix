@@ -8,6 +8,28 @@ use crate::look::Look;
 use crate::measures::{self, BUTTON_GAP, DialogLast};
 use crate::theme::Theme;
 
+/// Name a button before filtering for available space. Hiding an earlier
+/// button must never let a letter grant a different permission. Only N can
+/// choose Don't Save. Other irreversible answers require an explicit pick.
+pub fn letter<'a>(
+    buttons: impl Iterator<Item = (&'a str, bool)>,
+    safe: Option<usize>,
+    c: char,
+) -> Option<usize> {
+    let c = c.to_lowercase().next()?;
+    for (index, (label, waits)) in buttons.enumerate() {
+        let label = label.to_lowercase();
+        if c == 'n' {
+            if label.starts_with("don't") || label.starts_with("don’t") {
+                return Some(index);
+            }
+        } else if c == 'y' || label.starts_with(c) {
+            return (!waits).then_some(index);
+        }
+    }
+    (c == 'n').then_some(safe).flatten()
+}
+
 /// A dialog's columns, where the window has them.
 pub const WIDTH: u16 = 56;
 
@@ -78,7 +100,36 @@ fn popup_short(grid: &mut Grid, area: Rect, theme: &Theme, short: f32) {
         }
     }
     let mut bounds = Bounds::inset(area, 0.0, 0.0);
-    bounds.h -= cellix_render::units(short);
+    let exposed = cellix_render::units(short);
+    bounds.h -= exposed;
+    // The wash removes clipped letters, but also covers the sheet's
+    // left edge. Continue that edge in the exposed part of this row,
+    // under the dialog shadow. Short, local borders end where they were.
+    let foot = bounds.y + bounds.h;
+    for i in 0..grid.paint.len() {
+        if let Paint::Panel {
+            bounds: sheet,
+            fill: None,
+            border: Some(line),
+            shadow: false,
+            ..
+        } = grid.paint[i]
+            && line == theme.border
+            && sheet.y <= bounds.y
+            && sheet.y + sheet.h > foot + exposed
+            && (bounds.x..bounds.x + bounds.w).contains(&sheet.x)
+        {
+            grid.hairline(
+                Bounds {
+                    x: sheet.x,
+                    y: foot,
+                    w: 0,
+                    h: exposed,
+                },
+                line,
+            );
+        }
+    }
     grid.popup(bounds, 28, theme.popup, theme.popup_border);
 }
 
@@ -653,6 +704,30 @@ mod tests {
                 assert!(words.0 > words.2, "still red: {words:?}");
             }
         }
+    }
+
+    #[test]
+    fn the_sheet_edge_resumes_at_the_dialog_foot() {
+        let theme = Theme::default();
+        let mut grid = Grid::new(80, 24, Style::default());
+        let sheet = Bounds::cells(26.0, 0.0, 54.0, 23.0);
+        grid.panel(sheet, 28, None, Some(theme.border));
+        grid.panel(
+            Bounds::cells(32.0, 7.0, 8.0, 3.0),
+            0,
+            None,
+            Some(theme.border),
+        );
+        popup_short(&mut grid, Rect::new(12, 6, 56, 6), &theme, 0.5);
+        let lines: Vec<_> = grid
+            .paint
+            .iter()
+            .filter_map(|paint| match paint {
+                Paint::Hairline { bounds, color } => Some((*bounds, *color)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, [(Bounds::cells(26.0, 11.5, 0.0, 0.5), theme.border)]);
     }
 
     /// Every dialog has the same air where a row has room: over its title, between its words

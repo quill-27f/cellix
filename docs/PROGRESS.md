@@ -11101,3 +11101,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.84 remembers the original passage per window while draft text stays local. A removed or replaced card leaves a new comment on that passage. The window must show the change before submission. A later Undo cannot redirect the reply. Cancel and disconnect release the hold on automatic file refresh.
 - The two App recovery tests now open the actual card and inspect the window's draft. Exercised deletion and Undo across clients and checked 12 headless scenes. Restored the mouse action beside Cancel after the first pictures showed only an Enter hint. The window with the draft now saves through that button.
 - All shared Comments cases in the experimental remote suite pass up to Quit. The remaining cases need the terminal client's Quit path (#448) and agent settings (#452). The state route remains opt-in.
+
+## 2026-12-28 · Quit from Search and close unsaved state tabs (#448)
+
+- The App state harness used to send Ctrl+Q directly to the focused field. It now shares the terminal client's key and request mapping and sends Quit over the test connection. Remote recovery tests select the actual file and wait for the state dialog to arm. They also check each restored Undo to the saved notes. State typing still undoes one letter at a time (#456).
+- A state tab shown as dirty now asks about that file, even after the window stops watching its text. A second window can answer. A modified letter cannot answer a dialog, and a plain letter can no longer choose Save Mine or Take Theirs. Both clients use the same letter rules. Restored the divider below a short dialog.
+- Passed 32 checks of questions, stale answers and notebook safety, and 11 dialog checks. The experimental remote suite passes 103 of 108. The remaining five involve Your Agents (#452). A served terminal can keep edits and exit on Quit, so the Search captures close a dirty tab by mouse and verify Cancel leaves Search and the edit visible.
+- Reviewed 13 scenes after the divider fix. Accepted 14 marks on search highlights and 15 on background text beside the dialog.

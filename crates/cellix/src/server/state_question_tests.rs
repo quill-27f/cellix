@@ -123,9 +123,10 @@ impl Both {
     /// Closes the edited file in each workspace, which asks whether to save it, and waits
     /// for each window to show the question.
     fn ask(&mut self) {
-        for core in [&mut self.frame_core, &mut self.state_core] {
-            core.app_mut().run(cellix_input::Command::CloseTab);
-        }
+        self.frame_core
+            .app_mut()
+            .run(cellix_input::Command::CloseTab);
+        self.state.key(Key::Char('w'), true);
         let deadline = Instant::now() + Duration::from_secs(60);
         while dialog_area(self.frame.mirror.grid()).is_none() {
             assert!(Instant::now() < deadline, "the frame window never asked");
@@ -294,4 +295,41 @@ fn at_twenty_columns_a_press_lands_on_the_button_drawn_there() {
     for core in [&both.frame_core, &both.state_core] {
         assert!(dirty(core), "Cancel kept notes.txt open with its edit");
     }
+}
+
+/// A mouse close on a dirty tab behind the one being read asks about
+/// that tab, even if a different window answers the question.
+#[test]
+fn closing_a_dirty_background_tab_asks_about_that_file_in_both_windows() {
+    let (dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.press_tab("notes.txt");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("x");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "xone\ntwo\nthree\n");
+    a.press_tab("other.txt");
+    b.press_tab("other.txt");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(a.label_of_active().as_deref(), Some("other.txt"));
+    press_word(&mut a, "●");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&a, &b] {
+        let words = text_of(&client.grid);
+        assert!(words.contains("Save changes to notes.txt?"), "{words}");
+    }
+    std::thread::sleep(crate::app::DIALOG_ARM);
+    press_word(&mut b, "[Don't Save]");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&a, &b] {
+        assert_eq!(tabs_of(&client.grid), [("other.txt".into(), true, false)]);
+        assert!(dialog_area(&client.grid).is_none());
+    }
+    assert_eq!(buffer_text(&core, "other.txt"), "alpha\n");
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
 }

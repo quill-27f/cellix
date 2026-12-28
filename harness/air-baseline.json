@@ -601,6 +601,43 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'ull> {' right of a line": 2
   },
+  "19-state-close-cancel": {
+    "'A bounded queue.' above a line": 0,
+    "'Bound the queue.' above a line": 0,
+    "'impl<T> Queue<T> {' above a line": 2,
+    "'name = \"queue\"' above a line": 0,
+    "'pub struct Queue<T> {' above a line": 2,
+    "'when the queue is full.' above a line": 0,
+    "'| Queue | 22 lines |' above a line": 2
+  },
+  "19-state-close-search": {
+    "'13' left of a line": 4,
+    "'14' left of a line": 5,
+    "'15' left of a line": 4,
+    "'16' left of a line": 4,
+    "'> {' right of a line": 2,
+    "'A bounded queue.' above a line": 0,
+    "'Bound the queue.' above a line": 0,
+    "'impl<T> Queue<T> {' above a line": 2,
+    "'name = \"queue\"' above a line": 0,
+    "'pub struct Queue<T> {' above a line": 2,
+    "'when the queue is full.' above a line": 0,
+    "'| Queue | 22 lines |' above a line": 2
+  },
+  "19-state-dialog": {
+    "'13' left of a line": 4,
+    "'14' left of a line": 5,
+    "'15' left of a line": 4,
+    "'16' left of a line": 4,
+    "'> {' right of a line": 2
+  },
+  "19-state-dialog-light": {
+    "'13' left of a line": 4,
+    "'14' left of a line": 5,
+    "'15' left of a line": 4,
+    "'16' left of a line": 4,
+    "'> {' right of a line": 2
+  },
   "199-agents-maximized-menu": {
     "'HA' left of a line": 1,
     "'STA' left of a line": 0,

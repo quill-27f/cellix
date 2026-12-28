@@ -28252,5 +28252,33 @@
     "title": "Cancel or disconnect releases a state draft and lets the workspace follow the comments file again (#449)",
     "test": "cancelling_or_losing_a_state_draft_lets_the_comments_file_refresh_again",
     "passes": true
+  },
+  {
+    "id": "state-search-quit-client",
+    "milestone": 17,
+    "title": "Quit from Search by key or command asks about unsaved edits through the state connection (#448)",
+    "test": "both_quit_requests_from_state_search_ask_about_unsaved_edits",
+    "passes": true
+  },
+  {
+    "id": "state-question-letters",
+    "milestone": 17,
+    "title": "Letters alone cannot replace a file from a state dialog even after the buttons arm (#448)",
+    "test": "state_dialog_letters_cannot_replace_a_file_even_after_the_wait",
+    "passes": true
+  },
+  {
+    "id": "state-background-close",
+    "milestone": 17,
+    "title": "Closing a dirty background tab asks about that file even when a different window answers (#448)",
+    "test": "closing_a_dirty_background_tab_asks_about_that_file_in_both_windows",
+    "passes": true
+  },
+  {
+    "id": "dialog-sheet-edge",
+    "milestone": 17,
+    "title": "The pane divider continues just below a dialog that ends partway down a row (#448)",
+    "test": "the_sheet_edge_resumes_at_the_dialog_foot",
+    "passes": true
   }
 ]

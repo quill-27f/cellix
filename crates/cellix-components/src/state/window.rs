@@ -1999,6 +1999,11 @@ impl Window {
     ) -> Vec<Out> {
         let screen = self.question_screen(replica, Rect::new(0, 0, self.size.0, self.size.1));
         let answer = match input {
+            Input::Key {
+                key: Key::Char(_),
+                mods,
+                ..
+            } if mods.ctrl || mods.alt || mods.cmd => None,
             Input::Key { key, .. } => self.asking.key(measure, replica, screen, *key),
             // A letter typed is a key to the question.
             Input::Text(text) => match text.chars().collect::<Vec<_>>()[..] {
