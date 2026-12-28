@@ -154,7 +154,7 @@ impl StateClient {
     pub(crate) fn over(conn: ClientConn, size: (u16, u16)) -> Self {
         Self {
             conn,
-            state: Client::new(size),
+            state: Client::new(size).with_card_markdown(&crate::card_page::Pages),
             grid: Grid::new(1, 1, cellix_render::Style::default()),
             frames: 0,
             copied: Vec::new(),
@@ -650,7 +650,7 @@ impl Route {
             conn,
             link,
             shared,
-            client: Client::new(app.size()),
+            client: Client::new(app.size()).with_card_markdown(&crate::card_page::Pages),
             acts: Vec::new(),
             copied: None,
         }

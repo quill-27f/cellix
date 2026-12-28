@@ -7022,6 +7022,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   line and Shift extends the selection. A right click offers the selected
   words, comment, full quote and any link or picture under the pointer.
   Copying here never cuts text from the file behind the cards.
+  The terminal supplies its Markdown page renderer on each connection.
+  Drawing, selecting and copying share its layout. Copy Comment keeps the
+  original Markdown. A client without a page renderer shows the source.
   On 1.78 Make a To-do opens a local draft with the comment’s first line
   and a quote. Add checks the comment again and, for an agent owner, the
   open tab’s serial and label. Assigning an owner sends no message. The

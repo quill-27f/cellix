@@ -1820,8 +1820,9 @@ impl Remote {
         }
         let size = self.size();
         let kept = &mut self.kept;
-        let state = (self.state.get_mut())
-            .get_or_insert_with(|| state::Client::resuming(size, kept.take()));
+        let state = (self.state.get_mut()).get_or_insert_with(|| {
+            state::Client::resuming(size, kept.take()).with_card_markdown(&crate::card_page::Pages)
+        });
         let snapshot = matches!(msg, ServerMsg::Snapshot(_));
         let problems = state.problems.len();
         let out = state.take(msg);

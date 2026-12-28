@@ -19,9 +19,17 @@ pub struct Client {
     /// Where a window on an earlier connection stood, to stand there once this one's server
     /// starts the state route.
     carried: Option<Kept>,
+    markdown: Option<&'static dyn crate::markdown::Markdown>,
 }
 
 impl Client {
+    /// Use the host’s Markdown layout on every connection. A client without a
+    /// page renderer keeps the complete original words, including the markup.
+    pub fn with_card_markdown(mut self, markdown: &'static dyn crate::markdown::Markdown) -> Self {
+        self.markdown = Some(markdown);
+        self
+    }
+
     pub fn new(size: (u16, u16)) -> Self {
         Self {
             window: Window::new(size, 0),
@@ -88,6 +96,7 @@ impl Client {
                     Some(kept) => Window::resumed(size, start.epoch, kept),
                     None => Window::new(size, start.epoch),
                 };
+                self.window.set_comment_markdown(self.markdown);
             }
             ServerMsg::Snapshot(snapshot) => {
                 let seq = snapshot.seq;

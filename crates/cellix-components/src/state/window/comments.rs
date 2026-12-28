@@ -23,6 +23,7 @@ use crate::threads::{self, Hit as Press, Sort};
 
 #[derive(Default, Debug)]
 pub(super) struct Part {
+    markdown: Option<&'static dyn crate::markdown::Markdown>,
     pub(super) writing: Option<Writing>,
     draft_number: u64,
     can_attach: bool,
@@ -161,6 +162,7 @@ impl Part {
         let validate = checks::pending(&shown.checks.validate);
         let polish = checks::pending(&shown.checks.polish);
         let view = threads::View {
+            markdown: self.markdown.unwrap_or(&crate::markdown::Plain),
             pictures: self.pictures.for_cards(measure),
             validate: Some(&validate),
             polish: Some(&polish),
@@ -222,6 +224,15 @@ fn edge(area: SideArea, measure: &dyn Measure) -> f32 {
 }
 
 impl Window {
+    /// The client supplies its renderer when the server starts a new window.
+    /// Presses and selection use the same rows as drawing.
+    pub(in crate::state) fn set_comment_markdown(
+        &mut self,
+        markdown: Option<&'static dyn crate::markdown::Markdown>,
+    ) {
+        self.comments.markdown = markdown;
+    }
+
     /// How often this pane has laid out its cards, including while scrolling.
     pub fn comment_layouts(&self) -> usize {
         self.comments.laid.times()

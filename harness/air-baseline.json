@@ -1417,6 +1417,31 @@
     "'Check the name ag' left of a line": 0,
     "'Goes to an agent' left of a line": 0
   },
+  "50-state-markdown": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-markdown-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-markdown-edit": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-markdown-light": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-markdown-menu": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'Send t Make a To-do y' left of a line": 0,
+    "'let' left of a line": 0
+  },
+  "50-state-markdown-selected": {
+    "'Check the name against https://example.com/map' above a line": 0,
+    "'We reached the bridge after sunrise.' right of a line": 2,
+    "'What time did we cross the bridge? Check arrival_' above a line": 5
+  },
+  "50-state-markdown-table": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-picture-back": {
     "'Check the name against https://example.com/map' above a line": 0,
     "ink at 1856x832 right of a line": 0,

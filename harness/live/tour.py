@@ -1431,6 +1431,9 @@ pub struct Full;
         shoot(name, keys, "report.md", cwd=place, env={"CELLIX_STATE": "on"}, **extra)
     # Each project has its own threads, including when a scene resolves one.
     cards = [*command("Show Comments", F1), ["until", "What time"], ["wait", 0.4]]
+    # In a proportional card the bold word has its own painted run.
+    bridge = (ON("bridge", 0, 0, -1) + ON("bridge", 6, 0, -1) if CELLS else
+              [["bridge", -0.5, 0, -1, True], ["bridge", 4.5, 0, -1, True]])
     by_order = [*cards, ["click", *ON("Document")], ["until", "Oldest first"]]
     unfold = [*cards, ["click", *ON("Show 1")], ["until", "Add the date."]]
     replying = [["click", *ON("Reply")], ["until", "Enter sends"],
@@ -1460,6 +1463,13 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-markdown", [*cards, ["until", "water level"]], "148x44", DARK),
+        ("50-state-markdown-light", [*cards, ["until", "water level"]], "148x44", "eff1f5"),
+        ("50-state-markdown-compact", [*cards, ["click", *ON("What time")], ["until", "water level"]], "64x34", DARK),
+        ("50-state-markdown-selected", [*cards, ["drag", *bridge]], "148x44", DARK),
+        ("50-state-markdown-menu", [*cards, ["right", *ON("water level")], ["until", "Copy Comment"]], "148x44", DARK),
+        ("50-state-markdown-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "**bridge**"]], "148x44", DARK),
+        ("50-state-markdown-table", [*cards, ["until", "Sunrise"]], "148x44", DARK),
         ("50-state-todo", make_todo, "148x44", DARK),
         ("50-state-todo-compact", make_todo, "64x34", DARK),
         ("50-state-todo-priority", [*make_todo, ["click", *ON("High", 1, 0 if CELLS else -0.3)]], "148x44", "eff1f5"),
@@ -1570,6 +1580,11 @@ pub struct Full;
             os.makedirs(f"{place}/figures", exist_ok=True)
             for leaf in ("rain map.svg", "route.svg", "elevation.svg"):
                 shutil.copyfile(photo, f"{place}/figures/{leaf}")
+        if name.startswith("50-state-markdown"):
+            first["text"] = "What time did we cross the **bridge**? Check `arrival_time`."
+            first["replies"] = [{"author": "Claude Code", "text": "The *water level* was low.\n\n```rust\nlet depth = 1;\n```"}]
+        if name == "50-state-markdown-table":
+            first["text"] = "What time did we arrive?\n\n| Place | Time |\n|---|---|\n| Mill | Sunrise |\n| Canal | Noon |"
         if name.startswith("50-state-rewrite"):
             first["replies"] = [{"author": "Claude Code", "text": "Rewrite: just before eight"}]
         if name.startswith("50-state-suggestion"):

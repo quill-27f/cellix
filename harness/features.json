@@ -27986,5 +27986,19 @@
     "title": "Refuse assignment if an agent tab was renamed or replaced (#449)",
     "test": "a_state_comment_to_do_refuses_a_replaced_or_renamed_owner",
     "passes": true
+  },
+  {
+    "id": "state-comment-markdown-source",
+    "milestone": 17,
+    "title": "Select rendered words on a terminal comment card and copy the original Markdown from the menu (#449)",
+    "test": "a_terminal_state_card_selects_rendered_markdown_and_copies_the_original_on_request",
+    "passes": true
+  },
+  {
+    "id": "state-comment-markdown-reply",
+    "milestone": 17,
+    "title": "Render saved replies after reconnecting and keep their original Markdown (#449)",
+    "test": "terminal_state_card_markdown_survives_reconnection_and_preserves_reply_text",
+    "passes": true
   }
 ]

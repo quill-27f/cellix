@@ -462,7 +462,8 @@ fn reconnecting_keeps_a_state_reply_for_copying_but_never_submits_it_again() {
     first.typed("words to keep");
     let kept = first.state.kept();
     let mut back = StateClient::attach(&mut core, (138, 46));
-    back.state = cellix_components::state::Client::resuming((138, 46), kept);
+    back.state = cellix_components::state::Client::resuming((138, 46), kept)
+        .with_card_markdown(&crate::card_page::Pages);
     settle(&mut core, &mut [&mut back]);
     assert!(
         back.grid.text().contains("words to keep"),
@@ -2712,7 +2713,8 @@ fn a_state_to_do_save_is_never_replayed_after_a_disconnect() {
     assert_eq!(cellix_review::todos::list(dir.path()).len(), 1);
     let kept = first.state.kept();
     let mut back = StateClient::attach(&mut core, (138, 46));
-    back.state = cellix_components::state::Client::resuming((138, 46), kept);
+    back.state = cellix_components::state::Client::resuming((138, 46), kept)
+        .with_card_markdown(&crate::card_page::Pages);
     settle(&mut core, &mut [&mut back]);
     back.key(Key::Enter, true);
     back.key(Key::Char('a'), true);
@@ -2802,4 +2804,46 @@ fn a_state_comment_to_do_refuses_a_replaced_or_renamed_owner() {
         );
     }
     assert!(cellix_review::todos::list(dir.path()).is_empty());
+}
+
+#[test]
+fn a_terminal_state_card_selects_rendered_markdown_and_copies_the_original_on_request() {
+    use cellix_wire::MouseKind::*;
+    let (_dir, mut core) = in_view();
+    let source = "Read **canal** notes and `depth`.";
+    core.app_mut().threads_for_test()[0].text = source.into();
+    let mut a = comments_window(&mut core);
+    let shown = a.grid.text();
+    assert!(shown.contains("Read canal notes"), "{shown}");
+    assert!(!shown.contains("**canal**"));
+    card_point(&mut a, Left, "canal", 0, false);
+    card_point(&mut a, Drag, "canal", 5, false);
+    card_point(&mut a, Up, "canal", 5, false);
+    a.key(cellix_wire::Key::Char('c'), true);
+    assert_eq!(a.copied.last().map(String::as_str), Some("canal"));
+    card_point(&mut a, Right, "depth", 1, false);
+    press_word(&mut a, "Copy Comment");
+    assert_eq!(a.copied.last().map(String::as_str), Some(source));
+}
+
+#[test]
+fn terminal_state_card_markdown_survives_reconnection_and_preserves_reply_text() {
+    let (_dir, mut core) = in_view();
+    let mut first = comments_window(&mut core);
+    press_word(&mut first, "Reply");
+    first.typed("It is **shallow** here.");
+    first.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut first]);
+    let kept = first.state.kept();
+    let mut back = StateClient::attach(&mut core, (138, 46));
+    back.state = cellix_components::state::Client::resuming((138, 46), kept)
+        .with_card_markdown(&crate::card_page::Pages);
+    settle(&mut core, &mut [&mut back]);
+    // Only unsent drafts reopen Comments automatically after reconnecting.
+    panel(&mut back, cellix_input::Command::ShowComments);
+    settle(&mut core, &mut [&mut back]);
+    let shown = back.grid.text();
+    assert!(shown.contains("It is shallow here"), "{shown}");
+    assert!(!shown.contains("**shallow**"));
+    assert_eq!(held(&back)[0].replies[0].text, "It is **shallow** here.");
 }

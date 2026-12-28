@@ -11033,3 +11033,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The first tests caught a missing success reply. They now cover disconnect after the server writes the task, concurrent changes, cancellation, priority, owner and direct editing commands. Passed 82 state comments tests, 50 frame tests, 10 component tests, 15 wire tests and Clippy.
 - Checked 13 scenes. A click at row center missed the lifted controls. The tour now clicks their visible centers and waits for Add and Cancel to close the form. Reviewed the 4 px under the title’s descender, the compact dialog’s rounded corners, obscured text and underlined links.
 - Windows compilation and verify passed for the shared form (3,960 features). Run both for this change. Still open are the full To-dos panel, Give, richer insert pickers, Markdown cards, starting a comment on a selection (#450) and remote review (#451).
+
+## 2026-12-28 · Read Markdown on terminal comment cards (#449)
+
+- The state terminal and its test clients provide the same renderer as the frame route on each connection. Comments, replies, code and tables use the same rows for drawing, hit testing and copying. Selecting a rendered word copies the word. Copy Comment keeps the original markup.
+- The reconnect test now opens Comments before examining a saved reply. Only unsent drafts automatically reopen the pane. Passed 92 focused tests and Clippy. Checked 12 scenes, opening the compact card to see its reply and selecting the bold word at its painted position. The 11 new Air marks follow URL underlines, selection edges and text behind a menu.
+- Windows compilation and verify passed for linked tasks (3,967 features). Run both here. Desktop still shows Markdown source without the page renderer. Next are Add Comment (#450) and the two-window remote review checks (#451, #449).
