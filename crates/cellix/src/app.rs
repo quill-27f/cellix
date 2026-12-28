@@ -107,6 +107,7 @@ mod news_place;
 mod peek;
 mod port_list;
 mod remote;
+pub(crate) use remote::RemoteRead;
 mod report;
 mod review_place;
 pub(crate) mod review_state;

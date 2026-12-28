@@ -5,6 +5,9 @@
 //! Someone else's comments come in as threads under their names. The reviewer's own are drafts
 //! until a press on that one card's Post to Doc: nothing else ever posts, not Sync, not Enter.
 
+mod state;
+use cellix_wire::remote::Stage;
+pub(crate) use state::RemoteRead;
 use std::collections::HashMap;
 
 use super::*;
@@ -38,6 +41,7 @@ pub(super) struct Reading {
     pub slug: String,
     pub server: String,
     pub sync: bool,
+    result: Option<state::ResultSlot>,
     pub running: ask::Running,
     /// What it said last, should its result come without the answer.
     pub said: String,
@@ -276,14 +280,18 @@ impl App {
     }
 
     /// Keeps the server picked for every review on this machine, and reads the doc waiting.
-    pub(super) fn picked_remote_server(&mut self, server: String) {
+    fn remember_remote_server(&mut self, server: &str) {
         if let Err(e) = crate::settings::Settings::store(
             "remote_docs_mcp",
-            serde_json::Value::String(server.clone()),
+            serde_json::Value::String(server.to_owned()),
         ) {
             self.say(format!("Couldn't keep the pick in settings: {e}"));
         }
-        self.settings.remote_docs_mcp = Some(server.clone());
+        self.settings.remote_docs_mcp = Some(server.to_owned());
+    }
+
+    pub(super) fn picked_remote_server(&mut self, server: String) {
+        self.remember_remote_server(&server);
         if let Some(link) = self.remote.waiting.take() {
             self.start_reading(&link, &server, false);
         } else {
@@ -337,6 +345,7 @@ impl App {
             slug: doc::slug(link),
             server: server.to_string(),
             sync,
+            result: None,
             running,
             said: String::new(),
         });
@@ -421,8 +430,9 @@ impl App {
                     changed = true;
                 }
                 Some(Err(why)) => {
-                    self.remote.reading = None;
-                    self.say(format!("Couldn't read the doc: {why}"));
+                    if let Some(reading) = self.remote.reading.take() {
+                        self.read_failed(&reading, format!("Couldn't read the doc: {why}"));
+                    }
                     changed = true;
                 }
                 None => {}
@@ -442,22 +452,31 @@ impl App {
         changed
     }
 
+    fn read_failed(&mut self, reading: &Reading, message: String) {
+        if let Some(result) = &reading.result {
+            let _ = result.set(Stage::Failed(message));
+        } else {
+            self.say(message);
+        }
+    }
+
     /// A read's answer, written as the doc and its comments, and the doc shown.
     fn finish_reading(&mut self, reading: Reading, answer: &str) {
         let read = match doc::answer_json(answer).and_then(|v| doc::fetched(&v, &reading.link)) {
             Ok(read) => read,
             Err(why) => {
-                self.say(format!("Couldn't read the doc: {why}"));
+                self.read_failed(&reading, format!("Couldn't read the doc: {why}"));
                 return;
             }
         };
         let root = self.workspace.root().to_path_buf();
         let file = doc::doc_file(&reading.slug);
         let next = self.next_thread_id();
-        let added = doc::merge(&mut self.threads, &file, &read, next);
+        // Publish the incoming discussion only after writing the document succeeds.
+        let mut merged = self.threads.clone();
+        let added = doc::merge(&mut merged, &file, &read, next);
         // Whether the doc's own comments are resolved is as it says.
-        let doc_said: Vec<u32> = self
-            .threads
+        let doc_said: Vec<u32> = merged
             .iter()
             .filter(|t| t.file == file)
             .filter(|t| {
@@ -466,9 +485,7 @@ impl App {
             })
             .map(|t| t.id)
             .collect();
-        self.comment_undo.settled(&doc_said);
-        let others = self
-            .threads
+        let others = merged
             .iter()
             .filter(|t| t.file == file && !t.author.is_empty())
             .count();
@@ -481,9 +498,11 @@ impl App {
             others,
         };
         if let Err(e) = doc::write(&root, &reading.slug, &read, &meta) {
-            self.say(format!("Couldn't keep the doc: {e}"));
+            self.read_failed(&reading, format!("Couldn't keep the doc: {e}"));
             return;
         }
+        self.threads = merged;
+        self.comment_undo.settled(&doc_said);
         self.remote.docs.insert(reading.slug.clone(), meta);
         self.threads_seen = None;
         self.save_threads();
@@ -497,16 +516,25 @@ impl App {
             let _ = editor.reload();
             editor.label = Some(read.title.clone());
         }
-        if reading.sync {
-            let news = match added {
+        let notice = if reading.sync {
+            match added {
                 0 => "Synced: no new comments".to_string(),
                 1 => "Synced: 1 new comment".to_string(),
                 n => format!("Synced: {n} new comments"),
-            };
-            self.say_done(news);
+            }
+        } else {
+            format!("Read {} with {}", read.title, READER.name())
+        };
+        if let Some(result) = reading.result {
+            let _ = result.set(Stage::Done {
+                open: (!reading.sync).then_some(file),
+                notice,
+            });
+        } else if reading.sync {
+            self.say_done(notice);
         } else {
             self.open_remote(&reading.slug);
-            self.say(format!("Read {} with {}", read.title, READER.name()));
+            self.say(notice);
         }
     }
 

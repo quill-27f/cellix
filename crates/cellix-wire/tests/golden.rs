@@ -529,6 +529,7 @@ fn golden_tree() -> Vec<Either> {
                     plan: None,
                     ports: None,
                     tracked: Vec::new(),
+                    remote: None,
                 }),
                 Change::Folder(Folder {
                     id: TREE,
@@ -1310,6 +1311,43 @@ fn golden_program() -> Vec<Either> {
                     owner: Some((8, "Codex".into())),
                 },
             },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 46,
+            target: cellix_wire::state::SHELL,
+            revision: 7,
+            action: Action::Remote(cellix_wire::remote::Press::Through {
+                request: 44,
+                server: "team-docs".into(),
+            }),
+        })),
+        Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
+            epoch: 9,
+            base: 6,
+            seq: 7,
+            through: 46,
+            changes: vec![cellix_wire::state::Change::Shell(
+                cellix_wire::state::Shell {
+                    remote: Some(Box::new(cellix_wire::remote::Docs {
+                        tabs: vec![cellix_wire::remote::Doc {
+                            id: 22,
+                            version: "3".into(),
+                            synced: 17,
+                            server: "team-docs".into(),
+                            others: 2,
+                        }],
+                        read: Some(cellix_wire::remote::Read {
+                            serial: 46,
+                            stage: cellix_wire::remote::Stage::Done {
+                                open: Some(".cellix/remote/report/doc.md".into()),
+                                notice: "Read the report".into(),
+                            },
+                        }),
+                    })),
+                    ..Default::default()
+                },
+            )],
         })),
         Either::Client(ClientMsg::Act(Act {
             epoch: 9,
@@ -2724,6 +2762,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         plan: None,
         ports: None,
         tracked: Vec::new(),
+        remote: None,
     };
     let old: OldShell = rmp_serde::from_slice(&rmp_serde::to_vec_named(&new).unwrap()).unwrap();
     assert_eq!(

@@ -7575,6 +7575,31 @@ mod tests {
     /// The counts over a remote doc's comments are never drawn over each other: the others'
     /// takes a row of its own where they don't fit side by side (codex-review).
     #[test]
+    fn an_attributed_remote_comment_is_counted_once_and_never_offered_for_posting() {
+        let mut theirs = on_a_doc(3, r#"{"state":{"is":"draft"}}"#, false);
+        theirs.author = "Ann".into();
+        let area = Rect::new(0, 0, 96, 24);
+        let mut grid = Grid::new(96, 24, Style::default());
+        draw(
+            &mut grid,
+            area,
+            (&[&theirs], None, "", (0, false), View::default()),
+            0,
+            None,
+            (&CellMeasure, &Theme::default()),
+        );
+        let said = grid.text();
+        assert!(
+            said.contains("Others: 1") && said.contains("0 drafts"),
+            "{said}"
+        );
+        assert!(
+            !said.contains("Post All") && !said.contains("Post to Doc"),
+            "{said}"
+        );
+    }
+
+    #[test]
     fn a_remote_docs_counts_never_stand_on_each_other() {
         let pixels = cellix_render::FontMeasure::new(17, 37);
         let measures: [&dyn Measure; 2] = [&pixels, &CellMeasure];

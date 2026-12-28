@@ -133,7 +133,7 @@ fn nothing_typed_pressed_or_run_reaches_a_file_a_page_hides() {
                 };
                 chord(&mut f, key, mods);
                 f.window.palette.close();
-                f.window.go_to = None;
+                f.window.prompt = None;
                 // Where Find or a list would have taken them.
                 f.input(Input::Text("w".into()));
                 f.key(Key::Enter, false);
@@ -171,7 +171,7 @@ fn nothing_typed_pressed_or_run_reaches_a_file_a_page_hides() {
             let out = (f.window).command(&mut f.replica, command, &CellMeasure);
             f.take(out.unwrap_or_default());
             f.window.palette.close();
-            f.window.go_to = None;
+            f.window.prompt = None;
             check(&f, &format!("{command:?}"));
         }
         // The palette's own way, and it opens over the page.

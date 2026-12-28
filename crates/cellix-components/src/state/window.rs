@@ -30,6 +30,7 @@ mod problems;
 mod program;
 mod project;
 mod question;
+mod remote;
 mod review;
 mod review_discard;
 mod review_read;
@@ -227,8 +228,9 @@ pub struct Window {
     pub side: Side,
     /// The command palette, over the window while it's open.
     pub palette: Palette,
-    /// Go to Line's question, while it's asked: what's typed.
-    go_to: Option<crate::field::TextBox>,
+    /// The one-line question above the document and its local answer.
+    prompt: Option<(go_to_line::Prompt, crate::field::TextBox)>,
+    remote: remote::Part,
     problem: Option<problems::Walk>,
     multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
@@ -356,7 +358,8 @@ impl Window {
             asking: Asking::default(),
             side: Side::default(),
             palette: Palette::default(),
-            go_to: None,
+            prompt: None,
+            remote: Default::default(),
             problem: None,
             multiple: None,
             definition: None,
@@ -589,7 +592,13 @@ impl Window {
         let side = self.side.area(self.size, left, compact);
         let right = side.map_or(w, |s| s.divider.x);
         let width = right.saturating_sub(left);
-        let body = Rect::new(left, 1, width, h.saturating_sub(2 + self.plan_rows(width)));
+        let strip = self.strip_row();
+        let body = Rect::new(
+            left,
+            1 + strip,
+            width,
+            h.saturating_sub(2 + strip + self.plan_rows(width)),
+        );
         let n = self.panes.len().max(1) as u16;
         let panes = (0..n)
             .map(|i| {
@@ -705,6 +714,9 @@ impl Window {
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
         // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
+        if applied.shell {
+            out.extend(self.take_remote(replica, applied.snapshot));
+        }
         out.extend(self.follow_definition(replica, applied));
         out.extend(self.take_project(replica, applied));
         if applied.snapshot {
@@ -872,6 +884,7 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        self.remote.refused(reply.serial);
         self.todo_reply(reply);
         self.comment_reply(reply);
         self.launch_reply(reply);
@@ -1016,13 +1029,14 @@ impl Window {
             || self.comments.inspecting.is_some()
             || question::asked(replica).is_some()
             || self.palette.is_open()
-            || self.go_to.is_some()
+            || self.prompt.is_some()
             || self.discard_prompt();
         let floats = floats || (self.menu.is_some() && self.plan.choosing.is_none());
         if over != Some(Over::Review) || floats {
             self.review.read.drew(None);
         }
         if !page {
+            self.draw_remote(grid, layout.tabs, measure);
             (self.chrome).draw_tabs(
                 look,
                 replica,
@@ -1060,14 +1074,15 @@ impl Window {
                     .as_ref()
                     .filter(|f| f.id == id && i == self.focus);
                 let marks = finding.map(|f| (f.matches.as_slice(), f.current));
-                // Keep every step readable while its author waits for approval.
-                let plan = replica
-                    .shell
-                    .plan
-                    .as_ref()
-                    .is_some_and(|p| p.document == id);
+                // Plans and remote documents both need their whole paragraphs in view.
+                let prose = self.remote.wraps(id)
+                    || replica
+                        .shell
+                        .plan
+                        .as_ref()
+                        .is_some_and(|p| p.document == id);
                 let stable = self.pending() == 0;
-                self.panes[i].wrap_plan(plan, stable);
+                self.panes[i].wrap_prose(prose, stable);
                 self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
             }
             self.hits.push((
@@ -1194,7 +1209,7 @@ impl Window {
         if (over != Some(Over::Setup)
             || self.menu.is_some()
             || self.palette.is_open()
-            || self.go_to.is_some()
+            || self.prompt.is_some()
             || self.discard_prompt()
             || question::asked(replica).is_some())
             && let Some(part) = &mut self.setup
@@ -1225,6 +1240,7 @@ impl Window {
         }
         self.machine_menu(measure, !floats);
         self.comment_agent_menu(measure);
+        self.remote_menu(measure);
         self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
         if let Some(menu) = &self.menu {
@@ -1236,7 +1252,7 @@ impl Window {
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
         (self.palette).draw(grid, screen, hover, (measure, &theme));
-        self.draw_go_to(grid, screen, measure);
+        self.draw_prompt(grid, screen, measure);
         self.draw_discard(grid, measure, question::asked(replica).is_none());
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
         // The workspace's question, over all of it, as a frame window shows it.
@@ -1258,7 +1274,7 @@ impl Window {
         };
         if question::asked(replica).is_some()
             || self.palette.is_open()
-            || self.go_to.is_some()
+            || self.prompt.is_some()
             || self.discard_prompt()
             || self.menu.is_some()
         {
@@ -1454,7 +1470,7 @@ impl Window {
             }
         } else if self.palette.is_open() {
             self.palette.paste(line);
-        } else if let Some(field) = &mut self.go_to {
+        } else if let Some((_, field)) = &mut self.prompt {
             field.insert(line);
         } else if self.menu.is_some() || self.plan.choosing.is_some() {
             // A pasted letter must not choose a menu item either.
@@ -1577,9 +1593,10 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
-        if self.go_to.is_some() {
-            self.go_to_input(replica, input, measure);
-            return self.watch(replica);
+        if self.prompt.is_some() {
+            let mut out = self.prompt_input(replica, input, measure);
+            out.extend(self.watch(replica));
+            return out;
         }
         if self.plan.choosing.is_some() {
             if self.menu.is_none() {
@@ -1602,6 +1619,11 @@ impl Window {
             if self.menu.is_none() {
                 self.close_machines();
             }
+            return out;
+        }
+        if self.menu.is_none()
+            && let Some(out) = self.remote_input(replica, input, measure)
+        {
             return out;
         }
         // A link's menu takes every key and press while it's open.
@@ -2069,6 +2091,7 @@ impl Window {
                 self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
                 self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
+                self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
                 self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
                 self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
@@ -2091,7 +2114,7 @@ impl Window {
                 self.walk_problems(replica, command == Command::NextProblem)
             }
             Command::GoToLine => {
-                self.go_to = Some(crate::field::TextBox::default());
+                self.prompt = Some((go_to_line::Prompt::Line, Default::default()));
                 Vec::new()
             }
             // By word and to the ends, as the frame editor's: the window holds the lines.
@@ -2126,7 +2149,8 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
-        if self.comments.todo.is_none()
+        if self.prompt.is_none()
+            && self.comments.todo.is_none()
             && self.comments.writing.is_none()
             && let Some(out) = self.card_copy(replica, command, measure)
         {
@@ -2162,6 +2186,20 @@ impl Window {
                 repeat: false,
             };
             return Some(self.input(replica, &input, measure));
+        }
+        if let Some((_, field)) = &mut self.prompt {
+            if question::asked(replica).is_some() {
+                return Some(Vec::new());
+            }
+            if matches!(command, Command::Cut | Command::Copy) {
+                let text = field.selected().map(str::to_owned);
+                if command == Command::Cut {
+                    field.delete_selection();
+                }
+                return Some(text.into_iter().map(Out::Clipboard).collect());
+            }
+            field.run(command);
+            return Some(Vec::new());
         }
         if self.comments.todo.is_some() {
             return Some(self.todo_command(command, measure));

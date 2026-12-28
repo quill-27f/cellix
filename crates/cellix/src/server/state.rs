@@ -149,6 +149,8 @@ pub(super) struct Link {
     project: Option<project::Search>,
     definitions: bool,
     add_comments: bool,
+    remote_docs: bool,
+    reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
     plans: bool,
     remote_plan: Option<RemotePlan>,
@@ -560,6 +562,7 @@ impl Link {
         }
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
+        new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
@@ -617,6 +620,8 @@ impl Link {
             project: None,
             definitions: false,
             add_comments: false,
+            remote_docs: false,
+            reading: None,
             definition_owed: None,
             plans: false,
             remote_plan: None,
@@ -691,6 +696,11 @@ impl Link {
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App) -> Shell {
         let mut shell = app.state_shell();
+        if self.remote_docs {
+            shell.remote = app
+                .state_remote_docs(&shell.tabs, self.reading.as_ref())
+                .map(Box::new);
+        }
         if !self.multiple.as_ref().is_some_and(|m| m.tracking) {
             shell.tracked.clear();
         }
@@ -1487,6 +1497,21 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Remote(press) if self.remote_docs && id == SHELL => {
+                if self.shows.over().is_some() || app.state_question().is_some() {
+                    Err((
+                        Outcome::Rejected,
+                        "Finish the open question or page first".into(),
+                    ))
+                } else {
+                    let sent = self
+                        .shell
+                        .as_ref()
+                        .and_then(|shell| shell.remote.as_deref());
+                    app.state_remote_press(act.serial, press, sent, &mut self.reading)
+                        .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
             Action::AddComment(new) if self.add_comments => {
                 if self.shows.over().is_some()
                     || app.state_question().is_some()
@@ -1701,6 +1726,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::Remote(_)
             | Action::AddComment(_)
             | Action::Rewrite { .. }
             | Action::Carets { .. }

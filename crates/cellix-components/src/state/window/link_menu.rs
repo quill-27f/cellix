@@ -14,6 +14,7 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    Remote(cellix_wire::remote::Press),
     AddComment {
         id: u64,
         revision: u64,
@@ -224,6 +225,7 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         match pick {
+            LinkPick::Remote(press) => self.remote_press(replica, press),
             LinkPick::AddComment {
                 id,
                 revision,

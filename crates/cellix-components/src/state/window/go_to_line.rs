@@ -1,4 +1,5 @@
-//! Go to Line in a state window (#134): its key (Ctrl+L) asks for a line in the box a frame
+//! One-line questions in state windows. Review Remote Doc and Go to Line share
+//! the palette's field. Ctrl+L asks for a line in the box a frame
 //! window asks in, at the palette's place (`palette::prompt_bar`, `prompt_label`,
 //! `prompt_field`), and Enter puts the caret at the start of the line typed, counting from
 //! one, as the frame route's `Editor::go_to_line` does. It has every key and press while
@@ -8,7 +9,12 @@ use cellix_input::{Key as InputKey, KeyEvent};
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::{Input, MouseKind};
 
-use super::Window;
+use super::{Out, Window};
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Prompt {
+    Line,
+    Remote,
+}
 use crate::palette;
 use crate::state::replica::Replica;
 
@@ -17,7 +23,12 @@ pub const ASKED: &str = "Go to line";
 
 impl Window {
     /// Takes a key, typed text or a press while Go to Line is asked.
-    pub(super) fn go_to_input(&mut self, replica: &Replica, input: &Input, measure: &dyn Measure) {
+    pub(super) fn prompt_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
         let keys: Vec<KeyEvent> = match input {
             Input::Key { key, mods, .. } => vec![cellix_wire::key_event(*key, *mods)],
             Input::Text(text) => (text.chars())
@@ -28,43 +39,51 @@ impl Window {
                 })
                 .collect(),
             Input::Mouse { kind, x, y, .. } => {
-                self.go_to_press(*kind, (*x, *y), measure);
-                return;
+                self.prompt_press(*kind, (*x, *y), measure);
+                return Vec::new();
             }
         };
         for key in keys {
-            let Some(field) = &mut self.go_to else {
+            let Some((prompt, field)) = &mut self.prompt else {
                 break;
             };
             match key.key {
-                InputKey::Esc => self.go_to = None,
+                InputKey::Esc => self.prompt = None,
                 InputKey::Enter => {
                     let typed = field.text().trim().to_string();
-                    self.go_to = None;
-                    self.go_to_line(replica, &typed);
+                    let action = *prompt;
+                    self.prompt = None;
+                    match action {
+                        Prompt::Line => self.go_to_line(replica, &typed),
+                        Prompt::Remote => {
+                            return self
+                                .remote_press(replica, cellix_wire::remote::Press::Read(typed));
+                        }
+                    }
                 }
                 _ => {
                     field.key(key);
                 }
             }
         }
+        Vec::new()
     }
 
     /// A press on the field puts its caret there; one outside the box puts it away.
-    fn go_to_press(&mut self, kind: MouseKind, (x, y): (f32, f32), measure: &dyn Measure) {
+    fn prompt_press(&mut self, kind: MouseKind, (x, y): (f32, f32), measure: &dyn Measure) {
         if kind != MouseKind::Left {
             return;
         }
         let (area, line) = palette::prompt_area(self.palette_screen(measure));
         let at = (x.max(0.0) as u16, y.max(0.0) as u16);
         if !area.contains(at.0, at.1) {
-            self.go_to = None;
+            self.prompt = None;
             return;
         }
-        if let Some(field) = &mut self.go_to
+        if let Some((_, field)) = &mut self.prompt
             && line.contains(at.0, at.1)
         {
-            let shown = Self::go_to_field(field, self.theme.popup);
+            let shown = Self::prompt_field_view(field, self.theme.popup);
             let place = palette::input_press(line, &shown, x, measure);
             field.set_caret(place);
         }
@@ -90,7 +109,7 @@ impl Window {
         self.panes[pane].show_caret();
     }
 
-    fn go_to_field(
+    fn prompt_field_view(
         field: &crate::field::TextBox,
         behind: cellix_render::Rgb,
     ) -> palette::Input<'_> {
@@ -98,15 +117,20 @@ impl Window {
     }
 
     /// Draws the question, while it's asked, at the palette's place over `screen`.
-    pub(super) fn draw_go_to(&self, grid: &mut Grid, screen: Rect, measure: &dyn Measure) {
-        let Some(field) = &self.go_to else {
+    pub(super) fn draw_prompt(&self, grid: &mut Grid, screen: Rect, measure: &dyn Measure) {
+        let Some((prompt, field)) = &self.prompt else {
             return;
         };
         let theme = &self.theme;
         let (area, line) = palette::prompt_area(screen);
         let parts = palette::prompt_bar(grid, area, theme);
-        palette::prompt_label(grid, area, ASKED, theme);
-        let shown = Self::go_to_field(field, theme.popup);
+        let label = match prompt {
+            Prompt::Line => ASKED,
+            Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
+            Prompt::Remote => "Link to the doc",
+        };
+        palette::prompt_label(grid, area, label, theme);
+        let shown = Self::prompt_field_view(field, theme.popup);
         palette::prompt_field(grid, line, &shown, parts, (measure, theme));
     }
 }

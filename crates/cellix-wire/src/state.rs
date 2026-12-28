@@ -399,6 +399,9 @@ pub struct Shell {
     /// Tracked documents and their current suggestion counts (1.63).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked: Vec<(ObjectId, u32)>,
+    /// Remote documents and this window's own read, if any (1.80).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote: Option<Box<crate::remote::Docs>>,
 }
 
 /// One name in a folder of the tree (1.16).
@@ -920,6 +923,8 @@ pub enum Action {
     },
     /// Start a new thread on the watched document (1.79).
     AddComment(crate::comments::NewComment),
+    /// Read or sync a remote document (1.80).
+    Remote(crate::remote::Press),
     /// Add or close this window's Ports tab.
     WatchPorts(bool),
     /// Act on the row shown, including the forwarding address it had then.

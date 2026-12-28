@@ -118,6 +118,7 @@ pub struct Palette {
     pub(super) ports: bool,
     pub(super) comments: bool,
     pub(super) add_comment: bool,
+    pub(super) remote: bool,
     pub(super) delivery: bool,
     pub(super) tracking: bool,
     pub(super) carets: bool,
@@ -147,6 +148,7 @@ impl Palette {
             offered(command, self.settings, self.review, self.setup)
                 || (self.ports && command == Command::ShowPorts)
                 || (self.comments && command == Command::ShowComments)
+                || (self.remote && command == Command::ReviewRemoteDoc)
                 || (self.add_comment && command == Command::AddComment)
                 || (self.delivery && matches!(command, Command::CheckReview | Command::SendToAgent))
                 || (self.tracking && super::carets::track_command(command, false).is_some())
@@ -565,6 +567,10 @@ impl Window {
                 return Some(out);
             }
             return Some(self.delivery_command(replica, command == Command::SendToAgent));
+        }
+        if command == Command::ReviewRemoteDoc {
+            self.ask_remote(replica);
+            return Some(Vec::new());
         }
         if command == Command::AddComment {
             return Some(self.add_comment(replica));

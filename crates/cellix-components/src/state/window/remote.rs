@@ -1,0 +1,188 @@
+//! Reading and syncing a remote document in one state window.
+use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::remote::{Doc, Press, Stage};
+use cellix_wire::state::{Action, SHELL};
+use cellix_wire::{Input, MouseKind};
+
+use super::{Out, Window, link_menu::LinkPick, side::Panel};
+use crate::menu::{Item, Menu};
+use crate::remote::{self, OPEN_IN_BROWSER, SYNC};
+use crate::state::replica::Replica;
+
+#[derive(Default, Debug)]
+pub(super) struct Part {
+    tabs: Vec<Doc>,
+    pending: Option<u64>,
+    sync: Option<u64>,
+    pick: Option<(u64, Vec<String>)>,
+}
+
+impl Part {
+    pub(super) fn wraps(&self, id: u64) -> bool {
+        self.tabs.iter().any(|t| t.id == id)
+    }
+
+    pub(super) fn refused(&mut self, serial: u64) {
+        if self.pending == Some(serial) {
+            self.pending = None;
+            self.sync = None;
+        }
+    }
+}
+
+impl Window {
+    pub(super) fn ask_remote(&mut self, replica: &Replica) {
+        if replica.minor < cellix_wire::remote::SINCE {
+            self.said = Some("Update the server to review remote docs".into());
+        } else if self.remote.pending.is_some() {
+            self.said = Some("A doc is being read already. Wait for it, then try again".into());
+        } else if self.over().is_none() {
+            self.prompt = Some((super::go_to_line::Prompt::Remote, Default::default()));
+        }
+    }
+
+    pub(super) fn remote_press(&mut self, replica: &Replica, press: Press) -> Vec<Out> {
+        if matches!(press, Press::Browser(_)) {
+            return self.act_on(replica, SHELL, Action::Remote(press));
+        }
+        if self.remote.pending.is_some() {
+            self.said = Some("A doc is being read already. Wait for it, then try again".into());
+            return Vec::new();
+        }
+        self.remote.sync = if let Press::Sync(id) = press {
+            Some(id)
+        } else {
+            None
+        };
+        let out = self.act_on(replica, SHELL, Action::Remote(press));
+        self.remote.pending = Some(self.serial);
+        out
+    }
+
+    pub(super) fn take_remote(&mut self, replica: &Replica, snapshot: bool) -> Vec<Out> {
+        if snapshot {
+            self.remote = Part::default();
+        }
+        let docs = replica.shell.remote.as_ref();
+        self.remote.tabs = docs.map(|d| d.tabs.clone()).unwrap_or_default();
+        let Some(read) = docs
+            .and_then(|d| d.read.as_ref())
+            .filter(|read| self.remote.pending == Some(read.serial))
+        else {
+            return Vec::new();
+        };
+        match &read.stage {
+            Stage::Reading => {
+                let what = if self.remote.sync.is_some() {
+                    "Syncing"
+                } else {
+                    "Reading"
+                };
+                self.said = Some(format!("{what} the doc with Claude Code"));
+                return Vec::new();
+            }
+            Stage::Pick(servers) => self.remote.pick = Some((read.serial, servers.clone())),
+            Stage::Failed(why) => self.said = Some(why.clone()),
+            Stage::Done { open, notice } => {
+                self.said = Some(notice.clone());
+                if let Some(path) = open {
+                    self.remote.refused(read.serial);
+                    self.side.show(Panel::Comments, self.compact());
+                    self.side.focused = false;
+                    return self.open(replica, path.clone());
+                }
+            }
+        }
+        self.remote.refused(read.serial);
+        Vec::new()
+    }
+
+    pub(super) fn remote_menu(&mut self, measure: &dyn Measure) {
+        let Some((request, servers)) = self.remote.pick.take() else {
+            return;
+        };
+        let mut items = vec![Item::heading("Read remote docs through")];
+        for server in servers {
+            items.push(Item::new(
+                server.clone(),
+                LinkPick::Remote(Press::Through { request, server }),
+            ));
+        }
+        let at = (self.layout().tabs.x + 2, 2);
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let mut menu = Menu::new(at, items, measure, screen);
+        menu.selected = Some(1);
+        self.menu = Some(menu);
+    }
+
+    pub(super) fn remote_tab(&self) -> Option<&Doc> {
+        let id = self.file()?;
+        self.remote.tabs.iter().find(|t| t.id == id)
+    }
+
+    pub(super) fn strip_row(&self) -> u16 {
+        u16::from(self.size.1 >= 5 && self.remote_tab().is_some())
+    }
+
+    pub(super) fn draw_remote(&self, grid: &mut Grid, tabs: Rect, measure: &dyn Measure) {
+        let Some(tab) = self.remote_tab().filter(|_| self.strip_row() != 0) else {
+            return;
+        };
+        remote::Strip {
+            server: &tab.server,
+            reader: "Claude Code",
+            version: &tab.version,
+            synced: tab.synced,
+            others: tab.others as usize,
+            syncing: self.remote.sync == Some(tab.id),
+        }
+        .draw(
+            grid,
+            Rect::new(tabs.x, 1, tabs.w, 1),
+            self.hover,
+            measure,
+            &self.theme,
+        );
+    }
+
+    pub(super) fn remote_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+        else {
+            return None;
+        };
+        if *y as u16 != 1 || self.strip_row() == 0 {
+            return None;
+        }
+        let id = self.remote_tab()?.id;
+        let x = *x as u16;
+        let tabs = self.layout().tabs;
+        let (button, _, at) = remote::buttons(tabs, measure)
+            .into_iter()
+            .find(|(_, cells, at)| x >= *at && x < *at + cells.chars().count() as u16)?;
+        match button {
+            SYNC => Some(self.remote_press(replica, Press::Sync(id))),
+            OPEN_IN_BROWSER => Some(self.remote_press(replica, Press::Browser(id))),
+            _ => {
+                let screen = Rect::new(0, 0, self.size.0, self.size.1);
+                let items = vec![Item::new(
+                    "Read Through Another Server…",
+                    LinkPick::Remote(Press::Choose),
+                )];
+                // Keep the menu over its own document so the comment beside it stays readable.
+                let at = at.min(tabs.right().saturating_sub(Menu::width(&items, measure)));
+                self.menu = Some(Menu::new((at, 2), items, measure, screen));
+                Some(Vec::new())
+            }
+        }
+    }
+}

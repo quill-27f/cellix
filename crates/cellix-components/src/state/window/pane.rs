@@ -28,7 +28,7 @@ pub const MOST_AHEAD: u32 = 8;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DocView {
     pub top: u32,
-    /// First source character of the top row when a plan wraps.
+    /// First source character of the top row when a paragraph wraps.
     pub top_column: usize,
     /// Cells hidden to the left on lines that do not wrap.
     pub left: usize,
@@ -268,8 +268,8 @@ impl Pane {
         v.caret.0 >= v.top && v.caret.0 < v.top + self.rows()
     }
 
-    pub(super) fn wrap_plan(&mut self, plan: bool, stable: bool) {
-        if plan {
+    pub(super) fn wrap_prose(&mut self, prose: bool, stable: bool) {
+        if prose {
             let w = self.wrapped.get_or_insert_with(Wrapped::default);
             w.stable = stable;
         } else {

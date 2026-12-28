@@ -3339,6 +3339,15 @@ def remote_scenes(scratch):
              ["until", "tracker"], ["wait", 0.6]]
     read_it = [*first, ["click", *ON("team-docs")], ["until", "From team-docs"], ["wait", 1.2]]
     scenes = [
+        ("r1-state-remote-link", [*command("Review Remote Doc"), ["until", "Link to the doc"],
+                                  ["keys", link], ["wait", 0.6]], "ok", None),
+        ("r1-state-remote-pick", first, "ok", None),
+        ("r1-state-remote-page", read_it, "ok", None),
+        ("r1-state-remote-page-light", read_it, "ok", None),
+        ("r1-state-remote-narrow", [["until", "Sync"], ["wait", 0.6]], "ok", {"is": "draft"}),
+        ("r1-state-remote-compact", [["until", "Queue service"], ["wait", 0.6]], "ok", {"is": "draft"}),
+        ("r1-state-remote-menu", [*read_it, ["click", *ON("…", 0)], ["until", "Read Through Another"], ["wait", 0.6]], "ok", None),
+        ("r1-state-remote-sync", [*read_it, ["click", *ON("Sync")], ["until", "Synced:"]], "ok", None),
         ("r0-remote-pick", first, "ok", None),
         ("r1-remote-page", read_it, "ok", None),
         ("r1-remote-page-light", read_it, "ok", None),
@@ -3411,7 +3420,10 @@ def remote_scenes(scratch):
         extra = {"background": "eff1f5"} if name.endswith("-light") else {}
         # A fresh cache has no restored tabs. Open the seeded doc explicitly.
         files = [doc_file] if state is not None else []
-        size = {"r1-remote-narrow": "94x36", "r1-remote-compact": "64x34"}.get(name, "170x46")
+        if name.startswith("r1-state-remote-"):
+            env["CELLIX_STATE"] = "on"
+        size = {"r1-remote-narrow": "94x36", "r1-remote-compact": "64x34"}.get(
+            name.replace("r1-state-", "r1-"), "170x46")
         shoot(name, steps, *files, size=size, env=env, cellix=state is not None, **extra)
         subprocess.run(["pkill", "-9", "-f", cache])
         shutil.rmtree(cache, ignore_errors=True)

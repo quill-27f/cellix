@@ -28063,5 +28063,47 @@
     "title": "Keep each remote document button and its hit target inside the pane on narrow screens (#451)",
     "test": "the_remote_strip_keeps_every_button_inside_its_pane_at_each_width",
     "passes": true
+  },
+  {
+    "id": "state-remote-read",
+    "milestone": 17,
+    "title": "Keep the link, server picker and opening the read document in the window that asked (#451)",
+    "test": "the_remote_picker_and_newly_read_document_stay_in_the_requesting_window",
+    "passes": true
+  },
+  {
+    "id": "state-remote-link",
+    "milestone": 17,
+    "title": "Keep Cut and Select All in the remote link prompt and cancel without reading (#451)",
+    "test": "the_remote_link_prompt_keeps_editing_commands_off_the_file_until_cancelled",
+    "passes": true
+  },
+  {
+    "id": "state-remote-removed",
+    "milestone": 17,
+    "title": "Reject a server removed from the configuration while choosing how to read a document (#451)",
+    "test": "a_remote_server_removed_while_the_picker_is_open_cannot_start_a_read",
+    "passes": true
+  },
+  {
+    "id": "state-remote-write",
+    "milestone": 17,
+    "title": "Keep the previous discussion and active tab when a remote read cannot be saved (#451)",
+    "test": "a_failed_remote_write_leaves_the_discussion_and_local_tab_untouched",
+    "passes": true
+  },
+  {
+    "id": "state-remote-sync",
+    "milestone": 17,
+    "title": "Sync comments through the document’s server without switching tabs in another window (#451)",
+    "test": "a_state_sync_reads_the_requested_doc_again_without_switching_the_other_window",
+    "passes": true
+  },
+  {
+    "id": "remote-author-draft-count",
+    "milestone": 17,
+    "title": "Keep an attributed remote comment out of the reviewer’s draft count and posting actions (#451)",
+    "test": "an_attributed_remote_comment_is_counted_once_and_never_offered_for_posting",
+    "passes": true
   }
 ]

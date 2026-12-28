@@ -4,6 +4,7 @@
 //! each run in turn. Claude Code's config is a made-up one in a folder of the test's: no test
 //! here reads the person's own, runs a real agent or reaches a network.
 
+mod state;
 use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
@@ -433,12 +434,12 @@ fn a_remote_doc_is_read_through_its_mcp_server_and_opens_as_a_page() {
         !strip.contains("vers") || strip.contains("version 12"),
         "{strip}"
     );
-    app.dock.open = false;
+    app.run(Command::ShowComments);
     let strip = screen(&app).row_text(1);
     for words in ["version 12", "synced just now", "1 comment from others"] {
         assert!(strip.contains(words), "{words:?} in {strip}");
     }
-    app.dock.open = true;
+    app.run(Command::ShowComments);
     let editor = app.editors.get(app.active()).unwrap();
     assert!(editor.rendered && editor.buffer.read_only);
 
@@ -871,10 +872,14 @@ fn a_remote_cards_names_menu_and_marks_stand_as_the_board_has_them() {
     app.run(Command::ReviewRemoteDoc);
     typed(&mut app, LINK);
     key(&mut app, Key::Enter);
-    let lit = match &app.view.overlay {
-        super::Overlay::Menu(menu) => menu.selected,
-        _ => None,
-    };
+    let _ = screen(&app);
+    let lit = app
+        .route
+        .window(|w| w.menu.as_ref().and_then(|menu| menu.selected))
+        .unwrap_or(match &app.view.overlay {
+            super::Overlay::Menu(menu) => menu.selected,
+            _ => None,
+        });
     assert_eq!(lit, Some(1), "the first server, under the heading");
     // Enter takes it: the row is lit for the keys as well as shown.
     key(&mut app, Key::Enter);
@@ -917,7 +922,11 @@ fn a_remote_cards_names_menu_and_marks_stand_as_the_board_has_them() {
     // On cells, no marks and the same words, and a press on Copy still copies.
     app.set_measure(std::rc::Rc::new(cellix_render::CellMeasure));
     press_on_card(&mut app, "What happens when one consumer is slow?", "Copy");
-    assert_eq!(app.clipboard, "What happens when one consumer is slow?");
+    let copied = "What happens when one consumer is slow?";
+    assert_eq!(app.view.outgoing_clipboard.as_deref(), Some(copied));
+    if !app.route.enabled() {
+        assert_eq!(app.clipboard, copied);
+    }
 }
 
 /// What Codex prints for a run that answers `answer`: its thread, its message, its turn's end.

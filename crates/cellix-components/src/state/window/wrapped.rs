@@ -1,4 +1,4 @@
-//! Visual rows of a waiting plan. Only continuation rows of lines already
+//! Visual rows of plans and remote documents. Only continuation rows of lines already
 //! held need entries. A missing line still has one row, so watches, edits
 //! and a saved scroll position always name places in the original file.
 use super::pane::{DocView, Place};

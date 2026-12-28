@@ -388,7 +388,7 @@ impl Thread {
     /// Whether it waits to be posted to the remote document it's on: the reviewer's own,
     /// a draft or a failed post.
     pub fn unposted(&self) -> bool {
-        self.remote.as_ref().is_some_and(Remote::unposted)
+        self.author.is_empty() && self.remote.as_ref().is_some_and(Remote::unposted)
     }
 
     /// Whether it's waiting on an agent: open, new since it was last told, and not already
