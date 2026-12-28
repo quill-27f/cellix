@@ -116,6 +116,7 @@ enum Pressed {
 #[derive(Debug, Default)]
 pub struct Palette {
     pub(super) quick: bool,
+    disabled_starters: cellix_wire::state::DisabledStarters,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -173,6 +174,9 @@ impl Palette {
     pub fn open(&mut self) {
         let listed = |command: &Command| COMMANDS.iter().find(|(_, c)| c == command).copied();
         let lists = |command| {
+            if crate::agents::disabled(command, self.disabled_starters) {
+                return false;
+            }
             offered(command, self.settings, self.review, self.setup)
                 || (self.quick
                     && matches!(
@@ -480,6 +484,7 @@ impl Open {
 
 impl Window {
     pub(super) fn open_commands(&mut self, replica: &Replica) {
+        self.palette.disabled_starters = replica.shell.disabled_starters;
         self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
         self.palette.settings = replica.minor >= SETTINGS_MINOR;
         self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;

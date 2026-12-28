@@ -81,6 +81,11 @@ impl App {
     /// handler makes before it does anything, or what the menus grey it by. The keys of a
     /// command this turns down still run it, and it says what's missing as it always has.
     pub(crate) fn can_run(&self, command: Command) -> bool {
+        if !self.settings.disabled_agents.is_empty()
+            && cellix_components::agents::disabled(command, self.disabled_starters())
+        {
+            return false;
+        }
         if self.desktop_command(command)
             || matches!(self.client().command(command), Support::Unavailable(_))
         {

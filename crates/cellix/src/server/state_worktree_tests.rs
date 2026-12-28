@@ -5,7 +5,7 @@ use super::state_review_tests::git;
 use super::*;
 use cellix_wire::{Input, Mods, WorkspaceAsk};
 
-fn project() -> (tempfile::TempDir, Core) {
+pub(super) fn project() -> (tempfile::TempDir, Core) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap().join("queue");
     std::fs::create_dir(&root).unwrap();

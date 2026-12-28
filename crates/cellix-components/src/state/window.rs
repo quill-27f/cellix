@@ -38,6 +38,7 @@ mod scrollbar;
 mod settings;
 mod setup;
 mod side;
+mod start;
 mod suggesting;
 mod tree;
 mod typing;
@@ -130,6 +131,7 @@ pub enum Hit {
     },
     /// A program's tab in the side pane's strip.
     Program(ObjectId),
+    StartProgram,
     Ports,
     PortsClose,
     Comments,
@@ -253,6 +255,7 @@ pub struct Window {
     runner: Option<Box<settings::Runner>>,
     worktree: Option<Box<worktree::Draft>>,
     plan: plan::Bar,
+    starters: start::Pending,
     asking_reviewers: Option<u64>,
     setting_up_reviewers: Option<u64>,
     reviewers: Option<cellix_wire::state::Reviewers>,
@@ -386,6 +389,7 @@ impl Window {
             runner: None,
             worktree: None,
             plan: Default::default(),
+            starters: Default::default(),
             asking_reviewers: None,
             setting_up_reviewers: None,
             reviewers: None,
@@ -780,6 +784,7 @@ impl Window {
                 self.asking_reviewers = None;
             }
         }
+        self.take_starters(replica, applied);
         self.take_quick(replica, applied);
         self.go(replica);
         self.found(replica, applied);
@@ -1208,7 +1213,9 @@ impl Window {
             ));
         }
         if let Some(area) = layout.side {
-            (self.side).draw_chrome(look, replica, area, hover, grid, &mut self.hits);
+            // The + stays lit for its menu, including while the pointer is over a row.
+            let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
+            (self.side).draw_chrome(look, replica, area, strip_hover, grid, &mut self.hits);
             if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
@@ -1367,12 +1374,17 @@ impl Window {
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
+        self.starter_menu(measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
         self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
         if let Some(menu) = &self.menu {
-            menu.draw(grid, menu.pointer, &theme);
+            let mut menu_theme = theme;
+            if measure.in_cells() {
+                menu_theme.popup = theme.popup_ground(true);
+            }
+            menu.draw(grid, menu.pointer, &menu_theme);
         }
         if let Some(picker) = &self.comments.emoji {
             picker.draw(grid, self.hover, measure, &theme);
@@ -1660,6 +1672,7 @@ impl Window {
         );
         self.break_typing(input);
         if !passive {
+            self.starters = Default::default();
             self.palette.loading = None;
             self.said = None;
         }
@@ -1801,6 +1814,17 @@ impl Window {
             return self
                 .setup_input(replica, input, measure)
                 .unwrap_or_default();
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && self.hit(*x as u16, *y as u16) == Some(Hit::StartProgram)
+            && replica.minor >= cellix_wire::state::STARTERS_SINCE
+        {
+            return self.ask_starters(replica);
         }
         // Quick Open is global, including while Search or a terminal has the keys.
         if let Input::Key { key, mods, .. } = input
@@ -2569,6 +2593,7 @@ impl Window {
                 // `find_input` did.
                 Some(
                     Hit::Program(_)
+                    | Hit::StartProgram
                     | Hit::Ports
                     | Hit::PortsClose
                     | Hit::Comments

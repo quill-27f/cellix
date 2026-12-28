@@ -278,6 +278,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_facts())
         .chain(golden_diagnostics())
         .chain(golden_quick())
+        .chain(golden_starters())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -514,6 +515,7 @@ fn golden_tree() -> Vec<Either> {
             through: 2,
             changes: vec![
                 Change::Shell(Shell {
+                    disabled_starters: Default::default(),
                     revision: 5,
                     tabs: vec![Tab {
                         id: 7,
@@ -895,7 +897,7 @@ fn golden_program() -> Vec<Either> {
             seq: 23,
             through: 20,
             changes: vec![Change::Shell(Shell {
-                ports: Some(vec![port.clone()]),
+                ports: Some(Box::new([port.clone()])),
                 ..Default::default()
             })],
         })),
@@ -2451,6 +2453,56 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// Menu choices reference the rows of one offer (1.92).
+fn golden_starters() -> Vec<Either> {
+    use cellix_wire::state::{
+        Act, Action, Change, Delta, SHELL, StartPress, Starter, StarterKind, Starters,
+    };
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: SHELL,
+            revision: 0,
+            action: Action::StartProgram(press),
+        }))
+    };
+    vec![
+        act(4, StartPress::List),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 2,
+            seq: 3,
+            through: 4,
+            changes: vec![
+                Change::Starters(Starters {
+                    serial: 4,
+                    rows: vec![Starter {
+                        kind: StarterKind::Role(Some("codex".into())),
+                        name: "Tester".into(),
+                        detail: Some("Checks changes".into()),
+                        available: true,
+                    }],
+                }),
+                Change::Shell(cellix_wire::state::Shell {
+                    disabled_starters: cellix_wire::state::DisabledStarters {
+                        gemini: true,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+            ],
+        })),
+        act(
+            5,
+            StartPress::Pick {
+                serial: 4,
+                index: 0,
+            },
+        ),
+    ]
+}
+
 /// Quick Open searches by name and opens only a row of that result (1.91).
 fn golden_quick() -> Vec<Either> {
     use cellix_wire::state::{Act, Action, Change, Delta, Quick, QuickList, QuickRow};
@@ -2768,6 +2820,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_facts())
         .chain(golden_diagnostics())
         .chain(golden_quick())
+        .chain(golden_starters())
         .chain(restart_refused())
     {
         match msg {
@@ -3075,6 +3128,7 @@ struct OldShell {
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
     let new = Shell {
+        disabled_starters: Default::default(),
         revision: 2,
         tabs: vec![Tab {
             id: 7,

@@ -11161,3 +11161,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - The App tests now read the window that owns the picker, program focus and caret. A first-row check also read the tree outside the popup. The state harness now uses the real paste path and the chosen theme. Twenty focused state checks pass. Two broader tests reach other commands the route still lacks, Run Project Command (#458) and Open Recent (#459).
 - Reviewed 23 pixel and 14 cell captures and refreshed the two command lists. Only Quick Open keeps the focus border over Search. Padded rows leave room inside the field and the picked band, and the pixel popup clears a column on either side for its shadow. The reviewed Air marks cover the unchanged minimap gap, the selected word and fixed cell rows. The remaining overlays in #221 are still open.
 - Next is the side pane’s launch menu (#457). Release hand checks are still ahead.
+
+## 2026-12-29 · The side pane’s + menu in state windows (#457)
+
+- The + opens the shared menu of terminals, agents, roles and New Worktree. Wire 1.92 keeps the commands and role prompts in the workspace. Each window can spend its own row once. The server rechecks the list and the window keeps early keys with the new tab.
+- The disabled-agent test now clicks the real + on both routes and checks the direct palette commands. Running tabs stay available. Disabled commands use three flags in the shell. The read-only port list uses a boxed slice to keep the snapshot small. All 15 wire fixtures and the port tests passed.
+- Reviewed the pixel and cell tours in light, dark and narrow windows. The + stays lit and light cell menus share the frame tint. The reviewed spacing marks came from text behind popup edges. All 109 state remote scenarios, the focused menu tests and workspace Clippy passed.
+- Next is Run Project Command (#458). The release hand checks are still ahead.

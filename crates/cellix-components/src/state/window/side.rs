@@ -294,8 +294,44 @@ impl Side {
         }
         let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
         let front = self.front(programs);
-        let strip = tabs::strip(look.measure, tabs_area, &widths, front, self.turned);
-        tabs::draw(grid, look, tabs_area, &each, &strip, hover);
+        let plus = replica.minor >= cellix_wire::state::STARTERS_SINCE && tabs_area.w >= 7;
+        let mut slots = tabs_area;
+        if plus {
+            slots.w -= 3;
+        }
+        let strip = tabs::strip(look.measure, slots, &widths, front, self.turned);
+        tabs::draw(grid, look, slots, &each, &strip, hover);
+        if plus {
+            let edge = strip.tabs.last().map_or(slots.x, |&(_, x, w)| x + w);
+            let x = if strip.after.is_some() {
+                slots.right()
+            } else {
+                edge.min(slots.right())
+            };
+            let button = Rect::new(x, slots.y, 3, 1);
+            let lit = hover.is_some_and(|(x, y)| button.contains(x, y));
+            let font = cellix_render::Font {
+                size: 125,
+                ..Default::default()
+            };
+            let left = f32::from(x) + (3.0 - look.measure.width("+", font)) / 2.0;
+            let mut style = theme.tab;
+            style.fg = if lit { theme.text.fg } else { theme.gutter.fg };
+            if lit {
+                crate::measures::bar_chip(
+                    grid,
+                    (x as f32 + 0.1, slots.y, 2.8),
+                    (16, theme.row_hover),
+                    look.measure,
+                );
+                if !pictures {
+                    style.bg = theme.row_hover;
+                    grid.fill(button, style);
+                }
+            }
+            grid.label_at(left, x + 1, slots.y, "+", style, button.right(), font.size);
+            hits.push((button, Hit::StartProgram));
+        }
         for &(i, x, w) in &strip.tabs {
             if let Some(program) = programs.get(i) {
                 hits.push((Rect::new(x, tabs_area.y, w, 1), Hit::Program(program.id)));

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 980 if CELLS else 1004
+SCENES_IN_ALL = 983 if CELLS else 1007
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -2962,6 +2962,7 @@ def waiting_change_scenes(scratch):
     typing = [*command("Open Claude Code", F1)[:-2], ["keys", "\rfirst words\r"],
               ["until", "Agent heard first words"], ["wait", 0.8]]
     launched = [*command("Open Claude Code", F1), ["until", "Proposing a change"], ["wait", 0.8]]
+    starters = [*launched, ["click", *ON("+", 0)], ["until", "ROLES"], ["wait", 0.4]]
     inspect = [*command("Git: Review Changes", F1), ["until", "Retried once"], ["until", "Accept"], ["wait", 0.8]]
     # The program owns the keyboard. Click the file, or put the full-width
     # program away before using the editor's command palette at 64 columns.
@@ -2974,6 +2975,9 @@ def waiting_change_scenes(scratch):
         ("267-state-program-typing", typing, {}),
         ("267-state-program-typing-light", typing, light),
         ("267-state-program", launched, {}),
+        ("267-state-start-menu", [*starters, ["move", *ON("Tester")], ["wait", 0.4]], {}),
+        ("267-state-start-menu-light", starters, light),
+        ("267-state-start-menu-narrow", starters, {"size": "64x40"}),
         ("267-state-program-light", launched, light),
         ("267-state-program-narrow", launched, {"size": "64x40"}),
         ("267-state-program-narrow-light", launched, {"size": "64x40", **light}),

@@ -2097,6 +2097,9 @@ impl Core {
                 if matches!(
                     act.action,
                     cellix_wire::state::Action::Command(_)
+                        | cellix_wire::state::Action::StartProgram(
+                            cellix_wire::state::StartPress::Pick { .. }
+                        )
                         | cellix_wire::state::Action::ReviewWith(
                             cellix_wire::state::ReviewWith::Pick { .. }
                         )

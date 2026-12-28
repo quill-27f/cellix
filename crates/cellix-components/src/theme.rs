@@ -278,6 +278,18 @@ impl Theme {
         }
     }
 
+    /// Light menus need a tint over a white sheet when cells cannot
+    /// draw their border or shadow. A return to pixels restores white.
+    pub fn popup_ground(&self, cells: bool) -> Rgb {
+        if !self.is_light() {
+            self.popup
+        } else if cells {
+            mix(self.text.bg, self.accent, 0.13)
+        } else {
+            self.text.bg
+        }
+    }
+
     pub fn is_light(&self) -> bool {
         let Rgb(r, g, b) = self.text.bg;
         u16::from(r) + u16::from(g) + u16::from(b) > 3 * 128

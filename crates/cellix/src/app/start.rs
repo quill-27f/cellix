@@ -5,28 +5,52 @@
 use super::*;
 
 use crate::agents::{AGENTS, SHELL};
-use crate::roles::Role;
+use cellix_wire::state::{Starter, StarterKind};
 
-/// What picks a row of the menu while it's open: a letter for Terminal, and a digit for each
-/// installed agent in turn, as they're shown at the row's end.
-const TERMINAL_KEY: (char, &str) = ('t', "T");
-const AGENT_KEYS: [&str; 9] = ["1", "2", "3", "4", "5", "6", "7", "8", "9"];
-/// What a row says of an agent or a role that can't be started here.
-const NOT_INSTALLED: &str = "not installed";
+/// Everything that can be chosen, including private launch data kept on
+/// the server. Rebuild before acting so a replacement at the same row
+/// cannot run with a different command, prompt or working directory.
+#[derive(PartialEq)]
+pub(crate) struct Offer {
+    pub serial: u64,
+    rows: Vec<(Starter, MenuAction)>,
+    root: std::path::PathBuf,
+    own_worktree: Option<bool>,
+}
+impl std::fmt::Debug for Offer {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offer")
+            .field("serial", &self.serial)
+            .field("rows", &self.rows.len())
+            .finish()
+    }
+}
+impl Offer {
+    pub(crate) fn shown(&self) -> cellix_wire::state::Starters {
+        cellix_wire::state::Starters {
+            serial: self.serial,
+            rows: self.rows.iter().map(|(row, _)| row.clone()).collect(),
+        }
+    }
+}
+
 /// How many turns waiting for review make the + offer to review them before starting more.
 const HOLD_AT: usize = 3;
 
 impl App {
+    pub(crate) fn disabled_starters(&self) -> cellix_wire::state::DisabledStarters {
+        let off = |program: &str| self.settings.disabled_agents.iter().any(|d| d == program);
+        cellix_wire::state::DisabledStarters {
+            claude: off("claude"),
+            codex: off("codex"),
+            gemini: off("gemini"),
+        }
+    }
+
     /// Opens what the + starts, dropping from it at `at`.
     pub(super) fn show_start_menu(&mut self, at: (u16, u16)) {
-        self.agents.look_for_agents(
-            &self.settings.agents,
-            &self.settings.disabled_agents,
-            &self.side_path(),
-        );
-        self.refresh_roles();
-        let roles = self.agents.roles.clone();
-        let items = self.start_items(&roles);
+        let offer = self.starters(0);
+        let items = cellix_components::agents::start_items(offer.rows, &self.view.theme);
         // A column clear of the window's edge, where the + near it pushes the menu.
         let screen = Rect::new(0, 0, self.view.size.0.saturating_sub(1), self.view.size.1);
         let mut menu = Menu::new(at, items, &*self.view.measure, screen);
@@ -45,92 +69,140 @@ impl App {
     /// `HOLD_AT` or more agent turns wait for the person's review, the first row offers to
     /// review them before starting more: generation outruns review, and a queue that grows
     /// unread is the reason people run fewer agents (to-do #16).
-    fn start_items(&self, roles: &[Role]) -> Vec<MenuItem> {
-        let theme = &self.view.theme;
+    pub(crate) fn starters(&mut self, serial: u64) -> Offer {
+        self.agents.look_for_agents(
+            &self.settings.agents,
+            &self.settings.disabled_agents,
+            &self.side_path(),
+        );
+        self.refresh_roles();
         let installed = self.agents.installed_agents();
-        let has = |program: &str| installed.iter().any(|o| o.program == program);
-        let (icon, color) = crate::agents::mark(SHELL.1, theme);
-        let mut items = Vec::new();
+        let mut rows = Vec::new();
+        let mut add = |name: String, kind, available, detail, action| {
+            rows.push((
+                Starter {
+                    name,
+                    kind,
+                    available,
+                    detail,
+                },
+                action,
+            ));
+        };
         let waiting = self.waiting_count();
         if waiting >= HOLD_AT {
-            items.push(
-                MenuItem::new(
-                    format!("Review {waiting} Waiting Turns First"),
-                    MenuAction::Run(Command::ReviewWaiting),
-                )
-                .icon(Icon::Git, theme.attention),
+            add(
+                format!("Review {waiting} Waiting Turns First"),
+                StarterKind::ReviewWaiting,
+                true,
+                None,
+                MenuAction::Run(Command::ReviewWaiting),
             );
         }
-        let terminal = MenuItem::new(SHELL.0, MenuAction::Start(SHELL.1.to_string()))
-            .icon(icon, color)
-            .key(TERMINAL_KEY);
-        items.push(if items.is_empty() {
-            terminal
-        } else {
-            terminal.after_rule()
-        });
-        let mut keys = AGENT_KEYS.iter().zip("123456789".chars());
-        for (index, (name, program)) in AGENTS
-            .iter()
-            .filter(|(_, program)| !self.settings.disabled_agents.iter().any(|d| d == *program))
-            .enumerate()
-        {
-            let (icon, color) = crate::agents::mark(program, theme);
-            let item = MenuItem::new(*name, MenuAction::Start(program.to_string()));
-            let item = if has(program) {
-                let item = item.icon(icon, color);
-                match keys.next() {
-                    Some((shown, key)) => item.key((key, *shown)),
-                    None => item,
-                }
-            } else {
-                item.icon(icon, theme.disabled)
-                    .note(NOT_INSTALLED)
-                    .when(false)
-            };
-            items.push(if index == 0 { item.after_rule() } else { item });
+        add(
+            SHELL.0.into(),
+            StarterKind::Terminal,
+            true,
+            None,
+            MenuAction::Start(SHELL.1.into()),
+        );
+        for (name, program) in AGENTS {
+            if !self.settings.disabled_agents.iter().any(|d| d == program) {
+                add(
+                    name.into(),
+                    StarterKind::Agent(program.into()),
+                    installed.iter().any(|o| o.program == program),
+                    None,
+                    MenuAction::Start(program.into()),
+                );
+            }
         }
-        // The person's own runners, after the built-ins, each as its like agent's mark.
-        for offered in installed.iter().filter(|o| o.custom) {
-            let (icon, color) = crate::agents::mark(&offered.like, theme);
-            let item = MenuItem::new(
-                offered.name.clone(),
-                MenuAction::Start(offered.program.clone()),
-            )
-            .icon(icon, color);
-            items.push(match keys.next() {
-                Some((shown, key)) => item.key((key, *shown)),
-                None => item,
-            });
+        for o in installed.iter().filter(|o| o.custom) {
+            add(
+                o.name.clone(),
+                StarterKind::Agent(o.like.clone()),
+                true,
+                None,
+                MenuAction::Start(o.program.clone()),
+            );
         }
-        if !roles.is_empty() {
-            items.push(MenuItem::heading("Roles").after_rule());
-        }
-        for role in roles {
+        for role in &self.agents.roles {
             let (program, usable) = self.agents.role_program(role);
-            let (icon, color) = program.map_or((Icon::File, theme.disabled), |p| {
-                crate::agents::mark(p, theme)
-            });
-            let action = MenuAction::StartRole(
-                role.stem.clone(),
-                program.unwrap_or_default(),
-                role.prompt.clone(),
+            add(
+                role.name.clone(),
+                StarterKind::Role(program.map(str::to_owned)),
+                usable,
+                Some(role.description.clone()),
+                MenuAction::StartRole(
+                    role.stem.clone(),
+                    program.unwrap_or_default(),
+                    role.prompt.clone(),
+                ),
             );
-            let item = MenuItem::new(role.name.clone(), action).detail(role.description.clone());
-            items.push(if usable {
-                item.icon(icon, color)
-            } else {
-                item.icon(icon, theme.disabled)
-                    .note(NOT_INSTALLED)
-                    .when(false)
-            });
         }
-        let worktree = MenuItem::run("New Worktree…", Command::NewWorktree)
-            .icon(Icon::Git, theme.activity.fg)
-            .after_rule()
-            .when(self.can_run(Command::NewWorktree));
-        items.push(worktree);
-        items
+        add(
+            "New Worktree…".into(),
+            StarterKind::Worktree,
+            self.can_run(Command::NewWorktree),
+            None,
+            MenuAction::Run(Command::NewWorktree),
+        );
+        Offer {
+            serial,
+            rows,
+            root: self.workspace.root().to_path_buf(),
+            own_worktree: self.agents.own_worktree,
+        }
+    }
+
+    pub(super) fn pick_frame_starter(&mut self, action: MenuAction) {
+        let offer = self.starters(0);
+        let Some((_, pick)) = offer
+            .rows
+            .into_iter()
+            .find(|(row, pick)| row.available && *pick == action)
+        else {
+            self.say("The list changed. Open the + menu again.");
+            return;
+        };
+        match pick {
+            MenuAction::Start(program) => self.start_from_list(&program),
+            MenuAction::StartRole(stem, program, prompt) => {
+                self.start_listed_role(&stem, program, &prompt)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    pub(crate) fn pick_starter(&mut self, offer: Offer, index: u32) -> Result<(), String> {
+        let moved = "The list changed. Open the + menu again.";
+        if self.starters(offer.serial) != offer {
+            return Err(moved.into());
+        }
+        let (_, action) = offer
+            .rows
+            .get(index as usize)
+            .filter(|(row, _)| row.available)
+            .ok_or(moved)?;
+        match action {
+            MenuAction::Start(program) => self.start_from_list(program),
+            MenuAction::StartRole(stem, program, prompt) => {
+                self.start_listed_role(stem, program, prompt)
+            }
+            MenuAction::Run(Command::ReviewWaiting) => {
+                self.state_open_review();
+                let review = self.view.state_review.as_mut().ok_or(moved)?;
+                review.refresh();
+                let turn = review.waiting.first().cloned().ok_or(moved)?;
+                review
+                    .show_waiting_turn(&turn)
+                    .ok_or("That turn's checkpoint is gone")?;
+                super::reviewer::mark_reviewed(self.workspace.root(), &turn.commit);
+            }
+            // New Worktree opens the existing window-owned form and has its own check.
+            _ => return Err(moved.into()),
+        }
+        Ok(())
     }
 
     /// Starts a role: its agent, given the role's prompt as its first. The agent takes it

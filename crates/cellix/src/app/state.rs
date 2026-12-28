@@ -283,8 +283,12 @@ impl App {
                 .collect(),
             problems: Self::problem_counts(problems),
             plan: self.state_plan(),
-            ports: self.view.state_ports.then(|| self.port_rows()),
+            ports: self
+                .view
+                .state_ports
+                .then(|| self.port_rows().into_boxed_slice()),
             remote: None,
+            disabled_starters: Default::default(),
             tracked: self
                 .editors
                 .iter()

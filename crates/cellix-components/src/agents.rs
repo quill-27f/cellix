@@ -45,3 +45,82 @@ pub fn mark(
     let icon = crate::icons::program_icon(display_name(program), shell, false);
     (icon, crate::icons::icon_colour(icon, theme))
 }
+
+/// The three built-in runners that can also be started by direct commands.
+pub fn disabled(command: cellix_input::Command, off: cellix_wire::state::DisabledStarters) -> bool {
+    use cellix_input::Command::*;
+    match command {
+        OpenClaude => off.claude,
+        OpenCodex => off.codex,
+        OpenGemini => off.gemini,
+        _ => false,
+    }
+}
+
+/// Both windows draw the same groups and number only installed agents.
+/// The app keeps the actual command, while a state window keeps a row index.
+pub fn start_items<A: crate::menu::Choice>(
+    rows: impl IntoIterator<Item = (cellix_wire::state::Starter, A)>,
+    theme: &crate::theme::Theme,
+) -> Vec<crate::menu::Item<A>> {
+    use crate::menu::Item;
+    use cellix_render::Icon;
+    use cellix_wire::state::StarterKind::*;
+    let mut items = Vec::new();
+    let mut digits = "123456789"
+        .chars()
+        .zip(["1", "2", "3", "4", "5", "6", "7", "8", "9"]);
+    let mut agents = false;
+    let mut roles = false;
+    for (row, action) in rows {
+        let mut item = Item::new(row.name, action);
+        let (icon, color) = match row.kind {
+            Terminal => {
+                if !items.is_empty() {
+                    item = item.after_rule();
+                }
+                item = item.key(('t', "T"));
+                mark(SHELL.1, theme)
+            }
+            Agent(like) => {
+                if !agents {
+                    item = item.after_rule();
+                    agents = true;
+                }
+                if row.available
+                    && let Some(key) = digits.next()
+                {
+                    item = item.key(key);
+                }
+                mark(&like, theme)
+            }
+            Role(like) => {
+                if !roles {
+                    items.push(Item::heading("Roles").after_rule());
+                    roles = true;
+                }
+                if let Some(detail) = row.detail {
+                    item = item.detail(detail);
+                }
+                like.map_or((Icon::File, theme.disabled), |p| mark(&p, theme))
+            }
+            Worktree => {
+                items.push(
+                    item.icon(Icon::Git, theme.activity.fg)
+                        .after_rule()
+                        .when(row.available),
+                );
+                continue;
+            }
+            ReviewWaiting => (Icon::Git, theme.attention),
+        };
+        items.push(if row.available {
+            item.icon(icon, color)
+        } else {
+            item.icon(icon, theme.disabled)
+                .note("not installed")
+                .when(false)
+        });
+    }
+    items
+}

@@ -2166,8 +2166,58 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
         super::Overlay::Menu(menu) => menu.labels(),
         _ => panic!("no menu"),
     };
-    app.show_start_menu((2, 2));
-    let menu = labels(&app);
+    let plus = |app: &mut App| {
+        let grid = screen(app);
+        let (x, y) = if app.route.enabled() {
+            app.route
+                .window(|w| {
+                    let area = w.layout().side?.tabs;
+                    (area.x..area.right())
+                        .find(|&x| {
+                            w.hit(x, area.y)
+                                == Some(cellix_components::state::window::Hit::StartProgram)
+                        })
+                        .map(|x| (x, area.y))
+                })
+                .flatten()
+                .unwrap_or_else(|| panic!("no + on the side pane: {}", grid.text()))
+        } else {
+            let title = app.title_of(app.dock_area().unwrap());
+            (app.dock.plus_x(title) + 1, title.y)
+        };
+        click(app, x, y);
+        let menu = if app.route.enabled() {
+            let grid = screen(app);
+            app.route
+                .window(|w| w.menu.as_ref().map(|m| m.labels()))
+                .flatten()
+                .unwrap_or_else(|| panic!("no + menu: {}", grid.text()))
+        } else {
+            labels(app)
+        };
+        assert!(menu.iter().any(|l| l == "Claude Code"), "{menu:?}");
+        menu
+    };
+    let palette = |app: &mut App, enabled: bool| {
+        for (command, offered) in [
+            ("Open Claude Code", true),
+            ("Open Codex", enabled),
+            ("Open Gemini CLI", enabled),
+        ] {
+            app.run(Command::CommandPalette);
+            typed(app, command);
+            let shown = screen(app).text();
+            assert_eq!(
+                shown.contains(&format!("Agent: {command}")),
+                offered,
+                "{command}: {shown}"
+            );
+            key(app, Key::Esc);
+        }
+        assert_eq!(app.dock.sessions.len(), sessions);
+    };
+    palette(&mut app, false);
+    let menu = plus(&mut app);
     assert!(
         !menu.iter().any(|l| l == "Codex" || l == "Gemini CLI"),
         "{menu:?}"
@@ -2228,8 +2278,8 @@ fn agents_turned_off_are_offered_nowhere_new_and_back_when_on() {
     off(&mut app, "gemini");
     assert!(app.settings.disabled_agents.is_empty());
     app.run(Command::CloseTab);
-    app.show_start_menu((2, 2));
-    let menu = labels(&app);
+    palette(&mut app, true);
+    let menu = plus(&mut app);
     assert!(
         menu.iter().any(|l| l == "Codex") && menu.iter().any(|l| l == "Gemini CLI"),
         "{menu:?}"

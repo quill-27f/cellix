@@ -28504,5 +28504,33 @@
     "title": "Quick Open takes the only focus outline and returns it to Search on Escape (#447)",
     "test": "state_quick_open_borrows_focus_from_search_and_gives_it_back_on_escape",
     "passes": true
+  },
+  {
+    "id": "state-start-menu-stale",
+    "milestone": 17,
+    "title": "The side pane ignores late replies and refuses changed or reused choices (#457)",
+    "test": "state_start_menu_drops_late_lists_and_stale_or_replayed_rows",
+    "passes": true
+  },
+  {
+    "id": "state-start-menu-owner",
+    "milestone": 17,
+    "title": "Only the window opening a program gets its tab and early keys (#457)",
+    "test": "state_start_menu_launches_once_for_its_window_and_holds_early_keys",
+    "passes": true
+  },
+  {
+    "id": "state-start-menu-choices",
+    "milestone": 17,
+    "title": "The + menu opens New Worktree and starts roles with their prompt or a terminal (#457)",
+    "test": "state_start_menu_opens_the_branch_form_and_starts_a_role_or_terminal",
+    "passes": true
+  },
+  {
+    "id": "state-start-menu-contrast",
+    "milestone": 17,
+    "title": "The active + and its menu remain visible on a light cell display (#457)",
+    "test": "state_start_menu_stands_out_on_a_light_cell_screen",
+    "passes": true
   }
 ]

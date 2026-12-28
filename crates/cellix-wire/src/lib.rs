@@ -108,7 +108,8 @@ pub const MAJOR: u16 = 1;
 /// 1.89 gives a window the details of each file for its status bar.
 /// 1.90 marks diagnostic locations on the lines a window watches.
 /// 1.91 searches project files from a window's own Quick Open field.
-pub const MINOR: u16 = 91;
+/// 1.92 lists the programs and roles the side pane can start.
+pub const MINOR: u16 = 92;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

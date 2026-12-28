@@ -4508,6 +4508,13 @@ with "not installed" at its end, and does nothing, since installing is the perso
 (Settings' Integrations says how). Then ROLES, and then New Worktree…. The list in the pane
 stays, for what's running.
 
+From wire 1.92 a state window asks for the rows when the person presses +. The workspace
+keeps the launch commands and the full prompts. Each choice names a row of that window's
+last request and can be used once. The workspace reads the list again before starting a
+program. A changed role, runner or checkout means opening the menu again. A new tab and
+any keys already typed go together in the window that asked. Turning off an agent also
+removes its direct command from the palette, leaving its running tabs available.
+
 A role is a small prompt file that starts an agent on one job: Markdown, its front matter
 saying which agent runs it and what it's for in a few words, its body the agent's first
 prompt.

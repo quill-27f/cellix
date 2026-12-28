@@ -99,6 +99,53 @@ pub const DIAGNOSTICS_MINOR: u16 = 90;
 /// Server-side file search and window-local Quick Open (1.91).
 pub const QUICK_SINCE: u16 = 91;
 
+/// A menu of what the side pane can start (1.92). Only the workspace
+/// sees runner commands, the contents of roles and launch parameters.
+pub const STARTERS_SINCE: u16 = 92;
+
+/// The direct launch commands hidden by settings. Keep the names and
+/// command lines of custom runners out of the shell snapshot.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DisabledStarters {
+    pub claude: bool,
+    pub codex: bool,
+    pub gemini: bool,
+}
+impl DisabledStarters {
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StarterKind {
+    Terminal,
+    Agent(String),
+    Role(Option<String>),
+    ReviewWaiting,
+    Worktree,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Starter {
+    pub kind: StarterKind,
+    pub name: String,
+    pub detail: Option<String>,
+    pub available: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Starters {
+    pub serial: u64,
+    pub rows: Vec<Starter>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum StartPress {
+    List,
+    Pick { serial: u64, index: u32 },
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Quick {
     /// Start a search, or refine it while the same walk continues.
@@ -546,13 +593,16 @@ pub struct Shell {
     pub plan: Option<Plan>,
     /// Present only while this window has the Ports tab (1.57).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub ports: Option<Vec<crate::ports::PortRow>>,
+    pub ports: Option<Box<[crate::ports::PortRow]>>,
     /// Tracked documents and their current suggestion counts (1.63).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tracked: Vec<(ObjectId, u32)>,
     /// Remote documents and this window's own read, if any (1.80).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote: Option<Box<crate::remote::Docs>>,
+    /// Disabled built-ins with direct palette actions (1.92). Never custom commands.
+    #[serde(default, skip_serializing_if = "DisabledStarters::is_empty")]
+    pub disabled_starters: DisabledStarters,
 }
 
 /// One name in a folder of the tree (1.16).
@@ -823,6 +873,7 @@ pub enum Change {
         place: Option<(u32, u32)>,
     },
     Words(Words),
+    Starters(Starters),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).
@@ -1066,6 +1117,7 @@ pub enum Action {
     /// Follow the word count of a watched document. None selects the entire file,
     /// an empty list selects nothing, and other selections are in document order.
     CountWords(Option<Vec<Match>>),
+    StartProgram(StartPress),
     Quick(Quick),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),

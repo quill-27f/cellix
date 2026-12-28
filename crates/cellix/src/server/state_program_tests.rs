@@ -940,3 +940,237 @@ fn typing_before_an_agent_launch_reply_only_reaches_the_program_that_started() {
         assert!(!printed(&core, old, "early-"));
     }
 }
+
+fn starter_button(client: &StateClient) -> Option<(u16, u16)> {
+    let win = &client.state.window;
+    let tabs = win.layout().side?.tabs;
+    (tabs.x..tabs.right())
+        .find(|&x| win.hit(x, tabs.y) == Some(cellix_components::state::window::Hit::StartProgram))
+        .map(|x| (x + 1, tabs.y))
+}
+
+fn press_starter(client: &mut StateClient) {
+    use cellix_wire::MouseKind;
+    let (x, y) =
+        starter_button(client).unwrap_or_else(|| panic!("no +: {}", text_of(&client.grid)));
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            mods: Mods::default(),
+        });
+    }
+}
+
+fn starter_pick(client: &StateClient, name: &str) -> (u64, u32) {
+    use cellix_components::state::window::LinkPick;
+    let menu = client
+        .state
+        .window
+        .menu
+        .as_ref()
+        .unwrap_or_else(|| panic!("no menu: {}", text_of(&client.grid)));
+    let row = menu
+        .labels()
+        .iter()
+        .position(|l| l == name)
+        .unwrap_or_else(|| panic!("no {name}: {:?}", menu.labels()));
+    let Some(LinkPick::StartProgram { serial, index, .. }) = menu.action(row) else {
+        panic!("no pick for {name}")
+    };
+    (*serial, *index)
+}
+
+fn send_starter(client: &mut StateClient, (serial, index): (u64, u32)) {
+    use cellix_wire::state::{Action, SHELL, StartPress};
+    let out = client.state.window.act_on(
+        &client.state.replica,
+        SHELL,
+        Action::StartProgram(StartPress::Pick { serial, index }),
+    );
+    client.out(out);
+}
+
+/// A delayed list cannot take focus back. A changed list cannot start a
+/// different runner at the same index, even if its old contents return.
+#[test]
+fn state_start_menu_drops_late_lists_and_stale_or_replayed_rows() {
+    let (_dir, mut core, old) = with_program();
+    core.app_mut().review_test_agents(&[]);
+    let size = (140, 38);
+    let mut a = StateClient::attach(&mut core, size);
+    let minor = cellix_wire::state::STARTERS_SINCE - 1;
+    let mut legacy = StateClient::attach_at(&mut core, size, minor);
+    settle(&mut core, &mut [&mut a, &mut legacy]);
+    // Start announces today's version. Simulate an older server after it arrives.
+    legacy.state.replica.minor = minor;
+    settle(&mut core, &mut [&mut a, &mut legacy]);
+    assert!(legacy.state.window.layout().side.is_some());
+    assert_eq!(starter_button(&legacy), None);
+    press_starter(&mut a);
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a, &mut legacy]);
+    assert!(a.state.window.menu.is_none());
+    press_starter(&mut a);
+    settle(&mut core, &mut [&mut a, &mut legacy]);
+    let pick = starter_pick(&a, "Codex");
+    core.app_mut().review_test_agents(&["codex"]);
+    a.key(Key::Char('1'), false);
+    settle(&mut core, &mut [&mut a, &mut legacy]);
+    assert_eq!(a.state.replica.shell.programs.len(), 1);
+    assert!(a.state.replica.shell.disabled_starters.codex);
+    assert!(legacy.state.replica.shell.disabled_starters.is_empty());
+    assert_eq!(a.state.window.side.active, Some(old));
+    core.app_mut().review_test_agents(&[]);
+    send_starter(&mut a, pick);
+    settle(&mut core, &mut [&mut a, &mut legacy]);
+    assert_eq!(a.state.replica.shell.programs.len(), 1);
+}
+
+/// The window that asked gets the tab and the keys typed before the
+/// server could answer. Nobody else can spend that window's menu pick.
+#[cfg_attr(not(unix), ignore = "the stand-in agent is a shell script")]
+#[test]
+fn state_start_menu_launches_once_for_its_window_and_holds_early_keys() {
+    #[cfg(unix)]
+    {
+        let (dir, mut core, old) = with_program();
+        let program = dir.path().join("menu-agent");
+        crate::test_program::write_program(&program, "#!/bin/sh\necho MENU_AGENT\nexec cat\n")
+            .unwrap();
+        core.app_mut()
+            .stand_in_for_agents(&program.display().to_string());
+        core.app_mut().review_test_agents(&[]);
+        let mut a = StateClient::attach(&mut core, (140, 38));
+        let mut b = StateClient::attach(&mut core, (140, 38));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        press_starter(&mut a);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let pick = starter_pick(&a, "Codex");
+        let text = text_of(&a.grid);
+        for name in ["Terminal", "Gemini CLI", "ROLES", "New Worktree"] {
+            assert!(text.contains(name), "{name}: {text}");
+        }
+        assert!(b.state.window.menu.is_none());
+        send_starter(&mut b, pick);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(b.state.replica.shell.programs.len(), 1);
+        let notes = buffer_text(&core, "notes.txt");
+        a.key(Key::Char('1'), false);
+        a.typed("early-menu");
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(
+            a.state.replica.shell.programs.len(),
+            2,
+            "{}",
+            text_of(&a.grid)
+        );
+        assert_ne!(a.state.window.side.active, Some(old));
+        assert_eq!(b.state.window.side.active, Some(old));
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            let text = text_of(&c[0].grid);
+            text.contains("MENU_AGENT") && text.contains("early-menu")
+        });
+        assert!(!printed(&core, old, "early-menu"));
+        assert_eq!(buffer_text(&core, "notes.txt"), notes);
+        send_starter(&mut a, pick);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(a.state.replica.shell.programs.len(), 2);
+    }
+}
+
+#[cfg(unix)]
+fn choose_starter(client: &mut StateClient, name: &str) {
+    let menu = client.state.window.menu.as_ref().unwrap();
+    let row = menu
+        .labels()
+        .iter()
+        .position(|l| l == name)
+        .unwrap_or_else(|| panic!("no {name}: {:?}", menu.labels()));
+    let area = menu.area();
+    let x = area.x + 2;
+    let y = (area.y..area.bottom())
+        .find(|&y| menu.row_at(x, y as f32 + 0.5) == Some(row))
+        .unwrap();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            mods: Mods::default(),
+        });
+    }
+}
+
+#[cfg_attr(not(unix), ignore = "the stand-in agent is a shell script")]
+#[test]
+fn state_start_menu_opens_the_branch_form_and_starts_a_role_or_terminal() {
+    #[cfg(unix)]
+    {
+        let (dir, mut core) = super::state_worktree_tests::project();
+        let program = dir.path().join("role-agent");
+        let roles = dir.path().join("queue/.cellix/roles");
+        std::fs::create_dir_all(&roles).unwrap();
+        std::fs::write(
+            roles.join("docs-keeper.md"),
+            "---\nagent: gemini\ndescription: keeps the docs true\n---\n- Check each chapter.\n",
+        )
+        .unwrap();
+        crate::test_program::write_program(&program, "#!/bin/sh\necho \"$@\"\nexec cat\n").unwrap();
+        core.app_mut()
+            .stand_in_for_agents(&program.display().to_string());
+        core.app_mut().start_stand_in("First", "exec cat");
+        let mut a = StateClient::attach(&mut core, (150, 40));
+        settle(&mut core, &mut [&mut a]);
+        press_starter(&mut a);
+        settle(&mut core, &mut [&mut a]);
+        choose_starter(&mut a, "New Worktree…");
+        settle(&mut core, &mut [&mut a]);
+        let text = text_of(&a.grid);
+        assert!(text.contains("Start in it"), "{text}");
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        press_starter(&mut a);
+        settle(&mut core, &mut [&mut a]);
+        choose_starter(&mut a, "Docs keeper");
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(
+            a.state.replica.shell.programs.len(),
+            2,
+            "{}",
+            text_of(&a.grid)
+        );
+        settle_until(&mut core, &mut [&mut a], |c| {
+            text_of(&c[0].grid).contains("--prompt-interactive=- Check each chapter.")
+        });
+        press_starter(&mut a);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Char('t'), false);
+        settle(&mut core, &mut [&mut a]);
+        let tabs = &a.state.replica.shell.programs;
+        assert_eq!(tabs.len(), 3);
+        assert_eq!(tabs[2].name, "Terminal");
+        assert_eq!(a.state.window.side.active, Some(tabs[2].id));
+    }
+}
+
+#[test]
+fn state_start_menu_stands_out_on_a_light_cell_screen() {
+    let (_dir, mut core, _) = with_program();
+    let mut a = StateClient::attach(&mut core, (140, 38));
+    settle(&mut core, &mut [&mut a]);
+    let theme = crate::theme::Theme::named(Some("light"));
+    a.state.window.theme = theme;
+    press_starter(&mut a);
+    settle(&mut core, &mut [&mut a]);
+    let menu = a.state.window.menu.as_ref().unwrap().area();
+    let paper = a.grid.cell(menu.x, menu.y + 1).style.bg;
+    assert_ne!(paper, theme.text.bg);
+    assert_eq!(paper, crate::theme::mix(theme.text.bg, theme.accent, 0.13));
+    let (x, y) = starter_button(&a).unwrap();
+    assert_eq!(a.grid.cell(x, y).style.bg, theme.row_hover);
+}

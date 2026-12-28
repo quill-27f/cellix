@@ -188,6 +188,8 @@ pub(super) struct Link {
     opened_worktree: Option<cellix_wire::WorkspaceAsk>,
     review_with: bool,
     reviewers: Option<ReviewOffer>,
+    start_menu: bool,
+    starters: Option<crate::app::start::Offer>,
     remote_docs: bool,
     reading: Option<crate::app::RemoteRead>,
     definition_owed: Option<DefinitionOwed>,
@@ -606,6 +608,7 @@ impl Link {
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
+        new.start_menu = minor >= cellix_wire::state::STARTERS_SINCE;
         new.review_with = minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
         new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
@@ -679,6 +682,8 @@ impl Link {
             opened_worktree: None,
             review_with: false,
             reviewers: None,
+            start_menu: false,
+            starters: None,
             remote_docs: false,
             reading: None,
             definition_owed: None,
@@ -755,6 +760,9 @@ impl Link {
 
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
+        if self.start_menu {
+            shell.disabled_starters = app.disabled_starters();
+        }
         if !self.facts {
             for tab in &mut shell.tabs {
                 tab.facts = None;
@@ -1013,6 +1021,7 @@ impl Link {
         self.words = None;
         self.worktree = None;
         self.reviewers = None;
+        self.starters = None;
         self.resync = true;
     }
 
@@ -1630,6 +1639,25 @@ impl Link {
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::StartProgram(press)
+                if self.start_menu && id == SHELL && app.state_question().is_none() =>
+            {
+                use cellix_wire::state::StartPress;
+                match press {
+                    StartPress::List => {
+                        let offer = app.starters(act.serial);
+                        self.programs.pending.push(Change::Starters(offer.shown()));
+                        self.starters = Some(offer);
+                        Ok(())
+                    }
+                    StartPress::Pick { serial, index } => self
+                        .starters
+                        .take_if(|shown| shown.serial == serial)
+                        .ok_or_else(|| "Open the + menu again".to_string())
+                        .and_then(|shown| app.pick_starter(shown, index))
+                        .map_err(|why| (Outcome::Rejected, why)),
+                }
+            }
             Action::ReviewWith(press) if self.review_with && id == SHELL => self
                 .review_with_agent(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -1965,6 +1993,7 @@ impl Link {
             | Action::Settings(_)
             | Action::Worktree(_)
             | Action::CountWords(_)
+            | Action::StartProgram(_)
             | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }

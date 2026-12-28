@@ -793,6 +793,12 @@
   "267-manage-harness-start-over-ask": {
     "'▾ HARNESS SETTINGS' below a line": 0
   },
+  "267-state-start-menu": {
+    "'Claude Code' left of a line": 4
+  },
+  "267-state-start-menu-light": {
+    "'Claude Code' left of a line": 4
+  },
   "268-manage-harness-remove-ask-72": {
     "'▾ HARNESS SETTINGS' below a line": 0
   },
@@ -1737,15 +1743,21 @@
     "ink at 640x256 right of a line": 0
   },
   "51-start-menu-more": {
-    "'1 Pick a' left of a line": 0,
-    "'2 Click' left of a line": 0,
-    "'3 Ask in' left of a line": 4,
-    "'> Termin' left of a line": 2,
-    "'HOW IT W' left of a line": 0,
-    "'How th' left of a line": 2,
-    "'O OpenCod' left of a line": 0,
-    "'◇ Set up' left of a line": 7,
-    "'✻ Claude' left of a line": 0
+    "'1 Pic' left of a line": 0,
+    "'2 Cli' left of a line": 3,
+    "'3 Ask' left of a line": 0,
+    "'> Ter' left of a line": 0,
+    "'HARNE' left of a line": 0,
+    "'HOW I' left of a line": 0,
+    "'O Open' left of a line": 3,
+    "'de' right of a line": 0,
+    "'et' right of a line": 0,
+    "'ex' right of a line": 0,
+    "'ll' right of a line": 0,
+    "'ode' right of a line": 0,
+    "'◇ Set' left of a line": 0,
+    "'✻ Cla' left of a line": 0,
+    "'⬡ Cod' left of a line": 0
   },
   "52-paper": {
     "'▸ target' right of a line": 0
@@ -2640,7 +2652,7 @@
     "'25▎pub struct Full;' left of a line": 4,
     "'4 /// Refuses work once' left of a line": 4,
     "'5 pub struct Queue<T> {' left of a line": 4,
-    "'Agents ×' above a line": 4
+    "'Agents ×' above a line": 5
   },
   "cells-160-todos-give-menu": {
     "'T> Queue<T> {' right of a line": 6,
@@ -3161,6 +3173,15 @@
     "'[Open in Codex]' left of a line": 7,
     "'[Open in Codex]' right of a line": 5,
     "'[Start over]' left of a line": 7
+  },
+  "cells-267-state-start-menu": {
+    "'/// Refuses work once it's full, so a fast producer ca' left of a line": 4
+  },
+  "cells-267-state-start-menu-light": {
+    "'/// Refuses work once it's full, so a fast producer ca' left of a line": 4
+  },
+  "cells-267-state-start-menu-narrow": {
+    "'C' left of a line": 4
   },
   "cells-268-manage-harness-remove-ask-72": {
     "'[Open in Codex]' left of a line": 7,

@@ -118,7 +118,7 @@ mod serving;
 pub(crate) mod settings_state;
 mod setup_ui;
 mod side;
-mod start;
+pub(crate) mod start;
 mod state;
 pub(crate) use state::{Behalf, Over};
 pub(crate) mod state_surfaces;
@@ -3644,13 +3644,7 @@ impl App {
     /// on a console, where it has no shadow or outline.
     fn adapt_popup(&mut self) {
         let theme = &mut self.view.theme;
-        if theme.is_light() {
-            theme.popup = if self.view.measure.in_cells() {
-                crate::theme::mix(theme.text.bg, theme.accent, 0.13)
-            } else {
-                theme.text.bg
-            };
-        }
+        theme.popup = theme.popup_ground(self.view.measure.in_cells());
     }
 
     /// Lines the theme up with the terminal, so no seam shows around the app.
@@ -15369,6 +15363,12 @@ impl App {
                 let wanted = !self.dock.focused;
                 self.dock.open |= wanted;
                 self.dock.focused = wanted && self.dock.session().is_some();
+            }
+            // The palette may still be showing an agent switched off in another window.
+            Command::OpenClaude | Command::OpenGemini | Command::OpenCodex
+                if !self.can_run(command) =>
+            {
+                self.say("That agent is no longer available.");
             }
             Command::OpenGemini => self.open_agent("gemini"),
             Command::NewWorktree => self.ask_new_worktree(),
@@ -30695,16 +30695,15 @@ impl App {
                     self.show_start_menu((self.dock.tabs_start(title), title.y + 1));
                 }
             }
-            MenuAction::Start(program) => self.start_from_list(&program),
+            action @ (MenuAction::Start(_) | MenuAction::StartRole(..)) => {
+                self.pick_frame_starter(action)
+            }
             MenuAction::RemoteServer(server) => self.picked_remote_server(server),
             MenuAction::PickRemoteServer => self.pick_remote_server((self.main_area().x + 2, 2)),
             MenuAction::EndReview(slug) => self.ask_end_review(slug),
             MenuAction::ReviewWorktree(path) => self.review_worktree(path),
 
             MenuAction::RemoveWorktree(path) => self.ask_remove_worktree(path),
-            MenuAction::StartRole(stem, program, prompt) => {
-                self.start_listed_role(&stem, program, &prompt);
-            }
             MenuAction::NewRole(source) => self.new_role(source),
             MenuAction::EditRole(path) => self.edit_role(&path),
             MenuAction::CopyRole {
