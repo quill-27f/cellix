@@ -3116,3 +3116,28 @@ fn direct_edit_commands_stay_in_a_new_state_comment_while_the_file_has_a_selecti
     );
     assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
 }
+
+#[test]
+fn a_direct_tab_command_fetches_the_file_before_adding_a_comment() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    settle(&mut core, &mut [&mut a]);
+    let tabs = tabs_of(&a.grid);
+    let at = tabs
+        .iter()
+        .position(|(name, _, _)| name == "other.txt")
+        .unwrap();
+    assert!(!tabs[at].1, "{tabs:?}");
+    panel(&mut a, cellix_input::Command::ShowTab((at + 1) as u8));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.grid.text().contains("alpha"), "{}", a.grid.text());
+    add_on_selection(&mut a);
+    a.typed("On the new tab");
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let cards = held(&a);
+    assert_eq!(cards.len(), 1, "{}", a.grid.text());
+    assert_eq!(cards[0].file, "other.txt");
+    assert_eq!(cards[0].quote, "alpha");
+    assert_eq!(cards[0].text, "On the new tab");
+}

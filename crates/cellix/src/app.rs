@@ -24065,20 +24065,14 @@ impl App {
 
     /// Closing a remote doc's tab hides its comments, so where it had drafts that aren't posted
     /// the status line says they're kept, and how to send them (the person's report for 0.39.2).
-    fn say_unsent_kept(&mut self, closed: Option<&Path>) {
-        let Some(path) = closed else {
-            return;
-        };
-        let file = self.relative(path);
-        if crate::remote::slug_of(&file).is_none() {
-            return;
-        }
+    fn unsent_kept(&self, closed: Option<&Path>) -> Option<String> {
+        let file = self.relative(closed?);
+        crate::remote::slug_of(&file)?;
         let (comments, replies) = self.remote_drafts(&file);
-        let unsent = comments + replies;
-        match unsent {
-            0 => {}
-            1 => self.say("1 unsent comment kept: open the review again to send it"),
-            n => self.say(format!(
+        match comments + replies {
+            0 => None,
+            1 => Some("1 unsent comment kept: open the review again to send it".into()),
+            n => Some(format!(
                 "{n} unsent comments kept: open the review again to send them"
             )),
         }
@@ -28941,7 +28935,9 @@ impl App {
         else {
             return;
         };
-        self.say_unsent_kept(closed.buffer.path());
+        if let Some(message) = self.unsent_kept(closed.buffer.path()) {
+            self.say(message);
+        }
         // Closing an unanswered plan hands the question back to the agent's own dialog.
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
@@ -62371,7 +62367,7 @@ def held():
             let (id, revision) = (app.editors[0].object, app.editors[0].buffer.revision());
             let close = |app: &mut App| match discard {
                 true => app.state_discard(id, revision),
-                false => app.state_close(id),
+                false => app.state_close(id).map(|_| ()),
             };
             let said = close(&mut app).unwrap_err();
             assert!(said.contains("run.ipynb has"), "{said}");

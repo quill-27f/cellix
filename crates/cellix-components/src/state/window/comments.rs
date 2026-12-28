@@ -51,6 +51,7 @@ pub(super) struct Part {
     pub(super) undo_keys: bool,
     top: usize,
     last: usize,
+    count: usize,
     sort: Option<Sort>,
     resolved: bool,
     kind: Option<&'static str>,
@@ -247,6 +248,12 @@ impl Window {
         self.comments.laid.times()
     }
 
+    /// Number of cards in the list last drawn in the open Comments pane.
+    pub fn shown_comments(&self) -> Option<usize> {
+        (self.side.shows(Panel::Comments) && self.comments.drawn.is_some())
+            .then_some(self.comments.count)
+    }
+
     pub fn lit_comment(&self) -> Option<u32> {
         self.comments.lit
     }
@@ -323,7 +330,7 @@ impl Window {
                     .is_some_and(|c| file.as_ref() == Some(&c.thread.file))
             });
         }
-        let (last, top) = self.comments.with_list(
+        let (last, top, count) = self.comments.with_list(
             shown,
             file.as_deref(),
             self.compact(),
@@ -348,9 +355,10 @@ impl Window {
                     self.hover.filter(|_| clear),
                     (measure, &self.theme),
                 );
-                (last, top)
+                (last, top, list.0.len())
             },
         );
+        self.comments.count = count;
         self.comments.last = last;
         self.comments.reveal = false;
         self.comments.top = top;

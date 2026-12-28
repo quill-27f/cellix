@@ -3780,6 +3780,7 @@ fn lay_out(
         // With suggestions in the text, it names them and how to go to each: "3 suggestions"
         // over "No comments yet." read as the pane saying two things.
         let said = match view.suggestions.map_or(0, |(count, _)| count) {
+            0 if grouped => "Open a file to add a comment.".to_string(),
             0 => EMPTY_HINT.to_string(),
             1 => format!("1 suggestion in the text: Next goes to it. {EMPTY_HINT}"),
             n => format!("{n} suggestions in the text: Next goes to each. {EMPTY_HINT}"),

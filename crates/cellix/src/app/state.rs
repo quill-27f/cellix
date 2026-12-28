@@ -724,7 +724,7 @@ impl App {
 
     /// Closes document `id`. One with unsaved edits stays: the state window has no question
     /// to ask yet, and closing it would lose them.
-    pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<(), String> {
+    pub(crate) fn state_close(&mut self, id: ObjectId) -> Result<Option<String>, String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
         self.state_in_view(index)?;
         // What has come from its kernel is saved first, or makes it unsaved.
@@ -738,7 +738,7 @@ impl App {
         // Where it asks, its question stands in every window, and the document until it's answered.
         let cleared = self.as_person(|app| app.clear_to_close(index));
         let Some(closed) = cleared.and_then(|cleared| self.take_tab(cleared)) else {
-            return Ok(());
+            return Ok(None);
         };
         if let Some(plan) = &self.plan
             && closed.buffer.path() == Some(plan.path.as_path())
@@ -752,7 +752,7 @@ impl App {
             }
             *pane = (*pane).min(last);
         }
-        Ok(())
+        Ok(self.unsent_kept(closed.buffer.path()))
     }
 
     /// Opens what program `program`'s output names, as a Ctrl+press there does on frames: a

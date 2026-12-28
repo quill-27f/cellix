@@ -213,6 +213,39 @@ fn second_reader(core: &mut Core) -> StateClient {
 }
 
 #[test]
+fn closing_a_shared_remote_review_tells_only_the_closing_window_about_kept_replies() {
+    let (dir, mut core, mut a) = with_reply();
+    let mut b = second_reader(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.grid.text().contains("Draft on capacity"));
+    command(&mut a, Command::CloseTab);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let message = "1 unsent comment kept: open the review again to send it";
+    assert!(a.grid.text().contains(message), "{}", a.grid.text());
+    assert!(
+        !b.grid.text().contains("unsent comment kept"),
+        "{}",
+        b.grid.text()
+    );
+    for window in [&a, &b] {
+        let grid = window.grid.text();
+        assert!(
+            !grid.contains("Draft on capacity") && !grid.contains("Queue service launch"),
+            "{grid}"
+        );
+    }
+    assert_eq!(runs(dir.path()), 1, "closing never posts");
+    assert!(
+        core.app()
+            .threads
+            .iter()
+            .flat_map(|t| &t.replies)
+            .any(|r| r.text == "Draft on capacity"
+                && r.remote.as_ref().is_some_and(|r| r.unposted()))
+    );
+}
+
+#[test]
 fn two_state_windows_posting_the_same_reply_send_its_words_only_once() {
     let (dir, mut core, mut a) = with_reply();
     let mut b = second_reader(&mut core);

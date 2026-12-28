@@ -1377,7 +1377,14 @@ impl Link {
                 self.shows.closed_compass();
                 Ok(())
             }
-            Action::Close => app.state_close(id).map_err(|why| (Outcome::Rejected, why)),
+            Action::Close => app
+                .state_close(id)
+                .map(|message| {
+                    if let Some(words) = message {
+                        self.tell(words);
+                    }
+                })
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Open(name) => app
                 .state_open(&name)
                 .map(|_| ())

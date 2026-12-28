@@ -28154,5 +28154,19 @@
     "title": "Keep local comments if a reply arrives while the reviewer confirms End Review (#451)",
     "test": "ending_a_state_review_waits_for_the_same_local_review_and_preserves_a_new_reply",
     "passes": true
+  },
+  {
+    "id": "remote-state-close-notice",
+    "milestone": 17,
+    "title": "Closing a shared remote review keeps its drafts and tells only the closing window how to send them (#451)",
+    "test": "closing_a_shared_remote_review_tells_only_the_closing_window_about_kept_replies",
+    "passes": true
+  },
+  {
+    "id": "state-tab-command-comment",
+    "milestone": 17,
+    "title": "A tab selected by command fetches its own text before the reviewer adds a comment (#451)",
+    "test": "a_direct_tab_command_fetches_the_file_before_adding_a_comment",
+    "passes": true
   }
 ]

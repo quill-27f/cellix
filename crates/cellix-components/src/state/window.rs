@@ -2215,7 +2215,11 @@ impl Window {
             }
             return Some(self.draft_command(command));
         }
-        self.key_command(replica, command)
+        // Direct commands can switch tabs just like a bound key. Subscribe
+        // now so the next command can use the newly visible document.
+        let mut out = self.key_command(replica, command)?;
+        out.extend(self.watch(replica));
+        Some(out)
     }
 
     /// The text selected in the pane with the keys, where the window holds all of it.

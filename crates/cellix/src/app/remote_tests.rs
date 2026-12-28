@@ -314,7 +314,7 @@ fn thread_saying<'a>(app: &'a App, text: &str) -> &'a cellix_review::Thread {
     app.threads
         .iter()
         .find(|t| t.text == text)
-        .unwrap_or_else(|| panic!("no comment {text:?}"))
+        .unwrap_or_else(|| panic!("no comment {text:?} on screen:\n{}", screen(app).text()))
 }
 
 fn state_of(app: &App, text: &str) -> Option<Sent> {
@@ -334,6 +334,34 @@ fn ours<'a>(app: &'a App, text: &str) -> &'a cellix_review::Thread {
 
 fn ours_state(app: &App, text: &str) -> Option<Sent> {
     ours(app, text).remote.as_ref().map(|r| r.state.clone())
+}
+
+fn visible_comments(app: &App) -> Option<usize> {
+    app.route.window(|w| w.shown_comments()).unwrap_or_else(|| {
+        app.dock
+            .showing(crate::dock::Front::Comments)
+            .then(|| app.dock.comment_count.get())
+    })
+}
+
+// Opening a cached review from the fixture sets up the App's tabs. A state
+// window chooses its own active tab and side pane independently of the App.
+fn open_cached(app: &mut App, slug: &str) {
+    app.open_remote(slug);
+    if app.route.enabled() {
+        let path = app.workspace.root().join(remote::doc_file(slug));
+        let index = app
+            .editors
+            .iter()
+            .position(|editor| editor.buffer.path() == Some(path.as_path()))
+            .unwrap();
+        assert!(index < 8);
+        app.run(Command::ShowTab((index + 1) as u8));
+        let _ = screen(app);
+        if visible_comments(app).is_none() {
+            app.run(Command::ShowComments);
+        }
+    }
 }
 
 /// The doc read as the palette reads it, the server picked already.
@@ -806,13 +834,13 @@ fn closing_a_remote_docs_tab_takes_its_comments_out_of_the_comments_tab() {
     // An unsent draft of the reviewer's beside Priya's comment.
     comment(&mut app, "Each partition is drained", "Needs a source.");
     // The pane opens on the Comments tab beside a doc under review.
-    assert!(app.dock.showing(crate::dock::Front::Comments));
     let text = screen(&app).text();
+    assert!(visible_comments(&app).is_some(), "{text}");
     assert!(
         text.contains("Priya") && text.contains("Needs a source."),
         "{text}"
     );
-    assert_eq!(app.dock.comment_count.get(), 2);
+    assert_eq!(visible_comments(&app), Some(2));
     app.run(Command::CloseTab);
     let text = screen(&app).text();
     // Out of sight, so the status line says the draft is kept and how to send it.
@@ -824,7 +852,9 @@ fn closing_a_remote_docs_tab_takes_its_comments_out_of_the_comments_tab() {
         !text.contains("Where does 3x come from?") && !text.contains("Needs a source."),
         "the comments stay after their tab is closed:\n{text}"
     );
-    assert_eq!(app.dock.comment_count.get(), 0, "the count follows");
+    assert_eq!(visible_comments(&app), Some(0), "the count follows");
+    assert!(text.contains("Open a file to add a comment."), "{text}");
+    assert!(!text.contains("Select text, then press Comment."), "{text}");
     // Kept, not ended, sent or resolved: the draft is still a draft, nothing was posted.
     let file = remote::doc_file(&remote::slug(LINK));
     assert_eq!(app.threads.iter().filter(|t| t.file == file).count(), 2);
@@ -833,17 +863,17 @@ fn closing_a_remote_docs_tab_takes_its_comments_out_of_the_comments_tab() {
     assert_eq!(runs(dir.path()), 1, "closing posts nothing");
     // A second window with the doc still open keeps them where it has them.
     let mut other = App::new(dir.path().to_path_buf(), (210, 46));
-    other.open_remote(&remote::slug(LINK));
+    open_cached(&mut other, &remote::slug(LINK));
     assert!(screen(&other).text().contains("Where does 3x come from?"));
-    assert_eq!(other.dock.comment_count.get(), 2);
+    assert_eq!(visible_comments(&other), Some(2));
     // Reopening shows them again.
-    app.open_remote(&remote::slug(LINK));
+    open_cached(&mut app, &remote::slug(LINK));
     let text = screen(&app).text();
     assert!(
         text.contains("Where does 3x come from?") && text.contains("Needs a source."),
         "{text}"
     );
-    assert_eq!(app.dock.comment_count.get(), 2);
+    assert_eq!(visible_comments(&app), Some(2));
 }
 
 /// Closing a remote doc says how many unsent comments it keeps, a reply's draft counted, and
@@ -856,7 +886,7 @@ fn closing_a_remote_doc_says_how_many_unsent_comments_it_keeps() {
     app.run(Command::CloseTab);
     let text = screen(&app).text();
     assert!(!text.contains("unsent"), "no drafts, nothing said: {text}");
-    app.open_remote(&remote::slug(LINK));
+    open_cached(&mut app, &remote::slug(LINK));
     press_beside(&mut app, "Where does 3x come from?", "Ask Agent", "Reply");
     typed(&mut app, "A reply to send.");
     key(&mut app, Key::Enter);
@@ -2156,7 +2186,7 @@ fn a_closed_remote_tab_stays_closed_after_a_restart() {
     let second = remote::slug(&second_read.link);
     remote::write(&root, &second, &second_read, &second_meta).unwrap();
     app.load_remote_docs();
-    app.open_remote(&second);
+    open_cached(&mut app, &second);
     assert!(screen(&app).text().contains("Second doc"));
     // An unposted draft on that doc, whose tab is then closed.
     comment(&mut app, "Another page", "Check the wording.");
