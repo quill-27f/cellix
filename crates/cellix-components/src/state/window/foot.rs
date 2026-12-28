@@ -8,8 +8,9 @@
 
 use cellix_render::{Grid, Measure, Rect, Rgb};
 use cellix_wire::AboveTab;
+use cellix_wire::state::{Action, Match, ObjectId, Words};
 
-use super::{Hit, Look, Window};
+use super::{Hit, Look, Out, Window};
 use crate::compass::Source;
 use crate::foot::{self as shared, Bell, EndItems, Ends};
 use crate::state::replica::Replica;
@@ -97,10 +98,136 @@ pub fn bell_said(first: Option<&(String, String, bool)>) -> String {
     }
 }
 
+/// What the status bar says of document `id` past the caret's place, as the frame route's
+/// says it (#195): its lines, its language, its encoding, and its indent or that its changes
+/// are tracked. Nothing from a server before 1.89, which doesn't send them; the lines once
+/// the document's head has come.
+pub(super) fn facts(replica: &Replica, id: ObjectId, request: Option<&Request>) -> Vec<String> {
+    let Some(facts) = (replica.shell.tabs.iter())
+        .find(|tab| tab.id == id)
+        .and_then(|tab| tab.facts.as_ref())
+    else {
+        return Vec::new();
+    };
+    let mut said = Vec::new();
+    if let Some(doc) = replica.doc(id).filter(|doc| doc.known) {
+        // A final newline ends the last line rather than starting another.
+        let lines = doc
+            .head
+            .lines
+            .saturating_sub(u32::from(facts.final_newline));
+        said.push(match lines {
+            1 => "1 line".to_string(),
+            lines => format!("{lines} lines"),
+        });
+    }
+    said.push(facts.language.clone());
+    said.push("UTF-8".into());
+    if facts.writing {
+        if let Some(words) = request.filter(|r| r.id == id).and_then(|r| r.answer)
+            && replica
+                .doc(id)
+                .is_some_and(|doc| doc.head.revision == words.revision)
+        {
+            said.push(shared::word_label(
+                words.total,
+                words.selected,
+                words.paper,
+                facts.tracking,
+            ));
+        } else if facts.tracking {
+            said.push("Tracking changes".into());
+        }
+        return said;
+    }
+    said.push(if facts.tracking {
+        "Tracking changes".into()
+    } else if facts.tabs {
+        format!("Tab Size: {}", facts.indent)
+    } else {
+        format!("Spaces: {}", facts.indent)
+    });
+    said
+}
+
+/// Only selection changes require a request. Without a selection the server
+/// follows edits itself, even changes in other files of a paper.
+#[derive(Debug)]
+pub(super) struct Request {
+    id: ObjectId,
+    selection_revision: Option<u64>,
+    spans: Option<Vec<Match>>,
+    pub serial: u64,
+    pub answer: Option<Words>,
+}
+
 impl Window {
+    pub(super) fn watch_words(&mut self, replica: &Replica) -> Vec<Out> {
+        let Some(id) = self.active().filter(|id| {
+            replica
+                .shell
+                .tabs
+                .iter()
+                .find(|tab| tab.id == *id)
+                .and_then(|tab| tab.facts.as_ref())
+                .is_some_and(|facts| facts.writing)
+        }) else {
+            self.words = None;
+            return Vec::new();
+        };
+        let Some(doc) = replica.doc(id).filter(|doc| doc.known) else {
+            self.words = None;
+            return Vec::new();
+        };
+        if !self.prediction.is_empty() {
+            return Vec::new();
+        }
+        let pane = &self.panes[self.focus];
+        let revision = doc.head.revision;
+        let spans = if pane.view().whole == Some(revision) {
+            None
+        } else {
+            let point =
+                |(line, column): (u32, usize)| (line, u32::try_from(column).unwrap_or(u32::MAX));
+            let mut ranges: Vec<_> = pane
+                .additional
+                .iter()
+                .copied()
+                .chain(pane.selection())
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| Match {
+                    from: point(a.min(b)),
+                    to: point(a.max(b)),
+                })
+                .collect();
+            ranges.sort_unstable_by_key(|r| r.from);
+            Some(ranges)
+        };
+        let selection_revision = (!spans.as_ref().is_some_and(Vec::is_empty)).then_some(revision);
+        if self.words.as_ref().is_some_and(|request| {
+            request.id == id
+                && request.selection_revision == selection_revision
+                && request.spans == spans
+        }) {
+            return Vec::new();
+        }
+        let out = self.act_on(replica, id, Action::CountWords(spans.clone()));
+        self.words = Some(Request {
+            id,
+            selection_revision,
+            spans,
+            serial: self.serial,
+            answer: None,
+        });
+        out
+    }
+
     /// Compass's item's words, while anything is tracked, as on frames, where the server sends
     /// Compass and the window isn't Desktop's.
-    fn compass_words(&self, replica: &Replica) -> Option<(Option<&'static str>, Option<String>)> {
+    pub fn compass_words(
+        &self,
+        replica: &Replica,
+    ) -> Option<(Option<&'static str>, Option<String>)> {
         // Desktop's foot has none, as its frames' hasn't: its menu shows Compass.
         let compass = (replica.compass.as_ref())
             .filter(|compass| !self.foot.desktop && !compass.tracked_folders().is_empty())?;

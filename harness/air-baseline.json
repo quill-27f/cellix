@@ -142,6 +142,11 @@
     "'word' above a line": 0,
     "'word' below a line": 6
   },
+  "108-frame-words-selected": {
+    "'Pla n' right of a line": 4,
+    "'•' left of a line": 3,
+    "'•' right of a line": 4
+  },
   "108-state-go-to-line": {
     "'outrun its consumer.' right of a line": 2
   },
@@ -202,6 +207,9 @@
     "'limit' below a line": 6,
     "'word' above a line": 0,
     "'word' below a line": 6
+  },
+  "108-state-words-selected": {
+    "'# Plan' right of a line": 1
   },
   "108-terminal-find": {
     "'queue.push(4).is_err()\\n' right of a line": 2

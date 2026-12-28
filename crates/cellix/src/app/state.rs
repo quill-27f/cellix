@@ -4,7 +4,7 @@
 
 use super::view::ViewId;
 use super::*;
-use cellix_wire::state::{Mark, ObjectId, ProgramTab, Shell, Tab};
+use cellix_wire::state::{Facts, Mark, ObjectId, ProgramTab, Shell, Tab};
 
 /// The state window the App acts for. What a window may do follows what that window last
 /// showed: its server link says that here (`server::state::Link::behalf`), once, as a message
@@ -251,6 +251,14 @@ impl App {
                     dirty: editor.buffer.is_dirty(),
                     remote: self.tab_is_remote(index),
                     incomplete: editor.buffer.incomplete(),
+                    facts: Some(Facts {
+                        language: Self::status_language(editor).into(),
+                        tabs: editor.indentation.tabs,
+                        indent: u32::try_from(editor.indentation.size).unwrap_or(u32::MAX),
+                        final_newline: Self::ends_line(editor),
+                        tracking: editor.tracking,
+                        writing: editor.rendered,
+                    }),
                 }
             })
             .collect();
@@ -516,6 +524,55 @@ impl App {
     /// A program in the side pane by its identity on the state route.
     pub(crate) fn state_session(&self, id: ObjectId) -> Option<&crate::dock::Session> {
         self.dock.sessions.iter().find(|s| s.object == id)
+    }
+
+    /// Count only text in this window's selection, never an editor's frame selection.
+    /// Endpoints are character positions so even lines outside its cache can be selected.
+    pub(crate) fn state_selected_words(
+        &self,
+        id: ObjectId,
+        revision: u64,
+        spans: Option<&[cellix_wire::state::Match]>,
+    ) -> Option<u64> {
+        let editor = &self.editors[self.state_index(id)?];
+        if !editor.rendered || editor.buffer.revision() != revision {
+            return None;
+        }
+        let Some(spans) = spans else {
+            return editor
+                .selected_words(&editor.buffer.text())
+                .map(|n| n as u64);
+        };
+        let rope = editor.buffer.rope();
+        let at = |(line, col): (u32, u32)| {
+            let line = line as usize;
+            let col = col as usize;
+            (col <= rope.get_line(line)?.len_chars()).then(|| rope.line_to_char(line) + col)
+        };
+        // Require ordered, disjoint ranges. Overlaps could multiply the file's size.
+        let mut last = 0;
+        let mut text = String::new();
+        for span in spans {
+            let (start, end) = (at(span.from)?, at(span.to)?);
+            if start < last || end <= start {
+                return None;
+            }
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.extend(rope.slice(start..end).chars());
+            last = end;
+        }
+        editor.selected_words(&text).map(|n| n as u64)
+    }
+
+    pub(crate) fn state_document_words(&self, id: ObjectId) -> Option<(u64, u64, bool)> {
+        let editor = &self.editors[self.state_index(id)?];
+        if !editor.rendered {
+            return None;
+        }
+        let (all, paper) = editor.document_words(&self.editors);
+        Some((editor.buffer.revision(), all as u64, paper))
     }
 
     pub(crate) fn state_buffer(&self, id: ObjectId) -> Option<&Buffer> {

@@ -275,6 +275,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_problems())
         .chain(golden_review())
         .chain(golden_setup())
+        .chain(golden_facts())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -519,6 +520,7 @@ fn golden_tree() -> Vec<Either> {
                         dirty: true,
                         remote: true,
                         incomplete: true,
+                        facts: None,
                     }],
                     active: None,
                     root: "golden".into(),
@@ -2447,6 +2449,57 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// What the status bar says of a file, on its tab in the shell (1.89): its language, its
+/// indent, that it ends with a newline and that its changes are tracked.
+fn golden_facts() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, Facts, Match, Shell, Tab, Words};
+    vec![
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 8,
+            target: 7,
+            revision: 3,
+            action: Action::CountWords(Some(vec![Match {
+                from: (0, 0),
+                to: (0, 3),
+            }])),
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 9,
+            base: 19,
+            seq: 20,
+            through: 8,
+            changes: vec![
+                Change::Shell(Shell {
+                    revision: 8,
+                    tabs: vec![Tab {
+                        id: 7,
+                        label: "notes.md".into(),
+                        path: "notes.md".into(),
+                        facts: Some(Facts {
+                            language: "Markdown".into(),
+                            tabs: false,
+                            indent: 2,
+                            final_newline: true,
+                            tracking: true,
+                            writing: true,
+                        }),
+                        ..Tab::default()
+                    }],
+                    ..Shell::default()
+                }),
+                Change::Words(Words {
+                    serial: 8,
+                    revision: 3,
+                    total: 11,
+                    selected: Some(1),
+                    paper: false,
+                }),
+            ],
+        })),
+    ]
+}
+
 /// Settings in a state window (1.37): the page the server sends, whole as it changed, a
 /// press on it that changes a setting, another with a word, one on a row by its place with the
 /// revision of the list as it was painted (1.43), its close, and that it went.
@@ -2601,6 +2654,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_problems())
         .chain(golden_review())
         .chain(golden_setup())
+        .chain(golden_facts())
         .chain(restart_refused())
     {
         match msg {
@@ -2902,9 +2956,8 @@ struct OldShell {
     active: Option<u64>,
 }
 
-/// 1.16's facts on a tab and the shell, 1.30's programs, 1.38's key bindings and 1.42's
-/// problems are fields a 1.13 window passes over, and a 1.13 server's shell reads on 1.30 with them at their defaults: neither side
-/// needs the other's version to read the shell.
+/// A 1.13 window skips newer fields through 1.89's file details. A current window reads
+/// a 1.13 shell with those fields at their defaults.
 #[test]
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
@@ -2917,6 +2970,14 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             dirty: true,
             remote: true,
             incomplete: true,
+            facts: Some(cellix_wire::state::Facts {
+                language: "Rust".into(),
+                tabs: true,
+                indent: 4,
+                final_newline: true,
+                tracking: false,
+                writing: false,
+            }),
         }],
         active: Some(7),
         root: "golden".into(),
@@ -2969,6 +3030,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
             tabs: vec![Tab {
                 remote: false,
                 incomplete: false,
+                facts: None,
                 ..new.tabs[0].clone()
             }],
             root: String::new(),
@@ -2986,6 +3048,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         tabs: vec![Tab {
             remote: false,
             incomplete: false,
+            facts: None,
             ..back.tabs[0].clone()
         }],
         ..back

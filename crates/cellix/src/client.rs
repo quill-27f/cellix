@@ -2195,12 +2195,25 @@ impl Remote {
             // A state window places its own, as the frame route's App does (#153).
             Some(state) => {
                 let spots = state.window.foot_spots();
+                // Only a frame sends ViewFacts. A state window measures its own bar,
+                // including the Compass chip when there are tracked folders.
+                let measure = self.measure.as_ref();
+                let compass = state
+                    .window
+                    .compass_words(&state.replica)
+                    .map(|(name, needs)| {
+                        cellix_components::foot::compass_cells((name, needs.as_deref()), &|words| {
+                            App::measured_status_span(measure, words)
+                        })
+                    });
+                let quit = !self.desktop
+                    && cellix_components::foot::quit_cell(state.window.size).is_some();
                 Some(wire::StatusItems {
                     workspaces: spots.workspaces,
                     compass: spots.compass,
                     bell: spots.bell,
                     tail: spots.tail(),
-                    full: self.facts.status_items.full,
+                    full: App::status_room_for(measure, quit, !self.desktop, compass, 0),
                 })
             }
             None => Some(self.facts.status_items.clone()),
@@ -4052,6 +4065,16 @@ mod tests {
     /// A state window's foot has the frame route's items, and the client acts on those that
     /// are its own: the bell and Workspaces open the bar's layer, as a frame window's server
     /// asks it to, and Quit asks to quit (#153).
+    #[test]
+    fn a_state_window_reserves_the_same_status_rows_as_a_frame() {
+        let (dir, _core, mut space) = state_window("one\ntwo\n");
+        until_drawn(&mut space, "two");
+        let frame = App::new(dunce::canonicalize(dir.path()).unwrap(), (80, 20));
+        let full = space.status_full_room();
+        assert!(full > 80, "the details need their own row at 80 columns");
+        assert_eq!(full, frame.status_full_room());
+    }
+
     #[test]
     fn a_state_windows_foot_opens_the_bars_layer_and_quits() {
         let (_dir, _core, mut space) = state_window("one\ntwo\n");

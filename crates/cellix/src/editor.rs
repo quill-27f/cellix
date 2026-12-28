@@ -1367,13 +1367,26 @@ impl Editor {
     /// Words in the document, and in the selection when there is one. A paper split over
     /// `\input` files counts whole, from its root, and the last says it did; any of its files
     /// open in `others` counts as edited there, saved or not. Counted once a revision.
-    pub fn word_count(&self, others: &[&Editor]) -> (usize, Option<usize>, bool) {
+    pub fn word_count(&self, others: &[Editor]) -> (usize, Option<usize>, bool) {
+        let (all, paper) = self.document_words(others);
+        let selected = self
+            .selected_text()
+            .and_then(|text| self.selected_words(&text));
+        (all, selected, paper)
+    }
+
+    pub(crate) fn selected_words(&self, text: &str) -> Option<usize> {
+        (!text.trim().is_empty())
+            .then(|| cellix_doc::words::count(text, self.dialect() == Dialect::Latex))
+    }
+
+    pub(crate) fn document_words(&self, others: &[Editor]) -> (usize, bool) {
         let latex = self.dialect() == Dialect::Latex;
         // Other open papers with unsaved edits, which count as they stand.
-        let unsaved: Vec<&Editor> = others
+        let chapters = if latex { others } else { &[] };
+        let unsaved: Vec<&Editor> = chapters
             .iter()
-            .copied()
-            .filter(|e| latex && e.buffer.is_dirty() && e.dialect() == Dialect::Latex)
+            .filter(|e| e.buffer.is_dirty() && e.dialect() == Dialect::Latex)
             .filter(|e| e.buffer.path().is_some() && !std::ptr::eq(*e, self))
             .collect();
         let stamp = {
@@ -1407,11 +1420,7 @@ impl Editor {
                 (words, files)
             }
         };
-        let selected = self
-            .selected_text()
-            .filter(|t| !t.trim().is_empty())
-            .map(|t| cellix_doc::words::count(&t, latex));
-        (all, selected, files > 1)
+        (all, files > 1)
     }
 
     /// Counts again on the next look, as when another file of the paper was saved.

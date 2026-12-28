@@ -1476,6 +1476,156 @@ fn a_state_windows_shell_counts_the_workspaces_problems() {
     });
 }
 
+/// Each tab's file reaches a state window's shell with what the frame route's status bar says
+/// of it: its language by the frame's names, its indent, its final newline, and that its
+/// changes are tracked, which follows the tracking's switch (1.89, #195). A window from before
+/// 1.89 is sent none.
+#[test]
+fn a_state_windows_shell_says_each_files_facts() {
+    use cellix_wire::state::Facts;
+    let (_dir, mut core) = core_with(&[
+        ("main.rs", "fn main() {\n\tlet x = 1;\n}\n"),
+        (
+            ".editorconfig",
+            "root = true\n[*.rs]\nindent_style = tab\nindent_size = 3\n",
+        ),
+        ("data.csv", "a,b\n1,2"),
+        ("notes", "plain words\n"),
+    ]);
+    let mut client = StateClient::attach(&mut core, (100, 30));
+    let minor = cellix_wire::state::FACTS_MINOR - 1;
+    let mut old = StateClient::attach_at(&mut core, (100, 30), minor);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c.iter().all(|c| c.state.replica.started())
+    });
+    let facts = |client: &StateClient, path: &str| {
+        (client.state.replica.shell.tabs.iter())
+            .find(|tab| tab.path == path)
+            .unwrap_or_else(|| panic!("no tab of {path}"))
+            .facts
+            .clone()
+    };
+    let rust = facts(&client, "main.rs").expect("1.89's facts");
+    assert_eq!(rust.language, "Rust");
+    assert!(
+        rust.tabs && rust.indent == 3 && rust.final_newline && !rust.tracking,
+        "{rust:?}"
+    );
+    let csv = facts(&client, "data.csv").expect("1.89's facts");
+    assert_eq!((csv.language.as_str(), csv.final_newline), ("CSV", false));
+    assert_eq!(facts(&client, "notes").unwrap().language, "Plain Text");
+    assert_eq!(facts(&old, "main.rs"), None, "none before 1.89");
+    // Tracking changes is said as it's switched on, in main.rs, which is in front.
+    core.app_mut().run(Command::ToggleTracking);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        facts(&*c[0], "main.rs").is_some_and(|f: Facts| f.tracking)
+    });
+}
+
+fn status_of(client: &StateClient) -> String {
+    text_of(&client.grid)
+        .lines()
+        .last()
+        .unwrap()
+        .trim()
+        .to_owned()
+}
+
+#[test]
+fn state_word_counts_follow_each_windows_selection_and_ignore_markdown_code() {
+    let (_dir, mut core) =
+        core_with(&[("notes.md", "café **deux** trois\n```\nnot counted\n```\n")]);
+    let mut a = StateClient::attach(&mut core, (160, 24));
+    let mut b = StateClient::attach(&mut core, (160, 24));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(status_of(&a).contains("3 words"), "{}", status_of(&a));
+    // Send successive selections before receiving any of the answers.
+    for _ in 0..4 {
+        a.input(Input::Key {
+            key: Key::Right,
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(status_of(&a).contains("1 of 3 words"), "{}", status_of(&a));
+    assert!(
+        status_of(&b).contains("3 words") && !status_of(&b).contains(" of "),
+        "{}",
+        status_of(&b)
+    );
+    a.key(Key::Char('a'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(status_of(&a).contains("3 of 3 words"), "{}", status_of(&a));
+    a.typed("solo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for window in [&a, &b] {
+        let row = status_of(window);
+        assert!(
+            row.contains("1 word   UTF-8") && !row.contains(" of "),
+            "{row}"
+        );
+    }
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(status_of(&b).contains("3 words"), "{}", status_of(&b));
+}
+
+#[test]
+fn state_word_counts_include_selections_outside_the_window_cache() {
+    let source = format!("café\n{}café\n", "line\n".repeat(900));
+    let (_dir, mut core) = core_with(&[("notes.md", &source)]);
+    let mut a = StateClient::attach(&mut core, (160, 25));
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    assert!(a.state.replica.doc(id).unwrap().line(901).is_none());
+    a.input(caret_chord(Key::Char('l')));
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        status_of(&a).contains("2 of 902 words"),
+        "{}",
+        status_of(&a)
+    );
+    a.key(Key::Char('a'), true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        status_of(&a).contains("902 of 902 words"),
+        "{}",
+        status_of(&a)
+    );
+}
+
+#[test]
+fn state_word_counts_follow_unsaved_edits_to_other_chapters() {
+    let (_dir, mut core) = core_with(&[
+        (
+            "paper.tex",
+            "\\documentclass{article}\n\\begin{document}\nOne two.\n\\input{intro}\n\\end{document}\n",
+        ),
+        ("intro.tex", "Three four five.\n"),
+    ]);
+    let mut a = StateClient::attach(&mut core, (160, 24));
+    let mut b = StateClient::attach(&mut core, (160, 24));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        status_of(&a).contains("5 words in the paper"),
+        "{}",
+        status_of(&a)
+    );
+    b.press_tab("intro.tex");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    b.typed("Zero ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        status_of(&a).contains("6 words in the paper"),
+        "{}",
+        status_of(&a)
+    );
+}
+
 /// An App on the state route draws the window into its own rows of a taller grid and leaves
 /// the rest, as the workspaces' grid is with their bar under the App: it replaced the whole
 /// grid with the window's, and 12 workspaces tests read the bar's row past its end (#134).

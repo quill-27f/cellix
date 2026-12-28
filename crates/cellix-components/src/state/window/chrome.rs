@@ -152,14 +152,16 @@ impl Chrome {
     }
 
     /// Draws the status row's words on row `y` in the bar's size of the interface's font,
-    /// as the frame route's are, from column `from` to `to`: `said` from the start and `caret`
-    /// ending at `to`, its painted words at `edge`, two columns apart. What's said gives way
-    /// to the caret. The row's ground, and what stands before and after the words, the window
-    /// draws (#153).
+    /// as the frame route's are, from column `from` to `to`: `said` from the start, and
+    /// `details` ending at `to`, its painted words at `edge`, two columns apart. `details` is
+    /// the caret's place, then the file's facts, which go from the last while they'd leave
+    /// what's said no room, as the frame route's do; they read from the last, the caret's
+    /// place at the end. What's said gives way to the caret's place. The row's ground, and
+    /// what stands before and after the words, the window draws (#153, #195).
     pub fn draw_status(
         &self,
         look: Look,
-        (said, caret): (&str, &str),
+        (said, details): (&str, &[String]),
         (from, (to, edge)): (u16, (u16, f32)),
         y: u16,
         grid: &mut Grid,
@@ -168,13 +170,30 @@ impl Chrome {
         if from >= to {
             return;
         }
+        let span = |words: &str| look.measure.width(words, STATUS_FONT).ceil() as u16;
+        let said_wide = if said.is_empty() {
+            0
+        } else {
+            span(said).saturating_add(2)
+        };
+        let room = (to - from).saturating_sub(said_wide);
+        // Keep the most important suffix (the caret) as space runs out.
+        let words: Vec<_> = details.iter().rev().map(String::as_str).collect();
+        let joined = words.join("   ");
+        let mut right = joined.as_str();
+        for word in words.iter().take(words.len().saturating_sub(1)) {
+            if span(right) <= room {
+                break;
+            }
+            right = &right[word.len() + 3..];
+        }
         let mut end = to;
-        if !caret.is_empty() {
-            let wide = look.measure.width(caret, STATUS_FONT).ceil() as u16;
+        if !right.is_empty() {
+            let wide = span(right);
             if wide <= to - from {
-                grid.label_right_at(edge, to, y, caret, status, STATUS_FONT.size);
-                // Two columns between what's said and the caret.
-                end = to.saturating_sub(wide + 2);
+                grid.label_right_at(edge, to, y, right, status, STATUS_FONT.size);
+                // Two columns between what's said and the details.
+                end = to.saturating_sub(wide.saturating_add(2));
             }
         }
         if !said.is_empty() && from < end {

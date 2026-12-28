@@ -92,6 +92,8 @@ pub const REVIEW_WITH_SINCE: u16 = 86;
 pub const WORKTREE_SINCE: u16 = 87;
 /// Distinguish typed letters from pastes and other edits.
 pub const TYPING_SINCE: u16 = 88;
+/// A tab carries the facts the status bar reads of the file.
+pub const FACTS_MINOR: u16 = 89;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretsFrom {
@@ -300,6 +302,44 @@ pub struct Tab {
     /// The rest of the file is still being read (1.16).
     #[serde(default, skip_serializing_if = "is_false")]
     pub incomplete: bool,
+    /// What the status bar says of the file past where the caret is (1.89).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub facts: Option<Facts>,
+}
+
+/// What the frame route's status bar says of a document, besides where the caret is and its
+/// encoding, which is always UTF-8 (1.89). The window counts the lines from its head.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Facts {
+    /// The language as the status bar names it: "Rust", "CSV", "Notebook", "Plain Text".
+    #[serde(default)]
+    pub language: String,
+    /// Indented with tabs rather than spaces, and how many columns a level is.
+    #[serde(default)]
+    pub tabs: bool,
+    #[serde(default)]
+    pub indent: u32,
+    /// It ends with a newline, which ends its last line rather than starting another: the
+    /// status bar doesn't count the empty line after it.
+    #[serde(default)]
+    pub final_newline: bool,
+    /// Its edits are written as suggestions, which the status bar says in the indent's place.
+    #[serde(default)]
+    pub tracking: bool,
+    /// The frame shows prose counts in place of indentation.
+    #[serde(default)]
+    pub writing: bool,
+}
+
+/// The active document's word count and this window's selection, since 1.89.
+/// The serial identifies the selection, even if it moved within the same revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Words {
+    pub serial: u64,
+    pub revision: u64,
+    pub total: u64,
+    pub selected: Option<u64>,
+    pub paper: bool,
 }
 
 /// What a program in the side pane is doing, as its tab marks it.
@@ -699,6 +739,7 @@ pub enum Change {
         id: ObjectId,
         serial: u64,
     },
+    Words(Words),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).
@@ -939,6 +980,9 @@ pub enum Action {
     },
     /// A press on Review's page that decides something, on the page (1.52).
     Review(crate::review::Press),
+    /// Follow the word count of a watched document. None selects the entire file,
+    /// an empty list selects nothing, and other selections are in document order.
+    CountWords(Option<Vec<Match>>),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
     /// As Edit, for a typed character. Only a preceding character from

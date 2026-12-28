@@ -12,7 +12,7 @@ use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
     Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
     Refused, Reply, Run, SETTINGS, SETUP, SHELL, Shell, Snapshot, Start, Suggestion,
-    SuggestionKind, Token, VERSION, Watch, break_ends,
+    SuggestionKind, Token, VERSION, Watch, Words, break_ends,
 };
 
 use super::state_comments::CommentsLink;
@@ -152,6 +152,10 @@ pub(super) struct Link {
     agent_form: bool,
     typing: bool,
     last_typed: Option<Keystroke>,
+    facts: bool,
+    /// The word count subscription belongs to this connection alone.
+    words: Option<(ObjectId, Words)>,
+    words_due: bool,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
@@ -594,6 +598,7 @@ impl Link {
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
         new.comments = CommentsLink::new(minor, display);
+        new.facts = minor >= cellix_wire::state::FACTS_MINOR;
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
@@ -636,6 +641,9 @@ impl Link {
             agent_form: false,
             typing: false,
             last_typed: None,
+            facts: false,
+            words: None,
+            words_due: false,
             worktrees: false,
             worktree: None,
             opened_worktree: None,
@@ -717,6 +725,11 @@ impl Link {
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App) -> Shell {
         let mut shell = app.state_shell();
+        if !self.facts {
+            for tab in &mut shell.tabs {
+                tab.facts = None;
+            }
+        }
         if self.remote_docs {
             shell.remote = app
                 .state_remote_docs(&shell.tabs, self.reading.as_ref())
@@ -836,6 +849,9 @@ impl Link {
             return;
         }
         if watch.ranges.is_empty() {
+            if self.words.is_some_and(|(id, _)| id == watch.id) {
+                self.words = None;
+            }
             self.watched.remove(&watch.id);
             return;
         }
@@ -956,6 +972,7 @@ impl Link {
 
     pub fn resync(&mut self) {
         self.last_typed = None;
+        self.words = None;
         self.worktree = None;
         self.reviewers = None;
         self.resync = true;
@@ -1042,6 +1059,30 @@ impl Link {
     fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
         let origins = &shared.origins;
         let mut changes = Vec::new();
+        // Changes to another open chapter can change a paper's total even when
+        // this file hasn't changed. The editor caches by both revisions.
+        if let Some((id, words)) = &mut self.words {
+            if let Some((revision, total, paper)) = app.state_document_words(*id) {
+                let next = Words {
+                    serial: words.serial,
+                    revision,
+                    total,
+                    paper,
+                    selected: if revision == words.revision {
+                        words.selected
+                    } else {
+                        None
+                    },
+                };
+                if self.words_due || *words != next {
+                    changes.push(Change::Words(next));
+                    *words = next;
+                    self.words_due = false;
+                }
+            } else {
+                self.words = None;
+            }
+        }
         if let Some((id, text)) = self.multiple.as_mut().and_then(|m| m.copied.take()) {
             changes.push(Change::Copy { id, text });
         }
@@ -1275,6 +1316,23 @@ impl Link {
         // The person's own act in this window: a question it puts stands in front of one up.
         let bidden = app.bid(true);
         let result = match act.action.clone() {
+            Action::CountWords(spans) if self.facts => {
+                if self.watched.contains_key(&id) {
+                    let selected = app.state_selected_words(id, act.revision, spans.as_deref());
+                    self.words = Some((
+                        id,
+                        Words {
+                            serial: act.serial,
+                            revision: act.revision,
+                            selected,
+                            total: 0,
+                            paper: false,
+                        },
+                    ));
+                    self.words_due = true;
+                }
+                Ok(())
+            }
             Action::Typed { .. } if !self.typing => Err((
                 Outcome::Rejected,
                 "This workspace does not support grouped typing".into(),
@@ -1831,6 +1889,7 @@ impl Link {
             | Action::Setup(_)
             | Action::Settings(_)
             | Action::Worktree(_)
+            | Action::CountWords(_)
             | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }

@@ -5333,6 +5333,67 @@ fn a_state_windows_foot_has_the_frames_items_in_their_order() {
     );
 }
 
+/// A state window's foot says what the frame route's says of the file in front, before the
+/// caret's place: its lines, language, encoding and indent, or that its changes are tracked,
+/// and gives them up from the indent on where the row is short of room (#195).
+#[test]
+fn a_state_windows_foot_says_the_files_facts_as_the_frames_does() {
+    let facts = cellix_wire::state::Facts {
+        language: "Rust".into(),
+        tabs: false,
+        indent: 4,
+        final_newline: true,
+        tracking: false,
+        writing: false,
+    };
+    let mut f = with_foot();
+    // From a server before 1.89 there are none: the caret's place alone, as before.
+    let row = f.row(7);
+    assert!(
+        row.contains("Ln 1, Col 1") && !row.contains("UTF-8"),
+        "{row:?}"
+    );
+    f.replica.shell.tabs[0].facts = Some(facts.clone());
+    f.draw();
+    let row = f.row(7);
+    assert!(
+        row.contains("Spaces: 4   UTF-8   Rust   2 lines   Ln 1, Col 1"),
+        "the frame's details, in its order, the final newline's empty line uncounted: {row:?}"
+    );
+    // Tabs, and tracked changes in the indent's place.
+    f.replica.shell.tabs[0].facts = Some(cellix_wire::state::Facts {
+        tabs: true,
+        ..facts.clone()
+    });
+    f.draw();
+    assert!(f.row(7).contains("Tab Size: 4   UTF-8"), "{:?}", f.row(7));
+    f.replica.shell.tabs[0].facts = Some(cellix_wire::state::Facts {
+        tracking: true,
+        ..facts.clone()
+    });
+    f.draw();
+    let row = f.row(7);
+    assert!(
+        row.contains("Tracking changes   UTF-8") && !row.contains("Spaces"),
+        "{row:?}"
+    );
+    // Short of room, the indent goes first, then the encoding, and the caret's place stays.
+    let mut narrow = fixture("alpha\nbeta\n");
+    narrow.replica.shell.tabs[0].facts = Some(facts);
+    narrow.window.said = Some("Saved".into());
+    narrow.draw();
+    let row = narrow.row(7);
+    assert!(
+        row.contains("Saved") && row.contains("Ln 1, Col 1"),
+        "{row:?}"
+    );
+    assert!(!row.contains("Spaces"), "the indent gone first: {row:?}");
+    assert!(
+        row.contains("Rust   2 lines   Ln 1, Col 1"),
+        "what fits kept, from the caret's place: {row:?}"
+    );
+}
+
 #[test]
 fn the_foots_bell_says_where_what_waits_is_and_the_rest_say_what_they_lack() {
     let mut f = with_foot();

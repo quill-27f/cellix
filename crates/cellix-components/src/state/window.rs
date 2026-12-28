@@ -187,6 +187,7 @@ pub struct Window {
     epoch: u64,
     serial: u64,
     last_typed: Option<u64>,
+    words: Option<foot::Request>,
     pub chrome: Chrome,
     pub panes: Vec<Pane>,
     /// The side pane's programs this window shows (1.30), each in the area the layout gives
@@ -346,6 +347,7 @@ impl Window {
             epoch,
             serial: 0,
             last_typed: None,
+            words: None,
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
             programs: Vec::new(),
@@ -748,6 +750,13 @@ impl Window {
         self.take_worktree(applied);
         if applied.snapshot {
             self.last_typed = None;
+            self.words = None;
+        }
+        if let Some(words) = applied.words
+            && let Some(request) = &mut self.words
+            && request.serial == words.serial
+        {
+            request.answer = Some(words);
         }
         if applied.snapshot || self.over() != Some(Over::Review) {
             self.reviewers = None;
@@ -922,6 +931,7 @@ impl Window {
         }
         // After the watches, so the server has the file when its search comes.
         out.extend(self.follow_find(replica));
+        out.extend(self.watch_words(replica));
         out
     }
 
@@ -1217,8 +1227,9 @@ impl Window {
         }
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
-        let mut caret = String::new();
-        if active.is_some() && !page && !self.side.focused {
+        let mut details = Vec::new();
+        if let Some(id) = active.filter(|_| !page && !self.side.focused) {
+            let mut caret = String::new();
             let view = self.panes[self.focus].view();
             let (line, column) = view.caret;
             // An edit the server hasn't answered yet.
@@ -1230,6 +1241,8 @@ impl Window {
                 line + 1,
                 column.saturating_add(1)
             ));
+            details.push(caret);
+            details.extend(foot::facts(replica, id, self.words.as_ref()));
         }
         let mut said = Vec::new();
         let count;
@@ -1285,7 +1298,7 @@ impl Window {
             self.hits.clear();
             self.draw_inspection(replica, grid, measure);
             said.clear();
-            caret.clear();
+            details.clear();
         }
         // As the frame route's foot: the branch and the count of problems at its start, and
         // Workspaces, Compass, the bell, Settings and Quit at its end, by the same pixels.
@@ -1298,7 +1311,7 @@ impl Window {
         );
         let first = grid.painted_so_far();
         let from = self.draw_foot_start(look, replica, (y, to.0), grid);
-        (self.chrome).draw_status(look, (&said, &caret), (from, to), y, grid);
+        (self.chrome).draw_status(look, (&said, &details), (from, to), y, grid);
         self.draw_foot_end(look, replica, y, grid);
         self.foot_paint = (first, grid.painted_so_far());
         // Time behind a menu, another page or a question never counts towards

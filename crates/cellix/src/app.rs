@@ -36771,14 +36771,7 @@ impl App {
             let rope = editor.buffer.rope();
             let line = rope.char_to_line(head);
             let column = head - rope.line_to_char(line) + 1;
-            let language = editor
-                .buffer
-                .path()
-                .and_then(Registry::language_name)
-                .unwrap_or("Plain Text");
-            // A final newline ends the last line rather than starting another.
-            let ends_line = rope.len_chars() > 0 && rope.char(rope.len_chars() - 1) == '\n';
-            let trailing = usize::from(ends_line);
+            let trailing = usize::from(Self::ends_line(editor));
             let mode = match self.vim.as_ref().map(|v| v.mode) {
                 Some(VimMode::Normal) => "NORMAL",
                 Some(VimMode::Insert) => "INSERT",
@@ -36790,30 +36783,17 @@ impl App {
                     .trim_start()
                     .to_string(),
                 crate::lines_word(rope.len_lines().saturating_sub(trailing)),
-                match editor.dialect() {
-                    Dialect::Data(',') => "CSV".to_string(),
-                    Dialect::Data(_) => "TSV".to_string(),
-                    _ if editor.notebook.is_some() => "Notebook".to_string(),
-                    _ => language.to_string(),
-                },
+                Self::status_language(editor).into(),
                 "UTF-8".to_string(),
                 // A writer counts words, and has no use for indent width.
                 if editor.rendered {
-                    let others: Vec<&Editor> = self.editors.iter().collect();
-                    let (all, selected, paper) = editor.word_count(&others);
-                    // A paper over several files counts whole, and says so.
-                    let whole = if paper { " in the paper" } else { "" };
-                    // One is a word: the bar said "1 words".
-                    let noun = if all == 1 { "word" } else { "words" };
-                    let words = match selected {
-                        Some(selected) => format!("{selected} of {all} {noun}{whole}"),
-                        None => format!("{all} {noun}{whole}"),
-                    };
-                    if editor.tracking {
-                        format!("Tracking changes  {words}")
-                    } else {
-                        words
-                    }
+                    let (all, selected, paper) = editor.word_count(&self.editors);
+                    cellix_components::foot::word_label(
+                        all as u64,
+                        selected.map(|n| n as u64),
+                        paper,
+                        editor.tracking,
+                    )
                 } else if editor.tracking {
                     "Tracking changes".to_string()
                 } else {
@@ -37809,7 +37789,7 @@ impl App {
         Self::measured_status_span(self.view.measure.as_ref(), words)
     }
 
-    fn measured_status_span(measure: &dyn Measure, words: &str) -> u16 {
+    pub(crate) fn measured_status_span(measure: &dyn Measure, words: &str) -> u16 {
         if measure.in_cells() {
             words.chars().count() as u16
         } else {
@@ -37830,27 +37810,49 @@ impl App {
     /// columns it keeps, a file's details at their fullest, and the bell with a count of one
     /// figure after them. The machine's name and the button that quits are the bar's to count.
     pub(crate) fn status_full_room(&self) -> u16 {
+        Self::status_room_for(
+            self.view.measure.as_ref(),
+            self.quit_button().is_some(),
+            !self.view.desktop && !self.view.in_pane,
+            self.compass_cells(),
+            self.status_update().map_or(0, |(at, end)| end - at + 1),
+        )
+    }
+
+    /// The frame and state windows must choose the same number of rows before drawing.
+    /// Use cell widths for buttons even on pixel terminals so rounding cannot cause a resize loop.
+    pub(crate) fn status_room_for(
+        measure: &dyn Measure,
+        quit: bool,
+        framed: bool,
+        compass: Option<u16>,
+        update: u16,
+    ) -> u16 {
         let branch = 1 + 2 + 4 + 1 + 1;
-        let text = Self::status_text_room(self.view.measure.as_ref());
+        let text = Self::status_text_room(measure);
         let bell = 1 + BELL_WIDTH + 2;
-        // The items at the bar's end by the cells they take on the cell tier, on every tier:
-        // placed by pixels their cells move with the measure and a fraction's rounding, and
-        // the window, which shares the bar's row only while all of this fits, gave a shell
-        // two sizes for one change of the interface's size.
-        // Settings, after the bell.
-        let settings = self.quit_button().map_or(0, |_| SETTINGS_WIDTH + 1);
-        // Compass's item, when anything is tracked, as it is now: its count changes only as
-        // what needs the person does.
-        let compass = self.compass_cells().map_or(0, |width| width + 1);
-        // And the button that opens the layer on every workspace.
-        let workspaces = if self.view.desktop || self.view.in_pane {
-            0
-        } else {
-            BELL_WIDTH + 1
-        };
-        // And the offer to restart for a newer Cellix, while there is one.
-        let update = self.status_update().map_or(0, |(at, end)| end - at + 1);
+        let settings = if quit { SETTINGS_WIDTH + 1 } else { 0 };
+        let workspaces = if framed { BELL_WIDTH + 1 } else { 0 };
+        let compass = compass.map_or(0, |width| width + 1);
         branch + text + WAIT_ROOM + 3 + bell + settings + compass + workspaces + update
+    }
+
+    fn status_language(editor: &Editor) -> &'static str {
+        match editor.dialect() {
+            Dialect::Data(',') => "CSV",
+            Dialect::Data(_) => "TSV",
+            _ if editor.notebook.is_some() => "Notebook",
+            _ => editor
+                .buffer
+                .path()
+                .and_then(Registry::language_name)
+                .unwrap_or("Plain Text"),
+        }
+    }
+
+    fn ends_line(editor: &Editor) -> bool {
+        let rope = editor.buffer.rope();
+        rope.len_chars() > 0 && rope.char(rope.len_chars() - 1) == '\n'
     }
 
     /// Where the status bar's own words start: a column in, or after the workspaces where

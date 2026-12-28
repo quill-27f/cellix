@@ -839,3 +839,12 @@ pub fn problems_spot(at: u16, (count, errors): (usize, bool)) -> (u16, u16) {
     let mark = if errors { "⊗" } else { "⚠" };
     (at, at + format!("{mark} {count}  ").chars().count() as u16)
 }
+
+/// Prose counts share one label across frame and state windows.
+pub fn word_label(total: u64, selected: Option<u64>, paper: bool, tracking: bool) -> String {
+    let noun = if total == 1 { "word" } else { "words" };
+    let whole = if paper { " in the paper" } else { "" };
+    let prefix = if tracking { "Tracking changes  " } else { "" };
+    let selection = selected.map_or_else(String::new, |n| format!("{n} of "));
+    format!("{prefix}{selection}{total} {noun}{whole}")
+}

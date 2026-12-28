@@ -105,7 +105,8 @@ pub const MAJOR: u16 = 1;
 /// 1.86 offers installed reviewers to the window asking for a review.
 /// 1.87 creates a worktree from a window-local branch draft.
 /// 1.88 links adjacent typed characters for word-at-a-time Undo.
-pub const MINOR: u16 = 88;
+/// 1.89 gives a window the details of each file for its status bar.
+pub const MINOR: u16 = 89;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

@@ -963,24 +963,24 @@ mod route_tests {
         let mut app = App::new(root.clone(), (100, 30));
         app.route.set(false);
         app.open(&root.join("notes.txt")).unwrap();
-        // Only the App's own frame has the file's details on the bar (#195) beside the
-        // Explorer's row for the file. Quit was the mark until a state window's foot had it
-        // too (#153).
-        let frame_only = |screen: &str| screen.contains("UTF-8") && screen.contains("▪ notes.txt");
+        let details = |screen: &str| screen.contains("UTF-8") && screen.contains("▪ notes.txt");
         let frame = screen(&app);
-        assert!(frame_only(&frame), "{frame}");
+        assert!(details(&frame) && frame.contains("Ln 1, Col 1"), "{frame}");
+        assert!(app.route.window(|w| w.active()).is_none());
 
         app.route.set(true);
         let state = screen(&app);
         assert!(
-            !frame_only(&state),
-            "a frame-only assertion holds on the state route:\n{state}"
-        );
-        assert!(
-            state.contains("1  one") && state.contains("Ln 1, Col 1"),
+            details(&state) && state.contains("1  one") && state.contains("Ln 1, Col 1"),
             "{state}"
         );
-
+        // Both routes show file details now (#195). A caret move in the state
+        // window changes only its own view, even as the file is shared.
+        let down = Event::Key(KeyEvent::plain(cellix_input::Key::Down));
+        app.handle(down.clone());
+        let moved = screen(&app);
+        assert!(moved.contains("Ln 2, Col 1"), "{moved}");
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Up)));
         app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Char('x'))));
         let tab = app
             .state_shell()
@@ -995,11 +995,19 @@ mod route_tests {
             typed.contains("1  xone") && typed.contains("Ln 1, Col 2"),
             "{typed}"
         );
-        assert!(!frame_only(&typed), "{typed}");
+        assert!(details(&typed), "{typed}");
+        assert_eq!(app.route.window(|w| w.active()), Some(Some(tab)));
+        app.handle(down);
+        let moved = screen(&app);
+        assert!(moved.contains("Ln 2, Col 2"), "{moved}");
 
         // Back on frames, the same App draws itself, with the edit the window sent.
         app.route.set(false);
         let back = screen(&app);
-        assert!(frame_only(&back) && back.contains("xone"), "{back}");
+        assert!(
+            details(&back) && back.contains("xone") && back.contains("Ln 1, Col"),
+            "{back}"
+        );
+        assert!(app.route.window(|w| w.active()).is_none());
     }
 }

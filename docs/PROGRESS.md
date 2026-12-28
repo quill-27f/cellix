@@ -11136,3 +11136,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - Reproduced single-character Undo with a paste, cursor movement and two windows. On wire 1.88 a typed character can name the previous keystroke. Join only in the same connection at the same document revision and adjacent byte after rebasing. Saved text, a paste and a caret move keep their boundaries. Older peers keep ordinary edits.
 - Both regressions now pass. Check each restored word and space on both routes in the refused-quit test, including five further Undo attempts beyond the saved text. Redo, multibyte text, 120 window checks, Clippy and all 109 opt-in remote scenarios passed. Next is the state status bar (#195).
 - Full verify caught a simulated pre-1.50 client using the newest editor after advertising the older Hello. Bound that fixture's outbound input to the same minor. Added Typed to the attempts to edit a file hidden by another page. All 29 hidden-page and typing checks passed.
+
+## 2026-12-28 · File details and prose counts in the status bar (#195, #220)
+
+- Adapted the unfinished file facts to wire 1.89. The two routes share language names, newline rules, word labels and the width threshold for giving workspaces their own row. Older windows still receive the original shell.
+- Each window follows its own selection. The server counts prose with the frame editor's cache, including unsaved edits in other chapters. A selection can extend beyond the lines loaded in the window. Only its positions cross the wire.
+- The inherited indentation fixture assumed a tab in the text configured the editor. It now sets tab style and width through EditorConfig. Six new regressions, 15 wire checks, Clippy and all 109 remote state scenarios passed.
+- Reviewed 16 distinct headless scenes. Replaced an unreliable terminal Select All step with Shift+End on the first heading and fixed a tour variable collision. Both routes show 1 of 4 words. Accepted only four marks at the intentional selection edges. The frame Review footer remains tracked under #435.
+- Full verification found an obsolete route check that identified frames by the UTF-8 label. The harness now requires it on both routes, checks the active state tab and moves the state caret to line two. The frame keeps its caret on line one and shows the shared edit. Both route tests passed.
+- Next up is diagnostic severity and underlining in state windows (#446). Release hand checks are still ahead.

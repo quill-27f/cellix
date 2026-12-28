@@ -28399,5 +28399,47 @@
     "title": "Only a supporting workspace receives linked keystrokes, with a paste always separate (#456)",
     "test": "a_state_window_links_only_typed_letters_on_a_supporting_connection",
     "passes": true
+  },
+  {
+    "id": "state-status-file",
+    "milestone": 17,
+    "title": "A state workspace shares indentation, language and tracking with supporting clients (#195)",
+    "test": "a_state_windows_shell_says_each_files_facts",
+    "passes": true
+  },
+  {
+    "id": "state-status-details",
+    "milestone": 17,
+    "title": "The state status bar fits file details around the caret and notices (#195)",
+    "test": "a_state_windows_foot_says_the_files_facts_as_the_frames_does",
+    "passes": true
+  },
+  {
+    "id": "state-status-two-rows",
+    "milestone": 17,
+    "title": "Frame and state windows reserve the same width for the workspace bar (#195)",
+    "test": "a_state_window_reserves_the_same_status_rows_as_a_frame",
+    "passes": true
+  },
+  {
+    "id": "state-status-words",
+    "milestone": 17,
+    "title": "Each window counts its own selected prose and ignores Markdown code (#195)",
+    "test": "state_word_counts_follow_each_windows_selection_and_ignore_markdown_code",
+    "passes": true
+  },
+  {
+    "id": "state-status-distant",
+    "milestone": 17,
+    "title": "Selections beyond the lines held by the window count too (#195)",
+    "test": "state_word_counts_include_selections_outside_the_window_cache",
+    "passes": true
+  },
+  {
+    "id": "state-status-paper",
+    "milestone": 17,
+    "title": "A paper's word count includes unsaved changes in other chapters (#195)",
+    "test": "state_word_counts_follow_unsaved_edits_to_other_chapters",
+    "passes": true
   }
 ]

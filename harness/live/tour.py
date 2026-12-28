@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 968 if CELLS else 992
+SCENES_IN_ALL = 972 if CELLS else 996
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6984,6 +6984,19 @@ with scene_home.tour_root(binary) as made:
             shoot(name, go_to_line, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-go-to-line", go_to_line, CODE_FILE, env=in_shell(cache))
+    # File details (#195). Select the first heading before the body, on both routes.
+    for route in ("state", "frame"):
+        for heading in (False, True):
+            with tempfile.TemporaryDirectory(prefix="cx") as cache:
+                word_env = in_shell(cache)
+                if route == "state":
+                    word_env["CELLIX_STATE"] = "on"
+                word_steps = [["until", "4 words"], ["wait", 0.5]]
+                if heading:
+                    word_steps += [["keys", "\x1b[1;2F"], ["until", "1 of 4 words"]]
+                shoot(f"108-{route}-words" + ("-selected" if heading else ""),
+                      [*word_steps, ["wait", 0.4]], "docs/PLAN.md", env=word_env, size="160x36",
+                      expect="1 of 4 words" if heading else "4 words")
     # Review (#134): the title row says what the diff is compared with, and one with nothing to
     # show is a page that says so, on the state route as on frames, at three widths.
     review = [["until", "VecDeque"], ["wait", 0.3], ["keys", CTRL("g")]]
