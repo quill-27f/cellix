@@ -29,6 +29,22 @@ impl threads::Docs for Shown {
     }
 }
 
+/// A new layout can put another comment's controls at exactly the same
+/// coordinates. Drawing a back buffer alone does not authorize a click.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Picture {
+    revision: u64,
+    file: Option<String>,
+    pane: Rect,
+    top: usize,
+    sort: Sort,
+    resolved: bool,
+    kind: Option<&'static str>,
+    lit: Option<u32>,
+    changes: Option<u32>,
+    writing: bool,
+}
+
 #[derive(Default, Debug)]
 pub(super) struct Part {
     markdown: Option<&'static dyn crate::markdown::Markdown>,
@@ -63,7 +79,9 @@ pub(super) struct Part {
     lit: Option<u32>,
     pub(super) target: Option<(u32, u64)>,
     pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,
-    drawn: Option<(u64, Option<String>, Rect)>,
+    drawn: Option<Picture>,
+    presented: Option<Picture>,
+    pub(super) drew: bool,
 }
 
 fn output(t: &Thread) -> bool {
@@ -85,6 +103,34 @@ fn panel(area: SideArea) -> Rect {
 }
 
 impl Part {
+    fn picture(&self, shown: &Shown, file: Option<String>, pane: Rect) -> Picture {
+        Picture {
+            revision: shown.revision,
+            file,
+            pane,
+            top: self.top,
+            sort: self.order(shown),
+            resolved: self.resolved,
+            kind: self.kind,
+            lit: self.lit,
+            changes: self.changes,
+            writing: self.writing.is_some(),
+        }
+    }
+
+    pub(super) fn presented(&mut self) {
+        if self.drew {
+            self.presented.clone_from(&self.drawn);
+        } else {
+            self.unseen();
+        }
+    }
+
+    pub(super) fn unseen(&mut self) {
+        self.presented = None;
+        self.drew = false;
+    }
+
     /// An upload belongs to one opening of a draft, including the exact selection.
     pub(super) fn picture_target(&self, shown: &Shown) -> Option<(u64, u64, (usize, usize))> {
         let writing = self.writing.as_ref()?;
@@ -275,6 +321,7 @@ impl Window {
         self.comments.words = None;
         self.side.close(Panel::Comments, &replica.shell.programs);
         self.comments.drawn = None;
+        self.comments.unseen();
     }
 
     pub(super) fn order_comments(&mut self, sort: Sort) {
@@ -326,7 +373,7 @@ impl Window {
             .comments
             .drawn
             .as_ref()
-            .is_some_and(|(_, old, _)| old != &file)
+            .is_some_and(|old| old.file != file)
         {
             self.comments.top = 0;
             self.comments.lit = self.comments.lit.filter(|id| {
@@ -367,7 +414,8 @@ impl Window {
         self.comments.last = last;
         self.comments.reveal = false;
         self.comments.top = top;
-        self.comments.drawn = Some((shown.revision, file, pane));
+        self.comments.drawn = Some(self.comments.picture(shown, file, pane));
+        self.comments.drew = true;
     }
 
     fn sort_menu(
@@ -713,7 +761,7 @@ impl Window {
             .comments
             .drawn
             .as_ref()
-            .is_some_and(|(rev, ..)| *rev == shown.revision)
+            .is_some_and(|picture| picture.revision == shown.revision)
         {
             return Vec::new();
         }
@@ -796,14 +844,9 @@ impl Window {
         };
         let pane = panel(area);
         let file = path(self, replica);
-        if !self
-            .comments
-            .drawn
-            .as_ref()
-            .is_some_and(|(revision, path, rect)| {
-                *revision == shown.revision && path == &file && *rect == pane
-            })
-        {
+        let current = self.comments.picture(shown, file.clone(), pane);
+        if self.comments.presented.as_ref() != Some(&current) {
+            self.said = Some("Comments changed. Check the card and press again.".into());
             return Vec::new();
         }
         let (press, button, menu, batch) = self.comments.with_list(

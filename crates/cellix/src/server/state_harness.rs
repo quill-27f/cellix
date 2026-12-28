@@ -60,6 +60,8 @@ pub(crate) struct StateClient {
     pub(crate) said: Vec<ServerMsg>,
     /// Batches not to apply, to stand for one lost.
     pub(crate) drop_next: bool,
+    /// Draw into the back buffer without presenting it to the person.
+    pub(crate) hold_picture: bool,
     /// Bytes each way as the wire frames them, plain and as a remote link sends them, each
     /// direction with its own stream.
     pub(crate) up: [usize; 2],
@@ -160,6 +162,7 @@ impl StateClient {
             copied: Vec::new(),
             said: Vec::new(),
             drop_next: false,
+            hold_picture: false,
             up: [0; 2],
             down: [0; 2],
             largest: 0,
@@ -245,6 +248,9 @@ impl StateClient {
     fn draw(&mut self) {
         let cells: std::rc::Rc<dyn cellix_render::Measure> = std::rc::Rc::new(CellMeasure);
         self.state.draw(&mut self.grid, &cells);
+        if self.hold_picture {
+            return;
+        }
         let read = cellix_components::state::window::QUESTION_WAIT;
         let now = Instant::now();
         self.state
@@ -497,12 +503,20 @@ fn route_from_env() -> bool {
 #[derive(Default)]
 pub(crate) struct RouteCell {
     on: bool,
+    pub(crate) hold_picture: bool,
     /// The route is taking a turn: what the App does meanwhile is the server's own.
     busy: std::cell::Cell<bool>,
     route: std::cell::RefCell<Option<Box<Route>>>,
 }
 
 impl RouteCell {
+    pub(crate) fn present_picture(&mut self) {
+        self.hold_picture = false;
+        if let Some(route) = self.route.get_mut() {
+            route.client.presented();
+        }
+    }
+
     /// Observe the pane actually used by an App test. None on the frame route.
     pub(crate) fn window<T>(
         &self,
@@ -570,7 +584,7 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     route.draw(app, grid);
     // Only the test's visible grid presents the question. The scratch
     // draws before an input cannot arm an unseen confirmation.
-    if grid.width() >= app.size().0 && grid.height() >= app.size().1 {
+    if !cell.hold_picture && grid.width() >= app.size().0 && grid.height() >= app.size().1 {
         route.client.presented_at(Instant::now());
     }
     cell.busy.set(false);
@@ -727,7 +741,10 @@ impl Route {
             let acts = std::mem::take(&mut self.acts);
             let acted = !acts.is_empty();
             for act in acts {
+                let view = app.test_state_view();
+                let was = app.stand_for(view, Some(self.link.behalf()));
                 self.link.act(app, &mut self.shared, act);
+                app.stand_for(view, was);
             }
             if !moved && !acted {
                 break;

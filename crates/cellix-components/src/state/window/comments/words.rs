@@ -165,7 +165,9 @@ impl Window {
         };
         let pane = panel(area);
         let file = path(self, replica);
-        if self.comments.drawn.as_ref() != Some(&(shown.revision, file.clone(), pane)) {
+        if self.comments.presented.as_ref()
+            != Some(&self.comments.picture(shown, file.clone(), pane))
+        {
             return;
         }
         let top = self.comments.top;

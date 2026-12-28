@@ -28196,5 +28196,12 @@
     "title": "Save and Cancel appear under the edited reply and leave later replies alone (#451)",
     "test": "save_and_cancel_sit_under_the_reply_being_edited_before_later_replies",
     "passes": true
+  },
+  {
+    "id": "remote-state-presented-card",
+    "milestone": 17,
+    "title": "Post Reply waits until the updated card is visible and the reviewer presses again (#451)",
+    "test": "post_reply_waits_for_the_replacement_card_to_reach_the_screen",
+    "passes": true
   }
 ]

@@ -3304,7 +3304,7 @@ fn undo_leaves_what_someone_else_resolved_or_reopened_since() {
     let (dir, mut app) = commented(ASKED);
     let id = app.threads[0].id;
     let said = |app: &App| app.message.borrow().to_string();
-    app.thread_hit(crate::threads::Hit::Resolve(id));
+    press_on_card(&mut app, ASKED, "Resolve");
     app.threads[0].resolved = false;
     ctrl_z(&mut app);
     assert!(!app.threads[0].resolved);
@@ -3315,7 +3315,7 @@ fn undo_leaves_what_someone_else_resolved_or_reopened_since() {
     );
 
     // Approved with its plan, it stays settled.
-    app.thread_hit(crate::threads::Hit::Resolve(id));
+    press_on_card(&mut app, ASKED, "Resolve");
     app.settle_plan_threads(&dir.path().join("plan.md"), None, &[id]);
     ctrl_z(&mut app);
     assert!(app.threads[0].resolved);
@@ -4802,13 +4802,22 @@ fn a_press_on_a_card_waits_until_its_set_is_shown() {
             its.at += 1000;
         });
         app.client_windows = served;
+        app.route.hold_picture = served;
         app.tick();
         assert_ne!(app.tick_mark(), mark, "the new cards are drawn");
 
         let nothing = |app: &App| {
             assert!(app.remote.posts.is_empty(), "served: {served}");
             assert_eq!(state_of(app, "Draft B"), Some(Sent::Draft));
-            assert!(app.wants_frame());
+            if app.route.enabled() {
+                assert!(
+                    edit_notice(app).contains("Comments changed"),
+                    "{}",
+                    edit_notice(app)
+                );
+            } else {
+                assert!(app.wants_frame());
+            }
         };
         click(&mut app, x + 1, y);
         nothing(&app);
@@ -4819,6 +4828,7 @@ fn a_press_on_a_card_waits_until_its_set_is_shown() {
             nothing(&app);
             let number = app.view.draws.borrow().number();
             app.draw_shown(app.views.current, number);
+            app.route.present_picture();
         }
         click(&mut app, x + 1, y);
         assert_eq!(app.remote.posts.len(), 1, "served: {served}");

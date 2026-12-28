@@ -44,6 +44,13 @@ impl App {
         true
     }
 
+    /// App route tests act in the current view through the same link as a
+    /// connected client. Keep its keyboard ownership separate from the frame.
+    #[cfg(test)]
+    pub(crate) fn test_state_view(&self) -> ViewId {
+        self.views.current
+    }
+
     /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
     /// where that's None. Gives what it stood for before, to put back.
     pub(crate) fn stand_for(&mut self, view: ViewId, behalf: Option<Behalf>) -> Option<Behalf> {

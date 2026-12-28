@@ -629,3 +629,56 @@ fn a_state_edit_survives_a_failed_post_but_not_an_identical_replacement_reply() 
         assert_eq!(runs(dir.path()), 1);
     }
 }
+
+#[test]
+fn post_reply_waits_for_the_replacement_card_to_reach_the_screen() {
+    let (dir, mut core, mut a) = with_reply();
+    let mut b = second_reader(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let button = find(&a.grid, "Post Reply");
+    a.hold_picture = true;
+    point_at_reply(&mut b);
+    press_word(&mut b, "Edit");
+    b.key(WireKey::Char('a'), true);
+    b.typed("Different question");
+    b.key(WireKey::Enter, false);
+    wait_for(&mut core, &mut a, "Different question");
+    assert_eq!(find(&a.grid, "Post Reply"), button);
+    answers(dir.path(), 2, &printed(r#"{"id":"checked-43"}"#));
+    press_word(&mut a, "Post Reply");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(core.app().remote.posts.is_empty());
+    assert!(
+        core.app().threads[0]
+            .replies
+            .last()
+            .unwrap()
+            .remote
+            .as_ref()
+            .unwrap()
+            .unposted()
+    );
+    assert_eq!(runs(dir.path()), 1);
+    assert!(
+        a.grid.text().contains("Comments changed"),
+        "{}",
+        a.grid.text()
+    );
+    a.hold_picture = false;
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Post Reply");
+    wait_for(&mut core, &mut a, "Posted");
+    assert_eq!(runs(dir.path()), 2);
+    assert!(given(dir.path(), 2).1.contains("Different question"));
+    assert_eq!(
+        core.app().threads[0]
+            .replies
+            .last()
+            .unwrap()
+            .remote
+            .as_ref()
+            .unwrap()
+            .id,
+        "checked-43"
+    );
+}

@@ -991,6 +991,7 @@ impl Window {
     /// Draws the window into `grid`, at the window's size, in its theme and with the client's
     /// `measure`, and keeps where presses land.
     pub fn draw(&mut self, replica: &Replica, grid: &mut Grid, measure: &dyn Measure) {
+        self.comments.drew = false;
         let theme = self.theme;
         let look = Look {
             theme: &theme,
@@ -1404,6 +1405,7 @@ impl Window {
 
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.comments.presented();
         self.asking.presented(now);
         self.plan.presented(now);
         if let Some(part) = &mut self.setup {
@@ -1418,6 +1420,7 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        self.comments.unseen();
         self.asking.unseen();
         self.plan.unseen();
         if let Some(part) = &mut self.setup {
