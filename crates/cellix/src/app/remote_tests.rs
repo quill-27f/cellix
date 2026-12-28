@@ -4578,6 +4578,17 @@ fn a_question_about_a_comment_is_never_answered_on_another_sets() {
     assert_eq!(texts(&app), ["Another set's"], "deleted by an old answer");
 }
 
+fn assert_detached(app: &App) {
+    let grid = screen(app);
+    let thread = app
+        .route
+        .window(|w| w.comment_draft_thread())
+        .unwrap_or_else(|| app.dock.draft.as_ref().expect("the words are gone").thread);
+    assert_eq!(thread, None);
+    assert_eq!(draft_words(app).unwrap().trim(), "Half written");
+    assert!(grid.text().contains("Half written"), "{}", grid.text());
+}
+
 /// Nothing is taken in while something is being written. Sent, it finds the file changed and
 /// asks; with theirs taken, what's being written on a comment that's gone stays in its box and
 /// goes as a new comment (codex-review).
@@ -4588,7 +4599,19 @@ fn words_being_written_outlast_a_change_of_the_comments() {
         let (dir, mut app) = commented(ASKED);
         app.tick();
         let id = app.threads[0].id;
-        app.thread_hit(hit(id));
+        if app.route.enabled() {
+            numbered_card(
+                &mut app,
+                id,
+                if matches!(hit(id), ThreadHit::Reply(_)) {
+                    "Reply"
+                } else {
+                    "Edit"
+                },
+            );
+        } else {
+            app.thread_hit(hit(id));
+        }
         app.handle(Event::Key(KeyEvent::ctrl('a')));
         typed(&mut app, "Half written");
         replaced(&dir, &app);
@@ -4596,8 +4619,7 @@ fn words_being_written_outlast_a_change_of_the_comments() {
         assert_eq!(texts(&app), [ASKED]);
         let (theirs, file) = cellix_review::threads::read(dir.path());
         app.take_threads(theirs.unwrap(), file);
-        let draft = app.dock.draft.as_ref().unwrap();
-        assert_eq!((draft.text.trim(), draft.thread), ("Half written", None));
+        assert_detached(&app);
         assert_eq!(texts(&app), ["Another set's"]);
         key(&mut app, Key::Enter);
         assert_eq!(texts(&app), ["Another set's", "Half written"]);
@@ -5565,16 +5587,27 @@ fn words_written_on_a_comment_that_went_stay_in_the_box() {
         let (_dir, mut app) = commented(ASKED);
         let id = app.threads[0].id;
         let quote = app.threads[0].quote.clone();
-        app.thread_hit(hit(id));
+        if app.route.enabled() {
+            numbered_card(
+                &mut app,
+                id,
+                if matches!(hit(id), ThreadHit::Reply(_)) {
+                    "Reply"
+                } else {
+                    "Edit"
+                },
+            );
+        } else {
+            app.thread_hit(hit(id));
+        }
         app.handle(Event::Key(KeyEvent::ctrl('a')));
         typed(&mut app, "Half written");
         app.threads.clear();
         app.save_threads();
         key(&mut app, Key::Enter);
         assert!(app.threads.is_empty());
-        let draft = app.dock.draft.as_ref().expect("the words are gone");
-        assert_eq!((draft.text.trim(), draft.thread), ("Half written", None));
-        let said = app.message.borrow().to_string();
+        assert_detached(&app);
+        let said = edit_notice(&app);
         assert!(said.contains("Your words are still here"), "{said}");
         key(&mut app, Key::Enter);
         assert_eq!(texts(&app), ["Half written"]);

@@ -648,7 +648,11 @@ impl Window {
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
         if let Some(writing) = self.comments.writing.as_mut() {
-            writing.follow_source(replica);
+            let detached = writing.detached();
+            writing.follow_source(replica, self.comments.draft_number);
+            if !detached && writing.detached() {
+                self.comments.reveal = true;
+            }
         }
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         self.take_machines(replica, applied);

@@ -21,6 +21,7 @@ fn fixed(card: &Card, mode: Write) -> Option<&Remote> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
+    Detached(u64),
     Card(Box<Card>, Write),
     File {
         id: u64,
@@ -42,11 +43,21 @@ impl Writing {
     pub(super) fn original(&self) -> Option<&Card> {
         match &self.source {
             Source::Card(card, _) => Some(card),
-            Source::File { .. } => None,
+            Source::File { .. } | Source::Detached(_) => None,
         }
     }
 
-    pub(in crate::state::window) fn follow_source(&mut self, replica: &Replica) {
+    pub(in crate::state::window) fn follow_source(&mut self, replica: &Replica, number: u64) {
+        if !self.stale
+            && let Source::Card(card, _) = &self.source
+            && replica.comments.as_ref().and_then(|s| s.checks.detached) == Some(number)
+        {
+            self.draft.thread = None;
+            self.draft.reply = None;
+            self.draft.editing = false;
+            self.draft.use_anchor(&card.thread);
+            self.source = Source::Detached(number);
+        }
         // Only the server knows whether identical replies are still the
         // originals. Never follow a replacement, a reconnect or a changed set.
         if !self.stale
@@ -68,6 +79,10 @@ impl Writing {
                     .iter()
                     .any(|t| t.id == id && t.path == self.draft.file);
         }
+    }
+
+    pub(in crate::state::window) fn detached(&self) -> bool {
+        matches!(self.source, Source::Detached(_))
     }
 
     pub(super) fn hint(&self, shown: &Shown) -> Option<&'static str> {
@@ -110,6 +125,7 @@ impl Writing {
 
     fn current(&self, shown: &Shown) -> bool {
         !self.stale
+            && !matches!(self.source, Source::Detached(number) if shown.checks.detached != Some(number))
             && self.original().is_none_or(|card| {
                 shown
                     .card(card.thread.id)
@@ -192,10 +208,16 @@ impl Window {
         Vec::new()
     }
 
-    pub(crate) fn begin_comment(&mut self, replica: &Replica, id: u32, revision: u64, mode: Write) {
+    pub(crate) fn begin_comment(
+        &mut self,
+        replica: &Replica,
+        id: u32,
+        revision: u64,
+        mode: Write,
+    ) -> Vec<Out> {
         if replica.minor < cellix_wire::comments::WRITE_SINCE {
             self.said = Some("Update Cellix to write replies here".into());
-            return;
+            return Vec::new();
         }
         let Some(card) = replica
             .comments
@@ -204,7 +226,7 @@ impl Window {
             .filter(|card| card.revision == revision)
         else {
             self.said = Some("That comment has changed. Check it again".into());
-            return;
+            return Vec::new();
         };
         if let Some(remote) = fixed(card, mode) {
             self.said = Some(
@@ -220,11 +242,11 @@ impl Window {
                 }
                 .into(),
             );
-            return;
+            return Vec::new();
         }
         let Some(draft) = Draft::on_card(&card.thread, mode) else {
             self.said = Some("These words can't be edited".into());
-            return;
+            return Vec::new();
         };
         self.side.focused = true;
         self.comments.lit = Some(id);
@@ -237,6 +259,45 @@ impl Window {
             pending: None,
             stale: false,
         });
+        if replica.minor >= cellix_wire::comments::DRAFT_SINCE {
+            return self.draft_action(
+                id,
+                revision,
+                cellix_wire::comments::Press::BeginDraft(self.comments.draft_number),
+            );
+        }
+        Vec::new()
+    }
+
+    fn draft_action(
+        &mut self,
+        thread: u32,
+        revision: u64,
+        press: cellix_wire::comments::Press,
+    ) -> Vec<Out> {
+        self.serial += 1;
+        vec![self.send(
+            cellix_wire::state::COMMENTS,
+            revision,
+            cellix_wire::state::Action::Comment { thread, press },
+        )]
+    }
+
+    fn cancel_writing(&mut self, replica: &Replica) -> Vec<Out> {
+        let held = self
+            .comments
+            .writing
+            .as_ref()
+            .is_some_and(|w| !matches!(w.source, Source::File { .. }));
+        self.stop_writing();
+        if held && replica.minor >= cellix_wire::comments::DRAFT_SINCE {
+            return self.draft_action(
+                0,
+                0,
+                cellix_wire::comments::Press::CancelDraft(self.comments.draft_number),
+            );
+        }
+        Vec::new()
     }
 
     fn stop_writing(&mut self) {
@@ -288,6 +349,28 @@ impl Window {
             return Vec::new();
         }
         let out = match &writing.source {
+            Source::Detached(number) => {
+                // A key read before the window showed the detached draft
+                // still belonged to the vanished comment.
+                if !self
+                    .comments
+                    .presented
+                    .as_ref()
+                    .is_some_and(|p| p.writing && p.revision == shown.revision)
+                {
+                    self.said = Some(
+                        "Your words are still here. Check the new comment and press Enter again."
+                            .into(),
+                    );
+                    return Vec::new();
+                }
+                let press = cellix_wire::comments::Press::SaveDetached {
+                    draft: *number,
+                    text: text.clone(),
+                    kind: writing.draft.kind.clone(),
+                };
+                self.draft_action(0, shown.revision, press)
+            }
             Source::Card(card, mode) => {
                 let press = cellix_wire::comments::Press::Write {
                     mode: *mode,
@@ -384,7 +467,7 @@ impl Window {
             self.side.show(Panel::Comments, true);
         }
         match input {
-            Input::Key { key: Key::Esc, .. } => self.stop_writing(),
+            Input::Key { key: Key::Esc, .. } => return self.cancel_writing(replica),
             Input::Key {
                 key: Key::Enter,
                 mods,
@@ -503,7 +586,7 @@ impl Window {
                         return self.press_comment(replica, area, measure, (*x, *y), mods.shift);
                     }
                     Some(Press::Send) => return self.send_comment(replica),
-                    Some(Press::Cancel) => self.stop_writing(),
+                    Some(Press::Cancel) => return self.cancel_writing(replica),
                     Some(Press::DraftKind(kind)) => {
                         let draft = &mut self.comments.writing.as_mut().unwrap().draft;
                         draft.kind = if draft.kind == kind {

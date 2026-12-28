@@ -65,7 +65,7 @@ impl App {
         Ok(())
     }
 
-    fn state_current_comment(&self, seen: &Thread) -> Result<&Thread, String> {
+    pub(crate) fn state_current_comment(&self, seen: &Thread) -> Result<&Thread, String> {
         use cellix_wire::comments::body;
         let stale = "That comment has changed. Check it again";
         let id = seen.id;
@@ -174,7 +174,10 @@ impl App {
         let id = seen.id;
         let current = self.state_current_comment(seen)?;
         match press {
-            Press::ChooseComments => return Err(stale.into()),
+            Press::ChooseComments
+            | Press::BeginDraft(_)
+            | Press::CancelDraft(_)
+            | Press::SaveDetached { .. } => return Err(stale.into()),
             Press::Post { document, reply } => {
                 return self.state_post_comment(id, &document, reply.map(|n| n as usize));
             }
@@ -379,6 +382,46 @@ impl App {
             .collect()
     }
 
+    /// Delay automatic file replacement as the frame pane does. The server
+    /// holds no unpublished text, and a disconnected client cannot block refresh.
+    pub(crate) fn hold_state_draft(&mut self) -> std::sync::Arc<()> {
+        self.state_drafts.retain(|d| d.strong_count() != 0);
+        let hold = std::sync::Arc::new(());
+        self.state_drafts.push(std::sync::Arc::downgrade(&hold));
+        hold
+    }
+
+    pub(crate) fn state_card_missing(&self, id: u32) -> bool {
+        !self.threads.iter().any(|t| t.id == id)
+    }
+
+    pub(crate) fn state_detached_comment(
+        &mut self,
+        original: &Thread,
+        text: String,
+        kind: String,
+    ) -> Result<(), String> {
+        // A plan's notes apply to a particular request, never its successor.
+        if original.for_plan || self.request_on(&original.file).is_some() {
+            return Err("The plan changed. Copy your words before leaving".into());
+        }
+        if text.trim().is_empty()
+            || text.len() > 1024 * 1024
+            || !(kind.is_empty()
+                || kind == original.kind
+                || threads::KINDS.contains(&kind.as_str()))
+        {
+            return Err("Check the comment text and category".into());
+        }
+        let mut draft = Draft::on_file(String::new(), 0, String::new());
+        draft.use_anchor(original);
+        draft.code = Dialect::of(Path::new(&original.file)).is_none();
+        draft.kind = kind;
+        draft.text.set(text);
+        self.write_draft(draft, None, None);
+        Ok(())
+    }
+
     pub(crate) fn state_threads_set(&self) -> u64 {
         self.threads_set
     }
@@ -446,6 +489,7 @@ impl App {
             asking: self.pending_ask,
         };
         let checks = Checks {
+            detached: None,
             warning: self.state_comment_warning(),
             suggestions: Vec::new(),
             validate: checks_of(&self.checks.validate),

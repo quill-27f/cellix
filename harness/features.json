@@ -28238,5 +28238,19 @@
     "title": "Save Mine at 64 columns restores the reply and preserves the unreadable file (#449)",
     "test": "the_state_backup_path_survives_a_narrow_window_and_save_mine_restores_the_reply",
     "passes": true
+  },
+  {
+    "id": "state-deleted-card-draft",
+    "milestone": 17,
+    "title": "Deleting a card in another state window keeps an unsent reply anchored as a new comment even after Undo (#449)",
+    "test": "a_state_reply_held_over_delete_waits_for_the_new_picture_and_never_uses_an_undone_card",
+    "passes": true
+  },
+  {
+    "id": "state-comment-draft-release",
+    "milestone": 17,
+    "title": "Cancel or disconnect releases a state draft and lets the workspace follow the comments file again (#449)",
+    "test": "cancelling_or_losing_a_state_draft_lets_the_comments_file_refresh_again",
+    "passes": true
   }
 ]

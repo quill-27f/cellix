@@ -1076,6 +1076,7 @@ fn golden_program() -> Vec<Either> {
                 revision: 1,
                 checks: cellix_wire::comments::Checks {
                     suggestions: vec![(17, 2)],
+                    detached: Some(5),
                     warning: Some(cellix_wire::comments::Warning {
                         reason: cellix_wire::comments::Unsaved::Changed,
                         kept: Some(3),
@@ -1327,6 +1328,40 @@ fn golden_program() -> Vec<Either> {
             action: Action::Comment {
                 thread: 0,
                 press: cellix_wire::comments::Press::ChooseComments,
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 55,
+            target: cellix_wire::state::COMMENTS,
+            revision: 12,
+            action: Action::Comment {
+                thread: 8,
+                press: cellix_wire::comments::Press::BeginDraft(5),
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 56,
+            target: cellix_wire::state::COMMENTS,
+            revision: 12,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::CancelDraft(5),
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 57,
+            target: cellix_wire::state::COMMENTS,
+            revision: 12,
+            action: Action::Comment {
+                thread: 0,
+                press: cellix_wire::comments::Press::SaveDetached {
+                    draft: 5,
+                    text: "Still here".into(),
+                    kind: String::new(),
+                },
             },
         })),
         Either::Client(ClientMsg::Act(Act {

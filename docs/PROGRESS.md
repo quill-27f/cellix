@@ -11095,3 +11095,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.83 carries the save warning and backup location. Choose and Save Mine ask the workspace about the current file only. A stale press cannot start a second question. A reply saved separately appears once, and without any backup its words remain available to copy.
 - The App tests now open the actual pane and file tab and give the state client's own dialog time to arm. Tested Take Theirs across two clients, Save Mine at 64 columns, and failure to save either copy. Reviewed ten headless scenes, shortened the compact warning and moved the wide question clear of the cards.
 - The experimental remote suite passes 93 of 108. Next are two cases where a draft loses its original card, eight that reach Quit (#448) and five for agent settings (#452). Release checks are still ahead.
+
+## 2026-12-28 · Keep a reply when another window deletes its card (#449)
+
+- Wire 1.84 remembers the original passage per window while draft text stays local. A removed or replaced card leaves a new comment on that passage. The window must show the change before submission. A later Undo cannot redirect the reply. Cancel and disconnect release the hold on automatic file refresh.
+- The two App recovery tests now open the actual card and inspect the window's draft. Exercised deletion and Undo across clients and checked 12 headless scenes. Restored the mouse action beside Cancel after the first pictures showed only an Enter hint. The window with the draft now saves through that button.
+- All shared Comments cases in the experimental remote suite pass up to Quit. The remaining cases need the terminal client's Quit path (#448) and agent settings (#452). The state route remains opt-in.

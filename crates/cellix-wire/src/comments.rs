@@ -47,6 +47,7 @@ pub const ADD_SINCE: u16 = 79;
 pub const POST_SINCE: u16 = 81;
 pub const POST_PROGRESS_SINCE: u16 = 82;
 pub const UNSAVED_SINCE: u16 = 83;
+pub const DRAFT_SINCE: u16 = 84;
 
 /// The byte range and words the reviewer saw in the targeted file revision.
 /// The server derives the line, occurrence and remote context itself.
@@ -154,6 +155,15 @@ pub enum ReviewAction {
 /// A press on a card. The act names the revision of the thread body.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Press {
+    /// Hold just the card and its anchor for this draft. No typed words leave the window.
+    BeginDraft(u64),
+    CancelDraft(u64),
+    /// Start a separate comment, never a reply to the replacement.
+    SaveDetached {
+        draft: u64,
+        text: String,
+        kind: String,
+    },
     /// Ask about the file behind the current warning, without deciding for the person.
     ChooseComments,
     AskReview {
@@ -451,6 +461,9 @@ pub struct Warning {
 /// What runs on comments: which a card says is "Polishing…", and waits on.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Checks {
+    /// Number of this window's open draft whose original thread is gone.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detached: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub warning: Option<Warning>,
     /// Document and number of open suggestions. Omit documents without changes.

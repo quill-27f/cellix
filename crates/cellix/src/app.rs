@@ -2715,6 +2715,8 @@ pub struct App {
     /// wrote it. What goes by a comment's number is about its own set's, as the same number may
     /// be another comment's in the next.
     threads_set: u64,
+    /// State windows writing on a card. Dropping the connection releases its hold.
+    state_drafts: Vec<std::sync::Weak<()>>,
     /// The comments a plan's answer took, as they were then: the proof that they went.
     plan_had: Vec<Thread>,
     /// The comment being answered or changed, as it was when that began: what's written outlasts
@@ -3417,6 +3419,7 @@ impl App {
             threads_left_asked: false,
             threads_stamp: None,
             threads_set: 0,
+            state_drafts: Vec::new(),
             plan_had: Vec::new(),
             draft_on: None,
             draft_request: None,
@@ -22982,7 +22985,8 @@ impl App {
     /// nothing of the person's is unsaved, being written or on its way. With something being
     /// written it waits, and sending that finds the file changed and asks.
     fn look_at_threads(&mut self) {
-        if self.threads_unsaved.borrow().is_some()
+        if self.state_drafts.iter().any(|d| d.strong_count() != 0)
+            || self.threads_unsaved.borrow().is_some()
             || self.dock.draft.is_some()
             || !self.remote.posts.is_empty()
             || !self.checks.running.is_empty()
@@ -23115,13 +23119,7 @@ impl App {
         draft.editing = false;
         draft.reply = None;
         if let Some(its) = its {
-            draft.file.clone_from(&its.file);
-            draft.line = its.line;
-            draft.quote.clone_from(&its.quote);
-            draft.selection.clone_from(&its.selection);
-            draft.copy = its.copy;
-            draft.basis.clone_from(&its.basis);
-            draft.about.clone_from(&its.about);
+            draft.use_anchor(its);
             draft.code = Dialect::of(Path::new(&its.file)).is_none();
         }
     }
@@ -23374,6 +23372,7 @@ impl App {
             quick: self.quick_emoji(),
             picture_tool: true,
             draft_hint: None,
+            detached: false,
             pictures: self
                 .view
                 .measure

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 941 if CELLS else 965
+SCENES_IN_ALL = 945 if CELLS else 969
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1564,6 +1564,11 @@ pub struct Full;
         ("50-state-reply-saved", [*reply, ["keys", "\r"], ["gone", "Enter sends"], ["until", "before eight"]], "148x44", DARK),
         ("50-state-reply-emoji", [*reply, ["keys", " :rocke"], ["until", "rocket"]], "148x44", DARK),
         ("50-state-edit-kind", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"], ["click", *ON("Evidence")]], "148x44", "eff1f5"),
+        ("50-state-detached", reply, "148x44", DARK),
+        ("50-state-detached-compact", [*cards, ["click", *ON("What time")], ["until", "Reply"], *replying], "64x40", "eff1f5"),
+        ("50-state-detached-edit", [*edit_menu, ["click", *ON("Edit")], ["until", "Enter saves"],
+                                    ["keys", "\x1b[1;2H"], ["keys", "Before eight?"], ["until", "Before eight?"], ["gone", "What time"]], "148x44", "eff1f5"),
+        ("50-state-detached-saved", reply, "148x44", DARK),
         ("50-state-unsaved", [], "148x44", DARK),
         ("50-state-unsaved-light", [], "148x44", "eff1f5"),
         ("50-state-unsaved-compact", [], "64x40", DARK),
@@ -1651,6 +1656,13 @@ pub struct Full;
                 f.write("#!/bin/sh\nstty -echo\necho 'stand-in ready'\nexec cat\n")
             os.chmod(f"{tools}/claude", 0o755)
             env["PATH"] = f"{tools}:{os.environ['PATH']}"
+        peer = None
+        if name.startswith("50-state-detached"):
+            # A second live window deletes the card only after the first has typed.
+            peer = ("148x44", [["until", "Field notes"], ["sync", "writing"], *deleted])
+            keys = [*keys, ["sync", "writing"], ["until", "Original gone"], ["until", "Cancel"]]
+            if name.endswith("saved"):
+                keys += [["wait", 0.4], ["click", *ON("Comment", 2, 0, -1)], ["gone", "Original gone"], ["until", "before eight"]]
         if name.startswith("50-state-unsaved"):
             # A competing writer leaves an unreadable file just before Enter.
             path = shlex.quote(os.path.abspath(f"{place}/.cellix/threads.json"))
@@ -1669,7 +1681,7 @@ pub struct Full;
             os.makedirs(os.path.dirname(f"{place}/{document}"), exist_ok=True)
             shutil.copyfile(f"{place}/report.md", f"{place}/{document}")
         shoot(name, [*keys, ["wait", 0.4]], document, size=size, background=colour,
-              cwd=place, env=env, cellix=True)
+              cwd=place, env=env, cellix=True, peer=peer)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")
 

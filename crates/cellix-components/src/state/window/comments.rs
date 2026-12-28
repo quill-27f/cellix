@@ -49,7 +49,7 @@ struct Picture {
 pub(super) struct Part {
     markdown: Option<&'static dyn crate::markdown::Markdown>,
     pub(super) writing: Option<Writing>,
-    draft_number: u64,
+    pub(super) draft_number: u64,
     can_attach: bool,
     pictures: pictures::Pictures,
     pub(super) inspecting: Option<String>,
@@ -231,6 +231,7 @@ impl Part {
                 .map(|b| (b.what.as_str(), b.started as usize, b.of as usize, b.stop)),
             picture_tool: self.can_attach,
             draft_hint: self.writing.as_ref().and_then(|w| w.hint(shown)),
+            detached: self.writing.as_ref().is_some_and(Writing::detached),
             grouped: file.is_none(),
             sort,
             lit: self.lit,
@@ -309,6 +310,11 @@ impl Window {
     /// Words still being edited in this window, including a refused edit.
     pub fn comment_draft(&self) -> Option<&str> {
         self.comments.writing.as_ref().map(|w| w.draft.text.text())
+    }
+
+    /// The card still being answered or edited, if it hasn't been detached.
+    pub fn comment_draft_thread(&self) -> Option<u32> {
+        self.comments.writing.as_ref()?.draft.thread
     }
 
     pub fn lit_comment(&self) -> Option<u32> {
@@ -697,7 +703,7 @@ impl Window {
                     Press::EditReply(_, n) => Write::EditReply(n as u32),
                     _ => Write::Reply,
                 };
-                self.begin_comment(replica, id, revision, mode);
+                return self.begin_comment(replica, id, revision, mode);
             }
             Press::CopyWords(_, reply) => {
                 let text = match reply {
@@ -1024,8 +1030,9 @@ impl Window {
             }
             Some(Press::NotDone(id)) => {
                 if let Some(card) = shown.card(id) {
-                    self.begin_comment(replica, id, card.revision, Write::Reply);
+                    let out = self.begin_comment(replica, id, card.revision, Write::Reply);
                     self.comments.paste_literal("Not done: ");
+                    return out;
                 }
             }
             Some(Press::Sort) => {

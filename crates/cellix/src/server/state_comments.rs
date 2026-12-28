@@ -21,6 +21,16 @@ use crate::App;
 mod delivery;
 mod pictures;
 
+/// Only the anchor opened on this link can become a separate comment. A
+/// card number alone could refer to a different file after Take Theirs.
+#[derive(Debug)]
+struct DraftAnchor {
+    number: u64,
+    original: Box<cellix_review::threads::Thread>,
+    detached: bool,
+    _hold: std::sync::Arc<()>,
+}
+
 /// What a state window was sent of the comments.
 #[derive(Debug, Default)]
 pub(crate) struct CommentsLink {
@@ -40,6 +50,8 @@ pub(crate) struct CommentsLink {
     posting: bool,
     post_progress: bool,
     warnings: bool,
+    drafts: bool,
+    draft: Option<DraftAnchor>,
     pending: Option<delivery::Pending>,
     notes: Vec<cellix_review::Comment>,
     note_version: u64,
@@ -95,6 +107,7 @@ impl CommentsLink {
             counts: minor >= comments::CHANGE_COUNT_SINCE,
             todos: minor >= comments::TODO_SINCE,
             posting: minor >= comments::POST_SINCE,
+            drafts: minor >= comments::DRAFT_SINCE,
             warnings: minor >= comments::UNSAVED_SINCE,
             post_progress: minor >= comments::POST_PROGRESS_SINCE,
             pictures: pictures::Previews::new(minor, display),
@@ -140,6 +153,12 @@ impl CommentsLink {
         revision: u64,
         press: comments::Press,
     ) -> Result<(), String> {
+        if let comments::Press::CancelDraft(number) = press {
+            if self.draft.as_ref().is_some_and(|d| d.number == number) {
+                self.draft = None;
+            }
+            return Ok(());
+        }
         if let comments::Press::BrowsePictures(serial) = press {
             return self.choices.ask(app.workspace.root(), serial);
         }
@@ -158,6 +177,26 @@ impl CommentsLink {
             return Err("Answer the open question first".into());
         }
         use comments::Press;
+        if let Press::SaveDetached { draft, text, kind } = press {
+            let anchor = self
+                .draft
+                .as_ref()
+                .filter(|d| d.number == draft && d.detached)
+                .ok_or("That draft is no longer open. Copy your words before leaving")?;
+            if app.state_question().is_some()
+                || id != 0
+                || self.mark != Some(app.state_threads_mark())
+                || !self
+                    .held
+                    .as_ref()
+                    .is_some_and(|s| s.revision == revision && s.checks.detached == Some(draft))
+            {
+                return Err("The comments changed. Check the new comment again".into());
+            }
+            app.state_detached_comment(&anchor.original, text, kind)?;
+            self.draft = None;
+            return Ok(());
+        }
         if press == Press::ChooseComments {
             let warning = self
                 .held
@@ -275,6 +314,19 @@ impl CommentsLink {
             .and_then(|s| s.card(id))
             .filter(|card| self.presses && card.revision == revision)
             .ok_or("That comment has changed. Check it again")?;
+        if let Press::BeginDraft(number) = press {
+            if !self.drafts || app.state_question().is_some() {
+                return Err("Finish the open question before writing".into());
+            }
+            let original = Box::new(app.state_current_comment(&card.thread)?.clone());
+            self.draft = Some(DraftAnchor {
+                number,
+                original,
+                detached: false,
+                _hold: app.hold_state_draft(),
+            });
+            return Ok(());
+        }
         if matches!(press, Press::Post { .. })
             && card
                 .uncertain
@@ -299,9 +351,13 @@ impl CommentsLink {
             return Ok(());
         }
         let before = app.state_undo_token();
-        let needs_warning = !self.warnings && matches!(press, Press::Write { .. });
+        let writing = matches!(press, Press::Write { .. });
+        let needs_warning = !self.warnings && writing;
         let result = app.state_comment_press(&card.thread, press);
         app.own_state_undo(before, self.owner);
+        if writing && result.is_ok() {
+            self.draft = None;
+        }
         // Older clients have no warning row. Keep their local text and
         // explain any conflict even when a separate file holds the reply.
         if needs_warning
@@ -367,6 +423,11 @@ impl CommentsLink {
     }
 
     fn controls(&mut self, shown: &mut Shown, app: &App) {
+        if let Some(d) = &mut self.draft {
+            d.detached |=
+                self.set != app.state_threads_set() || app.state_card_missing(d.original.id);
+            shown.checks.detached = d.detached.then_some(d.number);
+        }
         if !self.warnings {
             shown.checks.warning = None;
         }

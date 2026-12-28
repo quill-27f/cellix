@@ -1296,6 +1296,7 @@ impl Link {
                 let write = matches!(
                     press,
                     cellix_wire::comments::Press::Write { .. }
+                        | cellix_wire::comments::Press::SaveDetached { .. }
                         | cellix_wire::comments::Press::MakeTodo { .. }
                 );
                 let result = self.comments.press(app, thread, act.revision, press);

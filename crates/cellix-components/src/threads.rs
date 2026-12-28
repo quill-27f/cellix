@@ -1708,6 +1708,18 @@ impl Draft {
         }
     }
 
+    /// Keep a detached reply on the original passage, even if a different
+    /// thread now has its old number.
+    pub fn use_anchor(&mut self, thread: &Thread) {
+        self.file.clone_from(&thread.file);
+        self.line = thread.line;
+        self.quote.clone_from(&thread.quote);
+        self.selection.clone_from(&thread.selection);
+        self.copy = thread.copy;
+        self.basis.clone_from(&thread.basis);
+        self.about.clone_from(&thread.about);
+    }
+
     /// A reply, or a revision of the reviewer's own words on this card.
     pub fn on_card(thread: &Thread, mode: cellix_wire::comments::Write) -> Option<Self> {
         use cellix_wire::comments::Write;
@@ -1818,7 +1830,7 @@ fn draft_lines(draft: &Draft, view: View, width: f32, measure: &dyn Measure, out
     out.push(Line::Pad);
     out.push(Line::Tools);
     let found = suggested(draft, view);
-    let hint = found.is_empty() || view.draft_hint.is_some();
+    let hint = found.is_empty() || view.draft_hint.is_some() || view.detached;
     if !found.is_empty() {
         out.push(Line::Suggest(found));
     }
@@ -2308,6 +2320,8 @@ pub struct View<'a> {
     pub picture_tool: bool,
     /// Replaces the send hint and hides Send while a draft cannot be submitted.
     pub draft_hint: Option<&'static str>,
+    /// Explain a change of destination without disabling the Comment button.
+    pub detached: bool,
     /// The pictures comments name, where the screen shows pictures: each stands on its card
     /// under the words, in place of its name among them. Without them a name is a link.
     pub pictures: Option<&'a Pictures>,
@@ -2393,6 +2407,7 @@ fn mark((threads, draft, agent, resolved, view): Shown, width: f32, measure: &dy
         .hash(&mut hasher);
     (view.changes, view.compact).hash(&mut hasher);
     view.draft_hint.hash(&mut hasher);
+    view.detached.hash(&mut hasher);
     view.send.hash(&mut hasher);
     // How long ago says something new each minute, where any comment says when it was made.
     let dated = threads
@@ -2555,6 +2570,7 @@ impl Default for View<'_> {
             quick: Some(crate::emoji::QUICK),
             picture_tool: true,
             draft_hint: None,
+            detached: false,
             pictures: None,
             laid: None,
             edge: 0.0,
@@ -5626,7 +5642,10 @@ pub fn draw(
                 } else {
                     usual.to_string()
                 };
-                let hint = view.draft_hint.or(pointed).unwrap_or(&usual);
+                let detached = view
+                    .detached
+                    .then_some("Original gone. Enter saves a new comment.");
+                let hint = view.draft_hint.or(detached).or(pointed).unwrap_or(&usual);
                 grid.label_at(a.text, text_x, y, hint, inner_dim, right, SMALL);
             }
             Line::Empty(resolved) => {

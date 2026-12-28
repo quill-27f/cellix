@@ -3370,3 +3370,72 @@ fn the_state_backup_path_survives_a_narrow_window_and_save_mine_restores_the_rep
             .is_ok_and(|s| s == "{broken")
     }));
 }
+
+#[test]
+fn a_state_reply_held_over_delete_waits_for_the_new_picture_and_never_uses_an_undone_card() {
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    let mut a = comments_window(&mut core);
+    let mut b = comments_window(&mut core);
+    press_word(&mut a, "Reply");
+    a.typed("Still yours to send");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(!b.grid.text().contains("Still yours to send"));
+    open_delete(&mut b);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.hold_picture = true;
+    b.key(Key::Char('y'), false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b).len(), 1);
+    assert_eq!(a.state.window.comment_draft(), Some("Still yours to send"));
+    press_word(&mut b, "Undo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(held(&b).len(), 2);
+    a.hold_picture = false;
+    a.state.presented();
+    let picture = a.grid.text();
+    assert!(picture.contains("new comment"), "{picture}");
+    assert!(
+        picture
+            .lines()
+            .any(|row| row.contains("Comment") && row.contains("Cancel")),
+        "{picture}"
+    );
+    a.key(Key::Enter, false);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let saved = cellix_review::threads::load(dir.path()).unwrap();
+    assert_eq!(saved.len(), 3, "{}", a.grid.text());
+    assert!(saved.iter().all(|t| t.replies.is_empty()));
+    assert_eq!(saved[2].text, "Still yours to send");
+    assert_eq!(saved[2].quote, "one");
+    assert_eq!(saved[2].file, "notes.md");
+    assert_eq!(saved[2].line, 1);
+    assert!(b.grid.text().contains("Still yours to send"));
+}
+
+#[test]
+fn cancelling_or_losing_a_state_draft_lets_the_comments_file_refresh_again() {
+    for cancel in [true, false] {
+        let (dir, mut core) = in_view();
+        let mut a = comments_window(&mut core);
+        let mut b = comments_window(&mut core);
+        press_word(&mut a, "Reply");
+        a.typed("Unpublished");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        cellix_review::threads::save(dir.path(), &[thread(1, 1, "other", "From disk")]).unwrap();
+        past_a_tick(&mut core, &mut b);
+        assert_eq!(held(&b)[0].text, "Say which one.");
+        if cancel {
+            a.key(cellix_wire::Key::Esc, false);
+            settle(&mut core, &mut [&mut a, &mut b]);
+        } else {
+            drop(a);
+        }
+        past_a_tick(&mut core, &mut b);
+        assert_eq!(held(&b)[0].text, "From disk", "cancel={cancel}");
+        assert!(held(&b)[0].replies.is_empty());
+    }
+}

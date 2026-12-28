@@ -1426,6 +1426,18 @@
   "50-state-deleted": {
     "'Check the name against https://example.com/map' above a line": 0
   },
+  "50-state-detached": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-detached-compact": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-detached-edit": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
+  "50-state-detached-saved": {
+    "'Check the name against https://example.com/map' above a line": 0
+  },
   "50-state-edit": {
     "'Check the name against https://example.com/map' above a line": 0
   },
