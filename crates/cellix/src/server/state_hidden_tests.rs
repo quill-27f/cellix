@@ -21,6 +21,9 @@ fn edited_at(minor: u16) -> (tempfile::TempDir, Core, StateClient, ObjectId) {
     core.app_mut().open(&path).unwrap();
     let mut client = StateClient::attach_at(&mut core, (120, 30), minor);
     settle(&mut core, &mut [&mut client]);
+    // The Hello limits the server. Limit this simulated old window too:
+    // a real 1.49 client cannot send a 1.88 keystroke.
+    client.state.replica.minor = minor;
     client.typed("y");
     settle(&mut core, &mut [&mut client]);
     let id = client.state.window.active().expect("the file in front");
@@ -73,6 +76,12 @@ fn acts() -> Vec<Action> {
     let command = |id: &str| Action::Command(id.into());
     vec![
         insert("x"),
+        Action::Typed {
+            at: 1,
+            remove: 0,
+            insert: "x".into(),
+            after: Some(1),
+        },
         Action::Replace {
             query: "row".into(),
             case: false,

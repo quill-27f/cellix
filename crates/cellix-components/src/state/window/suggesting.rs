@@ -181,7 +181,7 @@ impl Window {
             return Vec::new();
         };
         let typed = suggesting.typed as usize;
-        self.edit(replica, |doc, from, to| {
+        self.edit(replica, false, |doc, from, to| {
             if from != to {
                 return None;
             }

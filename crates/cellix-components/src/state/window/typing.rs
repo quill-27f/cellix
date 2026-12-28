@@ -14,7 +14,7 @@ pub(super) const INDENT: &str = "    ";
 
 impl Window {
     pub(super) fn newline(&mut self, replica: &Replica) -> Vec<Out> {
-        self.edit_placing(replica, |doc, from, to| {
+        self.edit_placing(replica, false, |doc, from, to| {
             let (line, _) = doc.position_of(from)?;
             let indent: String = (doc.line(line)?.chars())
                 .take_while(|c| matches!(c, ' ' | '\t'))
@@ -47,7 +47,7 @@ impl Window {
             .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
             .is_some_and(|tab| cellix_core::opens_as_page(Path::new(&tab.path)));
         if page {
-            return self.type_text(replica, &c.to_string());
+            return self.type_text(replica, &c.to_string(), true);
         }
         if CLOSING.contains(&c)
             && let Some(id) = self.file()
@@ -57,13 +57,14 @@ impl Window {
             && char_at(&doc, from) == Some(c)
             && let Some(next) = doc.position_of(from + c.len_utf8() as u64)
         {
+            self.last_typed = None;
             self.panes[self.focus].place(next, false);
             return Vec::new();
         }
         let Some(close) = closing(c) else {
-            return self.type_text(replica, &c.to_string());
+            return self.type_text(replica, &c.to_string(), true);
         };
-        self.edit_placing(replica, |doc, from, to| {
+        self.edit_placing(replica, true, |doc, from, to| {
             let one = c.len_utf8();
             if from < to {
                 // A selection whose middle isn't held is typed over, as before pairs.

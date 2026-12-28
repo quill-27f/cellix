@@ -4382,23 +4382,11 @@ fn a_served_quit_refused_after_dont_save_leaves_the_edits_on_disk() {
         assert!(find(&next).unwrap().contains("Unsaved words"));
         next.open(&dir.path().join("notes.txt")).unwrap();
         focus_file(&mut next, &dir.path().join("notes.txt"));
-        // Frame groups typing by word. On the state route an edit can be a
-        // single letter (#456). Check every restored step up to the saved
-        // text, then make sure five further Undos cannot take out that text.
-        if next.route.enabled() {
-            for _ in "Unsaved words ".chars() {
-                let before = find(&next).unwrap();
-                if before == "as saved\n" {
-                    break;
-                }
-                next.run(Command::Undo);
-                let after = find(&next).unwrap();
-                assert!(
-                    after.len() < before.len() && after.ends_with("as saved\n"),
-                    "{before:?} -> {after:?}"
-                );
-            }
-            assert_eq!(find(&next).unwrap(), "as saved\n");
+        // The restored history has one step per word and one per space,
+        // including the trailing space. Check each transition on both routes.
+        for prefix in ["Unsaved words", "Unsaved ", "Unsaved", ""] {
+            next.run(Command::Undo);
+            assert_eq!(find(&next).unwrap(), format!("{prefix}as saved\n"));
         }
         for _ in 0..5 {
             next.run(Command::Undo);

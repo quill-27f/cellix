@@ -2127,3 +2127,96 @@ fn next_change_then_accept_decides_the_second_of_two_touching_suggestions() {
         "{--before--}after\n"
     );
 }
+
+#[test]
+fn state_typing_undo_splits_at_spaces_pastes_and_caret_moves() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a]);
+    a.press_tab("notes.txt");
+    settle(&mut core, &mut [&mut a]);
+    a.typed("café λ");
+    settle(&mut core, &mut [&mut a]);
+    a.typed("ab");
+    let out = a
+        .state
+        .window
+        .paste(&mut a.state.replica, "p", &cellix_render::CellMeasure);
+    a.out(out);
+    a.typed("cd");
+    a.key(Key::Left, false);
+    a.key(Key::Right, false);
+    a.typed("ef");
+    settle(&mut core, &mut [&mut a]);
+    let check = |core: &Core, prefix: &str| {
+        assert_eq!(
+            buffer_text(core, "notes.txt"),
+            format!("{prefix}one\ntwo\nthree\n")
+        )
+    };
+    check(&core, "café λabpcdef");
+    for expected in ["café λabpcd", "café λabp", "café λab", "café ", "café", ""] {
+        a.key(Key::Char('z'), true);
+        settle(&mut core, &mut [&mut a]);
+        check(&core, expected);
+    }
+    for expected in [
+        "café",
+        "café ",
+        "café λab",
+        "café λabp",
+        "café λabpcd",
+        "café λabpcdef",
+    ] {
+        a.key(Key::Char('y'), true);
+        settle(&mut core, &mut [&mut a]);
+        check(&core, expected);
+    }
+}
+
+#[test]
+fn state_typing_undo_stops_between_windows_and_at_the_saved_text() {
+    let (dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.press_tab("notes.txt");
+    b.press_tab("notes.txt");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("first");
+    a.key(Key::Char('s'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let saved = "firstone\ntwo\nthree\n";
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        saved
+    );
+    a.typed("two");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    b.key(Key::Home, false);
+    for _ in 0..8 {
+        b.key(Key::Right, false);
+    }
+    b.typed("three");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        buffer_text(&core, "notes.txt"),
+        "firsttwothreeone\ntwo\nthree\n"
+    );
+    a.typed("four");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for expected in [
+        "firsttwothreeone\ntwo\nthree\n",
+        "firsttwoone\ntwo\nthree\n",
+        saved,
+        "one\ntwo\nthree\n",
+    ] {
+        a.key(Key::Char('z'), true);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(buffer_text(&core, "notes.txt"), expected);
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        saved
+    );
+}

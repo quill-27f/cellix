@@ -5545,3 +5545,43 @@ fn syntax_colours_leave_a_secondary_caret_legible_in_both_themes() {
         assert_ne!(cursor.fg, f.grid.cell(x + 1, y).style.fg);
     }
 }
+
+#[test]
+fn a_state_window_links_only_typed_letters_on_a_supporting_connection() {
+    use cellix_wire::state::TYPING_SINCE;
+    for minor in [TYPING_SINCE - 1, TYPING_SINCE] {
+        let mut f = fixture("one\n");
+        f.replica.minor = minor;
+        f.key(Key::Char('a'), false);
+        f.key(Key::Char('b'), false);
+        f.paste("c");
+        f.key(Key::Char('d'), false);
+        assert_eq!(f.shown(0), "abcdone");
+        let edits: Vec<_> = f
+            .acts()
+            .into_iter()
+            .filter(|a| matches!(a.action, Action::Typed { .. } | Action::Edit { .. }))
+            .collect();
+        assert_eq!(edits.len(), 4);
+        assert!(matches!(&edits[2].action,Action::Edit{insert,..} if insert=="c"));
+        if minor < TYPING_SINCE {
+            assert!(
+                edits
+                    .iter()
+                    .all(|a| matches!(a.action, Action::Edit { .. }))
+            );
+        } else {
+            assert!(matches!(
+                &edits[0].action,
+                Action::Typed { after: None, .. }
+            ));
+            assert!(
+                matches!(&edits[1].action,Action::Typed{after:Some(previous),..} if *previous==edits[0].serial)
+            );
+            assert!(matches!(
+                &edits[3].action,
+                Action::Typed { after: None, .. }
+            ));
+        }
+    }
+}

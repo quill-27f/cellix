@@ -150,6 +150,8 @@ pub(super) struct Link {
     definitions: bool,
     add_comments: bool,
     agent_form: bool,
+    typing: bool,
+    last_typed: Option<Keystroke>,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
@@ -570,6 +572,7 @@ impl Link {
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
+        new.typing = minor >= cellix_wire::state::TYPING_SINCE;
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
         new.review_with = minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
@@ -631,6 +634,8 @@ impl Link {
             definitions: false,
             add_comments: false,
             agent_form: false,
+            typing: false,
+            last_typed: None,
             worktrees: false,
             worktree: None,
             opened_worktree: None,
@@ -950,6 +955,7 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        self.last_typed = None;
         self.worktree = None;
         self.reviewers = None;
         self.resync = true;
@@ -1269,23 +1275,45 @@ impl Link {
         // The person's own act in this window: a question it puts stands in front of one up.
         let bidden = app.bid(true);
         let result = match act.action.clone() {
-            Action::Edit { .. } if app.state_tracks(id) => Err((
+            Action::Typed { .. } if !self.typing => Err((
+                Outcome::Rejected,
+                "This workspace does not support grouped typing".into(),
+            )),
+            Action::Edit { .. } | Action::Typed { .. } if app.state_tracks(id) => Err((
                 Outcome::Conflict,
                 "Track Changes is on. Check the document and try again".into(),
             )),
-            Action::Edit { at, remove, insert } => {
-                match rebase(app, origins, self.key, &act, at, remove) {
-                    Err(why) => Err((Outcome::Conflict, why)),
-                    Ok(at) => match app.state_edit(id, at, remove, &insert) {
-                        Ok(()) => {
-                            if let Some(buffer) = app.state_buffer(id) {
-                                origins.note(id, buffer.revision(), self.key, act.serial);
+            Action::Edit { at, remove, insert }
+            | Action::Typed {
+                at, remove, insert, ..
+            } => {
+                let previous = self.last_typed.take();
+                rebase(app, origins, self.key, &act, at, remove)
+                    .map_err(|why| (Outcome::Conflict, why))
+                    .and_then(|at| {
+                        let typed = matches!(act.action, Action::Typed { .. })
+                            && insert.chars().count() == 1
+                            && !insert.contains([' ', '\n', '\r']);
+                        // A letter can have been sent before the previous one was
+                        // acknowledged. Check the actual revision after rebasing.
+                        let append = typed
+                            && remove == 0
+                            && previous.is_some_and(|last| last.continues(app, &act, at));
+                        app.state_edit_group(id, at, remove, &insert, append)
+                            .map_err(|why| (Outcome::Rejected, why))?;
+                        if let Some(buffer) = app.state_buffer(id) {
+                            origins.note(id, buffer.revision(), self.key, act.serial);
+                            if typed {
+                                self.last_typed = Some(Keystroke {
+                                    id,
+                                    revision: buffer.revision(),
+                                    serial: act.serial,
+                                    end: at + insert.len() as u64,
+                                });
                             }
-                            Ok(())
                         }
-                        Err(why) => Err((Outcome::Rejected, why)),
-                    },
-                }
+                        Ok(())
+                    })
             }
             Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
             Action::ReviewFile { list, index }
@@ -2073,5 +2101,25 @@ impl Link {
             }
         }
         Ok(())
+    }
+}
+
+/// One connection's most recent typed character, in post-edit coordinates.
+#[derive(Debug)]
+struct Keystroke {
+    id: ObjectId,
+    revision: u64,
+    serial: u64,
+    end: u64,
+}
+
+impl Keystroke {
+    fn continues(&self, app: &App, act: &Act, at: u64) -> bool {
+        matches!(act.action,Action::Typed{after:Some(serial),..} if self.serial==serial)
+            && self.id == act.target
+            && self.end == at
+            && app
+                .state_buffer(self.id)
+                .is_some_and(|buffer| buffer.revision() == self.revision)
     }
 }

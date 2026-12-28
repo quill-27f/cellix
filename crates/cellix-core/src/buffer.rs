@@ -966,6 +966,37 @@ impl Buffer {
     /// (start, end, text) in chars of the text as it is, in order and apart. Selections move
     /// with the text around them.
     pub fn edit_ranges(&mut self, selections: &mut Selections, edits: &[(usize, usize, String)]) {
+        self.apply_ranges(selections, edits, false);
+    }
+
+    /// The caller has verified that the preceding keystroke was this
+    /// window's. Leave the editor's own selections where edit_ranges
+    /// would, even if a different window has a caret at the insertion.
+    pub fn continue_typing_at(&mut self, selections: &mut Selections, at: usize, text: String) {
+        if self.read_only || text.is_empty() {
+            return;
+        }
+        let append = self.redo.is_empty()
+            && self.saved_at != Some(self.undo.len())
+            && !text.contains([' ', '\n'])
+            && self
+                .undo
+                .last()
+                .and_then(|txn| txn.edits.last())
+                .is_some_and(|last| {
+                    !last.inserted.is_empty()
+                        && !last.inserted.contains([' ', '\n'])
+                        && last.at + last.inserted.chars().count() == at
+                });
+        self.apply_ranges(selections, &[(at, at, text)], append);
+    }
+
+    fn apply_ranges(
+        &mut self,
+        selections: &mut Selections,
+        edits: &[(usize, usize, String)],
+        append: bool,
+    ) {
         if edits.is_empty() {
             return;
         }
@@ -990,7 +1021,15 @@ impl Buffer {
                 inserted: text.clone(),
             });
         }
-        self.push_edits(done, before);
+        if append {
+            self.undo
+                .last_mut()
+                .expect("continuing a keystroke")
+                .edits
+                .extend(done);
+        } else {
+            self.push_edits(done, before);
+        }
         self.undo.last_mut().expect("just pushed").after = selections.clone();
     }
 

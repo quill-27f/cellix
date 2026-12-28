@@ -28378,5 +28378,26 @@
     "title": "At 40 columns a mouse can reach every worktree agent and Nothing (#452)",
     "test": "a_narrow_worktree_lets_the_mouse_choose_any_agent_or_nothing",
     "passes": true
+  },
+  {
+    "id": "state-typing-groups",
+    "milestone": 17,
+    "title": "State Undo and Redo step through words, spaces, pastes and cursor moves (#456)",
+    "test": "state_typing_undo_splits_at_spaces_pastes_and_caret_moves",
+    "passes": true
+  },
+  {
+    "id": "state-typing-owners",
+    "milestone": 17,
+    "title": "Typing across a save or from different windows has separate undo steps (#456)",
+    "test": "state_typing_undo_stops_between_windows_and_at_the_saved_text",
+    "passes": true
+  },
+  {
+    "id": "state-typing-legacy",
+    "milestone": 17,
+    "title": "Only a supporting workspace receives linked keystrokes, with a paste always separate (#456)",
+    "test": "a_state_window_links_only_typed_letters_on_a_supporting_connection",
+    "passes": true
   }
 ]

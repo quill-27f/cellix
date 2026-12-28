@@ -90,6 +90,8 @@ pub const TRACKING_SINCE: u16 = 63;
 pub const REVIEW_WITH_SINCE: u16 = 86;
 /// New Worktree with the checkout and enabled agents held by the workspace.
 pub const WORKTREE_SINCE: u16 = 87;
+/// Distinguish typed letters from pastes and other edits.
+pub const TYPING_SINCE: u16 = 88;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CaretsFrom {
@@ -939,6 +941,14 @@ pub enum Action {
     Review(crate::review::Press),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),
+    /// As Edit, for a typed character. Only a preceding character from
+    /// this connection at the same caret can continue an undo group.
+    Typed {
+        at: u64,
+        remove: u64,
+        insert: String,
+        after: Option<u64>,
+    },
     /// Decide the displayed plan. The target and revision are the document's.
     Plan {
         seen: Box<Plan>,

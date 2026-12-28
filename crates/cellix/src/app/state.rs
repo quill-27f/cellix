@@ -545,6 +545,17 @@ impl App {
         remove: u64,
         insert: &str,
     ) -> Result<(), String> {
+        self.state_edit_group(id, at, remove, insert, false)
+    }
+
+    pub(crate) fn state_edit_group(
+        &mut self,
+        id: ObjectId,
+        at: u64,
+        remove: u64,
+        insert: &str,
+        append: bool,
+    ) -> Result<(), String> {
         let index = self.state_index(id).ok_or("That file was closed")?;
         self.state_in_view(index)?;
         let editor = &mut self.editors[index];
@@ -554,7 +565,10 @@ impl App {
         // While the rest of a large file is still coming, an edit goes in as typing does
         // in a window: the text that arrives comes after it, and saving waits for all of it.
         let rope = editor.buffer.rope();
-        let (at, end) = (at as usize, (at + remove) as usize);
+        let end = at
+            .checked_add(remove)
+            .ok_or("That place isn't in the file any more")?;
+        let (at, end) = (at as usize, end as usize);
         let boundary = |byte: usize| {
             byte <= rope.len_bytes() && {
                 let c = rope.byte_to_char(byte);
@@ -568,9 +582,15 @@ impl App {
         if start == stop && insert.is_empty() {
             return Ok(());
         }
-        editor
-            .buffer
-            .edit_ranges(&mut editor.selections, &[(start, stop, insert.to_string())]);
+        if append && start == stop {
+            editor
+                .buffer
+                .continue_typing_at(&mut editor.selections, start, insert.to_string());
+        } else {
+            editor
+                .buffer
+                .edit_ranges(&mut editor.selections, &[(start, stop, insert.to_string())]);
+        }
         Ok(())
     }
 

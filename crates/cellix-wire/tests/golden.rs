@@ -980,6 +980,18 @@ fn golden_program() -> Vec<Either> {
                 agent: Some(0),
             }),
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 66,
+            target: 1,
+            revision: 8,
+            action: Action::Typed {
+                at: 4,
+                remove: 0,
+                insert: "é".into(),
+                after: Some(65),
+            },
+        })),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 9,
             base: 23,

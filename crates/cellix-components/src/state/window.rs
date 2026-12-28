@@ -186,6 +186,7 @@ pub struct Window {
     pub size: (u16, u16),
     epoch: u64,
     serial: u64,
+    last_typed: Option<u64>,
     pub chrome: Chrome,
     pub panes: Vec<Pane>,
     /// The side pane's programs this window shows (1.30), each in the area the layout gives
@@ -344,6 +345,7 @@ impl Window {
             size,
             epoch,
             serial: 0,
+            last_typed: None,
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
             programs: Vec::new(),
@@ -744,6 +746,9 @@ impl Window {
         self.take_setup(replica, applied.setup);
         self.take_review(replica, applied);
         self.take_worktree(applied);
+        if applied.snapshot {
+            self.last_typed = None;
+        }
         if applied.snapshot || self.over() != Some(Over::Review) {
             self.reviewers = None;
             if matches!(
@@ -1623,6 +1628,7 @@ impl Window {
                 ..
             }
         );
+        self.break_typing(input);
         if !passive {
             self.said = None;
         }
@@ -2070,7 +2076,23 @@ impl Window {
         self.program_out(id, said)
     }
 
+    fn break_typing(&mut self, input: &Input) {
+        if !matches!(input,Input::Key{key:Key::Char(_),mods,..} if !mods.ctrl && !mods.cmd)
+            && !matches!(
+                input,
+                Input::Mouse {
+                    kind: MouseKind::Move | MouseKind::Up,
+                    ..
+                }
+            )
+        {
+            self.last_typed = None;
+        }
+    }
+
     fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+        // Waiting input can be replayed as a batch after its lines arrive.
+        self.break_typing(input);
         if let Some(out) = self.caret_input(replica, input) {
             return out;
         }
@@ -2079,7 +2101,7 @@ impl Window {
             return out;
         }
         let mut out = match input {
-            Input::Text(text) => self.type_text(replica, text),
+            Input::Text(text) => self.type_text(replica, text, false),
             Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
             Input::Mouse {
                 kind,
@@ -2165,7 +2187,7 @@ impl Window {
         match key {
             Key::Char(c) => self.type_char(replica, c),
             Key::Enter => self.newline(replica),
-            Key::Tab => self.type_text(replica, typing::INDENT),
+            Key::Tab => self.type_text(replica, typing::INDENT, false),
             Key::Backspace => self.delete(replica, false),
             Key::Delete => self.delete(replica, true),
             Key::Left | Key::Right | Key::Up | Key::Down | Key::Home | Key::End => {
@@ -2285,6 +2307,7 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
+        self.last_typed = None;
         if self.prompt.is_none()
             && self.worktree.is_none()
             && !self.editing_runner()
@@ -2558,16 +2581,16 @@ impl Window {
 
     /// Puts `text` in the file, pasted or typed, each line ending as the file's own do, whichever
     /// way it came.
-    fn type_text(&mut self, replica: &Replica, text: &str) -> Vec<Out> {
+    fn type_text(&mut self, replica: &Replica, text: &str, typed: bool) -> Vec<Out> {
         let text = cellix_core::line_end::plain(text);
-        self.edit(replica, |doc, from, to| {
+        self.edit(replica, typed, |doc, from, to| {
             let text = cellix_core::line_end::ending(&text, doc.line_end());
             Some((from, to, text))
         })
     }
 
     fn delete(&mut self, replica: &Replica, forward: bool) -> Vec<Out> {
-        self.edit(replica, |doc, from, to| {
+        self.edit(replica, false, |doc, from, to| {
             if from < to {
                 return Some((from, to, String::new()));
             }
@@ -2602,9 +2625,10 @@ impl Window {
     fn edit(
         &mut self,
         replica: &Replica,
+        typed: bool,
         make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String)>,
     ) -> Vec<Out> {
-        self.edit_placing(replica, |doc, from, to| {
+        self.edit_placing(replica, typed, |doc, from, to| {
             make(doc, from, to).map(|(at, end, insert)| {
                 let caret = insert.len();
                 (at, end, insert, caret..caret)
@@ -2617,6 +2641,7 @@ impl Window {
     fn edit_placing(
         &mut self,
         replica: &Replica,
+        typed: bool,
         make: impl FnOnce(&Doc, u64, u64) -> Option<(u64, u64, String, Range<usize>)>,
     ) -> Vec<Out> {
         let Some(id) = self.file() else {
@@ -2657,15 +2682,24 @@ impl Window {
                 self.panes[self.focus].place(caret, true);
             }
         }
-        vec![self.send(
-            id,
-            revision,
-            Action::Edit {
+        let remove = end - at;
+        let action = if typed
+            && replica.minor >= cellix_wire::state::TYPING_SINCE
+            && insert.chars().count() == 1
+            && !insert.contains([' ', '\n', '\r'])
+        {
+            let after = self.last_typed.replace(self.serial);
+            Action::Typed {
                 at,
-                remove: end - at,
+                remove,
                 insert,
-            },
-        )]
+                after,
+            }
+        } else {
+            self.last_typed = None;
+            Action::Edit { at, remove, insert }
+        };
+        vec![self.send(id, revision, action)]
     }
 
     /// Puts a file in front: at once where a tab has it, or once the server has opened it.
