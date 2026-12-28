@@ -14,6 +14,11 @@ use crate::state::replica::Replica;
 /// What a row of a link's menu does.
 #[derive(Clone, Debug, PartialEq)]
 pub enum LinkPick {
+    AddComment {
+        id: u64,
+        revision: u64,
+        range: (u64, u64),
+    },
     ProjectPicture,
     ClipboardPicture,
     CommentOrder(crate::threads::Sort),
@@ -152,6 +157,66 @@ impl Window {
         })
     }
 
+    /// Right-clicking inside the selection keeps it. Elsewhere the comment
+    /// starts on the line under the pointer, in that pane.
+    pub(super) fn comment_menu(
+        &mut self,
+        replica: &Replica,
+        (x, y): (f32, f32),
+        measure: &dyn Measure,
+    ) -> bool {
+        if replica.minor < cellix_wire::comments::ADD_SINCE
+            || self.over().is_some()
+            || self.pending() > 0
+        {
+            return false;
+        }
+        let at = (x.max(0.0) as u16, y.max(0.0) as u16);
+        let Some(super::Hit::Text { pane, line, column }) = self.hit(at.0, at.1) else {
+            return false;
+        };
+        let Some(id) = self.panes[pane].doc else {
+            return false;
+        };
+        let Some(doc) = replica.doc(id).filter(|d| d.known) else {
+            return false;
+        };
+        if !replica
+            .shell
+            .tabs
+            .iter()
+            .any(|t| t.id == id && !t.path.is_empty())
+        {
+            return false;
+        }
+        self.focus = pane;
+        self.side.focused = false;
+        self.clear_carets();
+        let place = (line, column);
+        if !self.panes[pane]
+            .selection()
+            .is_some_and(|(a, b)| a <= place && place < b)
+        {
+            self.panes[pane].place(place, false);
+        }
+        let Some(range) = self.panes[pane].range(doc) else {
+            return false;
+        };
+        let pick = LinkPick::AddComment {
+            id,
+            revision: doc.head.revision,
+            range,
+        };
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        self.menu = Some(Menu::new(
+            (at.0, at.1.saturating_add(1)),
+            vec![Item::new("Add Comment", pick)],
+            measure,
+            screen,
+        ));
+        true
+    }
+
     fn pick_from_menu(
         &mut self,
         replica: &Replica,
@@ -159,6 +224,23 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         match pick {
+            LinkPick::AddComment {
+                id,
+                revision,
+                range,
+            } => {
+                if self.file() == Some(id)
+                    && replica.doc(id).is_some_and(|d| {
+                        d.head.revision == revision
+                            && self.panes[self.focus].range(d) == Some(range)
+                    })
+                {
+                    self.add_comment(replica)
+                } else {
+                    self.said = Some("The selection changed. Open the menu again".into());
+                    Vec::new()
+                }
+            }
             LinkPick::TodoOwner(serial, label) => {
                 if let Some(todo) = self.comments.todo.as_mut() {
                     todo.owner = serial;

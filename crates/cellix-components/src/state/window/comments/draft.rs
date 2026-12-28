@@ -7,20 +7,52 @@ use cellix_wire::state::{Outcome, Reply};
 use threads::Draft;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+enum Source {
+    Card(Box<Card>, Write),
+    File {
+        id: u64,
+        revision: u64,
+        from: u64,
+        to: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Writing {
-    pub(super) original: Card,
+    source: Source,
     pub(super) draft: Draft,
-    mode: Write,
     pending: Option<(u64, String, String)>,
     stale: bool,
 }
 
 impl Writing {
+    pub(super) fn original(&self) -> Option<&Card> {
+        match &self.source {
+            Source::Card(card, _) => Some(card),
+            Source::File { .. } => None,
+        }
+    }
+
+    pub(in crate::state::window) fn follow_file(&mut self, replica: &Replica) {
+        if let Source::File { id, revision, .. } = self.source {
+            self.stale |= replica.doc(id).is_none_or(|d| d.head.revision != revision)
+                || !replica
+                    .shell
+                    .tabs
+                    .iter()
+                    .any(|t| t.id == id && t.path == self.draft.file);
+        }
+    }
+
     pub(super) fn hint(&self, shown: &Shown) -> Option<&'static str> {
         if self.pending.is_some() {
             Some("Saving…")
         } else if !self.current(shown) {
-            Some("Comment changed. Copy draft or press Esc.")
+            Some(if self.original().is_none() {
+                "File changed. Copy draft or press Esc."
+            } else {
+                "Comment changed. Copy draft or press Esc."
+            })
         } else {
             None
         }
@@ -44,9 +76,11 @@ impl Writing {
 
     fn current(&self, shown: &Shown) -> bool {
         !self.stale
-            && shown
-                .card(self.original.thread.id)
-                .is_some_and(|c| c.revision == self.original.revision)
+            && self.original().is_none_or(|card| {
+                shown
+                    .card(card.thread.id)
+                    .is_some_and(|c| c.revision == card.revision)
+            })
     }
 
     pub(crate) fn disconnected(mut self) -> Self {
@@ -57,6 +91,73 @@ impl Writing {
 }
 
 impl Window {
+    /// Capture the document and byte offsets once. A later edit invalidates
+    /// the draft, even when the new text contains exactly the same quote.
+    fn comment_on_file(&self, replica: &Replica) -> Result<Writing, &'static str> {
+        let id = self.file().ok_or("Open a file to add a comment")?;
+        let file = path(self, replica).ok_or("Save the file before commenting")?;
+        let wait = "Wait for the selected text before commenting";
+        let doc = replica
+            .doc(id)
+            .filter(|d| d.known && self.pending() == 0)
+            .ok_or(wait)?;
+        let pane = &self.panes[self.focus];
+        if !pane.additional.is_empty() {
+            return Err("Choose one selection to comment on");
+        }
+        let (mut from, mut to) = pane.range(doc).ok_or(wait)?;
+        if to - from > 1024 * 1024 {
+            return Err("Choose up to 1 MiB to comment on");
+        }
+        let mut line = pane
+            .selection()
+            .map_or_else(|| pane.view().caret.0, |(start, _)| start.0);
+        let mut words = doc.text(from, to).ok_or(wait)?;
+        if words.trim().is_empty() {
+            line = pane.view().caret.0;
+            words = doc.line(line).ok_or(wait)?.to_owned();
+            from = doc.line_start(line).ok_or(wait)?;
+            to = from + words.len() as u64;
+        }
+        let draft = Draft::on_file(file, line as usize + 1, words.trim().to_owned());
+        Ok(Writing {
+            source: Source::File {
+                id,
+                revision: doc.head.revision,
+                from,
+                to,
+            },
+            draft,
+            stale: false,
+            pending: None,
+        })
+    }
+
+    pub(in crate::state::window) fn add_comment(&mut self, replica: &Replica) -> Vec<Out> {
+        if replica.minor < cellix_wire::comments::ADD_SINCE {
+            self.said = Some("Update Cellix to add comments here".into());
+            return Vec::new();
+        }
+        if self.comments.writing.is_some() {
+            return Vec::new();
+        }
+        match self.comment_on_file(replica) {
+            Err(why) => self.said = Some(why.into()),
+            Ok(writing) => {
+                self.side.show(Panel::Comments, self.compact());
+                self.side.focused = true;
+                self.comments.lit = None;
+                self.comments.words = None;
+                self.comments.undo_keys = false;
+                self.comments.reveal = true;
+                self.comments.draft_number += 1;
+                self.comments.can_attach = true;
+                self.comments.writing = Some(writing);
+            }
+        }
+        Vec::new()
+    }
+
     pub(crate) fn begin_comment(&mut self, replica: &Replica, id: u32, revision: u64, mode: Write) {
         if replica.minor < cellix_wire::comments::WRITE_SINCE {
             self.said = Some("Update Cellix to write replies here".into());
@@ -81,9 +182,8 @@ impl Window {
         self.comments.draft_number += 1;
         self.comments.can_attach = replica.minor >= cellix_wire::comments::BROWSE_SINCE;
         self.comments.writing = Some(Writing {
-            original: card.clone(),
+            source: Source::Card(Box::new(card.clone()), mode),
             draft,
-            mode,
             pending: None,
             stale: false,
         });
@@ -117,14 +217,34 @@ impl Window {
             self.said = Some("Enter some text or press Esc to cancel".into());
             return Vec::new();
         }
-        let press = cellix_wire::comments::Press::Write {
-            mode: writing.mode,
-            text: text.clone(),
-            kind: (writing.mode == Write::Edit
-                && writing.draft.kind != writing.original.thread.kind)
-                .then(|| writing.draft.kind.clone()),
+        let out = match &writing.source {
+            Source::Card(card, mode) => {
+                let press = cellix_wire::comments::Press::Write {
+                    mode: *mode,
+                    text: text.clone(),
+                    kind: (*mode == Write::Edit && writing.draft.kind != card.thread.kind)
+                        .then(|| writing.draft.kind.clone()),
+                };
+                self.comment_action(replica, shown, card.thread.id, press)
+            }
+            Source::File {
+                id,
+                revision,
+                from,
+                to,
+            } => {
+                let new = cellix_wire::comments::NewComment {
+                    file: writing.draft.file.clone(),
+                    from: *from,
+                    to: *to,
+                    quote: writing.draft.quote.clone(),
+                    text: text.clone(),
+                    kind: writing.draft.kind.clone(),
+                };
+                self.serial += 1;
+                vec![self.send(*id, *revision, cellix_wire::state::Action::AddComment(new))]
+            }
         };
-        let out = self.comment_action(replica, shown, writing.original.thread.id, press);
         if !out.is_empty()
             && let Some(writing) = self.comments.writing.as_mut()
         {
@@ -157,6 +277,27 @@ impl Window {
         }
     }
 
+    /// Direct menu commands, including clipboard actions, belong to the same
+    /// field as keystrokes while a comment is being written.
+    pub(in crate::state::window) fn draft_command(&mut self, command: Command) -> Vec<Out> {
+        let Some(writing) = self.comments.writing.as_mut() else {
+            return Vec::new();
+        };
+        self.comments.reveal = true;
+        let field = &mut writing.draft.text;
+        if matches!(command, Command::Copy | Command::Cut) {
+            let Some(text) = field.selected().map(str::to_owned) else {
+                return Vec::new();
+            };
+            if command == Command::Cut {
+                field.delete_selection();
+            }
+            return vec![Out::Clipboard(text)];
+        }
+        field.run(command);
+        Vec::new()
+    }
+
     /// Take all input while writing. Scrolling and caret placement stay
     /// local, and a paste, including newlines, never submits the form.
     pub(crate) fn comment_draft_input(
@@ -168,7 +309,7 @@ impl Window {
         if let Some(picker) = self.comments.emoji.take() {
             return self.comment_emoji_input(picker, input, measure);
         }
-        let mut out = Vec::new();
+        let out = Vec::new();
         if !self.side.shows(Panel::Comments) || self.layout().side.is_none() {
             self.side.show(Panel::Comments, true);
         }
@@ -193,13 +334,8 @@ impl Window {
                 let field = &mut self.comments.writing.as_mut().unwrap().draft.text;
                 if *key == Key::Enter {
                     field.insert("\n");
-                } else if matches!(command, Some(Command::Copy | Command::Cut)) {
-                    if let Some(selected) = field.selected() {
-                        out.push(Out::Clipboard(selected.to_owned()));
-                        if command == Some(Command::Cut) {
-                            field.delete_selection();
-                        }
-                    }
+                } else if let Some(command @ (Command::Copy | Command::Cut)) = command {
+                    return self.draft_command(command);
                 } else {
                     field.key_as(event, command);
                     if *key == Key::Char(':')

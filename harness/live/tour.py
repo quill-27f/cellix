@@ -1434,6 +1434,11 @@ pub struct Full;
     # In a proportional card the bold word has its own painted run.
     bridge = (ON("bridge", 0, 0, -1) + ON("bridge", 6, 0, -1) if CELLS else
               [["bridge", -0.5, 0, -1, True], ["bridge", 4.5, 0, -1, True]])
+    on_passage = [["until", "We reached"], ["drag", *ON("bridge", 0), *ON("bridge", 6)]]
+    comment_menu = [*on_passage, ["right", *ON("bridge", 2)], ["until", "Add Comment"]]
+    new_comment = [*comment_menu, ["click", *ON("Add Comment")], ["until", "Enter sends"]]
+    from_palette = [*on_passage, *command("Add Comment", F1), ["until", "Enter sends"]]
+    typed_comment = [*new_comment, ["keys", "Which crossing?"], ["until", "Which crossing?"]]
     by_order = [*cards, ["click", *ON("Document")], ["until", "Oldest first"]]
     unfold = [*cards, ["click", *ON("Show 1")], ["until", "Add the date."]]
     replying = [["click", *ON("Reply")], ["until", "Enter sends"],
@@ -1463,6 +1468,15 @@ pub struct Full;
     picker = [*cards, ["click", *ON("Send to Agent")], ["until", "Open Codex"]]
     to_agent = [*command("Open Claude Code", F1), ["until", "stand-in ready"], *cards, ["until", "Send 2"]]
     for name, keys, size, colour in [
+        ("50-state-add-remote", [*on_passage, *command("Add Comment", F1), ["until", "Enter saves draft"], ["until", "Save Draft"]], "148x44", DARK),
+        ("50-state-add-menu", comment_menu, "148x44", DARK),
+        ("50-state-add-comment", new_comment, "148x44", DARK),
+        ("50-state-add-palette", from_palette, "148x44", "eff1f5"),
+        ("50-state-add-typed", typed_comment, "148x44", DARK),
+        ("50-state-add-category", [*typed_comment, ["click", *ON("Evidence")]], "148x44", DARK),
+        ("50-state-add-saved", [*typed_comment, ["keys", "\r"], ["gone", "Enter sends"], ["until", "Which crossing?"]], "148x44", DARK),
+        ("50-state-add-compact", [*command("Add Comment", F1), ["until", "Enter sends"], ["keys", "Check the title"], ["until", "Check the title"]], "64x34", DARK),
+        ("50-state-add-escape", [*typed_comment, ["keys", "\\e"], ["gone", "Which crossing?"]], "148x44", DARK),
         ("50-state-markdown", [*cards, ["until", "water level"]], "148x44", DARK),
         ("50-state-markdown-light", [*cards, ["until", "water level"]], "148x44", "eff1f5"),
         ("50-state-markdown-compact", [*cards, ["click", *ON("What time")], ["until", "water level"]], "64x34", DARK),
@@ -1623,7 +1637,12 @@ pub struct Full;
                 f.write("#!/bin/sh\nstty -echo\necho 'stand-in ready'\nexec cat\n")
             os.chmod(f"{tools}/claude", 0o755)
             env["PATH"] = f"{tools}:{os.environ['PATH']}"
-        shoot(name, [*keys, ["wait", 0.4]], "report.md", size=size, background=colour,
+        document = "report.md"
+        if name == "50-state-add-remote":
+            document = ".cellix/remote/notes/doc.md"
+            os.makedirs(os.path.dirname(f"{place}/{document}"), exist_ok=True)
+            shutil.copyfile(f"{place}/report.md", f"{place}/{document}")
+        shoot(name, [*keys, ["wait", 0.4]], document, size=size, background=colour,
               cwd=place, env=env, cellix=True)
     shoot("124-inlay-hints", [["wait", 1.5]], "src/run.rs", cwd=root)
     shoot("125-inlay-hints-light", [["wait", 1.5]], "src/run.rs", cwd=root, background="eff1f5")

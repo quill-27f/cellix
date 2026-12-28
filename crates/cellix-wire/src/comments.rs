@@ -43,6 +43,19 @@ pub const SUGGESTED_SINCE: u16 = 75;
 pub const REWRITE_SINCE: u16 = 76;
 pub const CHANGE_COUNT_SINCE: u16 = 77;
 pub const TODO_SINCE: u16 = 78;
+pub const ADD_SINCE: u16 = 79;
+
+/// The byte range and words the reviewer saw in the targeted file revision.
+/// The server derives the line, occurrence and remote context itself.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewComment {
+    pub file: String,
+    pub from: u64,
+    pub to: u64,
+    pub quote: String,
+    pub text: String,
+    pub kind: String,
+}
 
 /// Project-relative names returned only to the window opening the picker.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -148,6 +148,7 @@ pub(super) struct Link {
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
     definitions: bool,
+    add_comments: bool,
     definition_owed: Option<DefinitionOwed>,
     plans: bool,
     remote_plan: Option<RemotePlan>,
@@ -559,6 +560,7 @@ impl Link {
         }
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
+        new.add_comments = minor >= cellix_wire::comments::ADD_SINCE;
         new.definitions = minor >= cellix_wire::state::DEFINITION_SINCE;
         new.step_problem = minor >= cellix_wire::state::STEP_PROBLEM_SINCE;
         new.plans = minor >= cellix_wire::state::PLAN_SINCE;
@@ -614,6 +616,7 @@ impl Link {
             multiple: None,
             project: None,
             definitions: false,
+            add_comments: false,
             definition_owed: None,
             plans: false,
             remote_plan: None,
@@ -1484,6 +1487,32 @@ impl Link {
                     }
                 })
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::AddComment(new) if self.add_comments => {
+                if self.shows.over().is_some()
+                    || app.state_question().is_some()
+                    || self.watched.get(&id).and_then(|w| w.revision) != Some(act.revision)
+                    || app
+                        .state_buffer(id)
+                        .is_none_or(|b| b.revision() != act.revision)
+                {
+                    Err((
+                        Outcome::Conflict,
+                        "The file changed. Copy your draft and select the words again".into(),
+                    ))
+                } else {
+                    app.state_add_comment(id, new)
+                        .map(|()| {
+                            self.replies.push(Reply {
+                                serial: act.serial,
+                                revision: act.revision,
+                                outcome: Outcome::Done,
+                                correction: None,
+                                refused: None,
+                            });
+                        })
+                        .map_err(|why| (Outcome::Rejected, why))
+                }
+            }
             Action::Rewrite {
                 thread,
                 card,
@@ -1672,6 +1701,7 @@ impl Link {
             | Action::Find(_)
             | Action::Compass(_)
             | Action::OpenFrom { .. }
+            | Action::AddComment(_)
             | Action::Rewrite { .. }
             | Action::Carets { .. }
             | Action::SearchProject { .. }

@@ -94,7 +94,8 @@ pub const MAJOR: u16 = 1;
 /// 1.76 binds a rewrite to both the displayed card and document.
 /// 1.77 counts pending suggestions in the Comments pane even when tracking is off.
 /// 1.78 creates a linked to-do from a comment after review in one window.
-pub const MINOR: u16 = 78;
+/// 1.79 starts a discussion on a selection or the line under the caret.
+pub const MINOR: u16 = 79;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

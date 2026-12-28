@@ -1681,8 +1681,32 @@ pub fn wrap_spans(text: &str, width: f32, measure: &dyn Measure) -> Vec<(usize, 
     rows
 }
 
-/// What the button that sends a comment being written says: what sending it does.
 impl Draft {
+    /// A new discussion. The document owner fills in its occurrence and
+    /// context from the exact version the reviewer selected.
+    pub fn on_file(file: String, line: usize, quote: String) -> Self {
+        Self {
+            thread: None,
+            file,
+            line,
+            copy: (0, 0),
+            basis: None,
+            selection: if quote.contains('\n') {
+                quote.clone()
+            } else {
+                String::new()
+            },
+            quote,
+            text: TextBox::default(),
+            ask: false,
+            code: false,
+            about: None,
+            editing: false,
+            reply: None,
+            kind: String::new(),
+        }
+    }
+
     /// A reply, or a revision of the reviewer's own words on this card.
     pub fn on_card(thread: &Thread, mode: cellix_wire::comments::Write) -> Option<Self> {
         use cellix_wire::comments::Write;
@@ -1718,6 +1742,7 @@ impl Draft {
 }
 
 /// On a remote doc what's written is kept here as a draft, which its own Post sends later.
+/// The label describes what submitting the draft will do.
 fn send_label(draft: &Draft, remote: bool) -> &'static str {
     match (draft.thread, draft.editing, draft.ask) {
         (Some(_), true, _) => "Save",
@@ -5608,7 +5633,10 @@ pub fn draw(
                 };
                 // What's changed is saved, not sent.
                 let saves = shown_draft.is_some_and(|d| d.editing);
-                let usual = if saves {
+                let remote = shown_draft.is_some_and(|d| crate::remote::slug_of(&d.file).is_some());
+                let usual = if remote && !saves {
+                    usual.replace("Enter sends", "Enter saves draft")
+                } else if saves {
                     usual.replace("Enter sends", "Enter saves")
                 } else {
                     usual.to_string()

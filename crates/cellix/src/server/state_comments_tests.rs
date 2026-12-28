@@ -2847,3 +2847,272 @@ fn terminal_state_card_markdown_survives_reconnection_and_preserves_reply_text()
     assert!(!shown.contains("**shallow**"));
     assert_eq!(held(&back)[0].replies[0].text, "It is **shallow** here.");
 }
+
+fn add_on_selection(a: &mut StateClient) {
+    a.input(cellix_wire::Input::Key {
+        key: cellix_wire::Key::Char('c'),
+        mods: cellix_wire::Mods {
+            alt: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+}
+
+fn extend_comment_selection(a: &mut StateClient, key: cellix_wire::Key) {
+    a.input(cellix_wire::Input::Key {
+        key,
+        mods: cellix_wire::Mods {
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+}
+
+#[test]
+fn alt_c_comments_on_the_exact_occurrence_selected_in_this_state_window() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = core_with(&[("notes.md", "before\nécho et écho\n")]);
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    let mut b = comments_window(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.key(Key::Down, false);
+    a.key(Key::End, false);
+    for _ in 0..4 {
+        extend_comment_selection(&mut a, Key::Left);
+    }
+    assert_eq!(
+        a.state.window.selected_text(&a.state.replica).as_deref(),
+        Some("écho")
+    );
+    add_on_selection(&mut a);
+    a.typed("Second echo");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.grid.text().contains("Second echo"), "{}", a.grid.text());
+    assert!(!b.grid.text().contains("Second echo"));
+    assert!(held(&b).is_empty());
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let saved = held(&b);
+    assert_eq!(saved.len(), 1, "{}", a.grid.text());
+    assert_eq!(saved[0].line, 2);
+    assert_eq!(saved[0].quote, "écho");
+    assert_eq!(saved[0].copy, (2, 2));
+    assert_eq!(saved[0].text, "Second echo");
+    assert_eq!(buffer_text(&core, "notes.md"), "before\nécho et écho\n");
+}
+
+#[test]
+fn a_new_state_comment_captures_the_whole_multiline_selection_and_its_kind() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    settle(&mut core, &mut [&mut a]);
+    extend_comment_selection(&mut a, Key::Down);
+    extend_comment_selection(&mut a, Key::End);
+    panel(&mut a, cellix_input::Command::AddComment);
+    settle(&mut core, &mut [&mut a]);
+    press_word(&mut a, "Evidence");
+    let out = a.state.paste("Line A\nLine B", &cellix_render::CellMeasure);
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a).len(), 2);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let saved = held(&a);
+    let t = saved
+        .iter()
+        .find(|t| t.text == "Line A\nLine B")
+        .unwrap_or_else(|| panic!("{}", a.grid.text()));
+    assert_eq!(t.line, 1);
+    assert_eq!(t.quote, "one\ntwo");
+    assert_eq!(t.selection, t.quote);
+    assert_eq!(t.kind, "Evidence");
+}
+
+#[test]
+fn adding_a_state_comment_at_the_caret_uses_that_line_and_escape_discards_only_the_draft() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Down, false);
+    add_on_selection(&mut a);
+    a.typed("Not yet");
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(held(&a).len(), 2);
+    assert!(!a.grid.text().contains("Not yet"));
+    add_on_selection(&mut a);
+    a.typed("Current line");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    let saved = held(&a);
+    let t = saved
+        .iter()
+        .find(|t| t.text == "Current line")
+        .unwrap_or_else(|| panic!("{}", a.grid.text()));
+    assert_eq!(t.line, 2);
+    assert_eq!(t.quote, "two");
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+}
+
+#[test]
+fn a_second_state_window_editing_the_file_keeps_the_new_comment_for_copy_only() {
+    use cellix_wire::Key;
+    let (_dir, mut core) = in_view();
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    let mut b = StateClient::attach(&mut core, (148, 46));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    add_on_selection(&mut a);
+    a.typed("Keep this draft");
+    b.typed("new ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.key(Key::Enter, false);
+    a.key(Key::Char('a'), true);
+    a.key(Key::Char('c'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(a.copied.last().map(String::as_str), Some("Keep this draft"));
+    assert_eq!(held(&a).len(), 2);
+    assert_eq!(buffer_text(&core, "notes.md"), "new one\ntwo\nthree\n");
+}
+
+#[test]
+fn the_state_file_menu_keeps_a_selection_and_rejects_a_changed_target() {
+    use cellix_wire::MouseKind::*;
+    let (_dir, mut core) = in_view();
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    let mut b = StateClient::attach(&mut core, (148, 46));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    card_point(&mut a, Left, "three", 0, false);
+    card_point(&mut a, Drag, "three", 3, false);
+    card_point(&mut a, Up, "three", 3, false);
+    card_point(&mut a, Right, "three", 1, false);
+    press_word(&mut a, "Add Comment");
+    a.typed("Only the start");
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        held(&a)
+            .iter()
+            .any(|t| t.line == 3 && t.quote == "thr" && t.text == "Only the start"),
+        "{}",
+        a.grid.text()
+    );
+    card_point(&mut a, Right, "two", 1, false);
+    b.typed("new ");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press_word(&mut a, "Add Comment");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("selection changed"),
+        "{}",
+        a.grid.text()
+    );
+    assert_eq!(held(&a).len(), 3);
+}
+
+#[test]
+fn state_add_comment_checks_the_watched_revision_file_and_utf8_quote() {
+    use cellix_wire::state::{Act, Action};
+    let (_dir, mut core) = core_with(&[("notes.md", "écho\n")]);
+    let mut a = comments_window(&mut core);
+    let id = a.state.window.active().unwrap();
+    let revision = a.state.replica.doc(id).unwrap().head.revision;
+    for (file, at, to, quote, rev) in [
+        ("other.md", 0, 5, "écho", revision),
+        ("notes.md", 0, 5, "other", revision),
+        ("notes.md", 0, 5, "écho", revision + 1),
+        ("notes.md", 1, 5, "cho", revision),
+        ("notes.md", 5, 0, "", revision),
+        ("notes.md", 0, u64::MAX, "", revision),
+    ] {
+        let serial = a.state.replica.through + 1;
+        a.send(&cellix_wire::ClientMsg::Act(Act {
+            epoch: a.state.replica.epoch,
+            serial,
+            target: id,
+            revision: rev,
+            action: Action::AddComment(comments::NewComment {
+                file: file.into(),
+                from: at,
+                to,
+                quote: quote.into(),
+                text: "not about this".into(),
+                kind: String::new(),
+            }),
+        }));
+        settle(&mut core, &mut [&mut a]);
+        assert!(
+            a.replies
+                .iter()
+                .any(|r| r.serial == serial && r.correction.is_some())
+        );
+        assert!(held(&a).is_empty());
+    }
+}
+
+#[test]
+fn a_new_comment_on_a_state_remote_document_stays_a_local_draft_in_both_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let file = root.join(".cellix/remote/notes/doc.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(&file, "This is our copy.\n").unwrap();
+    let mut app = App::new(root, (148, 46));
+    app.open(&file).unwrap();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    let mut b = comments_window(&mut core);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    add_on_selection(&mut a);
+    a.typed("Only a draft");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(held(&b).is_empty());
+    assert!(
+        a.grid.text().contains("Enter saves draft"),
+        "{}",
+        a.grid.text()
+    );
+    press_word(&mut a, "Save Draft");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let saved = held(&b);
+    assert_eq!(saved.len(), 1, "{}", a.grid.text());
+    assert_eq!(saved, held(&a));
+    assert_eq!(
+        saved[0].remote,
+        Some(cellix_review::threads::Remote::draft())
+    );
+    assert_eq!(saved[0].quote, "This is our copy.");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "This is our copy.\n"
+    );
+}
+
+#[test]
+fn direct_edit_commands_stay_in_a_new_state_comment_while_the_file_has_a_selection() {
+    use cellix_input::Command;
+    let (_dir, mut core) = in_view();
+    let mut a = StateClient::attach(&mut core, (148, 46));
+    settle(&mut core, &mut [&mut a]);
+    extend_comment_selection(&mut a, cellix_wire::Key::End);
+    add_on_selection(&mut a);
+    a.typed("Draft words");
+    panel(&mut a, Command::SelectAll);
+    panel(&mut a, Command::Cut);
+    assert_eq!(a.copied.last().map(String::as_str), Some("Draft words"));
+    a.typed("Replacement");
+    panel(&mut a, Command::SelectAll);
+    panel(&mut a, Command::Copy);
+    assert_eq!(a.copied.last().map(String::as_str), Some("Replacement"));
+    a.key(cellix_wire::Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        held(&a)
+            .iter()
+            .any(|t| t.quote == "one" && t.text == "Replacement")
+    );
+    assert_eq!(buffer_text(&core, "notes.md"), "one\ntwo\nthree\n");
+}

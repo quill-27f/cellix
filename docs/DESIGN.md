@@ -7031,6 +7031,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   server supplies the link from the comment it checked and confirms the
   write explicitly. A reconnect keeps the words for copying and never
   repeats a save that may already have reached the log.
+  On 1.79 Add Comment from the palette, Alt+C or the file menu opens a
+  draft in this window on the selection or the line under the caret.
+  Saving names the file, watched revision, byte range and quoted words.
+  The server checks all four, derives the occurrence and surrounding
+  words itself and saves remote comments as local drafts. A changed
+  document leaves the draft available for copying.
 - A one-line text box (`palette::Input`, drawn by `input` and pressed by `input_press`), the
   floating bar a Find bar or prompt stands in (`palette::raised_bar`) and a section's heading
   (`sidebar::section_heading`) are components too, so a state window's surfaces draw them as

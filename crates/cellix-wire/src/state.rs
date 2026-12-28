@@ -918,6 +918,8 @@ pub enum Action {
         card: u64,
         accept: bool,
     },
+    /// Start a new thread on the watched document (1.79).
+    AddComment(crate::comments::NewComment),
     /// Add or close this window's Ports tab.
     WatchPorts(bool),
     /// Act on the row shown, including the forwarding address it had then.

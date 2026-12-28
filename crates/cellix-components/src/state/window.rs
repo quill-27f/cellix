@@ -638,6 +638,9 @@ impl Window {
     /// Takes in what a batch changed, and says what to ask for.
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
+        if let Some(writing) = self.comments.writing.as_mut() {
+            writing.follow_file(replica);
+        }
         self.tree_on = replica.kinds.iter().any(|kind| kind == "Folder");
         self.take_machines(replica, applied);
         if applied.shell {
@@ -1652,6 +1655,16 @@ impl Window {
             out.extend(self.watch(replica));
             return out;
         }
+        if let Input::Mouse {
+            kind: MouseKind::Right,
+            x,
+            y,
+            ..
+        } = input
+            && self.comment_menu(replica, (*x, *y), measure)
+        {
+            return self.watch(replica);
+        }
         self.document_input(replica, input)
     }
 
@@ -2036,6 +2049,7 @@ impl Window {
                 | Command::Save
                 | Command::CloseTab
                 | Command::Copy
+                | Command::AddComment
                 | Command::GoToLine
                 | Command::NextProblem
                 | Command::PreviousProblem
@@ -2055,6 +2069,7 @@ impl Window {
                 self.palette.project = replica.minor >= cellix_wire::state::PROJECT_SEARCH_SINCE;
                 self.palette.definition = replica.minor >= cellix_wire::state::DEFINITION_SINCE;
                 self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
+                self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
                 self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
                 self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
                 self.palette.open();
@@ -2112,6 +2127,7 @@ impl Window {
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
         if self.comments.todo.is_none()
+            && self.comments.writing.is_none()
             && let Some(out) = self.card_copy(replica, command, measure)
         {
             return Some(out);
@@ -2149,6 +2165,16 @@ impl Window {
         }
         if self.comments.todo.is_some() {
             return Some(self.todo_command(command, measure));
+        }
+        if self.comments.writing.is_some() {
+            if self.menu.is_some()
+                || self.palette.is_open()
+                || self.comments.emoji.is_some()
+                || question::asked(replica).is_some()
+            {
+                return Some(Vec::new());
+            }
+            return Some(self.draft_command(command));
         }
         self.key_command(replica, command)
     }

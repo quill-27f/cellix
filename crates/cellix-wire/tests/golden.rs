@@ -1311,6 +1311,20 @@ fn golden_program() -> Vec<Either> {
                 },
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 9,
+            serial: 45,
+            target: 22,
+            revision: 7,
+            action: Action::AddComment(cellix_wire::comments::NewComment {
+                file: "report.md".into(),
+                from: 6,
+                to: 11,
+                quote: "canal".into(),
+                text: "Which one?".into(),
+                kind: String::new(),
+            }),
+        })),
         Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
             epoch: 9,
             base: 3,

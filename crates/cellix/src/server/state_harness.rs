@@ -514,6 +514,26 @@ impl RouteCell {
         self.route.borrow().as_ref().map(|r| read(&r.client.window))
     }
 
+    pub(crate) fn enabled(&self) -> bool {
+        self.on
+    }
+
+    /// Test setup for a selection on a document already opened by the App.
+    /// A frame editor's own selections are never read by the state client.
+    pub(crate) fn select_in_file(&mut self, file: u64, start: (u32, usize), end: (u32, usize)) {
+        let route = self
+            .route
+            .get_mut()
+            .as_mut()
+            .expect("draw the state window first");
+        let window = &mut route.client.window;
+        assert_eq!(window.file(), Some(file), "select in the file on screen");
+        let pane = &mut window.panes[window.focus];
+        pane.place(start, false);
+        pane.place(end, true);
+        pane.show_caret();
+    }
+
     pub(crate) fn set_pane_width(&mut self, columns: u16) {
         if self.on
             && let Some(r) = self.route.get_mut()

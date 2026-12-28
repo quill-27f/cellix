@@ -142,8 +142,8 @@ impl Part {
             .collect();
         // Preserve the original card while the draft is open. If an update
         // removes or replaces it, the words remain selectable and copyable.
-        if let Some(writing) = &self.writing {
-            let original = &writing.original.thread;
+        if let Some(card) = self.writing.as_ref().and_then(Writing::original) {
+            let original = &card.thread;
             if let Some(at) = list.iter().position(|t| t.id == original.id) {
                 list[at] = original;
             } else {

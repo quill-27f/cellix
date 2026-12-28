@@ -274,14 +274,31 @@ fn shows(app: &mut App, want: &str) -> Grid {
 
 /// Selects `words` in the doc in front, as a drag over them does.
 fn select(app: &mut App, words: &str) {
+    select_nth(app, words, 0);
+}
+
+/// Place the fixture's selection in the editor that actually handles Add Comment.
+fn select_range(app: &mut App, start: usize, end: usize) {
+    let state = app.route.enabled();
+    if state {
+        let _ = screen(app);
+    }
     let editor = app.editor_mut().unwrap();
-    let text = editor.buffer.text();
-    let start = text[..text.find(words).unwrap()].chars().count();
-    editor.selections.set_single(cellix_core::Selection {
-        anchor: start,
-        head: start + words.chars().count(),
-        goal: None,
-    });
+    if state {
+        let rope = editor.buffer.rope();
+        let place = |at| {
+            let line = rope.char_to_line(at);
+            (line as u32, at - rope.line_to_char(line))
+        };
+        let (file, from, to) = (editor.object, place(start), place(end));
+        app.route.select_in_file(file, from, to);
+    } else {
+        editor.selections.set_single(cellix_core::Selection {
+            anchor: start,
+            head: end,
+            goal: None,
+        });
+    }
 }
 
 /// A comment of the reviewer's on `words`, saved as Enter saves it.
@@ -2280,11 +2297,7 @@ fn select_nth(app: &mut App, words: &str, n: usize) {
         .unwrap_or_else(|| panic!("{words:?} copy {n}"))
         .0;
     let start = text[..start].chars().count();
-    editor.selections.set_single(cellix_core::Selection {
-        anchor: start,
-        head: start + words.chars().count(),
-        goal: None,
-    });
+    select_range(app, start, start + words.chars().count());
 }
 
 fn provider_read(_dir: &Path, app: &mut App) {
@@ -3325,11 +3338,7 @@ fn on_line(app: &mut App, line: usize, text: &str) -> u32 {
         .take(line - 1)
         .map(|l| l.chars().count() + 1)
         .sum();
-    editor.selections.set_single(cellix_core::Selection {
-        anchor: from,
-        head: from + "retry();".len(),
-        goal: None,
-    });
+    select_range(app, from, from + "retry();".len());
     app.run(Command::AddComment);
     typed(app, text);
     key(app, Key::Enter);

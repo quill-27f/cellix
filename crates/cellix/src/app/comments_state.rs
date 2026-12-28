@@ -8,6 +8,63 @@ use crate::threads::Pending;
 use cellix_wire::comments::{Agent, Bulk, Card, Check, Checks, Goes, Order, Shown};
 
 impl App {
+    /// Commit the exact selection the window had when it opened the draft.
+    /// No server-side cursor is used, even if another window shows this file.
+    pub(crate) fn state_add_comment(
+        &mut self,
+        id: cellix_wire::state::ObjectId,
+        new: cellix_wire::comments::NewComment,
+    ) -> Result<(), String> {
+        let changed = "The file changed. Copy your draft and select the words again";
+        let index = self.state_index(id).ok_or(changed)?;
+        self.state_in_view(index)?;
+        let editor = &self.editors[index];
+        let path = editor.buffer.path().ok_or(changed)?;
+        if self.relative(path) != new.file || editor.large() {
+            return Err("Choose text in a saved, editable file".into());
+        }
+        if new.text.trim().is_empty()
+            || new.text.len() > 1024 * 1024
+            || new.quote.len() > 1024 * 1024
+        {
+            return Err(
+                "Use a nonempty comment and keep the quote and comment under 1 MiB each".into(),
+            );
+        }
+        if !new.kind.is_empty() && !threads::KINDS.contains(&new.kind.as_str()) {
+            return Err("Choose a comment category".into());
+        }
+        let from = usize::try_from(new.from).map_err(|_| changed)?;
+        let to = usize::try_from(new.to).map_err(|_| changed)?;
+        let text = editor.buffer.text();
+        let raw = text.get(from..to).ok_or(changed)?;
+        let rope = editor.buffer.rope();
+        let line = rope.byte_to_line(from);
+        if raw.trim() != new.quote
+            || (new.quote.is_empty() && !editor.line_text(line).trim().is_empty())
+        {
+            return Err(changed.into());
+        }
+        let at = rope.byte_to_char(from + raw.len() - raw.trim_start().len());
+        let copy = crate::remote::copy_at(&text, &new.quote, at);
+        let basis = self.remote_meta_of(path).map(|meta| {
+            let (before, after) = crate::remote::around(&text, &new.quote, at);
+            cellix_review::threads::Basis {
+                version: meta.version.clone(),
+                before,
+                after,
+            }
+        });
+        let mut draft = Draft::on_file(new.file, line + 1, new.quote);
+        draft.copy = copy;
+        draft.basis = basis;
+        draft.code = !editor.rendered;
+        draft.kind = new.kind;
+        draft.text.set(new.text);
+        self.write_draft(draft, None, None);
+        Ok(())
+    }
+
     fn state_current_comment(&self, seen: &Thread) -> Result<&Thread, String> {
         use cellix_wire::comments::body;
         let stale = "That comment has changed. Check it again";

@@ -28000,5 +28000,61 @@
     "title": "Render saved replies after reconnecting and keep their original Markdown (#449)",
     "test": "terminal_state_card_markdown_survives_reconnection_and_preserves_reply_text",
     "passes": true
+  },
+  {
+    "id": "state-add-comment",
+    "milestone": 17,
+    "title": "Alt+C comments on the selected occurrence even with accents and repeated words (#450)",
+    "test": "alt_c_comments_on_the_exact_occurrence_selected_in_this_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-multiline",
+    "milestone": 17,
+    "title": "Preserve all lines of the quote and the category chosen in this window (#450)",
+    "test": "a_new_state_comment_captures_the_whole_multiline_selection_and_its_kind",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-line",
+    "milestone": 17,
+    "title": "Comment on the line under the caret or cancel with Escape (#450)",
+    "test": "adding_a_state_comment_at_the_caret_uses_that_line_and_escape_discards_only_the_draft",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-changed",
+    "milestone": 17,
+    "title": "Keep the draft copyable when another window changes the selected document (#450)",
+    "test": "a_second_state_window_editing_the_file_keeps_the_new_comment_for_copy_only",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-menu",
+    "milestone": 17,
+    "title": "Right-click inside the selection to add a comment and refuse a stale menu (#450)",
+    "test": "the_state_file_menu_keeps_a_selection_and_rejects_a_changed_target",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-validation",
+    "milestone": 17,
+    "title": "Reject the wrong file, revision, quote, partial character and out-of-range bytes (#450)",
+    "test": "state_add_comment_checks_the_watched_revision_file_and_utf8_quote",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-remote",
+    "milestone": 17,
+    "title": "Save a remote document comment locally in both windows without posting (#450)",
+    "test": "a_new_comment_on_a_state_remote_document_stays_a_local_draft_in_both_windows",
+    "passes": true
+  },
+  {
+    "id": "state-add-comment-commands",
+    "milestone": 17,
+    "title": "Direct clipboard commands use the draft while the document retains its own selection (#450)",
+    "test": "direct_edit_commands_stay_in_a_new_state_comment_while_the_file_has_a_selection",
+    "passes": true
   }
 ]
