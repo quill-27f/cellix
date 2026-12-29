@@ -9686,6 +9686,10 @@ impl App {
                     kind: draft.kind,
                     suggested_by: String::new(),
                     copy: draft.copy,
+                    // A numbered copy was already found in the buffer. The
+                    // first background scan must not invalidate a pending
+                    // confirmation or a queued post just by finding it again.
+                    placed: draft.copy.0 != 0,
                     basis: draft.basis,
                     earlier: None,
                     reworded: false,

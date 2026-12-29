@@ -28532,5 +28532,12 @@
     "title": "The active + and its menu remain visible on a light cell display (#457)",
     "test": "state_start_menu_stands_out_on_a_light_cell_screen",
     "passes": true
+  },
+  {
+    "id": "state-post-all-placed",
+    "milestone": 17,
+    "title": "A first scan of unchanged quotes preserves Post All confirmation and queued drafts (#460)",
+    "test": "the_first_quote_scan_keeps_an_unchanged_review_approved",
+    "passes": true
   }
 ]

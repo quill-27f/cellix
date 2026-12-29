@@ -422,6 +422,53 @@ fn post_all_confirms_only_in_the_window_that_asked_and_rejects_replaced_drafts()
     assert!(core.app().remote.posts.is_empty());
 }
 
+/// A tick can find the quotes for the first time while the person reads
+/// the confirmation, or while the second post waits behind the first.
+#[test]
+fn the_first_quote_scan_keeps_an_unchanged_review_approved() {
+    for confirmed in [false, true] {
+        let (dir, mut core, mut a) = two_drafts();
+        holding_stand_in(dir.path(), r#"{"id":"c-77"}"#);
+        press_word(&mut a, "Post All Drafts");
+        wait_for(&mut core, &mut a, "Post 2 comments to the doc?");
+        if confirmed {
+            a.key(WireKey::Char('y'), false);
+            settle(&mut core, &mut [&mut a]);
+            assert_eq!(core.app().remote.posts.len(), 1, "{}", a.grid.text());
+        }
+        let doc = core
+            .app()
+            .editors
+            .iter()
+            .position(|editor| editor.buffer.path().is_some_and(|p| p.ends_with("doc.md")))
+            .unwrap();
+        core.app_mut()
+            .in_front(Some(doc), |app| app.follow_threads());
+        if !confirmed {
+            a.key(WireKey::Char('y'), false);
+            settle(&mut core, &mut [&mut a]);
+        }
+        fs::write(dir.path().join("go"), "").unwrap();
+        let start = Instant::now();
+        while core.app().checks.bulk.is_some() || !core.app().remote.posts.is_empty() {
+            assert!(
+                start.elapsed() < Duration::from_secs(12),
+                "{}",
+                a.grid.text()
+            );
+            settle(&mut core, &mut [&mut a]);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            held_runs(dir.path()),
+            2,
+            "confirmed={confirmed}: {}",
+            a.grid.text()
+        );
+        assert!(!core.app().threads.iter().any(|t| t.unposted()));
+    }
+}
+
 #[test]
 fn a_state_post_queue_leaves_a_draft_edited_while_the_previous_post_was_running() {
     let (dir, mut core, mut a) = two_drafts();

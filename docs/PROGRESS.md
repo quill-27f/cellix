@@ -11168,3 +11168,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The disabled-agent test now clicks the real + on both routes and checks the direct palette commands. Running tabs stay available. Disabled commands use three flags in the shell. The read-only port list uses a boxed slice to keep the snapshot small. All 15 wire fixtures and the port tests passed.
 - Reviewed the pixel and cell tours in light, dark and narrow windows. The + stays lit and light cell menus share the frame tint. The reviewed spacing marks came from text behind popup edges. All 109 state remote scenarios, the focused menu tests and workspace Clippy passed.
 - Next is Run Project Command (#458). The release hand checks are still ahead.
+
+## 2026-12-29 · First quote scan during Post All (#460)
+
+- Verification for #458 reproduced a posting failure despite both saved cards being present. Comparing the review before and after the background scan showed only the two placement flags changing. A numbered quote was already located at creation. Its thread now records that fact immediately, so the first scan preserves the approval. Revision, content, recipient and queue checks are unchanged.
+- Forcing the scan during confirmation reproduced zero posts instead of two. The new test exercises that case and a scan while the first post is held. Both now post twice. The tests for replacing and editing drafts and all 110 state remote scenarios passed.
+- Next is restoring and verifying the isolated project command change (#458). Release hand checks are still ahead.
