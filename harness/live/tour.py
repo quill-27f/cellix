@@ -1036,15 +1036,19 @@ def server_notices(scratch):
          "150x44", "eff1f5"),
         (328, "server-update-narrow", update, upgraded, "0.99.0", "90x30", DARK),
     ]:
-        scene = f"{number}-{name}"
-        if only and scene not in only.split(","):
-            continue
-        root = f"{scratch}/{name}"
-        project(root)
-        if extra is update:
-            subprocess.run(stand_in("0.0.1"), shell=True, check=True)
-        shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size=size, background=background,
-              env={"CELLIX_SERVER": "process", "CELLIX_APART": "session", **extra})
+        looks = [("", background)]
+        if number in (320, 321):
+            looks.append(("-light", "eff1f5"))
+        for suffix, ground in looks:
+            scene = f"{number}-{name}{suffix}"
+            if only and scene not in only.split(","):
+                continue
+            root = f"{scratch}/{name}{suffix}"
+            project(root)
+            if extra is update:
+                subprocess.run(stand_in("0.0.1"), shell=True, check=True)
+            shoot(scene, steps, CODE_FILE, cwd=root, expect=expect, size=size, background=ground,
+                  env={"CELLIX_SERVER": "process", "CELLIX_APART": "session", **extra})
 
 
 def workspaces(scratch):
@@ -5554,6 +5558,7 @@ with scene_home.tour_root(binary) as made:
              ["keys", "\r"], ["wait", 0.6], ["keys", CTRL("p")], ["wait", 0.4]]
     shoot("08-open-file-recent", again, CODE_FILE)
     quick = [["keys", CTRL("p")], ["until", "Search files"]]
+    shoot("08-open-file-light", [*quick, ["wait", 0.4]], CODE_FILE, background="eff1f5")
     for name, steps, extra in [
         ("08-state-open-file", quick, {}),
         ("08-state-open-path", [*quick, ["keys", "src/queue.rs:12"], ["until", "line 12"]], {"background": "eff1f5"}),
@@ -7086,6 +7091,8 @@ with scene_home.tour_root(binary) as made:
             shoot(name, go_to_line, CODE_FILE, env={**in_shell(cache), "CELLIX_STATE": "on"}, **light)
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-go-to-line", go_to_line, CODE_FILE, env=in_shell(cache))
+    with tempfile.TemporaryDirectory(prefix="cx") as cache:
+        shoot("108-frame-go-to-line-light", go_to_line, CODE_FILE, env=in_shell(cache), background="eff1f5")
     # File details (#195). Select the first heading before the body, on both routes.
     for route in ("state", "frame"):
         for heading in (False, True):

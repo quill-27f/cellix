@@ -60,6 +60,9 @@
   "08-open-file": {
     "'t outrun its' left of a line": 2
   },
+  "08-open-file-light": {
+    "'t outrun its' left of a line": 1
+  },
   "08-open-file-select": {
     "'⌕ src/queue' above a line": 4,
     "'⌕ src/queue' below a line": 7
@@ -113,6 +116,9 @@
   "108-frame-go-to-line": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
+  "108-frame-go-to-line-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
+  },
   "108-frame-replace": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
@@ -145,12 +151,6 @@
     "'Pla n' right of a line": 4,
     "'•' left of a line": 3,
     "'•' right of a line": 4
-  },
-  "108-state-go-to-line": {
-    "'outrun its consumer.' right of a line": 2
-  },
-  "108-state-go-to-line-light": {
-    "'outrun its consumer.' right of a line": 2
   },
   "108-state-replace": {
     "'Self { items: VecDeque::new(), limit }' left of a line": 4,
@@ -1071,6 +1071,9 @@
   },
   "321-server-stopped": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "321-server-stopped-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
   },
   "322-two-clients-menu-wide": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2,
@@ -2507,49 +2510,21 @@
     "'tions::VecDeque;' right of a line": 1
   },
   "cells-08-open-file-path": {
-    "'fn main() {}' above a line": 6,
-    "'inesses. The plan is' right of a line": 6
+    "'fn main() {}' above a line": 6
   },
   "cells-08-open-file-recent": {
-    "'fn main() {}' above a line": 6,
-    "'inesses. The plan is' right of a line": 3,
-    "'s/core may call write' right of a line": 2
+    "'fn main() {}' above a line": 6
   },
   "cells-08-open-file-select": {
-    "'fn main() {}' above a line": 6,
-    "'inesses. The plan is' right of a line": 3
+    "'fn main() {}' above a line": 6
   },
   "cells-08-state-open-command": {
-    "'View: Toggle Sidebar' above a line": 5,
-    "'st pr ▐' right of a line": 2,
-    "'▪ .gi' left of a line": 7
-  },
-  "cells-08-state-open-file": {
-    "'outrun its consumer.' right of a line": 2
-  },
-  "cells-08-state-open-from-search": {
-    "'cer can't outrun' right of a line": 2
-  },
-  "cells-08-state-open-path": {
-    "'outrun its consumer.' right of a line": 2
-  },
-  "cells-08-state-open-recent": {
-    "'sses. The plan is in `docs' right of a line": 2,
-    "'tes/core` may call write A' right of a line": 5
-  },
-  "cells-09-commands": {
-    "'ull> {' right of a line": 2
+    "'View: Toggle Sidebar' above a line": 5
   },
   "cells-09-commands-recent": {
-    "'View: Toggle Word Wrap' above a line": 4
-  },
-  "cells-09-commands-state": {
-    "'outrun its consumer.' right of a line": 2
+    "'View: Toggle Word Wrap' above a line": 5
   },
   "cells-09-commands-state-cells": {
-    "'outrun its consumer.' right of a line": 2
-  },
-  "cells-09-commands-state-light": {
     "'outrun its consumer.' right of a line": 2
   },
   "cells-102-stopped-card": {

@@ -288,9 +288,14 @@ impl Shown<'_> {
         let start = grid.painted_so_far();
         let area = self.shown(screen);
         let fine = !measure.in_cells();
-        if fine && !self.floating && !self.above && screen.y == 0 {
+        let overlay;
+        let theme = if !self.floating && !self.above && screen.y == 0 {
             clear_shadow(grid, area);
-        }
+            overlay = overlay_theme(theme, measure);
+            &overlay
+        } else {
+            theme
+        };
         if self.floating && fine {
             // The folder picker can float over several different surfaces.
             // Let the rounded panel supply its own background at the corners.
@@ -825,9 +830,23 @@ fn palette_inset(measure: &dyn Measure, inset: f32) -> f32 {
     if measure.row_air() > 1.0 { 0.0 } else { inset }
 }
 
-/// A centred palette can split a line of code on either edge. Leave a column
+/// On a light sheet the raised surface has a tint of its own. Leave the
+/// input white. Terminals without outlines already use a stronger tint.
+pub fn overlay_theme(theme: &Theme, measure: &dyn Measure) -> Theme {
+    let mut surface = *theme;
+    if theme.is_light() {
+        surface.popup = if measure.in_cells() {
+            theme.popup_ground(true)
+        } else {
+            Rgb(0xf3, 0xf4, 0xf7)
+        };
+    }
+    surface
+}
+
+/// A centred overlay can split a line of code on either edge. Leave a column
 /// for the shadow over that line, including labels drawn in the UI font.
-fn clear_shadow(grid: &mut Grid, area: Rect) {
+pub fn clear_shadow(grid: &mut Grid, area: Rect) {
     for x in [area.x.checked_sub(1), Some(area.right())]
         .into_iter()
         .flatten()
@@ -1474,6 +1493,25 @@ pub(crate) fn prompt_in(top: Rect) -> (Rect, Rect) {
     let area = Rect::new(top.x, top.y, top.w, 2);
     let line = Rect::new(area.x + 2, area.y + 1, area.w.saturating_sub(4), 1);
     (area, line)
+}
+
+/// A short question in the palette's place. End at the row boundaries
+/// so the panel cannot cross into either neighbouring line of code.
+pub fn quick_prompt(
+    grid: &mut Grid,
+    area: Rect,
+    line: Rect,
+    label: &str,
+    mut field: Input<'_>,
+    (measure, theme): (&dyn Measure, &Theme),
+) {
+    let surface = overlay_theme(theme, measure);
+    clear_shadow(grid, area);
+    raised(grid, area, &surface);
+    let parts = grid.painted_so_far();
+    prompt_label(grid, area, label, &surface);
+    field.behind = surface.popup;
+    prompt_field(grid, line, &field, parts, (measure, &surface));
 }
 
 /// Opens a prompt's box, its raised bar, as both routes draw one; what's painted from here

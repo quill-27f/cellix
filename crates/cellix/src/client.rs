@@ -2309,8 +2309,8 @@ impl Remote {
     /// what it means, and the one button that does something about it.
     fn draw_notice(&self, grid: &mut Grid, notice: &Notice) {
         use crate::measures::{DialogLast, button_cells, dialog_lifts, roomy};
-        let theme = &self.theme;
         let measure = self.measure.as_ref();
+        let theme = &cellix_components::palette::overlay_theme(&self.theme, measure);
         let (width, height) = self.size();
         let wide = NOTICE_WIDTH.min(width);
         let font = cellix_render::Font::default();
@@ -2332,6 +2332,7 @@ impl Remote {
             wide,
             tall,
         );
+        cellix_components::palette::clear_shadow(grid, area);
         crate::palette::popup(grid, area, theme);
         let (lift, raise) = dialog_lifts(DialogLast::Words, measure);
         let words = grid.painted_so_far();
@@ -4189,6 +4190,30 @@ mod tests {
         };
         let remote = Remote::over(client, dir.path().to_owned(), display, None);
         check(&mut Space::Remote(Box::new(remote)), "frames");
+    }
+
+    #[test]
+    fn the_server_notice_clears_the_code_on_each_side_of_the_card() {
+        let (_dir, _core, space) = state_window("one\n");
+        let Space::Remote(remote) = space else {
+            unreachable!()
+        };
+        let (w, h) = remote.size();
+        let mut grid = Grid::new(w, h, remote.theme.text);
+        for y in 0..h {
+            grid.put_str(0, y, &"z".repeat(w as usize), remote.theme.text, w);
+        }
+        remote.draw_notice(&mut grid, &Notice::Stopped("It stopped again".into()));
+        let left = (w - NOTICE_WIDTH) / 2;
+        let right = left + NOTICE_WIDTH;
+        let row = (0..h)
+            .find(|y| grid.row_text(*y).contains("It stopped again"))
+            .unwrap();
+        for x in [left - 1, right] {
+            assert_eq!(grid.cell(x, row).symbol.as_str(), " ");
+        }
+        assert_eq!(grid.cell(left - 2, row).symbol.as_str(), "z");
+        assert_eq!(grid.cell(right + 1, row).symbol.as_str(), "z");
     }
 
     #[test]

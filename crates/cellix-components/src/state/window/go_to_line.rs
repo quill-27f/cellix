@@ -123,14 +123,12 @@ impl Window {
         };
         let theme = &self.theme;
         let (area, line) = palette::prompt_area(screen);
-        let parts = palette::prompt_bar(grid, area, theme);
         let label = match prompt {
             Prompt::Line => ASKED,
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",
         };
-        palette::prompt_label(grid, area, label, theme);
         let shown = Self::prompt_field_view(field, theme.popup);
-        palette::prompt_field(grid, line, &shown, parts, (measure, theme));
+        palette::quick_prompt(grid, area, line, label, shown, (measure, theme));
     }
 }

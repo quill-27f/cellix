@@ -28917,5 +28917,26 @@
     "title": "Sidebar and padding match the frame while the editor and current line keep their own colors in both themes and tiers (#219)",
     "test": "the_state_sidebar_and_right_padding_share_the_frame_ground",
     "passes": true
+  },
+  {
+    "id": "palette-clear-under-shadow",
+    "milestone": 17,
+    "title": "Quick Open, Commands and Go to Line clear the underlying code on both sides in both tiers (#221)",
+    "test": "centred_inputs_clear_the_code_beside_them_on_both_tiers",
+    "passes": true
+  },
+  {
+    "id": "state-go-to-line-light",
+    "milestone": 17,
+    "title": "The light Go to Line prompt keeps a white field on a tinted surface with clear edges (#221)",
+    "test": "the_light_go_to_line_prompt_has_a_white_field_and_clear_sides",
+    "passes": true
+  },
+  {
+    "id": "server-notice-shadow",
+    "milestone": 17,
+    "title": "A stopped server card clears the underlying code on each side and preserves the next column (#221)",
+    "test": "the_server_notice_clears_the_code_on_each_side_of_the_card",
+    "passes": true
   }
 ]

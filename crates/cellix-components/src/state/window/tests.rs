@@ -798,6 +798,32 @@ fn the_state_sidebar_and_right_padding_share_the_frame_ground() {
     }
 }
 
+#[test]
+fn the_light_go_to_line_prompt_has_a_white_field_and_clear_sides() {
+    let mut f = fixture(&("z".repeat(120) + "\n").repeat(15));
+    let _ = f.window.resize(&mut f.replica, (144, 32));
+    f.window.theme = Theme::named(Some("light"));
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    let (area, line) = crate::palette::prompt_area(f.window.palette_screen(&Pictures));
+    let sides = [area.x - 1, area.right()];
+    for x in sides {
+        assert_eq!(f.grid.cell(x, line.y).symbol.as_str(), "z", "{x}");
+    }
+    f.key(Key::Char('l'), true);
+    f.window.draw(&f.replica, &mut f.grid, &Pictures);
+    for x in sides {
+        assert_eq!(f.grid.cell(x, line.y).symbol.as_str(), " ");
+    }
+    assert_eq!(
+        f.grid.cell(area.x, area.y).style.bg,
+        cellix_render::Rgb(0xf3, 0xf4, 0xf7)
+    );
+    assert_eq!(
+        f.grid.cell(line.x, line.y).style.bg,
+        cellix_render::Rgb(255, 255, 255)
+    );
+}
+
 /// The tree at the left watches the workspace's folder; pressing a folder opens it, watched,
 /// with what it holds under it, and pressing it again closes it and lets go of it and of a
 /// folder open inside it, which comes back open with it.

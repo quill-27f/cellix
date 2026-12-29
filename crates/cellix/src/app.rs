@@ -34048,6 +34048,17 @@ impl App {
     /// Asks in a floating box at the top, as VS Code's quick input does.
     fn draw_prompt(&self, grid: &mut Grid, prompt: &Prompt) {
         let (area, line) = self.prompt_area_for(prompt);
+        if matches!(prompt.action, PromptAction::GoToLine) {
+            cellix_components::palette::quick_prompt(
+                grid,
+                area,
+                line,
+                &prompt.label,
+                self.prompt_field(prompt),
+                (&*self.view.measure, &self.view.theme),
+            );
+            return;
+        }
         let parts = cellix_components::palette::prompt_bar(grid, area, &self.view.theme);
         let base = Style {
             fg: self.view.theme.text.fg,
@@ -41225,7 +41236,7 @@ mod tests {
         });
         assert!((unit * 88 / 100..unit * 92 / 100).contains(&boxed.unwrap()));
 
-        // In the light theme the box is a step down from the panel, which is white too.
+        // A light palette rises off the sheet and its field stays white.
         app.follow_terminal_theme(Some(true));
         let grid = screen(&app);
         let fill = grid.paint.iter().find_map(|p| match p {
@@ -41236,11 +41247,10 @@ mod tests {
             } if *b == app.view.theme.focus => Some(*fill),
             _ => None,
         });
-        assert_eq!(app.view.theme.input, app.view.theme.popup, "both white");
-        assert!(
-            fill.is_some_and(|fill| fill != app.view.theme.popup),
-            "{fill:?}"
-        );
+        let panel = grid.cell(area.x, area.y).style.bg;
+        assert_eq!(panel, cellix_render::Rgb(0xf3, 0xf4, 0xf7));
+        assert_eq!(fill, Some(cellix_render::Rgb(255, 255, 255)));
+        assert_ne!(fill, Some(panel));
     }
 
     /// What the second design review found in the pictures. A light terminal's background
@@ -41273,12 +41283,16 @@ mod tests {
         let hint = "Search files, :line, @ symbols, # all symbols, > commands";
         assert!(field.contains(hint), "{field}");
 
-        // Painted, the panel returns to white and its box is darker.
+        // On pixels the raised palette alone has the light tint. The field
+        // stays white, with a focus outline.
         app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
         assert_eq!(app.view.theme.popup, white);
-        let band = app.view.theme.popup_input();
-        assert!(light(white) >= light(band) + 36, "{band:?} in {white:?}");
         let grid = screen(&app);
+        let band = grid.cell(area.x + 2, area.y).style.bg;
+        let panel = grid.cell(area.x, area.y).style.bg;
+        assert_eq!(band, white);
+        assert_eq!(panel, cellix_render::Rgb(0xf3, 0xf4, 0xf7));
+        assert!(light(band) > light(panel));
         let fill = grid.paint.iter().find_map(|p| match p {
             Paint::Panel {
                 fill: Some(fill),
@@ -74622,6 +74636,40 @@ def held():
         assert_eq!(app.active_text().unwrap(), "one\ntwo\n");
         app.run(Command::DuplicateLine);
         assert_eq!(app.active_text().unwrap(), "one\none\ntwo\n");
+    }
+
+    #[test]
+    fn centred_inputs_clear_the_code_beside_them_on_both_tiers() {
+        for command in [
+            Command::QuickOpen,
+            Command::CommandPalette,
+            Command::GoToLine,
+        ] {
+            for pixels in [false, true] {
+                let (dir, mut app) = project();
+                let path = dir.path().join("alpha.txt");
+                fs::write(&path, ("z".repeat(118) + "\n").repeat(18)).unwrap();
+                app.open(&path).unwrap();
+                app.handle(Event::Resize(180, 36));
+                if pixels {
+                    app.set_measure(Rc::new(cellix_render::FontMeasure::new(17, 37)));
+                }
+                let before = screen(&app);
+                app.run(command);
+                let grid = screen(&app);
+                let (area, _) = app.prompt_area();
+                for x in [area.x - 1, area.right()] {
+                    let y = area.y + 1;
+                    assert_eq!(
+                        before.cell(x, y).symbol.as_str(),
+                        "z",
+                        "{command:?} {x} {y}"
+                    );
+                    assert_eq!(grid.cell(x, y).symbol.as_str(), " ", "{command:?} {x} {y}");
+                    assert_eq!(grid.cell(x, y).style.bg, before.cell(x, y).style.bg);
+                }
+            }
+        }
     }
 
     #[test]

@@ -1671,6 +1671,11 @@ has its cells underlined. Every surface moves together when the terminal's backg
 so the step between them holds on any colour. The sidebar is drawn in `Theme::on_frame`: the
 panels' colours on the frame's ground, with what washes a row moved as far.
 
+Quick Open, Commands, Go to Line and the server notice clear one column of
+background text on each side and end on row boundaries. In light pixel windows
+these panels use #F3F4F7 with white inputs. Text terminals retain the stronger
+tint that separates the panel from the sheet without a shadow.
+
 Paint can't go under text, so a rounded surface is coloured cells with its corners painted
 back in the colour behind. Icon pills work the same way. Floating panels reach past their
 rows in paint, which gives them padding that a row of cells couldn't. A card whose panel starts

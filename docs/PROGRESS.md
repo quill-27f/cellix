@@ -11282,3 +11282,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Matched the Explorer, Outline, To-dos and Search sidebar to the existing frame theme. The new test reproduced the wrong color before the change. It checks the header and bottom, editor, current line and right padding in both themes and tiers. The right edge already used the correct color from 028d4f5c9.
 - Measured the original and updated bell and Go to Line pictures. The state sidebar now matches the frame and right padding (#101114 dark, #EFF1F5 light). All 416 component tests and Clippy passed. Reviewed 48 scenes. The Comments marks are at the text backgrounds and link underline. The Go to Line text next to the box remains for #221.
 - Windows compilation and verification passed for #442 (4,099 features). Run both here. Next is #221.
+
+## 2026-12-30 · Leave space around the prompts and server notices (#221)
+
+- Cleared a column beside raised panels on both routes and aligned Go to Line with Quick Open. The light panel measures #F3F4F7 with a white field on both routes.
+- Corrected a_palettes_field_stands_over_its_rows_and_what_is_quiet_stays_quiet_when_picked and a_palettes_box_shows_on_a_light_terminal_and_quick_opens_hint_names_every_sign. They expected the former white panel and darker field. They now check both new colors and retain the cell contrast checks. Widened the clearance fixture from 144 to 180 columns to prove code was present at both edges.
+- 99 focused tests and Clippy passed. Reviewed 46 captures across both tiers. The three new air marks are unchanged minimap marks. Both air checks pass. The stopped server cell pictures still show a stale status above the bar. Address this with the bar in #222.
+- Windows compilation and verification passed for #219 (4,100 features). Run both here.
