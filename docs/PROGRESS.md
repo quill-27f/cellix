@@ -11174,3 +11174,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Verification for #458 reproduced a posting failure despite both saved cards being present. Comparing the review before and after the background scan showed only the two placement flags changing. A numbered quote was already located at creation. Its thread now records that fact immediately, so the first scan preserves the approval. Revision, content, recipient and queue checks are unchanged.
 - Forcing the scan during confirmation reproduced zero posts instead of two. The new test exercises that case and a scan while the first post is held. Both now post twice. The tests for replacing and editing drafts and all 110 state remote scenarios passed.
 - Next is restoring and verifying the isolated project command change (#458). Release hand checks are still ahead.
+
+## 2026-12-29 · Run Project Command in state windows (#458)
+
+- Wire 1.93 lists recent commands and source groups. The workspace rechecks each pick, the task and the run behind a confirmation. Build and Rerun use the same path. A delayed restart waits for exit and checks that the requesting connection remains.
+- A fast failure lost the ends of the diagnostics. The window now supplies the pane size before launch, keeps the editor focused when visible and receives its result message. The state App tests for the palette field and for task errors reaching Problems both pass. Added coverage for early typing, stale choices, confirmation ownership, Run Anyway and fast output.
+- Reviewed eight pixel scenes, eight cell scenes and four cell palette comparisons. Fixed the narrow picker’s right edge and light console selection contrast. Pixel air passed and the reviewed cell marks were row boundaries, diagnostic underlines and background code behind the popup. Workspace Clippy and 15 focused lifecycle tests passed.
+- Next is Open Recent (#459). Release hand checks remain ahead.

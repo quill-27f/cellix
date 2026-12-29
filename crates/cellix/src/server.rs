@@ -3679,6 +3679,8 @@ mod state_setup_tests;
 #[cfg(test)]
 mod state_tabs_tests;
 #[cfg(test)]
+mod state_task_tests;
+#[cfg(test)]
 mod state_tests;
 #[cfg(test)]
 mod state_tree_tests;

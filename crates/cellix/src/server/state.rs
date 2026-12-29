@@ -188,6 +188,7 @@ pub(super) struct Link {
     opened_worktree: Option<cellix_wire::WorkspaceAsk>,
     review_with: bool,
     reviewers: Option<ReviewOffer>,
+    tasks: Option<Box<crate::app::tasks::Picker>>,
     start_menu: bool,
     starters: Option<crate::app::start::Offer>,
     remote_docs: bool,
@@ -608,6 +609,9 @@ impl Link {
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
+        if minor >= cellix_wire::state::PROJECT_TASKS_SINCE {
+            new.tasks = Some(Box::default());
+        }
         new.start_menu = minor >= cellix_wire::state::STARTERS_SINCE;
         new.review_with = minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         new.agent_form = minor >= cellix_wire::settings::AGENT_FORM_SINCE;
@@ -682,6 +686,7 @@ impl Link {
             opened_worktree: None,
             review_with: false,
             reviewers: None,
+            tasks: None,
             start_menu: false,
             starters: None,
             remote_docs: false,
@@ -1022,6 +1027,9 @@ impl Link {
         self.worktree = None;
         self.reviewers = None;
         self.starters = None;
+        if let Some(tasks) = &mut self.tasks {
+            **tasks = Default::default();
+        }
         self.resync = true;
     }
 
@@ -1066,6 +1074,17 @@ impl Link {
     /// unapplied nothing goes, and it says it's still owed.
     pub fn due(&mut self, app: &App, shared: &mut Shared) -> (Vec<cellix_wire::ServerMsg>, bool) {
         use cellix_wire::ServerMsg;
+        if let Some(tasks) = &self.tasks {
+            let (opened, note) = tasks.take();
+            if let Some(id) = opened {
+                self.programs
+                    .pending
+                    .push(Change::Opened { id, line: None });
+            }
+            if let Some(note) = note {
+                self.tell(note);
+            }
+        }
         if let Some(remote) = &mut self.remote_plan
             && let Some(opened) = remote.opened.take()
         {
@@ -1609,6 +1628,15 @@ impl Link {
                 .map_err(|why| (Outcome::Rejected, why)),
             // Timed by the window's own clock, as it read the key or press (1.35).
             Action::AnswerSeen { index, ms }
+                if self.tasks.as_ref().is_some_and(|t| t.asked(id)) =>
+            {
+                self.tasks
+                    .as_mut()
+                    .unwrap()
+                    .answer(app, index, ms, &mut self.programs.pending)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::AnswerSeen { index, ms }
                 if self.comments.asked(id) && self.shows.over().is_none() =>
             {
                 self.comments
@@ -1639,6 +1667,15 @@ impl Link {
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::ProjectTask(press, size)
+                if id == SHELL && self.tasks.is_some() && app.state_question().is_none() =>
+            {
+                self.tasks
+                    .as_mut()
+                    .unwrap()
+                    .press(app, act.serial, press, size, &mut self.programs.pending)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::StartProgram(press)
                 if self.start_menu && id == SHELL && app.state_question().is_none() =>
             {
@@ -1993,6 +2030,7 @@ impl Link {
             | Action::Settings(_)
             | Action::Worktree(_)
             | Action::CountWords(_)
+            | Action::ProjectTask(..)
             | Action::StartProgram(_)
             | Action::ReviewWith(_)
             | Action::Review(_)

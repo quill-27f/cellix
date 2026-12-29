@@ -103,6 +103,34 @@ pub const QUICK_SINCE: u16 = 91;
 /// sees runner commands, the contents of roles and launch parameters.
 pub const STARTERS_SINCE: u16 = 92;
 
+pub const PROJECT_TASKS_SINCE: u16 = 93;
+
+/// Launch only a workspace task, never command text supplied by a client.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskPress {
+    List,
+    Build,
+    Rerun,
+    Pick { serial: u64, index: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskList {
+    pub serial: u64,
+    pub builds: bool,
+    pub rows: Vec<TaskRow>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum TaskRow {
+    Header(String),
+    Command {
+        label: String,
+        aside: String,
+        default_build: bool,
+    },
+}
+
 /// The direct launch commands hidden by settings. Keep the names and
 /// command lines of custom runners out of the shell snapshot.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -874,6 +902,7 @@ pub enum Change {
     },
     Words(Words),
     Starters(Starters),
+    ProjectTasks(TaskList),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).
@@ -1118,6 +1147,8 @@ pub enum Action {
     /// an empty list selects nothing, and other selections are in document order.
     CountWords(Option<Vec<Match>>),
     StartProgram(StartPress),
+    /// The pane size at launch, before even a short command can print.
+    ProjectTask(TaskPress, (u16, u16)),
     Quick(Quick),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),

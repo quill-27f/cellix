@@ -1,6 +1,9 @@
 //! A project command runs in a terminal tab of the side pane named for it. Once it ends,
 //! the errors it printed join the Problems list beside the language servers' own.
 
+mod window;
+pub(crate) use window::Picker;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -15,14 +18,26 @@ use crate::tasks::{self, Task};
 /// since a task can run under a host that only says it ended.
 const EXITED: &str = "exited with code ";
 
+const NO_TASKS: &str = "No project commands here: they come from package.json, Cargo.toml, a Makefile, a \
+                 justfile, go.mod, pytest or .vscode/tasks.json";
+
 /// How long a task stopped to run again waits for its last run to end.
 const RERUN_WAIT: Duration = Duration::from_secs(10);
+
+struct Waiting {
+    id: usize,
+    task: Task,
+    since: Instant,
+    /// Dropped if the state window disconnects before the old run stops.
+    target: Option<window::Target>,
+}
 
 /// Tasks run and running, and what they found wrong.
 #[derive(Default)]
 pub struct State {
     /// Each task started, by its label, and whether its end was taken in.
     runs: Vec<(Task, bool)>,
+    targets: HashMap<String, window::Target>,
     /// The tab each task by its label last started in, by the id it started with: a tab is
     /// never found by its name, which another's can have too (972979ce review, 2).
     tabs: Vec<(String, usize)>,
@@ -31,7 +46,7 @@ pub struct State {
     /// own. Run beside it, two ran at once (841266a5 review, 2). It runs only on that proof,
     /// and only while nothing else happens: any other question, quitting, or the tab closing
     /// drops it, as does no proof in `RERUN_WAIT` (7c26929d review).
-    waiting: Option<(usize, Task, Instant)>,
+    waiting: Option<Waiting>,
     /// Labels run, newest first, for the top of the picker.
     pub recently: Vec<String>,
     /// The problems each task printed, by its label.
@@ -48,10 +63,7 @@ impl App {
     pub(super) fn pick_task(&mut self) {
         let found = self.found_tasks();
         if found.is_empty() {
-            self.say(
-                "No project commands here: they come from package.json, Cargo.toml, a Makefile, a \
-                 justfile, go.mod, pytest or .vscode/tasks.json",
-            );
+            self.say(NO_TASKS);
             return;
         }
         let items = self.task_items(found);
@@ -145,6 +157,13 @@ impl App {
     /// same, as a Terminal an earlier Cellix left running, was closed in its place, unasked
     /// (972979ce review, 2); it stays, and the task opens a tab of its own.
     pub(super) fn run_task(&mut self, task: Task) {
+        if let Some(question) = self.try_task(task, None) {
+            self.put_question(question);
+        }
+    }
+
+    /// The caller shows any confirmation in the window that asked to run it.
+    fn try_task(&mut self, task: Task, target: Option<window::Target>) -> Option<Confirm> {
         let before = (self.workflow.tasks.tabs.iter())
             .find(|(label, _)| *label == task.label)
             .map(|(_, id)| *id);
@@ -153,7 +172,7 @@ impl App {
         };
         // A request of its own replaces one that waits, which is said, and said again once
         // what's asked has started, so it's what stays on the bar.
-        let dropped = (self.workflow.tasks.waiting.take()).map(|(_, task, _)| task.label);
+        let dropped = (self.workflow.tasks.waiting.take()).map(|wait| wait.task.label);
         if let Some(label) = &dropped {
             self.say(may_still_run(label));
         }
@@ -161,11 +180,10 @@ impl App {
         // can still be seen nothing runs beside it; once it never can, the person is asked.
         if let Some(old) = (self.dock.ending.iter()).find(|s| s.name == task.label && !s.browser) {
             if old.exited {
-                self.ask_run_anyway(task);
-            } else {
-                self.refuse_beside(&task.label, dropped.as_deref());
+                return Some(Self::ask_run_anyway(task));
             }
-            return;
+            self.refuse_beside(&task.label, dropped.as_deref());
+            return None;
         }
         if let Some(index) = tab_of(&self.dock.sessions) {
             let session = &self.dock.sessions[index];
@@ -173,14 +191,13 @@ impl App {
                 // Its end wasn't seen, as when its host's connection went without a word, and
                 // never will be: it may still run, and a run beside it is only the person's to
                 // start (7c26929d review, 1; claude-review of c743ea6c).
-                self.ask_run_anyway(task);
-                return;
+                return Some(Self::ask_run_anyway(task));
             }
             if session.busy() {
                 // Asked in a question of its own, which carries the task: replaced, or the
                 // tab's own Stop agreed to, nothing runs again (841266a5 review, 1).
                 let id = session.local_id;
-                self.put_question(Confirm {
+                return Some(Confirm {
                     title: format!("Run {} again?", task.label),
                     detail: "Its last run is still running. It stops first, and the task runs \
                              again once it has ended."
@@ -191,22 +208,38 @@ impl App {
                     ],
                     selected: 0,
                 });
-                return;
             }
             self.dock.close(index);
             if tab_of(&self.dock.sessions).is_some() {
-                return;
+                return None;
             }
         }
         let argv = task_argv(&task);
         let count = self.dock.sessions.len();
-        self.start_session(&task.label, &argv, &[], &task.folder);
-        if self.dock.sessions.len() <= count {
-            return;
+        if let Some(target) = &target {
+            let window = target.updates.upgrade()?;
+            let member = self.member_for(&task.label, &argv);
+            match self.spawn_sized_session(
+                &task.label,
+                &argv,
+                &[],
+                &task.folder,
+                member,
+                target.size,
+            ) {
+                Ok(index) => window.lock().unwrap().opened = Some(self.dock.sessions[index].object),
+                Err(e) => {
+                    target.say(crate::hold::start_failed_said(&task.label, &e));
+                    return None;
+                }
+            }
+        } else {
+            self.start_session(&task.label, &argv, &[], &task.folder);
         }
-        let Some(session) = self.dock.sessions.last_mut() else {
-            return;
-        };
+        if self.dock.sessions.len() <= count {
+            return None;
+        }
+        let session = self.dock.sessions.last_mut()?;
         session.printed = Some(Vec::new());
         let id = session.local_id;
         let state = &mut self.workflow.tasks;
@@ -216,12 +249,17 @@ impl App {
         state.recently.retain(|l| *l != task.label);
         state.recently.insert(0, task.label.clone());
         state.problems.retain(|(label, ..)| *label != task.label);
+        state.targets.remove(&task.label);
+        if let Some(target) = target {
+            state.targets.insert(task.label.clone(), target);
+        } else {
+            self.dock.focused = false;
+        }
         state.runs.push((task, false));
-        // The keys stay where they were: a task is watched, not typed into.
-        self.dock.focused = false;
         if let Some(label) = dropped {
             self.say(may_still_run(&label));
         }
+        None
     }
 
     /// Refuses to run `label` beside its last run, whose end may still be seen, saying so
@@ -239,8 +277,8 @@ impl App {
 
     /// Asks whether to run `task` though its last run's end can't be seen any more: Cancel
     /// first, and what Enter does.
-    fn ask_run_anyway(&mut self, task: Task) {
-        self.put_question(Confirm {
+    fn ask_run_anyway(task: Task) -> Confirm {
+        Confirm {
             title: format!("Run {} anyway?", task.label),
             detail: format!(
                 "{}'s last run may still be running. Its end can't be seen any more: Run \
@@ -252,13 +290,18 @@ impl App {
                 ("Run Anyway", Choice::RunAnyway(Box::new(task))),
             ],
             selected: 0,
-        });
+        }
     }
 
     /// Run Anyway: forgets the last run of `task` whose end can't be seen any more, its tab
     /// closed, and runs it. One whose end can still be seen, or was seen meanwhile, is left
     /// to `run_task`'s own rules.
     pub(super) fn run_anyway(&mut self, task: Task) {
+        self.forget_unseen(&task);
+        self.run_task(task);
+    }
+
+    fn forget_unseen(&mut self, task: &Task) {
         let tab = (self.workflow.tasks.tabs.iter())
             .find(|(label, _)| *label == task.label)
             .and_then(|(_, id)| self.dock.sessions.iter().position(|s| s.local_id == *id));
@@ -269,7 +312,6 @@ impl App {
             }
         }
         (self.dock.ending).retain(|s| s.name != task.label || !s.exited);
-        self.run_task(task);
     }
 
     /// Stop and Run Again: stops the last run, in the tab `id`, and runs `task` once it's seen
@@ -281,7 +323,12 @@ impl App {
             return;
         };
         if self.dock.sessions[index].stop() {
-            self.workflow.tasks.waiting = Some((id, task, Instant::now()));
+            self.workflow.tasks.waiting = Some(Waiting {
+                id,
+                task,
+                since: Instant::now(),
+                target: None,
+            });
         }
     }
 
@@ -289,7 +336,7 @@ impl App {
     /// be told, or that doesn't end in time, isn't run, and that's said; one whose tab the
     /// person closed meanwhile isn't either.
     pub(super) fn poll_rerun(&mut self) -> bool {
-        let Some((id, _, since)) = &self.workflow.tasks.waiting else {
+        let Some(Waiting { id, since, .. }) = &self.workflow.tasks.waiting else {
             return false;
         };
         let (id, since) = (*id, *since);
@@ -302,11 +349,26 @@ impl App {
         match index {
             // Proven ended in time: the one way it runs.
             Some(index) if in_time && self.dock.sessions[index].seen_to_end() => {
-                let Some((_, task, _)) = self.workflow.tasks.waiting.take() else {
+                let Some(Waiting { task, target, .. }) = self.workflow.tasks.waiting.take() else {
                     return false;
                 };
-                self.dock.close(index);
-                self.run_task(task);
+                if let Some(target) = target {
+                    let Some(_window) = target.updates.upgrade() else {
+                        return true;
+                    };
+                    if !self.task_unchanged(&task) {
+                        target.say(window::CHANGED.into());
+                        return true;
+                    }
+                    self.dock.close(index);
+                    if self.try_task(task, Some(target)).is_some() {
+                        _window.lock().unwrap().note =
+                            Some("Check the previous run before running again.".into());
+                    }
+                } else {
+                    self.dock.close(index);
+                    self.run_task(task);
+                }
             }
             // Still running, in time: it waits.
             Some(index) if in_time && !self.dock.sessions[index].exited => return false,
@@ -319,7 +381,7 @@ impl App {
     /// Drops a rerun that waits, and says so: never silently, and never as stopped, which
     /// nothing proved (d810645c review).
     pub(super) fn drop_rerun(&mut self) {
-        if let Some((_, task, _)) = self.workflow.tasks.waiting.take() {
+        if let Some(Waiting { task, .. }) = self.workflow.tasks.waiting.take() {
             self.say(may_still_run(&task.label));
         }
     }
@@ -342,7 +404,10 @@ impl App {
                     ended.push((task.clone(), String::from_utf8_lossy(said).into_owned()));
                 }
                 // Closed before it ended: nothing to read.
-                None => *taken = true,
+                None => {
+                    self.workflow.tasks.targets.remove(&task.label);
+                    *taken = true;
+                }
                 Some(_) => {}
             }
         }
@@ -385,6 +450,9 @@ impl App {
             // Problems gets a tab beside the task's, which stays in front.
             self.dock.problems = true;
             self.dock.tops.set(super::Front::Problems, 0);
+        }
+        if let Some(target) = self.workflow.tasks.targets.remove(label) {
+            target.say(note.clone());
         }
         self.say(note);
     }
@@ -769,6 +837,47 @@ mod tests {
             "{said}"
         );
         let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+    }
+
+    #[cfg_attr(not(unix), ignore = "the held task uses a Unix socket")]
+    #[test]
+    fn run_anyway_in_a_state_window_is_only_for_the_run_it_named() {
+        #[cfg(unix)]
+        {
+            use cellix_wire::state::{Change, TaskPress};
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = App::new(dir.path().to_path_buf(), (120, 36));
+            let original = run_whose_end_is_unknown(&mut app, dir.path());
+            fs::create_dir_all(dir.path().join(".vscode")).unwrap();
+            fs::write(
+                dir.path().join(".vscode/tasks.json"),
+                r#"{"tasks":[{"label":"watch","command":"echo again","group":"build"}]}"#,
+            )
+            .unwrap();
+            let mut first = super::Picker::default();
+            let mut other = super::Picker::default();
+            for picker in [&mut first, &mut other] {
+                let mut out = Vec::new();
+                picker
+                    .press(&mut app, 1, TaskPress::Build, (48, 30), &mut out)
+                    .unwrap();
+                let [Change::Question(q)] = out.as_slice() else {
+                    panic!("no question");
+                };
+                assert_eq!(q.title, "Run watch anyway?");
+                assert_eq!(q.default, Some(0));
+                assert_eq!(q.buttons[1].label, "Run Anyway");
+                assert!(q.buttons[1].waits);
+                assert!(app.asking.is_none());
+            }
+            first.answer(&mut app, 1, 400, &mut Vec::new()).unwrap();
+            let tab = app.dock.sessions.last().unwrap().local_id;
+            assert_ne!(tab, original);
+            assert!(other.answer(&mut app, 1, 400, &mut Vec::new()).is_err());
+            assert_eq!(app.dock.sessions.len(), 1);
+            assert_eq!(app.dock.sessions[0].local_id, tab);
+            let _ = fs::remove_dir_all(crate::hold::folder_of(dir.path()));
+        }
     }
 
     fn screen(app: &App) -> cellix_render::Grid {

@@ -17,7 +17,9 @@ use std::collections::HashMap;
 use cellix_input::{Command, Format as F, Key as InputKey, KeyEvent};
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::settings::SETTINGS_MINOR;
-use cellix_wire::state::{Action, REVIEW_SINCE, SHELL};
+use cellix_wire::state::{
+    Action, PROJECT_TASKS_SINCE, REVIEW_SINCE, SHELL, TaskList, TaskPress, TaskRow,
+};
 use cellix_wire::{Input, MouseKind};
 
 use crate::commands::{COMMANDS, id_of, on_review, on_window, on_workspace};
@@ -79,11 +81,13 @@ enum Entry {
     Picture(usize),
     File(usize),
     Agent(usize),
+    TaskHeader(usize),
+    Task(usize),
 }
 
 impl Entry {
     fn divider(self) -> bool {
-        matches!(self, Self::Gap | Self::Header(_))
+        matches!(self, Self::Gap | Self::Header(_) | Self::TaskHeader(_))
     }
 }
 
@@ -92,6 +96,7 @@ impl Entry {
 #[derive(Debug, Default)]
 struct Open {
     files: Option<Box<quick::Files>>,
+    tasks: Option<TaskList>,
     quick_commands: bool,
     agents: Option<Vec<(cellix_wire::state::ObjectId, String)>>,
     pictures: Option<cellix_wire::comments::PictureFiles>,
@@ -117,6 +122,7 @@ enum Pressed {
 pub struct Palette {
     pub(super) quick: bool,
     disabled_starters: cellix_wire::state::DisabledStarters,
+    tasks: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -188,6 +194,11 @@ impl Palette {
                             | Command::ListAgents
                             | Command::ToggleSidebar
                     ))
+                || (self.tasks
+                    && matches!(
+                        command,
+                        Command::RunTask | Command::RunBuildTask | Command::RerunLastTask
+                    ))
                 || (self.ports && command == Command::ShowPorts)
                 || (self.comments && command == Command::ShowComments)
                 || (self.remote && command == Command::ReviewRemoteDoc)
@@ -224,6 +235,7 @@ impl Palette {
             files: None,
             quick_commands: false,
             agents: None,
+            tasks: None,
             pictures: None,
             waiting: None,
             query: TextBox::default(),
@@ -242,6 +254,7 @@ impl Palette {
             files: None,
             quick_commands: false,
             agents: None,
+            tasks: None,
             pictures: None,
             waiting: Some(serial),
             query: TextBox::default(),
@@ -301,6 +314,22 @@ impl Palette {
                 Entry::Gap => Row::Gap,
                 Entry::Header(name) => Row::Header(name.into()),
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
+                Entry::TaskHeader(index) | Entry::Task(index) => {
+                    match &open.tasks.as_ref().unwrap().rows[index] {
+                        TaskRow::Header(name) => Row::Header(name.clone()),
+                        TaskRow::Command {
+                            label,
+                            aside,
+                            default_build,
+                        } => Row::Pick(palette::Parts {
+                            words: label.clone(),
+                            aside: aside.clone(),
+                            hits: palette::picked_out(typed, label, false),
+                            far: default_build.then(|| "default build · Ctrl+Shift+B".into()),
+                            ..Default::default()
+                        }),
+                    }
+                }
                 Entry::Agent(index) => Row::Pick(command_parts(
                     &open.agents.as_ref().unwrap()[index].1,
                     typed,
@@ -339,6 +368,12 @@ impl Open {
             query: &self.query,
             hint: if files.is_some() {
                 palette::QUICK_HINT
+            } else if let Some(list) = &self.tasks {
+                if list.builds {
+                    "Select the build task to run"
+                } else {
+                    "Select the project command to run"
+                }
             } else if self.agents.is_some() {
                 "Find a running agent"
             } else if self.waiting.is_some() || self.pictures.is_some() {
@@ -359,6 +394,9 @@ impl Open {
             nothing: match self.query.is_empty() {
                 _ if files.is_some_and(|f| f.list.as_ref().is_none_or(|l| l.walking)) => {
                     "Looking for files…"
+                }
+                _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
+                    "Looking for project commands…"
                 }
                 _ if self.waiting.is_some() => "Looking for pictures…",
                 _ if files.is_some() && self.query.trim_start().starts_with(':') => {
@@ -408,7 +446,14 @@ impl Open {
                     Entry::Command(label, command) => {
                         Some((command_rank(&typed, label, *command)?, i))
                     }
-                    Entry::Gap | Entry::Header(_) | Entry::File(_) => None,
+                    Entry::Gap | Entry::Header(_) | Entry::File(_) | Entry::TaskHeader(_) => None,
+                    Entry::Task(index) => {
+                        let TaskRow::Command { label, .. } = &self.tasks.as_ref()?.rows[*index]
+                        else {
+                            return None;
+                        };
+                        Some((palette::fuzzy_score(&typed, label)?, i))
+                    }
                     Entry::Agent(index) => Some((
                         palette::fuzzy_score(&typed, &self.agents.as_ref()?[*index].1)?,
                         i,
@@ -483,7 +528,47 @@ impl Open {
 }
 
 impl Window {
+    fn task_size(&self) -> (u16, u16) {
+        self.side
+            .open_area(self.size, self.tree_width(), self.compact())
+            .map_or((80, 24), |area| (area.body.w.max(1), area.body.h.max(1)))
+    }
+
+    /// The query can be edited before the rows arrive. A late reply
+    /// after Escape or a new request never opens a picker.
+    pub(super) fn take_task_list(&mut self, replica: &Replica, applied: &super::Applied) {
+        let Some(open) = self.palette.open.as_mut() else {
+            return;
+        };
+        let Some(list) = &open.tasks else {
+            return;
+        };
+        if applied.snapshot {
+            self.palette.close();
+            return;
+        }
+        if !list.rows.is_empty() || replica.through < list.serial {
+            return;
+        }
+        let Some(answer) = applied.tasks.as_ref().filter(|a| a.serial == list.serial) else {
+            self.palette.close();
+            return;
+        };
+        open.items = answer
+            .rows
+            .iter()
+            .enumerate()
+            .map(|(index, row)| match row {
+                TaskRow::Header(_) => Entry::TaskHeader(index),
+                TaskRow::Command { .. } => Entry::Task(index),
+            })
+            .collect();
+        open.tasks = Some(answer.clone());
+        open.filter();
+    }
+
     pub(super) fn open_commands(&mut self, replica: &Replica) {
+        self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
         self.palette.disabled_starters = replica.shell.disabled_starters;
         self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
         self.palette.settings = replica.minor >= SETTINGS_MINOR;
@@ -516,12 +601,9 @@ impl Window {
             _ => Vec::new(),
         };
         let clear = palette::screen_clear_of(screen, &lines, measure);
-        if self
-            .palette
-            .open
-            .as_ref()
-            .is_some_and(|open| open.pictures.is_some() || open.waiting.is_some())
-            && screen.w > 6
+        if self.palette.open.as_ref().is_some_and(|open| {
+            open.tasks.is_some() || open.pictures.is_some() || open.waiting.is_some()
+        }) && screen.w > 6
         {
             // When the chooser fills a narrow pane, moving it clear of
             // the sheet divider must not push its far edge offscreen.
@@ -630,6 +712,17 @@ impl Window {
             if open.waiting.is_some() {
                 return Vec::new();
             }
+            if let Some(list) = &open.tasks {
+                let Some(Entry::Task(index)) = open.current() else {
+                    return Vec::new();
+                };
+                let press = TaskPress::Pick {
+                    serial: list.serial,
+                    index: index as u32,
+                };
+                self.palette.close();
+                return self.act_on(replica, SHELL, Action::ProjectTask(press, self.task_size()));
+            }
             if let Some(agents) = &open.agents {
                 let Some(Entry::Agent(index)) = open.current() else {
                     return Vec::new();
@@ -696,6 +789,30 @@ impl Window {
             self.tree_hidden = !self.tree_hidden;
             self.lay_out();
             return Some(Vec::new());
+        }
+        if matches!(
+            command,
+            Command::RunTask | Command::RunBuildTask | Command::RerunLastTask
+        ) {
+            if replica.minor < PROJECT_TASKS_SINCE {
+                self.said = Some("Update the server to run project commands".into());
+                return Some(Vec::new());
+            }
+            let press = match command {
+                Command::RunBuildTask => TaskPress::Build,
+                Command::RerunLastTask => TaskPress::Rerun,
+                _ => TaskPress::List,
+            };
+            let out = self.act_on(replica, SHELL, Action::ProjectTask(press, self.task_size()));
+            self.palette.open = Some(Open {
+                tasks: Some(TaskList {
+                    serial: self.serial,
+                    builds: press == TaskPress::Build,
+                    rows: Vec::new(),
+                }),
+                ..Default::default()
+            });
+            return Some(out);
         }
         if command == Command::ListAgents {
             let agents: Vec<_> = replica

@@ -2801,6 +2801,17 @@ the side pane's program (with the commands, Find, the pane's own keys and Quit),
 VS Code keeps from its terminal: the file an agent names is wanted while the keyboard is still
 in its chat. A file picked from Quick Open takes the keyboard.
 
+Run Project Command groups the workspace’s commands by source and puts recent runs first.
+On wire 1.93 each window filters its own list. Picking a command sends the request and row
+numbers back with the terminal size. The workspace checks the command and folder again,
+so editing a task while the picker is open requires a fresh choice. Even a short command
+starts at the pane’s width so the last words of its output wrap into view.
+
+A running command can be stopped and run again only after confirmation in the requesting
+window. Cancel is the default. The answer applies to that particular run. A restart waits
+for the process to exit and rechecks the command. The new tab and the result message go
+to the requesting state window. When the editor is visible it keeps the keyboard.
+
 Git has two places. Source Control in the sidebar decides what goes in: a message, staged and
 unstaged files, Commit, and Push or Pull, as in VS Code. Review reads what changed, hunk by hunk,
 and takes over the explorer's width unless Source Control is showing, in which case it stands

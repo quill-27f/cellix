@@ -279,6 +279,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_diagnostics())
         .chain(golden_quick())
         .chain(golden_starters())
+        .chain(golden_project_tasks())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2453,6 +2454,50 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// A command choice names the list and its row (1.93).
+fn golden_project_tasks() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, SHELL, TaskList, TaskPress, TaskRow};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: SHELL,
+            revision: 0,
+            action: Action::ProjectTask(press, (48, 30)),
+        }))
+    };
+    vec![
+        act(6, TaskPress::List),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 3,
+            seq: 4,
+            through: 6,
+            changes: vec![Change::ProjectTasks(TaskList {
+                serial: 6,
+                builds: false,
+                rows: vec![
+                    TaskRow::Header("MAKE".into()),
+                    TaskRow::Command {
+                        label: "build".into(),
+                        aside: "make build".into(),
+                        default_build: true,
+                    },
+                ],
+            })],
+        })),
+        act(
+            7,
+            TaskPress::Pick {
+                serial: 6,
+                index: 1,
+            },
+        ),
+        act(8, TaskPress::Build),
+        act(9, TaskPress::Rerun),
+    ]
+}
+
 /// Menu choices reference the rows of one offer (1.92).
 fn golden_starters() -> Vec<Either> {
     use cellix_wire::state::{
@@ -2821,6 +2866,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_diagnostics())
         .chain(golden_quick())
         .chain(golden_starters())
+        .chain(golden_project_tasks())
         .chain(restart_refused())
     {
         match msg {

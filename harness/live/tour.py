@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 983 if CELLS else 1007
+SCENES_IN_ALL = 990 if CELLS else 1014
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -5547,6 +5547,7 @@ with scene_home.tour_root(binary) as made:
     on_state = [["keys", F1], ["until", PALETTE_UP], ["keys", "line"], ["until", "Duplicate Line"],
                 ["wait", 0.4]]
     shoot("09-commands-state", on_state, CODE_FILE, env={"CELLIX_STATE": "on"})
+    shoot("09-commands-state-light", on_state, CODE_FILE, background="eff1f5", env={"CELLIX_STATE": "on"})
     shoot("09-commands-state-cells", on_state, CODE_FILE, env={"CELLIX_STATE": "on", "CELLIX_TIER": "cells"})
     shoot("10-branches", [["wait", 1.5], ["click", *FOOT("⎇", 2)], ["wait", 0.5]], CODE_FILE)
     # Once the file is read: a Ctrl+F while it said "Reading…" opened no bar.
@@ -5946,6 +5947,29 @@ with scene_home.tour_root(binary) as made:
     with open(f"{tasks}/Makefile", "w") as f:
         f.write("build:\n\t@echo \"src/main.c:3:12: error: use of undeclared identifier 'count'\""
                 "; echo \"src/main.c:1:14: warning: unused parameter 'argc'\"; exit 2\n")
+    # State pickers and reruns stay in the asking window. Use disposable
+    # commands only, including for the question before stopping a run.
+    picker = [*palette("run task"), ["until", "MAKEFILE"]]
+    state_tasks = f"{scratch}/state-tasks"
+    os.makedirs(f"{state_tasks}/.vscode")
+    with open(f"{state_tasks}/manual.md", "w") as f:
+        f.write("# Manual\n\nCheck each chapter before publishing.\n")
+    with open(f"{state_tasks}/.vscode/tasks.json", "w") as f:
+        json.dump({"tasks": [{"label": "Watch manual", "command": "echo Checking; exec sleep 45"},
+                             {"label": "Check spelling", "command": "echo Checked"}]}, f)
+    with open(f"{state_tasks}/Makefile", "w") as f:
+        f.write("build:\n\t@echo Built\n\ntest:\n\t@echo Tested\n")
+    running = [*picker, ["keys", "watch\r"], ["until", "Checking"], ["wait", 0.6]]
+    for name, steps, extra in [
+        ("130-state-task", picker, {}),
+        ("130-state-task-light", picker, {"background": "eff1f5"}),
+        ("130-state-task-narrow", [*picker, ["keys", "spe"], ["until", "Check spelling"]], {"size": "64x32"}),
+        ("130-state-task-recent", [*running, *palette("run task"), ["until", "RECENTLY RUN"]], {}),
+        ("130-state-task-rerun", [*running, *palette("Rerun Last Task"), ["until", "Stop and Run Again"]], {}),
+    ]:
+        shoot(name, [*steps, ["wait", 0.4]], "manual.md", cwd=state_tasks, env={"CELLIX_STATE":"on"}, **extra)
+    shoot("131-state-task-failed", [*picker, ["keys", "\r"], ["until", "exited with code"], ["wait", 1.0]],
+          "src/main.c", cwd=tasks, env={"CELLIX_STATE":"on"})
     shoot("131-task-failed", [*palette("run task"), ["wait", 1.0], ["keys", "\r"], ["wait", 4.0]], "src/main.c",
           cwd=tasks)
     # The count's own "⊗ 2": the failed run's message carries a mark too, and the first of

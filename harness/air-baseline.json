@@ -2375,6 +2375,9 @@
   "cells-08-state-open-from-search": {
     "'cer can't outrun' right of a line": 2
   },
+  "cells-08-state-open-path": {
+    "'outrun its consumer.' right of a line": 2
+  },
   "cells-08-state-open-recent": {
     "'sses. The plan is in `docs' right of a line": 2,
     "'tes/core` may call write A' right of a line": 5
@@ -2385,7 +2388,13 @@
   "cells-09-commands-recent": {
     "'View: Toggle Word Wrap' above a line": 4
   },
+  "cells-09-commands-state": {
+    "'outrun its consumer.' right of a line": 2
+  },
   "cells-09-commands-state-cells": {
+    "'outrun its consumer.' right of a line": 2
+  },
+  "cells-09-commands-state-light": {
     "'outrun its consumer.' right of a line": 2
   },
   "cells-102-stopped-card": {
@@ -2548,8 +2557,21 @@
     "'Say what changed and' right of a line": 1,
     "'why' right of a line": 0
   },
+  "cells-130-state-task": {
+    "'Watch manual echo Checking; exec sleep 45' above a line": 5
+  },
+  "cells-130-state-task-light": {
+    "'Watch manual echo Checking; exec sleep 45' above a line": 5
+  },
+  "cells-130-state-task-recent": {
+    "'Watch manual echo Checking; exec sleep 45' above a line": 5
+  },
+  "cells-131-state-task-failed": {
+    "'int main(int argc, char **argv) {' above a line": 3,
+    "'return count;' above a line": 7
+  },
   "cells-131-task-failed": {
-    "'1 int main(int argc, char **argv) {' above a line": 2,
+    "'1 int main(int argc, char **argv) {' above a line": 3,
     "'> make build' right of a line": 2,
     "'make build exited with code 2' right of a line": 1,
     "'make: *** [build] Error 2' right of a line": 1,

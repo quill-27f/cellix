@@ -785,6 +785,7 @@ impl Window {
             }
         }
         self.take_starters(replica, applied);
+        self.take_task_list(replica, applied);
         self.take_quick(replica, applied);
         self.go(replica);
         self.found(replica, applied);
@@ -1379,19 +1380,23 @@ impl Window {
         self.remote_menu(measure);
         self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
+        let mut popup_theme = theme;
+        if measure.in_cells() {
+            popup_theme.popup = theme.popup_ground(true);
+        }
         if let Some(menu) = &self.menu {
-            let mut menu_theme = theme;
-            if measure.in_cells() {
-                menu_theme.popup = theme.popup_ground(true);
-            }
-            menu.draw(grid, menu.pointer, &menu_theme);
+            menu.draw(grid, menu.pointer, &popup_theme);
         }
         if let Some(picker) = &self.comments.emoji {
             picker.draw(grid, self.hover, measure, &theme);
         }
         let hover = self.hover.map(|(x, _)| (x, self.pointer.1));
         let screen = self.palette_screen(measure);
-        (self.palette).draw(grid, screen, hover, (measure, &theme));
+        // Preserve the selected row's contrast on a tinted light console.
+        if measure.in_cells() && popup_theme.is_light() {
+            popup_theme.pick = crate::theme::mix(popup_theme.popup, popup_theme.accent, 0.18);
+        }
+        (self.palette).draw(grid, screen, hover, (measure, &popup_theme));
         self.draw_prompt(grid, screen, measure);
         self.draw_discard(grid, measure, question::asked(replica).is_none());
         self.draw_plan_feedback(grid, measure, question::asked(replica).is_none());
@@ -2816,15 +2821,12 @@ impl Window {
         let Some((id, line)) = self.going else {
             return;
         };
-        if replica
-            .shell
-            .programs
-            .iter()
-            .any(|program| program.id == id)
-        {
+        if let Some(program) = replica.shell.programs.iter().find(|p| p.id == id) {
             self.going = None;
             self.opening = None;
             self.side.bring();
+            // The output of a build is watched while the editor keeps the keys.
+            self.side.focused = !program.task || self.compact();
             self.side.active = Some(id);
             return;
         }

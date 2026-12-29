@@ -28539,5 +28539,40 @@
     "title": "A first scan of unchanged quotes preserves Post All confirmation and queued drafts (#460)",
     "test": "the_first_quote_scan_keeps_an_unchanged_review_approved",
     "passes": true
+  },
+  {
+    "id": "state-task-query",
+    "milestone": 17,
+    "title": "Run Project Command filters early text and refuses a changed or replayed choice (#458)",
+    "test": "the_state_task_picker_filters_early_text_and_refuses_a_stale_command",
+    "passes": true
+  },
+  {
+    "id": "state-task-headings",
+    "milestone": 17,
+    "title": "The project picker distinguishes headings and highlighted rows and respects older servers (#458)",
+    "test": "the_state_task_picker_skips_headings_and_stays_off_older_links",
+    "passes": true
+  },
+  {
+    "id": "state-task-rerun",
+    "milestone": 17,
+    "title": "A state build keeps editor focus and reruns only for the asking window (#458)",
+    "test": "a_state_build_keeps_editor_focus_and_reruns_only_for_the_asking_window",
+    "passes": true
+  },
+  {
+    "id": "state-task-anyway",
+    "milestone": 17,
+    "title": "Run Anyway belongs to the exact task run named in the question (#458)",
+    "test": "run_anyway_in_a_state_window_is_only_for_the_run_it_named",
+    "passes": true
+  },
+  {
+    "id": "state-task-output",
+    "milestone": 17,
+    "title": "Even fast project commands wrap their output and show the result to the asking window (#458)",
+    "test": "the_first_line_of_a_fast_state_task_wraps_and_its_status_reaches_its_owner",
+    "passes": true
   }
 ]

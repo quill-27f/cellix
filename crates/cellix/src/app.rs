@@ -1,5 +1,5 @@
 mod presence;
-mod tasks;
+pub(crate) mod tasks;
 mod workflow;
 
 use cellix_components::support::{Client as UiClient, Feature, Support};
@@ -16298,13 +16298,25 @@ impl App {
         folder: &Path,
         member: Option<crate::hold::Member>,
     ) -> io::Result<usize> {
+        let size = self.session_size().unwrap_or((80, 24));
+        self.spawn_sized_session(name, argv, env, folder, member, size)
+    }
+
+    fn spawn_sized_session(
+        &mut self,
+        name: &str,
+        argv: &[String],
+        env: &[String],
+        folder: &Path,
+        member: Option<crate::hold::Member>,
+        size: (u16, u16),
+    ) -> io::Result<usize> {
         // Refused before anything is tried: a host that can't be had is done without below, which
         // would run the program in this process as a stop decides what it ends.
         #[cfg(unix)]
         self.ledger.may_begin()?;
         let env = self.session_env(env, member.as_ref());
         let env = env.as_slice();
-        let size = self.session_size().unwrap_or((80, 24));
         // Nothing else should end with Cellix. The program as it is now, should an upgrade
         // have taken away the file this window was started from.
         let path = std::env::var_os("PATH").unwrap_or_default();

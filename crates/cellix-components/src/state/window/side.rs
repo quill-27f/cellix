@@ -180,13 +180,18 @@ impl Side {
         if !self.open || (self.panels.is_empty() && self.active.is_none()) {
             return None;
         }
+        if compact && !self.focused {
+            return None;
+        }
+        self.open_area(size, left, compact)
+    }
+
+    /// The pane as it will be when a new program opens.
+    pub(super) fn open_area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
         let (w, h) = size;
         let room = w.saturating_sub(left);
         let rows = h.saturating_sub(1);
         let (x, width) = if compact {
-            if !self.focused {
-                return None;
-            }
             (left, room)
         } else {
             let width = match self.width {
