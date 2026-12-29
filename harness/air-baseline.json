@@ -123,6 +123,18 @@
   "108-frame-review-kept-light": {
     "'7 Process first item' right of a line": 2
   },
+  "108-frame-review-read-first": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-frame-review-read-first-light": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-frame-review-unread": {
+    "'7 Process first item' right of a line": 2
+  },
+  "108-frame-review-unread-light": {
+    "'7 Process first item' right of a line": 2
+  },
   "108-frame-suggest": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'limit' below a line": 6,
@@ -2576,6 +2588,51 @@
     "'ts consumer.' right of a line": 5,
     "'us' left of a line": 4
   },
+  "cells-108-frame-review-140": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-40": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-88": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-kept": {
+    "'[Commit · 1 staged]' right of a line": 5
+  },
+  "cells-108-frame-review-kept-light": {
+    "'[Review with…]' right of a line": 5
+  },
+  "cells-108-frame-review-read-first": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-read-first-light": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-unread": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-unread-light": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-state-review-140": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-state-review-140-light": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-state-review-40": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-state-review-40-light": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-state-review-88": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-state-review-undo": {
+    "'[Keep]' above a line": 6
+  },
   "cells-108-terminal-ask": {
     "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4,
     "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' right of a line": 2,
@@ -3464,6 +3521,12 @@
     "'[Open in Codex]' left of a line": 7,
     "'[Open in Codex]' right of a line": 5,
     "'[Replace…]' left of a line": 7
+  },
+  "cells-267-change-shown": {
+    "'Claude Code' right of a line": 2
+  },
+  "cells-267-change-shown-light": {
+    "'Claude Code' right of a line": 2
   },
   "cells-267-manage-harness-start-over-ask": {
     "'[Open in Codex]' left of a line": 7,

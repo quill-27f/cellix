@@ -3,13 +3,13 @@
 //! time where it's taller than the window, once its button has stood where it is a moment. The
 //! server checks what it can of the press; this is what the window can say.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::time::{Duration, Instant};
 
 use cellix_wire::state::ObjectId;
 
 use super::question::WAIT;
-use crate::review::{HunkButton, KeepAt, PageHead, PageLine};
+use crate::review::{HunkButton, KeepAt, PageHead, PageLine, RowsRead};
 
 /// What a press on Keep says when it's not sent.
 pub const TO_THE_END: &str = "Scroll to this change's end first, then press Keep";
@@ -43,9 +43,7 @@ pub struct Read {
     of: Option<(ObjectId, u64)>,
     pub undo: Option<u64>,
     /// Lines of rows presented that aren't whole yet, and the rows that are.
-    width: u16,
-    lines: HashMap<usize, HashSet<usize>>,
-    rows: BTreeSet<usize>,
+    rows: RowsRead,
     /// Each hunk's header, by its place, as far as they've come.
     starts: BTreeMap<usize, usize>,
     hunks: usize,
@@ -81,24 +79,8 @@ impl Read {
         let Some(drawn) = &self.drawn else {
             return;
         };
-        // Only complete rows survive a reflow. Fragment numbers from
-        // different widths may overlap or skip text between them.
-        if self.width != drawn.width {
-            self.lines.clear();
-            self.width = drawn.width;
-        }
         self.undo = drawn.undo;
-        for PageLine { row, line, of } in &drawn.lines {
-            if self.rows.contains(row) {
-                continue;
-            }
-            let lines = self.lines.entry(*row).or_default();
-            lines.insert(*line);
-            if lines.len() >= *of {
-                self.lines.remove(row);
-                self.rows.insert(*row);
-            }
-        }
+        self.rows.presented(drawn.width, &drawn.lines);
         self.starts.extend(drawn.starts.iter().copied());
         (self.hunks, self.len) = (drawn.hunks, drawn.rows);
         let before = std::mem::take(&mut self.heads);
@@ -125,9 +107,7 @@ impl Read {
         } else {
             (self.starts.range(row + 1..).next()).map(|(at, _)| *at)
         };
-        let unread = (row..end.unwrap_or(self.len)).find(|r| !self.rows.contains(r))?;
-        let after = self.rows.range(unread..end.unwrap_or(self.len)).next();
-        Some(if after.is_none() {
+        Some(if self.rows.missing(row, end.unwrap_or(self.len))? {
             TO_THE_END
         } else {
             ALL_OF_IT

@@ -3,7 +3,7 @@
 //! says where a press lands.
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use cellix_render::{
@@ -396,6 +396,44 @@ pub struct PageLine {
     pub of: usize,
 }
 
+/// Which parts of one revision have actually reached a window. A line
+/// number within a wrapped row is meaningful only at the same width.
+#[derive(Debug, Default)]
+pub struct RowsRead {
+    width: u16,
+    partial: HashMap<usize, HashSet<usize>>,
+    complete: BTreeSet<usize>,
+}
+
+impl RowsRead {
+    pub fn presented(&mut self, width: u16, lines: &[PageLine]) {
+        if self.width != width {
+            self.partial.clear();
+            self.width = width;
+        }
+        for &PageLine { row, line, of } in lines {
+            if self.complete.contains(&row) {
+                continue;
+            }
+            if of > 1 {
+                let parts = self.partial.entry(row).or_default();
+                parts.insert(line);
+                if parts.len() < of {
+                    continue;
+                }
+                self.partial.remove(&row);
+            }
+            self.complete.insert(row);
+        }
+    }
+
+    /// None when complete. Otherwise, whether only the end is missing.
+    pub fn missing(&self, first: usize, end: usize) -> Option<bool> {
+        let unread = (first..end).find(|r| !self.complete.contains(r))?;
+        Some(self.complete.range(unread..end).next().is_none())
+    }
+}
+
 /// A page's hunk as its header was drawn: the hunk, its header's row by its place in the page,
 /// where it stood on the screen, and its buttons with their columns.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -445,6 +483,9 @@ pub struct View<K> {
     title_drawn: RefCell<Option<TitleRow>>,
     /// The lines of a page's rows the last draw put on the screen.
     lines_drawn: RefCell<Vec<PageLine>>,
+    /// The frame client checks coverage of each line against overlays after drawing.
+    pub frame_lines: RefCell<Vec<(u16, PageLine)>>,
+    pub frame_ready: RefCell<Option<HashSet<usize>>>,
     /// The hunks of a page whose headers it drew, each with its header's row and its buttons.
     heads_drawn: RefCell<Vec<PageHead>>,
     /// The hunks of a page whose Keep can be pressed: every row read, and the button stood a
@@ -679,6 +720,8 @@ impl<K> View<K> {
             hunk_spans: RefCell::new(Vec::new()),
             title_drawn: RefCell::new(None),
             lines_drawn: RefCell::new(Vec::new()),
+            frame_lines: RefCell::default(),
+            frame_ready: RefCell::default(),
             heads_drawn: RefCell::new(Vec::new()),
             ready: RefCell::new(std::collections::HashSet::new()),
             measure: None,
@@ -751,7 +794,14 @@ impl<K: Copy> View<K> {
 
     /// Whether a hunk's Keep looks as if it can be pressed. The frame route's always does.
     fn keep_ready(&self, at: KeepAt) -> bool {
-        self.page.is_none() || self.ready.borrow().contains(&at)
+        if self.page.is_some() {
+            self.ready.borrow().contains(&at)
+        } else {
+            self.frame_ready
+                .borrow()
+                .as_ref()
+                .is_none_or(|ready| ready.contains(&at.0))
+        }
     }
 
     /// What was staged when Commit was last drawn, or None where it wasn't drawn.
@@ -1894,8 +1944,10 @@ impl<K: Copy> View<K> {
             ..theme.text
         };
         let ready = self.keep_ready((hunk, y, accept));
+        // A state page checks both actions against the lines read. On
+        // frames only Keep and Accept wait for the end of the hunk.
         let quiet = Style {
-            fg: if ready {
+            fg: if ready || self.page.is_none() {
                 theme.text.fg
             } else {
                 theme.status.fg
@@ -2198,29 +2250,48 @@ impl<K: Copy> View<K> {
 
     pub fn draw_cards(&self, grid: &mut Grid, body: Rect, theme: &Theme, comments: &[Comment]) {
         self.set_card_width(body.w);
-        let rows = self.stacked(comments);
+        let mut from = Vec::new();
+        let rows = self.stack(comments, Some(&mut from));
+        let mut frame_lines = self.frame_lines.borrow_mut();
+        frame_lines.clear();
         let mut hunks = Vec::new();
         let mut spans: Vec<(u16, u16)> = Vec::new();
         // Which row of a page each line is, and which of its lines, the gap over a card aside.
-        let from = (self.page.is_some()).then(|| self.rows_at(comments));
-        let place = |index: usize| -> Option<PageLine> {
-            let from = from.as_ref()?;
+        let mut current: Option<PageLine> = None;
+        let mut place = |index: usize| -> Option<PageLine> {
             let row = (*from.get(index)?)?;
             let whole = |i: &usize| {
-                !matches!(rows[*i], Stacked::Gap | Stacked::Hole) && body.w >= NUMBER_WIDTH + 5
+                // A frame's suggestions and comments can change independently
+                // of the file. Only code and headings count towards Keep.
+                (self.page.is_some() || matches!(rows[*i], Stacked::Header(_) | Stacked::Line(..)))
+                    && !matches!(rows[*i], Stacked::Gap | Stacked::Hole)
             };
-            let first = (0..index)
-                .rev()
-                .take_while(|i| from[*i] == Some(row))
-                .count();
-            let first = index - first;
-            let lines = (first..rows.len()).take_while(|i| from[*i] == Some(row));
-            let line = (first..index).filter(whole).count();
-            whole(&index).then(|| PageLine {
-                row,
-                line,
-                of: lines.filter(whole).count(),
-            })
+            if body.w < NUMBER_WIDTH + 5 || !whole(&index) {
+                return None;
+            }
+            // Scan a long wrapped row only once per draw. The first visible
+            // line can fall anywhere in the row.
+            if let Some(part) = &mut current
+                && part.row == row
+            {
+                part.line += 1;
+            } else {
+                let line = (0..index)
+                    .rev()
+                    .take_while(|i| from[*i] == Some(row))
+                    .filter(whole)
+                    .count();
+                let rest = (index..rows.len())
+                    .take_while(|i| from[*i] == Some(row))
+                    .filter(whole)
+                    .count();
+                current = Some(PageLine {
+                    row,
+                    line,
+                    of: line + rest,
+                });
+            }
+            current
         };
         let (mut lines, mut heads) = (Vec::new(), Vec::new());
         let top = body.y + 1;
@@ -2231,7 +2302,11 @@ impl<K: Copy> View<K> {
             let y = top + (index - first) as u16;
             let row = Rect::new(body.x, y, body.w, 1);
             let line = place(index);
-            lines.extend(line);
+            if self.page.is_some() {
+                lines.extend(line);
+            } else if let Some(part) = line {
+                frame_lines.push((y, part));
+            }
             match entry {
                 Stacked::Gap => continue,
                 Stacked::End => {
@@ -2254,8 +2329,22 @@ impl<K: Copy> View<K> {
                     continue;
                 }
                 Stacked::Header(hunk) => {
+                    // When a whole card fits, this very frame can show Keep
+                    // lit. This is paint only. A press still needs the window's
+                    // acknowledgement of all its unobscured lines.
+                    if self.page.is_none()
+                        && line.is_some()
+                        && let Some(ready) = self.frame_ready.borrow_mut().as_mut()
+                        && rows[index + 1..(first + visible + 1).min(rows.len())]
+                            .iter()
+                            .any(|r| matches!(r, Stacked::Gap))
+                    {
+                        ready.insert(*hunk);
+                    }
                     let buttons = self.draw_hunk_header(grid, body, (y, y == top), *hunk, theme);
-                    if let Some(PageLine { row, .. }) = line {
+                    if self.page.is_some()
+                        && let Some(PageLine { row, .. }) = line
+                    {
                         heads.push(PageHead {
                             hunk: *hunk,
                             row,
@@ -2811,6 +2900,7 @@ impl<K: Copy> View<K> {
         self.hunk_spans.borrow_mut().clear();
         self.title_drawn.replace(None);
         self.lines_drawn.borrow_mut().clear();
+        self.frame_lines.borrow_mut().clear();
         self.heads_drawn.borrow_mut().clear();
         self.staged_drawn.replace(None);
         grid.fill(area, theme.sidebar);

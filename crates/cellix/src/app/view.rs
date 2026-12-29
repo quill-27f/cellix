@@ -220,6 +220,7 @@ pub struct View {
     /// Its draws, by number, and which it has shown: what a press reads a row by
     /// (`crate::rows_shown`).
     pub(crate) draws: std::cell::RefCell<crate::rows_shown::Draws>,
+    pub(super) review_read: std::cell::RefCell<super::review_read::Read>,
     /// The hunks Review's rows showed it, each with its buttons, and since when.
     pub(super) hunk_rows: std::cell::RefCell<
         crate::rows_shown::RowsShown<crate::review::HunkSeen, crate::review::HunkButton>,
@@ -458,6 +459,7 @@ impl View {
             todo_rows: std::cell::RefCell::default(),
             draws: std::cell::RefCell::default(),
             hunk_rows: std::cell::RefCell::default(),
+            review_read: Default::default(),
             change_drawn: std::cell::RefCell::default(),
             comments_drawn: std::cell::RefCell::default(),
             title_rows: std::cell::RefCell::default(),

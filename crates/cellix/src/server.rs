@@ -3342,6 +3342,8 @@ impl Core {
         client.draws.drain(..=at);
         let view = client.view;
         self.app.draw_shown(view, number);
+        // Presenting the final row of a hunk can light its Keep button.
+        client.stale |= self.app.with_view(view, |app| app.wants_frame());
     }
 
     /// Tells the workspace which dialog layout a frame window shows: the last drawn with a

@@ -2826,6 +2826,12 @@ beside the panel with no list of its own.
 A hunk of the working tree has Keep, filled, and Discard, quiet (the person's tour of 13
 December 2026: against the last commit Accept didn't say that it staged, and a rejected hunk
 couldn't be brought back). Keep stages the hunk and says so, and its heading then says Staged.
+Both routes wait until this window has shown the whole hunk at the current revision
+before Keep or a proposed hunk’s Accept takes a press (#252). Scroll through a tall change
+and return to its heading. Skipped frames and covered lines earn no credit. After a reflow
+only complete rows carry over. The button stays muted while rows are missing. Discard,
+Reject and the separate whole-file proposal controls keep their own rules.
+
 Keep checks the exact file on disk and the index entry Review read (#270). A second press
 can only keep the same span. A partial index must match the complete base with a known
 combination of hunks. When a kept change is edited again, Review can still stage a separate

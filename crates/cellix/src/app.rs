@@ -112,6 +112,7 @@ pub(crate) mod outline;
 pub(crate) mod quick;
 mod report;
 mod review_place;
+mod review_read;
 pub(crate) mod review_state;
 mod reviewer;
 mod roles_ui;
@@ -12995,6 +12996,7 @@ impl App {
             let now = app.clock.now();
             app.view.draws.borrow_mut().shown(number, now);
             app.note_answers_shown();
+            app.note_review_shown(number);
         });
     }
 
@@ -13011,6 +13013,7 @@ impl App {
             draws.number()
         };
         self.note_answers_shown();
+        self.note_review_shown(number);
         // What a later draw has of a question isn't on the screen yet.
         if number != last {
             return;
@@ -27805,6 +27808,7 @@ impl App {
         let Some(review) = self.review.as_ref() else {
             return;
         };
+        self.note_review_lines(review, &drawn, grid, record);
         let spans = review.hunk_spans();
         let covered = drawn.covered(grid, &[]);
         // A proposed change has its own rule below, by version; a hunk on disk may have lost
@@ -27984,6 +27988,13 @@ impl App {
                     }
                 },
             };
+            if let Some(why) = why {
+                self.say(why);
+                return;
+            }
+        }
+        if let Some(Hit::Accept(hunk)) = hit {
+            let why = self.view.review_read.borrow().missing(review, hunk);
             if let Some(why) = why {
                 self.say(why);
                 return;
@@ -32573,6 +32584,7 @@ impl App {
             // Beside Source Control, Review's list is on the file's sheet and Source Control
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
+            self.view.review_read.borrow_mut().prepare(review);
             review.draw(grid, area, self.view.hover, theme, &comments);
             self.draw_sheet_edges(grid);
             self.draw_status(grid);
@@ -41558,6 +41570,8 @@ mod tests {
         assert!(grid.row_text(y + 1).contains("CHANGED"), "{}", grid.text());
         assert_eq!(find(&grid, "first line").1 + 1, y);
         assert!(grid.text().contains("[Keep]") && grid.text().contains("[Discard]"));
+        let (discard, row) = find(&grid, "[Discard]");
+        assert_eq!(grid.cell(discard + 1, row).style.fg, app.view.theme.text.fg);
         let (x, y) = find(&grid, "[Keep]");
         let primary = grid.cell(x + 1, y).style;
         assert_eq!(primary.fg, app.view.theme.button_text);
@@ -42013,6 +42027,112 @@ mod tests {
             assert_eq!(staged(), before);
             assert_eq!(&*app.message.borrow(), cellix_review::FILE_CHANGED);
         }
+    }
+
+    fn tall_edit() -> String {
+        (0..100)
+            .map(|i| format!("change number {i:02}\n"))
+            .collect()
+    }
+
+    fn scroll_review(app: &mut App) {
+        let area = app.main_area();
+        for kind in [MouseKind::ScrollDown, MouseKind::ScrollUp] {
+            for _ in 0..110 {
+                let top = app.review.as_ref().unwrap().top;
+                app.handle(mouse(kind, area.right() - 5, area.y + 6));
+                let _ = screen(app);
+                if app.review.as_ref().unwrap().top == top {
+                    break;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn keep_requires_the_whole_hunk_in_presented_frames_of_this_revision() {
+        let (dir, mut app) = reviewed();
+        let file = dir.path().join("alpha.txt");
+        fs::write(&file, tall_edit()).unwrap();
+        app.run(Command::OpenDiff);
+        let press = |app: &mut App| {
+            let (x, y) = find(&screen(app), "[Keep]");
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+        };
+        let staged = || cellix_review::index_text(dir.path(), Path::new("alpha.txt"));
+        let lit = |app: &App| {
+            let grid = screen(app);
+            let (x, y) = find(&grid, "[Keep]");
+            grid.cell(x + 1, y).style.bg == app.view.theme.button
+        };
+        press(&mut app);
+        assert!(!lit(&app));
+        assert!(!staged().contains("change number"));
+        assert!(
+            app.message.borrow().contains("Scroll to"),
+            "{}",
+            app.message.borrow()
+        );
+        app.review.as_mut().unwrap().scroll_to(88);
+        assert!(screen(&app).text().contains("change number 99"));
+        app.review.as_mut().unwrap().scroll_to(0);
+        press(&mut app);
+        assert!(!staged().contains("change number"));
+        assert!(
+            app.message.borrow().contains("Scroll through"),
+            "{}",
+            app.message.borrow()
+        );
+        app.shows_itself = false;
+        scroll_review(&mut app);
+        app.shows_itself = true;
+        press(&mut app);
+        assert!(
+            !staged().contains("change number"),
+            "undelivered draws counted"
+        );
+        scroll_review(&mut app);
+        assert!(lit(&app));
+        let changed = tall_edit().replace("number 50", "revised middle");
+        fs::write(&file, &changed).unwrap();
+        app.review.as_mut().unwrap().refresh();
+        press(&mut app);
+        assert!(
+            !staged().contains("change number"),
+            "reading carried across revisions"
+        );
+        scroll_review(&mut app);
+        press(&mut app);
+        assert_eq!(staged(), changed);
+    }
+
+    #[test]
+    fn accepting_a_proposed_hunk_waits_for_all_its_wrapped_lines() {
+        let (dir, mut app) = project();
+        let new = format!("{}end of long line\n", "abcdefgh ".repeat(800));
+        let answer = propose(&mut app, diff_args(&dir, "t", &new));
+        let accept = |app: &mut App| {
+            let grid = screen(app);
+            let (_, header) = find(&grid, "[Accept]");
+            let (x, y) = (header + 1..grid.height())
+                .find_map(|y| {
+                    let line = grid.row_text(y);
+                    let at = line.find("[Accept]")?;
+                    Some((line[..at].chars().count() as u16, y))
+                })
+                .unwrap_or_else(|| panic!("{}", grid.text()));
+            app.handle(mouse(MouseKind::Left, x + 1, y));
+        };
+        accept(&mut app);
+        assert!(answer.try_recv().is_err());
+        assert!(
+            app.message.borrow().contains("Scroll to"),
+            "{}",
+            app.message.borrow()
+        );
+        scroll_review(&mut app);
+        accept(&mut app);
+        assert_eq!(answer.try_recv().unwrap()[1], new);
     }
 
     #[test]
@@ -45833,8 +45953,9 @@ chmod +x terminal-browser"#,
             let mut review = app.new_review(root.clone());
             review.refresh();
             app.show_review(review);
-            // The hunk is seen whole, then the card saying agents stop at logout comes.
+            // The hunk is taller than the window. Read it all before the card comes.
             screen(&app);
+            scroll_review(&mut app);
             app.linger = Linger::Offered;
             let card = app.linger_area();
             let grid = screen(&app);
@@ -45871,6 +45992,9 @@ chmod +x terminal-browser"#,
             assert_eq!(*app.message.borrow(), CHANGE_COVERED);
             app.linger = Linger::Settled;
             screen(&app);
+            app.handle(mouse(MouseKind::Left, keep.0 + 1, keep.1));
+            assert_eq!(staged(), "", "the rest of the new revision is still unseen");
+            scroll_review(&mut app);
             app.handle(mouse(MouseKind::Left, keep.0 + 1, keep.1));
             assert!(staged().contains("unseen();"), "{}", app.message.borrow());
         }

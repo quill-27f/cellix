@@ -28,6 +28,8 @@ use crate::theme::{KindColours, Theme};
 /// `cellix_components::review::View`; this reads git into it.
 pub struct Review {
     view: View<Token>,
+    /// A reopened review starts a fresh reading even on the same path.
+    pub(crate) instance: Rc<()>,
     keep: Option<ForKeep>,
     /// A file to show once the changes have been read.
     wanted: Option<PathBuf>,
@@ -242,6 +244,7 @@ impl Review {
             wanted: None,
             commit_draft: None,
             revision: 0,
+            instance: Rc::new(()),
             reads: 0,
             keep: None,
         };
@@ -301,6 +304,7 @@ impl Review {
             wanted: None,
             commit_draft: None,
             revision: 0,
+            instance: Rc::new(()),
             reads: 0,
             keep: None,
         };

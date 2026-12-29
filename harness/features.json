@@ -28854,5 +28854,26 @@
     "title": "The views leave room for the open Comments pane beside To-dos on a narrow terminal (#462)",
     "test": "the_rail_leaves_room_for_comments_beside_the_tasks",
     "passes": true
+  },
+  {
+    "id": "frame-review-read",
+    "milestone": 17,
+    "title": "Keep waits for all rows of the current hunk in frames this window presented (#252)",
+    "test": "keep_requires_the_whole_hunk_in_presented_frames_of_this_revision",
+    "passes": true
+  },
+  {
+    "id": "frame-review-accept-wrapped",
+    "milestone": 17,
+    "title": "Accepting a proposed hunk requires all wrapped lines, even in a change taller than the window (#252)",
+    "test": "accepting_a_proposed_hunk_waits_for_all_its_wrapped_lines",
+    "passes": true
+  },
+  {
+    "id": "state-review-button-fill",
+    "milestone": 17,
+    "title": "A ready Keep and its neighbouring Discard retain their button backgrounds in a text terminal (#252)",
+    "test": "a_ready_keep_has_its_fill_in_a_text_terminal",
+    "passes": true
   }
 ]

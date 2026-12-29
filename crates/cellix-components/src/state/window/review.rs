@@ -398,7 +398,9 @@ impl Window {
             ready.clear();
         }
         self.review.view.ready.replace(ready);
-        (self.review.view).draw(grid, area, hover, look.theme, &[]);
+        grid.with_cells(look.measure.in_cells(), |grid| {
+            self.review.view.draw(grid, area, hover, look.theme, &[]);
+        });
         let (lines, heads) = self.review.view.page_drawn();
         let starts = (diff.rows.held())
             .filter_map(|index| match diff.rows.row(index)? {

@@ -7117,6 +7117,9 @@ with scene_home.tour_root(binary) as made:
     for route in ("frame", "state"):
         for light in (False, True):
             scenes = [("kept", "140x40", [["click", *ON("Keep")], ["until", "Staged"]])]
+            if route == "frame":
+                scenes += [("unread", "140x32", []),
+                           ("read-first", "140x32", [["click", *ON("Keep")], ["until", "Scroll to the hunk"]])]
             if route == "state":
                 ask = [["click", *ON("Discard")], ["until", "Why discard"], ["keys", "obsolete"]]
                 discard = [*ask, ["keys", "\r"], ["until", "Discarded"]]
@@ -7139,7 +7142,10 @@ with scene_home.tour_root(binary) as made:
                     git(where, "add", "queue.txt")
                     git(where, "commit", "-qm", "Start")
                     with open(path, "w") as f:
-                        f.write(original.replace("Process item", "Process first item", 1))
+                        replacement = "Process first item"
+                        if step in ("unread", "read-first"):
+                            replacement += "".join(f"\nCheck item {i}" for i in range(60))
+                        f.write(original.replace("Process item", replacement, 1))
                     env = in_shell(cache)
                     if route == "state":
                         env["CELLIX_STATE"] = "on"

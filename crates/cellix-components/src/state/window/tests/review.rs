@@ -653,6 +653,30 @@ fn keep_waits_until_every_row_of_its_change_was_on_the_screen() {
     assert!((400..10_000).contains(&ms), "{ms}");
 }
 
+#[test]
+fn a_ready_keep_has_its_fill_in_a_text_terminal() {
+    let mut f = changes();
+    feed(&mut f);
+    read_on(&mut f, true);
+    read_on(&mut f, false);
+    stand(&mut f, 400);
+    assert_eq!(ready(&f), [0]);
+    let button = |label: &str| {
+        (0..f.grid.height())
+            .find_map(|y| {
+                let row = f.grid.row_text(y);
+                let x = row[..row.find(label)?].chars().count() as u16;
+                Some(f.grid.cell(x + 1, y).style)
+            })
+            .unwrap_or_else(|| panic!("{label} missing: {}", f.grid.text()))
+    };
+    let theme = &f.window.theme;
+    let keep = button("[Keep]");
+    assert_eq!(keep.bg, theme.button);
+    assert_eq!(keep.fg, theme.button_text);
+    assert_eq!(button("[Discard]").bg, theme.quiet_button(theme.text.bg));
+}
+
 /// The button stands where it is 300 ms before a press on it counts: one that has just come
 /// there, by a scroll or as the window comes back, isn't what the person aimed at. The window
 /// asks to be drawn again once it can be pressed.
