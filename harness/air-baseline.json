@@ -444,7 +444,7 @@
     "'•' right of a line": 2
   },
   "160-todos": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "160-todos-give": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -507,10 +507,10 @@
     "'☑#2 Read the sort you' right of a line": 0
   },
   "166-todo-priorities": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "167-todo-priorities-light": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 1
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
   "168-todo-dialog-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,

@@ -106,6 +106,7 @@ pub const STARTERS_SINCE: u16 = 92;
 pub const PROJECT_TASKS_SINCE: u16 = 93;
 
 pub const RECENT_SINCE: u16 = 94;
+pub const TODOS_SINCE: u16 = 95;
 
 /// Choose from one window's previous offer. Paths stay with the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -925,6 +926,7 @@ pub enum Change {
     Starters(Starters),
     ProjectTasks(TaskList),
     Recent(RecentList),
+    Todos(crate::review::todos::Patch),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).
@@ -1172,6 +1174,7 @@ pub enum Action {
     /// The pane size at launch, before even a short command can print.
     ProjectTask(TaskPress, (u16, u16)),
     OpenRecent(RecentPress),
+    Todo(crate::review::todos::Press),
     Quick(Quick),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),

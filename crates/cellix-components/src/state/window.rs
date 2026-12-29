@@ -40,6 +40,7 @@ mod setup;
 mod side;
 mod start;
 mod suggesting;
+mod todos;
 mod tree;
 mod typing;
 mod worktree;
@@ -240,6 +241,7 @@ pub struct Window {
     multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
     project: project::Project,
+    todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
     /// Find in the file in front, while its bar shows (1.33).
@@ -380,6 +382,7 @@ impl Window {
             multiple: None,
             definition: None,
             project: project::Project::default(),
+            todos: todos::Panel::default(),
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
@@ -601,6 +604,9 @@ impl Window {
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
+        if self.todos.shown && !self.tree_hidden && self.over().is_none() {
+            return crate::tree::WIDTH.min(w.saturating_sub(1));
+        }
         if self.project.focused() && self.over().is_none() {
             return crate::tree::WIDTH.min(w.saturating_sub(1));
         }
@@ -785,6 +791,7 @@ impl Window {
             }
         }
         self.take_starters(replica, applied);
+        self.todos.take(applied);
         self.take_picker_list(replica, applied);
         self.take_quick(replica, applied);
         self.go(replica);
@@ -865,7 +872,8 @@ impl Window {
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
         let mut out = Vec::new();
-        if self.layout().tree.is_some() && !self.project.shown {
+        out.extend(self.watch_todos(replica));
+        if self.layout().tree.is_some() && !self.project.shown && !self.todos.shown {
             self.tree.forget_gone(replica);
             let folders = self.tree.watch(replica);
             out.extend(folders.into_iter().map(|w| Out::Send(ClientMsg::Watch(w))));
@@ -1118,8 +1126,11 @@ impl Window {
         let layout = self.layout();
         let active = self.active();
         let hover = self.hover;
+        self.todos.drawn.clear();
         if let Some(area) = layout.tree {
-            if self.project.shown {
+            if self.todos.shown {
+                self.todos.draw(grid, area, hover, measure, &theme);
+            } else if self.project.shown {
                 // Keep the search caret for Esc, but only the palette has the keyboard.
                 let focus = self.project.panel.focus;
                 if self.palette.is_open() {
@@ -1373,6 +1384,15 @@ impl Window {
             crate::suggest::draw(grid, area, list, self.hover, &theme);
             self.hits.insert(0, (area, Hit::Suggest));
         }
+        if self.todos.shown
+            && !self.palette.is_open()
+            && !floats
+            && self.comments.todo.is_none()
+            && let (Some(area), Some(hover)) = (layout.tree, self.hover)
+            && area.contains(hover.0, hover.1)
+        {
+            self.todos.draw_tip(grid, area, hover, measure, &theme);
+        }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);
@@ -1551,6 +1571,7 @@ impl Window {
 
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
         self.plan.presented(now);
@@ -1566,6 +1587,7 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        self.todos.unseen();
         self.comments.unseen();
         self.asking.unseen();
         self.plan.unseen();
@@ -1665,6 +1687,17 @@ impl Window {
         replica: &mut Replica,
         input: &Input,
         measure: &dyn Measure,
+    ) -> Vec<Out> {
+        self.input_at(replica, input, measure, std::time::Instant::now())
+    }
+
+    /// Take a press at the time supplied by the same clock as presented_at.
+    pub fn input_at(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+        now: std::time::Instant,
     ) -> Vec<Out> {
         // A fast reply can arrive between press and release. Finishing
         // the click or moving the pointer must leave its result readable.
@@ -1840,6 +1873,10 @@ impl Window {
             ) = self.bindings.command(cellix_wire::key_event(*key, *mods))
             && let Some(out) = self.open_quick(replica, command)
         {
+            return out;
+        }
+        if let Some(mut out) = self.todos_input(replica, input, measure, now) {
+            out.extend(self.watch(replica));
             return out;
         }
         if let Some(mut out) = self.project_input(replica, input, measure) {

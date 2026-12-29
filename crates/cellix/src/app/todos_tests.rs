@@ -51,6 +51,16 @@ fn seeded() -> (TempDir, App) {
     (dir, app)
 }
 
+impl App {
+    fn todo_test_area(&self) -> cellix_render::Rect {
+        // The frame rail and the state explorer have different origins.
+        self.route
+            .window(|w| w.layout().tree)
+            .unwrap_or_else(|| self.sidebar_area())
+            .expect("To-dos sidebar")
+    }
+}
+
 fn screen(app: &App) -> Grid {
     let mut grid = Grid::new(app.size().0, app.size().1, app.background());
     app.draw(&mut grid);
@@ -199,7 +209,7 @@ fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
 
     // The fold opens where it stands, and the finished rows come out under it, ticked.
     let fold = row_of(&grid, "Show 2 done");
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     click(&mut app, area.x + 5, fold);
     let grid = screen(&app);
     let text = grid.text();
@@ -324,7 +334,7 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
     );
 
     // The box at the start of a to-do's row ticks it: it goes to done and folds away.
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let notes = row_of(&grid, "Write notes");
     click(&mut app, area.x + 2, notes);
     let grid = screen(&app);
@@ -348,7 +358,7 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
     assert!(!text.contains("Write notes"), "{text}");
 
     // The fold shows the finished rows, ticked; a press on a tick puts it back to do.
-    let area = again.sidebar_area().unwrap();
+    let area = again.todo_test_area();
     let fold = row_of(&grid, "Show 2 done");
     click(&mut again, area.x + 5, fold);
     let grid = screen(&again);
@@ -415,7 +425,7 @@ fn a_press_marks_a_to_do_done_and_it_stays_done() {
 #[test]
 fn a_to_do_opens_in_its_dialog_to_be_added_renamed_and_removed() {
     let (dir, mut app) = worked();
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
 
     // The add control opens the dialog for a new one; its Add writes what it holds, its
     // title and its description.
@@ -495,7 +505,7 @@ fn a_to_do_dialog_shows_its_long_title_its_id_and_its_marks() {
     todos::describe(dir.path(), &id, "The state stays Paid when the retry runs.").unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let grid = screen(&app);
     // The row cuts it short; the dialog doesn't.
     assert!(!grid.text().contains(long), "the row is too narrow for it");
@@ -581,7 +591,11 @@ fn a_parent_is_done_only_when_all_its_children_are() {
         .unwrap()
         .id
         .clone();
-    app.todos.children_done_open.insert(ship);
+    if app.route.enabled() {
+        open_fold(&mut app, "Show 1 done");
+    } else {
+        app.todos.children_done_open.insert(ship);
+    }
     let grid = screen(&app);
     let text = grid.text();
     assert!(
@@ -613,7 +627,7 @@ fn a_parent_is_done_only_when_all_its_children_are() {
 
     // The chevron stands beside the progress at the row's end, and folds the children away
     // and brings them back where it stands.
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let chevron = column_of(&grid, area, parent, "▾").expect("the fold mark");
     click(&mut app, chevron, parent);
     let grid = screen(&app);
@@ -734,7 +748,7 @@ fn a_parents_fold_mark_stands_with_its_progress_not_before_the_boxes() {
         if pixels {
             app.set_measure(Rc::new(FontMeasure::new(17, 37)));
         }
-        let area = app.sidebar_area().unwrap();
+        let area = app.todo_test_area();
         let grid = screen(&app);
         let parent = row_of(&grid, "Ship the");
         let leaf = row_of(&grid, "Add export");
@@ -887,7 +901,7 @@ fn a_to_dos_menu_acts_on_the_id_it_was_opened_on() {
     todos::add(root, "C third", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let right = |app: &mut App, y: u16| {
         app.handle(Event::Mouse(MouseEvent {
             kind: cellix_input::MouseKind::Right,
@@ -952,7 +966,7 @@ fn a_save_keeps_a_rename_made_meanwhile() {
     let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Fix the sort");
     click(&mut app, area.x + 5, row);
     key(&mut app, Key::Tab);
@@ -967,7 +981,7 @@ fn a_save_keeps_a_rename_made_meanwhile() {
     use super::Overlay;
     let mut later = App::new(root.to_path_buf(), (160, 30));
     later.run(Command::ShowTodos);
-    let area = later.sidebar_area().unwrap();
+    let area = later.todo_test_area();
     let row = row_of(&screen(&later), "Fix the sort keys");
     click(&mut later, area.x + 5, row);
     match &later.view.overlay {
@@ -989,7 +1003,7 @@ fn a_same_field_change_made_meanwhile_is_told_of() {
     let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Fix the sort");
     click(&mut app, area.x + 5, row);
     typed(&mut app, "New ");
@@ -1025,7 +1039,7 @@ fn a_to_do_removed_meanwhile_is_not_written_back() {
     let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Fix the sort");
     click(&mut app, area.x + 5, row);
     typed(&mut app, "Still wanted");
@@ -1046,7 +1060,7 @@ fn a_failed_create_retried_writes_one_to_do() {
     fs::write(root.join(".cellix"), "not a folder").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let add = row_of(&screen(&app), "+ Add a To-do");
     click(&mut app, area.x + 5, add);
     typed(&mut app, "Plan the release");
@@ -1078,7 +1092,7 @@ fn a_parents_box_agrees_with_its_children_ticked_one_by_one() {
     todos::add(root, "Run the checks", "you", "you", Some(&parent), "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     // Tick the two children one by one, each by its own box.
     for child in ["Write the notes", "Run the checks"] {
         let row = row_of(&screen(&app), child);
@@ -1129,20 +1143,24 @@ fn the_pointer_over_a_to_do_shows_its_whole_title_and_owner() {
     todos::add(dir.path(), long, "Claude Code", "claude:s1", None, "").unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (110, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let grid = screen(&app);
     assert!(!grid.text().contains(long), "the row is cut short");
     let row = row_of(&grid, "Fix the refund");
     assert!(
         matches!(
-            app.todos.hit(area, area.x + 5, row, &*app.view.measure),
+            app.route
+                .window(|w| w
+                    .todo_view()?
+                    .hit(area, area.x + 5, row, &*app.view.measure))
+                .unwrap_or_else(|| app.todos.hit(area, area.x + 5, row, &*app.view.measure)),
             Some(crate::todos::Hit::Words { .. })
         ),
         "the row's words"
     );
     app.handle(mouse(cellix_input::MouseKind::Move, area.x + 5, row));
     assert_eq!(
-        app.view.hover,
+        app.route.window(|w| w.hover).unwrap_or(app.view.hover),
         Some((area.x + 5, row)),
         "the pointer rests there"
     );
@@ -1207,7 +1225,7 @@ fn the_to_do_dialogs_marks_read_as_controls_and_keep_their_air() {
     app.set_measure(Rc::new(FontMeasure::new(17, 37)));
     app.run(Command::ShowTodos);
     let add = row_of(&screen(&app), "+ Add a To-do");
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     click(&mut app, area.x + 5, add);
     typed(&mut app, "Plan the release");
     let Overlay::TodoForm(form) = &app.view.overlay else {
@@ -1320,7 +1338,7 @@ fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
         let mut app = App::new(root.to_path_buf(), (160, 30));
         app.set_measure(Rc::new(FontMeasure::new(17, 50).with_type_row(36)));
         app.run(Command::ShowTodos);
-        let area = app.sidebar_area().unwrap();
+        let area = app.todo_test_area();
         let add = row_of(&screen(&app), "+ Add a To-do");
         click(&mut app, area.x + 5, add);
         typed(&mut app, "Plan the release");
@@ -1383,7 +1401,7 @@ fn both_fields_changed_meanwhile_settle_one_after_the_other() {
     let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Fix the sort");
     click(&mut app, area.x + 5, row);
     typed(&mut app, "New ");
@@ -1428,7 +1446,7 @@ fn a_change_made_again_after_a_confirmation_is_told_again() {
     let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Fix the sort");
     click(&mut app, area.x + 5, row);
     typed(&mut app, "New ");
@@ -1465,7 +1483,7 @@ fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
     todos::add(root, "Write the notes", "you", "you", Some(&parent), "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     // The + on the parent's row opens the dialog for a child (cells: in the owner's place).
     let row = row_of(&screen(&app), "Ship the release");
     // Drawn under the pointer, as a person's is there before they press.
@@ -1579,7 +1597,7 @@ fn a_to_dos_number_stands_before_its_title_and_an_old_log_is_numbered_once() {
     let mut app = App::new(root.to_path_buf(), (160, 40));
     app.run(Command::ShowTodos);
     let grid = screen(&app);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let fix = grid.row_text(row_of(&grid, "Fix the sort"));
     assert!(fix.contains("#1 ") && !fix.contains("#3"), "{fix:?}");
     let read = grid.row_text(row_of(&grid, "Read the code"));
@@ -1678,7 +1696,7 @@ fn a_to_dos_priority_is_marked_sorted_first_and_picked_in_its_dialog() {
     add("High one", Priority::High);
     let mut app = App::new(root.to_path_buf(), (160, 40));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let grid = screen(&app);
     let order = [
         "Urgent one",
@@ -1906,7 +1924,7 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
     let mut app = App::new(root.to_path_buf(), (160, 40));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let add = row_of(&screen(&app), "+ Add a To-do");
     click(&mut app, area.x + 5, add);
     typed(&mut app, "Plan the release");
@@ -2314,7 +2332,7 @@ fn a_descriptions_wheel_steps_as_a_pages_does() {
 #[test]
 fn the_pointer_beside_the_list_is_on_none_of_its_rows() {
     let (_dir, mut app) = seeded();
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Swap the lists");
     let tip = |app: &App| {
         let grid = screen(app);
@@ -2367,7 +2385,7 @@ fn a_to_do_dialog_says_when_it_was_made() {
     let created = format!("created {}", crate::agent_task::date_time(made));
     let mut app = App::new(dir.path().to_path_buf(), (160, 30));
     app.run(Command::ShowTodos);
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(&app), "Write the notes");
     click(&mut app, area.x + 5, row);
     let text = screen(&app).text();
@@ -2455,7 +2473,7 @@ fn press_foot(app: &mut App, which: super::todos_form::Foot) {
 
 /// Opens the dialog of the row that says `words`.
 fn open_row(app: &mut App, words: &str) {
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let row = row_of(&screen(app), words);
     click(app, area.x + 5, row);
     assert!(
@@ -2491,7 +2509,7 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     app.run(Command::ShowTodos);
 
     // A new one has only Cancel and Add.
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let add = row_of(&screen(&app), "+ Add a To-do");
     click(&mut app, area.x + 5, add);
     let (buttons, row) = foot(&app);
@@ -2585,7 +2603,7 @@ fn the_to_do_dialogs_delete_asks_first_and_removes_as_remove_does() {
     seed(other.path());
     let mut by_menu = App::new(other.path().to_path_buf(), (160, 30));
     by_menu.run(Command::ShowTodos);
-    let area = by_menu.sidebar_area().unwrap();
+    let area = by_menu.todo_test_area();
     let y = row_of(&screen(&by_menu), "Write the notes");
     by_menu.handle(Event::Mouse(MouseEvent {
         kind: cellix_input::MouseKind::Right,
@@ -2870,7 +2888,7 @@ fn the_heading_menu_clears_the_first_lines_descenders() {
     let (_dir, mut app) = seeded();
     app.set_measure(Rc::new(FontMeasure::new(19, 56).with_type_row(40)));
     let row = row_of(&screen(&app), "+ Add a To-do");
-    let left = app.sidebar_area().unwrap().x;
+    let left = app.todo_test_area().x;
     click(&mut app, left + 5, row);
     key(&mut app, Key::Tab);
     typed(&mut app, "The lists disagree");
@@ -2908,7 +2926,17 @@ fn three() -> (TempDir, App, [String; 3]) {
 
 /// The column of `row` where a press finds `want`.
 fn hit_column(app: &App, row: u16, want: fn(crate::todos::Hit) -> bool) -> u16 {
-    let area = app.sidebar_area().unwrap();
+    if let Some(column) = app.route.window(|w| {
+        let area = w.layout().tree?;
+        let view = w.todo_view()?;
+        (area.x..area.right()).find(|x| {
+            view.hit(area, *x, row, &*app.view.measure)
+                .is_some_and(want)
+        })
+    }) {
+        return column.unwrap_or_else(|| panic!("nothing to press on row {row}"));
+    }
+    let area = app.todo_test_area();
     (area.x..area.right())
         .find(|x| {
             app.todos
@@ -2937,7 +2965,7 @@ fn with_agent(app: &mut App, dir: &std::path::Path) {
 
 /// The pointer on `row` of the list, where its ×, + and Give are drawn, and the list drawn so.
 fn point_at(app: &mut App, row: u16) {
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     app.handle(mouse(cellix_input::MouseKind::Move, area.x + 5, row));
     screen(app);
 }
@@ -3094,7 +3122,7 @@ fn clear_done_takes_only_the_done_to_dos_that_were_seen() {
     todos::set(root, &a, State::Done).unwrap();
     app.todos.reload(root);
     // Clear done stands on the fold while the done to-dos are shown under it.
-    app.todos.done_open = true;
+    open_fold(&mut app, "Show 1 done");
     let grid = screen(&app);
     let fold = row_of(&grid, "Hide 1 done");
     let clear = hit_column(&app, fold, |h| matches!(h, Hit::Clear));
@@ -3133,7 +3161,7 @@ fn a_change_a_press_doesnt_act_by_doesnt_refuse_it() {
     app.todos.reload(root);
     // Not drawn since: the press was made on what the earlier frame showed, and the row there
     // is still the same to-do, though its parent's progress changed.
-    let area = app.sidebar_area().unwrap();
+    let area = app.todo_test_area();
     let now = app.todos.row_seen(area, docs).unwrap();
     assert_eq!(
         now.id(),
@@ -3286,6 +3314,12 @@ fn half_done() -> (TempDir, App) {
 }
 
 /// The column `words` start at on `row`.
+fn open_fold(app: &mut App, label: &str) {
+    let grid = screen(app);
+    let at = row_of(&grid, label);
+    click(app, words_at(&grid, at, label) + 1, at);
+}
+
 fn words_at(grid: &Grid, row: u16, words: &str) -> u16 {
     let text = grid.row_text(row);
     let at = text
@@ -3395,7 +3429,7 @@ fn clear_done_takes_no_finished_sub_task_of_an_open_parent() {
     use crate::todos::Hit;
     let (dir, mut app) = half_done();
     let root = dir.path();
-    app.todos.done_open = true;
+    open_fold(&mut app, "Show 1 done");
     let grid = screen(&app);
     let chip = row_of(&grid, "Show 2 done");
     click(&mut app, words_at(&grid, chip, "Show 2 done") + 1, chip);

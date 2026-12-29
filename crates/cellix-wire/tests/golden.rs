@@ -281,6 +281,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_starters())
         .chain(golden_project_tasks())
         .chain(golden_recent())
+        .chain(golden_todos())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2455,6 +2456,55 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// Subscribed sidebar rows and versioned actions (1.95).
+fn golden_todos() -> Vec<Either> {
+    use cellix_wire::review::todos::{Patch, Press, Priority, Row, State};
+    use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: SHELL,
+            revision: 0,
+            action: Action::Todo(press),
+        }))
+    };
+    vec![
+        act(6, Press::Watch(true)),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 3,
+            seq: 4,
+            through: 6,
+            changes: vec![Change::Todos(Patch {
+                reset: true,
+                first: 0,
+                remove: 0,
+                rows: vec![Row {
+                    id: "a".into(),
+                    version: 1,
+                    number: 4,
+                    text: "Release".into(),
+                    active: String::new(),
+                    state: State::Todo,
+                    owner: "you".into(),
+                    parent: None,
+                    priority: Priority::High,
+                }],
+            })],
+        })),
+        act(
+            7,
+            Press::Toggle {
+                id: "a".into(),
+                version: 1,
+            },
+        ),
+        act(8, Press::Clear(vec![("a".into(), 2)])),
+        act(9, Press::Watch(false)),
+    ]
+}
+
 /// Recent folders followed by recent files (1.94).
 fn golden_recent() -> Vec<Either> {
     use cellix_wire::state::{
@@ -2914,6 +2964,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_starters())
         .chain(golden_project_tasks())
         .chain(golden_recent())
+        .chain(golden_todos())
         .chain(restart_refused())
     {
         match msg {

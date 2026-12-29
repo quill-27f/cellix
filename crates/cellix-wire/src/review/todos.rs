@@ -217,3 +217,35 @@ pub fn children<'a>(items: &'a [Item], parent: &'a str) -> impl Iterator<Item = 
         .iter()
         .filter(move |item| item.parent.as_deref() == Some(parent))
 }
+
+/// A line in the sidebar. Descriptions and linked discussions are fetched
+/// separately when opening a task, never as part of this subscription.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Row {
+    pub id: String,
+    pub version: u64,
+    pub number: u64,
+    pub text: String,
+    pub active: String,
+    pub state: State,
+    pub owner: String,
+    pub parent: Option<String>,
+    pub priority: Priority,
+}
+
+/// Replace a range in the previous list in creation order. The first
+/// response to a subscription, including an empty one, resets the list.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Patch {
+    pub reset: bool,
+    pub first: u32,
+    pub remove: u32,
+    pub rows: Vec<Row>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Press {
+    Watch(bool),
+    Toggle { id: String, version: u64 },
+    Clear(Vec<(String, u64)>),
+}

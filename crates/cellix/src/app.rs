@@ -2746,7 +2746,7 @@ pub struct App {
     /// What an agent works from, for the Agent Context view.
     context: ContextPanel,
     /// The workspace's shared to-dos, for the To-dos view and the views' badge.
-    todos: crate::todos::Todos,
+    pub(crate) todos: crate::todos::Todos,
     /// Ticks since Source Control last read the repository.
     source_age: u32,
     /// The periodic look at the tree and git, on its way.
@@ -32820,12 +32820,6 @@ impl App {
                     | crate::todos::Hit::AddChild { at } => at,
                     _ => return None,
                 };
-                let item = self.todos.items.get(at)?;
-                let owner = if item.owner.is_empty() || item.owner == cellix_review::todos::YOU {
-                    "you"
-                } else {
-                    item.owner.as_str()
-                };
                 // Its words keep to the sidebar: 8 px and a line clear of its panel's right
                 // border, rather than running on over the file beside it.
                 let left = f32::from(area.x) + 1.0;
@@ -32843,14 +32837,7 @@ impl App {
                 // keeping inside the panel is what the clamp is for, not losing the words.
                 let wide = |text: &str| self.view.measure.width(text, font);
                 let room = room.max(8.0);
-                let mut said = wrap_words(&item.text, room, &wide);
-                let number = crate::todos::number_label(item.number);
-                let meta = if item.priority.is_none() {
-                    format!("{number} · {owner}")
-                } else {
-                    format!("{number} · {} · {owner}", item.priority.label())
-                };
-                said.extend(wrap_words(&meta, room, &wide));
+                let said = self.todos.tip_lines(at, room, &wide)?;
                 Some((said.join("\n"), left))
             });
         // A file's tab: the key that shows it, where it has one (Ctrl+1 to 8, Ctrl+9 the last).

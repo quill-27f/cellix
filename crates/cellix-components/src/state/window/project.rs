@@ -48,6 +48,7 @@ impl Window {
         self.clear_carets();
         let out = self.close_find(replica);
         self.side.focused = false;
+        self.todos.shown = false;
         self.project.shown = true;
         self.project.panel.focus = Some(if replace {
             Field::Replace

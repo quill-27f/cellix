@@ -609,6 +609,7 @@ pub struct Applied {
     pub starters: Option<cellix_wire::state::Starters>,
     pub tasks: Option<cellix_wire::state::TaskList>,
     pub recent: Option<cellix_wire::state::RecentList>,
+    pub todos: Option<cellix_wire::review::todos::Patch>,
     pub quick_list: Option<cellix_wire::state::QuickList>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
@@ -1203,6 +1204,7 @@ impl Replica {
                 Change::Starters(menu) => applied.starters = Some(menu),
                 Change::ProjectTasks(list) => applied.tasks = Some(list),
                 Change::Recent(list) => applied.recent = Some(list),
+                Change::Todos(patch) => applied.todos = Some(patch),
                 Change::QuickList(list) => applied.quick_list = Some(list),
                 Change::QuickPicked { serial, id, place } => {
                     applied.quick_picked = Some((serial, id, place))

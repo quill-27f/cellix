@@ -6775,6 +6775,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   replays from the log and re-exports). The app's `Todos` derefs to it and keeps the reading
   of `.cellix/todos.jsonl`. A program's mark (`icon_colour`, `initial`, `paint_program_mark`)
   came along into `icons`, which the dock re-exports.
+  On wire 1.95 a window subscribes while the list is visible and keeps its folds and scroll
+  position locally. A change replaces a range of rows in creation order. The list omits the
+  descriptions and linked discussions. A checkbox names the version that reached the screen.
+  Changes to children also renew their parent’s version. Clear done names only the finished
+  groups in the fold the window showed. The server checks the log again before writing.
 - Settings opens in a state window (1.37). The server sends the page open in that window as
   `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
   found on the machine, the person's agents, shortcuts and layouts, an install under way),

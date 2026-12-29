@@ -28609,5 +28609,33 @@
     "title": "A peer from before wire 1.94 cannot request recent history (#459)",
     "test": "old_peers_cannot_request_state_recent_history",
     "passes": true
+  },
+  {
+    "id": "state-todo-subscription",
+    "milestone": 17,
+    "title": "To-dos updates just the changed row in windows watching the list (#454)",
+    "test": "state_todo_updates_only_the_changed_row_and_only_for_a_watching_window",
+    "passes": true
+  },
+  {
+    "id": "state-todo-presented",
+    "milestone": 17,
+    "title": "A state checkbox cannot tick the task that moved onto its row before presentation (#454)",
+    "test": "state_todo_never_ticks_the_row_that_replaced_the_one_on_screen",
+    "passes": true
+  },
+  {
+    "id": "state-todo-group",
+    "milestone": 17,
+    "title": "A new child invalidates the old group checkbox even before the next tick (#454)",
+    "test": "state_todo_rechecks_a_group_before_ticking_even_before_the_next_poll",
+    "passes": true
+  },
+  {
+    "id": "state-todo-peer",
+    "milestone": 17,
+    "title": "To-dos sends no sidebar history to clients before wire 1.95 (#454)",
+    "test": "state_todo_subscriptions_require_a_matching_peer",
+    "passes": true
   }
 ]

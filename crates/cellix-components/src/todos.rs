@@ -77,6 +77,8 @@ const ELBOW_SHARE: f32 = 0.21;
 /// The fold's chip: its air either side of what it says, the gap before its chevron, and
 /// the chevron's square, in columns and rows, as the canvas draws them.
 const FOLD_ROOM: f32 = 0.7;
+// The open chevron spans more of its square than the closed one.
+const FOLD_END: f32 = 1.0;
 const FOLD_GAP: f32 = 0.35;
 const FOLD_MARK: f32 = 0.8;
 /// The columns a row keeps for its title before Give, else Give says less or isn't shown.
@@ -298,7 +300,7 @@ pub struct GiveLabel {
 
 /// The To-dos panel in the sidebar: what it draws from and where it stands. The app reads the
 /// log into it.
-#[derive(Default)]
+#[derive(Debug, Default)]
 pub struct View {
     pub items: Vec<Item>,
     /// Whether done items show under the fold.
@@ -315,6 +317,31 @@ pub struct View {
 }
 
 impl View {
+    /// A cut-off title can always be read in full together with its owner,
+    /// even where the progress count occupies the owner column.
+    pub fn tip_lines(
+        &self,
+        at: usize,
+        room: f32,
+        wide: &dyn Fn(&str) -> f32,
+    ) -> Option<Vec<String>> {
+        let item = self.items.get(at)?;
+        let owner = if item.owner.is_empty() {
+            store::YOU
+        } else {
+            item.owner.as_str()
+        };
+        let mut lines = crate::measures::wrap_words(&item.text, room, wide);
+        let number = number_label(item.number);
+        let meta = if item.priority.is_none() {
+            format!("{number} · {owner}")
+        } else {
+            format!("{number} · {} · {owner}", item.priority.label())
+        };
+        lines.extend(crate::measures::wrap_words(&meta, room, wide));
+        Some(lines)
+    }
+
     /// Unfolds a parent's children, so a new child under it shows.
     pub fn unfold(&mut self, parent: &str) {
         self.folded.remove(parent);
@@ -1376,10 +1403,9 @@ impl View {
         let chip_fits = |label: &str| {
             let room = right.saturating_sub(clear_room);
             if measure.in_cells() {
-                words_cell + label.chars().count() as u16 + 3 <= room
+                words_cell + label.chars().count() as u16 + 4 <= room
             } else {
-                let wide =
-                    FOLD_ROOM + measure.width(label, font) + FOLD_GAP + FOLD_MARK + FOLD_ROOM;
+                let wide = FOLD_ROOM + measure.width(label, font) + FOLD_GAP + FOLD_MARK + FOLD_END;
                 words_left + wide <= f32::from(room)
             }
         };
@@ -1393,12 +1419,12 @@ impl View {
             full
         };
         let clear = (open && !child).then_some(()).filter(|_| chip_fits(&label));
-        let cells = format!(" {label} {chevron}");
+        let cells = format!(" {label} {chevron} ");
         let words = measure.width(&label, font);
         let wide = if measure.in_cells() {
             f32::from(cells.chars().count() as u16)
         } else {
-            FOLD_ROOM + words + FOLD_GAP + FOLD_MARK + FOLD_ROOM
+            FOLD_ROOM + words + FOLD_GAP + FOLD_MARK + FOLD_END
         };
         let clear = clear.map(|_| {
             let at = right.saturating_sub(clear_cells);

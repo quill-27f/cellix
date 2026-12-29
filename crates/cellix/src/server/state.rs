@@ -183,6 +183,7 @@ pub(super) struct Link {
     words: Option<(ObjectId, Words)>,
     words_due: bool,
     recent: Option<crate::recent::Picker>,
+    todos: Option<Box<crate::todos::Subscription>>,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
@@ -609,6 +610,7 @@ impl Link {
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
+        new.todos = (minor >= cellix_wire::state::TODOS_SINCE).then(Box::default);
         new.recent = (minor >= cellix_wire::state::RECENT_SINCE).then(Default::default);
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
         if minor >= cellix_wire::state::PROJECT_TASKS_SINCE {
@@ -684,6 +686,7 @@ impl Link {
             words: None,
             words_due: false,
             recent: None,
+            todos: None,
             worktrees: false,
             worktree: None,
             opened_workspace: None,
@@ -1028,6 +1031,9 @@ impl Link {
         self.last_typed = None;
         self.words = None;
         self.worktree = None;
+        if let Some(todos) = &mut self.todos {
+            **todos = Default::default();
+        }
         if let Some(recent) = &mut self.recent {
             *recent = Default::default();
         }
@@ -1348,6 +1354,11 @@ impl Link {
         }
         changes.extend(self.compass.change(app, Instant::now()));
         changes.extend(self.comments.change(app));
+        changes.extend(
+            self.todos
+                .as_mut()
+                .and_then(|todos| todos.change(&app.todos)),
+        );
         let mut pages = Pages::default();
         if let Some(change) = self.setup.change(app) {
             pages.setup = Some(matches!(change, Change::Setup(_)));
@@ -1673,6 +1684,18 @@ impl Link {
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Todo(press)
+                if id == SHELL
+                    && self.todos.is_some()
+                    && (matches!(press, cellix_wire::review::todos::Press::Watch(_))
+                        || app.state_question().is_none()) =>
+            {
+                self.todos
+                    .as_mut()
+                    .unwrap()
+                    .press(app, press)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::OpenRecent(press)
                 if id == SHELL
                     && self.recent.is_some()
@@ -2049,6 +2072,7 @@ impl Link {
             | Action::Settings(_)
             | Action::Worktree(_)
             | Action::CountWords(_)
+            | Action::Todo(_)
             | Action::OpenRecent(_)
             | Action::ProjectTask(..)
             | Action::StartProgram(_)

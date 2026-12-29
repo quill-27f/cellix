@@ -11188,3 +11188,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Seven focused tests passed on each route. The new missing-file test initially searched the whole screen, including the explorer. It now checks the actual history delta and the filtered picker. The test receiver records these deltas and workspace requests.
 - Reviewed six pixel and six cell scenes. The two new cell spacing marks were background code next to the picker (#221). Accepted those marks and reran the spacing check.
 - Next is the To-dos panel and task dialog (#454). Release hand checks remain ahead.
+
+## 2026-12-29 · Live To-dos sidebar and checkboxes (#454, in progress)
+
+- Wire 1.95 follows the task log with range updates. Each window keeps its folds, scroll position and last presented controls. Group actions recheck the children. Clear done covers only the completed groups shown. Hover shows the full title and owner.
+- App tests now use the visible sidebar’s position, folds and clock. The external-write regression drives the server tick because calling the log reader directly bypassed notification. All 47 frame To-dos tests and 12 of 14 targeted state tests passed. The two remaining cases reach the child dialog (#454) and Show Outline (#461).
+- Reviewed 11 pixel and 11 cell scenes. Increased the padding after the fold arrow and tinted the light cell tooltip to distinguish it from the sidebar. Three frame minimap markers kept their measured distance and changed only their detected text. Updated those baseline labels and rechecked.
+- Next for #454 are the task dialog, linked discussion, explicit Give and description pickers. Release hand checks remain ahead.

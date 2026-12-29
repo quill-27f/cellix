@@ -1,0 +1,337 @@
+//! Each window owns its To-dos scroll position, folds and the buttons
+//! that reached its screen. Only the task rows come from the server.
+use super::{Applied, Out, QUESTION_WAIT, Replica, Window};
+use crate::todos::{Button, Hit, RowDrawn, RowSeen, View};
+use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::review::todos::{Item, Press, effective_states};
+use cellix_wire::state::{Action, SHELL, TODOS_SINCE};
+use cellix_wire::{Input, Key, MouseKind};
+use std::collections::HashMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+type Versions = Arc<HashMap<String, u64>>;
+
+#[derive(Default, Debug)]
+pub(super) struct Panel {
+    pub shown: bool,
+    watching: bool,
+    loaded: bool,
+    view: View,
+    versions: Vec<u64>,
+    current: Versions,
+    painted: Versions,
+    displayed: Versions,
+    pub drawn: Vec<RowDrawn>,
+    visible: Vec<(RowDrawn, Instant)>,
+}
+
+impl Panel {
+    pub fn take(&mut self, applied: &Applied) {
+        if applied.snapshot {
+            self.watching = false;
+            self.loaded = false;
+            self.visible.clear();
+        }
+        let Some(patch) = applied.todos.as_ref().filter(|_| self.watching) else {
+            return;
+        };
+        if patch.reset {
+            self.view.items.clear();
+            self.versions.clear();
+        }
+        let from = patch.first as usize;
+        let to = from.saturating_add(patch.remove as usize);
+        if to > self.view.items.len() || (!patch.reset && !self.loaded) {
+            self.watching = false;
+            self.loaded = false;
+            return;
+        }
+        self.versions
+            .splice(from..to, patch.rows.iter().map(|r| r.version));
+        self.view.items.splice(
+            from..to,
+            patch.rows.iter().map(|r| Item {
+                id: r.id.clone(),
+                number: r.number,
+                kept: true,
+                text: r.text.clone(),
+                active: r.active.clone(),
+                state: r.state,
+                effective: r.state,
+                owner: r.owner.clone(),
+                parent: r.parent.clone(),
+                priority: r.priority,
+                source: String::new(),
+                description: String::new(),
+                comment: None,
+                at: 0,
+            }),
+        );
+        let effective = effective_states(&self.view.items);
+        for (item, state) in self.view.items.iter_mut().zip(effective) {
+            item.effective = state;
+        }
+        self.current = Arc::new(
+            self.view
+                .items
+                .iter()
+                .zip(&self.versions)
+                .map(|(item, v)| (item.id.clone(), *v))
+                .collect(),
+        );
+        self.loaded = true;
+    }
+
+    pub fn draw(
+        &mut self,
+        grid: &mut Grid,
+        area: Rect,
+        hover: Option<(u16, u16)>,
+        measure: &dyn Measure,
+        theme: &crate::theme::Theme,
+    ) {
+        self.view.draw(grid, area, hover, (theme, measure));
+        if self.loaded {
+            self.painted = self.current.clone();
+            self.drawn = self.view.rows_drawn(area, hover, measure);
+        }
+    }
+
+    /// Draw within the sidebar so a long task never covers the file beside it.
+    pub fn draw_tip(
+        &self,
+        grid: &mut Grid,
+        area: Rect,
+        hover: (u16, u16),
+        measure: &dyn Measure,
+        theme: &crate::theme::Theme,
+    ) {
+        use cellix_render::{Bounds, Font, Style};
+        let (x, y) = hover;
+        if !self.loaded || area.w < 10 || area.h < 3 {
+            return;
+        }
+        let Some(Hit::Words { at } | Hit::Box { at } | Hit::Remove { at } | Hit::AddChild { at }) =
+            self.view.hit(area, x, y, measure)
+        else {
+            return;
+        };
+        let font = Font {
+            size: 92,
+            ..Font::default()
+        };
+        let wide = |text: &str| measure.width(text, font);
+        let Some(mut lines) = self.view.tip_lines(at, f32::from(area.w - 4), &wide) else {
+            return;
+        };
+        let below = area.bottom().saturating_sub(y + 1);
+        let above = y - area.y;
+        let capacity = below.max(above);
+        lines.truncate(usize::from(capacity));
+        let height = lines.len() as u16;
+        let top = if height <= below { y + 1 } else { y - height };
+        let tip = Rect::new(area.x + 1, top, area.w - 2, height);
+        let style = Style {
+            fg: theme.text.fg,
+            bg: theme.popup_ground(measure.in_cells()),
+            ..theme.bar
+        };
+        grid.clear_paint_in(tip);
+        grid.fill(tip, style);
+        grid.panel(
+            Bounds::cells(tip.x.into(), top.into(), tip.w.into(), height.into()),
+            8,
+            Some(style.bg),
+            Some(theme.popup_border),
+        );
+        for (i, line) in lines.iter().enumerate() {
+            grid.label_at(
+                f32::from(tip.x + 1),
+                tip.x + 1,
+                top + i as u16,
+                line,
+                style,
+                tip.right() - 1,
+                font.size,
+            );
+        }
+    }
+
+    pub fn unseen(&mut self) {
+        self.visible.clear();
+        self.displayed = Versions::default();
+    }
+
+    pub fn presented(&mut self, now: Instant) {
+        self.displayed = self.painted.clone();
+        self.visible = self
+            .drawn
+            .iter()
+            .map(|row| {
+                let since = self
+                    .visible
+                    .iter()
+                    .find(|(prev, _)| prev.0 == row.0 && prev.1.id() == row.1.id())
+                    .map_or(now, |(_, since)| *since);
+                (row.clone(), since)
+            })
+            .collect();
+    }
+
+    fn seen(
+        &self,
+        area: Rect,
+        x: u16,
+        y: u16,
+        hit: Hit,
+        pressed: Instant,
+    ) -> Result<RowSeen, &'static str> {
+        let changed =
+            "The to-dos changed as you pressed, so nothing was done. Check the list and try again.";
+        let ((_, was, buttons), since) = self
+            .visible
+            .iter()
+            .find(|((r, ..), _)| *r == y)
+            .ok_or(changed)?;
+        let button = buttons
+            .iter()
+            .find(|(_, from, to)| (*from..*to).contains(&x))
+            .map(|(b, ..)| *b);
+        let now = self.view.row_seen(area, y).ok_or(changed)?;
+        if button != Button::of(hit) || !was.holds(&now, hit) {
+            return Err(changed);
+        }
+        if matches!(hit, Hit::Box { .. } | Hit::Remove { .. } | Hit::Give { .. })
+            && pressed.saturating_duration_since(*since) < QUESTION_WAIT
+        {
+            return Err("That row has just moved. Check the to-do and press again.");
+        }
+        Ok(was.clone())
+    }
+}
+
+impl Window {
+    /// The sidebar as laid out here, including this window's own folds.
+    pub fn todo_view(&self) -> Option<&View> {
+        (self.todos.shown && !self.tree_hidden).then_some(&self.todos.view)
+    }
+    pub(super) fn show_todos(&mut self, replica: &Replica) -> Vec<Out> {
+        self.side.focused = false;
+        self.project.shown = false;
+        self.project.panel.focus = None;
+        self.project.target = None;
+        self.tree_hidden = false;
+        self.todos.shown = true;
+        self.todos.view.top = 0;
+        self.lay_out();
+        self.watch_todos(replica)
+    }
+
+    pub(super) fn watch_todos(&mut self, replica: &Replica) -> Vec<Out> {
+        if replica.minor < TODOS_SINCE {
+            self.todos = Panel::default();
+            return Vec::new();
+        }
+        let open = self.todos.shown && !self.tree_hidden;
+        if open == self.todos.watching {
+            return Vec::new();
+        }
+        self.todos.watching = open;
+        self.todos.loaded = false;
+        self.todos.visible.clear();
+        self.todos.view.items.clear();
+        self.todos.versions.clear();
+        self.act_on(replica, SHELL, Action::Todo(Press::Watch(open)))
+    }
+
+    pub(super) fn todos_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+        now: Instant,
+    ) -> Option<Vec<Out>> {
+        if !self.todos.shown || self.tree_hidden {
+            return None;
+        }
+        let area = self.layout().tree?;
+        if matches!(input, Input::Key { key: Key::Esc, .. })
+            && !self.side.focused
+            && self.over().is_none()
+        {
+            self.todos.shown = false;
+            return Some(Vec::new());
+        }
+        let Input::Mouse {
+            x, y, kind, steps, ..
+        } = input
+        else {
+            return None;
+        };
+        let (x, y) = (*x as u16, *y as u16);
+        if !area.contains(x, y) {
+            return None;
+        }
+        let panel = &mut self.todos;
+        let mut out = Vec::new();
+        if matches!(kind, MouseKind::ScrollUp | MouseKind::ScrollDown) {
+            let by = 3 * isize::from((*steps).max(1));
+            panel.view.scroll_by(if *kind == MouseKind::ScrollUp {
+                -by
+            } else {
+                by
+            });
+        } else if *kind == MouseKind::Left
+            && panel.loaded
+            && let Some(hit) = panel.view.hit(area, x, y, measure)
+        {
+            let seen = if matches!(hit, Hit::Add | Hit::Fold) {
+                None
+            } else {
+                match panel.seen(area, x, y, hit, now) {
+                    Ok(row) => Some(row),
+                    Err(why) => {
+                        self.said = Some(why.into());
+                        return Some(out);
+                    }
+                }
+            };
+            match hit {
+                Hit::Fold => panel.view.done_open = !panel.view.done_open,
+                Hit::ChildFold { at } => {
+                    let id = &panel.view.items[at].id;
+                    if !panel.view.children_done_open.remove(id) {
+                        panel.view.children_done_open.insert(id.clone());
+                    }
+                }
+                Hit::Children { at } => {
+                    let id = panel.view.items[at].id.clone();
+                    panel.view.toggle_children(&id);
+                }
+                Hit::Box { at } => {
+                    let press = Press::Toggle {
+                        id: panel.view.items[at].id.clone(),
+                        version: *panel.displayed.get(&panel.view.items[at].id)?,
+                    };
+                    out = self.act_on(replica, SHELL, Action::Todo(press));
+                }
+                Hit::Clear => {
+                    if let Some(RowSeen::Fold(ids)) = seen {
+                        let done = ids
+                            .into_iter()
+                            .map(|id| {
+                                let version = panel.displayed[&id];
+                                (id, version)
+                            })
+                            .collect();
+                        panel.view.done_open = false;
+                        out = self.act_on(replica, SHELL, Action::Todo(Press::Clear(done)));
+                    }
+                }
+                _ => {}
+            }
+        }
+        Some(out)
+    }
+}

@@ -73,6 +73,7 @@ pub(crate) struct StateClient {
     pub(crate) program_lines: usize,
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
+    pub(crate) todo_patches: Vec<cellix_wire::review::todos::Patch>,
     pub(crate) recent_lists: Vec<cellix_wire::state::RecentList>,
     pub(crate) quick_lists: Vec<cellix_wire::state::QuickList>,
     /// Lines whose colours came, over every batch (1.31).
@@ -171,6 +172,7 @@ impl StateClient {
             streams: streams(),
             program_lines: 0,
             replies: Vec::new(),
+            todo_patches: Vec::new(),
             recent_lists: Vec::new(),
             quick_lists: Vec::new(),
             colour_lines: 0,
@@ -225,6 +227,9 @@ impl StateClient {
                     })
                     .sum::<usize>();
                 for change in &delta.changes {
+                    if let cellix_wire::state::Change::Todos(patch) = change {
+                        self.todo_patches.push(patch.clone());
+                    }
                     if let cellix_wire::state::Change::Recent(list) = change {
                         self.recent_lists.push(list.clone());
                     }
@@ -632,7 +637,7 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     // Only the test's visible grid presents the question. The scratch
     // draws before an input cannot arm an unseen confirmation.
     if !cell.hold_picture && grid.width() >= app.size().0 && grid.height() >= app.size().1 {
-        route.client.presented_at(Instant::now());
+        route.client.presented_at(app.press_clock().0);
     }
     cell.busy.set(false);
     true
@@ -944,7 +949,16 @@ impl Route {
             }
         };
         if let Some(input) = input {
-            let out = self.client.input(&input, app.measure().as_ref());
+            // The same clock and row delay as a frame App test. A test
+            // that arms its dialogs must wait the full interval.
+            let (now, arm) = app.press_clock();
+            let elapsed = cellix_components::state::window::QUESTION_WAIT.saturating_sub(arm);
+            let out = self.client.window.input_at(
+                &mut self.client.replica,
+                &input,
+                app.measure().as_ref(),
+                now + elapsed,
+            );
             self.out(out);
         }
         self.settle_acting(app);

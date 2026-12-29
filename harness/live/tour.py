@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 993 if CELLS else 1017
+SCENES_IN_ALL = 1001 if CELLS else 1025
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7320,6 +7320,20 @@ with scene_home.tour_root(binary) as made:
                                       ["until", "Swap the two lists"], ["wait", 0.5]],
           CODE_FILE, size="70x44", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
+    state_todos = [*command("Show To-dos"), ["until", "Run the tests"], ["wait", 0.5]]
+    for name, steps, extra in [
+        ("160-state-todos", state_todos, {}),
+        ("160-state-todos-tip", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {}),
+        ("160-state-todos-tip-light", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {"background":"eff1f5"}),
+        ("160-state-todos-light", state_todos, {"background": "eff1f5"}),
+        ("160-state-todos-children", [*state_todos, ["click", *ON("Show 1",2)], ["until", "Read the sort"]], {}),
+        ("161-state-todos-narrow", state_todos, {"size": "64x34"}),
+        ("161-state-todos-docked", [*command("New Terminal"), ["wait", 1.5], *state_todos], {"size": "70x44"}),
+    ]:
+        seed_todos()
+        shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE":"on"}, **extra)
+    shoot("162-state-todos-empty", [*command("Show To-dos"), ["until","TO-DOS"], ["wait", 0.5]],
+          CODE_FILE, env={"CELLIX_STATE":"on"})
     # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
     # and with a harness its lead and roles (to-do #58).
     seed_todos()
