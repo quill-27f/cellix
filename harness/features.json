@@ -28896,5 +28896,19 @@
     "title": "The folder beside the filename in Source Control keeps its end and the status letter (#435)",
     "test": "source_control_keeps_the_nearest_folder_beside_a_changed_file",
     "passes": true
+  },
+  {
+    "id": "review-file-proposal-actions",
+    "milestone": 17,
+    "title": "The title names the whole file and Accept preserves individually rejected changes at three widths (#442)",
+    "test": "the_file_buttons_answer_only_the_changes_left_in_the_proposal",
+    "passes": true
+  },
+  {
+    "id": "review-proposal-stacked-toolbar",
+    "milestone": 17,
+    "title": "With an agent below Review, both file buttons still fit above the diff at 40 columns (#442)",
+    "test": "the_agent_toolbar_below_a_proposal_leaves_both_file_buttons_in_view",
+    "passes": true
   }
 ]

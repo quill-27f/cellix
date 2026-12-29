@@ -1419,6 +1419,9 @@ impl<K: Copy> View<K> {
     /// What the row after a file's last change says. Only the working tree's changes can be
     /// committed: a commit, a stash or a comparison just ends.
     pub fn end_words(&self) -> String {
+        if self.is_proposal() {
+            return "End of proposed changes.".to_string();
+        }
         if let Some(next) = self.changes.get(self.selected + 1) {
             return format!("End of this file. Next: {}", next.path.display());
         }
@@ -1433,7 +1436,6 @@ impl<K: Copy> View<K> {
             return "That's every change here.".to_string();
         }
         if self.fixed.is_none()
-            && !self.is_proposal()
             && self.staged > 0
             && self.presence.is_some_and(|(disk, staged)| disk == staged)
             && let Some(path) = self.current_path()
@@ -1562,9 +1564,12 @@ impl<K: Copy> View<K> {
         let body = self.title_body(body);
         if self.is_proposal() {
             let (accept, reject) = self.button_spots(body);
-            return if x >= accept {
+            let inside = |start, label| {
+                (start..start + self.cells_of(label).chars().count() as u16).contains(&x)
+            };
+            return if inside(accept, ACCEPT_HUNK) {
                 Some(Hit::AcceptProposal)
-            } else if x >= reject {
+            } else if inside(reject, REJECT_HUNK) {
                 Some(Hit::RejectProposal)
             } else {
                 None
@@ -1737,7 +1742,24 @@ impl<K: Copy> View<K> {
                 fg: theme.text.fg,
                 ..theme.tab
             };
-            let end = grid.label(body.x + 2, y, &file, strong, reject.saturating_sub(1));
+            // The title answers the proposal as a whole. Each card answers
+            // just its own change. Keep the scope beside the pair even when
+            // a long path has to give way.
+            let compact = reject.saturating_sub(body.x) < 25;
+            let gap = if compact { 1 } else { 2 };
+            let start = body.x + gap;
+            let right = reject.saturating_sub(gap);
+            let room = right.saturating_sub(start);
+            let scope = if compact { "File" } else { "Whole file" };
+            let scope_width = scope.len() as u16;
+            let file_end = if room >= scope_width {
+                grid.label_right(right, y, scope, dim, 100);
+                right.saturating_sub(scope_width + gap)
+            } else {
+                right
+            };
+            let file = cut_to(&file, usize::from(file_end.saturating_sub(start)), true);
+            let end = grid.label(start, y, &file, strong, file_end);
             if !in_cells {
                 self.front_line(grid, body, f32::from(end), theme, TITLE_FRONT_LINE);
             }

@@ -8081,9 +8081,16 @@ impl App {
     /// Columns of the file's row the icons stand in.
     fn actions_over_main(&self) -> u16 {
         let main = self.main_area();
-        let actions = self.pane_actions();
-        let first = actions.first().filter(|(cell, ..)| cell.x < main.right());
-        first.map_or(0, |(cell, ..)| main.right() - cell.x)
+        // The toolbar may lead the pane below the file. Only its toggle
+        // then occupies space on Review's own row.
+        self.pane_actions()
+            .into_iter()
+            .map(|(cell, ..)| cell)
+            .chain(self.show_pane())
+            .filter(|cell| cell.y == main.y && main.contains(cell.x, cell.y))
+            .map(|cell| main.right() - cell.x)
+            .max()
+            .unwrap_or(0)
     }
 
     /// Brings up the terminal, or starts one. Pressed again, it takes the keyboard, and then
@@ -36668,7 +36675,10 @@ impl App {
             .review
             .as_ref()
             .filter(|r| r.is_proposal())
-            .map_or_else(String::new, |r| format!("{} changes", r.diff.hunks.len()));
+            .map_or_else(String::new, |r| match r.diff.hunks.len() {
+                1 => "1 change".to_string(),
+                n => format!("{n} changes"),
+            });
         let waiting = self.needing_you();
         let attention = format!("An agent needs you ({waiting})");
         // Before that: it's the one thing here that nothing else on the screen shows.

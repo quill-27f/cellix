@@ -696,6 +696,65 @@ fn buttons(grid: &Grid, word: &str) -> Vec<(u16, u16)> {
         .collect()
 }
 
+#[test]
+fn the_agent_toolbar_below_a_proposal_leaves_both_file_buttons_in_view() {
+    let (dir, mut app) = project();
+    app.tab_for("Codex", "one");
+    let answer = propose(&mut app, &dir, "a", "new\n");
+    app.handle(Event::Resize(40, 40));
+    app.say("");
+    let grid = screen(&app);
+    let status = grid.row_text(grid.height() - 1);
+    assert!(status.contains("1 change "), "{status}");
+    let main = app.main_area();
+    assert!(app.dock_area().is_some_and(|pane| pane.y > main.y));
+    let title = grid.row_text(main.y);
+    assert!(
+        title.contains("alpha.txt")
+            && title.contains("File")
+            && title.contains("[Reject]")
+            && title.contains("[Accept]"),
+        "{title}"
+    );
+    press(&mut app, buttons(&grid, "[Reject]")[0]);
+    assert!(screen(&app).text().contains("Why reject"));
+    assert!(answer.try_recv().is_err());
+}
+
+#[test]
+fn the_file_buttons_answer_only_the_changes_left_in_the_proposal() {
+    for width in [150, 64, 40] {
+        let (dir, mut app) = project();
+        app.handle(Event::Resize(width, 36));
+        let (_, new) = two_hunks(&dir, "x");
+        let answer = propose(&mut app, &dir, "a", &new);
+        let grid = screen(&app);
+        let reject = buttons(&grid, "[Reject]");
+        let accept = buttons(&grid, "[Accept]");
+        let title = grid.row_text(accept[0].1);
+        let scope = if width == 40 { "File" } else { "Whole file" };
+        assert!(title.contains(scope), "{width}: {title}");
+        assert_eq!(reject.len(), 3, "{}", grid.text());
+        assert_eq!(accept.len(), 3, "{}", grid.text());
+        assert!(
+            grid.text().contains("End of proposed changes."),
+            "{}",
+            grid.text()
+        );
+        assert!(!grid.text().contains("Commit Staged"));
+        press(&mut app, find(&grid, scope));
+        assert!(answer.try_recv().is_err());
+        press(&mut app, reject[1]);
+        let rest = screen(&app);
+        assert!(answer.try_recv().is_err());
+        assert_eq!(buttons(&rest, "[Accept]").len(), 2, "{}", rest.text());
+        press(&mut app, buttons(&rest, "[Accept]")[0]);
+        let reply = answer.try_recv().unwrap();
+        assert_eq!(reply[0], "FILE_SAVED");
+        assert_eq!(reply[1], new.replace("two x\n", "line 2\n"));
+    }
+}
+
 /// A hunk dropped in one window changes what every answer sends, so the other's go by the
 /// text it showed: it accepted one it had never shown (codex-review's HOLD, 2). The reason
 /// being typed there was for the change as it was: the question closes, so the change now is

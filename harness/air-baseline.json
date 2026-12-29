@@ -943,6 +943,9 @@
   "266-manage-harness-start-over": {
     "'▾ HARNESS SETTINGS' below a line": 0
   },
+  "267-change-reason": {
+    "'Keep the original retry rule' above a line": 5
+  },
   "267-manage-harness-start-over-ask": {
     "'▾ HARNESS SETTINGS' below a line": 0
   },
@@ -3545,10 +3548,22 @@
     "'[Open in Codex]' right of a line": 5,
     "'[Replace…]' left of a line": 7
   },
+  "cells-267-change-back": {
+    "'Claude Code' right of a line": 2
+  },
+  "cells-267-change-reason": {
+    "'Claude Code' right of a line": 2
+  },
   "cells-267-change-shown": {
     "'Claude Code' right of a line": 2
   },
   "cells-267-change-shown-light": {
+    "'Claude Code' right of a line": 2
+  },
+  "cells-267-change-two": {
+    "'Claude Code' right of a line": 2
+  },
+  "cells-267-change-two-light": {
     "'Claude Code' right of a line": 2
   },
   "cells-267-manage-harness-start-over-ask": {

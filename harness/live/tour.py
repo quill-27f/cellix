@@ -2990,6 +2990,12 @@ def waiting_change_scenes(scratch):
         ("267-state-proposal-accepted", accepted, {}),
         ("267-state-proposal-accepted-light", accepted, light),
         ("267-change-shown", shown, {}),
+        ("267-change-two", [*shown, ["until", "Leave the queue intact"]], {}),
+        ("267-change-two-light", [*shown, ["until", "Leave the queue intact"]], light),
+        ("267-change-compact", [*shown, ["keys", CTRL("j")], ["resize", 40, 40],
+                                ["until", "Retried once"], ["wait", 0.6]], {}),
+        ("267-change-reason", [*shown, ["click", *ON("Reject")], ["until", "Why reject"],
+                               ["keys", "Keep the original retry rule"], ["wait", 0.5]], {}),
         ("267-change-aside-todos", todos, {}),
         ("267-change-aside-todos-light", todos, light),
         ("267-change-aside-todos-narrow", todos, {"size": "96x40"}),
@@ -3000,6 +3006,8 @@ def waiting_change_scenes(scratch):
     ]:
         with tempfile.TemporaryDirectory(prefix="cxt") as sockets:
             env = {"PATH": f"{tools}:{os.environ['PATH']}", "TMPDIR": sockets}
+            if name.startswith("267-change-two"):
+                env["TOUR_TWO_HUNKS"] = "1"
             if name.startswith("267-state-"):
                 env.update(CELLIX_STATE="on", TOUR_TWO_HUNKS="1")
                 if name.startswith("267-state-program-typing"):
