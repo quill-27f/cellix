@@ -7,6 +7,40 @@ use cellix_render::{Bounds, Font, Grid, Icon, Paint, Rect, Rgb, Style, units};
 
 use crate::theme::Theme;
 
+/// Size of the count over a view button.
+const BADGE_SIZE: u8 = 72;
+pub const BADGE_CHIP: (f32, f32) = (1.4, 0.6);
+/// Right-aligned count, ringed in the background of the toolbar.
+pub fn badge(
+    grid: &mut Grid,
+    measure: &dyn cellix_render::Measure,
+    (right, top): (f32, f32),
+    count: &str,
+    (ground, fill, ink): (cellix_render::Rgb, cellix_render::Rgb, cellix_render::Rgb),
+    clip: f32,
+) {
+    let font = Font {
+        bold: true,
+        size: BADGE_SIZE,
+        ..Font::default()
+    };
+    let (least, tall) = BADGE_CHIP;
+    let text = measure.width(count, font);
+    let width = (text + 0.6).max(least);
+    let left = right - width;
+    let ring = Bounds::cells(left - 0.12, top - 0.06, width + 0.24, tall + 0.12);
+    grid.panel(ring, crate::tabs::PILL_RADIUS, Some(ground), None);
+    let chip = Bounds::cells(left, top, width, tall);
+    grid.panel(chip, crate::tabs::PILL_RADIUS, Some(fill), None);
+    grid.text_run(
+        (left + (width - text) / 2.0, top + tall / 2.0 - 0.5),
+        clip,
+        count,
+        (ink, false),
+        font,
+    );
+}
+
 /// A button's width, with air either side of its mark.
 const WIDTH: u16 = 3;
 /// The space between groups of buttons.

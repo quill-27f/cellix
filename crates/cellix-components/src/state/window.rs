@@ -44,6 +44,7 @@ mod suggesting;
 mod todos;
 mod tree;
 mod typing;
+mod views;
 mod worktree;
 mod wrapped;
 
@@ -120,6 +121,7 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    View(usize),
     Setup,
     Tab(ObjectId),
     Close(ObjectId),
@@ -218,6 +220,7 @@ pub struct Window {
     /// Whether the server sends the tree's folders (1.16).
     pub tree_on: bool,
     tree_hidden: bool,
+    views_above: bool,
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
     opening: Option<(u64, String)>,
@@ -373,6 +376,7 @@ impl Window {
             tree: Tree::default(),
             tree_on: false,
             tree_hidden: false,
+            views_above: false,
             opening: None,
             launching: None,
             going: None,
@@ -611,21 +615,29 @@ impl Window {
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
-        if (self.todos.shown || self.outline.shown) && !self.tree_hidden && self.over().is_none() {
-            return crate::tree::WIDTH.min(w.saturating_sub(1));
-        }
-        if self.project.focused() && self.over().is_none() {
-            return crate::tree::WIDTH.min(w.saturating_sub(1));
+        let rail = self.rail_width();
+        let drawer = ((self.todos.shown || self.outline.shown) && !self.tree_hidden)
+            || self.project.focused();
+        if drawer && self.over().is_none() {
+            let width = crate::tree::WIDTH.min(w.saturating_sub(1));
+            // Preserve a pane that fitted before the rail. Narrow the drawer
+            // to its minimum first, then leave out the rail if necessary.
+            if rail != 0 && self.side.area(self.size, width, false).is_some() {
+                return (crate::tree::LEAST_WIDTH + rail..=width + rail)
+                    .rev()
+                    .find(|&left| self.side.area(self.size, left, false).is_some())
+                    .unwrap_or(width);
+            }
+            return width + rail;
         }
         if !self.tree_on || self.tree_hidden || self.compact() {
             return 0;
         }
         let width = (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH);
-        if self.side.fits_beside_tree(w.saturating_sub(width)) {
-            width
-        } else {
-            0
-        }
+        (width..=width + rail)
+            .rev()
+            .find(|&left| self.side.fits_beside_tree(w.saturating_sub(left)))
+            .unwrap_or(0)
     }
 
     /// The parts' areas: the tree at the left above the status row, the tab row on top of
@@ -654,7 +666,7 @@ impl Window {
             })
             .collect();
         Layout {
-            tree: (left > 0).then(|| Rect::new(0, 0, left, h.saturating_sub(1))),
+            tree: (left > 0).then(|| self.sidebar_body(left, h.saturating_sub(1))),
             tabs: Rect::new(left, 0, right.saturating_sub(left), 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
@@ -1137,6 +1149,10 @@ impl Window {
         // The terminal's padding at the right is the frame's, as on the frame route.
         grid.edge = Some(theme.activity.bg);
         self.hits.clear();
+        if self.views_above == measure.in_cells() {
+            self.views_above = !measure.in_cells();
+            self.lay_out();
+        }
         let layout = self.layout();
         let active = self.active();
         let hover = self.hover;
@@ -1144,6 +1160,7 @@ impl Window {
         self.outline.drawn = None;
         self.todos.drawn.clear();
         if let Some(area) = layout.tree {
+            self.draw_views(grid, look, replica, area);
             if self.outline.shown {
                 let line = self.panes.get(self.focus).map(|p| p.view().caret.0);
                 self.outline.draw(grid, area, line, hover, measure, &theme);
@@ -1902,6 +1919,19 @@ impl Window {
             && replica.minor >= cellix_wire::state::STARTERS_SINCE
         {
             return self.ask_starters(replica);
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(Hit::View(index)) = self.hit(*x as u16, *y as u16)
+        {
+            let mut out = self.press_view(replica, index, measure);
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
         }
         // Quick Open is global, including while Search or a terminal has the keys.
         if let Input::Key { key, mods, .. } = input
@@ -2682,7 +2712,8 @@ impl Window {
                 // The side pane's own, which `side_input` took first, and the bar's, which
                 // `find_input` did.
                 Some(
-                    Hit::Program(_)
+                    Hit::View(_)
+                    | Hit::Program(_)
                     | Hit::StartProgram
                     | Hit::Ports
                     | Hit::PortsClose

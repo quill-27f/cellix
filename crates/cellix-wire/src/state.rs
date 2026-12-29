@@ -112,6 +112,8 @@ pub const TODO_DIALOG_SINCE: u16 = 96;
 pub const TODO_LINKS_SINCE: u16 = 97;
 pub const TODO_GIVE_SINCE: u16 = 98;
 pub const OUTLINE_SINCE: u16 = 99;
+/// Number of active tasks for the views rail, independently of the list.
+pub const TODO_BADGE_SINCE: u16 = 100;
 
 /// Lines count from zero. For included files the server retains both
 /// the path and the line, so a client only chooses from offered headings.
@@ -796,6 +798,7 @@ pub enum Object {
     Setup(Box<crate::setup::Page>),
     /// Project comments (1.64).
     Comments(Box<crate::comments::Shown>),
+    TodosDoing(u32),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -953,6 +956,7 @@ pub enum Change {
     /// Offsets within this delta's Todos patch and the linked cards.
     TodoLinks(Vec<(u32, crate::review::todos::CommentLink)>),
     TodoGiven(u64, String),
+    TodosDoing(u32),
     Outline(OutlineList),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),

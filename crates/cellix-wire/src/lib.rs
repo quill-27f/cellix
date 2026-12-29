@@ -116,7 +116,8 @@ pub const MAJOR: u16 = 1;
 /// 1.97 gives linked tasks their Open Discussion menu item.
 /// 1.98 gives a task to the agent chosen in the requesting window.
 /// 1.99 follows the headings of the document in one window's Outline.
-pub const MINOR: u16 = 99;
+/// 1.100 keeps the To-dos badge current without subscribing to task rows.
+pub const MINOR: u16 = 100;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

@@ -924,7 +924,9 @@ fn starting_an_agent_from_a_state_card_delivers_only_after_its_own_program_is_re
         .stand_in_for_agents(&program.display().to_string());
     let mut a = comments_window(&mut core);
     let mut b = comments_window(&mut core);
-    press_word(&mut a, "Send to Agent");
+    // The card also says "Send to Agent starts one." Aim at the button
+    // followed by the gap before Reply, regardless of the prose wrapping.
+    press_word(&mut a, "Send to Agent  ");
     press_word(&mut a, "Open Codex");
     settle(&mut core, &mut [&mut a, &mut b]);
     assert!(a.state.window.side.active.is_some(), "{}", a.grid.text());
@@ -959,7 +961,9 @@ fn editing_a_comment_during_state_agent_startup_cancels_the_delivery() {
     core.app_mut()
         .stand_in_for_agents(&program.display().to_string());
     let mut a = comments_window(&mut core);
-    press_word(&mut a, "Send to Agent");
+    // The card also says "Send to Agent starts one." Aim at the button
+    // followed by the gap before Reply, regardless of the prose wrapping.
+    press_word(&mut a, "Send to Agent  ");
     press_word(&mut a, "Open Codex");
     settle(&mut core, &mut [&mut a]);
     assert!(a.state.window.side.active.is_some());
@@ -1831,6 +1835,9 @@ fn drawn_picture(client: &mut StateClient, bitmap_id: u64) -> cellix_render::Bou
         .state
         .window
         .draw(&client.state.replica, &mut client.grid, &PictureMeasure);
+    // Present the pixel layout before clicking it. The cell layout that
+    // settle presented places the rail beside the tree instead of above it.
+    client.state.presented();
     client
         .grid
         .paint

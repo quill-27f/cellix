@@ -41,6 +41,14 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn in_progress(&self) -> usize {
+        if self.loaded {
+            self.view.in_progress()
+        } else {
+            0
+        }
+    }
+
     pub(super) fn choices(&self) -> Option<Vec<Choice>> {
         self.loaded.then(|| {
             self.view

@@ -376,11 +376,10 @@ impl Search {
         } else {
             Icon::ChevronDown
         };
-        grid.glyph(
-            area.x as f32 + 0.4,
+        grid.glyph_in(
+            (area.x as f32 + 0.4, area.x + 1),
             y,
-            chevron,
-            theme.sidebar.fg,
+            (chevron, theme.sidebar.fg),
             arrow,
             theme.sidebar,
         );

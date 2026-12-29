@@ -185,6 +185,7 @@ pub(super) struct Link {
     words_due: bool,
     recent: Option<crate::recent::Picker>,
     todos: Option<Box<crate::todos::Subscription>>,
+    todo_badge: Option<crate::todos::Badge>,
     todo_forms: bool,
     todo_links: bool,
     todo_give: bool,
@@ -618,6 +619,7 @@ impl Link {
         new.todo_give = minor >= cellix_wire::state::TODO_GIVE_SINCE;
         new.todo_links = minor >= cellix_wire::state::TODO_LINKS_SINCE;
         new.todo_forms = minor >= cellix_wire::state::TODO_DIALOG_SINCE;
+        new.todo_badge = (minor >= cellix_wire::state::TODO_BADGE_SINCE).then(Default::default);
         new.todos = (minor >= cellix_wire::state::TODOS_SINCE).then(Box::default);
         new.recent = (minor >= cellix_wire::state::RECENT_SINCE).then(Default::default);
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
@@ -696,6 +698,7 @@ impl Link {
             words_due: false,
             recent: None,
             todos: None,
+            todo_badge: None,
             todo_forms: false,
             todo_links: false,
             todo_give: false,
@@ -732,6 +735,9 @@ impl Link {
         }
         if self.programs.on() {
             kinds.push("Program".into());
+        }
+        if self.todo_badge.is_some() {
+            kinds.push("TodosDoing".into());
         }
         if self.compass.on() {
             kinds.push("Compass".into());
@@ -872,6 +878,9 @@ impl Link {
             Instant::now(),
         ));
         objects.extend(self.programs.objects(app, &mut budget));
+        if let Some(badge) = &mut self.todo_badge {
+            objects.push(Object::TodosDoing(badge.read(&app.todos)));
+        }
         objects.extend(self.compass.object(app, Instant::now()));
         objects.extend(self.settings.object(app));
         objects.extend(self.setup.object(app));
@@ -1381,6 +1390,9 @@ impl Link {
                 });
             }
             self.definition_owed = None;
+        }
+        if let Some(count) = self.todo_badge.as_mut().and_then(|b| b.changed(&app.todos)) {
+            changes.push(Change::TodosDoing(count));
         }
         changes.extend(self.compass.change(app, Instant::now()));
         changes.extend(self.comments.change(app));

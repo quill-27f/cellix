@@ -45,6 +45,29 @@ impl DerefMut for Todos {
     }
 }
 
+/// One count per link, independent of the window's subscription to the list.
+#[derive(Debug, Default)]
+pub(crate) struct Badge {
+    seen: Option<u64>,
+    count: u32,
+}
+
+impl Badge {
+    pub fn read(&mut self, todos: &Todos) -> u32 {
+        if self.seen != Some(todos.generation) {
+            self.seen = Some(todos.generation);
+            self.count = todos.in_progress() as u32;
+        }
+        self.count
+    }
+
+    pub fn changed(&mut self, todos: &Todos) -> Option<u32> {
+        let before = self.count;
+        let now = self.read(todos);
+        (before != now).then_some(now)
+    }
+}
+
 impl Todos {
     /// Reads the log afresh, as opening the view does.
     pub fn show(&mut self, root: &Path) {

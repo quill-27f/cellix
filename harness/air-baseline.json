@@ -2630,6 +2630,25 @@
     "'\\item Accuracy improves' left of a line": 3,
     "'\\item Accuracy improves' right of a line": 2
   },
+  "cells-12-state-search": {
+    "'pub fn push_job() {}' left of a line": 4,
+    "'pub fn push_job() {}' right of a line": 2,
+    "'pub fn pushes_until_full' left of a line": 4,
+    "'pub fn pushes_until_full' right of a line": 2
+  },
+  "cells-12-state-search-compact": {
+    "'pub fn push_job() {}' left of a line": 4,
+    "'pub fn push_job() {}' right of a line": 2,
+    "'pub fn pushes_until_full' left of a line": 4,
+    "'pub fn pushes_until_full' right of a line": 2
+  },
+  "cells-12-state-search-pick": {
+    "'pub fn push_job() {}' above a line": 0,
+    "'pub fn push_job() {}' left of a line": 4,
+    "'pub fn push_job() {}' right of a line": 2,
+    "'pub fn pushes_until_full' left of a line": 4,
+    "'pub fn pushes_until_full' right of a line": 2
+  },
   "cells-120-go-to-symbol": {
     "'ƒ new impl Queue<T>' above a line": 4
   },
@@ -2840,7 +2859,7 @@
     "'☐#7 Write the releas' left of a line": 4
   },
   "cells-160-state-todo-menu": {
-    "'⠋#5 Ru' left of a line": 4
+    "'⠸#5 Ru' left of a line": 4
   },
   "cells-160-state-todo-menu-light": {
     "'⠴#5 Ru' left of a line": 4
@@ -3705,6 +3724,9 @@
     "'[Sources (2)]' above a line": 6,
     "'[Sources (2)]' below a line": 7,
     "'[Write summary]' above a line": 6
+  },
+  "cells-464-study-state": {
+    "'▌󶉐' above a line": 5
   },
   "cells-47-math-panel": {
     "'The weights come from a softma sigm tau' above a line": 7,

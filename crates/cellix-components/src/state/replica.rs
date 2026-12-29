@@ -579,6 +579,7 @@ pub struct Replica {
     started: bool,
     /// What the server's Compass read and is doing (1.32).
     pub compass: Option<crate::compass::Replica>,
+    pub todos_doing: Option<u32>,
     /// The Settings page open in this window, as the server sent it (1.37).
     pub settings: Option<cellix_wire::settings::Shown>,
     pub setup: Option<cellix_wire::setup::Page>,
@@ -832,6 +833,7 @@ impl Replica {
         let mut questions = Vec::new();
         let mut programs = Vec::new();
         let mut compass = None;
+        let mut todos_doing = None;
         let mut settings = None;
         let mut setup = None;
         let mut comments = None;
@@ -874,6 +876,7 @@ impl Replica {
                         .map_err(|why| Problem::Resync { ids: vec![id], why })?;
                     programs.push((id, prog));
                 }
+                Object::TodosDoing(n) => todos_doing = Some(n),
                 Object::Compass(shown) => compass = Some(*shown),
                 Object::Settings(shown) => settings = Some(*shown),
                 Object::Setup(shown) => setup = Some(*shown),
@@ -907,6 +910,9 @@ impl Replica {
             snapshot: true,
             ..Applied::default()
         };
+        if shell.is_some() || todos_doing.is_some() {
+            self.todos_doing = todos_doing;
+        }
         if let Some(shell) = shell {
             self.shell = shell;
             applied.shell = true;
@@ -1005,6 +1011,7 @@ impl Replica {
         }
         let mut shell = None;
         let mut compass = None;
+        let mut todos_doing = None;
         // The Settings page as this batch leaves it: sent whole, or gone.
         let mut settings: Option<Option<cellix_wire::settings::Shown>> = None;
         let mut comments: Option<cellix_wire::comments::Shown> = None;
@@ -1294,6 +1301,7 @@ impl Replica {
                         }
                     }
                 }
+                Change::TodosDoing(n) => todos_doing = Some(n),
                 Change::Compass(shown) => compass = Some(*shown),
                 Change::Settings(shown) => settings = Some(Some(*shown)),
                 Change::Setup(shown) => setup = Some(Some(*shown)),
@@ -1350,6 +1358,9 @@ impl Replica {
         if let Some(shown) = comments {
             self.comments = Some(shown);
             applied.comments = true;
+        }
+        if todos_doing.is_some() {
+            self.todos_doing = todos_doing;
         }
         if let Some(shown) = compass {
             match &mut self.compass {

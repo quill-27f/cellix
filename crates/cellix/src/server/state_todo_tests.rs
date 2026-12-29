@@ -51,6 +51,91 @@ fn tick(client: &mut StateClient, title: &str) {
 }
 
 #[test]
+fn the_rail_tracks_work_without_subscribing_to_task_details() {
+    fn press(client: &mut StateClient, y: f32) {
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            client.input(Input::Mouse {
+                kind,
+                x: 1.5,
+                y,
+                steps: 1,
+                mods: Default::default(),
+            });
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    // A folder beside the badge must not paint its chevron into the rail.
+    for n in 0..12 {
+        std::fs::create_dir(root.join(format!("project{n:02}"))).unwrap();
+    }
+    let id = add(root, "Finish the report", None);
+    todos::set(root, &id, State::Doing).unwrap();
+    let mut core = super::Core::new(
+        super::App::new(dunce::canonicalize(root).unwrap(), (150, 42)),
+        None,
+    );
+    core.step_in_window(std::time::Instant::now(), true);
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (150, 42),
+        cellix_wire::state::TODO_BADGE_SINCE - 1,
+    );
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert!(a.todo_patches.is_empty());
+    assert_eq!(a.state.replica.todos_doing, Some(1));
+    assert_eq!(old.state.replica.todos_doing, None);
+    assert!(
+        a.grid.row_text(10).contains("project"),
+        "{}",
+        text_of(&a.grid)
+    );
+    assert_eq!(a.grid.cell(2, 10).symbol.as_str(), "1");
+    assert_eq!(a.grid.cell(3, 10).style.bg, a.grid.cell(0, 10).style.bg);
+    press(&mut a, 10.5);
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert!(text_of(&a.grid).contains("Finish the report"));
+    press(&mut a, 0.5);
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert!(a.state.window.todo_view().is_none());
+    let patches = a.todo_patches.len();
+    todos::set(root, &id, State::Done).unwrap();
+    core.step_in_window(std::time::Instant::now(), true);
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert_eq!(a.state.replica.todos_doing, Some(0));
+    assert_ne!(a.grid.cell(2, 10).symbol.as_str(), "1");
+    assert_eq!(old.state.replica.todos_doing, None);
+    assert_eq!(a.todo_patches.len(), patches);
+    assert!(old.todo_patches.is_empty());
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert!(text_of(&a.grid).contains("Show 1 done"));
+}
+
+#[test]
+fn the_rail_leaves_room_for_comments_beside_the_tasks() {
+    let (dir, mut core) = two_files();
+    add(dir.path(), "Run the tests", None);
+    for width in [98, 100, 102] {
+        let mut a = StateClient::attach(&mut core, (width, 30));
+        settle(&mut core, &mut [&mut a]);
+        choose(&mut a, "Show Comments");
+        settle(&mut core, &mut [&mut a]);
+        choose(&mut a, "Show To-dos");
+        settle(&mut core, &mut [&mut a]);
+        let text = text_of(&a.grid);
+        assert!(
+            text.contains("Run the tests") && text.contains("No comments yet"),
+            "{width}: {text}"
+        );
+        let tree = a.state.window.layout().tree.unwrap();
+        assert!(tree.w >= cellix_components::tree::LEAST_WIDTH);
+        assert_eq!(tree.x > 0, width >= 100);
+    }
+}
+
+#[test]
 fn state_todo_updates_only_the_changed_row_and_only_for_a_watching_window() {
     let (dir, mut core) = two_files();
     let root = dir.path();

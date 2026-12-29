@@ -438,7 +438,11 @@ pub fn draw_rows(look: Look, area: Rect, rows: &[Row], hover: Option<(u16, u16)>
         };
         // The name's colour, so the icon fades as much as the name does.
         let color = if entry.ignored { theme.ignored } else { color };
-        if let Some(chevron) = chevron {
+        // On cells the folder glyph itself shows open or closed. A blank
+        // fallback at the pixel offset would overwrite the preceding rail.
+        if let Some(chevron) = chevron
+            && !measure.in_cells()
+        {
             // Far enough before the icon that 7 px stay between them, the open
             // chevron's too, which is the wider, and as far from the sidebar's edge.
             grid.glyph(

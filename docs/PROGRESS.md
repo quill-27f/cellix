@@ -11250,3 +11250,10 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - The local demo exposed three different scores for one method. Identify the column and seed count for means, the seed of each individual record when known, and the scoreboard's best runs. Fixed example completion times in the local demo so copying it cannot pick a different seed.
 - Drove the preview on both clients with a two-seed mean of 0.26, a last run of 0.21 and a best run of 0.31. Both tests passed on each client. Nine headless scenes passed Air and the local sample launcher reached all three requested comparisons. Live project results remain unverified. Next is sidebar navigation (#462).
+
+## 2026-12-29 · Switch views in a state window (#462)
+
+- Added the text rail and pixel toolbar, using the existing commands including Review Changes and List Agents. Wire 1.100 sends a count without task rows while the list is closed. Older peers keep their existing subscription.
+- Corrected two layout tests. Read the drawer after the new measure has drawn it, and check its full border against the status row now that the tree body starts below the icons. Reproduced a folder overwriting the rail and Comments disappearing at 100 columns. Covered both fixes with tests.
+- Four Comments tests assumed the previous pane width. Aim at the Send button instead of its now-wrapped help text and present the pixel layout before pressing its thumbnail. All 101 state Comments tests passed. The first verification also missed a simulated low-memory log line in the queue tests. That check passed unchanged on retry.
+- Checked the original To-dos test on both routes, 45 server tests and 123 window tests. Reviewed 19 pixel scenes and 24 cell scenes, then repeated five pixel scenes. Air passed after reviewing the cell highlights, caret, selected icon and covered menu text. The release hand checks remain ahead. Next is the SSH restart test (#273).

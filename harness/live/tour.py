@@ -7375,12 +7375,15 @@ with scene_home.tour_root(binary) as made:
         seed_todos(discussion=True)
         shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE": "on"}, **extra)
     for name, steps, extra in [
+        ("160-state-sidebar-todos", [["until", "A bounded queue"], ["click", *([1, 10] if CELLS else [17, 0])],
+                                     ["until", "Run the tests"]], {}),
+        ("160-state-sidebar-files", [*state_todos, ["click", 1, 0], ["wait", 0.4]], {}),
         ("160-state-todos", state_todos, {}),
         ("160-state-outline-back", [*state_todos, ["click", *ON("Show 1", 2)],
                                     ["until", "Read the sort"], *state_outline, *state_todos,
                                     ["until", "Read the sort"]], {}),
         ("160-state-todos-beside", [*command("Show Comments"), ["until", "Comments"],
-                                    *state_todos], {"size": "100x30"}),
+                                    *state_todos, ["until", "No comments yet"]], {"size": "100x30"}),
         ("160-state-todos-tip", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {}),
         ("160-state-todos-tip-light", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {"background":"eff1f5"}),
         ("160-state-todos-light", state_todos, {"background": "eff1f5"}),

@@ -6768,6 +6768,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   to it and keeps the reading: the log, git off the main thread and the agent's transcript.
   What an agent is doing (`AgentState`, `AgentEvent`) is in `cellix_wire::agent`, which
   cellix-agent re-exports.
+- A state window puts the views beside the sidebar in a text terminal and above it
+  in a pixel window. The rail and the keyboard use the same commands. Changes opens
+  the diff and Agents lists running agents. Narrow windows keep the keyboard commands
+  and give the drawer the full width. On wire 1.100 the server sends the number of
+  tasks in progress at attachment and whenever it changes. Opening the list is still
+  necessary to receive its rows. With an earlier server only a loaded list supplies
+  the count.
 - On wire 1.99 an open Outline follows one window’s focused document. The server reads
   Markdown headings, LaTeX sections including open chapters, or language server symbols.
   It keeps included paths and sends a numbered list only when the headings change or

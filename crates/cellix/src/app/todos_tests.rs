@@ -132,6 +132,17 @@ fn ctrl_enter(app: &mut App) {
 }
 
 #[test]
+fn the_sidebar_icons_switch_between_outline_and_tasks_in_a_pixel_window() {
+    let (_dir, mut app) = seeded();
+    app.set_measure(Rc::new(FontMeasure::new(17, 37)));
+    assert!(screen(&app).text().contains("Run the tests"));
+    click(&mut app, 8, 0);
+    assert!(screen(&app).text().contains("OUTLINE"));
+    click(&mut app, 17, 0);
+    assert!(screen(&app).text().contains("Run the tests"));
+}
+
+#[test]
 fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
     let (dir, mut app) = seeded();
     open_fold(&mut app, "Show 1 done");
@@ -760,8 +771,8 @@ fn a_parents_fold_mark_stands_with_its_progress_not_before_the_boxes() {
         if pixels {
             app.set_measure(Rc::new(FontMeasure::new(17, 37)));
         }
-        let area = app.todo_test_area();
         let grid = screen(&app);
+        let area = app.todo_test_area();
         let parent = row_of(&grid, "Ship the");
         let leaf = row_of(&grid, "Add export");
         // Top-level rows start on one column: the parent's box and a leaf's.
@@ -904,7 +915,7 @@ fn a_drawer_beside_the_pane_is_a_panel_with_an_edge() {
             grid.paint.iter().any(|paint| matches!(paint,
                 Paint::Panel { bounds, border: Some(line), .. }
                 if *line == border && bounds.x == edge && bounds.y == 0 &&
-                    bounds.h == cellix_render::units(f32::from(frame.h)) &&
+                    bounds.h == cellix_render::units(f32::from(layout.status.y)) &&
                     bounds.w == cellix_render::units(f32::from(side.divider.x - frame.right()))
             )),
             "the file sheet runs from the drawer to the pane"

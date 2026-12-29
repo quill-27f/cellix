@@ -391,10 +391,7 @@ fn cut_at_word(words: &str, room: usize) -> String {
 pub(crate) use cellix_components::foot::BELL_WIDTH;
 /// What the explorer's status holds for a folder with changes inside, not a file.
 const DIRECTORY_MARK: char = '•';
-/// The count on the rail's Source Control icon: the size of its digits, of the words', and
-/// its chip's least width in columns and its height in rows, about round for one digit.
-const BADGE_SIZE: u8 = 72;
-const BADGE_CHIP: (f32, f32) = (1.4, 0.6);
+use toolbar::BADGE_CHIP;
 #[cfg(test)]
 const SEND_BACK: &str = "[Send back]";
 /// The card that offers a language's support.
@@ -34313,25 +34310,13 @@ impl App {
         (ground, fill, ink): (cellix_render::Rgb, cellix_render::Rgb, cellix_render::Rgb),
         clip: f32,
     ) {
-        let font = Font {
-            bold: true,
-            size: BADGE_SIZE,
-            ..Font::default()
-        };
-        let (least, tall) = BADGE_CHIP;
-        let text = self.view.measure.width(count, font);
-        let width = (text + 0.6).max(least);
-        let left = right - width;
-        let ring = Bounds::cells(left - 0.12, top - 0.06, width + 0.24, tall + 0.12);
-        grid.panel(ring, PILL_RADIUS, Some(ground), None);
-        let chip = Bounds::cells(left, top, width, tall);
-        grid.panel(chip, PILL_RADIUS, Some(fill), None);
-        grid.text_run(
-            (left + (width - text) / 2.0, top + tall / 2.0 - 0.5),
-            clip,
+        toolbar::badge(
+            grid,
+            self.view.measure.as_ref(),
+            (right, top),
             count,
-            (ink, false),
-            font,
+            (ground, fill, ink),
+            clip,
         );
     }
 

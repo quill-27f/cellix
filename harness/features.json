@@ -28833,5 +28833,26 @@
     "title": "Distinguish a seed mean from individual results and best runs in the Brief (#468)",
     "test": "compass_distinguishes_the_seed_mean_from_individual_and_best_runs",
     "passes": true
+  },
+  {
+    "id": "state-sidebar-badge",
+    "milestone": 17,
+    "title": "The rail counts work in progress without receiving hidden task rows and supports older peers (#462)",
+    "test": "the_rail_tracks_work_without_subscribing_to_task_details",
+    "passes": true
+  },
+  {
+    "id": "state-sidebar-views",
+    "milestone": 17,
+    "title": "Clicking the icons above a pixel sidebar switches between Outline and To-dos (#462)",
+    "test": "the_sidebar_icons_switch_between_outline_and_tasks_in_a_pixel_window",
+    "passes": true
+  },
+  {
+    "id": "state-sidebar-beside",
+    "milestone": 17,
+    "title": "The views leave room for the open Comments pane beside To-dos on a narrow terminal (#462)",
+    "test": "the_rail_leaves_room_for_comments_beside_the_tasks",
+    "passes": true
   }
 ]

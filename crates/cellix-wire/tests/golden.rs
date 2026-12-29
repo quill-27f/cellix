@@ -286,6 +286,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_todo_links())
         .chain(golden_todo_give())
         .chain(golden_outline())
+        .chain(golden_badge())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2460,6 +2461,25 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+fn golden_badge() -> impl Iterator<Item = Either> {
+    [
+        Either::Server(ServerMsg::Snapshot(cellix_wire::state::Snapshot {
+            epoch: 3,
+            seq: 8,
+            through: 9,
+            objects: vec![cellix_wire::state::Object::TodosDoing(2)],
+        })),
+        Either::Server(ServerMsg::Delta(cellix_wire::state::Delta {
+            epoch: 3,
+            base: 8,
+            seq: 9,
+            through: 9,
+            changes: vec![cellix_wire::state::Change::TodosDoing(1)],
+        })),
+    ]
+    .into_iter()
+}
+
 fn golden_outline() -> Vec<Either> {
     use cellix_wire::state::{Act, Action, Change, Delta, OutlineList, OutlineRow};
     let act = |serial, action| {
@@ -3160,6 +3180,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_todo_links())
         .chain(golden_todo_give())
         .chain(golden_outline())
+        .chain(golden_badge())
         .chain(restart_refused())
     {
         match msg {
