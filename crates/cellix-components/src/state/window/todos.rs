@@ -3,6 +3,7 @@
 use super::{Applied, Out, QUESTION_WAIT, Replica, Window};
 use crate::todos::{Button, Hit, RowDrawn, RowSeen, View};
 use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::compass::Giver;
 use cellix_wire::review::todos::{Edit, Item, Press, Target, effective_states};
 use cellix_wire::state::{Action, SHELL, TODOS_SINCE};
 use cellix_wire::{Input, Key, MouseKind};
@@ -24,6 +25,10 @@ pub(super) struct Panel {
     pub shown: bool,
     pub deletion_drawn: Option<u64>,
     pub deletion_visible: Option<u64>,
+    give_supported: bool,
+    drawn_giver: Option<Giver>,
+    visible_giver: Option<Giver>,
+    pub(super) giving: Option<u64>,
     watching: bool,
     loaded: bool,
     view: View,
@@ -57,8 +62,33 @@ impl Panel {
         })
     }
 
+    pub(super) fn form_give(
+        &self,
+    ) -> Option<(String, Option<(cellix_render::Icon, cellix_render::Rgb)>)> {
+        self.give_supported.then(|| {
+            self.view.give.as_ref().map_or_else(
+                || ("Give to…".to_string(), None),
+                |label| (label.label.clone(), label.icon),
+            )
+        })
+    }
+
+    pub(super) fn offer(&mut self, replica: &Replica, theme: &crate::theme::Theme) {
+        self.give_supported = replica.minor >= cellix_wire::state::TODO_GIVE_SINCE;
+        self.drawn_giver = recipients(replica).and_then(|list| list.default.clone());
+        self.view.give = self
+            .drawn_giver
+            .as_ref()
+            .map(|giver| crate::todos::GiveLabel {
+                label: giver.label.clone(),
+                icon: giver.icon.map(|i| (i, crate::icons::icon_colour(i, theme))),
+            });
+    }
+
     pub fn take(&mut self, applied: &Applied) {
         if applied.snapshot {
+            self.giving = None;
+            self.visible_giver = None;
             self.watching = false;
             self.loaded = false;
             self.visible.clear();
@@ -194,12 +224,14 @@ impl Panel {
     }
 
     pub fn unseen(&mut self) {
+        self.visible_giver = None;
         self.deletion_visible = None;
         self.visible.clear();
         self.displayed = Versions::default();
     }
 
     pub fn presented(&mut self, now: Instant) {
+        self.visible_giver = self.drawn_giver.clone();
         self.deletion_visible = self.deletion_drawn;
         self.displayed = self.painted.clone();
         self.visible = self
@@ -377,6 +409,17 @@ impl Window {
                 }
             };
             match hit {
+                Hit::Give { at } | Hit::GiveMenu { at } => {
+                    let id = panel.view.items[at].id.clone();
+                    let version = *panel.displayed.get(&id)?;
+                    out = self.choose_giver(
+                        replica,
+                        Some((id, version)),
+                        matches!(hit, Hit::GiveMenu { .. }),
+                        (x, y + 1),
+                        measure,
+                    );
+                }
                 Hit::Remove { at } if replica.minor >= cellix_wire::state::TODO_DIALOG_SINCE => {
                     let id = panel.view.items[at].id.clone();
                     let version = panel.displayed[&id];
@@ -433,5 +476,77 @@ impl Window {
             }
         }
         Some(out)
+    }
+}
+
+fn recipients(replica: &Replica) -> Option<&cellix_wire::compass::Givers> {
+    if replica.minor < cellix_wire::state::TODO_GIVE_SINCE {
+        return None;
+    }
+    replica.compass.as_ref()?.shown.give.as_ref()
+}
+
+impl Window {
+    /// Only Give's main button uses the default. The arrow always opens
+    /// the menu, even if there's only one available recipient.
+    pub(super) fn choose_giver(
+        &mut self,
+        replica: &Replica,
+        row: Option<(String, u64)>,
+        menu: bool,
+        at: (u16, u16),
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let Some(list) = recipients(replica) else {
+            return Vec::new();
+        };
+        if !menu && let Some(giver) = &list.default {
+            if self.todos.visible_giver.as_ref() != Some(giver) {
+                self.said =
+                    Some("The default agent changed. Check who will receive the to-do".into());
+                return Vec::new();
+            }
+            return self.give_task(replica, row, giver.clone(), true);
+        }
+        let items =
+            crate::give::recipient_items(list, &self.theme, |g| super::LinkPick::GiveTodo {
+                row: row.clone(),
+                recipient: Box::new(g.clone()),
+            });
+        if items.is_empty() {
+            self.said = Some("Set up an agent to give it a to-do".into());
+        } else {
+            let screen = Rect::new(0, 0, self.size.0, self.size.1);
+            self.menu = Some(crate::menu::Menu::new(at, items, measure, screen));
+        }
+        Vec::new()
+    }
+
+    pub(super) fn give_task(
+        &mut self,
+        replica: &Replica,
+        row: Option<(String, u64)>,
+        recipient: Giver,
+        default: bool,
+    ) -> Vec<Out> {
+        use cellix_wire::review::todos::{Give, GiveFrom};
+        if self.todos.giving.is_some() {
+            return Vec::new();
+        }
+        let from = if let Some((id, version)) = row {
+            GiveFrom::Row { id, version }
+        } else {
+            let Some(source) = self.todo_to_give() else {
+                return Vec::new();
+            };
+            source
+        };
+        let give = Give {
+            from,
+            recipient,
+            default,
+        };
+        self.todos.giving = Some(self.serial + 1);
+        self.act_on(replica, SHELL, Action::GiveTodo(Box::new(give)))
     }
 }

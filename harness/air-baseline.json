@@ -446,6 +446,14 @@
   "160-state-todo-discussion": {
     "'//! A bounded queue.' right of a line": 2
   },
+  "160-state-todo-give-menu": {
+    "'T> Queue<T> {' right of a line": 2,
+    "'b fn new(limit: usize) -> Self {' right of a line": 2
+  },
+  "160-state-todo-give-menu-light": {
+    "'T> Queue<T> {' right of a line": 2,
+    "'b fn new(limit: usize) -> Self {' right of a line": 2
+  },
   "160-state-todo-menu": {
     "'Runnin' left of a line": 1,
     "'Sh' left of a line": 0,
@@ -522,6 +530,14 @@
     "'☐#6 ! Add the export' left of a line": 6,
     "'☐#7 ▂ Write the rele' left of a line": 0
   },
+  "164-state-todo-give-menu": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "164-state-todo-give-menu-narrow": {
+    "'pub stru' left of a line": 0,
+    "'▾' left of a line": 0
+  },
   "164-state-todo-new": {
     "'☐#6 ! Add the export' left of a line": 6,
     "'☐#7 ▂ Write the rele' left of a line": 0
@@ -553,7 +569,7 @@
     "'☐#6 ! Add the export' left of a line": 6
   },
   "169-state-todo-narrow": {
-    "'Save' left of a line": 0
+    "'▾' left of a line": 0
   },
   "169-state-todo-picked": {
     "'Delete' right of a line": 0,
@@ -568,7 +584,7 @@
     "'▸ target' right of a line": 4
   },
   "170-state-todo-narrow-light": {
-    "'Save' left of a line": 0
+    "'▾' left of a line": 0
   },
   "170-todo-dialog-narrow-light": {
     "'Delete' right of a line": 0,
@@ -1740,8 +1756,8 @@
     "'Check the name against https://example.com/map' above a line": 0
   },
   "50-state-todo-compact": {
-    "'Add' left of a line": 0,
     "'What time did we get there?' above a line": 4,
+    "'▾' left of a line": 0,
     "ink at 0x1248 right of a line": 0
   },
   "50-state-todo-owner": {
@@ -2753,6 +2769,12 @@
     "'order?' right of a line": 2,
     "'to Agent starts one.' right of a line": 2
   },
+  "cells-160-state-todo-give-menu": {
+    "'☐#7 Write the releas' left of a line": 4
+  },
+  "cells-160-state-todo-give-menu-light": {
+    "'☐#7 Write the releas' left of a line": 4
+  },
   "cells-160-state-todo-menu": {
     "'⠋#5 Ru' left of a line": 4
   },
@@ -2781,6 +2803,12 @@
   },
   "cells-164-state-todo-edit": {
     "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-164-state-todo-give-menu": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-164-state-todo-give-menu-narrow": {
+    "'/// R' left of a line": 3
   },
   "cells-164-state-todo-new": {
     "'☐#7 ▂ Write the rele' left of a line": 4
@@ -3070,9 +3098,9 @@
     "'[Give to Claude Code ▾]' right of a line": 5,
     "'[Set up]' above a line": 6,
     "'[Sources (1)]' above a line": 6,
-    "'[Sources (1)]' below a line": 6,
+    "'[Sources (1)]' below a line": 7,
     "'[Sources (3)]' above a line": 6,
-    "'[Sources (3)]' below a line": 6,
+    "'[Sources (3)]' below a line": 7,
     "'[Write summary]' above a line": 6
   },
   "cells-236-compass-brief-science": {
@@ -3084,11 +3112,11 @@
   "cells-237-compass-brief-narrow": {
     "'[Give to Claude Code ▾]' right of a line": 5,
     "'[Sources (1)]' above a line": 6,
-    "'[Sources (1)]' below a line": 6,
+    "'[Sources (1)]' below a line": 7,
     "'[Sources (2)]' above a line": 6,
-    "'[Sources (2)]' below a line": 6,
+    "'[Sources (2)]' below a line": 7,
     "'[Sources (3)]' above a line": 6,
-    "'[Sources (3)]' below a line": 6
+    "'[Sources (3)]' below a line": 7
   },
   "cells-238-workspace-harness-choice": {
     "'roducer can't out' right of a line": 2,
@@ -3177,13 +3205,13 @@
   },
   "cells-252-compass-schedule-work": {
     "'[Clear selection] [Add as to-dos (2)] [Not useful]' above a line": 6,
-    "'[Clear selection] [Add as to-dos (2)] [Not useful]' below a line": 6,
+    "'[Clear selection] [Add as to-dos (2)] [Not useful]' below a line": 7,
     "'[Sources (1)]' above a line": 6,
-    "'[Sources (1)]' below a line": 6,
+    "'[Sources (1)]' below a line": 7,
     "'[Sources (2)]' above a line": 6,
-    "'[Sources (2)]' below a line": 6,
+    "'[Sources (2)]' below a line": 7,
     "'[Write summary]' above a line": 6,
-    "'󶊐󶊔' above a line": 4
+    "'󶊐󶊔' above a line": 5
   },
   "cells-253-acp-asking": {
     "'[Deny]' above a line": 6,
@@ -3321,6 +3349,9 @@
     "'[Open in Codex]' left of a line": 7,
     "'[Open in Codex]' right of a line": 5,
     "'[Remove harness]' left of a line": 7
+  },
+  "cells-269-manage-harness-assign-ask": {
+    "'[Open in Codex]' left of a line": 7
   },
   "cells-27-sidebar-narrow-hover": {
     "'23▎' left of a line": 4,
@@ -4060,12 +4091,34 @@
     "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
     "'cost claim can't be judged.' right of a line": 2
   },
+  "cells-50-state-todo": {
+    "'against https://example.com/map' above a line": 3,
+    "'against https://example.com/map' left of a line": 4,
+    "'ed' right of a line": 2,
+    "'t with its next prompt. Send to' left of a line": 4
+  },
+  "cells-50-state-todo-owner": {
+    "'against https://example.com/map' above a line": 3,
+    "'against https://example.com/map' left of a line": 4,
+    "'ed' right of a line": 2,
+    "'t with its next prompt. Send to' left of a line": 4
+  },
   "cells-50-state-todo-priority": {
     "'against https://example.com/map' above a line": 7,
     "'against https://example.com/map' right of a line": 2,
     "'e.' right of a line": 2,
     "'ed' right of a line": 2,
     "'t with its next prompt. Send to' right of a line": 2
+  },
+  "cells-50-state-todo-save": {
+    "'Agent starts one.' above a line": 5,
+    "'Agent starts one.' right of a line": 1,
+    "'Check the name against https://example.com/map' above a line": 3,
+    "'Check the name against https://example.com/map' left of a line": 4,
+    "'Check the name against https://example.com/map' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' left of a line": 4,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'What time did we get there?' right of a line": 0
   },
   "cells-51-agent-copilot-asks": {
     "'The weights come from a softmax over similarity' above a line": 6

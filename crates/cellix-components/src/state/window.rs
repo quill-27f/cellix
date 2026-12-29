@@ -1127,6 +1127,7 @@ impl Window {
         let layout = self.layout();
         let active = self.active();
         let hover = self.hover;
+        self.todos.offer(replica, &theme);
         self.todos.drawn.clear();
         if let Some(area) = layout.tree {
             if self.todos.shown {

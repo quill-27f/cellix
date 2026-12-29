@@ -6789,6 +6789,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   open. A patch includes separate links for just the tasks made from comments. Open
   Discussion finds the card by file and comment number and scrolls the requesting
   window to it, including when the card is resolved.
+  On wire 1.98 Give is a separate action. Choosing an owner or opening the recipient
+  menu sends nothing. The server checks the recipient against both the choices that
+  window saw and the ones available now. A row version covers the description and
+  linked comment even when the list omits them. Giving from a dialog checks the
+  original task or comment and saves the reviewed fields before dispatch. If the
+  handoff fails after saving, the window closes the draft and reports the failure
+  so a retry can use the saved task.
 - Settings opens in a state window (1.37). The server sends the page open in that window as
   `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
   found on the machine, the person's agents, shortcuts and layouts, an install under way),

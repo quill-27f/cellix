@@ -210,6 +210,18 @@ impl App {
         items
     }
 
+    pub(crate) fn state_give_target(to: cellix_wire::compass::GiveTo) -> Result<GiveTo, String> {
+        Ok(match to {
+            cellix_wire::compass::GiveTo::Tab(serial) => GiveTo::Tab(serial),
+            cellix_wire::compass::GiveTo::New(program) => GiveTo::New(program),
+            cellix_wire::compass::GiveTo::Lead => GiveTo::Lead,
+            cellix_wire::compass::GiveTo::Role(stem) => GiveTo::Role(stem),
+            cellix_wire::compass::GiveTo::Unknown(_) => {
+                return Err("Not something this server does".into());
+            }
+        })
+    }
+
     /// Who a state window's Compass offers Give to (1.40): the one press of its words, and its
     /// ▾'s menu, as this window's own.
     pub(crate) fn state_givers(&self) -> cellix_wire::compass::Givers {
@@ -420,7 +432,43 @@ impl App {
             .into_iter()
             .find(|item| item.id == id)
             .ok_or("That to-do was removed.")?;
-        let prompt = give_prompt(&item);
+        self.send_task_to_agent(&item, to)
+    }
+
+    /// The state window has already checked or saved this version. Use
+    /// those words even if a hook appends another edit before dispatch.
+    pub(crate) fn give_checked_task(
+        &mut self,
+        id: String,
+        to: GiveTo,
+        reviewed: Option<(String, String)>,
+    ) -> Result<Option<String>, String> {
+        let item = self
+            .todos
+            .items
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or("That to-do was removed.")?;
+        // An external writer can also edit between the preflight check
+        // and the reload at the end of Save. Compare the actual prompt.
+        if let Some((title, description)) = reviewed
+            && (item.text.trim() != title.trim() || item.description.trim() != description.trim())
+        {
+            return Err("The words changed during save. Review the to-do before giving it.".into());
+        }
+        match to {
+            GiveTo::Lead | GiveTo::Role(_) => self.give_now(Giving::Todo(id), to),
+            GiveTo::Tab(_) | GiveTo::New(_) => {
+                let item = item.clone();
+                self.send_task_to_agent(&item, to).map(Some)
+            }
+        }
+    }
+
+    fn send_task_to_agent(&mut self, item: &store::Item, to: GiveTo) -> Result<String, String> {
+        let root = self.workspace.root().to_path_buf();
+        let id = item.id.as_str();
+        let prompt = give_prompt(item);
         let owner = match to {
             GiveTo::Tab(serial) => {
                 let index = (self.dock.sessions.iter())

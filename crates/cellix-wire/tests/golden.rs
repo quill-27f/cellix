@@ -284,6 +284,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_todos())
         .chain(golden_todo_dialog())
         .chain(golden_todo_links())
+        .chain(golden_todo_give())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2458,6 +2459,40 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+fn golden_todo_give() -> Vec<Either> {
+    use cellix_wire::compass::{GiveTo, Giver};
+    use cellix_wire::review::todos::{Give, GiveFrom};
+    use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
+    vec![
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 9,
+            target: SHELL,
+            revision: 0,
+            action: Action::GiveTodo(Box::new(Give {
+                from: GiveFrom::Row {
+                    id: "a".into(),
+                    version: 2,
+                },
+                recipient: Giver {
+                    label: "Give to Ada".into(),
+                    to: GiveTo::Tab(64),
+                    note: None,
+                    icon: None,
+                },
+                default: true,
+            })),
+        })),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 7,
+            seq: 8,
+            through: 9,
+            changes: vec![Change::TodoGiven(9, "Gave #4 to Ada".into())],
+        })),
+    ]
+}
+
 fn golden_todo_links() -> Vec<Either> {
     use cellix_wire::review::todos::CommentLink;
     use cellix_wire::state::{Change, Delta};
@@ -3077,6 +3112,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_todos())
         .chain(golden_todo_dialog())
         .chain(golden_todo_links())
+        .chain(golden_todo_give())
         .chain(restart_refused())
     {
         match msg {

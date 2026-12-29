@@ -553,3 +553,141 @@ fn state_todo_compact_discussion_never_paints_a_hidden_tabs_close_on_the_task_co
         "the zero-width editor must not paint into the sidebar"
     );
 }
+
+#[test]
+fn state_todo_give_never_saves_a_draft_for_an_unoffered_recipient() {
+    use cellix_wire::review::todos::{Fields, Give, GiveFrom};
+    let (dir, mut core) = two_files();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > agent-input.txt");
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a]);
+    press_word(&mut a, "Add a To-do");
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.todo_form().is_some());
+    let serial = a.state.replica.through;
+    let mut recipient = core
+        .app()
+        .state_givers()
+        .groups
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .find(|g| matches!(g.to, cellix_wire::compass::GiveTo::Tab(_)))
+        .unwrap();
+    recipient.label = "Renamed".into();
+    let from = GiveFrom::Dialog {
+        serial,
+        fields: Fields {
+            title: "Should not be saved".into(),
+            description: String::new(),
+            priority: Default::default(),
+            owner: None,
+        },
+    };
+    let give = Give {
+        from,
+        recipient,
+        default: false,
+    };
+    action(&mut a, SHELL, Action::GiveTodo(Box::new(give)));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.replies.last().is_some_and(|r| {
+        r.outcome == Outcome::Rejected
+            && r.correction
+                .as_deref()
+                .is_some_and(|s| s.contains("available agents changed"))
+    }));
+    assert!(todos::list(dir.path()).is_empty());
+    assert!(
+        std::fs::read(dir.path().join("agent-input.txt"))
+            .unwrap_or_default()
+            .is_empty()
+    );
+    a.typed("Still editable");
+    a.key(Key::Enter, true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(todos::list(dir.path())[0].text, "Still editable");
+}
+
+#[test]
+fn state_todo_give_never_sends_a_rewritten_description_from_the_row_or_dialog() {
+    use cellix_wire::review::todos::{Fields, Give, GiveFrom};
+    let (dir, mut core) = two_files();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > agent-input.txt");
+    let id = add(dir.path(), "Publish", None);
+    todos::describe(dir.path(), &id, "Review the draft").unwrap();
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a]);
+    let row = &a.todo_patches.last().unwrap().rows[0];
+    let from = GiveFrom::Row {
+        id: id.clone(),
+        version: row.version,
+    };
+    let recipient = core
+        .app()
+        .state_givers()
+        .groups
+        .into_iter()
+        .flat_map(|(_, rows)| rows)
+        .find(|g| matches!(g.to, cellix_wire::compass::GiveTo::Tab(_)))
+        .unwrap();
+    let request = |from| {
+        Action::GiveTodo(Box::new(Give {
+            from,
+            recipient: recipient.clone(),
+            default: false,
+        }))
+    };
+    todos::describe(dir.path(), &id, "Other work").unwrap();
+    action(&mut a, SHELL, request(from));
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.replies.last().is_some_and(|r| {
+        r.outcome == Outcome::Rejected
+            && r.correction
+                .as_deref()
+                .is_some_and(|s| s.contains("task changed"))
+    }));
+    press_word(&mut a, "Publish");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.state.window.todo_form().unwrap().description.text(),
+        "Other work"
+    );
+    let serial = a.state.replica.through;
+    todos::describe(dir.path(), &id, "Replaced again").unwrap();
+    let from = GiveFrom::Dialog {
+        serial,
+        fields: Fields {
+            title: "Revised title".into(),
+            description: "Other work".into(),
+            priority: Default::default(),
+            owner: None,
+        },
+    };
+    action(&mut a, SHELL, request(from));
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.replies
+            .last()
+            .is_some_and(|r| r.outcome == Outcome::Rejected
+                && r.correction
+                    .as_deref()
+                    .is_some_and(|s| s.contains("to-do changed"))),
+        "{:?}",
+        a.replies
+    );
+    let list = todos::list(dir.path());
+    assert_eq!(list[0].text, "Publish");
+    assert_eq!(list[0].state, State::Todo);
+    assert_eq!(list[0].description, "Replaced again");
+    assert!(
+        std::fs::read(dir.path().join("agent-input.txt"))
+            .unwrap_or_default()
+            .is_empty()
+    );
+}

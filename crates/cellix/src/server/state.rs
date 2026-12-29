@@ -186,6 +186,7 @@ pub(super) struct Link {
     todos: Option<Box<crate::todos::Subscription>>,
     todo_forms: bool,
     todo_links: bool,
+    todo_give: bool,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
@@ -612,6 +613,7 @@ impl Link {
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
+        new.todo_give = minor >= cellix_wire::state::TODO_GIVE_SINCE;
         new.todo_links = minor >= cellix_wire::state::TODO_LINKS_SINCE;
         new.todo_forms = minor >= cellix_wire::state::TODO_DIALOG_SINCE;
         new.todos = (minor >= cellix_wire::state::TODOS_SINCE).then(Box::default);
@@ -693,6 +695,7 @@ impl Link {
             todos: None,
             todo_forms: false,
             todo_links: false,
+            todo_give: false,
             worktrees: false,
             worktree: None,
             opened_workspace: None,
@@ -1428,6 +1431,42 @@ impl Link {
         Some(suggestions(owed.id, items, typed, false))
     }
 
+    fn give_task(
+        &mut self,
+        app: &mut App,
+        give: cellix_wire::review::todos::Give,
+    ) -> Result<String, String> {
+        use cellix_wire::review::todos::GiveFrom;
+        if !self.compass.offered_giver(&give) || !give.offered_by(&app.state_givers()) {
+            return Err("Choose who to give it to again. The available agents changed".into());
+        }
+        let to = App::state_give_target(give.recipient.to)?;
+        let card = match &give.from {
+            GiveFrom::Comment { id, revision, .. } => self.comments.todo_card(*id, *revision),
+            _ => None,
+        };
+        let reviewed = match &give.from {
+            GiveFrom::Row { .. } => None,
+            GiveFrom::Dialog { fields, .. } | GiveFrom::Comment { fields, .. } => {
+                Some((fields.title.clone(), fields.description.clone()))
+            }
+        };
+        let saved = reviewed.is_some();
+        let id = self
+            .todos
+            .as_mut()
+            .ok_or("To-dos unavailable")?
+            .for_give(app, give.from, card)?;
+        // A successful save has consumed the dialog, even if the agent
+        // cannot start. Retrying that save would create a duplicate task.
+        match app.give_checked_task(id, to, reviewed) {
+            Ok(Some(note)) => Ok(note),
+            Ok(None) => Ok("Check the assignment in Manage harness".into()),
+            Err(why) if saved => Ok(format!("To-do saved. {why}")),
+            Err(why) => Err(why),
+        }
+    }
+
     /// Takes an action under this client's view. Edits are moved past others' edits made
     /// since the revision it was composed against. One on a file is refused while a page this
     /// window last showed hides it (`App::file_hidden`).
@@ -1703,6 +1742,17 @@ impl Link {
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::GiveTodo(give)
+                if id == SHELL && self.todo_give && app.state_question().is_none() =>
+            {
+                self.give_task(app, *give)
+                    .map(|note| {
+                        self.programs
+                            .pending
+                            .push(Change::TodoGiven(act.serial, note))
+                    })
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::EditTodo(edit)
                 if id == SHELL && self.todo_forms && app.state_question().is_none() =>
             {
@@ -2113,6 +2163,7 @@ impl Link {
             | Action::Settings(_)
             | Action::Worktree(_)
             | Action::CountWords(_)
+            | Action::GiveTodo(_)
             | Action::EditTodo(_)
             | Action::Todo(_)
             | Action::OpenRecent(_)

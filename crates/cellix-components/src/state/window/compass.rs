@@ -331,26 +331,13 @@ impl Window {
             );
             return;
         };
-        let mut items = Vec::new();
-        for (heading, rows) in &givers.groups {
-            items.push(crate::menu::Item::heading(crate::give::heading(heading)));
-            for giver in rows {
-                let pick = super::LinkPick::Give {
-                    root: root.clone(),
-                    preview,
-                    id: id.clone(),
-                    to: giver.to.clone(),
-                };
-                let mut item = crate::menu::Item::new(giver.label.clone(), pick);
-                if let Some(icon) = giver.icon {
-                    item = item.icon(icon, crate::icons::icon_colour(icon, &self.theme));
-                }
-                if let Some(note) = giver.note.as_deref().and_then(crate::give::note) {
-                    item = item.note(note);
-                }
-                items.push(item);
-            }
-        }
+        let items =
+            crate::give::recipient_items(givers, &self.theme, |giver| super::LinkPick::Give {
+                root: root.clone(),
+                preview,
+                id: id.clone(),
+                to: giver.to.clone(),
+            });
         if items.is_empty() {
             self.said = Some("No agent is set up on the server's machine to give it to".into());
             return;

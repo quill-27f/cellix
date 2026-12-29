@@ -324,3 +324,50 @@ impl From<&Item> for Detail {
         }
     }
 }
+
+/// Save and Give are different requests. An owner is a label, never
+/// permission to send work. A Give names the recipient actually offered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Give {
+    pub from: GiveFrom,
+    pub recipient: crate::compass::Giver,
+    pub default: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum GiveFrom {
+    Row {
+        id: String,
+        version: u64,
+    },
+    Dialog {
+        serial: u64,
+        fields: Fields,
+    },
+    Comment {
+        id: u32,
+        revision: u64,
+        fields: Fields,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fields {
+    pub title: String,
+    pub description: String,
+    pub priority: Priority,
+    pub owner: Option<(u64, String)>,
+}
+
+impl Give {
+    pub fn offered_by(&self, list: &crate::compass::Givers) -> bool {
+        if self.default {
+            list.default.as_ref() == Some(&self.recipient)
+        } else {
+            list.groups
+                .iter()
+                .flat_map(|(_, rows)| rows)
+                .any(|g| g == &self.recipient)
+        }
+    }
+}

@@ -11209,3 +11209,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - Updated App tests that inspected only the frame overlay or bypassed input altogether. They now read the visible dialog and outgoing clipboard and open tasks through the list or picker. The 48 frame tests passed. The state run improved from 26 to 33 passing. Fifteen still reach unfinished controls, scroll or sidebar behaviour, frame-only checks and Show Outline (#461).
 - A narrow discussion exposed a hidden tab painting its close mark over the count. Reproduced on the pixel grid, fixed the zero-width strip and rechecked Comments and Ports. Reviewed 9 pixel and 9 cell scenes.
 - Next for #454 are explicit Give, the remaining description pickers and closing the state test gaps. Release hand checks remain ahead.
+
+## 2026-12-29 · Give a task from its row or dialog (#454, in progress)
+
+- Wire 1.98 lets a window give an existing, new or comment-linked task to a specific agent. A menu choice checks both the offered and current recipient. The server checks hidden description changes and compares the words after saving. Owner changes and opening the menu send nothing.
+- Fixed the cell button’s missing fill and underlined the half with keyboard focus. The new contrast test failed on the old background. Reviewed 17 pixel scenes and 23 final cell scenes, including narrow, light, Compass and harness views.
+- Corrected App tests that combined a pointer’s fractional height with a different cell or answered a delete question before drawing it. They now press the actual painted edges and check the visible question. All 25 focused state tests and 174 broader tests passed. The opt-in state run passed all 4 Give tests and 37 of 48 To-do tests.
+- The Windows compile caught a Unix-only fixture in the two new App tests. Split the task and agent fixtures from the shell stand-in so both tests build everywhere.
+- Next are the description pickers, scrolling, sidebar and stale press tests. Show Outline is tracked under #461. Release hand checks remain ahead.

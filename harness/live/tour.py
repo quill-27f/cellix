@@ -7352,6 +7352,15 @@ with scene_home.tour_root(binary) as made:
           CODE_FILE, env={"CELLIX_STATE":"on"})
     # Give on the row under the pointer, and its menu: the open tabs, a new agent of each kind,
     # and with a harness its lead and roles (to-do #58).
+    give_row = [*state_todos, ["move", *ON("Add the export")], ["until", "Give"]]
+    give_arrow = [["click", *ON("▾", 0, 0, -1)], ["until", "NEW"]]
+    for name, steps, extra in [
+        ("160-state-todo-give", give_row, {}),
+        ("160-state-todo-give-menu", [*give_row, *give_arrow], {}),
+        ("160-state-todo-give-menu-light", [*give_row, *give_arrow], {"background": "eff1f5"}),
+    ]:
+        seed_todos()
+        shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE": "on"}, **extra)
     seed_todos()
     shoot("160-todos-give", [*command("Show To-dos"), ["wait", 0.5], ["move", *ON("Add the export")],
                              ["until", "Give"], ["wait", 0.4]], CODE_FILE, cellix=True, expect="Give")
@@ -7443,6 +7452,9 @@ with scene_home.tour_root(binary) as made:
                                          ["until", "Read the sort code"]], {"background": "eff1f5"}),
         ("169-state-todo-picker", [*command("Open a To-do"), ["until", "Run the tour"]], {"size": "58x34"}),
         ("169-state-todo-picked", by_list, {"size": "58x34"}),
+        ("164-state-todo-give-menu", [*open_dialog, ["keys", "\t" * 8 + "\r"], ["until", "NEW"]], {}),
+        ("164-state-todo-give-menu-narrow", [*open_dialog, ["keys", "\t" * 8 + "\r"], ["until", "NEW"]],
+                                             {"size": "58x34", "background": "eff1f5"}),
         ("164-state-todo-edit", open_dialog, {}),
         ("164-state-todo-new", [*state_todos, ["click", *ON("Add a To-do",3)], ["until", "New To-do"]], {}),
         ("168-state-todo-light", open_dialog, {"background":"eff1f5"}),

@@ -3439,3 +3439,80 @@ fn cancelling_or_losing_a_state_draft_lets_the_comments_file_refresh_again() {
         assert!(held(&b)[0].replies.is_empty());
     }
 }
+
+#[test]
+fn state_todo_give_sends_a_linked_task_once_and_only_after_a_menu_choice() {
+    use cellix_review::todos;
+    use cellix_wire::Key;
+    let (dir, mut core) = in_view();
+    core.app_mut()
+        .start_stand_in("Codex", "printf READY; exec cat > agent-input.txt");
+    let mut a = linked_todo(&mut core);
+    let mut b = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let open = |window: &mut StateClient| {
+        let grid = &window.grid;
+        let y = (0..grid.height())
+            .find(|y| grid.row_text(*y).contains("[Give"))
+            .unwrap_or_else(|| panic!("{}", grid.text()));
+        let x = (0..grid.width())
+            .rev()
+            .find(|x| grid.cell(*x, y).symbol.as_str() == "▾")
+            .unwrap();
+        for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+            window.input(cellix_wire::Input::Mouse {
+                kind,
+                x: x as f32 + 0.5,
+                y: y as f32 + 0.5,
+                steps: 1,
+                mods: Default::default(),
+            });
+        }
+    };
+    open(&mut a);
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.todo_form().is_some());
+    assert!(todos::list(dir.path()).is_empty());
+    assert!(received(&dir, "agent-input.txt").is_empty());
+    open(&mut a);
+    assert!(
+        a.state
+            .window
+            .menu
+            .as_ref()
+            .unwrap()
+            .labels()
+            .contains(&"Codex".to_owned())
+    );
+    a.key(Key::Down, false);
+    assert_eq!(
+        a.state.window.menu.as_ref().unwrap().selected_label(),
+        Some("Codex")
+    );
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(a.state.window.todo_form().is_none(), "{}", a.grid.text());
+    assert_eq!(
+        todos::list(dir.path())[0].state,
+        todos::State::Doing,
+        "{}",
+        a.grid.text()
+    );
+    settle_until(&mut core, &mut [&mut a, &mut b], |_| {
+        received(&dir, "agent-input.txt").contains("Say which one.")
+    });
+    assert_eq!(
+        received(&dir, "agent-input.txt")
+            .matches("Say which one.")
+            .count(),
+        1
+    );
+    let list = todos::list(dir.path());
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0].comment.as_ref().unwrap().comment, 1);
+    assert_eq!(list[0].state, todos::State::Doing);
+    assert_eq!(list[0].owner, "Codex");
+    assert!(a.state.window.todo_form().is_none());
+    assert!(b.state.window.menu.is_none());
+}

@@ -94,6 +94,13 @@ pub fn draw(
         painted: false,
     };
     let chip = |grid: &mut Grid, x: u16, cells: &str, fill: Rgb| {
+        // In a text terminal the two halves have only their cell styles.
+        // Keep the primary ink on the same fill as the painted button.
+        let style = if measure.in_cells() && look.primary {
+            Style { bg: fill, ..style }
+        } else {
+            style
+        };
         if look.large {
             grid.large_button(x, y, cells, "", fill, style);
         } else {
@@ -152,4 +159,29 @@ pub fn note(words: &str) -> Option<&'static str> {
     ["free", "working", "needs you", "not open", "picks the role"]
         .into_iter()
         .find(|w| *w == words)
+}
+
+/// Compass and To-dos show the same recipients. A press carries the
+/// choice offered on that particular surface.
+pub(crate) fn recipient_items<A: crate::menu::Choice>(
+    givers: &cellix_wire::compass::Givers,
+    theme: &Theme,
+    choose: impl Fn(&cellix_wire::compass::Giver) -> A,
+) -> Vec<crate::menu::Item<A>> {
+    let mut items = Vec::new();
+    for (heading, rows) in &givers.groups {
+        items.push(crate::menu::Item::heading(crate::give::heading(heading)));
+        for giver in rows {
+            let pick = choose(giver);
+            let mut item = crate::menu::Item::new(giver.label.clone(), pick);
+            if let Some(icon) = giver.icon {
+                item = item.icon(icon, crate::icons::icon_colour(icon, theme));
+            }
+            if let Some(note) = giver.note.as_deref().and_then(crate::give::note) {
+                item = item.note(note);
+            }
+            items.push(item);
+        }
+    }
+    items
 }

@@ -8,7 +8,7 @@ use std::fs;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
-use cellix_input::{Command, Event, Mods, MouseEvent, MouseKind};
+use cellix_input::{Command, Event, Key, KeyEvent, Mods, MouseEvent, MouseKind};
 use cellix_render::Grid;
 use cellix_review::todos::{self, State};
 
@@ -53,6 +53,16 @@ fn mouse(app: &mut App, kind: MouseKind, (x, y): (u16, u16)) {
     }));
 }
 
+fn menu_labels(app: &App) -> Vec<String> {
+    app.route
+        .window(|w| w.menu.as_ref().map(|m| m.labels()))
+        .unwrap_or_else(|| match &app.view.overlay {
+            Overlay::Menu(menu) => Some(menu.labels()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("no menu:\n{}", screen(app).text()))
+}
+
 fn click(app: &mut App, at: (u16, u16)) {
     mouse(app, MouseKind::Left, at);
     mouse(app, MouseKind::Up, at);
@@ -95,10 +105,8 @@ fn heard(app: &mut App, file: &Path) -> String {
     }
 }
 
-/// A workspace with two to-dos, an agent's tab open and free, and Claude Code and Codex
-/// installed.
-#[cfg(unix)]
-fn workspace() -> (tempfile::TempDir, App, String, String) {
+/// Two tasks and two available agents. No terminal process is needed for the dialog.
+fn available_agents() -> (tempfile::TempDir, App, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     fs::write(root.join("alpha.txt"), "first line\n").unwrap();
@@ -119,8 +127,14 @@ fn workspace() -> (tempfile::TempDir, App, String, String) {
     let second = todos::add(&root, "Write the release notes", "you", "you", None, "").unwrap();
     let mut app = App::new(root.clone(), (160, 40));
     app.agents.pretend_installed(&["claude", "codex"]);
+    (dir, app, first, second)
+}
+
+#[cfg(unix)]
+fn workspace() -> (tempfile::TempDir, App, String, String) {
+    let (dir, mut app, first, second) = available_agents();
     app.team.quiet = Duration::from_millis(100);
-    app.agent_program = Some(program(&root, "echo-agent", ECHO));
+    app.agent_program = Some(program(app.workspace.root(), "echo-agent", ECHO));
     app.open_agent("claude");
     shows(&mut app, 0, "fake agent up");
     app.run(Command::ShowTodos);
@@ -168,15 +182,7 @@ fn a_to_do_is_given_to_an_open_tab_and_to_a_new_agent_from_its_row() {
     let grid = screen(&app);
     let (x, y) = place(&grid, "▾]");
     click(&mut app, (x, y));
-    assert!(
-        matches!(app.view.overlay, Overlay::Menu(_)),
-        "{}",
-        screen(&app).text()
-    );
-    let Overlay::Menu(menu) = &app.view.overlay else {
-        panic!("no menu:\n{}", screen(&app).text());
-    };
-    let labels = menu.labels();
+    let labels = menu_labels(&app);
     for words in ["Open tabs", "New", "Claude Code", "Codex"] {
         assert!(labels.iter().any(|l| l == words), "{words:?}: {labels:?}");
     }
@@ -236,11 +242,9 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
     let (_, owner_y) = place(&grid, "who answers for it");
     let owner_x = column(&grid, owner_y, "you");
     click(&mut app, (owner_x, owner_y));
-    let Overlay::Menu(menu) = &app.view.overlay else {
-        panic!("no menu:\n{}", screen(&app).text());
-    };
+    let labels = menu_labels(&app);
     let tab = app.dock.session_label(0);
-    assert!(menu.labels().contains(&tab), "{:?}", menu.labels());
+    assert!(labels.contains(&tab), "{labels:?}");
     let grid = screen(&app);
     let y = (0..grid.height())
         .rfind(|y| grid.row_text(*y).contains(&tab))
@@ -248,7 +252,9 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
     let x = column(&grid, y, &tab);
     click(&mut app, (x + 1, y));
     assert!(
-        matches!(app.view.overlay, Overlay::TodoForm(_)),
+        app.route
+            .window(|w| w.todo_form().is_some() && w.menu.is_none())
+            .unwrap_or(matches!(app.view.overlay, Overlay::TodoForm(_))),
         "the dialog comes back"
     );
     let (x, y) = place(&screen(&app), "[Save]");
@@ -267,7 +273,11 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
     let (x, y) = place(&screen(&app), "[Give to Claude Code");
     click(&mut app, (x + 2, y));
     assert!(
-        matches!(app.view.overlay, Overlay::None),
+        matches!(app.view.overlay, Overlay::None)
+            && app
+                .route
+                .window(|w| w.todo_form().is_none())
+                .unwrap_or(true),
         "the dialog closes"
     );
     shows(&mut app, 0, "got: To-do #1: Export the ledger");
@@ -276,4 +286,56 @@ fn the_to_do_dialog_has_an_owner_and_gives_from_its_foot() {
         .find(|i| i.id == first)
         .unwrap();
     assert_eq!(item.state, State::Doing);
+}
+
+#[test]
+fn the_cell_give_button_keeps_its_fill_and_shows_which_half_has_the_keyboard() {
+    let (_dir, mut app, _, _) = available_agents();
+    app.run(Command::ShowTodos);
+    let (x, y) = place(&screen(&app), "Export the ledger");
+    click(&mut app, (x + 2, y));
+    let grid = screen(&app);
+    let label = "[Give to Claude Code ▾]";
+    let (x, y) = place(&grid, label);
+    let end = x + label.chars().count() as u16;
+    for column in x..end {
+        let style = grid.cell(column, y).style;
+        assert_eq!(style.fg, app.view.theme.button_text);
+        assert_eq!(style.bg, app.view.theme.button);
+    }
+    for _ in 0..7 {
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+    }
+    for arrow in [false, true] {
+        let grid = screen(&app);
+        for column in x..end {
+            assert_eq!(
+                grid.cell(column, y).style.underline,
+                arrow == (column >= end - 2)
+            );
+        }
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+    }
+}
+
+#[test]
+fn giving_a_saved_draft_checks_the_words_reloaded_after_the_write() {
+    let (dir, mut app, first, _) = available_agents();
+    let to = crate::give::GiveTo::New("claude".into());
+    let reviewed = (
+        "Export the ledger".to_string(),
+        "One row per invoice".to_string(),
+    );
+    todos::edit(dir.path(), &first, "Someone else's replacement").unwrap();
+    app.todos.reload(dir.path());
+    let why = app
+        .give_checked_task(first.clone(), to, Some(reviewed))
+        .unwrap_err();
+    assert!(why.contains("changed during save"), "{why}");
+    let item = todos::list(dir.path())
+        .into_iter()
+        .find(|item| item.id == first)
+        .unwrap();
+    assert_eq!(item.state, State::Todo);
+    assert_eq!(item.owner, "you");
 }

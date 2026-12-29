@@ -28,6 +28,15 @@ pub(crate) struct Linked {
 }
 
 impl Linked {
+    fn sidebar_owner(&self) -> Option<(u64, String)> {
+        let form = &self.form;
+        if form.owner == form.opened_owner || form.id.is_none() && form.owner == YOU {
+            None
+        } else {
+            Some((self.owner.unwrap_or(0), form.owner.clone()))
+        }
+    }
+
     pub(super) fn new(card: &cellix_wire::comments::Card) -> Self {
         Self {
             form: TodoForm::from_comment(&card.thread),
@@ -190,6 +199,23 @@ impl Window {
     }
 
     pub(in crate::state::window) fn take_todo_dialog(&mut self, applied: &super::super::Applied) {
+        if let Some((serial, note)) = applied
+            .todo_given
+            .as_ref()
+            .filter(|(s, _)| self.todos.giving == Some(*s))
+        {
+            self.todos.giving = None;
+            if self
+                .comments
+                .todo
+                .as_ref()
+                .is_some_and(|t| t.pending == Some(*serial))
+            {
+                self.comments.todo = None;
+            }
+            self.said = Some(note.clone());
+            return;
+        }
         let Some(todo) = self.comments.todo.as_mut() else {
             return;
         };
@@ -313,7 +339,7 @@ impl Window {
             pointer: self.hover.map(|_| self.pointer),
             measure,
             theme: &self.theme,
-            give: None,
+            give: self.todos.form_give(),
         }
     }
 
@@ -345,6 +371,9 @@ impl Window {
     }
 
     pub(in crate::state::window) fn todo_reply(&mut self, reply: &Reply) {
+        if self.todos.giving == Some(reply.serial) {
+            self.todos.giving = None;
+        }
         if reply.outcome != Outcome::Done
             && let Some(todo) = self.comments.todo.as_mut()
             && matches!(todo.source,Source::Sidebar{serial,..} if serial==reply.serial)
@@ -385,6 +414,46 @@ impl Window {
         }
     }
 
+    pub(in crate::state::window) fn todo_to_give(
+        &mut self,
+    ) -> Option<cellix_wire::review::todos::GiveFrom> {
+        use cellix_wire::review::todos::{Fields, GiveFrom};
+        let todo = self.comments.todo.as_mut()?;
+        if todo.stale || todo.pending.is_some() || todo.form.asking.is_some() {
+            return None;
+        }
+        let form = &mut todo.form;
+        if form.title.text().trim().is_empty() {
+            form.error = Some("Name the to-do".into());
+            form.field = form::TITLE;
+            return None;
+        }
+        let mut fields = Fields {
+            title: form.title.text().to_owned(),
+            description: form.description.text().to_owned(),
+            priority: form.priority,
+            owner: todo.owner.map(|serial| (serial, form.owner.clone())),
+        };
+        let from = match todo.source {
+            Source::Sidebar {
+                serial,
+                loading: false,
+            } => {
+                fields.owner = todo.sidebar_owner();
+                GiveFrom::Dialog { serial, fields }
+            }
+            Source::Comment { id, revision } => GiveFrom::Comment {
+                id,
+                revision,
+                fields,
+            },
+            _ => return None,
+        };
+        todo.pending = Some(self.serial + 1);
+        todo.form.error = None;
+        Some(from)
+    }
+
     fn submit_todo(&mut self, replica: &Replica) -> Vec<Out> {
         let Some(todo) = self.comments.todo.as_mut() else {
             return Vec::new();
@@ -406,20 +475,14 @@ impl Window {
                 form.field = form::TITLE;
                 return Vec::new();
             }
-            let owner = if form.owner == form.opened_owner || form.id.is_none() && form.owner == YOU
-            {
-                None
-            } else {
-                Some((todo.owner.unwrap_or(0), form.owner.clone()))
-            };
             let edit = Edit::Save {
                 serial,
                 title: form.title.text().to_owned(),
                 description: form.description.text().to_owned(),
                 priority: form.priority,
-                owner,
+                owner: todo.sidebar_owner(),
             };
-            form.error = None;
+            todo.form.error = None;
             todo.pending = Some(self.serial + 1);
             return self.act_on(replica, SHELL, Action::EditTodo(edit));
         };
@@ -624,6 +687,20 @@ impl Window {
             Intent::Press(foot @ (Foot::Keep | Foot::Remove | Foot::Delete)) => {
                 return self.delete_todo(replica, foot);
             }
+            Intent::Press(foot @ (Foot::Give | Foot::GiveMenu)) => {
+                let Some(form) = self.todo_form() else {
+                    return Vec::new();
+                };
+                let layout = self.todo_layout(measure);
+                let area = layout.todo_form_area(form);
+                let x = layout
+                    .todo_form_foot(form)
+                    .iter()
+                    .find(|b| b.foot == Foot::GiveMenu)
+                    .map_or(area.x, |b| b.x);
+                let y = area.y + layout.todo_form_button_row(form) + 1;
+                return self.choose_giver(replica, None, foot == Foot::GiveMenu, (x, y), measure);
+            }
             Intent::Press(Foot::Save) => return self.submit_todo(replica),
             Intent::Press(Foot::Cancel) => return self.cancel_todo(replica),
             Intent::Owner { at, drop } => {
@@ -649,7 +726,6 @@ impl Window {
                 self.menu = Some(menu);
             }
             Intent::Tool(tool) => self.todo_tool(tool, measure),
-            Intent::Press(_) => {}
         }
         out
     }

@@ -258,7 +258,9 @@ impl App {
                     file: current.file.clone(),
                     comment: id,
                 };
-                return self.state_todo_from_comment(link, &title, &description, priority, owner);
+                return self
+                    .state_todo_from_comment(link, &title, &description, priority, owner)
+                    .map(|_| ());
             }
             Press::DeclineRewrite => {
                 if current.resolved

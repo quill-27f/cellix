@@ -27,6 +27,10 @@ pub enum LinkPick {
     TodoOwner(Option<u64>, String),
     TodoTool(crate::toolbar::Tool),
     OpenTodo(String, u64),
+    GiveTodo {
+        row: Option<(String, u64)>,
+        recipient: Box<cellix_wire::compass::Giver>,
+    },
     RemoveTodo(String, u64),
     Discussion(cellix_wire::review::todos::CommentLink),
     CardCopy(u64, String, &'static str),
@@ -121,10 +125,15 @@ impl Window {
     ) -> Option<Vec<Out>> {
         let menu = self.menu.as_mut()?;
         // Holding Enter to choose the palette command must not also start an agent.
-        if matches!(
-            menu.action(0),
-            Some(LinkPick::Reviewer(_) | LinkPick::StartProgram { .. })
-        ) && matches!(input, Input::Key { repeat: true, .. })
+        if matches!(input, Input::Key { repeat: true, .. })
+            && (matches!(
+                menu.first_action(),
+                Some(
+                    LinkPick::Reviewer(_)
+                        | LinkPick::StartProgram { .. }
+                        | LinkPick::GiveTodo { .. }
+                )
+            ))
         {
             return Some(Vec::new());
         }
@@ -271,6 +280,9 @@ impl Window {
                     self.said = Some("The selection changed. Open the menu again".into());
                     Vec::new()
                 }
+            }
+            LinkPick::GiveTodo { row, recipient } => {
+                self.give_task(replica, row, *recipient, false)
             }
             LinkPick::OpenTodo(id, version) => self.begin_todo(
                 replica,

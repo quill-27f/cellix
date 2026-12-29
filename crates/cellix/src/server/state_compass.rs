@@ -87,6 +87,13 @@ impl CompassLink {
         }
     }
 
+    pub(super) fn offered_giver(&self, give: &cellix_wire::review::todos::Give) -> bool {
+        self.sent
+            .as_ref()
+            .and_then(|s| s.give.as_ref())
+            .is_some_and(|g| give.offered_by(g))
+    }
+
     pub fn on(&self) -> bool {
         self.on
     }

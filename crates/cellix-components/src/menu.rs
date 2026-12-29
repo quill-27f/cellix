@@ -731,6 +731,10 @@ impl<A: Choice> Menu<A> {
         })
     }
 
+    pub(crate) fn first_action(&self) -> Option<&A> {
+        self.items.iter().find_map(|item| item.action.as_ref())
+    }
+
     pub fn action(&self, row: usize) -> Option<&A> {
         self.items.get(row)?.action.as_ref()
     }

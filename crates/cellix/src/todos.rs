@@ -120,7 +120,7 @@ impl Todos {
     }
 }
 
-use cellix_wire::review::todos::{Patch, Press, Row};
+use cellix_wire::review::todos::{Fields, Patch, Press, Row};
 use cellix_wire::state::Change;
 
 /// Only an open sidebar or picker follows the log. A quiet tick compares one number.
@@ -129,8 +129,23 @@ pub(crate) struct Subscription {
     open: bool,
     generation: Option<u64>,
     sent: Vec<Row>,
+    details: std::collections::HashMap<String, u64>,
     dialog: Option<(u64, form::TodoForm)>,
     deletion: Option<(u64, Vec<store::Item>)>,
+}
+
+/// Changing a description can change what Give sends even when none
+/// of the text in the sidebar has moved. Keep a compact stamp on the
+/// server instead of sending every description to every open list.
+fn task_details(item: &store::Item) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut stamp = std::collections::hash_map::DefaultHasher::new();
+    item.description.hash(&mut stamp);
+    item.comment
+        .as_ref()
+        .map(|link| (&link.file, link.comment))
+        .hash(&mut stamp);
+    stamp.finish()
 }
 
 impl Subscription {
@@ -154,7 +169,7 @@ impl Subscription {
                 priority: item.priority,
                 version: previous.map_or(todos.generation, |r| r.version),
             };
-            if previous != Some(&row) {
+            if previous != Some(&row) || self.details.get(&item.id) != Some(&task_details(item)) {
                 row.version = todos.generation;
                 groups.extend(item.parent.as_deref());
                 groups.extend(previous.and_then(|r| r.parent.as_deref()));
@@ -175,6 +190,11 @@ impl Subscription {
             return None;
         }
         let rows = self.rows(todos);
+        self.details = todos
+            .items
+            .iter()
+            .map(|t| (t.id.clone(), task_details(t)))
+            .collect();
         let reset = self.generation.replace(todos.generation).is_none();
         let was = std::mem::replace(&mut self.sent, rows);
         let now = &self.sent;
@@ -196,6 +216,119 @@ impl Subscription {
         })
     }
 
+    fn save(
+        &mut self,
+        app: &mut crate::app::App,
+        asked: u64,
+        fields: Fields,
+    ) -> Result<String, String> {
+        use cellix_components::field::TextBox;
+        let (_, form) = self
+            .dialog
+            .as_mut()
+            .filter(|(s, _)| *s == asked)
+            .ok_or("Open the to-do again. The dialog changed.")?;
+        let Fields {
+            title,
+            description,
+            priority,
+            owner,
+        } = fields;
+        if title.trim().is_empty() || title.contains(['\n', '\r']) {
+            return Err("Name the to-do on one line".into());
+        }
+        if title.len() + description.len() > 1024 * 1024 {
+            return Err("Use up to 1 MiB for the to-do".into());
+        }
+        form.owner = match owner {
+            None => form.opened_owner.clone(),
+            Some((0, name)) if name == store::YOU => name,
+            Some(agent) => app.checked_todo_owner(Some(agent))?,
+        };
+        form.title = TextBox::new(title);
+        form.description = TextBox::new(description);
+        form.priority = priority;
+        let id = app.write_todo_form(form).ok_or_else(|| {
+            form.error
+                .take()
+                .unwrap_or_else(|| "Could not save the to-do".into())
+        })?;
+        self.dialog = None;
+        self.deletion = None;
+        Ok(id)
+    }
+
+    /// The caller checks the exact recipient before a save can mutate the log.
+    pub(crate) fn for_give(
+        &mut self,
+        app: &mut crate::app::App,
+        from: cellix_wire::review::todos::GiveFrom,
+        card: Option<&cellix_review::threads::Thread>,
+    ) -> Result<String, String> {
+        use cellix_wire::review::todos::GiveFrom;
+        match from {
+            GiveFrom::Dialog { serial, fields } => {
+                if let Some((_, form)) = self.dialog.as_ref().filter(|(s, _)| *s == serial)
+                    && let Some(id) = &form.id
+                {
+                    app.todos.reload(app.workspace.root());
+                    let item = app
+                        .todos
+                        .items
+                        .iter()
+                        .find(|t| &t.id == id)
+                        .ok_or("That to-do was removed.")?;
+                    // Save can merge an untouched field. Give must never
+                    // send different words from the draft being handed off.
+                    if item.text != form.opened_title || item.description != form.opened_description
+                    {
+                        return Err(
+                            "The to-do changed. Save it and review the new words before giving it."
+                                .into(),
+                        );
+                    }
+                }
+                self.save(app, serial, fields)
+            }
+            GiveFrom::Comment { id, fields, .. } => {
+                let seen = card.ok_or("That comment has changed. Check it again")?;
+                if app.state_current_comment(seen)? != seen {
+                    return Err("That comment has changed. Check it again".into());
+                }
+                let link = store::CommentLink {
+                    file: seen.file.clone(),
+                    comment: id,
+                };
+                app.state_todo_from_comment(
+                    link,
+                    &fields.title,
+                    &fields.description,
+                    fields.priority,
+                    fields.owner,
+                )
+            }
+            GiveFrom::Row { id, version } => {
+                let stale = "The task changed. Check it before giving it to an agent.";
+                if !self.open || self.dialog.is_some() {
+                    return Err(stale.into());
+                }
+                app.todos.reload(app.workspace.root());
+                let rows = self.rows(&app.todos);
+                let row = rows
+                    .iter()
+                    .find(|r| r.id == id && r.version == version)
+                    .ok_or(stale)?;
+                if !self.sent.contains(row)
+                    || row.state != store::State::Todo
+                    || rows.iter().any(|r| r.parent.as_deref() == Some(&id))
+                {
+                    return Err(stale.into());
+                }
+                Ok(id)
+            }
+        }
+    }
+
     /// Opening a dialog takes a copy of the fields from disk, including the
     /// description that the list never sends. Only this connection can save it.
     pub(crate) fn edit(
@@ -204,7 +337,6 @@ impl Subscription {
         serial: u64,
         edit: cellix_wire::review::todos::Edit,
     ) -> Result<Option<Change>, String> {
-        use cellix_components::field::TextBox;
         use cellix_wire::review::todos::{Detail, Dialog, Edit, Target};
         let stale = "Open the to-do again. The list or the dialog changed.";
         let root = app.workspace.root().to_path_buf();
@@ -258,33 +390,16 @@ impl Subscription {
                 priority,
                 owner,
             } => {
-                let (_, form) = self
-                    .dialog
-                    .as_mut()
-                    .filter(|(s, _)| *s == asked)
-                    .ok_or(stale)?;
-                if title.trim().is_empty() || title.contains(['\n', '\r']) {
-                    return Err("Name the to-do on one line".into());
-                }
-                if title.len() + description.len() > 1024 * 1024 {
-                    return Err("Use up to 1 MiB for the to-do".into());
-                }
-                form.owner = match owner {
-                    None => form.opened_owner.clone(),
-                    Some((0, name)) if name == store::YOU => name,
-                    Some(agent) => app.checked_todo_owner(Some(agent))?,
-                };
-                form.title = TextBox::new(title);
-                form.description = TextBox::new(description);
-                form.priority = priority;
-                if app.write_todo_form(form).is_none() {
-                    return Err(form
-                        .error
-                        .take()
-                        .unwrap_or_else(|| "Could not save the to-do".into()));
-                }
-                self.dialog = None;
-                self.deletion = None;
+                self.save(
+                    app,
+                    asked,
+                    Fields {
+                        title,
+                        description,
+                        priority,
+                        owner,
+                    },
+                )?;
                 Ok(None)
             }
             Edit::RemoveRow { id, version } => {
@@ -370,6 +485,7 @@ impl Subscription {
             self.open = open;
             self.generation = None;
             self.sent.clear();
+            self.details.clear();
             if open {
                 app.todos.poll(&root);
             }

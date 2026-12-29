@@ -63,14 +63,14 @@ impl App {
 
     /// The author can choose a live owner, but creating a task never
     /// sends an agent a prompt. Giving it is a separate action.
-    pub(super) fn state_todo_from_comment(
+    pub(crate) fn state_todo_from_comment(
         &mut self,
         link: cellix_review::todos::CommentLink,
         title: &str,
         description: &str,
         priority: Priority,
         owner: Option<(u64, String)>,
-    ) -> Result<(), String> {
+    ) -> Result<String, String> {
         use cellix_review::todos as store;
         let title = title.trim();
         if title.is_empty() || title.contains(['\n', '\r']) {
@@ -90,7 +90,6 @@ impl App {
             comment: Some(link),
             priority,
         })
-        .map(|_| ())
     }
 
     pub(crate) fn checked_todo_owner(

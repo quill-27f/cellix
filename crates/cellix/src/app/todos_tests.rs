@@ -1393,7 +1393,8 @@ fn the_to_do_dialogs_save_answers_at_the_edges_of_its_paint() {
             Event::Mouse(MouseEvent {
                 kind,
                 x: x + 1,
-                y: row,
+                // The raised paint can start in the preceding cell.
+                y: fine_y.floor() as u16,
                 fine_x: (x + 1) as f32,
                 fine_y,
                 mods: Mods::default(),
@@ -2505,6 +2506,9 @@ fn press_foot(app: &mut App, which: super::todos_form::Foot) {
         .iter()
         .find(|button| button.foot == which)
         .unwrap_or_else(|| panic!("{which:?} at the foot: {buttons:?}"));
+    let grid = screen(app);
+    let shown = grid.row_text(row);
+    assert!(shown.contains(button.cells.trim()), "{which:?}: {shown}");
     click(app, button.x + 1, row);
 }
 
@@ -2813,6 +2817,10 @@ fn the_keyboard_reaches_delete_and_answers_its_question() {
     // Left to its Delete, and Enter removes it.
     key(&mut app, Key::Left);
     assert_eq!(at(&app), (FOOT, 0, Some(0)));
+    assert!(
+        screen(&app).text().contains("Keep it"),
+        "show the question before answering"
+    );
     key(&mut app, Key::Enter);
     assert!(
         matches!(app.view.overlay, Overlay::None) && app.test_todo_form().is_none(),

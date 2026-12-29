@@ -140,6 +140,18 @@ impl CommentsLink {
         app.state_rewrite(act, &card.thread, accept)
     }
 
+    pub(super) fn todo_card(
+        &self,
+        id: u32,
+        revision: u64,
+    ) -> Option<&cellix_review::threads::Thread> {
+        self.held
+            .as_ref()?
+            .card(id)
+            .filter(|c| c.revision == revision)
+            .map(|c| &c.thread)
+    }
+
     pub fn on(&self) -> bool {
         self.on
     }

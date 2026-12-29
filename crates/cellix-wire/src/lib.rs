@@ -114,7 +114,8 @@ pub const MAJOR: u16 = 1;
 /// 1.95 follows the workspace's To-dos in the windows that have the list open.
 /// 1.96 opens a To-do dialog and saves just the fields the person edited.
 /// 1.97 gives linked tasks their Open Discussion menu item.
-pub const MINOR: u16 = 97;
+/// 1.98 gives a task to the agent chosen in the requesting window.
+pub const MINOR: u16 = 98;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

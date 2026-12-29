@@ -32,16 +32,7 @@ impl App {
         id: &str,
         to: cellix_wire::compass::GiveTo,
     ) -> Result<(), String> {
-        use crate::give::GiveTo;
-        let to = match to {
-            cellix_wire::compass::GiveTo::Tab(serial) => GiveTo::Tab(serial),
-            cellix_wire::compass::GiveTo::New(program) => GiveTo::New(program),
-            cellix_wire::compass::GiveTo::Lead => GiveTo::Lead,
-            cellix_wire::compass::GiveTo::Role(stem) => GiveTo::Role(stem),
-            cellix_wire::compass::GiveTo::Unknown(_) => {
-                return Err("Not something this server does".into());
-            }
-        };
+        let to = Self::state_give_target(to)?;
         if preview {
             return Err("Track this workspace to give its recommendations".into());
         }

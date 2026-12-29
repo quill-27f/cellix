@@ -1106,6 +1106,12 @@ impl Layout<'_> {
                 grid.large_button(x, y, &button.cells, &button.label, fill, style);
             }
         }
+        if focused && cells_only && matches!(button.foot, Foot::Give | Foot::GiveMenu) {
+            grid.set_style(Rect::new(x, y, width, 1), |style| Style {
+                underline: true,
+                ..style
+            });
+        }
         if focused && !cells_only {
             let ring = Bounds::cells(
                 f32::from(x) - 0.3,
