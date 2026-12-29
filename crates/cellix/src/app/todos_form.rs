@@ -27,7 +27,6 @@ impl App {
     /// Lists the to-dos to open one: the keyboard's way to a title and its owner the sidebar
     /// cuts short. Typing filters them by title or id, and Enter opens the dialog.
     pub(super) fn open_todo_list(&mut self) {
-        use cellix_review::todos as store;
         if self.todos.items.is_empty() {
             self.say("There are no to-dos");
             return;
@@ -38,16 +37,7 @@ impl App {
             .into_iter()
             .filter_map(|at| self.todos.items.get(at))
             .map(|item| {
-                let owner = if item.owner.is_empty() || item.owner == store::YOU {
-                    "you".to_string()
-                } else {
-                    item.owner.clone()
-                };
-                let label = format!(
-                    "{} · {}",
-                    crate::todos::number_label(item.number),
-                    item.text
-                );
+                let (label, owner) = cellix_components::todos::picker_words(item);
                 Item::Todo(label, item.id.clone(), owner)
             })
             .collect();

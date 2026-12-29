@@ -108,6 +108,8 @@ pub const PROJECT_TASKS_SINCE: u16 = 93;
 pub const RECENT_SINCE: u16 = 94;
 pub const TODOS_SINCE: u16 = 95;
 pub const TODO_DIALOG_SINCE: u16 = 96;
+/// Discussion links and picker dialogs that outlive a list subscription.
+pub const TODO_LINKS_SINCE: u16 = 97;
 
 /// Choose from one window's previous offer. Paths stay with the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -930,6 +932,8 @@ pub enum Change {
     Todos(crate::review::todos::Patch),
     TodoDialog(Box<crate::review::todos::Dialog>),
     TodoRemoval(u64, crate::review::todos::Removal),
+    /// Offsets within this delta's Todos patch and the linked cards.
+    TodoLinks(Vec<(u32, crate::review::todos::CommentLink)>),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).

@@ -610,6 +610,7 @@ pub struct Applied {
     pub tasks: Option<cellix_wire::state::TaskList>,
     pub recent: Option<cellix_wire::state::RecentList>,
     pub todos: Option<cellix_wire::review::todos::Patch>,
+    pub todo_links: Vec<(u32, cellix_wire::review::todos::CommentLink)>,
     pub todo_dialog: Option<Box<cellix_wire::review::todos::Dialog>>,
     pub todo_removal: Option<(u64, cellix_wire::review::todos::Removal)>,
     pub quick_list: Option<cellix_wire::state::QuickList>,
@@ -1207,6 +1208,7 @@ impl Replica {
                 Change::ProjectTasks(list) => applied.tasks = Some(list),
                 Change::Recent(list) => applied.recent = Some(list),
                 Change::Todos(patch) => applied.todos = Some(patch),
+                Change::TodoLinks(links) => applied.todo_links = links,
                 Change::TodoDialog(dialog) => applied.todo_dialog = Some(dialog),
                 Change::TodoRemoval(serial, result) => {
                     applied.todo_removal = Some((serial, result))

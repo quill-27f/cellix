@@ -1654,6 +1654,19 @@ impl View {
     }
 }
 
+/// The title and owner shown beside a task in Open a To-do.
+pub fn picker_words(item: &Item) -> (String, String) {
+    let owner = if item.owner.is_empty() || item.owner == store::YOU {
+        "you".to_string()
+    } else {
+        item.owner.clone()
+    };
+    (
+        format!("{} · {}", number_label(item.number), item.text),
+        owner,
+    )
+}
+
 /// A number as the list says it: `#12`.
 pub fn number_label(number: u64) -> String {
     format!("#{number}")

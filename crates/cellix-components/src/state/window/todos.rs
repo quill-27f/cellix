@@ -10,6 +10,13 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
+#[derive(Debug)]
+pub(super) struct Choice {
+    pub label: String,
+    pub owner: String,
+    pub target: Target,
+}
+
 type Versions = Arc<HashMap<String, u64>>;
 
 #[derive(Default, Debug)]
@@ -29,6 +36,27 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn choices(&self) -> Option<Vec<Choice>> {
+        self.loaded.then(|| {
+            self.view
+                .ordered()
+                .into_iter()
+                .map(|at| {
+                    let item = &self.view.items[at];
+                    let (label, owner) = crate::todos::picker_words(item);
+                    Choice {
+                        label,
+                        owner,
+                        target: Target::Existing {
+                            id: item.id.clone(),
+                            version: self.versions[at],
+                        },
+                    }
+                })
+                .collect()
+        })
+    }
+
     pub fn take(&mut self, applied: &Applied) {
         if applied.snapshot {
             self.watching = false;
@@ -70,6 +98,11 @@ impl Panel {
                 at: 0,
             }),
         );
+        for (index, link) in &applied.todo_links {
+            if (*index as usize) < patch.rows.len() {
+                self.view.items[from + *index as usize].comment = Some(link.clone());
+            }
+        }
         let effective = effective_states(&self.view.items);
         for (item, state) in self.view.items.iter_mut().zip(effective) {
             item.effective = state;
@@ -237,7 +270,7 @@ impl Window {
             self.todos = Panel::default();
             return Vec::new();
         }
-        let open = self.todos.shown && !self.tree_hidden;
+        let open = (self.todos.shown && !self.tree_hidden) || self.palette.choosing_todo();
         if open == self.todos.watching {
             return Vec::new();
         }
@@ -287,6 +320,47 @@ impl Window {
             } else {
                 by
             });
+        } else if *kind == MouseKind::Right
+            && replica.minor >= cellix_wire::state::TODO_DIALOG_SINCE
+            && panel.loaded
+            && let Some(
+                Hit::Words { at } | Hit::Box { at } | Hit::Remove { at } | Hit::AddChild { at },
+            ) = panel.view.hit(area, x, y, measure)
+        {
+            use super::LinkPick;
+            use crate::menu::{Item as MenuItem, Menu};
+            let Some(((_, was, _), _)) = panel.visible.iter().find(|((r, ..), _)| *r == y) else {
+                return Some(out);
+            };
+            let task = &panel.view.items[at];
+            let id = task.id.clone();
+            let Some(&version) = panel.displayed.get(&id).filter(|v| {
+                panel.current.get(&id) == Some(*v)
+                    && panel
+                        .view
+                        .row_seen(area, y)
+                        .is_some_and(|now| was.holds(&now, Hit::Words { at }))
+            }) else {
+                self.said = Some("The to-dos changed. Open the menu again".into());
+                return Some(out);
+            };
+            let mut items = vec![MenuItem::new(
+                "Open To-do",
+                LinkPick::OpenTodo(id.clone(), version),
+            )];
+            if let Some(link) = &task.comment {
+                items.push(MenuItem::new(
+                    "Open Discussion",
+                    LinkPick::Discussion(link.clone()),
+                ));
+            }
+            items.push(MenuItem::new(
+                "Copy ID",
+                LinkPick::Copy(id.clone(), "Copied the to-do's id"),
+            ));
+            items.push(MenuItem::new("Remove", LinkPick::RemoveTodo(id, version)));
+            let screen = Rect::new(0, 0, self.size.0, self.size.1);
+            self.menu = Some(Menu::new((x, y + 1), items, measure, screen));
         } else if *kind == MouseKind::Left
             && panel.loaded
             && let Some(hit) = panel.view.hit(area, x, y, measure)

@@ -7281,7 +7281,7 @@ with scene_home.tour_root(binary) as made:
     # The workspace's shared to-dos: a parent with its children, one item under way with its
     # active form, owners' marks and the done folded away, in the sidebar and in the drawer
     # beside an agent at a crowded width.
-    def seed_todos():
+    def seed_todos(discussion=False):
         shutil.rmtree(f"{ROOT}/.cellix", ignore_errors=True)
         os.makedirs(f"{ROOT}/.cellix", exist_ok=True)
         events = [
@@ -7300,6 +7300,11 @@ with scene_home.tour_root(binary) as made:
             {"kind": "add", "at": 12, "id": "t9", "text": "Ask Claude about the sort", "owner": "Claude Code", "source": "claude:s1"},
             {"kind": "set", "at": 13, "id": "t9", "state": "done"},
         ]
+        if discussion:
+            events[0]["comment"] = {"file": CODE_FILE, "comment": 1}
+            with open(f"{ROOT}/.cellix/threads.json", "w") as f:
+                json.dump([{"id": 1, "file": CODE_FILE, "line": 1, "quote": "A bounded queue",
+                            "text": "Which list decides the order?"}], f)
         # Real times, a minute apart from 09:00 on 30 November 2026, as a dialog says when
         # each was made: their order is what the list goes by.
         for event in events:
@@ -7321,6 +7326,17 @@ with scene_home.tour_root(binary) as made:
           CODE_FILE, size="70x44", cellix=True)
     shoot("162-todos-empty", [*command("Show To-dos")], CODE_FILE)
     state_todos = [*command("Show To-dos"), ["until", "Run the tests"], ["wait", 0.5]]
+    todo_menu = [*state_todos, ["right", *ON("Fix the", 2)], ["until", "Open Discussion"]]
+    discussion = [*todo_menu, ["click", *ON("Open Discussion")], ["until", "Which list"]]
+    for name, steps, extra in [
+        ("160-state-todo-menu", todo_menu, {}),
+        ("160-state-todo-menu-light", todo_menu, {"background": "eff1f5"}),
+        ("160-state-todo-menu-narrow", todo_menu, {"size": "58x34"}),
+        ("160-state-todo-discussion", discussion, {"size": "154x44"}),
+        ("160-state-todo-discussion-narrow", discussion, {"size": "58x34"}),
+    ]:
+        seed_todos(discussion=True)
+        shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE": "on"}, **extra)
     for name, steps, extra in [
         ("160-state-todos", state_todos, {}),
         ("160-state-todos-tip", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {}),
@@ -7422,6 +7438,11 @@ with scene_home.tour_root(binary) as made:
     ask = [["click", *ON("Delete", 2, -0.5)], ["until", "Keep it"], ["wait", 0.4]]
     seed_priorities()
     for name, steps, extra in [
+        ("164-state-todo-picker", [*command("Open a To-do"), ["until", "Run the tour"]], {}),
+        ("164-state-todo-picker-light", [*command("Open a To-do"), ["keys", "sort"],
+                                         ["until", "Read the sort code"]], {"background": "eff1f5"}),
+        ("169-state-todo-picker", [*command("Open a To-do"), ["until", "Run the tour"]], {"size": "58x34"}),
+        ("169-state-todo-picked", by_list, {"size": "58x34"}),
         ("164-state-todo-edit", open_dialog, {}),
         ("164-state-todo-new", [*state_todos, ["click", *ON("Add a To-do",3)], ["until", "New To-do"]], {}),
         ("168-state-todo-light", open_dialog, {"background":"eff1f5"}),

@@ -123,7 +123,7 @@ impl Todos {
 use cellix_wire::review::todos::{Patch, Press, Row};
 use cellix_wire::state::Change;
 
-/// Only an open sidebar follows the log. A quiet tick compares one number.
+/// Only an open sidebar or picker follows the log. A quiet tick compares one number.
 #[derive(Default, Debug)]
 pub(crate) struct Subscription {
     open: bool,
@@ -170,7 +170,7 @@ impl Subscription {
         rows
     }
 
-    pub(crate) fn change(&mut self, todos: &Todos) -> Option<Change> {
+    pub(crate) fn change(&mut self, todos: &Todos) -> Option<Patch> {
         if !self.open || self.generation == Some(todos.generation) {
             return None;
         }
@@ -188,12 +188,12 @@ impl Subscription {
             .zip(now[first..].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
-        Some(Change::Todos(Patch {
+        Some(Patch {
             reset,
             first: first as u32,
             remove: (was.len() - first - tail) as u32,
             rows: now[first..now.len() - tail].to_vec(),
-        }))
+        })
     }
 
     /// Opening a dialog takes a copy of the fields from disk, including the
@@ -365,10 +365,11 @@ impl Subscription {
         use store::State;
         let root = app.workspace.root().to_path_buf();
         if let Press::Watch(open) = press {
-            *self = Self {
-                open,
-                ..Default::default()
-            };
+            // The picker can close as soon as it sends Open. Its dialog
+            // and deletion question outlive the subscription to the list.
+            self.open = open;
+            self.generation = None;
+            self.sent.clear();
             if open {
                 app.todos.poll(&root);
             }

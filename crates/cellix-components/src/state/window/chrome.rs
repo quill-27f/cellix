@@ -109,6 +109,12 @@ impl Chrome {
         grid: &mut Grid,
         hits: &mut Vec<(Rect, Hit)>,
     ) {
+        // A compact side pane can take the editor's last column. A
+        // zero-width tab would place its close mark over the sidebar.
+        if area.w == 0 {
+            self.strip = tabs::Strip::default();
+            return;
+        }
         grid.fill(area, look.theme.tab);
         // The line under the strip, between it and what its tabs are of.
         let (x, y, w) = (

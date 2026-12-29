@@ -185,6 +185,7 @@ pub(super) struct Link {
     recent: Option<crate::recent::Picker>,
     todos: Option<Box<crate::todos::Subscription>>,
     todo_forms: bool,
+    todo_links: bool,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
@@ -611,6 +612,7 @@ impl Link {
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
+        new.todo_links = minor >= cellix_wire::state::TODO_LINKS_SINCE;
         new.todo_forms = minor >= cellix_wire::state::TODO_DIALOG_SINCE;
         new.todos = (minor >= cellix_wire::state::TODOS_SINCE).then(Box::default);
         new.recent = (minor >= cellix_wire::state::RECENT_SINCE).then(Default::default);
@@ -690,6 +692,7 @@ impl Link {
             recent: None,
             todos: None,
             todo_forms: false,
+            todo_links: false,
             worktrees: false,
             worktree: None,
             opened_workspace: None,
@@ -1357,11 +1360,24 @@ impl Link {
         }
         changes.extend(self.compass.change(app, Instant::now()));
         changes.extend(self.comments.change(app));
-        changes.extend(
-            self.todos
-                .as_mut()
-                .and_then(|todos| todos.change(&app.todos)),
-        );
+        if let Some(patch) = self
+            .todos
+            .as_mut()
+            .and_then(|todos| todos.change(&app.todos))
+        {
+            if self.todo_links {
+                let first = patch.first as usize;
+                let links: Vec<_> = app.todos.items[first..first + patch.rows.len()]
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, item)| Some((i as u32, item.comment.clone()?)))
+                    .collect();
+                if !links.is_empty() {
+                    changes.push(Change::TodoLinks(links));
+                }
+            }
+            changes.push(Change::Todos(patch));
+        }
         let mut pages = Pages::default();
         if let Some(change) = self.setup.change(app) {
             pages.setup = Some(matches!(change, Change::Setup(_)));

@@ -11202,3 +11202,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - All 19 focused state tests passed. The wider state To-dos run passed 26 of 48. Some tests still operate on the frame overlay directly. The keyboard picker, row menu, Give, description pickers and Outline (#461) need further work. Keep the task open.
 - Reviewed 8 state and 17 existing pixel scenes and 12 final cell scenes. Tinted the light cell dialog, fixed the Owner chevron and moved its menu closer to the field. The spacing marks were background text under a dialog (#221), rounded corners and intentional underlines.
 - Next are opening tasks by keyboard and following their linked discussions. Release hand checks remain ahead.
+
+## 2026-12-29 · Open a task or its discussion (#454, in progress)
+
+- Open a To-do filters by number and words, including children. The list freezes the versions offered to the window and stops watching when closed, even while a draft is open. The row menu opens, copies the full ID, removes or follows the linked discussion. Wire 1.97 adds sparse links to row updates. Following one checks the file and card together and reveals resolved cards in the requesting window.
+- Updated App tests that inspected only the frame overlay or bypassed input altogether. They now read the visible dialog and outgoing clipboard and open tasks through the list or picker. The 48 frame tests passed. The state run improved from 26 to 33 passing. Fifteen still reach unfinished controls, scroll or sidebar behaviour, frame-only checks and Show Outline (#461).
+- A narrow discussion exposed a hidden tab painting its close mark over the count. Reproduced on the pixel grid, fixed the zero-width strip and rechecked Comments and Ports. Reviewed 9 pixel and 9 cell scenes.
+- Next for #454 are explicit Give, the remaining description pickers and closing the state test gaps. Release hand checks remain ahead.

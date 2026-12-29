@@ -26,6 +26,9 @@ pub enum LinkPick {
     CommentOrder(crate::threads::Sort),
     TodoOwner(Option<u64>, String),
     TodoTool(crate::toolbar::Tool),
+    OpenTodo(String, u64),
+    RemoveTodo(String, u64),
+    Discussion(cellix_wire::review::todos::CommentLink),
     CardCopy(u64, String, &'static str),
     CardLink(u64, u32, String),
     Deliver(
@@ -269,6 +272,19 @@ impl Window {
                     Vec::new()
                 }
             }
+            LinkPick::OpenTodo(id, version) => self.begin_todo(
+                replica,
+                cellix_wire::review::todos::Target::Existing { id, version },
+            ),
+            LinkPick::RemoveTodo(id, version) => self.act_on(
+                replica,
+                cellix_wire::state::SHELL,
+                cellix_wire::state::Action::EditTodo(cellix_wire::review::todos::Edit::RemoveRow {
+                    id,
+                    version,
+                }),
+            ),
+            LinkPick::Discussion(link) => self.open_discussion(replica, &link),
             LinkPick::TodoOwner(serial, label) => {
                 if let Some(todo) = self.comments.todo.as_mut() {
                     todo.owner = serial;

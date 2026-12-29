@@ -6784,6 +6784,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   its draft. The server keeps the original fields and any conflicts the person has seen for
   that dialog. Saving merges changes to separate fields, including reassignment. Deleting a
   parent requires an answer to a displayed question and rechecks the entire group.
+  On wire 1.97 Open a To-do holds the offered task versions while the person filters
+  by title or number. Closing the list stops its updates even while the dialog stays
+  open. A patch includes separate links for just the tasks made from comments. Open
+  Discussion finds the card by file and comment number and scrolls the requesting
+  window to it, including when the card is resolved.
 - Settings opens in a state window (1.37). The server sends the page open in that window as
   `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
   found on the machine, the person's agents, shortcuts and layouts, an install under way),

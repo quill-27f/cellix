@@ -85,6 +85,7 @@ enum Entry {
     TaskHeader(usize),
     Task(usize),
     Recent(usize),
+    Todo(usize),
 }
 
 impl Entry {
@@ -100,6 +101,7 @@ struct Open {
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
     recent: Option<RecentList>,
+    todo_choices: Option<Vec<super::todos::Choice>>,
     quick_commands: bool,
     agents: Option<Vec<(cellix_wire::state::ObjectId, String)>>,
     pictures: Option<cellix_wire::comments::PictureFiles>,
@@ -143,6 +145,7 @@ pub struct Palette {
     pub(super) plan: bool,
     pub(super) ports: bool,
     todos: bool,
+    todo_picker: bool,
     pub(super) comments: bool,
     pub(super) add_comment: bool,
     pub(super) remote: bool,
@@ -158,6 +161,12 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub(super) fn choosing_todo(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|open| open.todo_choices.is_some())
+    }
+
     pub fn field(&self) -> Option<&TextBox> {
         self.open.as_ref().map(|o| &o.query)
     }
@@ -206,6 +215,7 @@ impl Palette {
                         Command::RunTask | Command::RunBuildTask | Command::RerunLastTask
                     ))
                 || (self.todos && command == Command::ShowTodos)
+                || (self.todo_picker && command == Command::OpenTodoList)
                 || (self.ports && command == Command::ShowPorts)
                 || (self.comments && command == Command::ShowComments)
                 || (self.remote && command == Command::ReviewRemoteDoc)
@@ -244,6 +254,7 @@ impl Palette {
             agents: None,
             tasks: None,
             recent: None,
+            todo_choices: None,
             pictures: None,
             waiting: None,
             query: TextBox::default(),
@@ -264,6 +275,7 @@ impl Palette {
             agents: None,
             tasks: None,
             recent: None,
+            todo_choices: None,
             pictures: None,
             waiting: Some(serial),
             query: TextBox::default(),
@@ -323,6 +335,10 @@ impl Palette {
                 Entry::Gap => Row::Gap,
                 Entry::Header(name) => Row::Header(name.into()),
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
+                Entry::Todo(index) => {
+                    let row = &open.todo_choices.as_ref().unwrap()[index];
+                    Row::Pick(command_parts(&row.label, typed, Some(&row.owner)))
+                }
                 Entry::Recent(index) => {
                     let row = &open.recent.as_ref().unwrap().rows[index];
                     Row::Pick(quick::path_parts(&row.label, typed, row.folder))
@@ -381,6 +397,8 @@ impl Open {
             query: &self.query,
             hint: if files.is_some() {
                 palette::QUICK_HINT
+            } else if self.todo_choices.is_some() {
+                "Open a to-do"
             } else if self.recent.is_some() {
                 "Open a recent folder or file"
             } else if let Some(list) = &self.tasks {
@@ -416,6 +434,7 @@ impl Open {
                 _ if self.recent.as_ref().is_some_and(|r| r.rows.is_empty()) => {
                     "Looking for recent folders and files…"
                 }
+                _ if self.todo_choices.as_ref().is_some_and(Vec::is_empty) => "Looking for to-dos…",
                 _ if self.waiting.is_some() => "Looking for pictures…",
                 _ if files.is_some() && self.query.trim_start().starts_with(':') => {
                     "Type the number of a line to go to"
@@ -465,6 +484,10 @@ impl Open {
                         Some((command_rank(&typed, label, *command)?, i))
                     }
                     Entry::Gap | Entry::Header(_) | Entry::File(_) | Entry::TaskHeader(_) => None,
+                    Entry::Todo(index) => Some((
+                        palette::fuzzy_score(&typed, &self.todo_choices.as_ref()?[*index].label)?,
+                        i,
+                    )),
                     Entry::Recent(index) => Some((
                         palette::fuzzy_score(&typed, &self.recent.as_ref()?.rows[*index].label)?,
                         i,
@@ -558,7 +581,39 @@ impl Window {
 
     /// The query can be edited before the rows arrive. A late reply
     /// after Escape or a new request never opens a picker.
+    /// Freeze the exact row versions offered to this picker. A log update
+    /// must never move a different task under Enter.
+    fn fill_todo_picker(&mut self) {
+        let Some(open) = self
+            .palette
+            .open
+            .as_mut()
+            .filter(|o| o.todo_choices.as_ref().is_some_and(Vec::is_empty))
+        else {
+            return;
+        };
+        let Some(rows) = self.todos.choices() else {
+            return;
+        };
+        if rows.is_empty() {
+            self.palette.close();
+            self.said = Some("There are no to-dos".into());
+            return;
+        }
+        open.items = (0..rows.len()).map(Entry::Todo).collect();
+        open.todo_choices = Some(rows);
+        open.filter();
+    }
+
     pub(super) fn take_picker_list(&mut self, replica: &Replica, applied: &super::Applied) {
+        if self.palette.choosing_todo() {
+            if applied.snapshot {
+                self.palette.close();
+            } else {
+                self.fill_todo_picker();
+            }
+            return;
+        }
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
@@ -630,6 +685,7 @@ impl Window {
         self.palette.worktree = replica.minor >= cellix_wire::state::WORKTREE_SINCE;
         self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
+        self.palette.todo_picker = replica.minor >= cellix_wire::state::TODO_LINKS_SINCE;
         self.palette.todos = replica.minor >= cellix_wire::state::TODOS_SINCE;
         self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
         self.palette.open();
@@ -649,6 +705,7 @@ impl Window {
         let clear = palette::screen_clear_of(screen, &lines, measure);
         if self.palette.open.as_ref().is_some_and(|open| {
             open.recent.is_some()
+                || open.todo_choices.is_some()
                 || open.tasks.is_some()
                 || open.pictures.is_some()
                 || open.waiting.is_some()
@@ -760,6 +817,14 @@ impl Window {
         if let Some(open) = self.palette.open.as_ref() {
             if open.waiting.is_some() {
                 return Vec::new();
+            }
+            if let Some(choices) = &open.todo_choices {
+                let Some(Entry::Todo(index)) = open.current() else {
+                    return Vec::new();
+                };
+                let target = choices[index].target.clone();
+                self.palette.close();
+                return self.begin_todo(replica, target);
             }
             if let Some(list) = &open.recent {
                 let Some(Entry::Recent(index)) = open.current() else {
@@ -873,6 +938,15 @@ impl Window {
                 ..Default::default()
             });
             return Some(out);
+        }
+        if command == Command::OpenTodoList && replica.minor >= cellix_wire::state::TODO_LINKS_SINCE
+        {
+            self.palette.open = Some(Open {
+                todo_choices: Some(Vec::new()),
+                ..Default::default()
+            });
+            self.fill_todo_picker();
+            return Some(self.watch_todos(replica));
         }
         if command == Command::OpenRecent {
             if replica.minor < RECENT_SINCE {

@@ -312,3 +312,244 @@ fn state_todo_replaying_a_saved_or_cancelled_dialog_cannot_add_another_task() {
         assert!(list.iter().all(|i| i.text != "Duplicate"));
     }
 }
+
+#[test]
+fn state_todo_picker_opens_a_child_without_a_sidebar_and_stops_watching_after_save() {
+    let (dir, mut core) = two_files();
+    let root = dir.path();
+    let parent = add(root, "Publish", None);
+    let id = add(root, "Sign the package", Some(&parent));
+    todos::describe(root, &id, "Release notes").unwrap();
+    let mut a = StateClient::attach(&mut core, (130, 38));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Open a To-do");
+    a.typed("sgn");
+    settle(&mut core, &mut [&mut a]);
+    let shown = text_of(&a.grid);
+    assert!(
+        shown.contains("Sign the package") && !shown.contains("Publish"),
+        "{shown}"
+    );
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.todo_view().is_none());
+    assert!(
+        text_of(&a.grid).contains("Release notes"),
+        "{}",
+        text_of(&a.grid)
+    );
+    let held = a.todo_patches.len();
+    add(root, "While editing", None);
+    core.step_in_window(std::time::Instant::now(), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.todo_patches.len(), held);
+    a.key(Key::End, false);
+    a.typed(" today");
+    a.key(Key::Enter, true);
+    settle(&mut core, &mut [&mut a]);
+    let tasks = todos::list(root);
+    let child = tasks.iter().find(|t| t.id == id).unwrap();
+    assert_eq!(child.text, "Sign the package today");
+    assert_eq!(child.parent.as_deref(), Some(parent.as_str()));
+    assert_eq!(child.description, "Release notes");
+    let patches = a.todo_patches.len();
+    add(root, "Only on demand", None);
+    core.step_in_window(std::time::Instant::now(), true);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.todo_patches.len(), patches);
+}
+
+#[test]
+fn state_todo_picker_never_opens_a_replacement_with_the_same_title() {
+    let (dir, mut core) = two_files();
+    let root = dir.path();
+    let original = add(root, "Fix the order", None);
+    let mut a = StateClient::attach(&mut core, (130, 38));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Open a To-do");
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("Fix the order"));
+    todos::remove(root, &original).unwrap();
+    let replacement = add(root, "Fix the order", None);
+    core.step_in_window(std::time::Instant::now(), true);
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.window.todo_form().is_none());
+    assert!(
+        a.replies
+            .iter()
+            .rev()
+            .take(2)
+            .any(|r| r.outcome == Outcome::Rejected)
+    );
+    choose(&mut a, "Open a To-do");
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.state.window.todo_form().unwrap().id.as_deref(),
+        Some(replacement.as_str())
+    );
+}
+
+fn linked_row(root: &std::path::Path, title: &str, file: &str) {
+    todos::add_new(
+        root,
+        todos::New {
+            text: title,
+            owner: "you",
+            source: "you",
+            parent: None,
+            active: "",
+            description: "Hidden description",
+            priority: Default::default(),
+            comment: Some(todos::CommentLink {
+                file: file.into(),
+                comment: 47,
+            }),
+        },
+    )
+    .unwrap();
+}
+
+fn right_click_task(a: &mut StateClient, title: &str) {
+    let area = a.state.window.layout().tree.unwrap();
+    let y = (0..a.grid.height())
+        .find(|y| a.grid.row_text(*y).contains(title))
+        .unwrap_or_else(|| panic!("{} missing from {}", title, text_of(&a.grid)));
+    a.input(Input::Mouse {
+        kind: MouseKind::Right,
+        x: f32::from(area.x) + 6.5,
+        y: f32::from(y) + 0.5,
+        steps: 1,
+        mods: Default::default(),
+    });
+}
+
+#[test]
+fn state_todo_discussion_reveals_its_resolved_card_in_the_requesting_window_only() {
+    let (dir, mut core) =
+        core_with(&[("other.txt", "alpha\n"), ("notes.txt", "one\ntwo\nthree\n")]);
+    let root = dir.path();
+    let threads = core.app_mut().threads_for_test();
+    for id in 1..=47 {
+        threads.push(cellix_review::threads::Thread {
+            id,
+            file: "notes.txt".into(),
+            line: 2,
+            quote: "two".into(),
+            text: if id == 47 {
+                "Discuss shipping".into()
+            } else {
+                format!("Comment {id}")
+            },
+            resolved: id == 47,
+            ..Default::default()
+        });
+    }
+    linked_row(root, "Ship now", "notes.txt");
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    let mut b = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let other = b.state.window.active();
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    right_click_task(&mut a, "Ship now");
+    press_word(&mut a, "Open Discussion");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let text = text_of(&a.grid);
+    assert!(text.contains("Discuss shipping"), "{text}");
+    assert_eq!(a.state.window.lit_comment(), Some(47));
+    assert_ne!(a.state.window.active(), other);
+    assert_eq!(b.state.window.active(), other);
+    assert_eq!(b.state.window.lit_comment(), None);
+    assert!(b.state.window.shown_comments().is_none());
+}
+
+#[test]
+fn state_todo_discussion_never_opens_a_file_on_a_mismatched_card() {
+    let (dir, mut core) =
+        core_with(&[("other.txt", "alpha\n"), ("notes.txt", "one\ntwo\nthree\n")]);
+    core.app_mut()
+        .threads_for_test()
+        .push(cellix_review::threads::Thread {
+            id: 47,
+            file: "other.txt".into(),
+            text: "Unrelated".into(),
+            ..Default::default()
+        });
+    linked_row(dir.path(), "Review", "notes.txt");
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (150, 42),
+        cellix_wire::state::TODO_LINKS_SINCE - 1,
+    );
+    settle(&mut core, &mut [&mut a, &mut old]);
+    let before = a.state.window.active();
+    for window in [&mut a, &mut old] {
+        choose(window, "Show To-dos");
+    }
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert!(
+        old.state.window.todo_view().unwrap().items[0]
+            .comment
+            .is_none()
+    );
+    right_click_task(&mut a, "Review");
+    press_word(&mut a, "Open Discussion");
+    settle(&mut core, &mut [&mut a, &mut old]);
+    assert_eq!(a.state.window.active(), before);
+    assert_eq!(a.state.window.lit_comment(), None);
+    assert!(
+        a.state
+            .window
+            .said
+            .as_deref()
+            .is_some_and(|s| s.contains("no longer available"))
+    );
+}
+
+#[test]
+fn state_todo_compact_discussion_never_paints_a_hidden_tabs_close_on_the_task_count() {
+    let (dir, mut core) = core_with(&[("notes.txt", "one")]);
+    core.app_mut()
+        .threads_for_test()
+        .push(cellix_review::threads::Thread {
+            id: 47,
+            file: "notes.txt".into(),
+            quote: "one".into(),
+            line: 1,
+            text: "Discussion".into(),
+            ..Default::default()
+        });
+    linked_row(dir.path(), "Publish", "notes.txt");
+    let mut a = StateClient::attach(&mut core, (58, 34));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a]);
+    let area = a.state.window.layout().tree.unwrap();
+    let header = |c: &StateClient| {
+        c.grid
+            .row_text(0)
+            .chars()
+            .take(area.w.into())
+            .collect::<String>()
+    };
+    let title = header(&a);
+    assert!(title.contains("0 of 1"), "{title}");
+    right_click_task(&mut a, "Publish");
+    press_word(&mut a, "Open Discussion");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.state.window.lit_comment(), Some(47));
+    assert_eq!(a.state.window.layout().tabs.w, 0);
+    assert_eq!(header(&a), title);
+    let measure = cellix_render::FontMeasure::new(19, 56).with_type_row(40);
+    a.state.window.draw(&a.state.replica, &mut a.grid, &measure);
+    assert_eq!(
+        header(&a),
+        title,
+        "the zero-width editor must not paint into the sidebar"
+    );
+}

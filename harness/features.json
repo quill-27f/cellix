@@ -28672,5 +28672,40 @@
     "title": "Light cell task dialogs distinguish fields, arrow and page (#454)",
     "test": "a_light_cell_task_dialog_separates_its_fields_and_the_page",
     "passes": true
+  },
+  {
+    "id": "state-todo-picker",
+    "milestone": 17,
+    "title": "Open a child from the keyboard and release the hidden list subscription (#454)",
+    "test": "state_todo_picker_opens_a_child_without_a_sidebar_and_stops_watching_after_save",
+    "passes": true
+  },
+  {
+    "id": "state-todo-picker-stale",
+    "milestone": 17,
+    "title": "A picker never opens a replacement task with the same title (#454)",
+    "test": "state_todo_picker_never_opens_a_replacement_with_the_same_title",
+    "passes": true
+  },
+  {
+    "id": "state-todo-discussion",
+    "milestone": 17,
+    "title": "Open a linked discussion and reveal its resolved card in this window (#454)",
+    "test": "state_todo_discussion_reveals_its_resolved_card_in_the_requesting_window_only",
+    "passes": true
+  },
+  {
+    "id": "state-todo-discussion-file",
+    "milestone": 17,
+    "title": "A task link must name the same file as its comment (#454)",
+    "test": "state_todo_discussion_never_opens_a_file_on_a_mismatched_card",
+    "passes": true
+  },
+  {
+    "id": "state-todo-discussion-narrow",
+    "milestone": 17,
+    "title": "Opening Comments leaves the task count clear on a narrow screen (#454)",
+    "test": "state_todo_compact_discussion_never_paints_a_hidden_tabs_close_on_the_task_count",
+    "passes": true
   }
 ]

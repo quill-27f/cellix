@@ -443,6 +443,30 @@
   "160-reading-width-wide-table-light": {
     "'•' right of a line": 2
   },
+  "160-state-todo-discussion": {
+    "'//! A bounded queue.' right of a line": 2
+  },
+  "160-state-todo-menu": {
+    "'Runnin' left of a line": 1,
+    "'Sh' left of a line": 0,
+    "'☐#3 S Open To-do' left of a line": 0,
+    "'☐#4' left of a line": 0,
+    "'⠼#5 Ru' left of a line": 6
+  },
+  "160-state-todo-menu-light": {
+    "'Runnin' left of a line": 1,
+    "'Sh' left of a line": 0,
+    "'☐#3 S Open To-do' left of a line": 0,
+    "'☐#4' left of a line": 0,
+    "'⠼#5 Ru' left of a line": 6
+  },
+  "160-state-todo-menu-narrow": {
+    "'Runnin' left of a line": 1,
+    "'Sh' left of a line": 0,
+    "'☐#3 S Open To-do' left of a line": 0,
+    "'☐#4' left of a line": 0,
+    "'⠼#5 Ru' left of a line": 6
+  },
   "160-todos": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
@@ -529,6 +553,10 @@
     "'☐#6 ! Add the export' left of a line": 6
   },
   "169-state-todo-narrow": {
+    "'Save' left of a line": 0
+  },
+  "169-state-todo-picked": {
+    "'Delete' right of a line": 0,
     "'Save' left of a line": 0
   },
   "169-todo-dialog-narrow": {
@@ -2711,6 +2739,29 @@
     "'5 pub struct Queue<T> {' left of a line": 4,
     "'Agents ×' above a line": 5
   },
+  "cells-160-state-todo-discussion": {
+    "'Agent starts one.' above a line": 5,
+    "'Agent starts one.' right of a line": 1,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'Which list decides the order?' right of a line": 0
+  },
+  "cells-160-state-todo-discussion-narrow": {
+    "'Goes to an agent with' left of a line": 4,
+    "'Goes to an agent with' right of a line": 2,
+    "'Which list decides the' right of a line": 0,
+    "'its next prompt. Send' right of a line": 2,
+    "'order?' right of a line": 2,
+    "'to Agent starts one.' right of a line": 2
+  },
+  "cells-160-state-todo-menu": {
+    "'⠋#5 Ru' left of a line": 4
+  },
+  "cells-160-state-todo-menu-light": {
+    "'⠴#5 Ru' left of a line": 4
+  },
+  "cells-160-state-todo-menu-narrow": {
+    "'⠋#5 Ru' left of a line": 4
+  },
   "cells-160-todos-give-menu": {
     "'T> Queue<T> {' right of a line": 6,
     "'ub fn new(limit: usize) -> Self {' right of a line": 2,
@@ -2733,6 +2784,12 @@
   },
   "cells-164-state-todo-new": {
     "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-164-state-todo-picker": {
+    "'outrun its consumer.' right of a line": 2
+  },
+  "cells-164-state-todo-picker-light": {
+    "'outrun its consumer.' right of a line": 2
   },
   "cells-164-todo-dialog": {
     "'☐#6 Add the expo' left of a line": 4,

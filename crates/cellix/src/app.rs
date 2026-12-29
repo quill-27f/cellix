@@ -5103,7 +5103,7 @@ impl App {
         self.todos.show(self.workspace.root());
     }
 
-    /// The menu a right click on a to-do opens: Open To-do, Copy Id (its first letters, as
+    /// The menu a right click on a to-do opens: Open To-do, Copy ID (its first letters, as
     /// `cellix todo` takes them) and Remove. A press off a row opens none.
     fn todo_row_menu(&mut self, x: u16, y: u16) {
         let Some(area) = self.sidebar_area() else {
@@ -5154,7 +5154,7 @@ impl App {
             ));
         }
         items.push(MenuItem::new(
-            "Copy Id",
+            "Copy ID",
             MenuAction::CopyWords(id.clone(), "Copied the to-do's id"),
         ));
         items.push(MenuItem::new("Remove", MenuAction::RemoveTodo(id)));

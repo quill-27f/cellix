@@ -80,6 +80,7 @@ pub(super) struct Part {
     suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
     lit: Option<u32>,
     pub(super) target: Option<(u32, u64)>,
+    discussion: Option<u32>,
     pub(super) want: Option<(cellix_wire::state::ObjectId, cellix_wire::state::Lines)>,
     drawn: Option<Picture>,
     presented: Option<Picture>,
@@ -392,6 +393,7 @@ impl Window {
         self.comments.words = None;
         self.side.close(Panel::Comments, &replica.shell.programs);
         self.comments.drawn = None;
+        self.comments.discussion = None;
         self.comments.unseen();
     }
 
@@ -448,6 +450,13 @@ impl Window {
                     .is_some_and(|c| file.as_ref() == Some(&c.thread.file))
             });
         }
+        // The tab may arrive after the right-click. Scroll once, after
+        // the card's own file is in front, using this window's layout.
+        let discussion = if self.opening.is_none() {
+            self.comments.discussion.take()
+        } else {
+            None
+        };
         let (last, top, count) = self.comments.with_list(
             shown,
             file.as_deref(),
@@ -459,6 +468,11 @@ impl Window {
                 }
                 let last = threads::last_top(pane, list, measure);
                 let mut top = self.comments.top.min(last);
+                if let Some(id) = discussion
+                    && let Some(row) = threads::top_of(pane, list, id, measure)
+                {
+                    top = row.saturating_sub(1).min(last);
+                }
                 if self.comments.reveal
                     && let Some(row) = threads::draft_row(pane, list, measure)
                 {
@@ -512,6 +526,39 @@ impl Window {
             menu.under(left.into(), tall - foot, measure, screen);
         }
         self.menu = Some(menu);
+    }
+
+    /// Resolve a task link against a comment this window actually holds.
+    /// A file named only by the task log is never opened.
+    pub(super) fn open_discussion(
+        &mut self,
+        replica: &Replica,
+        link: &cellix_wire::review::todos::CommentLink,
+    ) -> Vec<Out> {
+        let Some(card) = replica
+            .comments
+            .as_ref()
+            .and_then(|s| s.card(link.comment))
+            .filter(|card| card.thread.file == link.file)
+        else {
+            self.said = Some("That discussion is no longer available".into());
+            return Vec::new();
+        };
+        if self.pending() > 0 || self.opening.is_some() {
+            self.said = Some("Wait for the file to finish opening or saving".into());
+            return Vec::new();
+        }
+        self.side.show(Panel::Comments, self.compact());
+        if self
+            .comments
+            .kind
+            .is_some_and(|kind| card.thread.kind != kind)
+        {
+            self.comments.kind = None;
+        }
+        self.comments.words = None;
+        self.comments.discussion = Some(link.comment);
+        self.show_card(replica, card)
     }
 
     /// Follow the same words as the frame editor. The file or some of

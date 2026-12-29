@@ -283,6 +283,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_recent())
         .chain(golden_todos())
         .chain(golden_todo_dialog())
+        .chain(golden_todo_links())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2457,6 +2458,24 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+fn golden_todo_links() -> Vec<Either> {
+    use cellix_wire::review::todos::CommentLink;
+    use cellix_wire::state::{Change, Delta};
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 3,
+        base: 6,
+        seq: 7,
+        through: 9,
+        changes: vec![Change::TodoLinks(vec![(
+            0,
+            CommentLink {
+                file: "main.rs".into(),
+                comment: 2,
+            },
+        )])],
+    }))]
+}
+
 /// Only the dialog fetches the description and discussion (1.96).
 fn golden_todo_dialog() -> Vec<Either> {
     use cellix_wire::review::todos::{CommentLink, Detail, Dialog, Edit, Priority, Target};
@@ -3057,6 +3076,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_recent())
         .chain(golden_todos())
         .chain(golden_todo_dialog())
+        .chain(golden_todo_links())
         .chain(restart_refused())
     {
         match msg {
