@@ -608,6 +608,7 @@ pub struct Applied {
     pub copies: Vec<(ObjectId, String)>,
     pub starters: Option<cellix_wire::state::Starters>,
     pub tasks: Option<cellix_wire::state::TaskList>,
+    pub recent: Option<cellix_wire::state::RecentList>,
     pub quick_list: Option<cellix_wire::state::QuickList>,
     pub quick_picked: Option<QuickPick>,
     pub words: Option<cellix_wire::state::Words>,
@@ -1201,6 +1202,7 @@ impl Replica {
                 Change::Copy { id, text } => applied.copies.push((id, text)),
                 Change::Starters(menu) => applied.starters = Some(menu),
                 Change::ProjectTasks(list) => applied.tasks = Some(list),
+                Change::Recent(list) => applied.recent = Some(list),
                 Change::QuickList(list) => applied.quick_list = Some(list),
                 Change::QuickPicked { serial, id, place } => {
                     applied.quick_picked = Some((serial, id, place))

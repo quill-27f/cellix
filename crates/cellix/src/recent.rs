@@ -140,6 +140,60 @@ impl Recent {
     }
 }
 
+/// Keep the actual paths in the requesting connection, in the order shown.
+/// A change to history in another window must never retarget a pick.
+#[derive(Debug, Default)]
+pub(crate) struct Picker {
+    serial: u64,
+    paths: Vec<(PathBuf, bool)>,
+}
+
+impl Picker {
+    pub(crate) fn press(
+        &mut self,
+        app: &mut crate::app::App,
+        serial: u64,
+        press: cellix_wire::state::RecentPress,
+        pending: &mut Vec<cellix_wire::state::Change>,
+    ) -> Result<Option<cellix_wire::WorkspaceAsk>, String> {
+        use cellix_wire::state::{Change, RecentList, RecentPress, RecentRow};
+        match press {
+            RecentPress::List => {
+                self.paths.clear();
+                self.serial = serial;
+                let mut rows = Vec::new();
+                for item in app.recent_items()? {
+                    if let Item::Recent(path, label, folder) = item {
+                        self.paths.push((path, folder));
+                        rows.push(RecentRow { label, folder });
+                    }
+                }
+                pending.push(Change::Recent(RecentList { serial, rows }));
+            }
+            RecentPress::Pick {
+                serial: asked,
+                index,
+            } => {
+                let (path, folder) = self
+                    .paths
+                    .get(index as usize)
+                    .filter(|_| self.serial == asked)
+                    .ok_or("Open Recent again before choosing a folder or file")?
+                    .clone();
+                self.paths.clear();
+                if let Some(request) = app.pick_recent(&path, folder)? {
+                    return Ok(Some(crate::app::App::workspace_ask(request)));
+                }
+                let id = app
+                    .state_id_of(&path)
+                    .ok_or("That file could not be opened as text")?;
+                pending.push(Change::Opened { id, line: None });
+            }
+        }
+        Ok(None)
+    }
+}
+
 fn put_first(list: &mut Vec<PathBuf>, path: &Path) {
     list.retain(|p| p != path);
     list.insert(0, path.to_path_buf());

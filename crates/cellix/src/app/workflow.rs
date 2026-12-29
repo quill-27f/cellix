@@ -109,17 +109,55 @@ impl App {
         }
     }
 
-    /// Open Recent: folders, then files, newest first.
-    pub(super) fn open_recent(&mut self) {
+    /// Both routes read this machine's history at the time the picker opens.
+    pub(crate) fn recent_items(&mut self) -> Result<Vec<crate::palette::Item>, String> {
         let root = self.workspace.root().to_path_buf();
         let home = self.home.clone();
         let items = self.workflow.recent.items(&root, home.as_deref());
         if items.is_empty() {
-            self.say("Nothing opened lately: folders and files appear here once opened");
-            return;
+            return Err("Nothing opened lately: folders and files appear here once opened".into());
         }
-        self.view.overlay =
-            Overlay::Palette(Palette::asking(items, "Open a recent folder or file"));
+        Ok(items)
+    }
+
+    pub(super) fn open_recent(&mut self) {
+        match self.recent_items() {
+            Ok(items) => {
+                self.view.overlay =
+                    Overlay::Palette(Palette::asking(items, "Open a recent folder or file"))
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// The history may be older than the file. Opening a missing file as a
+    /// new document here would conceal a move or deletion.
+    pub(crate) fn pick_recent(
+        &mut self,
+        path: &Path,
+        folder: bool,
+    ) -> Result<Option<WorkspaceRequest>, String> {
+        if folder {
+            let path = dunce::canonicalize(path)
+                .ok()
+                .filter(|p| p.is_dir())
+                .ok_or("That folder is no longer there")?;
+            Ok(Some(WorkspaceRequest::Open(path)))
+        } else if path.is_file() {
+            self.open(path)
+                .map_err(|why| format!("Could not open: {why}"))?;
+            Ok(None)
+        } else {
+            Err("That file is no longer there".into())
+        }
+    }
+
+    pub(super) fn open_recent_entry(&mut self, path: &Path, folder: bool) {
+        match self.pick_recent(path, folder) {
+            Ok(Some(request)) => self.workspace_request = Some(request),
+            Ok(None) => (),
+            Err(why) => self.say(why),
+        }
     }
 
     /// Columns the welcome page's right-hand column takes beside Start, gap included, or none
@@ -245,15 +283,7 @@ impl App {
             return false;
         };
         match entry {
-            Some((path, true)) => {
-                let path = dunce::canonicalize(&path).unwrap_or(path);
-                self.workspace_request = Some(WorkspaceRequest::Open(path));
-            }
-            Some((path, false)) => {
-                if let Err(e) = self.open(&path) {
-                    self.say(format!("Could not open: {e}"));
-                }
-            }
+            Some((path, folder)) => self.open_recent_entry(&path, folder),
             None => self.open_recent(),
         }
         true
@@ -909,6 +939,210 @@ mod tests {
         let mut grid = cellix_render::Grid::new(app.size().0, app.size().1, app.background());
         app.draw(&mut grid);
         grid
+    }
+
+    mod state_recent {
+        use crate::server::state_harness::*;
+        use cellix_wire::state::{Action, RECENT_SINCE, RecentPress, SHELL};
+        use cellix_wire::{ServerMsg, WorkspaceAsk};
+
+        fn choose(client: &mut StateClient, command: &str) {
+            client.input(Input::Key {
+                key: Key::Char('p'),
+                mods: Mods {
+                    ctrl: true,
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            });
+            client.typed(command);
+            client.key(Key::Enter, false);
+        }
+
+        fn action(client: &mut StateClient, id: u64, action: Action) {
+            let out = client
+                .state
+                .window
+                .act_on(&client.state.replica, id, action);
+            client.out(out);
+        }
+
+        fn opened(client: &StateClient) -> Vec<&str> {
+            client
+                .said
+                .iter()
+                .filter_map(|m| match m {
+                    ServerMsg::Workspace(WorkspaceAsk::Open(path)) => Some(path.as_str()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        #[test]
+        fn a_state_recent_folder_opens_only_in_its_requesting_window_once() {
+            let (dir, mut core) = two_files();
+            let folder = dunce::canonicalize(dir.path()).unwrap().join("reports");
+            std::fs::create_dir(&folder).unwrap();
+            core.app_mut().workflow.recent.opened_folder(&folder);
+            let mut a = StateClient::attach(&mut core, (140, 38));
+            let mut b = StateClient::attach(&mut core, (140, 38));
+            settle(&mut core, &mut [&mut a, &mut b]);
+            choose(&mut a, "Open Recent");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert!(text_of(&a.grid).contains("reports"));
+            assert!(!b.state.window.palette.is_open());
+            let serial = a.state.replica.through;
+            let pick = Action::OpenRecent(RecentPress::Pick { serial, index: 0 });
+            action(&mut b, SHELL, pick.clone());
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert!(opened(&b).is_empty());
+            // Another workspace moves to the top of history in the meantime.
+            let newer = folder.join("newer");
+            std::fs::create_dir(&newer).unwrap();
+            core.app_mut().workflow.recent.opened_folder(&newer);
+            a.key(Key::Enter, false);
+            settle(&mut core, &mut [&mut a, &mut b]);
+            action(&mut a, SHELL, pick);
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert_eq!(opened(&a), [folder.to_str().unwrap()]);
+            assert!(opened(&b).is_empty());
+        }
+
+        #[test]
+        fn a_state_recent_file_filters_early_input_and_focuses_only_its_window() {
+            let (dir, mut core) = two_files();
+            let path = dunce::canonicalize(dir.path()).unwrap().join("other.txt");
+            let other = core.app().state_id_of(&path).unwrap();
+            let mut a = StateClient::attach(&mut core, (140, 38));
+            let mut b = StateClient::attach(&mut core, (140, 38));
+            settle(&mut core, &mut [&mut a, &mut b]);
+            let first = b.state.window.active();
+            assert_ne!(first, Some(other));
+            choose(&mut a, "Open Recent");
+            a.key(Key::Esc, false);
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert!(!a.state.window.palette.is_open());
+            choose(&mut a, "Open Recent");
+            a.typed("oth");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert!(
+                text_of(&a.grid).contains("▪ other.txt"),
+                "{}",
+                text_of(&a.grid)
+            );
+            a.key(Key::Enter, false);
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert_eq!(a.state.window.active(), Some(other));
+            assert_eq!(b.state.window.active(), first);
+            assert!(opened(&a).is_empty() && opened(&b).is_empty());
+        }
+
+        #[test]
+        fn a_state_recent_pick_cannot_reuse_a_list_or_open_a_vanished_file() {
+            let (dir, mut core) = two_files();
+            let path = dunce::canonicalize(dir.path()).unwrap().join("lost.txt");
+            std::fs::write(&path, "present").unwrap();
+            core.app_mut().workflow.recent.opened_file(&path);
+            let mut a = StateClient::attach(&mut core, (140, 38));
+            settle(&mut core, &mut [&mut a]);
+            let first = a.state.window.active();
+            choose(&mut a, "Open Recent");
+            settle(&mut core, &mut [&mut a]);
+            let serial = a.state.replica.through;
+            a.key(Key::Esc, false);
+            choose(&mut a, "Open Recent");
+            settle(&mut core, &mut [&mut a]);
+            assert!(text_of(&a.grid).contains("lost.txt"));
+            action(
+                &mut a,
+                SHELL,
+                Action::OpenRecent(RecentPress::Pick { serial, index: 0 }),
+            );
+            settle(&mut core, &mut [&mut a]);
+            assert!(core.app().state_id_of(&path).is_none());
+            std::fs::rename(&path, path.with_extension("moved")).unwrap();
+            a.key(Key::Enter, false);
+            settle(&mut core, &mut [&mut a]);
+            assert!(
+                a.state
+                    .window
+                    .said
+                    .as_deref()
+                    .is_some_and(|s| s.contains("no longer there")),
+                "{:?}",
+                a.state.window.said
+            );
+            assert!(core.app().state_id_of(&path).is_none());
+            assert_eq!(a.state.window.active(), first);
+            // The explorer can still show its last scan. Check the actual new
+            // list and the result of searching it, independently of the tree.
+            let before = a.recent_lists.len();
+            choose(&mut a, "Open Recent");
+            settle(&mut core, &mut [&mut a]);
+            assert_eq!(a.recent_lists.len(), before + 1);
+            let rows = &a.recent_lists[before].rows;
+            assert!(rows.iter().any(|r| r.label.ends_with("notes.txt")));
+            assert!(!rows.iter().any(|r| r.label.ends_with("lost.txt")));
+            a.typed("lost.txt");
+            settle(&mut core, &mut [&mut a]);
+            assert!(
+                text_of(&a.grid).contains("No matches"),
+                "{}",
+                text_of(&a.grid)
+            );
+        }
+
+        #[test]
+        fn a_state_recent_folder_replaced_by_a_file_never_switches_workspaces() {
+            let (dir, mut core) = core_with(&[]);
+            let mut a = StateClient::attach(&mut core, (140, 38));
+            settle(&mut core, &mut [&mut a]);
+            choose(&mut a, "Open Recent");
+            settle(&mut core, &mut [&mut a]);
+            assert!(!a.state.window.palette.is_open());
+            assert!(
+                a.state
+                    .window
+                    .said
+                    .as_deref()
+                    .is_some_and(|s| s.contains("Nothing opened lately"))
+            );
+            let folder = dir.path().join("old-folder");
+            std::fs::create_dir(&folder).unwrap();
+            core.app_mut().workflow.recent.opened_folder(&folder);
+            choose(&mut a, "Open Recent");
+            settle(&mut core, &mut [&mut a]);
+            assert!(a.state.window.palette.is_open());
+            std::fs::rename(&folder, folder.with_extension("moved")).unwrap();
+            std::fs::write(&folder, "replacement").unwrap();
+            a.key(Key::Enter, false);
+            settle(&mut core, &mut [&mut a]);
+            assert!(
+                a.state
+                    .window
+                    .said
+                    .as_deref()
+                    .is_some_and(|s| s.contains("folder is no longer there"))
+            );
+            assert!(opened(&a).is_empty());
+            assert!(core.app().state_id_of(&folder).is_none());
+        }
+
+        #[test]
+        fn old_peers_cannot_request_state_recent_history() {
+            let (_dir, mut core) = two_files();
+            let mut a = StateClient::attach_at(&mut core, (140, 38), RECENT_SINCE - 1);
+            settle(&mut core, &mut [&mut a]);
+            action(&mut a, SHELL, Action::OpenRecent(RecentPress::List));
+            settle(&mut core, &mut [&mut a]);
+            assert!(a.recent_lists.is_empty());
+            assert!(
+                a.replies
+                    .last()
+                    .is_some_and(|r| r.outcome == cellix_wire::state::Outcome::Rejected)
+            );
+        }
     }
 
     #[test]

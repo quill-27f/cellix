@@ -73,6 +73,7 @@ pub(crate) struct StateClient {
     pub(crate) program_lines: usize,
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
+    pub(crate) recent_lists: Vec<cellix_wire::state::RecentList>,
     pub(crate) quick_lists: Vec<cellix_wire::state::QuickList>,
     /// Lines whose colours came, over every batch (1.31).
     pub(crate) colour_lines: usize,
@@ -170,6 +171,7 @@ impl StateClient {
             streams: streams(),
             program_lines: 0,
             replies: Vec::new(),
+            recent_lists: Vec::new(),
             quick_lists: Vec::new(),
             colour_lines: 0,
             picture_reads: Vec::new(),
@@ -223,6 +225,9 @@ impl StateClient {
                     })
                     .sum::<usize>();
                 for change in &delta.changes {
+                    if let cellix_wire::state::Change::Recent(list) = change {
+                        self.recent_lists.push(list.clone());
+                    }
                     if let cellix_wire::state::Change::QuickList(list) = change {
                         self.quick_lists.push(list.clone());
                     }
@@ -706,6 +711,7 @@ pub(crate) struct Route {
     client: Client,
     /// Actions that came while the App could only be read, for its next turn.
     acts: Vec<ClientMsg>,
+    opened: Option<String>,
     /// What the window copied last, for the App's `outgoing_clipboard`.
     copied: Option<String>,
 }
@@ -733,6 +739,7 @@ impl Route {
             shared,
             client: Client::new(app.size()).with_card_markdown(&crate::card_page::Pages),
             acts: Vec::new(),
+            opened: None,
             copied: None,
         }
     }
@@ -761,7 +768,9 @@ impl Route {
         }
         while let Some(msg) = self.conn.try_recv() {
             moved = true;
-            if Client::wants(&msg) {
+            if let ServerMsg::Workspace(cellix_wire::WorkspaceAsk::Open(path)) = msg {
+                self.opened = Some(path);
+            } else if Client::wants(&msg) {
                 let out = self.client.take(msg);
                 self.out(out);
             }
@@ -782,6 +791,10 @@ impl Route {
     fn settle_acting(&mut self, app: &mut App) {
         for _ in 0..TURNS {
             let moved = self.turn(app);
+            // Expose the workspace request delivered to this window to App tests.
+            if let Some(path) = self.opened.take() {
+                app.workspace_request = Some(crate::app::WorkspaceRequest::Open(path.into()));
+            }
             let acts = std::mem::take(&mut self.acts);
             let acted = !acts.is_empty();
             for message in acts {

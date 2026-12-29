@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 990 if CELLS else 1014
+SCENES_IN_ALL = 993 if CELLS else 1017
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -5983,6 +5983,19 @@ with scene_home.tour_root(binary) as made:
                                      ["move", ["undeclared identifier"]], ["wait", 0.4]],
           "src/main.c", cwd=tasks)
     shoot("133-open-recent", palette("open recent"), CODE_FILE)
+    for name, query, extra in [
+        ("133-state-recent", "", {}),
+        ("133-state-recent-light", "manual", {"background": "eff1f5"}),
+        ("133-state-recent-narrow", "main", {"size": "64x32"}),
+    ]:
+        history = tempfile.mkdtemp(prefix="cx")
+        os.makedirs(f"{history}/cellix")
+        with open(f"{history}/cellix/recent.json", "w") as f:
+            json.dump({"folders": [tasks, state_tasks], "files": [f"{tasks}/src/main.c", f"{state_tasks}/manual.md"]}, f)
+        steps = [*palette("open recent"), ["until", "manual.md"]]
+        if query:
+            steps += [["keys", query], ["until", "manual.md" if query == "manual" else "main.c"]]
+        shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, env={"CELLIX_STATE":"on", "XDG_CACHE_HOME":history}, **extra)
     to_section = lambda tabs: [*palette("open settings"), ["until", "Changes apply"],
                                *[["keys", "\t"]] * tabs, ["keys", "\r"], ["wait", 0.5]]
     shoot("134-settings-editor", to_section(2), CODE_FILE)

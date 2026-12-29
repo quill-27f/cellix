@@ -2801,6 +2801,12 @@ the side pane's program (with the commands, Find, the pane's own keys and Quit),
 VS Code keeps from its terminal: the file an agent names is wanted while the keyboard is still
 in its chat. A file picked from Quick Open takes the keyboard.
 
+Open Recent shows the server machine’s other recent folders first, then its recent files.
+Wire 1.94 gives each window its own list of display names. The window filters those names
+locally and returns the list number and the chosen row. The server checks that the entry is
+still a file or still a folder and sends the result to that window alone. A later change
+in the order of the history leaves an open picker’s choices in place.
+
 Run Project Command groups the workspace’s commands by source and puts recent runs first.
 On wire 1.93 each window filters its own list. Picking a command sends the request and row
 numbers back with the terminal size. The workspace checks the command and folder again,

@@ -2585,6 +2585,12 @@
   "cells-132-task-problems": {
     "'1 int main(int argc, char **argv) {' above a line": 2
   },
+  "cells-133-state-recent": {
+    "'outrun its consumer.' right of a line": 2
+  },
+  "cells-133-state-recent-light": {
+    "'outrun its consumer.' right of a line": 2
+  },
   "cells-14-agent-panel-dark": {
     "'23▎' left of a line": 4,
     "'24▎/// Returned when the queue is full.' left of a line": 4,

@@ -11181,3 +11181,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - A fast failure lost the ends of the diagnostics. The window now supplies the pane size before launch, keeps the editor focused when visible and receives its result message. The state App tests for the palette field and for task errors reaching Problems both pass. Added coverage for early typing, stale choices, confirmation ownership, Run Anyway and fast output.
 - Reviewed eight pixel scenes, eight cell scenes and four cell palette comparisons. Fixed the narrow picker’s right edge and light console selection contrast. Pixel air passed and the reviewed cell marks were row boundaries, diagnostic underlines and background code behind the popup. Workspace Clippy and 15 focused lifecycle tests passed.
 - Next is Open Recent (#459). Release hand checks remain ahead.
+
+## 2026-12-29 · Open Recent in state windows (#459)
+
+- Wire 1.94 lists the server’s recent folders and files. Windows filter locally and return the list number and row. History changes cannot redirect an existing choice. Both routes check the entry’s kind before opening it.
+- Seven focused tests passed on each route. The new missing-file test initially searched the whole screen, including the explorer. It now checks the actual history delta and the filtered picker. The test receiver records these deltas and workspace requests.
+- Reviewed six pixel and six cell scenes. The two new cell spacing marks were background code next to the picker (#221). Accepted those marks and reran the spacing check.
+- Next is the To-dos panel and task dialog (#454). Release hand checks remain ahead.

@@ -18,7 +18,8 @@ use cellix_input::{Command, Format as F, Key as InputKey, KeyEvent};
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::settings::SETTINGS_MINOR;
 use cellix_wire::state::{
-    Action, PROJECT_TASKS_SINCE, REVIEW_SINCE, SHELL, TaskList, TaskPress, TaskRow,
+    Action, PROJECT_TASKS_SINCE, RECENT_SINCE, REVIEW_SINCE, RecentList, RecentPress, SHELL,
+    TaskList, TaskPress, TaskRow,
 };
 use cellix_wire::{Input, MouseKind};
 
@@ -83,6 +84,7 @@ enum Entry {
     Agent(usize),
     TaskHeader(usize),
     Task(usize),
+    Recent(usize),
 }
 
 impl Entry {
@@ -97,6 +99,7 @@ impl Entry {
 struct Open {
     files: Option<Box<quick::Files>>,
     tasks: Option<TaskList>,
+    recent: Option<RecentList>,
     quick_commands: bool,
     agents: Option<Vec<(cellix_wire::state::ObjectId, String)>>,
     pictures: Option<cellix_wire::comments::PictureFiles>,
@@ -123,6 +126,7 @@ pub struct Palette {
     pub(super) quick: bool,
     disabled_starters: cellix_wire::state::DisabledStarters,
     tasks: bool,
+    recent: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -194,6 +198,7 @@ impl Palette {
                             | Command::ListAgents
                             | Command::ToggleSidebar
                     ))
+                || (self.recent && command == Command::OpenRecent)
                 || (self.tasks
                     && matches!(
                         command,
@@ -236,6 +241,7 @@ impl Palette {
             quick_commands: false,
             agents: None,
             tasks: None,
+            recent: None,
             pictures: None,
             waiting: None,
             query: TextBox::default(),
@@ -255,6 +261,7 @@ impl Palette {
             quick_commands: false,
             agents: None,
             tasks: None,
+            recent: None,
             pictures: None,
             waiting: Some(serial),
             query: TextBox::default(),
@@ -314,6 +321,10 @@ impl Palette {
                 Entry::Gap => Row::Gap,
                 Entry::Header(name) => Row::Header(name.into()),
                 Entry::File(index) => open.files.as_ref().unwrap().row(index, _picked, theme),
+                Entry::Recent(index) => {
+                    let row = &open.recent.as_ref().unwrap().rows[index];
+                    Row::Pick(quick::path_parts(&row.label, typed, row.folder))
+                }
                 Entry::TaskHeader(index) | Entry::Task(index) => {
                     match &open.tasks.as_ref().unwrap().rows[index] {
                         TaskRow::Header(name) => Row::Header(name.clone()),
@@ -368,6 +379,8 @@ impl Open {
             query: &self.query,
             hint: if files.is_some() {
                 palette::QUICK_HINT
+            } else if self.recent.is_some() {
+                "Open a recent folder or file"
             } else if let Some(list) = &self.tasks {
                 if list.builds {
                     "Select the build task to run"
@@ -389,7 +402,7 @@ impl Open {
                         .filter(|p| p.limited)
                         .map(|_| "First pictures only")
                 }),
-            icons: files.is_some(),
+            icons: files.is_some() || self.recent.is_some(),
             floating: false,
             nothing: match self.query.is_empty() {
                 _ if files.is_some_and(|f| f.list.as_ref().is_none_or(|l| l.walking)) => {
@@ -397,6 +410,9 @@ impl Open {
                 }
                 _ if self.tasks.as_ref().is_some_and(|t| t.rows.is_empty()) => {
                     "Looking for project commands…"
+                }
+                _ if self.recent.as_ref().is_some_and(|r| r.rows.is_empty()) => {
+                    "Looking for recent folders and files…"
                 }
                 _ if self.waiting.is_some() => "Looking for pictures…",
                 _ if files.is_some() && self.query.trim_start().starts_with(':') => {
@@ -447,6 +463,10 @@ impl Open {
                         Some((command_rank(&typed, label, *command)?, i))
                     }
                     Entry::Gap | Entry::Header(_) | Entry::File(_) | Entry::TaskHeader(_) => None,
+                    Entry::Recent(index) => Some((
+                        palette::fuzzy_score(&typed, &self.recent.as_ref()?.rows[*index].label)?,
+                        i,
+                    )),
                     Entry::Task(index) => {
                         let TaskRow::Command { label, .. } = &self.tasks.as_ref()?.rows[*index]
                         else {
@@ -536,10 +556,32 @@ impl Window {
 
     /// The query can be edited before the rows arrive. A late reply
     /// after Escape or a new request never opens a picker.
-    pub(super) fn take_task_list(&mut self, replica: &Replica, applied: &super::Applied) {
+    pub(super) fn take_picker_list(&mut self, replica: &Replica, applied: &super::Applied) {
         let Some(open) = self.palette.open.as_mut() else {
             return;
         };
+        if let Some(list) = &open.recent {
+            if applied.snapshot {
+                self.palette.close();
+                return;
+            }
+            if !list.rows.is_empty() || replica.through < list.serial {
+                return;
+            }
+            let Some(answer) = applied.recent.as_ref().filter(|a| a.serial == list.serial) else {
+                self.palette.close();
+                return;
+            };
+            for (index, row) in answer.rows.iter().enumerate() {
+                if index > 0 && !row.folder && answer.rows[index - 1].folder {
+                    open.items.push(Entry::Gap);
+                }
+                open.items.push(Entry::Recent(index));
+            }
+            open.recent = Some(answer.clone());
+            open.filter();
+            return;
+        }
         let Some(list) = &open.tasks else {
             return;
         };
@@ -568,6 +610,7 @@ impl Window {
     }
 
     pub(super) fn open_commands(&mut self, replica: &Replica) {
+        self.palette.recent = replica.minor >= RECENT_SINCE;
         self.palette.tasks = replica.minor >= PROJECT_TASKS_SINCE;
         self.palette.disabled_starters = replica.shell.disabled_starters;
         self.palette.quick = replica.minor >= cellix_wire::state::QUICK_SINCE;
@@ -602,7 +645,10 @@ impl Window {
         };
         let clear = palette::screen_clear_of(screen, &lines, measure);
         if self.palette.open.as_ref().is_some_and(|open| {
-            open.tasks.is_some() || open.pictures.is_some() || open.waiting.is_some()
+            open.recent.is_some()
+                || open.tasks.is_some()
+                || open.pictures.is_some()
+                || open.waiting.is_some()
         }) && screen.w > 6
         {
             // When the chooser fills a narrow pane, moving it clear of
@@ -712,6 +758,17 @@ impl Window {
             if open.waiting.is_some() {
                 return Vec::new();
             }
+            if let Some(list) = &open.recent {
+                let Some(Entry::Recent(index)) = open.current() else {
+                    return Vec::new();
+                };
+                let press = RecentPress::Pick {
+                    serial: list.serial,
+                    index: index as u32,
+                };
+                self.palette.close();
+                return self.act_on(replica, SHELL, Action::OpenRecent(press));
+            }
             if let Some(list) = &open.tasks {
                 let Some(Entry::Task(index)) = open.current() else {
                     return Vec::new();
@@ -808,6 +865,21 @@ impl Window {
                 tasks: Some(TaskList {
                     serial: self.serial,
                     builds: press == TaskPress::Build,
+                    rows: Vec::new(),
+                }),
+                ..Default::default()
+            });
+            return Some(out);
+        }
+        if command == Command::OpenRecent {
+            if replica.minor < RECENT_SINCE {
+                self.said = Some("Update the server to open recent folders and files".into());
+                return Some(Vec::new());
+            }
+            let out = self.act_on(replica, SHELL, Action::OpenRecent(RecentPress::List));
+            self.palette.open = Some(Open {
+                recent: Some(RecentList {
+                    serial: self.serial,
                     rows: Vec::new(),
                 }),
                 ..Default::default()

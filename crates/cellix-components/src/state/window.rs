@@ -785,7 +785,7 @@ impl Window {
             }
         }
         self.take_starters(replica, applied);
-        self.take_task_list(replica, applied);
+        self.take_picker_list(replica, applied);
         self.take_quick(replica, applied);
         self.go(replica);
         self.found(replica, applied);

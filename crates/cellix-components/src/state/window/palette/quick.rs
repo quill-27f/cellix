@@ -15,6 +15,26 @@ pub(super) struct Files {
     requesting: bool,
 }
 
+pub(super) fn path_parts(label: &str, needle: &str, folder: bool) -> palette::Parts {
+    let mut parts = palette::Parts::default();
+    palette::name_file(&mut parts, label, needle);
+    let name = &parts.words;
+    parts.icon = Some(if folder {
+        (
+            cellix_render::Icon::FolderFilled,
+            "▸",
+            crate::icons::folder_color(name),
+        )
+    } else {
+        (
+            crate::icons::file_icon(name),
+            "▪",
+            crate::icons::file_color(name),
+        )
+    });
+    parts
+}
+
 impl Files {
     pub fn changed(&mut self) {
         *self = Self::default();
@@ -25,13 +45,7 @@ impl Files {
         let mut parts = palette::Parts::default();
         match &list.rows[index] {
             QuickRow::File { label, .. } => {
-                palette::name_file(&mut parts, label, &list.needle);
-                let name = &parts.words;
-                parts.icon = Some((
-                    crate::icons::file_icon(name),
-                    "▪",
-                    crate::icons::file_color(name),
-                ));
+                parts = path_parts(label, &list.needle, false);
                 if picked {
                     parts.far = list.place.clone();
                 }

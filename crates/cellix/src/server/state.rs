@@ -182,10 +182,11 @@ pub(super) struct Link {
     /// The word count subscription belongs to this connection alone.
     words: Option<(ObjectId, Words)>,
     words_due: bool,
+    recent: Option<crate::recent::Picker>,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
-    opened_worktree: Option<cellix_wire::WorkspaceAsk>,
+    opened_workspace: Option<cellix_wire::WorkspaceAsk>,
     review_with: bool,
     reviewers: Option<ReviewOffer>,
     tasks: Option<Box<crate::app::tasks::Picker>>,
@@ -608,6 +609,7 @@ impl Link {
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
+        new.recent = (minor >= cellix_wire::state::RECENT_SINCE).then(Default::default);
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
         if minor >= cellix_wire::state::PROJECT_TASKS_SINCE {
             new.tasks = Some(Box::default());
@@ -681,9 +683,10 @@ impl Link {
             facts: false,
             words: None,
             words_due: false,
+            recent: None,
             worktrees: false,
             worktree: None,
-            opened_worktree: None,
+            opened_workspace: None,
             review_with: false,
             reviewers: None,
             tasks: None,
@@ -1025,6 +1028,9 @@ impl Link {
         self.last_typed = None;
         self.words = None;
         self.worktree = None;
+        if let Some(recent) = &mut self.recent {
+            *recent = Default::default();
+        }
         self.reviewers = None;
         self.starters = None;
         if let Some(tasks) = &mut self.tasks {
@@ -1066,7 +1072,7 @@ impl Link {
         let more = replies[r..].iter().map(size).sum::<usize>()
             + pending[p..].iter().map(size).sum::<usize>();
         self.counted = (replies.len(), pending.len(), bytes + more);
-        self.counted.2 + self.opened_worktree.as_ref().map_or(0, size)
+        self.counted.2 + self.opened_workspace.as_ref().map_or(0, size)
     }
 
     /// What's due for this client: a snapshot it asked for, or a delta of what changed since
@@ -1112,7 +1118,7 @@ impl Link {
         pictures.extend(self.comments.pictures.take_bitmaps());
         out.splice(0..0, pictures);
         out.extend(self.replies.drain(..).map(ServerMsg::Reply));
-        out.extend(self.opened_worktree.take().map(ServerMsg::Workspace));
+        out.extend(self.opened_workspace.take().map(ServerMsg::Workspace));
         self.counted = (0, 0, 0);
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty())
@@ -1667,6 +1673,19 @@ impl Link {
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::OpenRecent(press)
+                if id == SHELL
+                    && self.recent.is_some()
+                    && self.opened_workspace.is_none()
+                    && app.state_question().is_none() =>
+            {
+                self.recent
+                    .as_mut()
+                    .unwrap()
+                    .press(app, act.serial, press, &mut self.programs.pending)
+                    .map(|request| self.opened_workspace = request)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::ProjectTask(press, size)
                 if id == SHELL && self.tasks.is_some() && app.state_question().is_none() =>
             {
@@ -2030,6 +2049,7 @@ impl Link {
             | Action::Settings(_)
             | Action::Worktree(_)
             | Action::CountWords(_)
+            | Action::OpenRecent(_)
             | Action::ProjectTask(..)
             | Action::StartProgram(_)
             | Action::ReviewWith(_)
@@ -2267,7 +2287,7 @@ impl Link {
         press: cellix_wire::state::WorktreePress,
     ) -> Result<(), String> {
         use cellix_wire::state::WorktreePress;
-        if self.opened_worktree.is_some() {
+        if self.opened_workspace.is_some() {
             return Err("A worktree is already opening".into());
         }
         match press {
@@ -2291,7 +2311,7 @@ impl Link {
                     .ok_or("Open New Worktree again before creating a branch")?;
                 let request = app.make_worktree(offer, &branch, agent.map(|i| i as usize))?;
                 self.worktree = None;
-                self.opened_worktree = Some(App::workspace_ask(request));
+                self.opened_workspace = Some(App::workspace_ask(request));
                 self.replies.push(Reply {
                     serial,
                     revision: 0,

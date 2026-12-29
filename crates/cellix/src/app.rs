@@ -14167,15 +14167,7 @@ impl App {
             Some(Item::Todo(_, id, _)) => self.open_todo_form_id(&id),
             Some(Item::SourceMatch(_, _, index)) => self.open_source_match(index),
 
-            Some(Item::Recent(path, _, true)) => {
-                let path = dunce::canonicalize(&path).unwrap_or(path);
-                self.workspace_request = Some(WorkspaceRequest::Open(path));
-            }
-            Some(Item::Recent(path, _, false)) => {
-                if let Err(e) = self.open(&path) {
-                    self.say(format!("Could not open: {e}"));
-                }
-            }
+            Some(Item::Recent(path, _, folder)) => self.open_recent_entry(&path, folder),
             Some(Item::Git(_, _, pick)) => self.pick_git(pick),
             Some(Item::Line(_, place)) => {
                 self.mark_jump();

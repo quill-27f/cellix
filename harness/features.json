@@ -28574,5 +28574,40 @@
     "title": "Even fast project commands wrap their output and show the result to the asking window (#458)",
     "test": "the_first_line_of_a_fast_state_task_wraps_and_its_status_reaches_its_owner",
     "passes": true
+  },
+  {
+    "id": "state-recent-folder",
+    "milestone": 17,
+    "title": "A recent folder opens once in the requesting window even if the history changes (#459)",
+    "test": "a_state_recent_folder_opens_only_in_its_requesting_window_once",
+    "passes": true
+  },
+  {
+    "id": "state-recent-file",
+    "milestone": 17,
+    "title": "Open Recent filters early input and focuses the file in just one window (#459)",
+    "test": "a_state_recent_file_filters_early_input_and_focuses_only_its_window",
+    "passes": true
+  },
+  {
+    "id": "state-recent-moved",
+    "milestone": 17,
+    "title": "A superseded list or a moved file cannot open an empty buffer (#459)",
+    "test": "a_state_recent_pick_cannot_reuse_a_list_or_open_a_vanished_file",
+    "passes": true
+  },
+  {
+    "id": "state-recent-kind",
+    "milestone": 17,
+    "title": "Open Recent reports empty history and refuses folders replaced by files (#459)",
+    "test": "a_state_recent_folder_replaced_by_a_file_never_switches_workspaces",
+    "passes": true
+  },
+  {
+    "id": "state-recent-compatibility",
+    "milestone": 17,
+    "title": "A peer from before wire 1.94 cannot request recent history (#459)",
+    "test": "old_peers_cannot_request_state_recent_history",
+    "passes": true
   }
 ]

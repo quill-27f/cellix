@@ -280,6 +280,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_quick())
         .chain(golden_starters())
         .chain(golden_project_tasks())
+        .chain(golden_recent())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2454,6 +2455,51 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// Recent folders followed by recent files (1.94).
+fn golden_recent() -> Vec<Either> {
+    use cellix_wire::state::{
+        Act, Action, Change, Delta, RecentList, RecentPress, RecentRow, SHELL,
+    };
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: SHELL,
+            revision: 0,
+            action: Action::OpenRecent(press),
+        }))
+    };
+    vec![
+        act(6, RecentPress::List),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 3,
+            seq: 4,
+            through: 6,
+            changes: vec![Change::Recent(RecentList {
+                serial: 6,
+                rows: vec![
+                    RecentRow {
+                        label: "~/code".into(),
+                        folder: true,
+                    },
+                    RecentRow {
+                        label: "~/notes.md".into(),
+                        folder: false,
+                    },
+                ],
+            })],
+        })),
+        act(
+            7,
+            RecentPress::Pick {
+                serial: 6,
+                index: 1,
+            },
+        ),
+    ]
+}
+
 /// A command choice names the list and its row (1.93).
 fn golden_project_tasks() -> Vec<Either> {
     use cellix_wire::state::{Act, Action, Change, Delta, SHELL, TaskList, TaskPress, TaskRow};
@@ -2867,6 +2913,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_quick())
         .chain(golden_starters())
         .chain(golden_project_tasks())
+        .chain(golden_recent())
         .chain(restart_refused())
     {
         match msg {
