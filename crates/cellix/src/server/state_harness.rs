@@ -766,6 +766,7 @@ impl Route {
             }
         }
         self.shared.folders.poll(app);
+        self.link.poll_pictures();
         let (out, _owed) = self.link.due(app, &mut self.shared);
         for msg in &out {
             moved = true;

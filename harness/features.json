@@ -28742,5 +28742,33 @@
     "title": "Giving a draft checks the prompt after the save reloads the task (#454)",
     "test": "giving_a_saved_draft_checks_the_words_reloaded_after_the_write",
     "passes": true
+  },
+  {
+    "id": "state-task-table-diagram",
+    "milestone": 17,
+    "title": "A task uses the selected table dimensions and the chosen diagram template (#454)",
+    "test": "todo_toolbar_sizes_a_table_and_inserts_a_selected_diagram_template",
+    "passes": true
+  },
+  {
+    "id": "state-task-equation",
+    "milestone": 17,
+    "title": "The formula picker wraps a selection, cancels cleanly and supports undo (#454)",
+    "test": "todo_toolbar_inserts_a_formula_around_the_selection_and_escape_keeps_the_draft",
+    "passes": true
+  },
+  {
+    "id": "state-task-picture",
+    "milestone": 17,
+    "title": "Insert a project picture or a typed path without changing a document or copying the picture (#454)",
+    "test": "todo_toolbar_selects_only_a_project_picture_or_types_a_path_into_the_task",
+    "passes": true
+  },
+  {
+    "id": "state-task-formula-previews",
+    "milestone": 17,
+    "title": "The client keeps local typeset previews when filling in the server’s pictures (#454)",
+    "test": "todo_toolbar_keeps_every_typeset_formula_when_server_pictures_are_filled_in",
+    "passes": true
   }
 ]

@@ -25,6 +25,7 @@ pub mod measures;
 pub mod menu;
 pub mod page;
 pub mod palette;
+pub mod panels;
 pub mod ports;
 pub mod private;
 pub mod remote;

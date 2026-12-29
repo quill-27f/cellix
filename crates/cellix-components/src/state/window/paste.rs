@@ -294,11 +294,17 @@ impl Window {
         let Some(shown) = &replica.comments else {
             return Vec::new();
         };
+        self.browse_project_pictures(shown.revision)
+    }
+
+    // The project walk needs no open comment. A task uses only the chosen
+    // path, while a comment will ask the server to attach the picture.
+    pub(super) fn browse_project_pictures(&mut self, revision: u64) -> Vec<Out> {
         self.serial += 1;
         self.palette.browse_pictures(self.serial);
         vec![self.send(
             cellix_wire::state::COMMENTS,
-            shown.revision,
+            revision,
             Action::Comment {
                 thread: 0,
                 press: cellix_wire::comments::Press::BrowsePictures(self.serial),

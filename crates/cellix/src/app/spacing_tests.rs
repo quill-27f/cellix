@@ -748,7 +748,8 @@ fn boxes_hold_what_they_hold_in_their_middle() {
     );
     app.view.overlay = Overlay::None;
     // The symbols panel.
-    let panel = crate::panels::MathPanel::new((30, 4), &*app.view.measure);
+    let panel =
+        crate::panels::MathPanel::new((30, 4), &*app.view.measure, &crate::card_page::Pages);
     app.view.overlay = Overlay::Math(panel);
     let grid = screen(&app);
     let raised = last_raised(&grid);

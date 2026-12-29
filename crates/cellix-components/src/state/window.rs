@@ -1625,6 +1625,11 @@ impl Window {
             return self.runner_input(replica, &Input::Text(text.to_owned()), measure);
         }
         if self.comments.todo.is_some() {
+            if self.palette.choosing_picture() {
+                self.palette
+                    .paste(text.split(['\r', '\n']).next().unwrap_or_default());
+                return Vec::new();
+            }
             return self.todo_input(replica, &Input::Text(text.to_owned()), measure);
         }
         if let Some(launch) = self.launching.as_mut() {
@@ -1757,6 +1762,9 @@ impl Window {
             return self.runner_input(replica, input, measure);
         }
         if self.comments.todo.is_some() {
+            if self.palette.choosing_picture() {
+                return self.palette_input(replica, input, measure);
+            }
             return self.todo_input(replica, input, measure);
         }
         if self.comments.inspecting.is_some() {

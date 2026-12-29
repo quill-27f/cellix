@@ -1922,7 +1922,14 @@ fn press_tool(app: &mut App, tool: crate::toolbar::Tool) {
         .into_iter()
         .find(|button| button.tool == tool)
         .unwrap_or_else(|| panic!("{tool:?} on the bar"));
-    click(app, button.x + 1, row.y);
+    let y = f32::from(row.y) + 0.5 - app.todo_form_lifts().0;
+    for kind in [cellix_input::MouseKind::Left, cellix_input::MouseKind::Up] {
+        let Event::Mouse(mut press) = mouse(kind, button.x + 1, y as u16) else {
+            unreachable!()
+        };
+        press.fine_y = y;
+        app.handle(Event::Mouse(press));
+    }
 }
 
 /// Presses the words `words` on the screen, where a menu shows them.
@@ -2013,7 +2020,14 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     // A link asks for its address, over the dialog, which comes back with the link in.
     ctrl(&mut app, 'a');
     press_tool(&mut app, Tool::Format(Format::Link));
-    assert!(matches!(app.view.overlay, Overlay::Prompt(_)), "asks");
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Link address"),
+        "asks for the link address"
+    );
+    if app.route.window(|_| ()).is_none() {
+        assert!(matches!(app.view.overlay, Overlay::Prompt(_)));
+    }
     assert!(
         screen(&app).text().contains("New To-do"),
         "the dialog under it"
@@ -2029,8 +2043,15 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     typed(&mut app, "Notes");
     press_tool(&mut app, Tool::Styles);
     assert!(
-        matches!(app.view.overlay, Overlay::Menu(_)),
+        app.route
+            .window(|w| w.menu.is_some())
+            .unwrap_or(matches!(app.view.overlay, Overlay::Menu(_))),
         "the heading menu"
+    );
+    let menu = screen(&app);
+    assert!(
+        menu.cursor.is_none() && menu.caret.is_none(),
+        "the description caret is hidden under its menu"
     );
     press_words(&mut app, "Heading 2");
     assert!(app.test_todo_form().is_some());
@@ -2040,7 +2061,10 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
 
     // A table, from the page's picker, below the line, its first heading to type over.
     press_tool(&mut app, Tool::Table);
-    assert!(matches!(app.view.overlay, Overlay::TablePicker(_)));
+    assert!(screen(&app).text().contains("3 rows, 3 columns"));
+    if app.route.window(|_| ()).is_none() {
+        assert!(matches!(app.view.overlay, Overlay::TablePicker(_)));
+    }
     key(&mut app, Key::Enter);
     assert!(app.test_todo_form().is_some());
     assert!(
@@ -2056,7 +2080,12 @@ fn the_description_box_has_the_pages_toolbar_along_its_top() {
     );
     // A diagram, from its menu of templates, fenced.
     press_tool(&mut app, Tool::Diagram);
-    assert!(matches!(app.view.overlay, Overlay::Menu(_)));
+    assert!(
+        app.route
+            .window(|w| w.menu.is_some())
+            .unwrap_or(matches!(app.view.overlay, Overlay::Menu(_)))
+    );
+    assert!(screen(&app).text().contains("Flowchart"));
     key(&mut app, Key::Down);
     key(&mut app, Key::Enter);
     assert!(
@@ -3540,4 +3569,125 @@ fn a_description_edit_preserves_an_owner_changed_in_another_window() {
     assert_eq!(list[0].owner, "Another agent");
     assert_eq!(list[0].description, "Sort by name.");
     assert!(app.test_todo_form().is_none());
+}
+
+fn task_with_description(words: &str) -> (TempDir, App) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (160, 40));
+    app.run(Command::ShowTodos);
+    let area = app.todo_test_area();
+    let add = row_of(&screen(&app), "+ Add a To-do");
+    click(&mut app, area.x + 5, add);
+    typed(&mut app, "Plan the release");
+    key(&mut app, Key::Tab);
+    typed(&mut app, words);
+    (dir, app)
+}
+
+#[test]
+fn todo_toolbar_sizes_a_table_and_inserts_a_selected_diagram_template() {
+    use crate::toolbar::Tool;
+    let (_dir, mut app) = task_with_description("Plan");
+    press_tool(&mut app, Tool::Table);
+    key(&mut app, Key::Down);
+    key(&mut app, Key::Right);
+    assert!(screen(&app).text().contains("4 rows, 4 columns"));
+    key(&mut app, Key::Enter);
+    assert_eq!(
+        description(&app),
+        format!("Plan\n\n{}", cellix_doc::table::new_table(4, 4))
+    );
+    typed(&mut app, "Action");
+    assert!(description(&app).contains("| Action "));
+    let before = description(&app);
+    press_tool(&mut app, Tool::Diagram);
+    let (name, language, source) = cellix_doc::diagram::TEMPLATES[2];
+    press_words(&mut app, name);
+    assert!(description(&app).contains(&format!("```{language}\n{source}\n```")));
+    ctrl(&mut app, 'z');
+    assert_eq!(description(&app), before);
+}
+
+#[test]
+fn todo_toolbar_inserts_a_formula_around_the_selection_and_escape_keeps_the_draft() {
+    use crate::toolbar::Tool;
+    let (_dir, mut app) = task_with_description("42");
+    ctrl(&mut app, 'a');
+    press_tool(&mut app, Tool::Math);
+    assert!(screen(&app).text().contains("Fraction"));
+    key(&mut app, Key::Right);
+    assert!(screen(&app).text().contains("Square root"));
+    key(&mut app, Key::Enter);
+    assert_eq!(description(&app), r"$\sqrt{42}$");
+    press_tool(&mut app, Tool::Math);
+    key(&mut app, Key::Down);
+    assert!(screen(&app).text().contains("Matrix"));
+    key(&mut app, Key::Esc);
+    assert_eq!(description(&app), r"$\sqrt{42}$");
+    ctrl(&mut app, 'z');
+    assert_eq!(description(&app), "42");
+}
+
+#[test]
+fn todo_toolbar_selects_only_a_project_picture_or_types_a_path_into_the_task() {
+    use crate::toolbar::Tool;
+    let (dir, mut app) = task_with_description("Plan");
+    let folder = dir.path().join("figures");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("rain map.png"), b"name only").unwrap();
+    fs::write(folder.join("rain map.txt"), "not a picture").unwrap();
+    press_tool(&mut app, Tool::Image);
+    press_words(&mut app, "From This Project");
+    let since = std::time::Instant::now();
+    loop {
+        app.poll();
+        let text = screen(&app).text();
+        if text.contains("rain map.png") {
+            assert!(!text.contains("rain map.txt"));
+            break;
+        }
+        assert!(
+            since.elapsed() < std::time::Duration::from_secs(5),
+            "{text}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    typed(&mut app, "rain");
+    assert_eq!(description(&app), "Plan");
+    key(&mut app, Key::Enter);
+    assert_eq!(description(&app), "Plan\n\n![](figures/rain%20map.png)");
+    typed(&mut app, "Rainfall");
+    assert_eq!(
+        description(&app),
+        "Plan\n\n![Rainfall](figures/rain%20map.png)"
+    );
+    press_tool(&mut app, Tool::Image);
+    press_words(&mut app, "Type a Path");
+    typed(&mut app, "a (b).jpg");
+    key(&mut app, Key::Enter);
+    assert!(
+        description(&app).ends_with("![](a%20%28b%29.jpg)"),
+        "{}",
+        description(&app)
+    );
+    assert!(!dir.path().join(".cellix/pasted").exists());
+}
+
+#[test]
+fn todo_toolbar_keeps_every_typeset_formula_when_server_pictures_are_filled_in() {
+    use crate::toolbar::Tool;
+    let (_dir, mut app) = task_with_description("Plan");
+    app.set_measure(Rc::new(FontMeasure::new(19, 56).with_type_row(40)));
+    press_tool(&mut app, Tool::Math);
+    let mut grid = screen(&app);
+    assert!(grid.text().contains("Fraction"), "{}", grid.text());
+    let symbols = |grid: &Grid| {
+        grid.paint.iter().filter(|paint| {
+        matches!(paint, Paint::Image { bitmap,.. } if bitmap.kind == cellix_render::Pixels::Coverage && !bitmap.pixels.is_empty())
+    }).count()
+    };
+    let expected = crate::panels::SYMBOLS.len();
+    assert_eq!(symbols(&grid), expected);
+    cellix_wire::ledger::Held::new().fill(&mut grid);
+    assert_eq!(symbols(&grid), expected);
 }

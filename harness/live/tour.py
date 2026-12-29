@@ -7440,6 +7440,29 @@ with scene_home.tour_root(binary) as made:
     seed_priorities()
     shoot("171-todo-dialog-heading-menu", [*open_dialog, ["keys", "\t\t\r"], ["wait", 0.5]],
           CODE_FILE, cellix=True)
+    # Use the task toolbar by keyboard. At 58 columns its twelfth step opens More.
+    def task_tool(index, wait):
+        return [*open_dialog, ["keys", "\t\t" + "\x1b[C" * index + "\r"], ["until", wait]]
+    pictures = task_tool(12, "From This Project")
+    small = {"size": "58x34"}
+    light = {"background": "eff1f5"}
+    for suffix, steps, extra in [
+        ("heading", task_tool(0, "Heading 2"), {}),
+        ("formula", task_tool(10, "Fraction"), {}),
+        ("table", task_tool(11, "3 rows, 3 columns"), light),
+        ("picture", pictures, {}),
+        ("diagram", task_tool(13, "Flowchart"), light),
+        ("picture-list", [*pictures, ["click", *ON("From This Project")], ["until", "loss.png"]], {}),
+        ("path", [*pictures, ["click", *ON("Type a Path")], ["until", "Picture path"]], light),
+        ("more", task_tool(12, "Divider"), small),
+        ("table-narrow", task_tool(11, "3 rows, 3 columns"), small),
+        ("formula-narrow", task_tool(10, "Fraction"), {**small, **light}),
+        ("diagram-narrow", [*task_tool(12, "Divider"), ["click", *ON("Diagram")],
+                             ["until", "Flowchart"]], small),
+    ]:
+        seed_priorities()
+        shoot("171-state-task-" + suffix, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True,
+              env={"CELLIX_STATE": "on"}, **extra)
     # Delete at the foot's left, pressed: the foot asks in place, by the to-do's number and
     # its sub-tasks, with a red-outlined Delete and Keep it. Dark, light and narrow; then the
     # keyboard on Delete, four Tabs on from the title.

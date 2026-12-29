@@ -545,6 +545,17 @@ fn row_of(row: &dyn PageRow) -> Option<&Row> {
 }
 
 impl Markdown for Pages {
+    fn formula(&self, words: &str, em: u32) -> Option<cellix_render::Bitmap> {
+        let formula = cellix_doc::math::render(words, false, em).ok()?;
+        Some(cellix_render::Bitmap {
+            id: formula.id,
+            width: formula.width,
+            height: formula.height,
+            kind: cellix_render::Pixels::Coverage,
+            pixels: formula.alpha.clone(),
+        })
+    }
+
     fn is_markdown(&self, words: &str) -> bool {
         is_markdown(words)
     }

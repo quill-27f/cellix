@@ -11217,3 +11217,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Corrected App tests that combined a pointer’s fractional height with a different cell or answered a delete question before drawing it. They now press the actual painted edges and check the visible question. All 25 focused state tests and 174 broader tests passed. The opt-in state run passed all 4 Give tests and 37 of 48 To-do tests.
 - The Windows compile caught a Unix-only fixture in the two new App tests. Split the task and agent fixtures from the shell stand-in so both tests build everywhere.
 - Next are the description pickers, scrolling, sidebar and stale press tests. Show Outline is tracked under #461. Release hand checks remain ahead.
+
+## 2026-12-29 · Task description pickers (#454, in progress)
+
+- Shared the table, diagram and equation tools and the project picture list. The task gets Markdown, including an editable picture caption. Reused the page’s heading and code block actions. Kept the document crate’s table and template APIs available after moving the source edits to core.
+- The App harness missed the server’s background picture poll and toolbar tests clicked an unlifted cell or inspected only the frame overlay. They now poll the same workers and check the visible controls at their painted position.
+- The tour exposed blank equation previews. The terminal dropped local bitmaps while filling server references. All 70 previews now survive. Fixed the narrow picker gap, light backgrounds and stray caret. Reviewed 14 scenes in both tiers. Air passed after review.
+- Both clients passed the 10 focused tests. The state To-do suite now passes 43 of 52. Nine remain around stale presses, scrolling, the drawer and Outline (#461). The release hand checks remain ahead.

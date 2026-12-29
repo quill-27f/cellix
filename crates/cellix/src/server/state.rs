@@ -980,6 +980,12 @@ impl Link {
         Some((q.walking(), q.file_count()?))
     }
 
+    /// Each worker may have a result in the same turn. Take all three before
+    /// building a delta, including picture lists opened outside Comments.
+    pub fn poll_pictures(&mut self) -> bool {
+        self.compass.poll() | self.comments.pictures.poll() | self.comments.choices.poll()
+    }
+
     pub fn poll_comment_delivery(&mut self, app: &mut App) -> bool {
         let Some((serial, result)) = self.comments.poll_delivery(app, &self.programs.sizes) else {
             return false;

@@ -3,6 +3,7 @@
 use super::*;
 use crate::field::TextBox;
 use crate::palette;
+use crate::panels::{MathPanel, TablePicker};
 use crate::todos::form::{self, Foot, Intent, Layout, TodoForm};
 use crate::toolbar::{self, Bar, Tool};
 use cellix_input::{Command, Format};
@@ -14,6 +15,59 @@ use cellix_wire::state::{Action, Outcome, Reply, SHELL, TODO_DIALOG_SINCE};
 enum Source {
     Comment { id: u32, revision: u64 },
     Sidebar { serial: u64, loading: bool },
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum Picker {
+    Table(TablePicker),
+    Formula(MathPanel),
+}
+
+impl Picker {
+    /// Match the menus below the lifted first description line, unless
+    /// the picker already occupies the last available row.
+    fn offset(&self, layout: &Layout<'_>) -> f32 {
+        let area = match self {
+            Self::Table(panel) => panel.area(),
+            Self::Formula(panel) => panel.area(),
+        };
+        let (lift, _) = layout.todo_form_lifts();
+        if lift > 0.0 && area.bottom() < layout.size.1 {
+            1.0 - lift
+        } else {
+            0.0
+        }
+    }
+
+    fn key(&mut self, key: cellix_input::Key) {
+        match self {
+            Self::Table(panel) => panel.key(key),
+            Self::Formula(panel) => panel.key(key),
+        }
+    }
+
+    fn choose(&self, form: &mut TodoForm, point: Option<(u16, f32)>) {
+        match self {
+            Self::Table(panel) => {
+                let size = match point {
+                    Some((x, y)) => panel.size_at(x, y),
+                    None => Some(panel.size),
+                };
+                if let Some(size) = size {
+                    form.insert_table(size);
+                }
+            }
+            Self::Formula(panel) => {
+                let index = match point {
+                    Some((x, y)) => panel.symbol_at(x, y),
+                    None => Some(panel.selected),
+                };
+                if let Some(index) = index {
+                    form.insert_symbol(index);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,10 +184,7 @@ impl Linked {
                 }
                 let description = &mut self.form.description;
                 match tool {
-                    Tool::Image => {
-                        description.insert(&format!("![]({})", value.replace(' ', "%20")))
-                    }
-                    Tool::Math => description.insert_formula((value, value.len(), false)),
+                    Tool::Image => self.form.insert_picture(value),
                     _ => description.make_link(value),
                 }
                 self.prompt = None;
@@ -179,6 +230,7 @@ impl Window {
         };
         let loading = matches!(target, Target::Existing { .. });
         let out = self.act_on(replica, SHELL, Action::EditTodo(Edit::Open(target)));
+        self.comments.task_picker = None;
         self.comments.todo = Some(Box::new(Linked {
             form: TodoForm {
                 parent,
@@ -223,6 +275,7 @@ impl Window {
             return;
         };
         if applied.snapshot && !todo.stale {
+            self.comments.task_picker = None;
             if loading {
                 self.comments.todo = None;
             } else {
@@ -355,11 +408,33 @@ impl Window {
             return;
         }
         self.todo_layout(measure).draw_todo_form(grid, &todo.form);
+        if self.menu.is_some()
+            || self.comments.task_picker.is_some()
+            || todo.prompt.is_some()
+            || self.palette.choosing_picture()
+        {
+            grid.cursor = None;
+            grid.caret = None;
+            grid.cursor_blinks = false;
+        }
+        let mut popup = self.theme;
+        if measure.in_cells() {
+            popup.popup = popup.popup_ground(true);
+        }
+        if let Some(picker) = &self.comments.task_picker {
+            let offset = picker.offset(&self.todo_layout(measure));
+            let point = self.hover.map(|(x, _)| (x, self.pointer.1 - offset));
+            let from = grid.painted_so_far();
+            match picker {
+                Picker::Table(p) => p.draw(grid, point, &popup),
+                Picker::Formula(p) => p.draw(grid, point, &popup),
+            }
+            grid.lift_since(from, -offset);
+        }
         if let Some((tool, field)) = &todo.prompt {
-            let theme = &self.theme;
+            let theme = &popup;
             let name = match tool {
                 Tool::Image => "Picture path",
-                Tool::Math => "Formula",
                 _ => "Link address",
             };
             let (area, line) = palette::prompt_area(self.palette_screen(measure));
@@ -517,6 +592,46 @@ impl Window {
         out
     }
 
+    pub(in crate::state::window) fn todo_picture_path(&mut self) {
+        if let Some(todo) = self.comments.todo.as_mut() {
+            todo.prompt = Some((Tool::Image, TextBox::default()));
+        }
+    }
+
+    pub(in crate::state::window) fn todo_picture(&mut self, name: &str, measure: &dyn Measure) {
+        if let Some(mut todo) = self.comments.todo.take() {
+            todo.form.insert_picture(name);
+            self.todo_layout(measure)
+                .follow_todo_description(&mut todo.form);
+            self.comments.todo = Some(todo);
+        }
+    }
+
+    pub(in crate::state::window) fn todo_diagram(&mut self, index: usize, measure: &dyn Measure) {
+        if let Some(mut todo) = self.comments.todo.take() {
+            todo.form.insert_diagram(index);
+            self.todo_layout(measure)
+                .follow_todo_description(&mut todo.form);
+            self.comments.todo = Some(todo);
+        }
+    }
+
+    // Match the frame dialog. Its lifted first line straddles a cell boundary.
+    fn todo_tool_menu(
+        &mut self,
+        at: (u16, u16),
+        items: Vec<Item<LinkPick>>,
+        measure: &dyn Measure,
+    ) {
+        let screen = Rect::new(0, 0, self.size.0, self.size.1);
+        let mut menu = Menu::new(at, items, measure, screen);
+        let (lift, _) = self.todo_layout(measure).todo_form_lifts();
+        if lift > 0.0 && menu.top() == at.1 {
+            menu.level(1.0 - lift, measure, screen);
+        }
+        self.menu = Some(menu);
+    }
+
     pub(in crate::state::window) fn todo_tool(&mut self, tool: Tool, measure: &dyn Measure) {
         let Some(mut todo) = self.comments.todo.take() else {
             return;
@@ -528,15 +643,28 @@ impl Window {
             .find(|p| p.tool == tool)
             .or_else(|| placed.iter().find(|p| p.tool == Tool::More))
             .map_or(row.x, |p| p.x);
+        let x = if tool == Tool::Styles && measure.in_cells() {
+            row.x
+        } else {
+            x
+        };
         let at = (x, row.y + 1);
         todo.form.field = form::DESCRIPTION;
         let field = &mut todo.form.description;
         match tool {
-            Tool::Format(Format::Link) | Tool::Image | Tool::Math => {
-                todo.prompt = Some((tool, TextBox::default()))
+            Tool::Image => {
+                self.todo_tool_menu(
+                    at,
+                    vec![
+                        Item::new("From This Project…", LinkPick::TodoPicture),
+                        Item::new("Type a Path…", LinkPick::TodoPicturePath),
+                    ],
+                    measure,
+                );
             }
+            Tool::Format(Format::Link) => todo.prompt = Some((tool, TextBox::default())),
             Tool::Format(Format::Rule) => field.insert_block("---", 3),
-            Tool::Format(format) => field.format(format),
+            Tool::Format(format) => todo.form.format_description(format),
             Tool::Styles => {
                 let mut items: Vec<_> = ["Text", "Heading 1", "Heading 2", "Heading 3"]
                     .into_iter()
@@ -552,17 +680,34 @@ impl Window {
                     )
                     .after_rule(),
                 );
-                self.card_menu(at, items, measure);
+                self.todo_tool_menu(at, items, measure);
             }
             Tool::More => {
                 let items = toolbar::overflow(row, Bar::Description)
                     .into_iter()
                     .map(|(name, t)| Item::new(name, LinkPick::TodoTool(t)))
                     .collect();
-                self.card_menu(at, items, measure);
+                self.todo_tool_menu(at, items, measure);
             }
-            Tool::Table => field.insert_block("|   |   |\n|---|---|\n|   |   |", 2),
-            Tool::Diagram => field.insert_block("```mermaid\nflowchart LR\n    A --> B\n```", 28),
+            Tool::Table => {
+                let mut panel = TablePicker::new(at, measure);
+                panel.fit(self.size);
+                self.comments.task_picker = Some(Picker::Table(panel));
+            }
+            Tool::Math => {
+                let pages = self.comments.markdown.unwrap_or(&crate::markdown::Plain);
+                let mut panel = MathPanel::new(at, measure, pages);
+                panel.fit(self.size);
+                self.comments.task_picker = Some(Picker::Formula(panel));
+            }
+            Tool::Diagram => {
+                let items = cellix_core::diagram::TEMPLATES
+                    .iter()
+                    .enumerate()
+                    .map(|(index, (name, ..))| Item::new(*name, LinkPick::TodoDiagram(index)))
+                    .collect();
+                self.todo_tool_menu(at, items, measure);
+            }
             _ => {}
         }
         self.todo_layout(measure)
@@ -576,14 +721,14 @@ impl Window {
         command: Command,
         measure: &dyn Measure,
     ) -> Vec<Out> {
-        if self.menu.is_some() {
+        if self.menu.is_some() || self.palette.choosing_picture() {
             return Vec::new();
         }
         let Some(mut todo) = self.comments.todo.take() else {
             return Vec::new();
         };
         let mut out = Vec::new();
-        if todo.pending.is_none() {
+        if todo.pending.is_none() && self.comments.task_picker.is_none() {
             out = todo.edit(command);
             self.todo_layout(measure)
                 .follow_todo_description(&mut todo.form);
@@ -619,6 +764,37 @@ impl Window {
             };
             self.comments.todo = Some(todo);
             self.said = Some(message.into());
+            return Vec::new();
+        }
+        if let Some(mut picker) = self.comments.task_picker.take() {
+            match input {
+                Input::Key { key: Key::Esc, .. } => {}
+                Input::Key {
+                    key: Key::Enter,
+                    repeat: false,
+                    ..
+                } => {
+                    picker.choose(&mut todo.form, None);
+                }
+                Input::Mouse {
+                    kind: MouseKind::Left,
+                    x,
+                    y,
+                    ..
+                } => {
+                    let offset = picker.offset(&self.todo_layout(measure));
+                    picker.choose(&mut todo.form, Some((*x as u16, *y - offset)));
+                }
+                _ => {
+                    if let Input::Key { key, .. } = input {
+                        picker.key(cellix_wire::key_event(*key, Default::default()).key);
+                    }
+                    self.comments.task_picker = Some(picker);
+                }
+            }
+            self.todo_layout(measure)
+                .follow_todo_description(&mut todo.form);
+            self.comments.todo = Some(todo);
             return Vec::new();
         }
         let command = match input {

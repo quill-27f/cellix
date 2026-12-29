@@ -163,20 +163,33 @@ impl Held {
         }
     }
 
-    /// Puts the pixels of the pictures a grid drawn from data names back by id, as a frame's
-    /// are when it's applied; a picture not held isn't drawn until it comes.
+    /// A client can paint its own pictures alongside ones named by the server.
+    /// Only a name without pixels has to wait for the corresponding bitmap.
+    pub fn will_draw(&self, paint: &cellix_render::Paint) -> bool {
+        match paint {
+            cellix_render::Paint::Image { bitmap, .. } => {
+                !bitmap.pixels.is_empty() || self.get(bitmap.id).is_some()
+            }
+            _ => true,
+        }
+    }
+
+    /// Keep client-rendered images intact, even when the server happens
+    /// to use the same id. Resolve empty references from the server cache.
     pub fn fill(&self, grid: &mut cellix_render::Grid) {
         grid.paint.retain_mut(|paint| match paint {
-            cellix_render::Paint::Image { bitmap, .. } => match self.get(bitmap.id) {
-                Some(held) => {
-                    bitmap.width = held.width;
-                    bitmap.height = held.height;
-                    bitmap.kind = held.kind;
-                    bitmap.pixels = held.pixels.clone();
-                    true
+            cellix_render::Paint::Image { bitmap, .. } if bitmap.pixels.is_empty() => {
+                match self.get(bitmap.id) {
+                    Some(held) => {
+                        bitmap.width = held.width;
+                        bitmap.height = held.height;
+                        bitmap.kind = held.kind;
+                        bitmap.pixels = held.pixels.clone();
+                        true
+                    }
+                    None => false,
                 }
-                None => false,
-            },
+            }
             _ => true,
         });
     }

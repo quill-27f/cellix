@@ -16,7 +16,7 @@ pub mod paper;
 pub mod pdf;
 pub mod prose;
 pub mod synctex;
-pub mod table;
+pub use cellix_core::table;
 pub mod words;
 
 // Every test build stands in a home of its own (#166).

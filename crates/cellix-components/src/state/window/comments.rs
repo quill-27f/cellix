@@ -76,6 +76,7 @@ pub(super) struct Part {
     changes: Option<u32>,
     words: Option<words::Selection>,
     pub(super) todo: Option<Box<Linked>>,
+    task_picker: Option<todo::Picker>,
     /// File, revision and count behind the displayed Next and bulk buttons.
     suggestions: Option<(cellix_wire::state::ObjectId, u64, usize)>,
     lit: Option<u32>,
@@ -742,6 +743,7 @@ impl Window {
             }
             Press::MakeTodo(_) if replica.minor >= cellix_wire::comments::TODO_SINCE => {
                 self.comments.words = None;
+                self.comments.task_picker = None;
                 self.comments.todo = Some(Box::new(Linked::new(card)));
             }
             Press::Edit(_) | Press::EditReply(..) | Press::Reply(_) => {

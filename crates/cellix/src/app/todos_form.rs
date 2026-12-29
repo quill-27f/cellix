@@ -299,7 +299,11 @@ impl App {
             }
             Tool::Math => {
                 self.view.todo_under = Some(form);
-                self.view.overlay = Overlay::Math(MathPanel::new(below, &*self.view.measure));
+                self.view.overlay = Overlay::Math(MathPanel::new(
+                    below,
+                    &*self.view.measure,
+                    &crate::card_page::Pages,
+                ));
             }
             // A picture from the project, or a path typed: pasting one would need a document
             // folder to put its file in, which a to-do hasn't.

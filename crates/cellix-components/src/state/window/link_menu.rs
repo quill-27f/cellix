@@ -26,6 +26,9 @@ pub enum LinkPick {
     CommentOrder(crate::threads::Sort),
     TodoOwner(Option<u64>, String),
     TodoTool(crate::toolbar::Tool),
+    TodoDiagram(usize),
+    TodoPicture,
+    TodoPicturePath,
     OpenTodo(String, u64),
     GiveTodo {
         row: Option<(String, u64)>,
@@ -302,6 +305,21 @@ impl Window {
                     todo.owner = serial;
                     todo.form.owner = label;
                 }
+                Vec::new()
+            }
+            LinkPick::TodoPicture => {
+                if self.comments.todo.is_some() {
+                    self.browse_project_pictures(0)
+                } else {
+                    Vec::new()
+                }
+            }
+            LinkPick::TodoPicturePath => {
+                self.todo_picture_path();
+                Vec::new()
+            }
+            LinkPick::TodoDiagram(index) => {
+                self.todo_diagram(index, measure);
                 Vec::new()
             }
             LinkPick::TodoTool(tool) => {

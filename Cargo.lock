@@ -957,6 +957,7 @@ version = "0.41.8"
 dependencies = [
  "adobe-cmap-parser",
  "base64 0.22.1",
+ "cellix-core",
  "flate2",
  "harper-core",
  "hayro",

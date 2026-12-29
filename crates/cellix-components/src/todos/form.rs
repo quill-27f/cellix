@@ -154,6 +154,49 @@ pub fn its_sub_tasks(children: usize) -> String {
 }
 
 impl TodoForm {
+    /// A task has no document folder. Keep the path in the task and leave
+    /// the caret between the brackets for the picture's description.
+    pub fn insert_picture(&mut self, path: &str) {
+        let path = path
+            .trim()
+            .replace(' ', "%20")
+            .replace('(', "%28")
+            .replace(')', "%29");
+        if !path.is_empty() {
+            self.description.insert_block(&format!("![]({path})"), 2);
+        }
+    }
+
+    pub fn format_description(&mut self, format: cellix_input::Format) {
+        use cellix_input::Format;
+        match format {
+            Format::Level(level) => self.description.set_level(level),
+            Format::CodeBlock => self.description.fence(),
+            other => self.description.format(other),
+        }
+    }
+
+    pub fn insert_table(&mut self, (rows, columns): (usize, usize)) {
+        let table = cellix_core::table::new_table(rows, columns);
+        self.description.insert_block(&table, 2);
+        self.description.select_ahead("Column 1".len());
+    }
+
+    pub fn insert_diagram(&mut self, index: usize) {
+        if let Some((_, language, source)) = cellix_core::diagram::TEMPLATES.get(index) {
+            let block = format!("```{language}\n{source}\n```");
+            self.description
+                .insert_block(&block, language.chars().count() + 4);
+        }
+    }
+
+    pub fn insert_symbol(&mut self, index: usize) {
+        if let Some(symbol) = crate::panels::SYMBOLS.get(index) {
+            self.description
+                .insert_formula((symbol.text, symbol.caret, symbol.block));
+        }
+    }
+
     pub fn from_task(item: &cellix_wire::review::todos::Detail) -> Self {
         let mut title = TextBox::new(&item.text);
         // Read from its start: its end is what a box scrolled to the caret would show, and

@@ -6590,7 +6590,7 @@ them again, decoded for the new one. The server refuses a root that isn't a trac
 
 | Crate | Role |
 |---|---|
-| `cellix-core` | Buffers, undo, workspace, commands |
+| `cellix-core` | Buffers, undo, workspace, commands, Markdown tables and diagram templates |
 | `cellix-input` | Simple, Vim and Neovim modes |
 | `cellix-components` | Shared client components: console controls, Compass's views (`compass::view`), and the state route's replica and window (`state`), which lay out, draw and take input for a client that draws its own grid |
 | `cellix-render` | Layout, paint, tile cache, software rasterizer |
@@ -6796,6 +6796,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   original task or comment and saves the reviewed fields before dispatch. If the
   handoff fails after saving, the window closes the draft and reports the failure
   so a retry can use the saved task.
+  Task descriptions share the page’s table and formula panels. The window inserts
+  Markdown locally. Table source edits and diagram templates live in cellix-core
+  and remain available through cellix-doc. The terminal typesets the previews.
+  A window without a typesetter shows short symbol names. The client fills only
+  empty bitmap references from the server, preserving locally rendered previews.
+  The project picture chooser lists relative paths. Picking one in a task inserts
+  a link and puts the caret in the alt text. It never uploads the file.
 - Settings opens in a state window (1.37). The server sends the page open in that window as
   `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
   found on the machine, the person's agents, shortcuts and layouts, an install under way),

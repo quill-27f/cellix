@@ -48,6 +48,11 @@ pub struct Look<'a> {
 
 /// What lays out and draws Markdown on a card, as each client has it.
 pub trait Markdown: std::fmt::Debug {
+    /// A preview for a formula button. Clients without a typesetter use the symbol caption.
+    fn formula(&self, _words: &str, _em: u32) -> Option<cellix_render::Bitmap> {
+        None
+    }
+
     /// Whether words hold Markdown a page shows otherwise than as written.
     fn is_markdown(&self, words: &str) -> bool;
     /// `words` laid out `width` columns wide when set at `size` percent of the interface's.

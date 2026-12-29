@@ -14135,7 +14135,7 @@ impl App {
             Some(Item::Image(path, _, _)) if self.view.todo_under.is_some() => {
                 let link = self.relative(&path).replace(std::path::MAIN_SEPARATOR, "/");
                 if let Some(form) = self.view.todo_under.as_mut() {
-                    form.description.insert_block(&format!("![]({link})"), 2);
+                    form.insert_picture(&link);
                 }
             }
             Some(Item::Image(path, _, replacing)) => self.place_image(&path, replacing),
@@ -14716,7 +14716,7 @@ impl App {
                     if link {
                         form.description.make_link(name);
                     } else {
-                        form.description.insert_block(&format!("![]({name})"), 2);
+                        form.insert_picture(name);
                     }
                 }
                 Ok(())
@@ -30603,11 +30603,7 @@ impl App {
             // The description's heading menu: its lines' level, or a code block.
             MenuAction::Run(Command::Format(format)) if self.view.todo_under.is_some() => {
                 if let Some(form) = self.view.todo_under.as_mut() {
-                    match format {
-                        Format::Level(level) => form.description.set_level(level),
-                        Format::CodeBlock => form.description.fence(),
-                        other => form.description.format(other),
-                    }
+                    form.format_description(format);
                 }
             }
             MenuAction::Run(command) => self.run_here(command),
@@ -30779,11 +30775,8 @@ impl App {
                     Overlay::Prompt(Prompt::new("Image file", String::new(), action));
             }
             MenuAction::Diagram(index) if self.view.todo_under.is_some() => {
-                let (_, language, source) = cellix_doc::diagram::TEMPLATES[index];
                 if let Some(form) = self.view.todo_under.as_mut() {
-                    let block = format!("```{language}\n{source}\n```");
-                    form.description
-                        .insert_block(&block, language.chars().count() + 4);
+                    form.insert_diagram(index);
                 }
             }
             MenuAction::Diagram(index) => {
@@ -36192,7 +36185,11 @@ impl App {
                 self.view.overlay = Overlay::TablePicker(picker);
             }
             Tool::Math => {
-                self.view.overlay = Overlay::Math(MathPanel::new((x, 3), &*self.view.measure));
+                self.view.overlay = Overlay::Math(MathPanel::new(
+                    (x, 3),
+                    &*self.view.measure,
+                    &crate::card_page::Pages,
+                ));
             }
             Tool::Image => {
                 let items = vec![
@@ -36255,10 +36252,7 @@ impl App {
 
     fn insert_math(&mut self, index: usize) {
         if let Some(form) = self.view.todo_under.as_mut() {
-            if let Some(symbol) = SYMBOLS.get(index) {
-                let template = (symbol.text, symbol.caret, symbol.block);
-                form.description.insert_formula(template);
-            }
+            form.insert_symbol(index);
             return;
         }
         let area = self.focused_area();
@@ -36271,9 +36265,7 @@ impl App {
     fn insert_table(&mut self, (rows, columns): (usize, usize)) {
         if let Some(form) = self.view.todo_under.as_mut() {
             // Below the caret's line, its first heading selected to type over, as on a page.
-            let table = cellix_doc::table::new_table(rows, columns);
-            form.description.insert_block(&table, 2);
-            form.description.select_ahead("Column 1".len());
+            form.insert_table((rows, columns));
             return;
         }
         let area = self.focused_area();

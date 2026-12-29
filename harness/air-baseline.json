@@ -601,6 +601,71 @@
     "'▸ target' left of a line": 6,
     "'▸ target' right of a line": 4
   },
+  "171-state-task-diagram": {
+    "'Mind Map' right of a line": 0,
+    "'Pie' left of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "171-state-task-diagram-narrow": {
+    "'Pie' left of a line": 2,
+    "'Sav' left of a line": 0,
+    "'}' left of a line": 0
+  },
+  "171-state-task-formula": {
+    "'/// Returned when the queue is fu' left of a line": 4,
+    "'Owner' left of a line": 1,
+    "'Priority' left of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0,
+    "ink at 1984x832 above a line": 0
+  },
+  "171-state-task-formula-narrow": {
+    "'- S' left of a line": 0,
+    "'Dele' left of a line": 0,
+    "'N' left of a line": 0,
+    "'Prio' left of a line": 2,
+    "ink at 1088x1600 left of a line": 0,
+    "ink at 832x768 above a line": 0,
+    "ink at 96x768 left of a line": 3,
+    "ink at 96x960 left of a line": 0
+  },
+  "171-state-task-heading": {
+    "'Code Block' right of a line": 2,
+    "'Heading 3' left of a line": 2,
+    "'None' below a line": 0,
+    "'Text' right of a line": 0,
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "171-state-task-more": {
+    "'▾' left of a line": 1
+  },
+  "171-state-task-path": {
+    "'outrun its consumer.' right of a line": 2,
+    "'you' left of a line": 4,
+    "'☐#3 ! Swap the two liyou' left of a line": 4,
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "171-state-task-picture": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "171-state-task-picture-list": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "171-state-task-table": {
+    "'who answers for it; an' left of a line": 1,
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "171-state-task-table-narrow": {
+    "'Owner' left of a line": 0,
+    "'Priority' left of a line": 0,
+    "'▾' left of a line": 0
+  },
   "171-todo-dialog-heading-menu": {
     "', then by time' right of a line": 2,
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
@@ -2884,8 +2949,55 @@
     "'Claude Code (stand-in)' right of a line": 2,
     "'I will hand the review to a helper.' right of a line": 2
   },
+  "cells-171-state-task-diagram": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-171-state-task-diagram-narrow": {
+    "'The two lists disagree about ti' left of a line": 7
+  },
+  "cells-171-state-task-formula": {
+    "'/// Returned when the queue is fu' left of a line": 4,
+    "'\\frac{a}{b}' above a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-171-state-task-formula-narrow": {
+    "'- K' left of a line": 3,
+    "'- S Matr Case Alig Bino Hat' left of a line": 3,
+    "'The Frac sqrt x^n' left of a line": 4,
+    "'\\frac{a}{b}' above a line": 6
+  },
+  "cells-171-state-task-heading": {
+    "'isagree about tie order.' right of a line": 6,
+    "'st first' right of a line": 2,
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-171-state-task-path": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-171-state-task-picture": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-171-state-task-picture-list": {
+    "'☐#7 ▂ Write the rele' left of a line": 4,
+    "'✻' left of a line": 4
+  },
+  "cells-171-state-task-table": {
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' above a line": 6,
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' below a line": 6,
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' left of a line": 6,
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' right of a line": 4,
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-171-state-task-table-narrow": {
+    "'- Sort by name, then by [x][x][x][ ][ ][ ][ ][ ][ ][ ]' above a line": 6,
+    "'- Sort by name, then by [x][x][x][ ][ ][ ][ ][ ][ ][ ]' left of a line": 5,
+    "'- Sort by name, then by [x][x][x][ ][ ][ ][ ][ ][ ][ ]' right of a line": 5,
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' below a line": 6,
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' left of a line": 6,
+    "'[x][x][x][ ][ ][ ][ ][ ][ ][ ]' right of a line": 4
+  },
   "cells-171-todo-dialog-heading-menu": {
-    "'isagree about tie order.' right of a line": 3,
+    "'isagree about tie order.' right of a line": 6,
     "'st first' right of a line": 2,
     "'☐#6 ! Add the ex' left of a line": 4
   },
@@ -3586,8 +3698,7 @@
     "'The weights come from a softmax over similarity scores:' above a line": 6
   },
   "cells-47-math-panel": {
-    "'For a matrix A \\in \\mathbb{R}^ Tens Dire sub= |->' left of a line": 5,
-    "'The weights come from a softma sigm tau' above a line": 6,
+    "'The weights come from a softma sigm tau' above a line": 7,
     "'The weights come from a softma sigm tau' left of a line": 4,
     "'We study a model where each ou' left of a line": 4,
     "'to one, for inputs of n tokens Matr Case Alig Bino Hat' left of a line": 4,
@@ -3595,10 +3706,10 @@
   },
   "cells-48-table-picker": {
     "'1}^{n} \\exp\\left(q_i^\\top k_\\ell ›' right of a line": 2,
-    "'The weights come from a softmax o [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]' above a line": 6,
+    "'The weights come from a softmax o [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]' above a line": 7,
     "'The weights come from a softmax o [ ][ ][ ][ ][ ][ ][ ][ ][ ][ ]' left of a line": 4,
     "'We study a model where each outpu [x][x][x][x][x][x][x][ ][ ][ ] x_j and the weights sum' left of a line": 4,
-    "'We study a model where each outpu [x][x][x][x][x][x][x][ ][ ][ ] x_j and the weights sum' right of a line": 3,
+    "'We study a model where each outpu [x][x][x][x][x][x][x][ ][ ][ ] x_j and the weights sum' right of a line": 2,
     "'[x][x][x][x][x][x][x][ ][ ][ ]' above a line": 6,
     "'[x][x][x][x][x][x][x][ ][ ][ ]' below a line": 6,
     "'[x][x][x][x][x][x][x][ ][ ][ ]' left of a line": 6,

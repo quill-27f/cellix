@@ -2068,13 +2068,14 @@ impl Remote {
                 state.draw(&mut drawn, &self.measure);
                 // Where its status row's paint is once the pictures not held yet are gone.
                 let (from, to) = state.window.foot_paint();
-                let held = |paint: &cellix_render::Paint| match paint {
-                    cellix_render::Paint::Image { bitmap, .. } => {
-                        self.held.get(bitmap.id).is_some()
-                    }
-                    _ => true,
+                let kept = |end: usize| {
+                    drawn
+                        .paint
+                        .iter()
+                        .take(end)
+                        .filter(|p| self.held.will_draw(p))
+                        .count()
                 };
-                let kept = |end: usize| drawn.paint.iter().take(end).filter(|p| held(p)).count();
                 self.foot_paint.set((kept(from), kept(to)));
                 // Its pictures' pixels, sent once as bitmaps, as a frame's are.
                 self.held.fill(&mut drawn);

@@ -1,10 +1,12 @@
 //! Editing model: text buffers, selections, undo and the workspace tree.
 
 mod buffer;
+pub mod diagram;
 pub mod line_end;
 mod loading;
 pub mod pattern;
 mod selection;
+pub mod table;
 mod workspace;
 
 pub use buffer::{Buffer, ChangedOnDisk, History, OnDisk, content_hash};

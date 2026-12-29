@@ -268,6 +268,12 @@ impl Palette {
         self.open = Some(open);
     }
 
+    pub(super) fn choosing_picture(&self) -> bool {
+        self.open
+            .as_ref()
+            .is_some_and(|o| o.waiting.is_some() || o.pictures.is_some())
+    }
+
     pub(super) fn browse_pictures(&mut self, serial: u64) {
         self.open = Some(Open {
             files: None,
@@ -768,7 +774,7 @@ impl Window {
             };
             match key.key {
                 InputKey::Esc => self.palette.close(),
-                InputKey::Enter => out.extend(self.run_picked(replica)),
+                InputKey::Enter => out.extend(self.run_picked(replica, measure)),
                 _ => {
                     open.key(key);
                     self.quick_mode(replica);
@@ -798,7 +804,7 @@ impl Window {
             MouseKind::ScrollUp => open.wheel(-1),
             MouseKind::ScrollDown => open.wheel(1),
             MouseKind::Left => match open.press(screen, (x, y), measure) {
-                Pressed::Pick => return self.run_picked(replica),
+                Pressed::Pick => return self.run_picked(replica, measure),
                 Pressed::Stay => {}
                 Pressed::Outside => self.palette.close(),
             },
@@ -809,7 +815,7 @@ impl Window {
 
     /// Closes the palette and runs the command picked: what the window does itself at once,
     /// the rest as an action on the file in front.
-    fn run_picked(&mut self, replica: &mut Replica) -> Vec<Out> {
+    fn run_picked(&mut self, replica: &mut Replica, measure: &dyn Measure) -> Vec<Out> {
         if let Some(files) = self.palette.open.as_mut().and_then(|o| o.files.as_mut()) {
             files.enter = true;
             return Vec::new();
@@ -873,6 +879,10 @@ impl Window {
                 };
                 let name = pictures.files[index].clone();
                 self.palette.close();
+                if self.comments.todo.is_some() {
+                    self.todo_picture(&name, measure);
+                    return Vec::new();
+                }
                 return self.attach_project_picture(replica, name);
             }
         }
