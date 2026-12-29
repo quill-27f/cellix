@@ -249,3 +249,78 @@ pub enum Press {
     Toggle { id: String, version: u64 },
     Clear(Vec<(String, u64)>),
 }
+
+/// A window can open a new task or pick an existing row. The server
+/// remembers the original values and any acknowledged conflicts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Target {
+    New,
+    Child { id: String, version: u64 },
+    Existing { id: String, version: u64 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Edit {
+    Open(Target),
+    Save {
+        serial: u64,
+        title: String,
+        description: String,
+        priority: Priority,
+        owner: Option<(u64, String)>,
+    },
+    Cancel {
+        serial: u64,
+    },
+    RemoveRow {
+        id: String,
+        version: u64,
+    },
+    AskDelete {
+        serial: u64,
+    },
+    ConfirmDelete {
+        serial: u64,
+        asked: u64,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Removal {
+    Ask(u16),
+    Gone,
+    Deleted { number: u64, children: u16 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dialog {
+    pub serial: u64,
+    pub detail: Option<Detail>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Detail {
+    pub id: String,
+    pub number: u64,
+    pub text: String,
+    pub description: String,
+    pub priority: Priority,
+    pub owner: String,
+    pub at: u64,
+    pub comment: Option<CommentLink>,
+}
+
+impl From<&Item> for Detail {
+    fn from(item: &Item) -> Self {
+        Self {
+            id: item.id.clone(),
+            number: item.number,
+            text: item.text.clone(),
+            description: item.description.clone(),
+            priority: item.priority,
+            owner: item.owner.clone(),
+            at: item.at,
+            comment: item.comment.clone(),
+        }
+    }
+}

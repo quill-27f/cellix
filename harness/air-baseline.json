@@ -494,6 +494,14 @@
     "ink at 3648x1664 above a line": 4,
     "ink at 3744x1760 above a line": 3
   },
+  "164-state-todo-edit": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "164-state-todo-new": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
   "164-todo-dialog": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
@@ -512,9 +520,16 @@
   "167-todo-priorities-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
+  "168-state-todo-light": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
   "168-todo-dialog-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1,
     "'☐#6 ! Add the export' left of a line": 6
+  },
+  "169-state-todo-narrow": {
+    "'Save' left of a line": 0
   },
   "169-todo-dialog-narrow": {
     "'Delete' right of a line": 0,
@@ -523,6 +538,9 @@
   "170-pdf-page": {
     "'▸ target' left of a line": 6,
     "'▸ target' right of a line": 4
+  },
+  "170-state-todo-narrow-light": {
+    "'Save' left of a line": 0
   },
   "170-todo-dialog-narrow-light": {
     "'Delete' right of a line": 0,
@@ -546,6 +564,17 @@
     "'None' below a line": 0,
     "'Text' right of a line": 1,
     "'☐#6 ! Add the export' left of a line": 6
+  },
+  "172-state-todo-delete": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "172-state-todo-delete-light": {
+    "'☐#6 ! Add the export' left of a line": 6,
+    "'☐#7 ▂ Write the rele' left of a line": 0
+  },
+  "172-state-todo-delete-narrow": {
+    "'Keep it' left of a line": 0
   },
   "172-todo-delete-ask": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
@@ -2699,6 +2728,12 @@
     "'!An SVG works too' above a line": 6,
     "'!Training and validation loss{width=60%}' above a line": 6
   },
+  "cells-164-state-todo-edit": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-164-state-todo-new": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
   "cells-164-todo-dialog": {
     "'☐#6 Add the expo' left of a line": 4,
     "'☐#7 Write the re' left of a line": 4
@@ -2726,6 +2761,9 @@
     "'23▎' left of a line": 4,
     "'24▎/// Returned when the queue is full.' left of a line": 4,
     "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-168-state-todo-light": {
+    "'☐#7 ▂ Write the rele' left of a line": 4
   },
   "cells-169-todo-dialog-narrow": {
     "'23▎' left of a line": 4,
@@ -2774,6 +2812,17 @@
     "'Agent starts one.' right of a line": 1,
     "'Goes to an agent with its next prompt. Send to' right of a line": 2,
     "'This count needs its source.' right of a line": 1
+  },
+  "cells-172-state-todo-delete": {
+    "'[Keep it]' above a line": 4,
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-172-state-todo-delete-light": {
+    "'[Keep it]' above a line": 4,
+    "'☐#7 ▂ Write the rele' left of a line": 4
+  },
+  "cells-172-state-todo-delete-narrow": {
+    "'[Keep it]' above a line": 4
   },
   "cells-172-todo-delete-ask": {
     "'[Keep it]' above a line": 4,
@@ -3953,6 +4002,13 @@
     "'We study a model where each output is y_i = \\sum_{j}' above a line": 4,
     "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
     "'cost claim can't be judged.' right of a line": 2
+  },
+  "cells-50-state-todo-priority": {
+    "'against https://example.com/map' above a line": 7,
+    "'against https://example.com/map' right of a line": 2,
+    "'e.' right of a line": 2,
+    "'ed' right of a line": 2,
+    "'t with its next prompt. Send to' right of a line": 2
   },
   "cells-51-agent-copilot-asks": {
     "'The weights come from a softmax over similarity' above a line": 6

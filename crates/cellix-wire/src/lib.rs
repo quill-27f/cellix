@@ -112,7 +112,8 @@ pub const MAJOR: u16 = 1;
 /// 1.93 lets a window choose a project command and answer its own rerun question.
 /// 1.94 lets each window list and open the server's recent folders and files.
 /// 1.95 follows the workspace's To-dos in the windows that have the list open.
-pub const MINOR: u16 = 95;
+/// 1.96 opens a To-do dialog and saves just the fields the person edited.
+pub const MINOR: u16 = 96;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

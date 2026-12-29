@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1001 if CELLS else 1025
+SCENES_IN_ALL = 1009 if CELLS else 1033
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7420,6 +7420,19 @@ with scene_home.tour_root(binary) as made:
     # keyboard on Delete, four Tabs on from the title.
     # Half a row up: the foot's buttons are drawn lifted off the row their words are in.
     ask = [["click", *ON("Delete", 2, -0.5)], ["until", "Keep it"], ["wait", 0.4]]
+    seed_priorities()
+    for name, steps, extra in [
+        ("164-state-todo-edit", open_dialog, {}),
+        ("164-state-todo-new", [*state_todos, ["click", *ON("Add a To-do",3)], ["until", "New To-do"]], {}),
+        ("168-state-todo-light", open_dialog, {"background":"eff1f5"}),
+        ("169-state-todo-narrow", open_dialog, {"size":"58x34"}),
+        ("170-state-todo-narrow-light", open_dialog, {"size":"58x34","background":"eff1f5"}),
+        ("172-state-todo-delete", [*open_dialog,*ask], {}),
+        ("172-state-todo-delete-light", [*open_dialog,*ask], {"background":"eff1f5"}),
+        ("172-state-todo-delete-narrow", [*open_dialog,*ask], {"size":"58x34"}),
+    ]:
+        seed_priorities()
+        shoot(name, [*steps, ["wait",0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE":"on"}, **extra)
     seed_priorities()
     shoot("172-todo-delete-ask", [*open_dialog, *ask], CODE_FILE, cellix=True)
     seed_priorities()

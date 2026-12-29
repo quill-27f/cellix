@@ -792,6 +792,7 @@ impl Window {
         }
         self.take_starters(replica, applied);
         self.todos.take(applied);
+        self.take_todo_dialog(applied);
         self.take_picker_list(replica, applied);
         self.take_quick(replica, applied);
         self.go(replica);
@@ -1398,6 +1399,7 @@ impl Window {
         self.starter_menu(measure, !floats);
         self.comment_agent_menu(measure);
         self.remote_menu(measure);
+        self.todos.deletion_drawn = self.deleting_todo();
         self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
         let mut popup_theme = theme;

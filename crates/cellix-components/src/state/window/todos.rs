@@ -3,7 +3,7 @@
 use super::{Applied, Out, QUESTION_WAIT, Replica, Window};
 use crate::todos::{Button, Hit, RowDrawn, RowSeen, View};
 use cellix_render::{Grid, Measure, Rect};
-use cellix_wire::review::todos::{Item, Press, effective_states};
+use cellix_wire::review::todos::{Edit, Item, Press, Target, effective_states};
 use cellix_wire::state::{Action, SHELL, TODOS_SINCE};
 use cellix_wire::{Input, Key, MouseKind};
 use std::collections::HashMap;
@@ -15,6 +15,8 @@ type Versions = Arc<HashMap<String, u64>>;
 #[derive(Default, Debug)]
 pub(super) struct Panel {
     pub shown: bool,
+    pub deletion_drawn: Option<u64>,
+    pub deletion_visible: Option<u64>,
     watching: bool,
     loaded: bool,
     view: View,
@@ -159,11 +161,13 @@ impl Panel {
     }
 
     pub fn unseen(&mut self) {
+        self.deletion_visible = None;
         self.visible.clear();
         self.displayed = Versions::default();
     }
 
     pub fn presented(&mut self, now: Instant) {
+        self.deletion_visible = self.deletion_drawn;
         self.displayed = self.painted.clone();
         self.visible = self
             .drawn
@@ -257,6 +261,7 @@ impl Window {
         }
         let area = self.layout().tree?;
         if matches!(input, Input::Key { key: Key::Esc, .. })
+            && self.compact()
             && !self.side.focused
             && self.over().is_none()
         {
@@ -298,6 +303,27 @@ impl Window {
                 }
             };
             match hit {
+                Hit::Remove { at } if replica.minor >= cellix_wire::state::TODO_DIALOG_SINCE => {
+                    let id = panel.view.items[at].id.clone();
+                    let version = panel.displayed[&id];
+                    out = self.act_on(
+                        replica,
+                        SHELL,
+                        Action::EditTodo(Edit::RemoveRow { id, version }),
+                    );
+                }
+                Hit::Add => out = self.begin_todo(replica, Target::New),
+                Hit::Words { at } | Hit::AddChild { at } => {
+                    let id = panel.view.items[at].id.clone();
+                    let version = panel.displayed[&id];
+                    let target = if matches!(hit, Hit::AddChild { .. }) {
+                        panel.view.unfold(&id);
+                        Target::Child { id, version }
+                    } else {
+                        Target::Existing { id, version }
+                    };
+                    out = self.begin_todo(replica, target);
+                }
                 Hit::Fold => panel.view.done_open = !panel.view.done_open,
                 Hit::ChildFold { at } => {
                     let id = &panel.view.items[at].id;

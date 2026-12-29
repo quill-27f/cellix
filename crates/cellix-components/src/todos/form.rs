@@ -78,6 +78,7 @@ pub struct TodoForm {
     pub opened_priority: Priority,
     /// Who answers for it: "you", or the agent's name.
     pub owner: String,
+    pub opened_owner: String,
     /// When it was made, in milliseconds since the epoch, which the header shows and nothing
     /// changes: none for a new one, or one whose log never said.
     pub created: Option<u64>,
@@ -153,6 +154,42 @@ pub fn its_sub_tasks(children: usize) -> String {
 }
 
 impl TodoForm {
+    pub fn from_task(item: &cellix_wire::review::todos::Detail) -> Self {
+        let mut title = TextBox::new(&item.text);
+        // Read from its start: its end is what a box scrolled to the caret would show, and
+        // the start is what a long name is read from.
+        title.set_caret(0);
+        Self {
+            id: Some(item.id.clone()),
+            number: Some(item.number),
+            parent: None,
+            title,
+            description: {
+                // From the top, as the title is: a description is read from its start, and
+                // the caret at its end showed only its last rows.
+                let mut description = TextBox::new(&item.description);
+                description.set_caret(0);
+                description
+            },
+            opened_title: item.text.clone(),
+            opened_description: item.description.clone(),
+            priority: item.priority,
+            opened_priority: item.priority,
+            owner: item.owner.clone(),
+            opened_owner: item.owner.clone(),
+            // A time before 2001 is one the log never really said, as a test's 1, 2, 3.
+            created: Some(item.at).filter(|at| *at >= 1_000_000_000_000),
+            comment: item.comment.clone(),
+            field: 0,
+            error: None,
+            confirmed: [None, None],
+            tool: 0,
+            // Seen at its start, where it opens: the box follows the caret only once it moves.
+            description_seen: (0, item.description.len()),
+            ..TodoForm::default()
+        }
+    }
+
     /// Seed the editable form without writing anything to the project.
     pub fn from_comment(thread: &cellix_wire::review::threads::Thread) -> Self {
         let title: String = thread
@@ -199,7 +236,7 @@ pub enum Intent {
     Stay,
     Press(Foot),
     Tool(toolbar::Tool),
-    Owner((u16, u16)),
+    Owner { at: (u16, u16), drop: f32 },
 }
 
 impl Layout<'_> {
@@ -408,7 +445,18 @@ impl Layout<'_> {
         }
         let owner = self.todo_form_owner(form);
         if owner.contains(x, y) {
-            return Intent::Owner((owner.x, owner.y + 1));
+            // Align with the painted field, which moves up with the
+            // dialog's words. Cells use the next whole row.
+            let (lift, _) = self.todo_form_lifts();
+            let gap = self
+                .measure
+                .cell_pixels()
+                .map_or(0.0, |(_, h)| measures::LINE_AIR / h.max(1) as f32);
+            let below = 1.0 - lift + gap;
+            return Intent::Owner {
+                at: (owner.x, owner.y + u16::from(below >= 1.0)),
+                drop: below.fract(),
+            };
         }
         for (rect, priority) in self.todo_form_priorities(form) {
             if rect.contains(x, y) {
@@ -763,6 +811,23 @@ impl Layout<'_> {
     }
 
     pub fn draw_todo_form(&self, grid: &mut Grid, form: &TodoForm) {
+        if self.measure.in_cells() && self.theme.is_light() {
+            let theme = Theme {
+                popup: self.theme.popup_ground(true),
+                ..*self.theme
+            };
+            Layout {
+                theme: &theme,
+                give: self.give.clone(),
+                ..*self
+            }
+            .draw_dialog(grid, form);
+        } else {
+            self.draw_dialog(grid, form);
+        }
+    }
+
+    fn draw_dialog(&self, grid: &mut Grid, form: &TodoForm) {
         let theme = self.theme;
         let area = self.todo_form_area(form);
         // Only a focused field in the dialog may put a caret on this grid.
@@ -881,7 +946,11 @@ impl Layout<'_> {
         let chevron = field.right().saturating_sub(2);
         let style = Style {
             fg: theme.popup_dim,
-            bg: theme.input,
+            bg: if self.measure.in_cells() && chevron < grid.width() && field.y < grid.height() {
+                grid.cell(chevron, field.y).style.bg
+            } else {
+                theme.input
+            },
             ..base
         };
         grid.small_glyph(
@@ -1338,6 +1407,28 @@ mod tests {
     use super::*;
     use cellix_render::CellMeasure;
     use cellix_wire::review::threads::Thread;
+
+    #[test]
+    fn a_light_cell_task_dialog_separates_its_fields_and_the_page() {
+        let theme = Theme::named(Some("light"));
+        let layout = Layout {
+            size: (58, 34),
+            pointer: None,
+            measure: &CellMeasure,
+            theme: &theme,
+            give: None,
+        };
+        let mut grid = Grid::new(58, 34, theme.text);
+        let form = TodoForm::default();
+        layout.draw_todo_form(&mut grid, &form);
+        let owner = layout.todo_form_owner(&form);
+        let area = layout.todo_form_area(&form);
+        let ground = grid.cell(area.x + 1, owner.y).style.bg;
+        assert_ne!(ground, theme.text.bg);
+        let fill = grid.cell(owner.x + 2, owner.y).style.bg;
+        assert_ne!(fill, ground);
+        assert_eq!(grid.cell(owner.right() - 2, owner.y).style.bg, fill);
+    }
 
     #[test]
     fn a_linked_to_do_starts_with_an_editable_title_and_quote_and_keeps_its_comment() {

@@ -84,7 +84,7 @@ fn state_todo_updates_only_the_changed_row_and_only_for_a_watching_window() {
     settle(&mut core, &mut [&mut a, &mut b]);
     assert!(text_of(&a.grid).contains("Hide 1 done"));
     assert!(text_of(&b.grid).contains("Show 1 done"));
-    a.key(Key::Esc, false);
+    choose(&mut a, "Toggle Sidebar");
     settle(&mut core, &mut [&mut a, &mut b]);
     add(root, "Incoming", None);
     core.step_in_window(std::time::Instant::now(), true);
@@ -186,4 +186,129 @@ fn state_todo_subscriptions_require_a_matching_peer() {
             .last()
             .is_some_and(|r| r.outcome == Outcome::Rejected)
     );
+}
+
+#[test]
+fn state_todo_delete_requires_a_visible_answer_and_the_same_children() {
+    let (dir, mut core) = two_files();
+    let root = dir.path();
+    let id = add(root, "Ship", None);
+    add(root, "Sign", Some(&id));
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a]);
+    press_word(&mut a, "Ship");
+    settle(&mut core, &mut [&mut a]);
+    a.hold_picture = true;
+    press_word(&mut a, "Delete");
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("Keep it"), "{}", text_of(&a.grid));
+    a.key(Key::Home, false);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(todos::list(root).len(), 2);
+    a.hold_picture = false;
+    settle(&mut core, &mut [&mut a]);
+    // The total is the same, but the actual child changed.
+    let old = todos::list(root)[1].id.clone();
+    todos::remove(root, &old).unwrap();
+    add(root, "Publish", Some(&id));
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(todos::list(root).len(), 2);
+    assert!(
+        a.state
+            .window
+            .todo_form()
+            .is_some_and(|form| form.error.as_deref().is_some_and(|e| e.contains("changed")))
+    );
+    press_word(&mut a, "Delete");
+    settle(&mut core, &mut [&mut a]);
+    a.key(Key::Home, false);
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(todos::list(root).is_empty());
+}
+
+#[test]
+fn state_todo_drafts_and_conflict_confirmations_belong_to_one_window() {
+    let (dir, mut core) = two_files();
+    let root = dir.path();
+    add(root, "Release", None);
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    let mut b = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&mut a, &mut b] {
+        choose(client, "Show To-dos");
+        settle(&mut core, &mut [client]);
+        press_word(client, "Release");
+        settle(&mut core, &mut [client]);
+    }
+    a.typed("Draft ");
+    b.typed("Ready ");
+    b.key(Key::Enter, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(todos::list(root)[0].text, "Ready Release");
+    assert!(b.state.window.todo_form().is_none());
+    assert_eq!(
+        a.state.window.todo_form().unwrap().title.text(),
+        "Draft Release"
+    );
+    a.key(Key::Enter, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.state
+            .window
+            .todo_form()
+            .unwrap()
+            .error
+            .as_deref()
+            .is_some_and(|message| message.contains("Ready Release"))
+    );
+    assert_eq!(todos::list(root)[0].text, "Ready Release");
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(todos::list(root)[0].text, "Ready Release");
+    assert!(a.state.window.todo_form().is_none());
+}
+
+#[test]
+fn state_todo_replaying_a_saved_or_cancelled_dialog_cannot_add_another_task() {
+    use cellix_wire::review::todos::{Edit, Priority};
+    let (dir, mut core) = two_files();
+    let root = dir.path();
+    add(root, "Release", None);
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    let mut b = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for save in [false, true] {
+        press_word(&mut a, "Add a To-do");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let serial = a.state.replica.through;
+        let replay = Action::EditTodo(Edit::Save {
+            serial,
+            title: "Duplicate".into(),
+            description: String::new(),
+            priority: Priority::None,
+            owner: None,
+        });
+        action(&mut b, SHELL, replay.clone());
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_eq!(todos::list(root).len(), 1);
+        a.typed("Run checks");
+        if save {
+            a.key(Key::Enter, true);
+        } else {
+            a.key(Key::Esc, false);
+        }
+        settle(&mut core, &mut [&mut a, &mut b]);
+        action(&mut a, SHELL, replay);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let list = todos::list(root);
+        assert_eq!(list.len(), if save { 2 } else { 1 });
+        assert!(list.iter().all(|i| i.text != "Duplicate"));
+    }
 }

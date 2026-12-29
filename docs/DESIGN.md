@@ -6780,6 +6780,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   descriptions and linked discussions. A checkbox names the version that reached the screen.
   Changes to children also renew their parent’s version. Clear done names only the finished
   groups in the fold the window showed. The server checks the log again before writing.
+  On wire 1.96 opening a row fetches its description and discussion link. Each window keeps
+  its draft. The server keeps the original fields and any conflicts the person has seen for
+  that dialog. Saving merges changes to separate fields, including reassignment. Deleting a
+  parent requires an answer to a displayed question and rechecks the entire group.
 - Settings opens in a state window (1.37). The server sends the page open in that window as
   `Object::Settings`/`Change::Settings` (`cellix_wire::settings::Shown`: the values, what was
   found on the machine, the person's agents, shortcuts and layouts, an install under way),

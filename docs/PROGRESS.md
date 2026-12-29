@@ -11195,3 +11195,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - App tests now use the visible sidebar’s position, folds and clock. The external-write regression drives the server tick because calling the log reader directly bypassed notification. All 47 frame To-dos tests and 12 of 14 targeted state tests passed. The two remaining cases reach the child dialog (#454) and Show Outline (#461).
 - Reviewed 11 pixel and 11 cell scenes. Increased the padding after the fold arrow and tinted the light cell tooltip to distinguish it from the sidebar. Three frame minimap markers kept their measured distance and changed only their detected text. Updated those baseline labels and rechecked.
 - Next for #454 are the task dialog, linked discussion, explicit Give and description pickers. Release hand checks remain ahead.
+
+## 2026-12-29 · Task dialogs and concurrent edits (#454, in progress)
+
+- Wire 1.96 opens one task’s details on demand. Create, add a child, edit, retry and delete share the task form. A save preserves an untouched owner and asks before overwriting competing text. A delete checks both the displayed question and the children. Replaying a closed dialog cannot add a second task.
+- All 19 focused state tests passed. The wider state To-dos run passed 26 of 48. Some tests still operate on the frame overlay directly. The keyboard picker, row menu, Give, description pickers and Outline (#461) need further work. Keep the task open.
+- Reviewed 8 state and 17 existing pixel scenes and 12 final cell scenes. Tinted the light cell dialog, fixed the Owner chevron and moved its menu closer to the field. The spacing marks were background text under a dialog (#221), rounded corners and intentional underlines.
+- Next are opening tasks by keyboard and following their linked discussions. Release hand checks remain ahead.

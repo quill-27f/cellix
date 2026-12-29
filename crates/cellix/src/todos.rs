@@ -129,6 +129,8 @@ pub(crate) struct Subscription {
     open: bool,
     generation: Option<u64>,
     sent: Vec<Row>,
+    dialog: Option<(u64, form::TodoForm)>,
+    deletion: Option<(u64, Vec<store::Item>)>,
 }
 
 impl Subscription {
@@ -192,6 +194,171 @@ impl Subscription {
             remove: (was.len() - first - tail) as u32,
             rows: now[first..now.len() - tail].to_vec(),
         }))
+    }
+
+    /// Opening a dialog takes a copy of the fields from disk, including the
+    /// description that the list never sends. Only this connection can save it.
+    pub(crate) fn edit(
+        &mut self,
+        app: &mut crate::app::App,
+        serial: u64,
+        edit: cellix_wire::review::todos::Edit,
+    ) -> Result<Option<Change>, String> {
+        use cellix_components::field::TextBox;
+        use cellix_wire::review::todos::{Detail, Dialog, Edit, Target};
+        let stale = "Open the to-do again. The list or the dialog changed.";
+        let root = app.workspace.root().to_path_buf();
+        match edit {
+            Edit::Open(target) => {
+                self.dialog = None;
+                self.deletion = None;
+                if !self.open || self.generation.is_none() {
+                    return Err(stale.into());
+                }
+                app.todos.reload(&root);
+                let mut form = form::TodoForm {
+                    owner: store::YOU.into(),
+                    ..Default::default()
+                };
+                let detail = match &target {
+                    Target::New => None,
+                    Target::Child { id, version } | Target::Existing { id, version } => {
+                        let current = self.rows(&app.todos);
+                        let at = current
+                            .iter()
+                            .position(|row| &row.id == id && row.version == *version)
+                            .ok_or(stale)?;
+                        if !self.sent.contains(&current[at]) {
+                            return Err(stale.into());
+                        }
+                        let item = &app.todos.items[at];
+                        if matches!(target, Target::Child { .. }) {
+                            if item.parent.is_some() {
+                                return Err("Only a top-level to-do can have sub-tasks".into());
+                            }
+                            form.parent = Some(id.clone());
+                            None
+                        } else {
+                            let detail = Detail::from(item);
+                            form = form::TodoForm::from_task(&detail);
+                            Some(detail)
+                        }
+                    }
+                };
+                self.dialog = Some((serial, form));
+                Ok(Some(Change::TodoDialog(Box::new(Dialog {
+                    serial,
+                    detail,
+                }))))
+            }
+            Edit::Save {
+                serial: asked,
+                title,
+                description,
+                priority,
+                owner,
+            } => {
+                let (_, form) = self
+                    .dialog
+                    .as_mut()
+                    .filter(|(s, _)| *s == asked)
+                    .ok_or(stale)?;
+                if title.trim().is_empty() || title.contains(['\n', '\r']) {
+                    return Err("Name the to-do on one line".into());
+                }
+                if title.len() + description.len() > 1024 * 1024 {
+                    return Err("Use up to 1 MiB for the to-do".into());
+                }
+                form.owner = match owner {
+                    None => form.opened_owner.clone(),
+                    Some((0, name)) if name == store::YOU => name,
+                    Some(agent) => app.checked_todo_owner(Some(agent))?,
+                };
+                form.title = TextBox::new(title);
+                form.description = TextBox::new(description);
+                form.priority = priority;
+                if app.write_todo_form(form).is_none() {
+                    return Err(form
+                        .error
+                        .take()
+                        .unwrap_or_else(|| "Could not save the to-do".into()));
+                }
+                self.dialog = None;
+                self.deletion = None;
+                Ok(None)
+            }
+            Edit::RemoveRow { id, version } => {
+                if !self.open || self.dialog.is_some() {
+                    return Err(stale.into());
+                }
+                app.todos.reload(&root);
+                let current = self.rows(&app.todos);
+                let row = current
+                    .iter()
+                    .find(|r| r.id == id && r.version == version)
+                    .ok_or(stale)?;
+                if !self.sent.contains(row) {
+                    return Err(stale.into());
+                }
+                store::remove(&root, &id)
+                    .map_err(|why| format!("Could not remove the to-do: {why}"))?;
+                app.todos.reload(&root);
+                Ok(None)
+            }
+            Edit::AskDelete { serial: opened } | Edit::ConfirmDelete { serial: opened, .. } => {
+                use cellix_wire::review::todos::Removal;
+                let id = self
+                    .dialog
+                    .as_ref()
+                    .filter(|(s, _)| *s == opened)
+                    .and_then(|(_, f)| f.id.as_deref())
+                    .ok_or(stale)?;
+                app.todos.reload(&root);
+                let Some(item) = app.todos.items.iter().find(|t| t.id == id) else {
+                    self.dialog = None;
+                    self.deletion = None;
+                    return Ok(Some(Change::TodoRemoval(serial, Removal::Gone)));
+                };
+                let group: Vec<_> = app
+                    .todos
+                    .items
+                    .iter()
+                    .filter(|t| t.id == id || t.parent.as_deref() == Some(id))
+                    .cloned()
+                    .collect();
+                let children = u16::try_from(group.len() - 1)
+                    .map_err(|_| "Too many sub-tasks to delete together")?;
+                let result = if let Edit::ConfirmDelete { asked, .. } = edit {
+                    if !self
+                        .deletion
+                        .take()
+                        .is_some_and(|(question, was)| question == asked && was == group)
+                    {
+                        return Err(
+                            "The to-do or its sub-tasks changed. Review them before deleting."
+                                .into(),
+                        );
+                    }
+                    let number = item.number;
+                    store::remove(&root, id)
+                        .map_err(|why| format!("Could not remove the to-do: {why}"))?;
+                    app.todos.reload(&root);
+                    self.dialog = None;
+                    Removal::Deleted { number, children }
+                } else {
+                    self.deletion = Some((serial, group));
+                    Removal::Ask(children)
+                };
+                Ok(Some(Change::TodoRemoval(serial, result)))
+            }
+            Edit::Cancel { serial: asked } => {
+                if self.dialog.as_ref().is_some_and(|(s, _)| *s == asked) {
+                    self.deletion = None;
+                    self.dialog = None;
+                }
+                Ok(None)
+            }
+        }
     }
 
     pub(crate) fn press(&mut self, app: &mut crate::app::App, press: Press) -> Result<(), String> {

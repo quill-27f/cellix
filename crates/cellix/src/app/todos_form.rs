@@ -21,38 +21,7 @@ impl App {
         let Some(item) = self.todos.items.get(at) else {
             return;
         };
-        let mut title = TextBox::new(&item.text);
-        // Read from its start: its end is what a box scrolled to the caret would show, and
-        // the start is what a long name is read from.
-        title.set_caret(0);
-        self.view.overlay = Overlay::TodoForm(TodoForm {
-            id: Some(item.id.clone()),
-            number: Some(item.number),
-            parent: None,
-            title,
-            description: {
-                // From the top, as the title is: a description is read from its start, and
-                // the caret at its end showed only its last rows.
-                let mut description = TextBox::new(&item.description);
-                description.set_caret(0);
-                description
-            },
-            opened_title: item.text.clone(),
-            opened_description: item.description.clone(),
-            priority: item.priority,
-            opened_priority: item.priority,
-            owner: item.owner.clone(),
-            // A time before 2001 is one the log never really said, as a test's 1, 2, 3.
-            created: Some(item.at).filter(|at| *at >= 1_000_000_000_000),
-            comment: item.comment.clone(),
-            field: 0,
-            error: None,
-            confirmed: [None, None],
-            tool: 0,
-            // Seen at its start, where it opens: the box follows the caret only once it moves.
-            description_seen: (0, item.description.len()),
-            ..TodoForm::default()
-        });
+        self.view.overlay = Overlay::TodoForm(TodoForm::from_task(&item.into()));
     }
 
     /// Lists the to-dos to open one: the keyboard's way to a title and its owner the sidebar
@@ -120,6 +89,25 @@ impl App {
         if title.len() + description.len() > 1024 * 1024 {
             return Err("Use up to 1 MiB for the to-do".into());
         }
+        let owner = self.checked_todo_owner(owner)?;
+        self.add_todo_record(store::New {
+            text: title,
+            owner: &owner,
+            source: store::YOU,
+            parent: None,
+            active: "",
+            description: description.trim_end(),
+            comment: Some(link),
+            priority,
+        })
+        .map(|_| ())
+    }
+
+    pub(crate) fn checked_todo_owner(
+        &self,
+        owner: Option<(u64, String)>,
+    ) -> Result<String, String> {
+        use cellix_review::todos as store;
         let owner = if let Some((serial, name)) = owner {
             self.dock
                 .sessions
@@ -133,17 +121,7 @@ impl App {
         } else {
             store::YOU.to_string()
         };
-        self.add_todo_record(store::New {
-            text: title,
-            owner: &owner,
-            source: store::YOU,
-            parent: None,
-            active: "",
-            description: description.trim_end(),
-            comment: Some(link),
-            priority,
-        })
-        .map(|_| ())
+        Ok(owner)
     }
 
     fn add_todo_record(&mut self, record: cellix_review::todos::New<'_>) -> Result<String, String> {
@@ -500,12 +478,24 @@ impl App {
     /// Writes what the dialog holds and closes it, giving the to-do's id; what went wrong
     /// keeps it open, saying so, and gives none.
     fn store_todo_form(&mut self, mut form: TodoForm) -> Option<String> {
+        let result = self.write_todo_form(&mut form);
+        self.view.overlay = if result.is_some() {
+            Overlay::None
+        } else {
+            Overlay::TodoForm(form)
+        };
+        result
+    }
+
+    /// The caller owns the dialog. Keep the conflict values on it for
+    /// another explicit Save without touching any other window's overlay.
+    pub(crate) fn write_todo_form(&mut self, form: &mut TodoForm) -> Option<String> {
+        form.error = None;
         use cellix_review::todos as store;
         let title = form.title.text().trim().to_string();
         let description = form.description.text().trim_end().to_string();
         if title.is_empty() {
             form.error = Some("Name the to-do".to_string());
-            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
         let root = self.workspace.root().to_path_buf();
@@ -527,17 +517,7 @@ impl App {
                 comment: form.comment.clone(),
                 priority: form.priority,
             });
-            return match result {
-                Ok(id) => {
-                    self.view.overlay = Overlay::None;
-                    Some(id)
-                }
-                Err(e) => {
-                    form.error = Some(e);
-                    self.view.overlay = Overlay::TodoForm(form);
-                    None
-                }
-            };
+            return result.map_err(|why| form.error = Some(why)).ok();
         };
         // What the log holds now, read afresh: an agent may have renamed or removed it since
         // the list was drawn. Removed, it says so and keeps these words to copy; changed on
@@ -546,7 +526,6 @@ impl App {
         let Some(item) = items.iter().find(|item| item.id == id).cloned() else {
             form.error =
                 Some("That to-do was removed meanwhile. Its words are kept here to copy.".into());
-            self.view.overlay = Overlay::TodoForm(form);
             return None;
         };
         let edited_title = title != form.opened_title;
@@ -563,14 +542,12 @@ impl App {
                 item.text
             ));
             form.confirmed[0] = Some(item.text.clone());
-            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
         if description_changed && form.confirmed[1].as_deref() != Some(item.description.as_str()) {
             form.error =
                 Some("Its description changed meanwhile. Save again to keep yours.".to_string());
             form.confirmed[1] = Some(item.description.clone());
-            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
         let mut result = Ok(());
@@ -591,15 +568,13 @@ impl App {
         } else {
             item.owner.trim()
         };
-        if result.is_ok() && owner != logged {
+        if result.is_ok() && owner != logged && form.owner != form.opened_owner {
             result = store::own(&root, &id, &owner);
         }
         if let Err(e) = result {
             form.error = Some(format!("Could not save the to-do: {e}"));
-            self.view.overlay = Overlay::TodoForm(form);
             return None;
         }
-        self.view.overlay = Overlay::None;
         self.todos.reload(&root);
         Some(id)
     }
@@ -609,10 +584,16 @@ impl App {
             Intent::Stay => self.view.overlay = Overlay::TodoForm(form),
             Intent::Tool(tool) => self.todo_form_tool(form, tool),
             Intent::Press(foot) => self.todo_form_press(form, foot),
-            Intent::Owner(at) => {
+            Intent::Owner { at, drop } => {
                 let items = self.owner_items();
                 self.view.todo_under = Some(form);
                 self.show_menu(at, items);
+                if let Overlay::Menu(menu) = &mut self.view.overlay
+                    && menu.top() == at.1
+                {
+                    let screen = Rect::new(0, 0, self.view.size.0, self.view.size.1);
+                    menu.level(drop, &*self.view.measure, screen);
+                }
             }
         }
     }

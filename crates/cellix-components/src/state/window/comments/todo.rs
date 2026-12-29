@@ -7,15 +7,22 @@ use crate::todos::form::{self, Foot, Intent, Layout, TodoForm};
 use crate::toolbar::{self, Bar, Tool};
 use cellix_input::{Command, Format};
 use cellix_wire::review::todos::YOU;
-use cellix_wire::state::{Outcome, Reply};
+use cellix_wire::review::todos::{Edit, Target};
+use cellix_wire::state::{Action, Outcome, Reply, SHELL, TODO_DIALOG_SINCE};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Source {
+    Comment { id: u32, revision: u64 },
+    Sidebar { serial: u64, loading: bool },
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Linked {
     pub(in crate::state::window) form: TodoForm,
     pub(in crate::state::window) owner: Option<u64>,
-    id: u32,
-    revision: u64,
+    source: Source,
     pending: Option<u64>,
+    asked: Option<u64>,
     stale: bool,
     prompt: Option<(Tool, TextBox)>,
 }
@@ -25,9 +32,12 @@ impl Linked {
         Self {
             form: TodoForm::from_comment(&card.thread),
             owner: None,
-            id: card.thread.id,
-            revision: card.revision,
+            source: Source::Comment {
+                id: card.thread.id,
+                revision: card.revision,
+            },
             pending: None,
+            asked: None,
             stale: false,
             prompt: None,
         }
@@ -39,7 +49,12 @@ impl Linked {
             if self.pending.take().is_some() {
                 "Connection lost. Check To-dos before adding this again."
             } else {
-                "Reconnected. Copy your draft and reopen the comment."
+                match self.source {
+                    Source::Sidebar { .. } => "Reconnected. Copy your draft and reopen the to-do.",
+                    Source::Comment { .. } => {
+                        "Reconnected. Copy your draft and reopen the comment."
+                    }
+                }
             }
             .into(),
         );
@@ -136,6 +151,162 @@ impl Linked {
 }
 
 impl Window {
+    pub fn todo_form(&self) -> Option<&TodoForm> {
+        self.comments.todo.as_ref().map(|t| &t.form)
+    }
+
+    pub(in crate::state::window) fn begin_todo(
+        &mut self,
+        replica: &Replica,
+        target: Target,
+    ) -> Vec<Out> {
+        if replica.minor < TODO_DIALOG_SINCE {
+            self.said = Some("Update the server to edit to-dos".into());
+            return Vec::new();
+        }
+        let parent = match &target {
+            Target::Child { id, .. } => Some(id.clone()),
+            _ => None,
+        };
+        let loading = matches!(target, Target::Existing { .. });
+        let out = self.act_on(replica, SHELL, Action::EditTodo(Edit::Open(target)));
+        self.comments.todo = Some(Box::new(Linked {
+            form: TodoForm {
+                parent,
+                owner: YOU.into(),
+                ..Default::default()
+            },
+            source: Source::Sidebar {
+                serial: self.serial,
+                loading,
+            },
+            owner: None,
+            pending: None,
+            asked: None,
+            stale: false,
+            prompt: None,
+        }));
+        out
+    }
+
+    pub(in crate::state::window) fn take_todo_dialog(&mut self, applied: &super::super::Applied) {
+        let Some(todo) = self.comments.todo.as_mut() else {
+            return;
+        };
+        let Source::Sidebar { serial, loading } = todo.source else {
+            return;
+        };
+        if applied.snapshot && !todo.stale {
+            if loading {
+                self.comments.todo = None;
+            } else {
+                **todo = todo.clone().disconnected();
+            }
+            return;
+        }
+        if let Some((request, result)) = applied
+            .todo_removal
+            .as_ref()
+            .filter(|(request, _)| todo.pending == Some(*request))
+        {
+            use cellix_wire::review::todos::Removal;
+            todo.pending = None;
+            match result {
+                Removal::Ask(children) => {
+                    todo.asked = Some(*request);
+                    todo.form.asking = Some(*children);
+                    todo.form.error = None;
+                    todo.form.field = form::FOOT;
+                    todo.form.button = 1;
+                }
+                Removal::Gone => {
+                    self.comments.todo = None;
+                    self.said =
+                        Some("That to-do was removed meanwhile. Nothing was deleted.".into());
+                }
+                Removal::Deleted { number, children } => {
+                    self.comments.todo = None;
+                    let also = if *children == 0 {
+                        String::new()
+                    } else {
+                        format!(" and {}", form::its_sub_tasks((*children).into()))
+                    };
+                    self.said = Some(format!(
+                        "Deleted {}{also}",
+                        crate::todos::number_label(*number)
+                    ));
+                }
+            }
+            return;
+        }
+        if !todo.stale
+            && loading
+            && let Some(dialog) = applied
+                .todo_dialog
+                .as_deref()
+                .filter(|d| d.serial == serial)
+            && let Some(task) = &dialog.detail
+        {
+            todo.form = TodoForm::from_task(task);
+            todo.source = Source::Sidebar {
+                serial,
+                loading: false,
+            };
+        }
+    }
+
+    pub(in crate::state::window) fn deleting_todo(&self) -> Option<u64> {
+        self.comments.todo.as_ref()?.asked
+    }
+
+    fn delete_todo(&mut self, replica: &Replica, foot: Foot) -> Vec<Out> {
+        let Some(todo) = self.comments.todo.as_mut() else {
+            return Vec::new();
+        };
+        let Source::Sidebar {
+            serial,
+            loading: false,
+        } = todo.source
+        else {
+            return Vec::new();
+        };
+        if todo.stale || todo.pending.is_some() || todo.form.id.is_none() {
+            return Vec::new();
+        }
+        let edit = match foot {
+            Foot::Delete => Edit::AskDelete { serial },
+            Foot::Keep => {
+                todo.form.asking = None;
+                todo.asked = None;
+                todo.form.button = 0;
+                todo.form.field = form::FOOT;
+                return Vec::new();
+            }
+            Foot::Remove => {
+                let Some(asked) = todo
+                    .asked
+                    .filter(|a| Some(*a) == self.todos.deletion_visible)
+                else {
+                    return Vec::new();
+                };
+                Edit::ConfirmDelete { serial, asked }
+            }
+            _ => return Vec::new(),
+        };
+        todo.pending = Some(self.serial + 1);
+        self.act_on(replica, SHELL, Action::EditTodo(edit))
+    }
+
+    fn cancel_todo(&mut self, replica: &Replica) -> Vec<Out> {
+        if let Some(todo) = self.comments.todo.take()
+            && !todo.stale
+            && let Source::Sidebar { serial, .. } = todo.source
+        {
+            return self.act_on(replica, SHELL, Action::EditTodo(Edit::Cancel { serial }));
+        }
+        Vec::new()
+    }
+
     fn todo_layout<'a>(&'a self, measure: &'a dyn Measure) -> Layout<'a> {
         Layout {
             size: self.size,
@@ -154,6 +325,9 @@ impl Window {
         let Some(todo) = &self.comments.todo else {
             return;
         };
+        if matches!(todo.source, Source::Sidebar { loading: true, .. }) {
+            return;
+        }
         self.todo_layout(measure).draw_todo_form(grid, &todo.form);
         if let Some((tool, field)) = &todo.prompt {
             let theme = &self.theme;
@@ -171,6 +345,19 @@ impl Window {
     }
 
     pub(in crate::state::window) fn todo_reply(&mut self, reply: &Reply) {
+        if reply.outcome != Outcome::Done
+            && let Some(todo) = self.comments.todo.as_mut()
+            && matches!(todo.source,Source::Sidebar{serial,..} if serial==reply.serial)
+        {
+            if matches!(todo.source, Source::Sidebar { loading: true, .. }) {
+                self.comments.todo = None;
+            } else {
+                todo.pending = None;
+                todo.stale = true;
+                todo.form.error = reply.correction.clone();
+            }
+            return;
+        }
         let Some(todo) = self
             .comments
             .todo
@@ -180,15 +367,20 @@ impl Window {
             return;
         };
         if reply.outcome == Outcome::Done {
+            let added = todo.form.id.is_none();
             self.comments.todo = None;
-            self.said = Some("To-do added".into());
+            self.said = Some(if added { "To-do added" } else { "To-do saved" }.into());
         } else {
             todo.pending = None;
+            if todo.asked.take().is_some() {
+                todo.form.asking = None;
+                todo.form.button = 0;
+            }
             todo.form.error = Some(
                 reply
                     .correction
                     .clone()
-                    .unwrap_or_else(|| "Could not add the to-do".into()),
+                    .unwrap_or_else(|| "Could not save the to-do".into()),
             );
         }
     }
@@ -200,10 +392,41 @@ impl Window {
         if todo.stale || todo.pending.is_some() {
             return Vec::new();
         }
+        let Source::Comment { id, revision } = todo.source else {
+            let Source::Sidebar {
+                serial,
+                loading: false,
+            } = todo.source
+            else {
+                return Vec::new();
+            };
+            let form = &mut todo.form;
+            if form.title.text().trim().is_empty() {
+                form.error = Some("Name the to-do".into());
+                form.field = form::TITLE;
+                return Vec::new();
+            }
+            let owner = if form.owner == form.opened_owner || form.id.is_none() && form.owner == YOU
+            {
+                None
+            } else {
+                Some((todo.owner.unwrap_or(0), form.owner.clone()))
+            };
+            let edit = Edit::Save {
+                serial,
+                title: form.title.text().to_owned(),
+                description: form.description.text().to_owned(),
+                priority: form.priority,
+                owner,
+            };
+            form.error = None;
+            todo.pending = Some(self.serial + 1);
+            return self.act_on(replica, SHELL, Action::EditTodo(edit));
+        };
         let Some(shown) = replica
             .comments
             .as_ref()
-            .filter(|s| s.card(todo.id).is_some_and(|c| c.revision == todo.revision))
+            .filter(|s| s.card(id).is_some_and(|c| c.revision == revision))
         else {
             todo.form.error = Some("Comment changed. Copy your draft and open it again.".into());
             return Vec::new();
@@ -220,7 +443,6 @@ impl Window {
             priority: form.priority,
             owner: todo.owner.map(|serial| (serial, form.owner.clone())),
         };
-        let id = todo.id;
         let out = self.comment_action(replica, shown, id, press);
         if !out.is_empty()
             && let Some(todo) = self.comments.todo.as_mut()
@@ -319,9 +541,21 @@ impl Window {
         let Some(mut todo) = self.comments.todo.take() else {
             return Vec::new();
         };
-        if todo.pending.is_some() {
+        if matches!(todo.source, Source::Sidebar { loading: true, .. }) {
             self.comments.todo = Some(todo);
-            self.said = Some("Adding to-do…".into());
+            if matches!(input, Input::Key { key: Key::Esc, .. }) {
+                return self.cancel_todo(replica);
+            }
+            self.said = Some("Opening to-do…".into());
+            return Vec::new();
+        }
+        if todo.pending.is_some() {
+            let message = match todo.source {
+                Source::Comment { .. } => "Adding to-do…",
+                Source::Sidebar { .. } => "Waiting for the server…",
+            };
+            self.comments.todo = Some(todo);
+            self.said = Some(message.into());
             return Vec::new();
         }
         let command = match input {
@@ -387,9 +621,12 @@ impl Window {
         self.comments.todo = Some(todo);
         match intent {
             Intent::Stay => {}
+            Intent::Press(foot @ (Foot::Keep | Foot::Remove | Foot::Delete)) => {
+                return self.delete_todo(replica, foot);
+            }
             Intent::Press(Foot::Save) => return self.submit_todo(replica),
-            Intent::Press(Foot::Cancel) => self.comments.todo = None,
-            Intent::Owner(at) => {
+            Intent::Press(Foot::Cancel) => return self.cancel_todo(replica),
+            Intent::Owner { at, drop } => {
                 let mut items = vec![Item::new(YOU, LinkPick::TodoOwner(None, YOU.into()))];
                 items.extend(
                     replica
@@ -404,7 +641,12 @@ impl Window {
                             )
                         }),
                 );
-                self.card_menu(at, items, measure);
+                let screen = Rect::new(0, 0, self.size.0, self.size.1);
+                let mut menu = crate::menu::Menu::new(at, items, measure, screen);
+                if menu.top() == at.1 {
+                    menu.level(drop, measure, screen);
+                }
+                self.menu = Some(menu);
             }
             Intent::Tool(tool) => self.todo_tool(tool, measure),
             Intent::Press(_) => {}

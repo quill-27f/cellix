@@ -28637,5 +28637,40 @@
     "title": "To-dos sends no sidebar history to clients before wire 1.95 (#454)",
     "test": "state_todo_subscriptions_require_a_matching_peer",
     "passes": true
+  },
+  {
+    "id": "state-todo-edit-owner",
+    "milestone": 17,
+    "title": "Editing a description preserves an owner changed in another window (#454)",
+    "test": "a_description_edit_preserves_an_owner_changed_in_another_window",
+    "passes": true
+  },
+  {
+    "id": "state-todo-confirm-children",
+    "milestone": 17,
+    "title": "Deleting a task requires a displayed question and unchanged children (#454)",
+    "test": "state_todo_delete_requires_a_visible_answer_and_the_same_children",
+    "passes": true
+  },
+  {
+    "id": "state-todo-dialog-conflict",
+    "milestone": 17,
+    "title": "Each window confirms its own competing edits to a task (#454)",
+    "test": "state_todo_drafts_and_conflict_confirmations_belong_to_one_window",
+    "passes": true
+  },
+  {
+    "id": "state-todo-edit-once",
+    "milestone": 17,
+    "title": "Replaying a submitted or cancelled dialog cannot add another task (#454)",
+    "test": "state_todo_replaying_a_saved_or_cancelled_dialog_cannot_add_another_task",
+    "passes": true
+  },
+  {
+    "id": "state-todo-light-fields",
+    "milestone": 17,
+    "title": "Light cell task dialogs distinguish fields, arrow and page (#454)",
+    "test": "a_light_cell_task_dialog_separates_its_fields_and_the_page",
+    "passes": true
   }
 ]

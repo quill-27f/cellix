@@ -184,6 +184,7 @@ pub(super) struct Link {
     words_due: bool,
     recent: Option<crate::recent::Picker>,
     todos: Option<Box<crate::todos::Subscription>>,
+    todo_forms: bool,
     worktrees: bool,
     worktree: Option<(u64, crate::app::WorktreeOffer)>,
     // Send it with this link's answer. The active window can change before relay.
@@ -610,6 +611,7 @@ impl Link {
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
         new.remote_docs = minor >= cellix_wire::remote::SINCE;
         new.typing = minor >= cellix_wire::state::TYPING_SINCE;
+        new.todo_forms = minor >= cellix_wire::state::TODO_DIALOG_SINCE;
         new.todos = (minor >= cellix_wire::state::TODOS_SINCE).then(Box::default);
         new.recent = (minor >= cellix_wire::state::RECENT_SINCE).then(Default::default);
         new.worktrees = minor >= cellix_wire::state::WORKTREE_SINCE;
@@ -687,6 +689,7 @@ impl Link {
             words_due: false,
             recent: None,
             todos: None,
+            todo_forms: false,
             worktrees: false,
             worktree: None,
             opened_workspace: None,
@@ -1684,6 +1687,28 @@ impl Link {
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::EditTodo(edit)
+                if id == SHELL && self.todo_forms && app.state_question().is_none() =>
+            {
+                self.todos
+                    .as_mut()
+                    .unwrap()
+                    .edit(app, act.serial, edit)
+                    .map(|result| {
+                        if let Some(dialog) = result {
+                            self.programs.pending.push(dialog);
+                        } else {
+                            self.replies.push(Reply {
+                                serial: act.serial,
+                                revision: 0,
+                                correction: None,
+                                refused: None,
+                                outcome: Outcome::Done,
+                            });
+                        }
+                    })
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::Todo(press)
                 if id == SHELL
                     && self.todos.is_some()
@@ -2072,6 +2097,7 @@ impl Link {
             | Action::Settings(_)
             | Action::Worktree(_)
             | Action::CountWords(_)
+            | Action::EditTodo(_)
             | Action::Todo(_)
             | Action::OpenRecent(_)
             | Action::ProjectTask(..)

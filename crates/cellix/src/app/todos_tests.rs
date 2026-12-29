@@ -52,6 +52,15 @@ fn seeded() -> (TempDir, App) {
 }
 
 impl App {
+    fn test_todo_form(&self) -> Option<super::todos_form::TodoForm> {
+        self.route
+            .window(|w| w.todo_form().cloned())
+            .unwrap_or_else(|| match &self.view.overlay {
+                Overlay::TodoForm(form) => Some(form.clone()),
+                _ => None,
+            })
+    }
+
     fn todo_test_area(&self) -> cellix_render::Rect {
         // The frame rail and the state explorer have different origins.
         self.route
@@ -978,14 +987,13 @@ fn a_save_keeps_a_rename_made_meanwhile() {
     assert_eq!(item.text, "Fix the sort keys");
     assert_eq!(item.description, "The two keys disagree.");
     // Reopened, both edits are there: the renamed row, and the description in its dialog.
-    use super::Overlay;
     let mut later = App::new(root.to_path_buf(), (160, 30));
     later.run(Command::ShowTodos);
     let area = later.todo_test_area();
     let row = row_of(&screen(&later), "Fix the sort keys");
     click(&mut later, area.x + 5, row);
-    match &later.view.overlay {
-        Overlay::TodoForm(form) => {
+    match later.test_todo_form() {
+        Some(form) => {
             assert_eq!(form.title.text(), "Fix the sort keys");
             assert_eq!(form.description.text(), "The two keys disagree.");
         }
@@ -1053,7 +1061,6 @@ fn a_to_do_removed_meanwhile_is_not_written_back() {
 /// A create that fails leaves nothing, so pressing Save again writes exactly one to-do.
 #[test]
 fn a_failed_create_retried_writes_one_to_do() {
-    use super::Overlay;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     // A file where the log's folder goes, so the write fails.
@@ -1066,7 +1073,8 @@ fn a_failed_create_retried_writes_one_to_do() {
     typed(&mut app, "Plan the release");
     ctrl_enter(&mut app);
     assert!(
-        matches!(app.view.overlay, Overlay::TodoForm(_)),
+        app.test_todo_form()
+            .is_some_and(|form| form.title.text() == "Plan the release"),
         "the dialog stays with what was written"
     );
     assert!(
@@ -1432,7 +1440,7 @@ fn both_fields_changed_meanwhile_settle_one_after_the_other() {
     let item = todos::find(&items, "New Fix the sort").expect("the person's title");
     assert_eq!(item.description, "Mine.");
     assert!(
-        matches!(app.view.overlay, Overlay::None),
+        matches!(app.view.overlay, Overlay::None) && app.test_todo_form().is_none(),
         "the dialog closed"
     );
 }
@@ -1476,7 +1484,6 @@ fn a_change_made_again_after_a_confirmation_is_told_again() {
 /// the store refuses it, and the dialog keeps its words.
 #[test]
 fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
-    use super::Overlay;
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let parent = todos::add(root, "Ship the release", "you", "you", None, "").unwrap();
@@ -1498,7 +1505,8 @@ fn a_child_of_a_removed_parent_is_not_written_at_the_top() {
     ctrl_enter(&mut app);
     let text = screen(&app).text();
     assert!(
-        matches!(app.view.overlay, Overlay::TodoForm(_)),
+        app.test_todo_form()
+            .is_some_and(|form| form.title.text() == "Check the docs"),
         "the dialog stays: {text}"
     );
     assert!(text.contains("Could not save"), "{text}");
@@ -2454,9 +2462,10 @@ fn a_moment_reads_in_full() {
 
 /// The foot's buttons of the open dialog, and the row they stand on.
 fn foot(app: &App) -> (Vec<super::todos_form::FootButton>, u16) {
-    let Overlay::TodoForm(form) = &app.view.overlay else {
-        panic!("the dialog: {}", screen(app).text());
-    };
+    let shown = app
+        .test_todo_form()
+        .unwrap_or_else(|| panic!("the dialog: {}", screen(app).text()));
+    let form = &shown;
     let row = app.todo_form_area(form).y + app.todo_form_button_row(form);
     (app.todo_form_foot(form), row)
 }
@@ -2477,7 +2486,7 @@ fn open_row(app: &mut App, words: &str) {
     let row = row_of(&screen(app), words);
     click(app, area.x + 5, row);
     assert!(
-        matches!(app.view.overlay, Overlay::TodoForm(_)),
+        app.test_todo_form().is_some(),
         "{words}'s dialog: {}",
         screen(app).text()
     );
@@ -2627,11 +2636,9 @@ fn a_parents_delete_counts_its_sub_tasks_and_takes_them() {
     press_foot(&mut app, Foot::Delete);
     let (_, row) = foot(&app);
     // Where there's room it says who loses them; on this narrow foot of cells, "everyone".
-    let Overlay::TodoForm(form) = &app.view.overlay else {
-        unreachable!()
-    };
+    let form = app.test_todo_form().expect("task dialog");
     assert_eq!(
-        app.todo_form_question(form, 100.0),
+        app.todo_form_question(&form, 100.0),
         "Delete #1 and its 3 sub-tasks for you and every agent?"
     );
     let text = screen(&app).row_text(row);
@@ -2641,7 +2648,13 @@ fn a_parents_delete_counts_its_sub_tasks_and_takes_them() {
     );
     press_foot(&mut app, Foot::Remove);
     assert!(matches!(app.view.overlay, Overlay::None));
-    assert_eq!(*app.message.borrow(), "Deleted #1 and its 3 sub-tasks");
+    assert!(app.test_todo_form().is_none());
+    assert_eq!(
+        app.route
+            .window(|w| w.said.clone().unwrap_or_default())
+            .unwrap_or_else(|| app.message.borrow().clone()),
+        "Deleted #1 and its 3 sub-tasks"
+    );
     let left: Vec<String> = kept(root).into_iter().map(|(_, text)| text).collect();
     for gone in [
         "Fix the order",
@@ -2681,9 +2694,15 @@ fn a_to_do_removed_meanwhile_is_never_deleted_for_another() {
         } else {
             press_foot(&mut app, Foot::Delete);
         }
-        assert!(matches!(app.view.overlay, Overlay::None), "{when}: closed");
         assert!(
-            app.message.borrow().contains("removed meanwhile"),
+            matches!(app.view.overlay, Overlay::None) && app.test_todo_form().is_none(),
+            "{when}: closed"
+        );
+        assert!(
+            app.route
+                .window(|w| w.said.clone().unwrap_or_default())
+                .unwrap_or_else(|| app.message.borrow().clone())
+                .contains("removed meanwhile"),
             "{when}: {}",
             app.message.borrow()
         );
@@ -3473,4 +3492,22 @@ fn a_parents_chip_takes_a_press_only_where_it_was_drawn() {
     let chip = row_of(&grid, "Show 2 done");
     click(&mut app, words_at(&grid, chip, "Show 2 done") + 1, chip);
     assert!(screen(&app).text().contains("Tag the build"));
+}
+
+#[test]
+fn a_description_edit_preserves_an_owner_changed_in_another_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let id = todos::add(root, "Fix the sort", "you", "you", None, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (160, 30));
+    app.run(Command::ShowTodos);
+    open_row(&mut app, "Fix the sort");
+    key(&mut app, Key::Tab);
+    typed(&mut app, "Sort by name.");
+    todos::own(root, &id, "Another agent").unwrap();
+    ctrl_enter(&mut app);
+    let list = todos::list(root);
+    assert_eq!(list[0].owner, "Another agent");
+    assert_eq!(list[0].description, "Sort by name.");
+    assert!(app.test_todo_form().is_none());
 }

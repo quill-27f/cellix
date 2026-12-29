@@ -282,6 +282,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_project_tasks())
         .chain(golden_recent())
         .chain(golden_todos())
+        .chain(golden_todo_dialog())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2456,6 +2457,96 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+/// Only the dialog fetches the description and discussion (1.96).
+fn golden_todo_dialog() -> Vec<Either> {
+    use cellix_wire::review::todos::{CommentLink, Detail, Dialog, Edit, Priority, Target};
+    use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
+    let act = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: SHELL,
+            revision: 0,
+            action: Action::EditTodo(press),
+        }))
+    };
+    vec![
+        act(
+            6,
+            Edit::Open(Target::Existing {
+                id: "a".into(),
+                version: 1,
+            }),
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 3,
+            seq: 4,
+            through: 6,
+            changes: vec![Change::TodoDialog(Box::new(Dialog {
+                serial: 6,
+                detail: Some(Detail {
+                    id: "a".into(),
+                    number: 4,
+                    text: "Release".into(),
+                    description: "Steps".into(),
+                    priority: Priority::High,
+                    owner: "you".into(),
+                    at: 12,
+                    comment: Some(CommentLink {
+                        file: "main.rs".into(),
+                        comment: 2,
+                    }),
+                }),
+            }))],
+        })),
+        act(
+            7,
+            Edit::Save {
+                serial: 6,
+                title: "Test".into(),
+                description: "Steps".into(),
+                priority: Priority::High,
+                owner: None,
+            },
+        ),
+        act(8, Edit::Open(Target::New)),
+        act(9, Edit::Cancel { serial: 8 }),
+        act(
+            10,
+            Edit::Open(Target::Child {
+                id: "a".into(),
+                version: 2,
+            }),
+        ),
+        act(11, Edit::AskDelete { serial: 10 }),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 4,
+            seq: 5,
+            through: 11,
+            changes: vec![Change::TodoRemoval(
+                11,
+                cellix_wire::review::todos::Removal::Ask(2),
+            )],
+        })),
+        act(
+            12,
+            Edit::ConfirmDelete {
+                serial: 10,
+                asked: 11,
+            },
+        ),
+        act(
+            13,
+            Edit::RemoveRow {
+                id: "b".into(),
+                version: 3,
+            },
+        ),
+    ]
+}
+
 /// Subscribed sidebar rows and versioned actions (1.95).
 fn golden_todos() -> Vec<Either> {
     use cellix_wire::review::todos::{Patch, Press, Priority, Row, State};
@@ -2965,6 +3056,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_project_tasks())
         .chain(golden_recent())
         .chain(golden_todos())
+        .chain(golden_todo_dialog())
         .chain(restart_refused())
     {
         match msg {
