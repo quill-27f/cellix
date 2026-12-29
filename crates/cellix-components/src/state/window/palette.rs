@@ -144,6 +144,7 @@ pub struct Palette {
     pub review: bool,
     pub(super) plan: bool,
     pub(super) ports: bool,
+    compass: bool,
     outline: bool,
     todos: bool,
     todo_picker: bool,
@@ -215,6 +216,7 @@ impl Palette {
                         command,
                         Command::RunTask | Command::RunBuildTask | Command::RerunLastTask
                     ))
+                || (self.compass && command == Command::ShowCompass)
                 || (self.outline && command == Command::ShowOutline)
                 || (self.todos && command == Command::ShowTodos)
                 || (self.todo_picker && command == Command::OpenTodoList)
@@ -694,6 +696,7 @@ impl Window {
         self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
         self.palette.todo_picker = replica.minor >= cellix_wire::state::TODO_LINKS_SINCE;
+        self.palette.compass = replica.compass.is_some();
         self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
         self.palette.todos = replica.minor >= cellix_wire::state::TODOS_SINCE;
         self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
@@ -1048,6 +1051,14 @@ impl Window {
         if command == Command::ShowComments && replica.minor >= cellix_wire::comments::SINCE {
             self.toggle_comments(replica);
             return Some(self.watch_comment_pictures(replica));
+        }
+        if command == Command::ShowCompass && replica.compass.is_some() {
+            // Show is idempotent. Only the status button toggles the page.
+            return Some(if self.compass.is_open() {
+                Vec::new()
+            } else {
+                self.press_compass_button(replica)
+            });
         }
         if command == Command::ShowOutline && replica.minor >= cellix_wire::state::OUTLINE_SINCE {
             return Some(self.show_outline(replica));

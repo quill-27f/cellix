@@ -205,7 +205,15 @@ impl Window {
             (self.hits).push((Rect::new(close, row.y, x + w - close, 1), Hit::CompassClose));
             (self.hits).push((Rect::new(x, row.y, w, 1), Hit::CompassTab));
         }
-        let (spots, rows) = Self::lay_compass(Some(grid), area, compass, page, look, self.hover);
+        let (spots, rows) = Self::lay_compass(
+            Some(grid),
+            area,
+            compass,
+            page,
+            look,
+            self.hover,
+            self.compass.side.research,
+        );
         self.compass.area = area;
         self.compass.rows = rows;
         self.compass.hits = spots;
@@ -227,6 +235,7 @@ impl Window {
         page: &Page,
         look: Look,
         hover: Option<(u16, u16)>,
+        research: bool,
     ) -> (Vec<(Rect, Pressed)>, u16) {
         let here = here(compass);
         let theme = look.theme;
@@ -244,6 +253,7 @@ impl Window {
         let around = Around {
             here: &here,
             known: 0,
+            preview: Some(research),
             untracked: &[],
         };
         view::all(

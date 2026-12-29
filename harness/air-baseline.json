@@ -3700,6 +3700,12 @@
   "cells-46-formula-open": {
     "'The weights come from a softmax over similarity scores:' above a line": 6
   },
+  "cells-464-study-narrow": {
+    "'[Set up]' above a line": 6,
+    "'[Sources (2)]' above a line": 6,
+    "'[Sources (2)]' below a line": 7,
+    "'[Write summary]' above a line": 6
+  },
   "cells-47-math-panel": {
     "'The weights come from a softma sigm tau' above a line": 7,
     "'The weights come from a softma sigm tau' left of a line": 4,

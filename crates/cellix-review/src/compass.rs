@@ -1615,8 +1615,8 @@ fn side_paths(root: &Path, repository: bool) -> Vec<SidePath> {
 // ---------------------------------------------------------------------------------------
 // Research
 
-/// The most runs read, and the largest results file: enough for a study, a bound on a sweep.
-const MOST_RUNS: usize = 200;
+use cellix_wire::compass::MOST_RUNS;
+/// Largest results file included in a study.
 pub const MOST_RESULTS_BYTES: u64 = 1_000_000;
 /// Numbers in a results file that say where a run is, not how it did.
 const NOT_METRICS: [&str; 10] = [

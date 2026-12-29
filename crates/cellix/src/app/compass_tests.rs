@@ -3978,6 +3978,181 @@ fn compass_brief_offers_a_harness_for_the_selected_workspace_before_and_after_tr
 }
 
 #[test]
+fn compass_previews_an_existing_study_and_switches_baselines_without_tracking() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let run = |folder: &str,
+               method: &str,
+               role: &str,
+               dataset: &str,
+               protocol: &str,
+               seed: i32,
+               score: f64,
+               status: &str| {
+        let path = root.join("runs").join(folder);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(
+            path.join("results.json"),
+            serde_json::json!({
+                "method":method, "status":status, "role":role, "dataset":dataset,
+                "evaluation_protocol":protocol, "seed":seed, "primary_metric":"recall",
+                "metrics":{"recall":score,"loss":1.0-score}
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    for (name, role, value) in [
+        ("Local", "reproduced_baseline", 0.30),
+        ("Decoder", "candidate", 0.35),
+    ] {
+        for seed in 1..=2 {
+            run(
+                &format!("{name}-{seed}"),
+                name,
+                role,
+                "Books",
+                "test",
+                seed,
+                value + 0.02 * f64::from(seed),
+                "done",
+            );
+        }
+        run(
+            &format!("{name}-movies"),
+            name,
+            role,
+            "Movies",
+            "test",
+            1,
+            value,
+            "done",
+        );
+    }
+    run(
+        "failed",
+        "Decoder",
+        "candidate",
+        "Books",
+        "test",
+        1,
+        0.99,
+        "failed",
+    );
+    run(
+        "other",
+        "Decoder",
+        "candidate",
+        "Books",
+        "validation",
+        1,
+        0.95,
+        "done",
+    );
+    for (folder, seed) in [("first", 1), ("second", 1)] {
+        run(
+            folder,
+            "Decoder",
+            "candidate",
+            "Ambiguous",
+            "test",
+            seed,
+            0.84,
+            "done",
+        );
+    }
+    run(
+        "mismatch",
+        "Local",
+        "reproduced_baseline",
+        "Games",
+        "test",
+        1,
+        0.71,
+        "done",
+    );
+    run(
+        "other-seed",
+        "Decoder",
+        "candidate",
+        "Games",
+        "test",
+        2,
+        0.82,
+        "done",
+    );
+    fs::write(
+        root.join("runs/reference.json"),
+        serde_json::json!([{
+            "name":"Original","source":"Table 3","dataset":"Books",
+            "evaluation_protocol":"test","metrics":{"recall":0.41}
+        }])
+        .to_string(),
+    )
+    .unwrap();
+    let mut app = App::new(root.clone(), (156, 54));
+    app.run(Command::ShowCompass);
+    until(&mut app, "open Compass", |s| s.contains("It's research"));
+    let at = place(&screen(&app), "It's research", false);
+    click(&mut app, at);
+    let at = place(&screen(&app), "Preview project brief", false);
+    click(&mut app, at);
+    let grid = until(&mut app, "compare the existing runs", |s| {
+        s.contains("Next baseline")
+    });
+    let text = grid.text();
+    for phrase in [
+        "Decoder vs Local",
+        "2 higher",
+        "Different seeds",
+        "Ambiguous records",
+        "0.3800",
+        "0.3300",
+        "+0.0500",
+        "No matching record",
+    ] {
+        assert!(text.contains(phrase), "{phrase} missing from {text}");
+    }
+    assert!(!text.contains("0.9900"), "{text}");
+    click(&mut app, place(&grid, "Next baseline", false));
+    let grid = screen(&app);
+    let text = grid.text();
+    for phrase in ["Original (published)", "Table 3", "-0.0300", "1 lower"] {
+        assert!(text.contains(phrase), "{phrase} missing from {text}");
+    }
+    click(&mut app, place(&grid, "Check sources", false));
+    let grid = screen(&app);
+    for phrase in [
+        "runs/reference.json",
+        "commit unknown",
+        "runs/Decoder-1/results.json",
+    ] {
+        assert!(
+            grid.text().contains(phrase),
+            "{phrase} missing from {}",
+            grid.text()
+        );
+    }
+    // The reproduction can itself be compared with the paper.
+    click(&mut app, place(&grid, "Next model", false));
+    let grid = screen(&app);
+    assert!(grid.text().contains("Local vs Original"), "{}", grid.text());
+    assert!(grid.text().contains("-0.0800"), "{}", grid.text());
+    click(&mut app, place(&grid, "Reset", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Next metric", false));
+    assert!(
+        screen(&app).text().contains("loss"),
+        "{}",
+        screen(&app).text()
+    );
+    assert!(app.compass().tracked(&root).is_none());
+    assert!(!root.join(model::LOG).exists());
+    assert!(!root.join(crate::harness::FILE_NAME).exists());
+    assert!(cellix_review::todos::list(&root).is_empty());
+}
+
+#[test]
 fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     use crate::compass_view::{BriefAction, Hit};
     let dir = tempfile::tempdir().unwrap();
@@ -5119,6 +5294,7 @@ fn compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
         let around = crate::compass_view::Around {
             here: &root,
             known: 1,
+            preview: None,
             untracked: &[],
         };
         crate::compass_view::all(

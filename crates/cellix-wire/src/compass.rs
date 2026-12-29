@@ -689,6 +689,9 @@ pub struct Research {
     pub ledger: Vec<scoreboard::Idea>,
 }
 
+/// Maximum number of local results included in one project read.
+pub const MOST_RUNS: usize = 200;
+
 impl Research {
     /// The best value of a metric over the rows whose numbers are final: the published ones
     /// and the runs that finished. Lower is better for a loss, an error, perplexity or time.

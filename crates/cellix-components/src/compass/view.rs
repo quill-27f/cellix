@@ -11,7 +11,7 @@
 mod brief;
 mod standing;
 use brief::project_brief;
-pub use brief::says_a_need;
+pub use brief::{comparison::Comparison, says_a_need};
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -134,6 +134,7 @@ pub enum Hit {
     BriefScheduleSelected,
     BriefIgnoreSelected,
     BriefExpand(String),
+    BriefCompare(Option<Box<Comparison>>),
     BriefShowAll,
     BriefEvidence(String),
     BriefTodo(String),
@@ -214,6 +215,7 @@ pub enum BriefAction {
 
 #[derive(Clone, Debug, Default)]
 pub struct BriefPage {
+    pub comparison: Option<Box<Comparison>>,
     pub preview: bool,
     pub selected: std::collections::BTreeMap<String, cellix_wire::compass::brief::Recommendation>,
     pub expanded: Option<String>,
@@ -2137,6 +2139,8 @@ pub struct Around<'a> {
     pub here: &'a Path,
     /// How many workspaces Cellix keeps on this machine.
     pub known: usize,
+    /// In a window without a Compass sidebar, show the current workspace's preview controls.
+    pub preview: Option<bool>,
     /// Those of them not tracked, by folder, offered at the foot.
     pub untracked: &'a [PathBuf],
 }
@@ -2202,6 +2206,22 @@ fn all_projects(pen: &mut Pen, compass: &dyn Source, page: &Page, around: &Aroun
         );
     }
     r += 2;
+    if let Some(research) = around.preview
+        && compass.tracked(around.here).is_none()
+    {
+        let title = format!("Review {} without tracking it", folder_name(around.here));
+        r += pen.para((x, r), &title, (text, 100), right);
+        pen.spot((x, r), (right - x, 1), Hit::Research);
+        draw_box(pen, (x, r), research);
+        pen.words((x + 2, r), "It's research", (text, false, 100), right);
+        pen.button(
+            (x, r + 1),
+            "Preview project brief",
+            false,
+            Hit::PreviewBrief,
+        );
+        r += 3;
+    }
     if tracked == 0 {
         r += pen.para(
             (x, r),

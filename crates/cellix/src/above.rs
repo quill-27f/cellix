@@ -1285,6 +1285,7 @@ pub fn draw(
             let around = Around {
                 here: shown.here,
                 known: shown.cards.len(),
+                preview: None,
                 untracked: if shown.desktop && !layer.page.managing {
                     &[]
                 } else {

@@ -28819,5 +28819,12 @@
     "title": "An older client cannot request Outline and an older server is never asked (#461)",
     "test": "state_outline_is_off_for_an_older_peer",
     "passes": true
+  },
+  {
+    "id": "compass-study-preview",
+    "milestone": 17,
+    "title": "Compare an existing study with a local reproduction and a paper without tracking the workspace (#464)",
+    "test": "compass_previews_an_existing_study_and_switches_baselines_without_tracking",
+    "passes": true
   }
 ]

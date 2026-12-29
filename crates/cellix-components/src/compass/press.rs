@@ -259,6 +259,7 @@ pub fn take(
         | Hit::BriefScheduleSelected
         | Hit::BriefIgnoreSelected
         | Hit::BriefExpand(_)
+        | Hit::BriefCompare(_)
         | Hit::BriefShowAll
         | Hit::BriefEvidence(_)
         | Hit::BriefTodo(_)
@@ -393,6 +394,10 @@ fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>) -> Then {
                 page.brief.selected = all;
                 page.brief.show_all = true;
             }
+            Then::default()
+        }
+        Hit::BriefCompare(pick) => {
+            page.brief.comparison = pick;
             Then::default()
         }
         Hit::BriefShowAll => {

@@ -419,6 +419,7 @@ impl App {
             | CompassHit::BriefScheduleSelected
             | CompassHit::BriefRequestSelected
             | CompassHit::BriefIgnoreSelected
+            | CompassHit::BriefCompare(_)
             | CompassHit::BriefShowAll
             | CompassHit::BriefGive(_)
             | CompassHit::BriefGiveMenu(_)

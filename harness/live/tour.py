@@ -4165,6 +4165,7 @@ def compass_scenes(scratch):
              "310-plan-steps-fan-out", "311-manage-harness-plan-steps", "312-manage-harness-assign-team",
              "360-manage-harness-link-nobody", "361-manage-harness-link-menu", "362-manage-harness-linked",
              "363-manage-harness-link-two", "364-manage-harness-link-open",
+             "464-study-source", "464-study-narrow", "464-study-state", "464-study-state-preview", "464-study-preview",
              "235-compass-brief-engineering", "236-compass-brief-science", "237-compass-brief-narrow",
              *SUMMARY_SCENES,
              "250-compass-configured-architecture", "251-compass-configured-architecture-cells",
@@ -4392,7 +4393,7 @@ def compass_scenes(scratch):
                                               "360-manage-harness-link-nobody", "361-manage-harness-link-menu", "362-manage-harness-linked",
                                               "363-manage-harness-link-two", "364-manage-harness-link-open"}:
         approved_brief_scene(scratch, brief)
-    if not only or "236-compass-brief-science" in only.split(","):
+    if not only or set(only.split(",")) & {"236-compass-brief-science", "464-study-source", "464-study-narrow", "464-study-state", "464-study-state-preview", "464-study-preview"}:
         science_brief_scene(scratch, brief)
     if not only or set(only.split(",")) & set(SUMMARY_SCENES):
         summary_brief_scenes(scratch, brief)
@@ -5182,6 +5183,25 @@ def science_brief_scene(scratch, brief):
     compass_home([project])
     shoot("236-compass-brief-science", [*brief, ["until", "Tuned encoder"]],
           cwd=project, size="160x50", background="eff1f5", expect="Reproduced baseline")
+    for name, size, extra in [
+            ("464-study-source", "160x49", {}),
+            ("464-study-narrow", "88x46", {"CELLIX_TIER":"cells"}),
+            ("464-study-state", "160x49", {"CELLIX_STATE":"on"})]:
+        compass_home([project])
+        steps = brief
+        if extra.get("CELLIX_STATE"):
+            steps = [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
+                     ["until", "WHERE EACH ONE IS"], ["click", *ON("Research")], ["until", "Project brief"]]
+        shoot(name, [*steps, ["until", "Next baseline"], ["click", *ON("Next baseline")],
+                     ["until", "Tour reference table"], ["click", *ON("Check sources")],
+                     ["until", "commit unknown"]], cwd=project, size=size, env=extra,
+              expect="runs/reference.json")
+    for name, state in [("464-study-preview","off"), ("464-study-state-preview","on")]:
+        compass_home([project], track=False)
+        shoot(name, [*command("Show Compass"), ["until", "It's research"],
+              ["click", *ON("It's research")], ["click", *ON("Preview project brief")],
+              ["until", "Next baseline"]], cwd=project, size="152x46", env={"CELLIX_STATE":state},
+              expect="Read-only workspace preview")
 
 
 MANY_RUNS_SCENES = ["232-compass-runs-many-light", "233-compass-runs-many-narrow",

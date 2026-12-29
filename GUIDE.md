@@ -1112,6 +1112,22 @@ in them, rounded at most; it goes stale when a cited file stops saying so.
 
 ![A research project's Brief: an agent's summary citing its runs, the findings, and a recommendation](docs/images/brief.png)
 
+**Compare existing research.** Open your workspace, choose **Show Compass**,
+tick **It's research**, then choose **Preview project brief**. You can inspect
+a study before tracking it. Compass reads `runs/<folder>/results.json` and
+`runs/reference.json` without starting an agent. If the project is already
+tracked as research, open its **Brief**.
+
+With a completed local model, another method and dataset labels, use **Next
+baseline** to move between local runs and published or production references.
+**Next model** and **Next metric** appear when there are alternatives. Change is
+the model score minus the baseline, so a lower loss gives a negative change.
+**Check sources** shows the original scores, run files and missing metadata.
+Compass keeps protocols separate and skips failed or inferred completions.
+A blank change can mean missing records, ambiguous repeats or different
+seeds. The table describes recorded values. Check the original evaluation
+and data before claiming a reproduction.
+
 Run `cellix compass brief [folder] --json` to read the same evidence from a
 terminal, and `cellix compass brief prompt` for what an agent writing the
 summary is given. The built-in reading is available offline. Refresh updates

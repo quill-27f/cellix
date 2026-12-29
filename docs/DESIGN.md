@@ -7527,6 +7527,21 @@ results and proposed actions are projections of the Compass worker's current sna
 The Map, Decisions, Plan, Runs and Research views retain their direct navigation.
 An untracked local workspace can open the same projection from its project row in All projects, the Compass sidebar or the CLI. Opening the preview makes one background read. Refresh requests a new read. Tracking remains an explicit choice, and only tracked projects contribute to portfolio updates and recommendation actions.
 
+On an existing research project the Brief first shows a descriptive comparison
+when it has a local result, a second method and dataset labels. The reader can
+change the model, baseline and metric in the window. An untracked workspace
+offers the same read without starting a harness. A state window offers this
+through Show Compass even before it tracks its first project.
+
+Each comparison keeps datasets and evaluation protocols separate. The first
+selection prefers a declared candidate and a local reproduction. Local runs
+need an explicit finish. Published and production references retain their
+source. A repeated local result needs distinct seeds with consistent recorded
+revision, idea, ablation and role before it can show a mean. Two local methods
+with different seed sets get no delta. The display reports numerical direction
+only. A missing seed on both single observations still permits subtraction.
+Source details name missing evidence. The run cap can make this a partial view.
+
 Findings carry their evidence, provenance and source identities where available. Scientific
 comparisons require an explicit candidate, completed observations, a primary metric and a
 matching dataset and evaluation protocol. A reported confidence interval describes the

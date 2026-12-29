@@ -11239,3 +11239,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The tour caught an invisible selection in cells and three-digit line numbers at the divider. Highlight whole cells and leave a column on each side of long numbers. All 31 focused tests, four state App checks, Clippy and the wire fixture passed. The wider state To-do suite reached 51 of 52. The remaining view button and badge are #462, next. Hand checks remain ahead.
 - Reviewed 16 scenes. Air passed on both tiers after recording five cell labels near row shading and an intentional link underline.
 - The full suite caught a resize test looking for the old gutter spacing. Check the exact left gutter on line 26 before and after the resize, keeping the caret visibility assertion.
+
+## 2026-12-29 · Compare an existing study in Compass (#464)
+
+- The Brief compares recorded scores by dataset and protocol, with a choice of model, baseline and metric. Inspect sources and missing replay information. The 200-run reader limit is visible when reached. The comparison makes no claim of significance or independent reproduction.
+- The state client now offers Show Compass even with nothing tracked. The hidden file test caught a second Show closing the page and exposing the file to the next command. Only the status button now toggles it. Both clients preview the workspace before enrollment. Tested local and published baselines, repeated seeds, a failed run, different splits, ambiguous records and the reproduction's own gap. Checked the workspace stayed untracked. The separate offline feedback page stayed local.
+- Focused tests passed on both clients and Clippy passed. Reviewed eight headless scenes. Accepted four cell bracket marks against button shading and reran Air. Release hand checks remain ahead. Next for the release is #462. Mapping original sources, deliverable summaries and project triage are #465–467. The optional replay pilot remains #463.

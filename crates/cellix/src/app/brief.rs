@@ -82,7 +82,10 @@ impl App {
             }
             if !matches!(
                 hit,
-                Hit::BriefEvidence(_) | Hit::BriefExpand(_) | Hit::BriefShowAll
+                Hit::BriefEvidence(_)
+                    | Hit::BriefExpand(_)
+                    | Hit::BriefCompare(_)
+                    | Hit::BriefShowAll
             ) {
                 return;
             }
@@ -149,6 +152,11 @@ impl App {
                 } else {
                     page.brief.selected = all;
                     page.brief.show_all = true;
+                }
+            }
+            Hit::BriefCompare(pick) => {
+                if let Some(page) = self.compass_page.as_mut().filter(|_| own.is_some()) {
+                    page.brief.comparison = pick;
                 }
             }
             Hit::BriefShowAll => {
@@ -361,6 +369,7 @@ impl App {
                                 | Hit::BriefTodo(_)
                                 | Hit::BriefAction(..)
                                 | Hit::BriefSelect(_)
+                                | Hit::BriefCompare(_)
                                 | Hit::BriefExpand(_)
                                 | Hit::BriefSelectAll
                                 | Hit::BriefScheduleSelected

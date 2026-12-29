@@ -1,3 +1,4 @@
+pub(super) mod comparison;
 use super::*;
 use cellix_wire::compass::brief::Recommendation;
 use cellix_wire::compass::{HarnessReport, brief_actions::State};
@@ -722,9 +723,15 @@ pub(super) fn project_brief(
         None => checked,
     };
     r += pen.para((x, r), &freshness, (quiet, NOTE), right);
+    let before_comparison = r;
+    if let Some(study) = &project.research {
+        r = comparison::draw(pen, page, study, (x, r, right));
+    }
+    let comparing = r != before_comparison;
     // What changed since the person last looked, as All projects says it, so the Brief
     // answers "what's new?" before anyone asks an agent.
     if !page.brief.preview
+        && !comparing
         && let Some(Some(seen)) = page.seen_before.get(&project.root)
     {
         // What needs the person is the sidebar's to say while it's beside the Brief, and a
@@ -783,7 +790,11 @@ pub(super) fn project_brief(
     );
     // A current written summary says where the project stands; the composed headline
     // would say it again just above it.
-    if !(current && saved.is_some_and(|s| s.written())) {
+    if comparing {
+        if let Some(HarnessReport::Approved { objective, .. }) = &project.harness {
+            r += pen.para((x, r), objective, (text, 100), right.min(x + READING));
+        }
+    } else if !(current && saved.is_some_and(|s| s.written())) {
         r += pen.para((x, r), &brief.summary, (text, 105), right);
     }
     r += 1;
