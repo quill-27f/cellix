@@ -32578,9 +32578,8 @@ impl App {
         if let Some(review) = self.review.as_ref().filter(|_| !page_hidden) {
             let comments = self.queued_comments();
             review.title_room.set(self.actions_over_main());
-            // The list and the column after it make one sidebar's width.
-            review.list_width.set(self.sidebar_width() - 1);
             let area = self.main_area();
+            review.fit_list(area, self.sidebar_width() - 1);
             // Beside Source Control, Review's list is on the file's sheet and Source Control
             // on the frame, so the sheet's own edge is what's between them.
             review.suggested.replace(self.suggestions());
@@ -36641,13 +36640,19 @@ impl App {
         let bar = self.view.theme.status;
         grid.fill(Rect::new(0, y, width, 1), bar);
         let message = self.message.borrow();
-        let at_cursor = self.cursor_line().and_then(|(path, line)| {
-            let items = self.diagnostics.get(&path)?;
-            items
-                .iter()
-                .find(|d| d.line + 1 == line)
-                .map(|d| d.message.clone())
-        });
+        let editor = self
+            .editors
+            .get(self.active())
+            .filter(|_| self.review.is_none());
+        let at_cursor = editor
+            .and_then(|_| self.cursor_line())
+            .and_then(|(path, line)| {
+                let items = self.diagnostics.get(&path)?;
+                items
+                    .iter()
+                    .find(|d| d.line + 1 == line)
+                    .map(|d| d.message.clone())
+            });
         let reviewing = self
             .review
             .as_ref()
@@ -36768,7 +36773,7 @@ impl App {
         // The zoom's words, where the tab in front isn't at 100%: a button among the details.
         let mut zoom_words = None;
         self.view.status_zoom.set(None);
-        if let Some(editor) = self.editors.get(self.active()) {
+        if let Some(editor) = editor {
             let head = editor.selections.primary().head;
             let rope = editor.buffer.rope();
             let line = rope.char_to_line(head);
@@ -36812,11 +36817,7 @@ impl App {
             }
         }
         // A PDF tab reads as its page: its placeholder buffer has no counts to show.
-        if let Some(view) = self
-            .editors
-            .get(self.active())
-            .and_then(|e| e.pdf.as_deref())
-        {
+        if let Some(view) = editor.and_then(|e| e.pdf.as_deref()) {
             right = vec![if view.is_image() {
                 "Image".to_string()
             } else {
@@ -36918,6 +36919,14 @@ impl App {
         } else {
             left
         };
+        // Keep the page name whole when its file count would be cut.
+        let left =
+            if !reviewing.is_empty() && left == reviewing && start + flagged + span(left) + 2 > end
+            {
+                "Review"
+            } else {
+                left
+            };
         let left_wide = usize::from(span(left)).min(kept) as u16 + 2 * u16::from(asking);
         // The words after the wait start at its cells' end, a column to a letter, though
         // they're painted narrower.
@@ -65678,6 +65687,26 @@ def held():
     }
 
     #[test]
+    fn source_control_keeps_the_nearest_folder_beside_a_changed_file() {
+        let (dir, mut app) = source_app();
+        let path = dir.path().join("samples/paper/figures/loss.png");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "diagram").unwrap();
+        listed_again(&mut app);
+        let grid = screen(&app);
+        let (_, y) = find(&grid, "loss.png");
+        let row: String = grid
+            .row_text(y)
+            .chars()
+            .take(usize::from(app.sidebar_area().unwrap().right()))
+            .collect();
+        assert!(
+            row.contains('…') && row.contains("figures") && row.trim_end().ends_with('U'),
+            "{row}"
+        );
+    }
+
+    #[test]
     fn source_control_lists_changes_and_stages_and_unstages_them() {
         let (dir, mut app) = source_app();
         let text = screen(&app).text();
@@ -75489,6 +75518,62 @@ def held():
         let (_dir, mut app) = narrow();
         app.run(Command::SplitPane);
         assert!(screen(&app).text().contains("Not enough room"));
+    }
+
+    #[test]
+    fn review_status_belongs_to_review_at_every_width() {
+        let (dir, mut app) = reviewed();
+        app.open(&dir.path().join("beta.rs")).unwrap();
+        app.branch = Some("main".into());
+        app.run(Command::OpenDiff);
+        for width in [140, 88, 40] {
+            app.handle(Event::Resize(width, 40));
+            let grid = screen(&app);
+            let foot = grid.row_text(39);
+            let label = if width == 40 {
+                "Review"
+            } else {
+                "Reviewing 1 file"
+            };
+            assert!(foot.contains(label), "{width}: {foot}");
+            for hidden in ["Rust", " line", "UTF-8", "Ln ", "Col ", "Spaces"] {
+                assert!(!foot.contains(hidden), "{width}: {foot}");
+            }
+        }
+        app.handle(Event::Resize(140, 40));
+        key(&mut app, Key::Esc);
+        let foot = screen(&app).row_text(39);
+        assert!(foot.contains("Rust") && foot.contains("Ln "), "{foot}");
+    }
+
+    #[test]
+    fn wide_review_fits_the_directory_and_keeps_the_file_clickable() {
+        let (dir, mut app) = reviewed();
+        let name = "samples/paper/figures/loss.png";
+        let path = dir.path().join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "diagram").unwrap();
+        settle_disk(&mut app);
+        app.handle(Event::Resize(140, 40));
+        app.run(Command::OpenDiff);
+        let grid = screen(&app);
+        let review = app.review.as_ref().unwrap();
+        let list = review.layout(app.main_area()).0.unwrap();
+        let (y, row) = (list.y..list.bottom())
+            .map(|y| {
+                let row: String = grid
+                    .row_text(y)
+                    .chars()
+                    .skip(usize::from(list.x))
+                    .take(usize::from(list.w))
+                    .collect();
+                (y, row)
+            })
+            .find(|(_, row)| row.contains(name))
+            .unwrap_or_else(|| panic!("{}", grid.text()));
+        assert!(row.trim_end().ends_with(" U"), "{row}");
+        app.handle(mouse(MouseKind::Left, list.x + 3, y));
+        assert_eq!(app.review.as_ref().unwrap().selected, 1);
     }
 
     #[test]

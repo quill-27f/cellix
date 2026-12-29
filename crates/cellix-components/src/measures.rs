@@ -474,6 +474,28 @@ pub fn button_width(label: &str, measure: &dyn Measure) -> u16 {
     width.max(3)
 }
 
+/// Preserve the end of a path. Measure each suffix with its ellipsis so
+/// kerning and combined characters count the same way as they do on screen.
+pub fn clip_path(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
+    use unicode_segmentation::UnicodeSegmentation;
+    let fits = |candidate: &str| measure.width(candidate, font) <= room;
+    if fits(text) {
+        return text.to_string();
+    }
+    if !fits("…") {
+        return String::new();
+    }
+    let mut shown = "…".to_string();
+    for (at, _) in text.grapheme_indices(true).rev() {
+        let tried = format!("…{}", &text[at..]);
+        if !fits(&tried) {
+            break;
+        }
+        shown = tried;
+    }
+    shown
+}
+
 /// The same for words set in `font`: measured at the full size, a heading's small bold
 /// capitals were cut though they'd have fitted.
 pub fn clip_as(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {

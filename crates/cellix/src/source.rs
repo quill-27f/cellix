@@ -1084,7 +1084,12 @@ impl Source {
                 ..theme.sidebar
             };
             let x = at as f32 + measure.width(&name, Font::default()) + FOLDER_GAP;
-            let folder = folder.display().to_string();
+            let folder = cellix_components::measures::clip_path(
+                &folder.to_string_lossy(),
+                f32::from(end) - x,
+                Font::default(),
+                measure,
+            );
             grid.label_at(x, x.ceil() as u16, y, &folder, quiet, end, 100);
         }
         let colour = match status {
@@ -1249,11 +1254,11 @@ impl Source {
         );
         let at = icon + NAME_FROM_ICON;
         grid.label(at, y, &name, words, end);
+        let renamed = entry.renamed_from(staged);
         let folder = if entry.carried {
             let folder = entry.path.parent().filter(|f| !f.as_os_str().is_empty());
             let folder = folder.map(|folder| folder.display().to_string());
-            let old = entry.renamed_from(staged);
-            let old = old.map(|old| format!("from {}", old.display()));
+            let old = renamed.map(|old| format!("from {}", old.display()));
             let said: Vec<_> = [folder, old].into_iter().flatten().collect();
             (!said.is_empty()).then(|| said.join("  "))
         } else {
@@ -1264,8 +1269,14 @@ impl Source {
                 fg: theme.gutter.fg,
                 ..theme.sidebar
             };
-            // Set after the name as it's drawn, which isn't how many cells it would fill.
+            // Keep the nearest directory. A rename or explanation reads from the start.
             let x = at as f32 + measure.width(&name, Font::default()) + FOLDER_GAP;
+            let room = f32::from(end) - x;
+            let folder = if entry.carried && renamed.is_none() {
+                cellix_components::measures::clip_path(&folder, room, Font::default(), measure)
+            } else {
+                clip(&folder, room, measure)
+            };
             grid.label_at(x, x.ceil() as u16, y, &folder, quiet, end, 100);
         }
         let mark = Style {

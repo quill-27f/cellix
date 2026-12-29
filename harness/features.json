@@ -28875,5 +28875,26 @@
     "title": "A ready Keep and its neighbouring Discard retain their button backgrounds in a text terminal (#252)",
     "test": "a_ready_keep_has_its_fill_in_a_text_terminal",
     "passes": true
+  },
+  {
+    "id": "frame-review-status",
+    "milestone": 17,
+    "title": "The footer names Review without details from the file underneath at 40, 88 and 140 columns (#435)",
+    "test": "review_status_belongs_to_review_at_every_width",
+    "passes": true
+  },
+  {
+    "id": "frame-review-wide-path",
+    "milestone": 17,
+    "title": "A wide Review fits the directory, filename and status in the row you press (#435)",
+    "test": "wide_review_fits_the_directory_and_keeps_the_file_clickable",
+    "passes": true
+  },
+  {
+    "id": "source-control-folder-tail",
+    "milestone": 17,
+    "title": "The folder beside the filename in Source Control keeps its end and the status letter (#435)",
+    "test": "source_control_keeps_the_nearest_folder_beside_a_changed_file",
+    "passes": true
   }
 ]

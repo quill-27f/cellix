@@ -11264,3 +11264,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Updated the old overlay test to scroll the 60 lines it assumed had all been shown. It still refuses an edit under the card and now checks that dismissing the card alone cannot approve the rest. Two unchanged tests caught identical proposals producing different pixels. A short change now looks ready in its first complete frame. A press still waits for acknowledgement. The tests check the ready and muted colors. Review's state cell buttons were missing backgrounds. Reproduced that in a grid test and restored the fills.
 - Reviewed both themes and tiers, including tall changes, a short Keep, the refusal, proposals and Undo. Air marks were shading, inline highlighting and a terminal edge. Release hand checks remain ahead. Next is #435.
 - Also closed #273. The fix in 4e016212c already waits for Desktop to name the SSH machine. Its original restart test passed three times with CELLIX_STATE=on.
+
+## 2026-12-29 · Review owns its status bar and fits the changed paths (#435)
+
+- The footer showed Rust, line and cursor details of the file behind Review. It now names Review even at 40 columns and restores the details on Escape. Wide lists use spare space for paths while retaining room for the diff. The adjacent Source Control list also cut a directory mid-word. It now shows the end with an ellipsis.
+- Added three App tests covering the footer at three widths, pressing the full path and distinguishing the folder beside a filename. Focused tests and workspace Clippy passed. Reviewed light and dark screenshots on both tiers. The spacing marks were button fills, a highlighted suggestion, a minimap marker and the gutter change bar. Rechecked the 28-file scene separately because the staging scene changes its fixture.
+- Run Windows compilation and verification on this tree. Hand checks remain ahead. Next is #442, the separate scopes in a proposed edit.

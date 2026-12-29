@@ -350,8 +350,11 @@
   "13-source-control-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 1
   },
+  "13-source-control-wide": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
   "13-source-hover": {
-    "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
+    "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
   "13-source-message": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its c' left of a line": 2
@@ -2591,10 +2594,19 @@
   "cells-108-frame-review-140": {
     "'[Keep]' above a line": 6
   },
+  "cells-108-frame-review-140-light": {
+    "'[Keep]' above a line": 6
+  },
   "cells-108-frame-review-40": {
     "'[Keep]' above a line": 6
   },
+  "cells-108-frame-review-40-light": {
+    "'[Keep]' above a line": 6
+  },
   "cells-108-frame-review-88": {
+    "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-review-88-light": {
     "'[Keep]' above a line": 6
   },
   "cells-108-frame-review-kept": {
@@ -2758,6 +2770,16 @@
   },
   "cells-13-review": {
     "'[Keep]' above a line": 6
+  },
+  "cells-13-source-control-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-13-source-control-narrow-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
   },
   "cells-13-source-diff": {
     "'[Keep]' above a line": 6
@@ -3145,6 +3167,7 @@
     "'[Keep]' above a line": 6
   },
   "cells-176-review-suggested-light": {
+    "'Say what a caller should do when it gets this.' right of a line": 1,
     "'[Keep]' above a line": 6
   },
   "cells-177-code-comment-mark": {
@@ -3570,9 +3593,7 @@
     "'[Open in Codex]' right of a line": 5
   },
   "cells-271-review-agents": {
-    "'1 fn limit() {}' above a line": 6,
-    "'1 fn limit() {}' below a line": 6,
-    "'[Keep]' above a line": 6
+    "'1 fn limit() {}' above a line": 6
   },
   "cells-272-review-evidence": {
     "'[Keep]' above a line": 6

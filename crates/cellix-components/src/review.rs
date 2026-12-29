@@ -1482,6 +1482,33 @@ impl<K: Copy> View<K> {
         })
     }
 
+    /// On wide frames, spend spare columns on the directory rather than
+    /// hiding it. Preserve at least the diff width at the side-by-side threshold.
+    pub fn fit_list(&self, area: Rect, sidebar: u16) {
+        let extra = area.w.saturating_sub(MIN_SIDE_BY_SIDE);
+        let limit = sidebar.saturating_add(extra).min(40);
+        let mut width = sidebar;
+        if !self.beside_panel && limit > sidebar {
+            for change in self.changes.iter().take(usize::from(area.h)) {
+                let name = change.path.to_string_lossy();
+                // Two columns on each side, the status letter and its gap.
+                let mut need = name.width() + 6;
+                if let Some(&(added, removed)) = self.stats.get(&change.path) {
+                    for count in [added, removed] {
+                        if count > 0 {
+                            need += count.ilog10() as usize + 3;
+                        }
+                    }
+                }
+                width = width.max(need.min(usize::from(limit)) as u16);
+                if width == limit {
+                    break;
+                }
+            }
+        }
+        self.list_width.set(width);
+    }
+
     /// Where the list and the cards go. The list makes way in a narrow pane, and in a state
     /// window's page with no files to list.
     pub fn layout(&self, area: Rect) -> (Option<Rect>, Rect) {
@@ -2845,22 +2872,7 @@ impl<K: Copy> View<K> {
                     bold: style.bold,
                     ..Default::default()
                 };
-                let fits = |text: &str| measure.width(text, font) <= f32::from(room);
-                if fits(&name) {
-                    name
-                } else if fits("…") {
-                    let mut shown = "…".to_string();
-                    for (at, _) in name.grapheme_indices(true).rev() {
-                        let tried = format!("…{}", &name[at..]);
-                        if !fits(&tried) {
-                            break;
-                        }
-                        shown = tried;
-                    }
-                    shown
-                } else {
-                    String::new()
-                }
+                crate::measures::clip_path(&name, f32::from(room), font, &**measure)
             }
         };
         grid.label(list.x + 2, y, &shown, style, end);
