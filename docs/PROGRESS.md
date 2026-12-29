@@ -11276,3 +11276,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Labeled the file pair Whole file (File when narrow), kept per-change actions and removed the unrelated Git staging instructions. The title now answers only inside the two controls. The new two-hunk test checks the exact text sent after rejecting one change and accepting the file.
 - The compact tour showed only Accept. A new App test reproduced it with an agent below the diff. Only icons on the title row now reserve its space. Verified Reject opens the reason prompt and corrected the singular count. Existing tests for rejection drafts and stale presses passed.
 - Checked both themes and tiers, two changes, the compact dock, rejection and reopening. The spacing marks were the program’s first column and a descender inside the existing prompt. The corrected count passed six follow-up scenes. Windows compilation and verification passed for #435 (4,097 features). Run both here. Next is #219, then the remaining state checks before release.
+
+## 2026-12-30 · Put the state sidebar on the frame (#219)
+
+- Matched the Explorer, Outline, To-dos and Search sidebar to the existing frame theme. The new test reproduced the wrong color before the change. It checks the header and bottom, editor, current line and right padding in both themes and tiers. The right edge already used the correct color from 028d4f5c9.
+- Measured the original and updated bell and Go to Line pictures. The state sidebar now matches the frame and right padding (#101114 dark, #EFF1F5 light). All 416 component tests and Clippy passed. Reviewed 48 scenes. The Comments marks are at the text backgrounds and link underline. The Go to Line text next to the box remains for #221.
+- Windows compilation and verification passed for #442 (4,099 features). Run both here. Next is #221.

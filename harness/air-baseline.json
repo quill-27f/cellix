@@ -4332,6 +4332,16 @@
     "'\\alpha_{ij} x_j and the weights sum to one, for inputs' above a line": 4,
     "'cost claim can't be judged.' right of a line": 2
   },
+  "cells-50-state-comments": {
+    "'Agent starts one.' above a line": 5,
+    "'Agent starts one.' right of a line": 1,
+    "'Check the name against https://example.com/map' above a line": 3,
+    "'Check the name against https://example.com/map' left of a line": 4,
+    "'Check the name against https://example.com/map' right of a line": 2,
+    "'Goes to an agent with its next prompt. Send to' left of a line": 4,
+    "'Goes to an agent with its next prompt. Send to' right of a line": 2,
+    "'What time did we get there?' right of a line": 0
+  },
   "cells-50-state-todo": {
     "'against https://example.com/map' above a line": 3,
     "'against https://example.com/map' left of a line": 4,

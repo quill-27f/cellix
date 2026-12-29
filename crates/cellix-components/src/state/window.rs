@@ -1160,6 +1160,13 @@ impl Window {
         self.outline.drawn = None;
         self.todos.drawn.clear();
         if let Some(area) = layout.tree {
+            // The sidebar sits on the window frame. Keep the editor and
+            // any page beside it on their own sheet.
+            let theme = theme.on_frame();
+            let look = Look {
+                theme: &theme,
+                measure,
+            };
             self.draw_views(grid, look, replica, area);
             if self.outline.shown {
                 let line = self.panes.get(self.focus).map(|p| p.view().caret.0);

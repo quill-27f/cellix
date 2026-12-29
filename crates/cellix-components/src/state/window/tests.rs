@@ -775,6 +775,29 @@ fn with_tree() -> Fixture {
     f
 }
 
+/// The frame continues under the sidebar and through the terminal's
+/// padding. The sheet and current line stop at the pane edge.
+#[test]
+fn the_state_sidebar_and_right_padding_share_the_frame_ground() {
+    for theme in [Theme::named(None), Theme::named(Some("light"))] {
+        for measure in [&CellMeasure as &dyn cellix_render::Measure, &Pictures] {
+            let mut f = with_tree();
+            f.window.theme = theme;
+            let _ = f.window.resize(&mut f.replica, (140, 32));
+            f.window.draw(&f.replica, &mut f.grid, measure);
+            let layout = f.window.layout();
+            let tree = layout.tree.unwrap();
+            let pane = layout.panes[0];
+            let bg = |x, y| f.grid.cell(x, y).style.bg;
+            assert_eq!(bg(tree.x + 1, tree.y), theme.activity.bg);
+            assert_eq!(bg(tree.x + 1, tree.bottom() - 1), theme.activity.bg);
+            assert_eq!(bg(pane.right() - 1, pane.y), theme.line);
+            assert_eq!(bg(pane.right() - 1, pane.bottom() - 1), theme.text.bg);
+            assert_eq!(f.grid.edge, Some(theme.activity.bg));
+        }
+    }
+}
+
 /// The tree at the left watches the workspace's folder; pressing a folder opens it, watched,
 /// with what it holds under it, and pressing it again closes it and lets go of it and of a
 /// folder open inside it, which comes back open with it.

@@ -28910,5 +28910,12 @@
     "title": "With an agent below Review, both file buttons still fit above the diff at 40 columns (#442)",
     "test": "the_agent_toolbar_below_a_proposal_leaves_both_file_buttons_in_view",
     "passes": true
+  },
+  {
+    "id": "state-sidebar-frame-ground",
+    "milestone": 17,
+    "title": "Sidebar and padding match the frame while the editor and current line keep their own colors in both themes and tiers (#219)",
+    "test": "the_state_sidebar_and_right_padding_share_the_frame_ground",
+    "passes": true
   }
 ]
