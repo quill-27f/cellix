@@ -28784,5 +28784,40 @@
     "title": "Count every batched wheel notch on pages and in descriptions and reset speed on reversal (#454)",
     "test": "a_batched_wheel_keeps_each_notch_and_changes_direction_without_momentum",
     "passes": true
+  },
+  {
+    "id": "state-outline-watch",
+    "milestone": 17,
+    "title": "Show headings only to the window following the active document and jump to their lines (#461)",
+    "test": "state_outline_follows_the_document_and_opens_headings_in_one_window",
+    "passes": true
+  },
+  {
+    "id": "state-outline-chapter",
+    "milestone": 17,
+    "title": "An included chapter opens at its own heading in the requesting window (#461)",
+    "test": "state_outline_opens_an_included_chapter_at_its_own_line",
+    "passes": true
+  },
+  {
+    "id": "state-outline-selection",
+    "milestone": 17,
+    "title": "Moving the caret highlights its heading in a text terminal without sending the list again (#461)",
+    "test": "state_outline_marks_the_heading_at_the_caret_in_cells_without_another_list",
+    "passes": true
+  },
+  {
+    "id": "state-outline-stale",
+    "milestone": 17,
+    "title": "A heading replaced before a click is refused both at the screen and at the server (#461)",
+    "test": "state_outline_rejects_a_replaced_heading_at_both_ends",
+    "passes": true
+  },
+  {
+    "id": "state-outline-peer",
+    "milestone": 17,
+    "title": "An older client cannot request Outline and an older server is never asked (#461)",
+    "test": "state_outline_is_off_for_an_older_peer",
+    "passes": true
   }
 ]

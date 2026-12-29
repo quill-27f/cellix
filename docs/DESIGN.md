@@ -6768,6 +6768,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   to it and keeps the reading: the log, git off the main thread and the agent's transcript.
   What an agent is doing (`AgentState`, `AgentEvent`) is in `cellix_wire::agent`, which
   cellix-agent re-exports.
+- On wire 1.99 an open Outline follows one window’s focused document. The server reads
+  Markdown headings, LaTeX sections including open chapters, or language server symbols.
+  It keeps included paths and sends a numbered list only when the headings change or
+  the subscription starts. The window follows the caret and scrolls the shared Outline
+  locally. A click must match the list and scroll position shown. The server checks
+  the row again before opening the file and line in the requesting window.
 - The To-dos list is a component (`cellix_components::todos::View`): its rows, children under
   their parent, the fold of what's done, Give on the row under the pointer, the add control
   and where a press lands. It draws from the items (`cellix_wire::review::todos`: `Item`,

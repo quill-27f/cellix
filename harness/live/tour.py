@@ -6784,6 +6784,23 @@ with scene_home.tour_root(binary) as made:
             ["wait", 0.5]]
     shoot("s1-page-drag-scroll", held, WRITING, **light, expect="Ask (Alt")
     shoot("74-outline", [["click", *OUTLINE], ["wait", 0.8]], WRITING, **light)
+    without_headings = os.path.join(samples, "outline-note.md")
+    with open(without_headings, "w", encoding="utf8") as outline_file:
+        outline_file.write("A short note without any headings.\n")
+    state_outline = [*command("Show Outline"), ["until", "OUTLINE"]]
+    state_paper = [*state_outline, ["until", "Results"]]
+    for name, file, steps, expect, extra in [
+        ("74-state-outline", WRITING, state_outline, "Callouts", {}),
+        ("74-state-outline-jump", WRITING,
+         [*state_outline, ["until", "Footnotes"], ["click", *ON("Footnotes")]], "Ln 202", light),
+        ("74-state-outline-paper", PAPER, state_paper, "Proofs", {}),
+        ("74-state-outline-chapter", PAPER,
+         [*state_paper, ["click", *ON("Results")]], "This section lives in its own file", light),
+        ("74-state-outline-empty", without_headings, state_outline, "No headings here", {}),
+        ("74-state-outline-narrow", WRITING, state_outline, "Callouts", {"size": "58x32"}),
+    ]:
+        shoot(name, [*steps, ["wait", 0.4]], file, env={"CELLIX_STATE": "on"},
+              expect=expect, **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
     shoot("76-notebook", [], os.path.join(samples, "notebook.ipynb"), **light)
     narrow = {**light, "size": "80x40"}
@@ -7339,6 +7356,9 @@ with scene_home.tour_root(binary) as made:
         shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE": "on"}, **extra)
     for name, steps, extra in [
         ("160-state-todos", state_todos, {}),
+        ("160-state-outline-back", [*state_todos, ["click", *ON("Show 1", 2)],
+                                    ["until", "Read the sort"], *state_outline, *state_todos,
+                                    ["until", "Read the sort"]], {}),
         ("160-state-todos-beside", [*command("Show Comments"), ["until", "Comments"],
                                     *state_todos], {"size": "100x30"}),
         ("160-state-todos-tip", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {}),

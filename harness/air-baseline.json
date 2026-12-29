@@ -2233,7 +2233,6 @@
     "'•' left of a line": 2
   },
   "74-outline": {
-    "'Everything a page can do' above a line": 6,
     "'Lists' right of a line": 3,
     "'Nestd uderit' below a line": 1,
     "'OUTLINE' right of a line": 7,
@@ -4433,7 +4432,16 @@
     "'E = mc^2^. A link to Example opens in the side pane with Ctrl+click.' above a line": 7
   },
   "cells-74-outline": {
-    "'A link to Example opens in the side pane with Ctrl+click.' above a line": 6
+    "'E = mc^2^. A link to Example opens in the side pane with Ctrl+click.' above a line": 7,
+    "'Everything a page can do' above a line": 5
+  },
+  "cells-74-state-outline": {
+    "'Everything a page can do' above a line": 5,
+    "'writing.md ×' above a line": 5
+  },
+  "cells-74-state-outline-narrow": {
+    "'Everything a page can do' above a line": 5,
+    "'writing.md ×' above a line": 5
   },
   "cells-77-paper-top": {
     "'\\]' above a line": 6,

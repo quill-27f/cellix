@@ -172,6 +172,7 @@ pub(super) struct Link {
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
+    outline: Option<Box<crate::app::outline::Subscription>>,
     quick: Option<crate::app::quick::Picker>,
     definitions: bool,
     add_comments: bool,
@@ -608,6 +609,7 @@ impl Link {
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
         }
+        new.outline = (minor >= cellix_wire::state::OUTLINE_SINCE).then(Box::default);
         new.quick = (minor >= cellix_wire::state::QUICK_SINCE).then(Default::default);
         new.project =
             (minor >= cellix_wire::state::PROJECT_SEARCH_SINCE).then(project::Search::default);
@@ -682,6 +684,7 @@ impl Link {
             step_problem: false,
             multiple: None,
             project: None,
+            outline: None,
             quick: None,
             definitions: false,
             add_comments: false,
@@ -980,6 +983,12 @@ impl Link {
         Some((q.walking(), q.file_count()?))
     }
 
+    pub fn request_outline(&mut self, app: &mut App) {
+        if let Some(outline) = &mut self.outline {
+            outline.request(app);
+        }
+    }
+
     /// Each worker may have a result in the same turn. Take all three before
     /// building a delta, including picture lists opened outside Comments.
     pub fn poll_pictures(&mut self) -> bool {
@@ -1043,6 +1052,9 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        if let Some(outline) = &mut self.outline {
+            outline.watch(SHELL);
+        }
         self.last_typed = None;
         self.words = None;
         self.worktree = None;
@@ -1153,6 +1165,9 @@ impl Link {
     fn delta(&mut self, app: &App, shared: &mut Shared) -> Option<Delta> {
         let origins = &shared.origins;
         let mut changes = Vec::new();
+        if let Some(change) = self.outline.as_mut().and_then(|o| o.change(app)) {
+            changes.push(change);
+        }
         // Changes to another open chapter can change a paper's total even when
         // this file hasn't changed. The editor caches by both revisions.
         if let Some((id, words)) = &mut self.words {
@@ -1988,6 +2003,22 @@ impl Link {
                     .map(|opened| self.programs.pending.extend(opened))
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::WatchOutline if self.outline.is_some() => {
+                self.outline.as_mut().unwrap().watch(id);
+                Ok(())
+            }
+            Action::PickHeading { serial, index }
+                if self.outline.is_some()
+                    && app.state_question().is_none()
+                    && self.shows.over().is_none() =>
+            {
+                self.outline
+                    .as_mut()
+                    .unwrap()
+                    .pick(app, id, serial, index)
+                    .map(|opened| self.programs.pending.push(opened))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::SearchProject { query, replace } if self.project.is_some() && id == SHELL => {
                 if replace.is_some() && (query.text.is_empty() || self.shows.over().is_some()) {
                     Err((
@@ -2154,6 +2185,8 @@ impl Link {
             | Action::AddComment(_)
             | Action::Rewrite { .. }
             | Action::Carets { .. }
+            | Action::WatchOutline
+            | Action::PickHeading { .. }
             | Action::Quick(_)
             | Action::SearchProject { .. }
             | Action::Definition { .. }

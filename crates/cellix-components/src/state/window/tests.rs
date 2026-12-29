@@ -2000,7 +2000,7 @@ fn a_shorter_window_keeps_the_caret_in_view() {
     let text: String = (0..100).map(|n| format!("line {n}\n")).collect();
     let mut f = fixture(&text);
     // The line's number, in the gutter, whether its text is held or not.
-    let numbered = |f: &Fixture| f.grid.text().contains(" 26  ");
+    let numbered = |f: &Fixture| f.grid.text().lines().any(|row| row.starts_with("  26 "));
     let out = f.window.resize(&mut f.replica, (40, 30));
     f.take(out);
     f.window.panes[0].place((25, 2), false);

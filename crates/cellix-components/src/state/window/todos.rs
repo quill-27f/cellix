@@ -296,6 +296,7 @@ impl Window {
         self.project.panel.focus = None;
         self.project.target = None;
         self.tree_hidden = false;
+        self.outline.shown = false;
         self.todos.shown = true;
         self.todos.view.top = 0;
         self.lay_out();

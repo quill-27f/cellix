@@ -111,6 +111,23 @@ pub const TODO_DIALOG_SINCE: u16 = 96;
 /// Discussion links and picker dialogs that outlive a list subscription.
 pub const TODO_LINKS_SINCE: u16 = 97;
 pub const TODO_GIVE_SINCE: u16 = 98;
+pub const OUTLINE_SINCE: u16 = 99;
+
+/// Lines count from zero. For included files the server retains both
+/// the path and the line, so a client only chooses from offered headings.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineRow {
+    pub title: String,
+    pub level: u8,
+    pub line: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutlineList {
+    pub id: ObjectId,
+    pub serial: u64,
+    pub rows: Vec<OutlineRow>,
+}
 
 /// Choose from one window's previous offer. Paths stay with the server.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -936,6 +953,7 @@ pub enum Change {
     /// Offsets within this delta's Todos patch and the linked cards.
     TodoLinks(Vec<(u32, crate::review::todos::CommentLink)>),
     TodoGiven(u64, String),
+    Outline(OutlineList),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
     /// Machine names and SSH destinations for the requesting window (1.58).
@@ -1186,6 +1204,12 @@ pub enum Action {
     Todo(crate::review::todos::Press),
     EditTodo(crate::review::todos::Edit),
     GiveTodo(Box<crate::review::todos::Give>),
+    /// On the document to follow, or SHELL when closing the sidebar.
+    WatchOutline,
+    PickHeading {
+        serial: u64,
+        index: u32,
+    },
     Quick(Quick),
     ReviewWith(ReviewWith),
     Worktree(WorktreePress),

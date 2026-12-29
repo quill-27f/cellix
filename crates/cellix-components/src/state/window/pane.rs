@@ -414,7 +414,14 @@ impl Pane {
                 ..theme.gutter
             };
             if start == 0 {
-                let number = format!("{:>width$}  ", line + 1, width = digits as usize);
+                // Keep one spare column on both sides when the line
+                // number fills the gutter, without moving the text.
+                let width = digits as usize;
+                let number = if doc.head.lines >= 100 {
+                    format!(" {:>width$} ", line + 1)
+                } else {
+                    format!("{:>width$}  ", line + 1)
+                };
                 grid.put_str(area.x, y, &number, number_style, self.text_left);
             }
             let hits = &mut self.hits[row as usize];

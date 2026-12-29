@@ -11231,3 +11231,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - Shared the wheel timing between clients for pages and task descriptions. Count batched notches and let the description scroll away from its caret.
 - Corrected tests that inspected only the frame overlay or message. They now use the visible dialog, real Escape, folds and button positions. In a state window List Agents is a palette, so the drawer test opens Comments to check the full edge beside a real pane. Offer the agent before opening the list so the first refresh includes it.
 - Passed 73 App/server and 129 component tests and Clippy. Reviewed four scenes on each tier. Air passed after recording two labels partly behind the dialog. The state App suite passes 49 of 52 To-do tests. Two depend on switching to Outline (#461, next) and one on the sidebar’s view buttons (#462). Release hand checks remain ahead.
+
+## 2026-12-29 · Outline in a state window (#461)
+
+- The open sidebar follows one document on wire 1.99. It shares the heading list and drawing with frames. The server keeps chapter paths and validates the heading before opening. The window follows the caret locally. To-dos keeps its folds and waits for a new press after switching back.
+- Corrected the App test to observe the displayed window’s sidebar, caret and scroll. The peer test now covers both an older Hello and an older Start. The tour checks the included chapter’s text because its tab shortens, and uses a plain note for an empty list because a code file may have symbols.
+- The tour caught an invisible selection in cells and three-digit line numbers at the divider. Highlight whole cells and leave a column on each side of long numbers. All 31 focused tests, four state App checks, Clippy and the wire fixture passed. The wider state To-do suite reached 51 of 52. The remaining view button and badge are #462, next. Hand checks remain ahead.
+- Reviewed 16 scenes. Air passed on both tiers after recording five cell labels near row shading and an intentional link underline.
+- The full suite caught a resize test looking for the old gutter spacing. Check the exact left gutter on line 26 before and after the resize, keeping the caret visibility assertion.

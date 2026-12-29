@@ -108,6 +108,7 @@ mod peek;
 mod port_list;
 mod remote;
 pub(crate) use remote::RemoteRead;
+pub(crate) mod outline;
 pub(crate) mod quick;
 mod report;
 mod review_place;
@@ -21937,38 +21938,9 @@ impl App {
 
     /// The headings of the document in view, and which one the caret is under.
     fn refresh_outline(&mut self) {
-        let Some(editor) = self.editors.get(self.active()) else {
-            self.outline.headings.clear();
-            return;
-        };
-        // Code has no headings: its symbols stand in, from its language server.
-        if !editor.has_page()
-            && let Some(path) = editor.buffer.path().map(Path::to_path_buf)
-        {
-            let revision = editor.buffer.revision();
-            let language = Registry::language_name(&path);
-            let asked = self.symbols_asked.as_ref() == Some(&(path.clone(), revision));
-            if !asked && let Some(client) = language.and_then(|l| self.servers.get_mut(l)) {
-                client.symbols(&path);
-                self.symbols_asked = Some((path.clone(), revision));
-            }
-            self.outline.headings = self
-                .symbols
-                .get(&path)
-                .into_iter()
-                .flatten()
-                .map(|symbol| crate::outline::Heading {
-                    level: (symbol.depth + 1).min(6) as u8,
-                    title: symbol.name.clone(),
-                    line: symbol.line,
-                    file: None,
-                })
-                .collect();
-            return;
-        }
-        let folder = editor.buffer.path().and_then(Path::parent);
-        self.outline.headings =
-            crate::outline::of_in(&editor.buffer.text(), editor.dialect(), folder);
+        let index = self.active();
+        self.ask_outline_symbols(index);
+        self.outline.headings = self.outline_rows(index);
     }
 
     fn outline_here(&self) -> Option<usize> {
@@ -60028,17 +60000,28 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         let (_dir, mut app) = page_app(&text);
         app.run(Command::ShowOutline);
         app.poll();
-        let area = app.sidebar_area().unwrap();
+        let sidebar = |app: &App| {
+            app.route
+                .window(|w| w.layout().tree)
+                .unwrap_or_else(|| app.sidebar_area())
+        };
+        let area = sidebar(&app).unwrap();
         let grid = screen(&app);
         let (x, y) = find(&grid, "Second part");
         assert!(area.contains(x, y));
         app.handle(mouse(MouseKind::Left, x, y));
-        let (_, line) = app.cursor_line().unwrap();
+        let (line, top) = app
+            .route
+            .window(|w| {
+                let view = w.panes[w.focus].view();
+                (view.caret.0 as usize + 1, view.top as usize)
+            })
+            .unwrap_or_else(|| (app.cursor_line().unwrap().1, app.editors[0].top()));
         assert_eq!(line, 125);
-        assert!(app.editors[0].top() > 0, "the page moved there");
+        assert!(top > 0, "the page moved there");
         // A second press closes it, as a second click on the rail does.
         app.run(Command::ShowOutline);
-        assert!(app.sidebar_area().is_none());
+        assert!(sidebar(&app).is_none());
     }
 
     #[test]

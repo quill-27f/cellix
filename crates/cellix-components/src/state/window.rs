@@ -19,6 +19,7 @@ mod go_to_line;
 mod launch;
 mod link_menu;
 mod moves;
+mod outline;
 mod over;
 mod palette;
 mod pane;
@@ -241,6 +242,7 @@ pub struct Window {
     multiple: Option<carets::Multiple>,
     definition: Option<definition::Jump>,
     project: project::Project,
+    outline: outline::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
@@ -384,6 +386,7 @@ impl Window {
             multiple: None,
             definition: None,
             project: project::Project::default(),
+            outline: outline::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
             finding: None,
@@ -608,7 +611,7 @@ impl Window {
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
-        if self.todos.shown && !self.tree_hidden && self.over().is_none() {
+        if (self.todos.shown || self.outline.shown) && !self.tree_hidden && self.over().is_none() {
             return crate::tree::WIDTH.min(w.saturating_sub(1));
         }
         if self.project.focused() && self.over().is_none() {
@@ -795,6 +798,7 @@ impl Window {
             }
         }
         self.take_starters(replica, applied);
+        self.outline.take(applied);
         self.todos.take(applied);
         self.take_todo_dialog(applied);
         self.take_picker_list(replica, applied);
@@ -877,8 +881,13 @@ impl Window {
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
         let mut out = Vec::new();
+        out.extend(self.watch_outline(replica));
         out.extend(self.watch_todos(replica));
-        if self.layout().tree.is_some() && !self.project.shown && !self.todos.shown {
+        if self.layout().tree.is_some()
+            && !self.project.shown
+            && !self.todos.shown
+            && !self.outline.shown
+        {
             self.tree.forget_gone(replica);
             let folders = self.tree.watch(replica);
             out.extend(folders.into_iter().map(|w| Out::Send(ClientMsg::Watch(w))));
@@ -1132,9 +1141,13 @@ impl Window {
         let active = self.active();
         let hover = self.hover;
         self.todos.offer(replica, &theme);
+        self.outline.drawn = None;
         self.todos.drawn.clear();
         if let Some(area) = layout.tree {
-            if self.todos.shown {
+            if self.outline.shown {
+                let line = self.panes.get(self.focus).map(|p| p.view().caret.0);
+                self.outline.draw(grid, area, line, hover, measure, &theme);
+            } else if self.todos.shown {
                 self.todos.draw(grid, area, hover, measure, &theme);
             } else if self.project.shown {
                 // Keep the search caret for Esc, but only the palette has the keyboard.
@@ -1578,6 +1591,7 @@ impl Window {
 
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
+        self.outline.visible = self.outline.drawn;
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -1594,6 +1608,7 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        self.outline.visible = None;
         self.todos.unseen();
         self.comments.unseen();
         self.asking.unseen();
@@ -1897,6 +1912,11 @@ impl Window {
             ) = self.bindings.command(cellix_wire::key_event(*key, *mods))
             && let Some(out) = self.open_quick(replica, command)
         {
+            return out;
+        }
+        if let Some(mut out) = self.outline_input(replica, input) {
+            self.lay_out();
+            out.extend(self.watch(replica));
             return out;
         }
         if let Some(mut out) = self.todos_input(replica, input, measure, now) {

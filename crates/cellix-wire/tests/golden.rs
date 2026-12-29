@@ -285,6 +285,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_todo_dialog())
         .chain(golden_todo_links())
         .chain(golden_todo_give())
+        .chain(golden_outline())
     {
         match msg {
             Either::Client(msg) => cellix_wire::write(&mut out, &msg, false).unwrap(),
@@ -2459,6 +2460,51 @@ fn a_press_on_review_is_written_as_1_52_wrote_it() {
     assert_eq!(cellix_wire::decode::<ClientMsg>(&payload).unwrap(), msg);
 }
 
+fn golden_outline() -> Vec<Either> {
+    use cellix_wire::state::{Act, Action, Change, Delta, OutlineList, OutlineRow};
+    let act = |serial, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: 35,
+            revision: 4,
+            action,
+        }))
+    };
+    vec![
+        act(9, Action::WatchOutline),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 7,
+            seq: 8,
+            through: 9,
+            changes: vec![Change::Outline(OutlineList {
+                id: 35,
+                serial: 1,
+                rows: vec![
+                    OutlineRow {
+                        title: "Work".into(),
+                        level: 1,
+                        line: Some(5),
+                    },
+                    OutlineRow {
+                        title: "Tools".into(),
+                        level: 2,
+                        line: None,
+                    },
+                ],
+            })],
+        })),
+        act(
+            10,
+            Action::PickHeading {
+                serial: 1,
+                index: 1,
+            },
+        ),
+    ]
+}
+
 fn golden_todo_give() -> Vec<Either> {
     use cellix_wire::compass::{GiveTo, Giver};
     use cellix_wire::review::todos::{Give, GiveFrom};
@@ -3113,6 +3159,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_todo_dialog())
         .chain(golden_todo_links())
         .chain(golden_todo_give())
+        .chain(golden_outline())
         .chain(restart_refused())
     {
         match msg {

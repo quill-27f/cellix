@@ -144,6 +144,7 @@ pub struct Palette {
     pub review: bool,
     pub(super) plan: bool,
     pub(super) ports: bool,
+    outline: bool,
     todos: bool,
     todo_picker: bool,
     pub(super) comments: bool,
@@ -214,6 +215,7 @@ impl Palette {
                         command,
                         Command::RunTask | Command::RunBuildTask | Command::RerunLastTask
                     ))
+                || (self.outline && command == Command::ShowOutline)
                 || (self.todos && command == Command::ShowTodos)
                 || (self.todo_picker && command == Command::OpenTodoList)
                 || (self.ports && command == Command::ShowPorts)
@@ -692,6 +694,7 @@ impl Window {
         self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
         self.palette.todo_picker = replica.minor >= cellix_wire::state::TODO_LINKS_SINCE;
+        self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
         self.palette.todos = replica.minor >= cellix_wire::state::TODOS_SINCE;
         self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
         self.palette.open();
@@ -1045,6 +1048,9 @@ impl Window {
         if command == Command::ShowComments && replica.minor >= cellix_wire::comments::SINCE {
             self.toggle_comments(replica);
             return Some(self.watch_comment_pictures(replica));
+        }
+        if command == Command::ShowOutline && replica.minor >= cellix_wire::state::OUTLINE_SINCE {
+            return Some(self.show_outline(replica));
         }
         if command == Command::ShowTodos && replica.minor >= cellix_wire::state::TODOS_SINCE {
             return Some(self.show_todos(replica));
