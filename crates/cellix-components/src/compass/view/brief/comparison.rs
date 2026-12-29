@@ -187,7 +187,7 @@ struct Contrast<'a> {
     protocol: &'a str,
     scores: [Option<f64>; 2],
     delta: Result<f64, &'static str>,
-    mean: bool,
+    mean: Option<String>,
 }
 
 impl<'a> Contrast<'a> {
@@ -209,8 +209,18 @@ impl<'a> Contrast<'a> {
             _ => Err("Out of range"),
         };
         let scores = [l.ok().map(|e| e.value), b.ok().map(|e| e.value)];
-        let mean =
-            (left.len() > 1 && scores[0].is_some()) || (right.len() > 1 && scores[1].is_some());
+        let mean = if left.len() > 1 && scores[0].is_some() {
+            let scope = if right.len() > 1 && scores[1].is_some() {
+                "Both"
+            } else {
+                "Model"
+            };
+            Some(format!("{scope} · Mean of {} seeds", left.len()))
+        } else if right.len() > 1 && scores[1].is_some() {
+            Some(format!("Baseline · Mean of {} seeds", right.len()))
+        } else {
+            None
+        };
         Self {
             dataset,
             protocol,
@@ -473,6 +483,10 @@ pub(in crate::compass::view) fn draw(
                 protocol
             }
         );
+        let name = match &row.mean {
+            Some(label) => format!("{name} · {label}"),
+            None => name,
+        };
         let values = [model, base, delta];
         if wide {
             let height = pen.para((x, r), &name, (text, NOTE), cols[0] - 11);
@@ -512,8 +526,6 @@ pub(in crate::compass::view) fn draw(
         .any(|r| r.dataset.is_empty() || r.protocol.is_empty())
     {
         "Match dataset and protocol before comparing scores."
-    } else if rows.iter().any(|r| r.mean) {
-        "Means across distinct seeds. Check the original runs before drawing conclusions."
     } else {
         "Model minus baseline. Scores alone cannot establish reproduction or significance."
     };

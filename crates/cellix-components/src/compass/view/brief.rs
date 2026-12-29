@@ -213,6 +213,7 @@ fn recommendation(
 fn comparisons(
     pen: &mut Pen,
     page: &Page,
+    study: Option<&Research>,
     rows: &[cellix_wire::compass::brief::Comparison],
     (x, mut r, findings_right): (u16, u16, u16),
 ) -> u16 {
@@ -221,7 +222,7 @@ fn comparisons(
     if let Some(first) = rows.first() {
         pen.words(
             (x, r),
-            "Comparable results",
+            "Individual runs and references",
             (text, true, 100),
             findings_right,
         );
@@ -252,7 +253,14 @@ fn comparisons(
                 )
                 .ceil() as u16;
             let number_x = findings_right.saturating_sub(width + 2);
-            let name = format!("{} · {}", row.role, row.name);
+            let mut name = format!("{} · {}", row.role, row.name);
+            if let Some(seed) = study
+                .and_then(|s| s.runs.iter().find(|r| r.file == row.evidence))
+                .and_then(|run| run.seed.as_deref())
+                .filter(|seed| !seed.trim().is_empty())
+            {
+                name.push_str(&format!(" · seed {seed}"));
+            }
             if number_x >= x + 12 {
                 pen.words_right((findings_right, r), &row.value, (text, NOTE));
                 r += pen.para((x, r), &name, (text, NOTE), number_x);
@@ -835,12 +843,23 @@ pub(super) fn project_brief(
             })
         {
             if with_table {
-                r = comparisons(pen, page, &brief.comparisons, (x, r, findings_right)) + 1;
+                r = comparisons(
+                    pen,
+                    page,
+                    project.research.as_ref(),
+                    &brief.comparisons,
+                    (x, r, findings_right),
+                ) + 1;
             }
             continue;
         }
         // Its title in bold; how it was recorded only where that isn't plainly "recorded".
-        let end = pen.words((x, r), &finding.title, (text, true, 100), findings_right);
+        let title = if comparing && finding.id == "scoreboard" {
+            "Scoreboard · Best runs"
+        } else {
+            &finding.title
+        };
+        let end = pen.words((x, r), title, (text, true, 100), findings_right);
         if finding.provenance != "recorded" {
             let at = (end.ceil() as u16).saturating_add(1);
             if at + 4 < findings_right {
@@ -855,7 +874,13 @@ pub(super) fn project_brief(
         r += 1;
         r += pen.para((x, r), &finding.detail, (text, NOTE), findings_right);
         if with_table {
-            r = comparisons(pen, page, &brief.comparisons, (x, r, findings_right));
+            r = comparisons(
+                pen,
+                page,
+                project.research.as_ref(),
+                &brief.comparisons,
+                (x, r, findings_right),
+            );
         }
         // Where it was read (files, notes, commits) is evidence: a press away, not the
         // finding's words.

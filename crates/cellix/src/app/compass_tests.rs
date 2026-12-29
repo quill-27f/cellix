@@ -3978,6 +3978,47 @@ fn compass_brief_offers_a_harness_for_the_selected_workspace_before_and_after_tr
 }
 
 #[test]
+fn compass_distinguishes_the_seed_mean_from_individual_and_best_runs() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for (seed, score) in [(1, 0.31), (2, 0.21)] {
+        let path = root.join(format!("runs/decoder-{seed}"));
+        fs::create_dir_all(&path).unwrap();
+        let data = serde_json::json!({
+            "method":"Decoder", "status":"done", "role":"candidate",
+            "dataset":"Books", "evaluation_protocol":"test","seed":seed,
+            "finished":1764590400+seed,"primary_metric":"recall","metrics":{"recall":score}
+        });
+        fs::write(path.join("results.json"), data.to_string()).unwrap();
+    }
+    let references = serde_json::json!([{"name":"Encoder","source":"Table 2","dataset":"Books",
+        "evaluation_protocol":"test","metrics":{"recall":0.28}}]);
+    fs::write(root.join("runs/reference.json"), references.to_string()).unwrap();
+    let mut app = App::new(root, (166, 70));
+    app.run(Command::ShowCompass);
+    let grid = until(&mut app, "preview a study", |s| s.contains("It's research"));
+    click(&mut app, place(&grid, "It's research", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Preview project brief", false));
+    let grid = until(&mut app, "see the mean", |s| s.contains("0.2600"));
+    let text = grid.text();
+    for expected in [
+        "Model · Mean of 2 seeds",
+        "-0.0200",
+        "Individual runs and references",
+        "Scoreboard · Best runs",
+    ] {
+        assert!(text.contains(expected), "{expected} missing from {text}");
+    }
+    assert!(
+        text.lines()
+            .any(|line| line.contains("Decoder · seed 2") && line.contains("0.21")),
+        "{text}"
+    );
+    assert!(text.contains("0.3100"), "{text}");
+}
+
+#[test]
 fn compass_previews_an_existing_study_and_switches_baselines_without_tracking() {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
