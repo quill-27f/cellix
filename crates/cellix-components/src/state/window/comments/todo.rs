@@ -844,7 +844,10 @@ impl Window {
                 if area.contains(*x as u16, *y as u16) {
                     let text = layout.todo_form_text(&todo.form);
                     let (rows, _, top) = layout.description_rows(&todo.form, text, measure);
-                    let step = usize::from(*steps).clamp(1, form::DESCRIPTION_STEP);
+                    let step = self
+                        .wheel
+                        .batch(*kind == MouseKind::ScrollDown, self.wheel_at, *steps)
+                        .min(form::DESCRIPTION_STEP);
                     let most = rows.len().saturating_sub(form::DESCRIPTION_ROWS as usize);
                     todo.form.description_top = if *kind == MouseKind::ScrollUp {
                         top.saturating_sub(step)
@@ -852,7 +855,9 @@ impl Window {
                         (top + step).min(most)
                     };
                 }
-                Intent::Stay
+                // A wheel keeps the caret in place, even off screen.
+                self.comments.todo = Some(todo);
+                return Vec::new();
             }
             _ => Intent::Stay,
         };

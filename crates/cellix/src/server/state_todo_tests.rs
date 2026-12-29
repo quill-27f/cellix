@@ -147,6 +147,33 @@ fn state_todo_rechecks_a_group_before_ticking_even_before_the_next_poll() {
 }
 
 #[test]
+fn state_todo_opens_the_same_parent_after_its_progress_changes() {
+    let (dir, mut core) = two_files();
+    let root = dir.path();
+    let parent = add(root, "Publish", None);
+    let first = add(root, "Compile", Some(&parent));
+    add(root, "Release", Some(&parent));
+    let last = add(root, "Test", Some(&parent));
+    todos::set(root, &first, State::Done).unwrap();
+    let mut a = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut a]);
+    choose(&mut a, "Show To-dos");
+    settle(&mut core, &mut [&mut a]);
+    let patches = a.todo_patches.len();
+    a.hold_picture = true;
+    todos::set(root, &last, State::Done).unwrap();
+    core.step_in_window(std::time::Instant::now(), true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.todo_patches.len() > patches);
+    press_word(&mut a, "Publish");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        a.state.window.todo_form().unwrap().id.as_deref(),
+        Some(parent.as_str())
+    );
+}
+
+#[test]
 fn state_todo_never_ticks_the_row_that_replaced_the_one_on_screen() {
     let (dir, mut core) = two_files();
     let root = dir.path();

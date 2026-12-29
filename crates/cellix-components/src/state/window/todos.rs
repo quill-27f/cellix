@@ -268,13 +268,18 @@ impl Panel {
             .find(|(_, from, to)| (*from..*to).contains(&x))
             .map(|(b, ..)| *b);
         let now = self.view.row_seen(area, y).ok_or(changed)?;
-        if button != Button::of(hit) || !was.holds(&now, hit) {
+        if !was.holds(&now, hit) {
             return Err(changed);
+        }
+        if button != Button::of(hit) {
+            return Err("That button wasn't showing yet, so nothing was done. Press it again.");
         }
         if matches!(hit, Hit::Box { .. } | Hit::Remove { .. } | Hit::Give { .. })
             && pressed.saturating_duration_since(*since) < QUESTION_WAIT
         {
-            return Err("That row has just moved. Check the to-do and press again.");
+            return Err(
+                "That row has just changed, so nothing was done. Press again if it's the to-do you mean.",
+            );
         }
         Ok(was.clone())
     }
@@ -432,7 +437,14 @@ impl Window {
                 Hit::Add => out = self.begin_todo(replica, Target::New),
                 Hit::Words { at } | Hit::AddChild { at } => {
                     let id = panel.view.items[at].id.clone();
-                    let version = panel.displayed[&id];
+                    // Opening is read-only. Once the visible id and title
+                    // match, show the current task even if a child changed.
+                    // Mutating actions still require the displayed version.
+                    let version = if matches!(hit, Hit::Words { .. }) {
+                        panel.current[&id]
+                    } else {
+                        panel.displayed[&id]
+                    };
                     let target = if matches!(hit, Hit::AddChild { .. }) {
                         panel.view.unfold(&id);
                         Target::Child { id, version }

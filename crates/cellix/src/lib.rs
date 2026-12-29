@@ -109,7 +109,7 @@ pub(crate) use cellix_components::toolbar;
 mod transcript;
 mod transfer;
 mod wake;
-mod wheel;
+pub(crate) use cellix_components::wheel;
 mod workspaces;
 mod zoom;
 

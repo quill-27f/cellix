@@ -7339,6 +7339,8 @@ with scene_home.tour_root(binary) as made:
         shoot(name, [*steps, ["wait", 0.4]], CODE_FILE, cellix=True, env={"CELLIX_STATE": "on"}, **extra)
     for name, steps, extra in [
         ("160-state-todos", state_todos, {}),
+        ("160-state-todos-beside", [*command("Show Comments"), ["until", "Comments"],
+                                    *state_todos], {"size": "100x30"}),
         ("160-state-todos-tip", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {}),
         ("160-state-todos-tip-light", [*state_todos, ["move", *ON("Fix the comm", 2)], ["until", "comment order"]], {"background":"eff1f5"}),
         ("160-state-todos-light", state_todos, {"background": "eff1f5"}),
@@ -7390,6 +7392,10 @@ with scene_home.tour_root(binary) as made:
     seed_todos()
     with open(f"{ROOT}/.cellix/todos.jsonl", "a") as f:
         f.write(json.dumps({"kind": "describe", "at": 14, "id": "t1", "text": long}) + "\n")
+    shoot("164-state-todo-scrolled",
+          [*state_todos, ["click", *ON("Fix the")], ["until", "Step 1:"],
+           ["wait", 0.4], ["wheel", *ON("Step 2:", 10), 4], ["wait", 0.4]],
+          CODE_FILE, cellix=True, env={"CELLIX_STATE": "on"}, expect="Step 9:")
     shoot("164-todo-dialog-scrolled",
           [*command("Show To-dos"), ["wait", 0.5], ["click", *ON("Fix the")],
            ["until", "Step 1:"], ["wait", 0.4], ["wheel", *ON("Step 2:", 10), 4], ["wait", 0.4]],

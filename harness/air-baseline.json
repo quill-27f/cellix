@@ -2884,6 +2884,10 @@
   "cells-164-state-todo-picker-light": {
     "'outrun its consumer.' right of a line": 2
   },
+  "cells-164-state-todo-scrolled": {
+    "'☐#6 Add the export b' left of a line": 4,
+    "'☐#7 Write the releas' left of a line": 4
+  },
   "cells-164-todo-dialog": {
     "'☐#6 Add the expo' left of a line": 4,
     "'☐#7 Write the re' left of a line": 4

@@ -6778,7 +6778,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   On wire 1.95 a window subscribes while the list is visible and keeps its folds and scroll
   position locally. A change replaces a range of rows in creation order. The list omits the
   descriptions and linked discussions. A checkbox names the version that reached the screen.
-  Changes to children also renew their parent’s version. Clear done names only the finished
+  Changes to children also renew their parent’s version. Pressing the same title on the
+  same task still opens the current details when a child changes. Changing the task or
+  adding a child requires the version shown. Clear done names only the finished
   groups in the fold the window showed. The server checks the log again before writing.
   On wire 1.96 opening a row fetches its description and discussion link. Each window keeps
   its draft. The server keeps the original fields and any conflicts the person has seen for
@@ -7482,6 +7484,9 @@ of events came through in bursts. Scrolling is now a target and a position. Inpu
 at once, and the view closes on it on every frame, so a new notch redirects the motion and turning
 round never jumps. Claude Code's fullscreen view and vim are the model: no animation to wait for,
 one line per event from a trackpad's flood, and speed that ramps only while a wheel keeps spinning.
+A state window uses that same pace on a page and in a task description. When the terminal
+batches events, each one after the first adds one line. Scrolling the description leaves its
+caret alone until the next edit or move.
 So the ease is about 14 ms, enough to blend one line into the next and too short to trail the hand. The rows it moves are the whole-row tiles the terminal already
 holds, shown through a crop and a pixel offset, so a frame is a line of text per row and nothing is
 drawn. The page underneath is already at the end and only catches up now and then, because a typeset

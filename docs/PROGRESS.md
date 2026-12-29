@@ -11224,3 +11224,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - The App harness missed the server’s background picture poll and toolbar tests clicked an unlifted cell or inspected only the frame overlay. They now poll the same workers and check the visible controls at their painted position.
 - The tour exposed blank equation previews. The terminal dropped local bitmaps while filling server references. All 70 previews now survive. Fixed the narrow picker gap, light backgrounds and stray caret. Reviewed 14 scenes in both tiers. Air passed after review.
 - Both clients passed the 10 focused tests. The state To-do suite now passes 43 of 52. Nine remain around stale presses, scrolling, the drawer and Outline (#461). The release hand checks remain ahead.
+
+## 2026-12-29 · Task rows and scrolling (#454)
+
+- A hidden button takes no press. A row that just moved waits before a change. The same task’s title still opens its latest details when a child changes. Kept the check against the version on screen for writes.
+- Shared the wheel timing between clients for pages and task descriptions. Count batched notches and let the description scroll away from its caret.
+- Corrected tests that inspected only the frame overlay or message. They now use the visible dialog, real Escape, folds and button positions. In a state window List Agents is a palette, so the drawer test opens Comments to check the full edge beside a real pane. Offer the agent before opening the list so the first refresh includes it.
+- Passed 73 App/server and 129 component tests and Clippy. Reviewed four scenes on each tier. Air passed after recording two labels partly behind the dialog. The state App suite passes 49 of 52 To-do tests. Two depend on switching to Outline (#461, next) and one on the sidebar’s view buttons (#462). Release hand checks remain ahead.

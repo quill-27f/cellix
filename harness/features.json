@@ -28770,5 +28770,19 @@
     "title": "The client keeps local typeset previews when filling in the server’s pictures (#454)",
     "test": "todo_toolbar_keeps_every_typeset_formula_when_server_pictures_are_filled_in",
     "passes": true
+  },
+  {
+    "id": "state-task-progress-open",
+    "milestone": 17,
+    "title": "Open the task under the same title when only its children’s progress changed (#454)",
+    "test": "state_todo_opens_the_same_parent_after_its_progress_changes",
+    "passes": true
+  },
+  {
+    "id": "state-task-wheel",
+    "milestone": 17,
+    "title": "Count every batched wheel notch on pages and in descriptions and reset speed on reversal (#454)",
+    "test": "a_batched_wheel_keeps_each_notch_and_changes_direction_without_momentum",
+    "passes": true
   }
 ]

@@ -248,6 +248,8 @@ pub struct Window {
     pub finding: Option<Finding>,
     /// The pane whose scrollbar a press started a drag on, until the button comes up.
     scrolling: Option<usize>,
+    wheel: crate::wheel::Wheel,
+    wheel_at: std::time::Instant,
     /// The last press on a pane's text, which a second and third soon after count on.
     pressed: Option<clicks::Pressed>,
     /// Words that complete the one being typed, while asked for or shown (1.33).
@@ -386,6 +388,8 @@ impl Window {
             compass: CompassPart::default(),
             finding: None,
             scrolling: None,
+            wheel: Default::default(),
+            wheel_at: std::time::Instant::now(),
             pressed: None,
             suggesting: None,
             settings: None,
@@ -1707,6 +1711,15 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) -> Vec<Out> {
+        if matches!(
+            input,
+            Input::Mouse {
+                kind: MouseKind::ScrollUp | MouseKind::ScrollDown,
+                ..
+            }
+        ) {
+            self.wheel_at = now;
+        }
         // A fast reply can arrive between press and release. Finishing
         // the click or moving the pointer must leave its result readable.
         let passive = matches!(
@@ -2577,16 +2590,20 @@ impl Window {
                 Vec::new()
             }
             MouseKind::ScrollDown | MouseKind::ScrollUp => {
-                let lines = 3 * i64::from(steps.max(1));
-                let lines = if kind == MouseKind::ScrollUp {
-                    -lines
-                } else {
-                    lines
-                };
-                // The pane under the pointer, as a wheel scrolls what it's over.
                 let pane = (self.panes.iter())
                     .position(|p| p.area().contains(at.0, at.1))
                     .unwrap_or(self.focus);
+                let page = self.panes[pane]
+                    .doc
+                    .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
+                    .is_some_and(|tab| cellix_core::opens_as_page(std::path::Path::new(&tab.path)));
+                let down = kind == MouseKind::ScrollDown;
+                let rows = if page {
+                    self.wheel.batch(down, self.wheel_at, steps) as i64
+                } else {
+                    3 * i64::from(steps.max(1))
+                };
+                let lines = if down { rows } else { -rows };
                 let total = self.total(replica, pane);
                 self.panes[pane].scroll(total, lines);
                 Vec::new()

@@ -48,6 +48,7 @@ pub mod toolbar;
 pub mod tree;
 pub mod vscode_import;
 pub mod want;
+pub mod wheel;
 pub mod whole;
 pub mod worktree;
 pub mod wrap;

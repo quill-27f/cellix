@@ -24,6 +24,12 @@ pub struct Wheel {
 }
 
 impl Wheel {
+    /// The terminal may combine several events in a single packet.
+    /// All but the first have the same timestamp and move one line each.
+    pub fn batch(&mut self, down: bool, now: Instant, count: u8) -> usize {
+        self.lines(down, now) + usize::from(count.saturating_sub(1))
+    }
+
     /// Lines to move for an event at `now`.
     pub fn lines(&mut self, down: bool, now: Instant) -> usize {
         let last = self.last.replace((now, down));
@@ -57,6 +63,22 @@ mod tests {
         (0..count)
             .map(|i| wheel.lines(true, start + gap * i))
             .collect()
+    }
+
+    #[test]
+    fn a_batched_wheel_keeps_each_notch_and_changes_direction_without_momentum() {
+        let start = Instant::now();
+        let mut batched = Wheel::default();
+        let mut single = Wheel::default();
+        for n in 0..15 {
+            let at = start + Duration::from_millis(n * 30);
+            let one_at_a_time: usize = (0..4).map(|_| single.lines(true, at)).sum();
+            assert_eq!(batched.batch(true, at, 4), one_at_a_time);
+        }
+        assert_eq!(
+            batched.batch(false, start + Duration::from_millis(450), 2),
+            2
+        );
     }
 
     #[test]

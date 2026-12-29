@@ -134,15 +134,13 @@ fn ctrl_enter(app: &mut App) {
 #[test]
 fn the_todos_view_lists_what_is_left_by_state_and_who_owns_it() {
     let (dir, mut app) = seeded();
-    // The parent's finished sub-task under its own fold, opened as the person left it: closed
-    // is `an_open_parents_finished_sub_tasks_fold_under_their_own_chip`.
-    let fix = todos::find(&todos::list(dir.path()), "Fix the order")
-        .unwrap()
-        .id
-        .clone();
-    app.todos.children_done_open.insert(fix);
-    assert!(app.view.sidebar_view == SidebarView::Todos);
-    assert!(app.rail_on(Command::ShowTodos));
+    open_fold(&mut app, "Show 1 done");
+    if let Some(shown) = app.route.window(|w| w.todo_view().is_some()) {
+        assert!(shown, "the state window shows the To-dos sidebar");
+    } else {
+        assert!(app.view.sidebar_view == SidebarView::Todos);
+        assert!(app.rail_on(Command::ShowTodos));
+    }
     let grid = screen(&app);
     let text = grid.text();
     for words in [
@@ -879,12 +877,40 @@ fn a_drawer_beside_the_pane_is_a_panel_with_an_edge() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (100, 30));
     app.set_measure(Rc::new(FontMeasure::new(17, 37)));
-    app.run(Command::ListAgents);
+    screen(&app);
+    // List Agents is a palette in a state client. Open an actual side
+    // pane there, with Comments standing beside the file and To-dos.
+    if app.route.window(|_| ()).is_some() {
+        app.run(Command::ShowComments);
+    } else {
+        app.run(Command::ListAgents);
+    }
     app.run(Command::ShowTodos);
-    let frame = app.sidebar_frame().expect("the drawer");
+    let frame = app
+        .route
+        .window(|w| w.layout().tree)
+        .unwrap_or_else(|| app.sidebar_frame())
+        .expect("the drawer");
     let grid = screen(&app);
     let border = app.view.theme.border;
     let edge = cellix_render::units(f32::from(frame.right()));
+    if let Some(layout) = app.route.window(|w| w.layout()) {
+        // The state client fits all three panes beside one another. The
+        // editor's sheet supplies the full-height rule along the sidebar.
+        let side = layout.side.expect("a side pane beside the file");
+        assert_eq!(frame.right(), layout.tabs.x);
+        assert!(side.divider.x > frame.right() && side.body.w > 0);
+        assert!(
+            grid.paint.iter().any(|paint| matches!(paint,
+                Paint::Panel { bounds, border: Some(line), .. }
+                if *line == border && bounds.x == edge && bounds.y == 0 &&
+                    bounds.h == cellix_render::units(f32::from(frame.h)) &&
+                    bounds.w == cellix_render::units(f32::from(side.divider.x - frame.right()))
+            )),
+            "the file sheet runs from the drawer to the pane"
+        );
+        return;
+    }
     assert!(
         grid.paint.iter().any(|paint| matches!(
             paint,
@@ -2289,10 +2315,15 @@ fn a_descriptions_wheel_steps_as_a_pages_does() {
         gap(app, 1_000);
         (0..events)
             .map(|_| {
-                let before = app.editors[0].top();
+                let top = |app: &App| {
+                    app.route
+                        .window(|w| w.panes[w.focus].view().top as usize)
+                        .unwrap_or_else(|| app.editors[0].top())
+                };
+                let before = top(app);
                 gap(app, ms);
                 app.handle(mouse(kind, 110, 20));
-                app.editors[0].top().abs_diff(before)
+                top(app).abs_diff(before)
             })
             .collect()
     };
@@ -2992,12 +3023,15 @@ fn the_heading_menu_clears_the_first_lines_descenders() {
 }
 
 /// Three to-dos of the person's, A over B over C, in a list drawn once.
-fn three() -> (TempDir, App, [String; 3]) {
+fn three(setup: impl FnOnce(&mut App, &std::path::Path)) -> (TempDir, App, [String; 3]) {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let ids = ["A first", "B second", "C third"]
         .map(|words| todos::add(root, words, "you", "you", None, "").unwrap());
     let mut app = App::new(root.to_path_buf(), (160, 30));
+    // Offer agents before the first snapshot. A window refreshes its
+    // choices on a timer and the first press may precede the next refresh.
+    setup(&mut app, root);
     app.run(Command::ShowTodos);
     (dir, app, ids)
 }
@@ -3062,9 +3096,8 @@ fn titles(root: &std::path::Path) -> Vec<(String, State)> {
 #[test]
 fn a_press_acts_only_on_the_to_do_its_row_showed() {
     use crate::todos::Hit;
-    let (dir, mut app, [a, ..]) = three();
+    let (dir, mut app, [a, ..]) = three(with_agent);
     let root = dir.path();
-    with_agent(&mut app, root);
     let grid = screen(&app);
     let b_row = row_of(&grid, "B second");
     point_at(&mut app, b_row);
@@ -3081,9 +3114,9 @@ fn a_press_acts_only_on_the_to_do_its_row_showed() {
         "a press on B's × removed another: {left:?}"
     );
     assert!(
-        app.message.borrow().contains("nothing was done"),
+        app.todo_message().contains("nothing was done"),
         "said: {:?}",
-        app.message.borrow()
+        app.todo_message()
     );
     let grid = screen(&app);
     assert_eq!(
@@ -3141,7 +3174,7 @@ fn a_press_acts_only_on_the_to_do_its_row_showed() {
 #[test]
 fn a_row_that_moved_just_before_a_press_takes_it_only_once_it_has_stood() {
     use crate::todos::Hit;
-    let (dir, mut app, [a, ..]) = three();
+    let (dir, mut app, [a, ..]) = three(|_, _| {});
     let root = dir.path();
     app.arm_dialogs();
     let clock = app.stop_clock();
@@ -3170,18 +3203,19 @@ fn a_row_that_moved_just_before_a_press_takes_it_only_once_it_has_stood() {
         "a row 100 ms old took a press"
     );
     assert!(
-        app.message.borrow().contains("just changed"),
+        app.todo_message().contains("just changed"),
         "said: {:?}",
-        app.message.borrow()
+        app.todo_message()
     );
     // Its words open its dialog at once: that loses nothing.
     let words = hit_column(&app, b_row, |h| matches!(h, Hit::Words { .. }));
     click(&mut app, words, b_row);
     assert!(
-        matches!(&app.view.overlay, Overlay::TodoForm(form) if form.title.text() == "C third"),
+        matches!(app.test_todo_form(), Some(form) if form.title.text() == "C third"),
         "the words open what the row shows"
     );
-    app.view.overlay = Overlay::None;
+    key(&mut app, Key::Esc);
+    assert!(app.test_todo_form().is_none());
 
     // Once it has stood, the × takes C.
     clock.advance(super::DIALOG_ARM);
@@ -3195,7 +3229,7 @@ fn a_row_that_moved_just_before_a_press_takes_it_only_once_it_has_stood() {
 #[test]
 fn clear_done_takes_only_the_done_to_dos_that_were_seen() {
     use crate::todos::Hit;
-    let (dir, mut app, [a, ..]) = three();
+    let (dir, mut app, [a, ..]) = three(|_, _| {});
     let root = dir.path();
     todos::set(root, &a, State::Done).unwrap();
     app.todos.reload(root);
@@ -3250,17 +3284,18 @@ fn a_change_a_press_doesnt_act_by_doesnt_refuse_it() {
     click(&mut app, words, ship);
     let parent_id = parent.clone();
     assert!(
-        matches!(&app.view.overlay, Overlay::TodoForm(form) if form.id.as_deref() == Some(parent_id.as_str())),
+        matches!(app.test_todo_form(), Some(form) if form.id.as_deref() == Some(parent_id.as_str())),
         "said {:?}",
-        app.message.borrow()
+        app.todo_message()
     );
-    app.view.overlay = Overlay::None;
+    key(&mut app, Key::Esc);
+    assert!(app.test_todo_form().is_none());
     click(&mut app, tick, docs);
     assert!(
         titles(root).contains(&("Tidy the docs".to_string(), State::Done)),
         "{:?}, said {:?}",
         titles(root),
-        app.message.borrow()
+        app.todo_message()
     );
 }
 
@@ -3271,9 +3306,8 @@ fn a_change_a_press_doesnt_act_by_doesnt_refuse_it() {
 #[test]
 fn a_button_not_in_the_frame_shown_takes_no_press() {
     use crate::todos::Hit;
-    let (dir, mut app, _) = three();
+    let (dir, mut app, _) = three(with_agent);
     let root = dir.path();
-    with_agent(&mut app, root);
     let grid = screen(&app);
     let b_row = row_of(&grid, "B second");
     let remove = hit_column(&app, b_row, |h| matches!(h, Hit::Remove { .. }));
@@ -3285,9 +3319,9 @@ fn a_button_not_in_the_frame_shown_takes_no_press() {
         "an undrawn × removed B"
     );
     assert!(
-        app.message.borrow().contains("wasn't showing"),
+        app.todo_message().contains("wasn't showing"),
         "said: {:?}",
-        app.message.borrow()
+        app.todo_message()
     );
     click(&mut app, give, b_row);
     assert!(app.dock.sessions.is_empty(), "an undrawn Give gave B");
@@ -3304,7 +3338,7 @@ fn a_button_not_in_the_frame_shown_takes_no_press() {
         app.dock.sessions.len(),
         1,
         "Give, drawn, gives; said {:?}",
-        app.message.borrow()
+        app.todo_message()
     );
     assert!(titles(root).contains(&("C third".to_string(), State::Doing)));
 }
@@ -3315,9 +3349,8 @@ fn a_button_not_in_the_frame_shown_takes_no_press() {
 #[test]
 fn a_row_that_left_the_window_and_came_back_waits_again() {
     use crate::todos::Hit;
-    let (dir, mut app, _) = three();
+    let (dir, mut app, _) = three(with_agent);
     let root = dir.path();
-    with_agent(&mut app, root);
     app.arm_dialogs();
     let clock = app.stop_clock();
     let grid = screen(&app);
@@ -3351,7 +3384,7 @@ fn a_row_that_left_the_window_and_came_back_waits_again() {
     assert!(
         !titles(root).iter().any(|(t, _)| t == "B second"),
         "said {:?}",
-        app.message.borrow()
+        app.todo_message()
     );
     let grid = screen(&app);
     let c_row = row_of(&grid, "C third");
@@ -3360,12 +3393,7 @@ fn a_row_that_left_the_window_and_came_back_waits_again() {
     point_at(&mut app, c_row);
     let give = hit_column(&app, c_row, |h| matches!(h, Hit::Give { .. }));
     click(&mut app, give, c_row);
-    assert_eq!(
-        app.dock.sessions.len(),
-        1,
-        "said {:?}",
-        app.message.borrow()
-    );
+    assert_eq!(app.dock.sessions.len(), 1, "said {:?}", app.todo_message());
 }
 
 /// An open parent with two of its four sub-tasks finished, and one finished to-do of its own.
