@@ -824,6 +824,10 @@ impl Space {
         }
     }
 
+    pub(crate) fn showing_server_notice(&self) -> bool {
+        matches!(self, Self::Remote(remote) if remote.notice.is_some())
+    }
+
     pub fn status_tail(&self) -> Option<u16> {
         match self {
             Self::Local(app) => app.status_tail(),
@@ -1294,9 +1298,9 @@ pub enum Notice {
 impl Notice {
     fn title(&self) -> String {
         match self {
-            Self::Version { version, older } => format!(
-                "This workspace runs Cellix {version}, {} than this one",
-                if *older { "older" } else { "newer" }
+            Self::Version { version, .. } => format!(
+                "Workspace Cellix {version} · Window Cellix {}",
+                env!("CARGO_PKG_VERSION")
             ),
             Self::Connecting => "Reconnecting to the workspace".into(),
             Self::Starting => STARTING.into(),
@@ -1310,7 +1314,10 @@ impl Notice {
             Self::Starting => {
                 "It takes a moment after an update or on a busy machine. Typing is paused.".into()
             }
-            Self::Version { .. } => "Restart to update the workspace. Agents keep running.".into(),
+            Self::Version { older, .. } => format!(
+                "The server protocol is {} than this one. Restart to use this window’s version. Agents keep running.",
+                if *older { "older" } else { "newer" }
+            ),
             Self::Stopped(why) => format!("{why}. Restart to recover. Agents keep running."),
         }
     }
@@ -1332,6 +1339,24 @@ struct NoticeButton {
     at: (u16, u16),
     across: u16,
     raise: f32,
+}
+
+impl NoticeButton {
+    fn hit(self, mouse: &MouseEvent) -> bool {
+        cellix_render::on_large_button(
+            self.at,
+            self.across,
+            (mouse.fine_x, mouse.fine_y + self.raise),
+        )
+    }
+}
+
+/// Only the targets that fit on the last drawing. A resize invalidates all three.
+#[derive(Clone, Copy, Default)]
+struct NoticeActions {
+    restart: Option<NoticeButton>,
+    log: Option<NoticeButton>,
+    status: Option<(u16, f32, f32)>,
 }
 
 /// The button that quits, at the bar's end while a notice stands (#158): its cell, its chip
@@ -1488,8 +1513,9 @@ pub struct Remote {
     pending_files: Vec<String>,
     /// What the window shows over the workspace while it can't reach its server.
     notice: Option<Notice>,
-    /// Where the notice's button was drawn, and how far it was raised.
-    notice_button: Cell<Option<NoticeButton>>,
+    notice_actions: Cell<NoticeActions>,
+    /// Read only on request, while the workspace is stopped.
+    notice_log: Option<Vec<String>>,
     /// Whether the pointer is on Quit at the bar's end while a notice stands.
     notice_quit_hover: bool,
     /// The server was started again once on its own after it stopped; a second stop asks.
@@ -1634,7 +1660,8 @@ impl Remote {
             starting: Default::default(),
             pending_files: Vec::new(),
             notice: None,
-            notice_button: Cell::new(None),
+            notice_actions: Cell::default(),
+            notice_log: None,
             notice_quit_hover: false,
             restarted: false,
             told_version: false,
@@ -1992,6 +2019,7 @@ impl Remote {
             Event::Paste(text) => self.send(ClientMsg::Paste(wire::Paste::Text(text))),
             Event::Resize(width, height) => {
                 if (self.display.cols, self.display.rows) != (width, height) {
+                    self.notice_actions.set(NoticeActions::default());
                     self.display.cols = width;
                     self.display.rows = height;
                     let out = (self.state.get_mut().as_mut())
@@ -2055,7 +2083,7 @@ impl Remote {
     /// Copies the last frame into `grid`, which is the window's size: rows under the
     /// workspace's (the bar's) are the frame's colour, as `App::draw` fills them.
     fn draw(&self, grid: &mut Grid) {
-        match self.state.borrow_mut().as_mut() {
+        let previous_rows = match self.state.borrow_mut().as_mut() {
             Some(state) if state.started() => {
                 // The person's own appearance and fonts, never the server's.
                 state.window.theme = self.theme;
@@ -2080,9 +2108,13 @@ impl Remote {
                 // Its pictures' pixels, sent once as bitmaps, as a frame's are.
                 self.held.fill(&mut drawn);
                 fit(&drawn, grid, self.theme.activity);
+                drawn.height()
             }
-            _ => self.draw_frame(grid),
-        }
+            _ => {
+                self.draw_frame(grid);
+                self.grid.height()
+            }
+        };
         grid.cursor_blinks &= self.blink.live && self.blink.focused;
         if let Some(notice) = &self.notice {
             grid.edge = Some(self.theme.activity.bg);
@@ -2095,14 +2127,20 @@ impl Remote {
             grid.turn = None;
             grid.row_bands = None;
             let y = self.display.rows.saturating_sub(1);
+            // The live bar may have needed a separate workspace row. The notice fits
+            // on one and the last frame still has Quit and the old message a row up.
+            if previous_rows > 0 && previous_rows <= y {
+                let old = Rect::new(0, previous_rows - 1, grid.width(), 1);
+                grid.clear_paint_in(old);
+                grid.fill(old, self.theme.activity);
+            }
             let area = Rect::new(0, y, grid.width(), 1);
             grid.clear_paint_in(area);
             grid.fill(area, self.theme.status);
             let (left, right) = self.chrome.room.get();
             let quit = self.notice_quit();
             let words_end = quit.map_or(grid.width().saturating_sub(right), |quit| {
-                cellix_components::foot::last(grid.width(), Some(quit.cell))
-                    .min(grid.width().saturating_sub(right))
+                cellix_components::foot::last(grid.width(), Some(quit.cell)).saturating_sub(right)
             });
             let status = match notice {
                 Notice::Version { .. } => "Restart required",
@@ -2117,8 +2155,15 @@ impl Remote {
                 Notice::Stopped(_) => Some(Want::Failed),
                 Notice::Connecting | Notice::Starting => None,
             };
+            // The shared row already leaves half the gap on either side of the rule.
+            let start = left.max(1);
+            let end = f32::from(start) + self.measure.width(status, cellix_render::Font::default());
+            let mut actions = NoticeActions::default();
+            if colour.is_some() && end <= f32::from(words_end) {
+                actions.status = Some((y, f32::from(start), end));
+            }
             grid.label(
-                left.saturating_add(1),
+                start,
                 y,
                 status,
                 Style {
@@ -2135,7 +2180,8 @@ impl Remote {
                 let hovered = self.notice_quit_hover;
                 crate::app::draw_quit(grid, quit.cell, hovered, look, quit.placed);
             }
-            self.draw_notice(grid, notice);
+            self.draw_notice(grid, notice, &mut actions);
+            self.notice_actions.set(actions);
         }
     }
 
@@ -2306,19 +2352,36 @@ impl Remote {
     }
 
     /// The notice over the workspace, drawn as the workspace's own dialogs are: its title,
-    /// what it means, and the one button that does something about it.
-    fn draw_notice(&self, grid: &mut Grid, notice: &Notice) {
+    /// what it means, how to recover and, after a stop, its recent log.
+    fn draw_notice(&self, grid: &mut Grid, notice: &Notice, actions: &mut NoticeActions) {
         use crate::measures::{DialogLast, button_cells, dialog_lifts, roomy};
         let measure = self.measure.as_ref();
         let theme = &cellix_components::palette::overlay_theme(&self.theme, measure);
         let (width, height) = self.size();
         let wide = NOTICE_WIDTH.min(width);
         let font = cellix_render::Font::default();
-        let lines = crate::app::wrap_words(
+        let mut lines = crate::app::wrap_words(
             &notice.detail(),
             f32::from(wide.saturating_sub(4)),
             &|line: &str| measure.width(line, font),
         );
+        if let Some(log) = self
+            .notice_log
+            .as_ref()
+            .filter(|_| matches!(notice, Notice::Stopped(_)))
+        {
+            let room = height.saturating_sub(7 + lines.len() as u16) as usize;
+            if room > 0 {
+                lines.push("Recent entries in server.log".into());
+                for line in log.iter().skip(log.len().saturating_sub(room)) {
+                    lines.push(crate::measures::elide(
+                        line,
+                        f32::from(wide.saturating_sub(4)),
+                        measure,
+                    ));
+                }
+            }
+        }
         let row = 2 + lines.len() as u16 + u16::from(!roomy(measure));
         let foot = if roomy(measure) && !measure.in_cells() {
             1
@@ -2363,22 +2426,41 @@ impl Remote {
         grid.lift_since(words, lift);
         let buttons = grid.painted_so_far();
         let label = notice.button();
-        if label.is_empty() {
-            self.notice_button.set(None);
+        if label.is_empty() || area.y + row >= height.saturating_sub(1) {
             return;
         }
         let cells = button_cells(label, measure);
         let across = cells.chars().count() as u16;
-        let at = (area.right().saturating_sub(2 + across), area.y + row);
+        if across + 4 > wide {
+            return;
+        }
+        let at = (area.right() - 2 - across, area.y + row);
         let style = Style {
             fg: theme.button_text,
             bg: theme.button,
             ..base
         };
         grid.large_button(at.0, at.1, &cells, label, theme.button, style);
+        actions.restart = Some(NoticeButton { at, across, raise });
+        if cfg!(unix)
+            && matches!(notice, Notice::Stopped(_))
+            && (height >= 8 + lines.len() as u16 || self.notice_log.is_some())
+        {
+            let label = if self.notice_log.is_some() {
+                "Hide Log"
+            } else {
+                "Show Log"
+            };
+            let cells = button_cells(label, measure);
+            let across = cells.chars().count() as u16;
+            if area.x + 2 + across < at.0 {
+                let at = (at.0 - 1 - across, at.1);
+                let bg = theme.secondary(theme.popup, false);
+                grid.large_button(at.0, at.1, &cells, label, bg, Style { bg, ..base });
+                actions.log = Some(NoticeButton { at, across, raise });
+            }
+        }
         grid.lift_since(buttons, raise);
-        self.notice_button
-            .set(Some(NoticeButton { at, across, raise }));
     }
 
     /// Input while the notice stands: its button, or Enter, does what it says; nothing
@@ -2402,14 +2484,31 @@ impl Remote {
         if matches!(self.notice, Some(Notice::Connecting | Notice::Starting)) {
             return;
         }
+        let actions = self.notice_actions.get();
         let pressed = match event {
+            Event::Key(key) if key.key == Key::Esc && self.notice_log.is_some() => {
+                self.notice_log = None;
+                self.notice_actions.set(NoticeActions::default());
+                self.changed = true;
+                return;
+            }
             Event::Key(key) => key.key == Key::Enter,
-            Event::Mouse(mouse) if mouse.kind == MouseKind::Left => self
-                .notice_button
-                .get()
-                .is_some_and(|NoticeButton { at, across, raise }| {
-                    cellix_render::on_large_button(at, across, (mouse.fine_x, mouse.fine_y + raise))
-                }),
+            Event::Mouse(mouse) if mouse.kind == MouseKind::Left => {
+                if matches!(self.notice, Some(Notice::Stopped(_)))
+                    && actions.log.is_some_and(|button| button.hit(mouse))
+                {
+                    if self.notice_log.take().is_none() {
+                        self.notice_log = Some(crate::hold::server_log_tail(&self.root));
+                    }
+                    self.notice_actions.set(NoticeActions::default());
+                    self.changed = true;
+                    return;
+                }
+                actions.restart.is_some_and(|button| button.hit(mouse))
+                    || actions.status.is_some_and(|(y, start, end)| {
+                        mouse.y == y && (start..end).contains(&mouse.fine_x)
+                    })
+            }
             _ => false,
         };
         if pressed {
@@ -2442,7 +2541,8 @@ impl Remote {
         self.starting = Default::default();
         let starting = self.starting.clone();
         self.notice = Some(Notice::Connecting);
-        self.notice_button.set(None);
+        self.notice_actions.set(NoticeActions::default());
+        self.notice_log = None;
         self.changed = true;
         std::thread::spawn(move || {
             let reach = || {
@@ -4203,7 +4303,11 @@ mod tests {
         for y in 0..h {
             grid.put_str(0, y, &"z".repeat(w as usize), remote.theme.text, w);
         }
-        remote.draw_notice(&mut grid, &Notice::Stopped("It stopped again".into()));
+        remote.draw_notice(
+            &mut grid,
+            &Notice::Stopped("It stopped again".into()),
+            &mut NoticeActions::default(),
+        );
         let left = (w - NOTICE_WIDTH) / 2;
         let right = left + NOTICE_WIDTH;
         let row = (0..h)
@@ -5241,6 +5345,139 @@ mod tests {
         remote.handle(mouse(MouseKind::Up));
         remote.let_go_of_drags();
         assert_eq!(told(&mut server), 0);
+    }
+
+    #[test]
+    fn a_notice_replaces_a_short_frames_status_and_only_its_visible_words_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = wire::Pipe::pair();
+        let mut remote = Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display {
+                cols: 120,
+                rows: 32,
+                ..Default::default()
+            },
+            None,
+        );
+        remote.chrome.room.set((20, 10));
+        remote.grid = Grid::new(120, 31, remote.theme.activity);
+        remote.grid.label(
+            2,
+            30,
+            "Restarted the workspace server    Quit",
+            remote.theme.status,
+            120,
+        );
+        let mut shown = Grid::new(120, 32, remote.theme.activity);
+        for (notice, words) in [
+            (Notice::Stopped("It stopped again".into()), "Server stopped"),
+            (
+                Notice::Version {
+                    version: "0.39.0".into(),
+                    older: true,
+                },
+                "Restart required",
+            ),
+        ] {
+            remote.notice = Some(notice);
+            remote.draw(&mut shown);
+            assert!(!shown.text().contains("Restarted"));
+            assert_eq!(shown.text().matches("Quit").count(), 1);
+            let foot = shown.row_text(31);
+            assert!(foot.contains(words), "{foot}");
+            if words == "Restart required" {
+                assert!(shown.text().contains("Workspace Cellix 0.39.0"));
+                assert!(
+                    shown
+                        .text()
+                        .contains(concat!("Window Cellix ", env!("CARGO_PKG_VERSION")))
+                );
+                assert!(!shown.text().contains("Show Log"));
+            }
+            let (y, start, end) = remote.notice_actions.get().status.unwrap();
+            assert_eq!((y, start), (31, 20.0));
+            for x in [start - 0.1, end + 0.1] {
+                remote.handle(Event::Mouse(MouseEvent {
+                    x: x as u16,
+                    y,
+                    fine_x: x,
+                    fine_y: f32::from(y) + 0.5,
+                    kind: MouseKind::Left,
+                    mods: Default::default(),
+                }));
+                assert!(!matches!(remote.notice, Some(Notice::Connecting)));
+            }
+        }
+        remote.handle(Event::Resize(27, 16));
+        assert!(remote.notice_actions.get().status.is_none());
+        let mut narrow = Grid::new(27, 16, remote.theme.activity);
+        remote.draw(&mut narrow);
+        assert!(remote.notice_actions.get().status.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_workspace_reads_its_log_on_request_and_never_through_a_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let (_server, client) = wire::Pipe::pair();
+        let mut remote = Remote::over(
+            client,
+            dir.path().to_owned(),
+            wire::Display {
+                cols: 120,
+                rows: 32,
+                ..Default::default()
+            },
+            None,
+        );
+        remote.notice = Some(Notice::Stopped("It stopped again".into()));
+        let folder = crate::hold::folder_of(&remote.root);
+        std::fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("server.log");
+        let mut shown = Grid::new(120, 32, remote.theme.activity);
+        let press = |remote: &mut Remote| {
+            let b = remote.notice_actions.get().log.expect("log button");
+            let (x, y) = b.at;
+            remote.handle(Event::Mouse(MouseEvent {
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5 - b.raise,
+                kind: MouseKind::Left,
+                mods: Default::default(),
+            }));
+        };
+        remote.draw(&mut shown);
+        assert!(shown.text().contains("Show Log"));
+        std::fs::write(
+            &path,
+            format!(
+                "{}\nfirst\nsecond\nthird\nfourth\nfifth\nlast entry\n",
+                "a".repeat(9000)
+            ),
+        )
+        .unwrap();
+        press(&mut remote);
+        remote.draw(&mut shown);
+        assert!(shown.text().contains("last entry"), "{}", shown.text());
+        assert!(!shown.text().contains("first"));
+        assert!(shown.text().contains("Hide Log"));
+        assert!(shown.text().contains("Restart Workspace"));
+        press(&mut remote);
+        remote.draw(&mut shown);
+        assert!(!shown.text().contains("last entry"));
+        let private = dir.path().join("unrelated");
+        std::fs::rename(&path, &private).unwrap();
+        std::os::unix::fs::symlink(private, path).unwrap();
+        press(&mut remote);
+        remote.draw(&mut shown);
+        assert!(shown.text().contains("No server log"));
+        assert!(!shown.text().contains("last entry"));
+        remote.handle(Event::Key(KeyEvent::plain(Key::Esc)));
+        remote.draw(&mut shown);
+        assert!(shown.text().contains("Show Log"));
     }
 
     #[test]

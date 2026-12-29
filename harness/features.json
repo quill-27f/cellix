@@ -28938,5 +28938,26 @@
     "title": "A stopped server card clears the underlying code on each side and preserves the next column (#221)",
     "test": "the_server_notice_clears_the_code_on_each_side_of_the_card",
     "passes": true
+  },
+  {
+    "id": "server-notice-replace-foot",
+    "milestone": 17,
+    "title": "A version notice names both versions and replaces a shorter frame’s stale status, with only fully visible status text active (#222)",
+    "test": "a_notice_replaces_a_short_frames_status_and_only_its_visible_words_restart",
+    "passes": true
+  },
+  {
+    "id": "server-stopped-log",
+    "milestone": 17,
+    "title": "Show Log reads the stopped workspace’s recent server log on demand and refuses symbolic links (#222)",
+    "test": "a_stopped_workspace_reads_its_log_on_request_and_never_through_a_link",
+    "passes": true
+  },
+  {
+    "id": "server-status-restart",
+    "milestone": 17,
+    "title": "A terminal can restart from either status and inspect the server crash location without its panic text (#222)",
+    "test": "pty_the_server_status_restarts_after_a_second_stop_and_a_version_refusal",
+    "passes": true
   }
 ]

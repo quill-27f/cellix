@@ -1075,6 +1075,9 @@
   "321-server-stopped-light": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
   },
+  "322-server-log": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
   "322-two-clients-menu-wide": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2,
     "'/// Returned when the qu' left of a line": 4
@@ -3771,6 +3774,11 @@
   },
   "cells-325-two-clients-save-small": {
     "'imit }' right of a line": 3
+  },
+  "cells-328-server-update-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
   },
   "cells-35-hover-review": {
     "'[Keep]' above a line": 6

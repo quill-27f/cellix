@@ -1811,6 +1811,8 @@ fn start() -> ExitCode {
                 ))
             } else {
                 let wait = after.then_some(cellix::server::AFTER);
+                #[cfg(unix)]
+                cellix::hold::log_server_panics(std::path::Path::new(root));
                 cellix::server::run_after(std::path::Path::new(root), wait)
             };
             cellix::apart::release();

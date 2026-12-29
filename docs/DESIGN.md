@@ -5129,12 +5129,16 @@ what stayed running, what edits or comments are waiting and which lost hosts
 left conversations to resume. Live terminals keep their connections.
 
 The window reports a compatible version difference once in the status bar.
-An incompatible major waits for Restart Workspace. Only that choice asks the server
+An incompatible major shows the workspace and window versions and waits for
+Restart Workspace. The status text offers the same action. Only a restart asks the server
 to write its state and step down with hosted sessions running. Files requested at
 launch open when the replacement accepts the window.
 
 If the connection drops unexpectedly, the window tries once to reconnect, then
-offers Restart on another failure. It keeps the last view still, replaces its
+offers Restart on another failure. Show Log on Unix reads up to five recent lines
+from this workspace’s server.log on demand. A panic on the server’s main thread
+records the version and source location without the panic text. The window keeps
+the last view still, replaces its
 status with the connection state and discards typing until a whole frame arrives.
 A separate thread handles the connection attempt so other workspaces stay usable.
 

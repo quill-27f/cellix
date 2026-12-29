@@ -11289,3 +11289,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - Corrected a_palettes_field_stands_over_its_rows_and_what_is_quiet_stays_quiet_when_picked and a_palettes_box_shows_on_a_light_terminal_and_quick_opens_hint_names_every_sign. They expected the former white panel and darker field. They now check both new colors and retain the cell contrast checks. Widened the clearance fixture from 144 to 180 columns to prove code was present at both edges.
 - 99 focused tests and Clippy passed. Reviewed 46 captures across both tiers. The three new air marks are unchanged minimap marks. Both air checks pass. The stopped server cell pictures still show a stale status above the bar. Address this with the bar in #222.
 - Windows compilation and verification passed for #219 (4,100 features). Run both here.
+
+## 2026-12-30 · Recover from the server status and inspect a crash (#222)
+
+- A one-row notice clears the previous frame’s shorter status, including a stale Restarted and a second Quit. The rule beside + is centered. Warning colors and the gap before Quit were already fixed. Pressing a fully visible stopped or incompatible status restarts. The card names both versions.
+- Show Log reads at most 8 KiB and five recent entries on demand from this workspace’s server.log on Unix. The standalone server records the source location of a main-thread panic without its payload. The new PTY test waits for the file checkpoint before inducing two crashes, as the existing single-crash test does.
+- 40 focused client tests, three PTY tests and Clippy passed. Reviewed 16 captures. The four air marks are a minimap tick and three gutter markers. Air passes both tiers. Windows and verify passed for #221 (4,103 features). Run both here. Next is #258.
+- Separate #134 audit on 5e9563aa8 with the state route enabled found 2,117 App passes and 1,625 failures, including 115 waiting for Enter to send. Desktop had 438 passes and two failures (alert dismissal and SSH screenshot paste). See target/test-state/gaps.md and target/desktop-state/gaps.md. Keep the existing default while these are open.

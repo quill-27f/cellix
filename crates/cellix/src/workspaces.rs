@@ -2167,7 +2167,15 @@ impl Workspaces {
         self.draw_new_button(grid, y, base);
         if shared {
             // A rule between the workspaces and what the status bar says after them.
-            let x = self.new_button().1 + AFTER / 2.0;
+            let end = self.new_button().1;
+            // A notice starts at the next whole column the bar leaves it.
+            // Centre the rule in the actual gap, including the fraction left over.
+            let start = if self.space().showing_server_notice() {
+                (end + AFTER).ceil()
+            } else {
+                end + AFTER
+            };
+            let x = (end + start) / 2.0;
             let rule = Bounds::cells(x, f32::from(y) + 0.28, 0.0, 0.44);
             grid.hairline(rule, theme.border);
         }

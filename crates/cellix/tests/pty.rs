@@ -13856,16 +13856,9 @@ fn first_server(dir: &Path, name: &str, value: &str) -> std::process::Child {
     child
 }
 
-#[test]
 #[cfg(unix)]
-fn pty_a_crashed_server_is_restarted_by_its_client() {
-    let dir = project();
-    let first = first_server(dir.path(), "CELLIX_SERVER_PANIC_FOR_TEST", "1");
-    let mut screen = server_window(dir.path(), (120, 34));
-    screen.wait_for("hello from a file");
-    // Give the server its first checkpoint. The key that triggers
-    // the crash must not be replayed against the replacement.
-    let sessions = Path::new(&test_cache(dir.path())).join("cellix/sessions");
+fn wait_for_hello_checkpoint(dir: &Path) {
+    let sessions = Path::new(&test_cache(dir)).join("cellix/sessions");
     let deadline = Instant::now() + WAIT;
     while !std::fs::read_dir(&sessions)
         .into_iter()
@@ -13882,6 +13875,18 @@ fn pty_a_crashed_server_is_restarted_by_its_client() {
         );
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_a_crashed_server_is_restarted_by_its_client() {
+    let dir = project();
+    let first = first_server(dir.path(), "CELLIX_SERVER_PANIC_FOR_TEST", "1");
+    let mut screen = server_window(dir.path(), (120, 34));
+    screen.wait_for("hello from a file");
+    // Give the server its first checkpoint. The key that triggers
+    // the crash must not be replayed against the replacement.
+    wait_for_hello_checkpoint(dir.path());
     screen.send(b"x");
     screen.wait_for("Restarted the workspace server");
     let result = first.wait_with_output().unwrap();
@@ -13955,6 +13960,56 @@ fn delete_at_the_files_end_with_several_carets_ends_nothing() {
         screen.send(b"\x11");
         screen.wait_exit();
     }
+}
+
+#[test]
+#[cfg(unix)]
+fn pty_the_server_status_restarts_after_a_second_stop_and_a_version_refusal() {
+    let press = |screen: &mut Screen, label| {
+        screen.wait_for(label);
+        let (x, y) = cell_of(screen, label).unwrap();
+        screen.send(format!("\x1b[<0;{x};{y}M\x1b[<0;{x};{y}m").as_bytes());
+    };
+    let dir = project();
+    let mut first = first_server(dir.path(), "CELLIX_WIRE_MAJOR_FOR_TEST", "0");
+    let mut screen = server_window(dir.path(), (120, 34));
+    screen.wait_for("Restart Workspace");
+    assert!(first.try_wait().unwrap().is_none());
+    press(&mut screen, "Restart required");
+    screen.wait_for("hello from a file");
+    assert!(first.wait().unwrap().success());
+    screen.send(b"\x11");
+    screen.wait_exit();
+
+    let dir = project();
+    let mut screen = Screen::start_at(
+        dir.path(),
+        &["hello.txt"],
+        &[
+            ("CELLIX_APART", Path::new("session")),
+            ("CELLIX_SERVER", Path::new("process")),
+            ("CELLIX_SERVER_PANIC_FOR_TEST", Path::new("1")),
+        ],
+        (Colour::default(), Answers::default()),
+        (150, 44),
+    );
+    screen.wait_for("hello from a file");
+    wait_for_hello_checkpoint(dir.path());
+    screen.send(b"x");
+    screen.wait_for("Restarted the workspace server");
+    screen.send(b"x");
+    screen.wait_for("It stopped again");
+    assert!(!screen.contents().contains("Restarted the workspace server"));
+    press(&mut screen, "Show Log");
+    screen.wait_for("Hide Log");
+    screen.wait_for("server panicked at server.rs");
+    assert!(!screen.contents().contains("CELLIX_SERVER_PANIC_FOR_TEST"));
+    press(&mut screen, "Server stopped");
+    screen.wait_gone("Server stopped");
+    screen.wait_gone("Reconnecting");
+    screen.wait_for("hello from a file");
+    screen.send(b"\x11");
+    screen.wait_exit();
 }
 
 #[test]

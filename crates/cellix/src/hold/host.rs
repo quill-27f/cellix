@@ -286,6 +286,20 @@ impl Unproven {
 /// with nobody writing, held up a look at what runs for good (noend final review, 8). Anything
 /// that isn't a plain file, or holds more than `most`, is refused.
 pub(crate) fn read_plain(path: &Path, most: u64) -> io::Result<Vec<u8>> {
+    let file = open_plain(path)?;
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is too long", path.display()),
+        ));
+    }
+    Ok(bytes)
+}
+
+/// Open first, then check the file behind the descriptor.
+pub(super) fn open_plain(path: &Path) -> io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     let file = std::fs::OpenOptions::new()
         .read(true)
@@ -297,15 +311,7 @@ pub(crate) fn read_plain(path: &Path, most: u64) -> io::Result<Vec<u8>> {
             format!("{} isn't a file", path.display()),
         ));
     }
-    let mut bytes = Vec::new();
-    file.take(most + 1).read_to_end(&mut bytes)?;
-    if bytes.len() as u64 > most {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            format!("{} is too long", path.display()),
-        ));
-    }
-    Ok(bytes)
+    Ok(file)
 }
 
 /// Writes `bytes` to the plain file at `path`, made if it isn't there, without waiting and

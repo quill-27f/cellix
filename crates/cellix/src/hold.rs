@@ -919,6 +919,111 @@ pub fn folder_of(project: &Path) -> PathBuf {
     sessions_base().join(format!("{:016x}", hasher.finish()))
 }
 
+/// Keep server diagnostics beside this workspace's sessions.
+pub(crate) fn append_server_log(folder: &Path, text: &str) {
+    let log = folder.join("server.log");
+    let mut open = std::fs::OpenOptions::new();
+    open.create(true).append(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    // Never through a link, nor waiting on a FIFO there.
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    if let Ok(mut file) = open.open(log)
+        && file.metadata().is_ok_and(|m| m.is_file())
+    {
+        let at = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        let _ = std::io::Write::write_all(&mut file, format!("{at} {text}\n").as_bytes());
+    }
+}
+
+/// The standalone server's stderr normally goes nowhere. Preserve the location
+/// of a crash, but never its payload (which can include file or agent text).
+#[cfg(unix)]
+pub fn log_server_panics(root: &Path) {
+    let Ok(root) = dunce::canonicalize(root) else {
+        return;
+    };
+    let folder = folder_of(&root);
+    let server = std::thread::current().id();
+    let previous = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if std::thread::current().id() == server && own_store(&folder) {
+            let at = info.location().map_or_else(String::new, |location| {
+                let name = Path::new(location.file()).file_name().unwrap_or_default();
+                format!(" at {}:{}", name.to_string_lossy(), location.line())
+            });
+            append_server_log(
+                &folder,
+                &format!("Cellix {} server panicked{at}", env!("CARGO_PKG_VERSION")),
+            );
+        }
+        previous(info);
+    }));
+}
+
+/// Only when asked from the stopped workspace. Never follow a link, wait on a
+/// pipe, or read a whole long-running server's history into the window.
+pub(crate) fn server_log_tail(project: &Path) -> Vec<String> {
+    #[cfg(unix)]
+    {
+        use std::io::{Read, Seek, SeekFrom};
+        const LIMIT: u64 = 8192;
+        let folder = folder_of(project);
+        let tail = || -> std::io::Result<Vec<u8>> {
+            let mut file = host::open_plain(&folder.join("server.log"))?;
+            let start = file.metadata()?.len().saturating_sub(LIMIT);
+            file.seek(SeekFrom::Start(start))?;
+            let mut bytes = Vec::new();
+            file.take(LIMIT).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        };
+        if host::own_store(&folder)
+            && let Ok(bytes) = tail()
+        {
+            let mut lines: Vec<_> = String::from_utf8_lossy(&bytes)
+                .lines()
+                .rev()
+                .filter(|line| !line.trim().is_empty())
+                .take(5)
+                .map(|line| {
+                    line.chars()
+                        .take(160)
+                        .map(|c| if c.is_control() { ' ' } else { c })
+                        .collect::<String>()
+                })
+                .collect();
+            if !lines.is_empty() {
+                lines.reverse();
+                for line in &mut lines {
+                    if let Some((stamp, entry)) = line.split_once(' ')
+                        && stamp.len() == 10
+                        && let Ok(seconds) = stamp.parse::<u64>()
+                    {
+                        let time = cellix_components::agent_task::date_time(seconds * 1000);
+                        let today = cellix_components::agent_task::date_time(
+                            cellix_wire::review::tasks::now(),
+                        );
+                        let stamp = match (time.split_once(", "), today.split_once(", ")) {
+                            (Some((day, clock)), Some((now, _))) if day == now => {
+                                format!("{clock}:{:02}", seconds % 60)
+                            }
+                            _ => time,
+                        };
+                        *line = format!("{stamp}  {entry}");
+                    }
+                }
+                return lines;
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = project;
+    vec!["No server log available for this workspace.".into()]
+}
+
 /// Notes which project a sessions folder is for, so it can be found from the folder.
 pub fn mark_project(project: &Path) {
     let folder = folder_of(project);

@@ -541,25 +541,7 @@ impl App {
 
     /// Notes `text` in `server.log` beside the folder's sessions.
     pub(crate) fn log(&self, text: &str) {
-        let log = crate::hold::folder_of(self.workspace.root()).join("server.log");
-        let mut open = std::fs::OpenOptions::new();
-        open.create(true).append(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-        // Never through a link, nor waiting on a FIFO there.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::custom_flags(
-            &mut open,
-            libc::O_NOFOLLOW | libc::O_NONBLOCK,
-        );
-        if let Ok(mut file) = open.open(log)
-            && file.metadata().is_ok_and(|m| m.is_file())
-        {
-            let at = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_secs());
-            let _ = std::io::Write::write_all(&mut file, format!("{at} {text}\n").as_bytes());
-        }
+        crate::hold::append_server_log(&crate::hold::folder_of(self.workspace.root()), text);
     }
 
     /// Stops the language servers while nobody looks, and says whether any ran. They start

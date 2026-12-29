@@ -1024,12 +1024,16 @@ def server_notices(scratch):
                 ["until", "0.99.0"]]
     update = {"CELLIX_INSTALLED_FOR_TEST": installed}
     for number, name, extra, steps, expect, size, background in [
-        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0"}, [], "Restart Workspace",
+        (320, "server-version", {"CELLIX_WIRE_MAJOR_FOR_TEST": "0", "CELLIX_VERSION_FOR_TEST": "0.39.0"}, [], "Restart Workspace",
          "150x44", DARK),
         (321, "server-stopped", {"CELLIX_SERVER_PANIC_FOR_TEST": "1"},
          [["until", "queue.rs"], ["wait", 0.8], ["keys", "x"],
           ["until", "Restarted"],
           ["keys", "x"]], "It stopped again", "150x44", DARK),
+        (322, "server-log", {"CELLIX_SERVER_PANIC_FOR_TEST": "1"},
+         [["until", "queue.rs"], ["wait", 0.8], ["keys", "x"],
+          ["until", "Restarted"], ["keys", "x"], ["until", "It stopped again"],
+          ["click", ["Show Log", 3, 0 if CELLS else -0.5]]], "Hide Log", "150x44", DARK),
         (326, "server-update", update, upgraded, "0.99.0", "150x44", DARK),
         (327, "server-update-hover-light", update,
          [*upgraded, ["move", ["0.99.0"]], ["wait", 0.5]], "0.99.0",
