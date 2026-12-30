@@ -3725,6 +3725,8 @@ mod state_todo_tests;
 #[cfg(test)]
 mod state_tree_tests;
 #[cfg(test)]
+mod state_vim_tests;
+#[cfg(test)]
 mod state_worktree_tests;
 #[cfg(test)]
 mod tests;

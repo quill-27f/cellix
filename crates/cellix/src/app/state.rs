@@ -282,6 +282,7 @@ impl App {
             branch: self.branch.clone(),
             memory_tip: self.memory_tip(),
             changed_files: self.changed_count() as u16,
+            vim: self.vim.is_some(),
             programs: self.state_programs(),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.

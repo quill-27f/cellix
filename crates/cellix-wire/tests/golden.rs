@@ -289,6 +289,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_source())
         .chain(golden_brought())
         .chain(golden_margin())
+        .chain(golden_vim())
         .chain(golden_badge())
     {
         match msg {
@@ -529,6 +530,7 @@ fn golden_tree() -> Vec<Either> {
                     disabled_starters: Default::default(),
                     memory_tip: None,
                     changed_files: 0,
+                    vim: false,
                     revision: 5,
                     tabs: vec![Tab {
                         id: 7,
@@ -2573,6 +2575,21 @@ fn golden_margin() -> Vec<Either> {
     }))]
 }
 
+fn golden_vim() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta, Shell};
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 3,
+        base: 21,
+        seq: 22,
+        through: 9,
+        changes: vec![Change::Shell(Shell {
+            revision: 6,
+            vim: true,
+            ..Default::default()
+        })],
+    }))]
+}
+
 fn golden_source() -> Vec<Either> {
     use cellix_wire::source::{Choice, Entry, List, MOST_ROWS, Press};
     use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
@@ -3398,6 +3415,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_source())
         .chain(golden_brought())
         .chain(golden_margin())
+        .chain(golden_vim())
         .chain(golden_badge())
         .chain(restart_refused())
     {
@@ -3708,6 +3726,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     let new = Shell {
         memory_tip: Some("Memory short".into()),
         changed_files: 7,
+        vim: false,
         disabled_starters: Default::default(),
         revision: 2,
         tabs: vec![Tab {
@@ -3776,6 +3795,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
         Shell {
             memory_tip: None,
             changed_files: 0,
+            vim: false,
             tabs: vec![Tab {
                 remote: false,
                 incomplete: false,

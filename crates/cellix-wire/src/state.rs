@@ -712,7 +712,13 @@ pub struct Shell {
     /// Changed files on the Git icon, even when Source Control is closed (1.107).
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub changed_files: u16,
+    /// This view uses the built-in Vim engine in its file editor (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub vim: bool,
 }
+
+/// First window that runs the built-in Vim keymap on the replica.
+pub const VIM_SINCE: u16 = 107;
 
 /// Machine in a terminal window.
 pub const MACHINE_SINCE: u16 = 107;

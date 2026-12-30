@@ -169,6 +169,7 @@ pub(super) struct Link {
     shows: Shows,
     /// Its client reads its view's key bindings in the shell (1.38).
     pub bindings: bool,
+    vim: bool,
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     diagnostics: bool,
@@ -689,6 +690,7 @@ impl Link {
         new.searches = minor >= SEARCH_MINOR;
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
+        new.vim = minor >= cellix_wire::state::VIM_SINCE;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.diagnostics = minor >= cellix_wire::state::DIAGNOSTICS_MINOR;
         new.margin = minor >= cellix_wire::state::MARGIN_SINCE;
@@ -770,6 +772,7 @@ impl Link {
             setup: Default::default(),
             review: ReviewLink::default(),
             bindings: false,
+            vim: false,
             problems: false,
             diagnostics: false,
             margin: false,
@@ -885,6 +888,7 @@ impl Link {
 
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
+        shell.vim &= self.vim;
         if self.machine.is_none() {
             shell.memory_tip = None;
         }
