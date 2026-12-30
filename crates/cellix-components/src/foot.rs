@@ -196,24 +196,26 @@ pub fn draw_sign(
     let (top, bottom) = item_chip(measure, one_row);
     let chip = Bounds::cells(left, y as f32 + top, right - left, bottom - top);
     let fill = if hovered {
-        theme.row_hover
+        crate::theme::mix(theme.found, theme.attention, 0.12)
     } else {
         theme.found
     };
     let style = Style {
-        fg: theme.attention,
+        fg: crate::theme::readable(theme.attention, fill, 4.5),
         ..theme.status
     };
     let Some(air) = columns(LINE_AIR, measure) else {
         let words = format!("◔ {SIGN}");
-        grid.put_str(at + 1, y, &words, Style { bg: fill, ..style }, end);
+        let style = Style { bg: fill, ..style };
+        grid.fill(Rect::new(at, y, end.saturating_sub(at), 1), style);
+        grid.put_str(at + 1, y, &words, style, end);
         return chip;
     };
     grid.panel(chip, 22, Some(fill), None);
     let icon = status_icon(measure);
     let middle = left + SIGN_SIDE + icon_half(measure);
     let level = y as f32 + (top + bottom) / 2.0;
-    grid.glyph(middle - icon, y, Icon::Gauge, theme.attention, "◔", style);
+    grid.glyph(middle - icon, y, Icon::Gauge, style.fg, "◔", style);
     if let Some(Paint::Icon { bounds, .. }) = grid.paint.last_mut() {
         *bounds = Bounds::cells(middle - icon, level - icon / 2.0, icon * 2.0, icon);
     }

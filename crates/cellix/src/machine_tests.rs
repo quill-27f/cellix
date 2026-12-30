@@ -635,6 +635,59 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
 }
 
 #[test]
+fn the_cell_chart_keeps_the_folded_jobs_and_the_last_workspace_named() {
+    for width in [72, 160] {
+        let (_dir, mut spaces) = window(width);
+        let mut busy = short();
+        busy.workspaces
+            .push(place("paper-mill", 0.9, 0.0, Vec::new()));
+        let harbor = &mut busy.workspaces[1];
+        harbor.own = load(1.2, 0.0);
+        if width == 160 {
+            // On macOS, the resident sizes of the jobs can exceed the workspace.
+            harbor.load.resident = Some(gib(3.4));
+            let claude = &mut harbor.sessions[0];
+            claude.load.resident = Some(gib(2.9));
+            claude.jobs[0].load.resident = Some(gib(2.7));
+            busy.elsewhere.memory = None;
+            busy.memory_is = MemoryIs::Footprint;
+            busy.machine.mac_ram = Some(crate::machine::MacRam {
+                active_wired: gib(16.0),
+                free: gib(1.0),
+                compressed: gib(9.0),
+            });
+        }
+        spaces.machine_read(busy);
+        let grid = screen(&spaces);
+        let y = 2
+            + (0..grid.height())
+                .find(|y| grid.row_text(*y).contains("[Memory]"))
+                .unwrap();
+        let jobs = grid.row_text(y + 2);
+        assert!(jobs.contains("cargo test"), "{}", grid.text());
+        if width == 72 {
+            assert!(jobs.contains("3 more"), "{}", grid.text());
+        } else {
+            let names = grid.row_text(y);
+            let name = names
+                .find("paper-mill")
+                .unwrap_or_else(|| panic!("{}", grid.text()));
+            let x = names[..name].chars().count() as u16;
+            // Keep the full label off the two edges of the ten-cell swatch.
+            let ground = spaces.app().background().bg;
+            assert_eq!(grid.cell(x, y).style.bg, ground);
+            assert_ne!(grid.cell(x, y + 2).style.bg, ground);
+            assert!(
+                jobs.contains("2 more") && jobs.contains("Codex 1"),
+                "{}",
+                grid.text()
+            );
+            assert!(grid.row_text(y + 3).contains("1.4 GB"), "{}", grid.text());
+        }
+    }
+}
+
+#[test]
 fn the_hot_job_has_a_cell_inside_each_edge_at_72_columns() {
     let (_dir, mut spaces) = window(72);
     spaces.machine_read(short());
