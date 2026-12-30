@@ -8690,6 +8690,10 @@ impl App {
     /// with the person's consent, and then pasted by its path here. Anywhere else the path is
     /// pasted as the terminal would have, and the bar says what does cross.
     pub fn paste_copied_files(&mut self, paths: Vec<String>) {
+        #[cfg(test)]
+        let Some(paths) = crate::server::state_harness::paste_paths(self, paths) else {
+            return;
+        };
         use cellix_term::clipboard::shell_escaped;
         if paths.is_empty() || self.refused_paste() {
             return;
@@ -64580,6 +64584,18 @@ def held():
         #[cfg(unix)]
         for mode in ["", "\\033[?2004h"] {
             let (dir, _) = project();
+            // Make the rows distinguishable even where a control character
+            // in the middle isn't printed. The first snapshot lists them all.
+            let names = [
+                "first\nb.txt",
+                "second\rb.txt",
+                "third\tb.txt",
+                "fourth\u{3}b.txt",
+                "plain.txt",
+            ];
+            for name in names {
+                fs::write(dir.path().join(name), "text").unwrap();
+            }
             let mut app = App::new(dir.path().to_path_buf(), (160, 40));
             let agent = format!("stty raw -echo; printf '{mode}ready'; cat > heard.txt");
             session(&mut app, &agent);
@@ -64589,22 +64605,32 @@ def held():
                 .find(|(x, y)| app.context_target(*x, *y) == Some(0))
                 .expect("somewhere the agent takes a file");
             let root = app.workspace.root().to_path_buf();
-            for name in [
-                "a\nb.txt",
-                "a\rb.txt",
-                "a\tb.txt",
-                "a\u{3}b.txt",
-                "plain.txt",
-            ] {
+            for name in names {
                 let path = root.join(name);
-                fs::write(&path, "text").unwrap();
                 let plain = name == "plain.txt";
-                let refused = |app: &App| app.message.borrow().contains("Not given to");
-                app.view.file_drag = Some(context_drop::FileDrag {
-                    path: path.clone(),
-                    moved: true,
-                });
-                app.handle(mouse(MouseKind::Up, x, y));
+                let refused = |app: &App| {
+                    app.route
+                        .window(|w| {
+                            w.said.as_deref().is_some_and(|s| {
+                                s.contains("Not given to") || s.contains("Nothing pasted")
+                            })
+                        })
+                        .unwrap_or_else(|| app.message.borrow().contains("Not given to"))
+                };
+                if app.route.enabled() {
+                    let prefix = name.split(char::is_control).next().unwrap();
+                    let (from, row) = find(&screen(&app), prefix);
+                    app.handle(mouse(MouseKind::Left, from, row));
+                    let (to, tab) = find(&screen(&app), "Stand-in");
+                    app.handle(mouse(MouseKind::Drag, to, tab));
+                    app.handle(mouse(MouseKind::Up, to, tab));
+                } else {
+                    app.view.file_drag = Some(context_drop::FileDrag {
+                        path: path.clone(),
+                        moved: true,
+                    });
+                    app.handle(mouse(MouseKind::Up, x, y));
+                }
                 assert_eq!(refused(&app), !plain, "{name:?} dragged, {mode:?}");
                 app.message.borrow_mut().clear();
                 app.paste_copied_files(vec![path.display().to_string()]);

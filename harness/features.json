@@ -29078,5 +29078,12 @@
     "title": "Only the state window’s current held prompt can be sent without a checkpoint (#134)",
     "test": "a_state_acp_checkpoint_offer_only_releases_the_prompt_it_named",
     "passes": true
+  },
+  {
+    "id": "state-agent-drop-file",
+    "milestone": 17,
+    "title": "An Explorer drop gives only the named file to the chosen agent, once and without submitting (#134)",
+    "test": "a_state_explorer_drop_names_the_file_once_in_the_agent_draft",
+    "passes": true
   }
 ]

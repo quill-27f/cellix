@@ -1646,22 +1646,30 @@ fn a_file_dragged_onto_a_chat_agent_keeps_its_name() {
     #[cfg(unix)]
     {
         let (_dir, mut app) = project();
-        let index = start(&mut app);
         let path = app.workspace.root().join("a\rb.png");
         std::fs::write(&path, "picture").unwrap();
-        let (x, y) = (0..app.view.size.1)
-            .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
-            .find(|(x, y)| app.context_target(*x, *y) == Some(index))
-            .expect("somewhere the agent takes a file");
-        app.view.file_drag = Some(super::context_drop::FileDrag { path, moved: true });
-        app.handle(Event::Mouse(MouseEvent {
-            kind: MouseKind::Up,
-            x,
-            y,
-            fine_x: f32::from(x) + 0.5,
-            fine_y: f32::from(y) + 0.5,
-            mods: Mods::default(),
-        }));
+        let index = start(&mut app);
+        if app.route.enabled() {
+            let grid = until_shown(&mut app, "b.png");
+            pointer(&mut app, MouseKind::Left, place_of(&grid, "b.png"));
+            let target = place_of(&screen(&app), "Message Fake ACP");
+            pointer(&mut app, MouseKind::Drag, target);
+            pointer(&mut app, MouseKind::Up, target);
+        } else {
+            let (x, y) = (0..app.view.size.1)
+                .flat_map(|y| (0..app.view.size.0).map(move |x| (x, y)))
+                .find(|(x, y)| app.context_target(*x, *y) == Some(index))
+                .expect("somewhere the agent takes a file");
+            app.view.file_drag = Some(super::context_drop::FileDrag { path, moved: true });
+            app.handle(Event::Mouse(MouseEvent {
+                kind: MouseKind::Up,
+                x,
+                y,
+                fine_x: f32::from(x) + 0.5,
+                fine_y: f32::from(y) + 0.5,
+                mods: Mods::default(),
+            }));
+        }
         let tab = app.dock.sessions[index].acp.as_mut().unwrap();
         assert_eq!(tab.input.text(), "@a\rb.png ");
         // Copied in a file manager and pasted into the box, too.

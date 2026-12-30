@@ -74,6 +74,12 @@ pub use side::{Side, SideArea};
 pub use suggesting::Suggesting;
 pub use tree::{Item, Pressed, Tree};
 
+#[derive(Debug)]
+struct FileDrag {
+    path: String,
+    moved: bool,
+}
+
 use super::replica::{Applied, Doc, Replica};
 use crate::look::Look;
 use crate::theme::Theme;
@@ -217,6 +223,11 @@ pub struct Window {
     copying: Option<Copying>,
     pastes: paste::Pastes,
     pub tree: Tree,
+    /// Explorer file and whether the pointer has left the tree.
+    file_drag: Option<FileDrag>,
+    drawn_cell: Option<(u32, u32)>,
+    /// A success message only after the agent accepted the name.
+    file_drop: Option<(u64, String)>,
     /// Whether the server sends the tree's folders (1.16).
     pub tree_on: bool,
     tree_hidden: bool,
@@ -296,7 +307,8 @@ pub struct Window {
     kept: Option<Kept>,
     /// Input that came while the caret's line was on its way, in order, to take once it's
     /// here: typing there was dropped.
-    waiting: Vec<Input>,
+    // The flag follows pasted file names through a wait for the caret line.
+    waiting: Vec<(Input, bool)>,
     /// The pane and document the waiting input is for, and the document's name: closed or
     /// gone from that pane before its lines come, what waited is dropped and said, never
     /// put into the file in front after it.
@@ -375,6 +387,9 @@ impl Window {
             copying: None,
             pastes: paste::Pastes::default(),
             tree: Tree::default(),
+            file_drag: None,
+            drawn_cell: None,
+            file_drop: None,
             tree_on: false,
             tree_hidden: false,
             views_above: false,
@@ -688,6 +703,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.cancel_file_drag();
             self.comments.emoji = None;
             self.close_machines();
             self.plan.unseen();
@@ -1024,6 +1040,15 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        if self
+            .file_drop
+            .as_ref()
+            .is_some_and(|(serial, _)| *serial == reply.serial)
+            && let Some((_, words)) = self.file_drop.take()
+            && matches!(reply.outcome, cellix_wire::state::Outcome::Done)
+        {
+            self.said = Some(words);
+        }
         self.remote.refused(reply.serial);
         if !matches!(reply.outcome, cellix_wire::state::Outcome::Done) {
             self.quick_refused(reply.serial);
@@ -1154,6 +1179,10 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) {
+        if self.drawn_cell != measure.cell_pixels() {
+            self.drawn_cell = measure.cell_pixels();
+            self.cancel_file_drag();
+        }
         for p in &mut self.programs {
             p.conversation.review.get_mut().begin();
             p.conversation.card.get_mut().begin(now);
@@ -1802,6 +1831,7 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        let file_drag = self.file_drag.take();
         if matches!(
             input,
             Input::Mouse {
@@ -1822,6 +1852,7 @@ impl Window {
         );
         self.break_typing(input);
         if !passive {
+            self.file_drop = None;
             self.starters = Default::default();
             self.palette.loading = None;
             self.said = None;
@@ -2040,6 +2071,55 @@ impl Window {
         if let Some(out) = self.plan_mouse(replica, input) {
             return out;
         }
+        if let Some(mut drag) = file_drag
+            && let Input::Mouse {
+                kind: kind @ (MouseKind::Drag | MouseKind::Up),
+                x,
+                y,
+                ..
+            } = input
+        {
+            let at = (*x as u16, *y as u16);
+            let name = drag.path.rsplit('/').next().unwrap_or(&drag.path);
+            if *kind == MouseKind::Drag {
+                drag.moved |= !self.layout().tree.is_some_and(|t| t.contains(at.0, at.1));
+                if drag.moved {
+                    self.said = Some(match self.drop_agent(replica, at) {
+                        Some(agent) => {
+                            format!("Drop to give {name} to {} as context", agent.name)
+                        }
+                        None => "Drag the file onto an agent's tab to give it as context".into(),
+                    });
+                }
+                self.file_drag = Some(drag);
+                return Vec::new();
+            }
+            if drag.moved {
+                self.said = None;
+                let Some(agent) = self.drop_agent(replica, at) else {
+                    self.said = Some(format!(
+                        "{name} wasn't given to an agent: drop it on an agent's tab"
+                    ));
+                    return Vec::new();
+                };
+                if replica.minor < cellix_wire::state::DROP_FILE_SINCE {
+                    self.said = Some("Update the server to drag files onto agents".into());
+                    return Vec::new();
+                }
+                let id = agent.id;
+                let words = if agent.acp {
+                    format!("Added {name} to the draft for {}", agent.name)
+                } else {
+                    format!("Sent {name} to {} as context", agent.name)
+                };
+                self.side.active = Some(id);
+                self.side.focused = true;
+                let mut out = self.watch(replica);
+                out.extend(self.program_out(id, vec![Said::Act(Action::DropFile(drag.path))]));
+                self.file_drop = Some((self.serial, words));
+                return out;
+            }
+        }
         // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
@@ -2063,15 +2143,15 @@ impl Window {
         {
             return self.watch(replica);
         }
-        self.document_input(replica, input)
+        self.document_input(replica, input, false)
     }
 
-    fn document_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+    fn document_input(&mut self, replica: &mut Replica, input: &Input, names: bool) -> Vec<Out> {
         self.let_go_waiting(replica);
         let mut out = Vec::new();
         if self.waiting.is_empty() {
             self.blocked = false;
-            out = self.take_input(replica, input);
+            out = self.take_input(replica, input, names);
         }
         // An edit where the caret's line isn't here yet waits for it, and what comes after it
         // waits behind it.
@@ -2082,7 +2162,7 @@ impl Window {
         }
         if blocked || !self.waiting.is_empty() {
             if self.waiting.len() < WAITING_MOST {
-                self.waiting.push(input.clone());
+                self.waiting.push((input.clone(), names));
             } else {
                 self.said =
                     Some("The file's lines are slow to come: some keys were dropped".into());
@@ -2098,11 +2178,11 @@ impl Window {
         let mut out = Vec::new();
         self.let_go_waiting(replica);
         let mut rest = std::mem::take(&mut self.waiting).into_iter();
-        while let Some(input) = rest.next() {
+        while let Some((input, names)) = rest.next() {
             self.blocked = false;
-            out.extend(self.take_input(replica, &input));
+            out.extend(self.take_input(replica, &input, names));
             if std::mem::take(&mut self.blocked) {
-                self.waiting.push(input);
+                self.waiting.push((input, names));
                 self.waiting.extend(rest);
                 self.wait_here(replica);
                 self.ask_for_caret(replica);
@@ -2380,7 +2460,7 @@ impl Window {
         }
     }
 
-    fn take_input(&mut self, replica: &mut Replica, input: &Input) -> Vec<Out> {
+    fn take_input(&mut self, replica: &mut Replica, input: &Input, names: bool) -> Vec<Out> {
         // Waiting input can be replayed as a batch after its lines arrive.
         self.break_typing(input);
         if let Some(out) = self.caret_input(replica, input) {
@@ -2391,6 +2471,11 @@ impl Window {
             return out;
         }
         let mut out = match input {
+            // A line end in a file name is part of the name even
+            // when the document uses another line ending.
+            Input::Text(text) if names => {
+                self.edit(replica, false, |_, from, to| Some((from, to, text.clone())))
+            }
             Input::Text(text) => self.type_text(replica, text, false),
             Input::Key { key, mods, .. } => self.key(replica, *key, *mods),
             Input::Mouse {
@@ -2791,6 +2876,10 @@ impl Window {
                     match self.tree.press(replica, row, (mods.ctrl, mods.shift)) {
                         // The file comes in front of Compass's page or Review's, which closes.
                         Some(Pressed::File(path)) => {
+                            self.file_drag = Some(FileDrag {
+                                path: path.clone(),
+                                moved: false,
+                            });
                             let mut out = self.close_compass(replica);
                             out.extend(self.close_setup(replica));
                             out.extend(self.close_review(replica));
@@ -2993,6 +3082,29 @@ impl Window {
             Action::Edit { at, remove, insert }
         };
         vec![self.send(id, revision, action)]
+    }
+
+    fn cancel_file_drag(&mut self) {
+        if self.file_drag.take().is_some_and(|drag| drag.moved) {
+            self.said = Some("The window changed size: drag it again".into());
+        }
+    }
+
+    fn drop_agent<'r>(
+        &self,
+        replica: &'r Replica,
+        (x, y): (u16, u16),
+    ) -> Option<&'r cellix_wire::state::ProgramTab> {
+        let id = match self.hit(x, y) {
+            Some(Hit::Program(id)) => id,
+            _ if self.layout().side?.body.contains(x, y) => self.side.active?,
+            _ => return None,
+        };
+        replica
+            .shell
+            .programs
+            .iter()
+            .find(|p| p.id == id && !p.shell && !p.browser && !p.task && !p.exited)
     }
 
     /// Puts a file in front: at once where a tab has it, or once the server has opened it.

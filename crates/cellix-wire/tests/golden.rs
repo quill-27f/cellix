@@ -2905,6 +2905,13 @@ fn golden_starters() -> Vec<Either> {
                 press: cellix_wire::state::program::AcpPress::SendWithout { hold: 13, ms: 420 },
             },
         })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 8,
+            target: 57,
+            revision: 0,
+            action: Action::DropFile("notes.txt".into()),
+        })),
         act(4, StartPress::List),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 3,

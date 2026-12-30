@@ -272,14 +272,17 @@ impl Window {
         if matches!(target, Target::Comment { .. }) {
             return self.upload(replica, target, paste);
         }
+        let chat = matches!(target, Target::Program(id) if replica.shell.programs.iter().any(|tab|tab.id==id && tab.acp));
+        let names = matches!(paste, Paste::Paths(_));
         let text = match paste {
-            Paste::Text(text) if matches!(target, Target::Program(id) if replica.shell.programs.iter().any(|tab|tab.id==id && tab.acp)) => {
-                cellix_core::line_end::plain(&text).into_owned()
-            }
+            Paste::Text(text) if chat => cellix_core::line_end::plain(&text).into_owned(),
             Paste::Text(text) => text,
             Paste::Paths(paths) => {
                 let names = joined(&paths);
-                if matches!(target, Target::Program(_)) && names.chars().any(char::is_control) {
+                if !chat
+                    && matches!(target, Target::Program(_))
+                    && names.chars().any(char::is_control)
+                {
                     self.said =
                         Some("A file name contains a control character. Nothing pasted".into());
                     return Vec::new();
@@ -296,7 +299,7 @@ impl Window {
             Target::Comment { .. } => unreachable!("attachments use upload"),
             Target::Program(id) => self.act_on(replica, id, Action::Paste(text)),
             Target::Document { .. } => {
-                self.document_input(replica, &cellix_wire::Input::Text(text))
+                self.document_input(replica, &cellix_wire::Input::Text(text), names)
             }
         }
     }

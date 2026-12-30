@@ -1939,3 +1939,87 @@ fn a_state_acp_checkpoint_offer_only_releases_the_prompt_it_named() {
         assert_eq!(core.grid_draws(), 0);
     }
 }
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_explorer_drop_names_the_file_once_in_the_agent_draft() {
+    use cellix_wire::state::{Action, DROP_FILE_SINCE};
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let drag = |client: &mut StateClient| {
+        let find = |word: &str| {
+            (0..client.grid.height())
+                .rev()
+                .find_map(|y| {
+                    let row = client.grid.row_text(y);
+                    row.find(word)
+                        .map(|i| (row[..i].chars().count() as f32 + 0.5, y as f32 + 0.5))
+                })
+                .unwrap_or_else(|| panic!("missing {word} in {}", client.grid.text()))
+        };
+        let from = find("other.txt");
+        let to = find("Message Fake ACP");
+        for (kind, (x, y)) in [
+            (MouseKind::Left, from),
+            (MouseKind::Drag, to),
+            (MouseKind::Up, to),
+        ] {
+            client.input(Input::Mouse {
+                kind,
+                x,
+                y,
+                steps: 1,
+                mods: Default::default(),
+            });
+        }
+    };
+    let mut old = StateClient::attach_at(&mut core, (150, 42), DROP_FILE_SINCE - 1);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    // The test server still advertises its real version. Model the
+    // other end of the negotiation too, as for older launchers.
+    old.state.replica.minor = DROP_FILE_SINCE - 1;
+    drag(&mut old);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    assert!(
+        old.grid.text().contains("Update the server"),
+        "{}",
+        old.grid.text()
+    );
+    drag(&mut client);
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.state.window.side.focused);
+    let draft = |client: &StateClient| {
+        client
+            .state
+            .replica
+            .program(id)
+            .unwrap()
+            .head
+            .conversation
+            .as_ref()
+            .unwrap()
+            .draft
+            .clone()
+    };
+    assert_eq!(draft(&client), "@other.txt ");
+    assert!(
+        client.grid.text().contains("Added other.txt to the draft"),
+        "{}",
+        client.grid.text()
+    );
+    std::fs::write(dir.path().join("two words.txt"), "").unwrap();
+    for path in [
+        "missing.txt".into(),
+        dir.path().join("notes.txt").display().to_string(),
+        "sub/../notes.txt".into(),
+        "two words.txt".into(),
+    ] {
+        let out = client
+            .state
+            .window
+            .act_on(&client.state.replica, id, Action::DropFile(path));
+        client.out(out);
+        settle(&mut core, &mut [&mut client]);
+    }
+    assert_eq!(draft(&client), r#"@other.txt @"two words.txt" "#);
+    assert_eq!(core.grid_draws(), 0);
+}

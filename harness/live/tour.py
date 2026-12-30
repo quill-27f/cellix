@@ -2297,6 +2297,10 @@ def acp_scenes(scratch):
                    ["until", "Fake ACP"], ["click", *ON("Fake ACP")], ["until", "Enter to send"], ["wait", 0.4]]
     state_asked = [*state_start, ["keys", "What does the README say?\r"], ["until", "Done."], ["wait", 0.4]]
     scenes = [
+        ("254-state-acp-drag", [*state_start, ["press", *ON("README.md")], ["hold", *ON("Fake ACP")],
+                                ["until", "Drop to give README.md"]], {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("254-state-acp-drop", [*state_start, ["drag", *ON("README.md"), *ON("Message Fake ACP")],
+                                ["until", "@README.md"], ["until", "Added README.md"], ["wait", 0.4]], {"env": {**env, "CELLIX_STATE": "on"}}),
         ("253-state-acp-working", [*state_start, ["keys", "a slow one\r"], ["until", "Think for a long"],
                                    ["wait", 0.4]], {"env": {**env, "CELLIX_STATE": "on"}}),
         ("253-state-acp-context", [*state_start, ["click", ["+ File"]], ["until", "queue.rs ×"], ["wait", 0.4]],

@@ -121,6 +121,7 @@ pub const ACP_CONTROLS_SINCE: u16 = 102;
 pub const ACP_PERMISSION_SINCE: u16 = 103;
 pub const ACP_EDITS_SINCE: u16 = 104;
 pub const ACP_CHECKPOINT_SINCE: u16 = 105;
+pub const DROP_FILE_SINCE: u16 = 106;
 
 /// Lines count from zero. For included files the server retains both
 /// the path and the line, so a client only chooses from offered headings.
@@ -1287,6 +1288,8 @@ pub enum Action {
         generation: u64,
         press: program::AcpPress,
     },
+    /// A workspace-relative Explorer name for the target agent's draft.
+    DropFile(String),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

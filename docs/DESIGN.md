@@ -7298,6 +7298,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   attachment controls while Stop stays in place. The server verifies the
   watched offer, elapsed time and live prompt before giving up its checkpoint.
   Earlier windows can still stop the prompt.
+- **Explorer drops on wire 1.106.** A drag remembers the workspace name
+  pressed in the tree. A change to the grid or cell size cancels the drag.
+  The window names the agent tab or body under the pointer on release.
+  The server resolves the file within the workspace and replies after the
+  agent takes the name. An ACP draft keeps control characters in names.
+  A terminal refuses those names. Earlier servers still open a clicked file.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

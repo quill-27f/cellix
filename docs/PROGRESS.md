@@ -11346,3 +11346,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.105 offers Send Without It for a specific held prompt. The button stands clear of Stop. A changed offer, unseen button, earlier peer or old press cannot send a later prompt. Share the short status wording with the frame route.
 - Six focused tests, the wire sample and Clippy passed. The two-prompt test exercises an old window and stale offer. The tour now gives each checkpoint scene a fresh sample repository so Git cannot reuse a previous index. Retook both tiers after correcting text cut off beside Stop. Both spacing marks are Stop’s own fill.
 - Windows compilation and verification passed on the final part 5 tree (4,122 features). Run both here. Next are dragging files into an ACP conversation and the remaining command and overlay gaps. Keep #470 open and state opt-in.
+
+## 2026-12-30 · Drag Explorer files into agent drafts (#470, part 7)
+
+- A state window drops a workspace file on the chosen agent tab or body. Wire 1.106 confirms receipt before reporting success. A changed cell or window size cancels the drag. Older servers get no drop. Preserve line breaks in names in ACP and document pastes including CRLF files. Terminals still refuse control characters.
+- The App tests used the frame window’s private drag state and clipboard focus. Now exercise the rendered rows, window status and real clipboard routing on state too. Seven focused tests on both routes, the wire sample, Clippy and six final tour captures passed. UI review found only a known attachment fill.
+- Windows and verification passed on part 6 (4,123 features). Run both here. The state ACP group reached 112 of 122. Keep #470 open for covered and cramped cards, commands and notifications. Address the reported Machine memory discrepancy next.

@@ -446,6 +446,32 @@ impl App {
         let at = (self.dock.sessions.iter())
             .position(|s| s.object == id)
             .ok_or("That program has closed")?;
+        // An inactive agent tab needn't be watched. Resolve the object
+        // the pointer landed on, never the active tab of some other window.
+        if let Action::DropFile(name) = action {
+            let root = self.workspace.root();
+            let path = root.join(name);
+            if !self.dock.sessions[at].agent() || self.dock.sessions[at].task() {
+                return Err("Drop the file on a running agent".into());
+            }
+            if !Path::new(name)
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+                || !path.is_file()
+                || !path
+                    .canonicalize()
+                    .and_then(|p| root.canonicalize().map(|r| p.starts_with(r)))
+                    .unwrap_or(false)
+            {
+                return Err("That file isn't in the workspace".into());
+            }
+            let words = self.context_words(&path);
+            self.claim_program_sizes(sizes);
+            let session = &mut self.dock.sessions[at];
+            return session
+                .paste_names(&words)
+                .map_err(|why| why.said(&session.name));
+        }
         let presses = match action {
             Action::Key { .. } | Action::Paste(_) => true,
             Action::Mouse { kind, .. } => !matches!(kind, cellix_wire::MouseKind::Move),

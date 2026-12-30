@@ -40,7 +40,7 @@ impl App {
 
     /// What is typed to give an agent `path`: `@path` from the project, or the whole path
     /// from outside it, quoted if it holds a space.
-    fn context_words(&self, path: &Path) -> String {
+    pub(super) fn context_words(&self, path: &Path) -> String {
         let shown = match path.strip_prefix(self.workspace.root()) {
             Ok(inside) => format!("@{}", inside.display()),
             Err(_) => path.display().to_string(),

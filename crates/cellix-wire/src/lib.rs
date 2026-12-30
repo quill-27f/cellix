@@ -122,7 +122,8 @@ pub const MAJOR: u16 = 1;
 /// 1.103 carries the exact pending ACP request and an answer to that revision.
 /// 1.104 adds inline review of actual ACP writes.
 /// 1.105 offers to release a specific ACP prompt waiting for a checkpoint.
-pub const MINOR: u16 = 105;
+/// 1.106 lets an Explorer drop name a file in an agent draft.
+pub const MINOR: u16 = 106;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

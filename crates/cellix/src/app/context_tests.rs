@@ -37,6 +37,24 @@ fn mouse(app: &mut App, kind: MouseKind, x: u16, y: u16) {
     }));
 }
 
+fn status(app: &App) -> String {
+    app.route
+        .window(|w| w.said.clone().unwrap_or_default())
+        .unwrap_or_else(|| app.message.borrow().clone())
+}
+
+fn shown(app: &App, label: &str) -> (u16, u16) {
+    let mut grid = Grid::new(app.size().0, app.size().1, app.background());
+    app.draw(&mut grid);
+    (0..grid.height())
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            row.find(label)
+                .map(|pos| (row[..pos].chars().count() as u16, y))
+        })
+        .unwrap_or_else(|| panic!("missing {label} in {}", grid.text()))
+}
+
 fn type_line(app: &mut App, words: &str) {
     let session = &mut app.dock.sessions[0];
     for c in words.chars() {
@@ -82,21 +100,25 @@ fn a_file_dragged_from_the_explorer_onto_an_agents_tab_is_given_to_it_as_context
     let tab = (pane.x..pane.right())
         .find(|x| app.dock.hit(title, *x) == Some(TabHit::Tab(0)))
         .expect("the agent's tab");
+    let (x, y) = if app.route.enabled() {
+        shown(&app, "alpha.txt")
+    } else {
+        (x, y)
+    };
     mouse(&mut app, MouseKind::Left, x, y);
-    mouse(&mut app, MouseKind::Drag, tab, pane.y);
+    let (tab, row) = if app.route.enabled() {
+        shown(&app, "Claude Code")
+    } else {
+        (tab, pane.y)
+    };
+    mouse(&mut app, MouseKind::Drag, tab, row);
     assert!(
-        app.message
-            .borrow()
-            .contains("Drop to give alpha.txt to Claude Code"),
+        status(&app).contains("Drop to give alpha.txt to Claude Code"),
         "{}",
-        app.message.borrow()
+        status(&app)
     );
-    mouse(&mut app, MouseKind::Up, tab, pane.y);
-    assert!(
-        app.message
-            .borrow()
-            .contains("Sent alpha.txt to Claude Code")
-    );
+    mouse(&mut app, MouseKind::Up, tab, row);
+    assert!(status(&app).contains("Sent alpha.txt to Claude Code"));
     let until = Instant::now() + Duration::from_secs(5);
     while !text(&app).contains("@alpha.txt") && Instant::now() < until {
         app.poll();
@@ -126,11 +148,7 @@ fn a_file_let_go_anywhere_but_on_an_agent_is_not_given_and_a_plain_click_still_o
     mouse(&mut app, MouseKind::Left, x, y);
     mouse(&mut app, MouseKind::Drag, 60, 20);
     mouse(&mut app, MouseKind::Up, 60, 20);
-    assert!(
-        !app.message.borrow().contains("Gave"),
-        "{}",
-        app.message.borrow()
-    );
+    assert!(!app.message.borrow().contains("Gave"), "{}", status(&app));
 }
 
 /// A file dragged from the Explorer as the window's cells come to be of another size is let go
@@ -145,6 +163,9 @@ fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
     app.start_session("Codex", &argv, &[], &root);
     app.set_measure(Rc::new(cellix_render::FontMeasure::new(19, 40)));
     let place = |app: &App| {
+        if app.route.enabled() {
+            return shown(app, "alpha.txt");
+        }
         let area = app.sidebar_area().expect("the explorer");
         let at = (app.explorer.entries.iter())
             .position(|e| e.name == "alpha.txt")
@@ -152,6 +173,9 @@ fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
         (area.x + 4, area.y + 1 + at as u16)
     };
     let tab = |app: &App, index| {
+        if app.route.enabled() {
+            return shown(app, if index == 0 { "Claude Code" } else { "Codex" });
+        }
         let pane = app.dock_area().expect("the pane");
         let title = app.title_of(pane);
         let x = (pane.x..pane.right())
@@ -163,13 +187,18 @@ fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
     mouse(&mut app, MouseKind::Left, x, y);
     let (x, y) = tab(&app, 0);
     mouse(&mut app, MouseKind::Drag, x, y);
-    assert!(app.message.borrow().contains("Drop to give alpha.txt"));
+    assert!(
+        status(&app).contains("Drop to give alpha.txt"),
+        "{}",
+        status(&app)
+    );
     app.set_measure(Rc::new(cellix_render::FontMeasure::new(21, 40)));
-    assert_eq!(*app.message.borrow(), super::LET_GO);
+    let _ = text(&app);
+    assert_eq!(status(&app), super::LET_GO);
     let (x, y) = tab(&app, 1);
     mouse(&mut app, MouseKind::Drag, x, y);
     mouse(&mut app, MouseKind::Up, x, y);
-    let said = app.message.borrow().clone();
+    let said = status(&app);
     assert!(!said.contains("Gave"), "{said}");
     let until = Instant::now() + Duration::from_millis(500);
     while Instant::now() < until {
@@ -184,7 +213,7 @@ fn a_file_dragged_as_the_cells_change_size_goes_to_no_agent() {
     let (x, y) = tab(&app, 1);
     mouse(&mut app, MouseKind::Drag, x, y);
     mouse(&mut app, MouseKind::Up, x, y);
-    let said = app.message.borrow().clone();
+    let said = status(&app);
     assert!(said.contains("Sent alpha.txt to Codex"), "{said}");
 }
 

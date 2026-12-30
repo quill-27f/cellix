@@ -702,12 +702,36 @@ pub(crate) fn polled(app: &mut App) {
 /// Takes the person's `event` through the state route, if it's on, and gives it back if it
 /// isn't, for the App to handle itself.
 pub(crate) fn handle(app: &mut App, event: Event) -> Option<Event> {
+    through_window(app, event, |route, app, event| route.handle(app, event))
+}
+
+/// Paths from the window's clipboard keep their line endings. Go
+/// through the same paste target as Desktop, including its focus.
+pub(crate) fn paste_paths(app: &mut App, paths: Vec<String>) -> Option<Vec<String>> {
+    through_window(app, paths, |route, app, paths| {
+        route.settle_acting(app);
+        let client = &mut route.client;
+        let out = client.window.paste_data(
+            &mut client.replica,
+            cellix_wire::Paste::Paths(paths),
+            app.measure().as_ref(),
+        );
+        route.out(out);
+        route.settle_acting(app);
+    })
+}
+
+fn through_window<T>(
+    app: &mut App,
+    event: T,
+    deliver: impl FnOnce(&mut Route, &mut App, T),
+) -> Option<T> {
     if !app.route.on || app.route.busy.get() {
         return Some(event);
     }
     app.route.busy.set(true);
     let mut route = (app.route.route.get_mut().take()).unwrap_or_else(|| Box::new(Route::new(app)));
-    route.handle(app, event);
+    deliver(&mut route, app, event);
     route.hand_clipboard(app);
     *app.route.route.get_mut() = Some(route);
     app.route.busy.set(false);

@@ -1774,6 +1774,7 @@ impl Link {
             // 1.30's input to a program, from a window that reads programs.
             Action::Key { .. }
             | Action::Paste(_)
+            | Action::DropFile(_)
             | Action::Mouse { .. }
             | Action::Resize { .. }
             | Action::Focus(_)
@@ -1782,8 +1783,17 @@ impl Link {
                 if let Action::Resize { columns, rows } = act.action {
                     self.programs.sizes.insert(id, (columns, rows));
                 }
-                app.state_program_act(id, &act.action, &self.programs.sizes)
-                    .map_err(|why| (Outcome::Rejected, why))
+                let result = app.state_program_act(id, &act.action, &self.programs.sizes);
+                if matches!(act.action, Action::DropFile(_)) && result.is_ok() {
+                    self.replies.push(Reply {
+                        serial: act.serial,
+                        revision: 0,
+                        outcome: Outcome::Done,
+                        correction: None,
+                        refused: None,
+                    });
+                }
+                result.map_err(|why| (Outcome::Rejected, why))
             }
             Action::Worktree(press) if self.worktrees && id == SHELL => self
                 .worktree_press(app, act.serial, press)
@@ -2200,6 +2210,7 @@ impl Link {
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Key { .. }
             | Action::Paste(_)
+            | Action::DropFile(_)
             | Action::Mouse { .. }
             | Action::Resize { .. }
             | Action::Focus(_)
