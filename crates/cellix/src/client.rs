@@ -267,7 +267,22 @@ impl Space {
     pub fn draw_foot(&self, grid: &mut Grid) {
         match self {
             Self::Local(app) => app.draw_foot(grid),
-            Self::Remote(remote) => remote.draw(grid),
+            Self::Remote(remote) => {
+                remote.draw(grid);
+                if remote.drawing_state() && remote.notice.is_none() {
+                    // The state client just drew its whole workspace. The layer
+                    // replaces the cells above the bar, but its paint and the
+                    // editor's blinking cursor would still show through.
+                    let (from, to) = remote.foot_paint.get();
+                    grid.paint.truncate(to);
+                    grid.paint.drain(..from.min(grid.paint.len()));
+                    remote.foot_paint.set((0, grid.paint.len()));
+                    grid.cursor = None;
+                    grid.caret = None;
+                    grid.cursor_blinks = false;
+                    grid.term_cursors.clear();
+                }
+            }
         }
     }
 

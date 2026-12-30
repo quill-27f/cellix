@@ -635,6 +635,23 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
 }
 
 #[test]
+fn the_hot_job_has_a_cell_inside_each_edge_at_72_columns() {
+    let (_dir, mut spaces) = window(72);
+    spaces.machine_read(short());
+    let grid = screen(&spaces);
+    let list = row(&spaces, "cargo test");
+    let y = (0..list)
+        .find(|y| grid.row_text(*y).trim_start().starts_with("cargo test"))
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    let line = grid.row_text(y);
+    let x = line[..line.find("cargo test").unwrap()].chars().count() as u16;
+    for side in [x - 1, x + 10] {
+        assert_eq!(grid.cell(side, y).style.bg, grid.cell(x, y).style.bg);
+        assert_eq!(grid.cell(side, y).symbol.as_str(), " ");
+    }
+}
+
+#[test]
 fn at_72_columns_the_page_keeps_its_headline_and_list() {
     let (_dir, mut spaces) = window(72);
     spaces.machine_read(short());
@@ -2643,6 +2660,9 @@ impl Terminal {
         let mut busy = short();
         busy.workspaces[1].folder = target;
         let mut app = App::new(root.clone(), (width, 44));
+        let file = root.join("underneath.rs");
+        std::fs::write(&file, "fn underneath() {}").unwrap();
+        app.open(&file).unwrap();
         app.machine_totals(&busy.machine);
         let mut core = crate::server::Core::new(app, None);
         let (sent, orders) = std::sync::mpsc::channel();
@@ -2712,6 +2732,20 @@ impl Terminal {
         self.spaces.space_mut().run(Command::ShowMachine);
         self.until(has_numbers);
     }
+}
+
+#[test]
+fn state_machine_covers_the_editor_cursor_and_restores_it_on_close() {
+    let mut terminal = Terminal::new(170);
+    let editor = screen(&terminal.spaces);
+    assert!(editor.cursor.is_some() || editor.caret.is_some());
+    terminal.open();
+    let page = screen(&terminal.spaces);
+    assert!(page.cursor.is_none() && page.caret.is_none() && !page.blinks());
+    key(&mut terminal.spaces, Key::Esc);
+    terminal.until(|s| s.layer.is_none());
+    let editor = screen(&terminal.spaces);
+    assert!(editor.cursor.is_some() || editor.caret.is_some());
 }
 
 #[test]

@@ -191,7 +191,7 @@ fn picture(
     let rows = chart_rows(narrow);
     // 8 px of air between one area's edge and the next.
     let gap = if cells { 1.0 } else { 0.6 };
-    let inset = if cells { 0.0 } else { 1.1 };
+    let inset = if cells { 1.0 } else { 1.1 };
     let total = f32::from(right - x);
     let areas = folded(ink, whole, areas, (total, gap, inset), (by_cpu, cores));
     let shares = model::shares(whole, &areas);
@@ -259,6 +259,13 @@ fn picture(
         }
         // The name and size stand in it where the name fits whole; where it doesn't, they're
         // said under the pointer, and the list names it.
+        // An unfilled area has no edge to crowd. A folded group cannot
+        // fold any further, so keep its size even if it needs the last cell.
+        let inset = if cells && (fill.is_none() || area.count > 1) {
+            0.0
+        } else {
+            inset
+        };
         let room = wide - inset * 2.0;
         // "Everything else" keeps its name: on two rows where one has no room for it.
         let long = ink.measure.width(&area.name, font(100, true)) > room;
@@ -282,6 +289,7 @@ fn picture(
         // Preserve labels that need the full width of a narrow cell
         // area, and leave one blank cell at each edge wherever they fit.
         let pad = cells
+            && inset == 0.0
             && (!named || ink.measure.width(name, font(100, true)) + 2.0 <= room)
             && more.is_none_or(|word| ink.measure.width(word, font(100, true)) + 2.0 <= room)
             && figure
@@ -399,7 +407,9 @@ fn parts_of(
         return None;
     }
     let gap = if cells { 1.0 } else { 0.25 };
-    let inset = if cells { 0.0 } else { 1.0 };
+    // Give the hottest job its two cells of padding when sharing out
+    // columns, before folding the smaller jobs.
+    let inset = 1.0;
     let measure = ink.measure;
     let needs = |part: &model::Part| {
         let name = measure.width(&part.name, font(NOTE, part.hot));
@@ -415,7 +425,16 @@ fn parts_of(
     let holds_name = |part: &model::Part| needs(part).ceil() <= room;
     let parts = model::drawn_parts(&area.parts, holds_name, shows, (by_cpu, cores));
     let across = wide - gap * (parts.len() + 1) as f32;
-    let mut wides = model::part_widths(&parts, area.value, across, |part| needs(part).ceil());
+    let mut wides = model::part_widths(&parts, area.value, across, |part| {
+        // Preserve the hottest job's full attribution, including “at least”,
+        // when there is room beside the other parts.
+        let note = measure.width(&part.note, font(NOTE, false)) + 2.0 * inset;
+        if cells && part.hot && !narrow && note + parts.len().saturating_sub(1) as f32 <= across {
+            needs(part).max(note).ceil()
+        } else {
+            needs(part).ceil()
+        }
+    });
     if cells {
         model::whole_cells(&mut wides);
     }
@@ -450,9 +469,7 @@ fn parts_of(
         }
         let room = wide - inset * 2.0;
         let name_width = ink.measure.width(&part.name, font(NOTE, part.hot));
-        let note_width = ink.measure.width(&part.note, font(NOTE, false));
-        let pad = cells && name_width.max(note_width) + 2.0 <= room;
-        let start = at + if pad { 1.0 } else { inset };
+        let start = at + inset;
         let cell = start.ceil() as u16;
         let back = ink.ground;
         ink.ground = fill;
