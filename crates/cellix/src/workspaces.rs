@@ -1014,6 +1014,7 @@ impl Workspaces {
         if self.list.is_empty() {
             return true;
         }
+        self.space_mut().before_input(&event);
         if !self.choosing
             && self.layer.is_none()
             && self.space().agents_layout()
@@ -3001,6 +3002,7 @@ impl Workspaces {
 
     /// The layer up on `tab`, as it was if it was up already.
     fn show_tab(&mut self, tab: Tab) {
+        self.space_mut().cancel_compass_open();
         if self.space().desktop() && tab == Tab::Workspaces {
             return;
         }
