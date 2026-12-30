@@ -282,7 +282,9 @@ impl App {
             branch: self.branch.clone(),
             memory_tip: self.memory_tip(),
             changed_files: self.changed_count() as u16,
-            vim: self.vim.is_some(),
+            // The state route has no Neovim input yet. Use the built-in
+            // parser for "vim" even where this view has an idle Neovim.
+            vim: self.settings.keymap.as_deref() == Some("vim"),
             programs: self.state_programs(),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.
@@ -1099,6 +1101,22 @@ fn mouse_kind(kind: cellix_wire::MouseKind) -> MouseKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_vim_setting_reaches_state_even_without_a_frame_parser() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dunce::canonicalize(dir.path()).unwrap(), (80, 20));
+        // With Neovim installed the frame engine has no built-in parser.
+        // Exercise that case on hosts with and without the executable.
+        app.settings.keymap = Some("vim".into());
+        app.vim = None;
+        app.neovim = crate::neovim::Neovim::start(&["--clean"]).ok();
+        assert!(app.state_shell().vim);
+        app.settings.keymap = Some("neovim".into());
+        assert!(!app.state_shell().vim);
+        app.settings.keymap = Some("simple".into());
+        assert!(!app.state_shell().vim);
+    }
 
     /// A tab with no file has an empty path, not its title: a test's output titled untitled
     /// and a file named untitled were one path to a window, which then put the one's place

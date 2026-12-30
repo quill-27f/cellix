@@ -51,6 +51,47 @@ fn caret(a: &StateClient) -> (u32, usize) {
 }
 
 #[test]
+fn vim_and_a_neovim_frame_keep_their_modes_and_each_others_text() {
+    if !crate::integrations::on_path("nvim", |name| std::env::var(name).ok()) {
+        return;
+    }
+    let (_dir, mut core, mut a) = opened("one\ntwo\n");
+    let mut frame = FrameClient::attach(&mut core, (100, 30));
+    // Tests normally force "vim" to use the built-in parser. Ask the frame
+    // for Neovim explicitly to exercise a host with both engines running.
+    frame
+        .conn
+        .send(&ClientMsg::Command(WireCommand::Keyboard(
+            cellix_wire::Keyboard {
+                keybindings: Default::default(),
+                keymap: Some("neovim".into()),
+                vscode_imported: None,
+                vscode_found: false,
+                mac: false,
+            },
+        )))
+        .unwrap();
+    frame.settle(&mut core);
+    frame.typed(&mut core, "A!");
+    settle(&mut core, &mut [&mut a]);
+    assert!(frame.mirror.grid().text().contains("INSERT"));
+    assert!(a.grid.text().contains("NORMAL"));
+    assert!(a.grid.text().contains("one!"));
+    a.typed("jA?");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "one!\ntwo?\n");
+    frame.key(&mut core, Key::Esc, false);
+    frame.typed(&mut core, "A+");
+    frame.key(&mut core, Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(frame.mirror.grid().text().contains("NORMAL"));
+    assert!(a.grid.text().contains("INSERT"));
+    assert_eq!(buffer_text(&core, "notes.txt"), "one!+\ntwo?\n");
+    assert!(a.grid.text().contains("one!+"));
+    assert!(frame.mirror.grid().text().contains("two?"));
+}
+
+#[test]
 fn vim_motions_and_typing_draw_before_the_link_answers() {
     let original = "one two three\nsecond\nthird\n";
     let (_dir, mut core, mut a) = opened(original);
