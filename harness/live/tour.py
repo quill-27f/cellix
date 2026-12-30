@@ -7224,6 +7224,24 @@ with scene_home.tour_root(binary) as made:
         shoot("108-frame-go-to-line", go_to_line, CODE_FILE, env=in_shell(cache))
     with tempfile.TemporaryDirectory(prefix="cx") as cache:
         shoot("108-frame-go-to-line-light", go_to_line, CODE_FILE, env=in_shell(cache), background="eff1f5")
+    # Panes side by side, and a file or the side pane given the whole window (#134): what's
+    # hidden is said on the status row, on the state route as on frames.
+    settled = [["until", "VecDeque"], ["wait", 0.5]]
+    split = [*settled, ["keys", "\x1c"], ["wait", 0.8]]
+    full_file = [*settled, ["double", *ON("queue.rs", 2)], ["until", "hidden"], ["wait", 0.5]]
+    full_pane = [*settled, ["keys", CTRL("j")], ["until", "⤢"], ["wait", 1.0], ["click", *ON("⤢", 0)],
+                 ["until", "⤡"], ["wait", 1.0]]
+    for route in ("state", "frame"):
+        for light in (False, True):
+            for what, steps, size in (("split", split, "150x44"), ("split-88", split, "88x30"),
+                                      ("split-narrow", split, "45x30"),
+                                      ("file-maximized", full_file, "150x44"),
+                                      ("pane-maximized", full_pane, "150x44"),
+                                      ("pane-maximized-84", full_pane, "84x30")):
+                with tempfile.TemporaryDirectory(prefix="cx") as cache:
+                    env = {**in_shell(cache), **({"CELLIX_STATE": "on"} if route == "state" else {})}
+                    shoot(f"108-{route}-{what}" + ("-light" if light else ""), steps, CODE_FILE,
+                          size=size, env=env, **({"background": "eff1f5"} if light else {}))
     # File details (#195). Select the first heading before the body, on both routes.
     for route in ("state", "frame"):
         for heading in (False, True):

@@ -69,6 +69,8 @@ pub const REVIEW_DECIDE_SINCE: u16 = 54;
 pub const OPEN_PROGRAM_SINCE: u16 = 49;
 /// A program's ID and the exact action that opened it.
 pub const LAUNCHED_SINCE: u16 = 55;
+/// A window that takes `Change::Brought`.
+pub const BROUGHT_SINCE: u16 = 107;
 /// The pending plan and the window's answer to that exact request.
 pub const PLAN_SINCE: u16 = 56;
 /// The window can subscribe to its own Ports list.
@@ -942,6 +944,13 @@ pub enum Change {
     /// Also the program chosen from Agents or a notification, with no line (1.49).
     Opened {
         id: ObjectId,
+        line: Option<u32>,
+    },
+    /// A file opened from outside the window, as by an agent's `cellix open`, for the window
+    /// the person used last. It comes to the front there and the keyboard stays (1.107).
+    Brought {
+        id: ObjectId,
+        /// Counting from one, where the agent pointed at a line.
         line: Option<u32>,
     },
     /// A program opened for this window's action. Only typing held for that

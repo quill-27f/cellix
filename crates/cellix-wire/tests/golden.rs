@@ -287,6 +287,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_todo_give())
         .chain(golden_outline())
         .chain(golden_source())
+        .chain(golden_brought())
         .chain(golden_badge())
     {
         match msg {
@@ -2516,6 +2517,21 @@ fn golden_badge() -> impl Iterator<Item = Either> {
     .into_iter()
 }
 
+/// A file an agent opened at a line, for the window to show (1.107).
+fn golden_brought() -> Vec<Either> {
+    use cellix_wire::state::{Change, Delta};
+    vec![Either::Server(ServerMsg::Delta(Delta {
+        epoch: 3,
+        base: 20,
+        seq: 21,
+        through: 9,
+        changes: vec![Change::Brought {
+            id: 8,
+            line: Some(12),
+        }],
+    }))]
+}
+
 fn golden_source() -> Vec<Either> {
     use cellix_wire::source::{Choice, Entry, List, MOST_ROWS, Press};
     use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
@@ -3339,6 +3355,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_todo_give())
         .chain(golden_outline())
         .chain(golden_source())
+        .chain(golden_brought())
         .chain(golden_badge())
         .chain(restart_refused())
     {

@@ -2,7 +2,7 @@
 //! "One system"). A surface that needs one of these takes it from here, so no two of them
 //! can drift apart again.
 
-use cellix_render::{Font, Measure};
+use cellix_render::{Bounds, Font, Grid, Measure, Rect, Rgb};
 
 /// Columns between buttons side by side, and between a button and the words beside it.
 pub const BUTTON_GAP: u16 = 2;
@@ -618,6 +618,48 @@ pub fn wrap_words(text: &str, width: f32, wide: &dyn Fn(&str) -> f32) -> Vec<Str
         lines.push(line);
     }
     lines
+}
+
+/// How much of a program's first row, as a fraction of it, is the pane's own ground under
+/// the tabs' line: the line and `LINE_AIR`, kept short of the words' capitals. None where a
+/// row has no room to give (the cell tier, a tight row).
+pub fn program_inset(measure: &dyn Measure) -> f32 {
+    let (Some((_, row)), Some((caps, _))) = (measure.cell_pixels(), words_in_row(measure)) else {
+        return 0.0;
+    };
+    let line = line_pixels(measure);
+    let band = (line + LINE_AIR).min(caps - 2.0);
+    if !roomy(measure) || band <= line {
+        return 0.0;
+    }
+    band / row as f32
+}
+
+/// The side pane's program starts on the row under its tabs, whose line is that row's top
+/// pixels, and a cell is its row's whole height, so its cursor, or a coloured cell, stood on
+/// the line (58, the final review's T8). Where a row has room, the first row's top is painted
+/// the pane's `ground` `LINE_AIR` past the line, short of its words' capitals, which stay
+/// whole: 10 px of a row of 50, so what's on it stands 8 px under the line. Under whatever
+/// was painted since `from`, its pictures and Find's ring. Rows, presses and the cell tier are
+/// as they were: the cells don't move, and on the terminal's own line a row has no air to give.
+pub fn inset_program(
+    grid: &mut Grid,
+    screen: Rect,
+    from: usize,
+    ground: Rgb,
+    measure: &dyn Measure,
+) {
+    let air = program_inset(measure);
+    if air <= 0.0 || screen.w == 0 || screen.h == 0 {
+        return;
+    }
+    let band = Bounds::cells(
+        f32::from(screen.x),
+        f32::from(screen.y),
+        f32::from(screen.w),
+        air,
+    );
+    grid.exact_fill_under(from, band, ground);
 }
 
 /// `text` cut at its end with "…" until it fits `room` cells.

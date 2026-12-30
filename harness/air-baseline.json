@@ -113,6 +113,12 @@
     "'onsumer.' left of a line": 2,
     "'onsumer.' right of a line": 2
   },
+  "108-frame-file-maximized": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 2
+  },
+  "108-frame-file-maximized-light": {
+    "'/// Refuses work once it's full, so a fast producer can't outrun its consumer.' left of a line": 1
+  },
   "108-frame-go-to-line": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2
   },
@@ -2566,6 +2572,18 @@
     "'ts consumer.' right of a line": 5,
     "'us' left of a line": 4
   },
+  "cells-108-frame-pane-maximized": {
+    "'$' right of a line": 2
+  },
+  "cells-108-frame-pane-maximized-84": {
+    "'$' right of a line": 2
+  },
+  "cells-108-frame-pane-maximized-84-light": {
+    "'$' right of a line": 2
+  },
+  "cells-108-frame-pane-maximized-light": {
+    "'$' right of a line": 2
+  },
   "cells-108-frame-review-140": {
     "'[Keep]' above a line": 6
   },
@@ -2601,6 +2619,38 @@
   },
   "cells-108-frame-review-unread-light": {
     "'[Keep]' above a line": 6
+  },
+  "cells-108-frame-split": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-108-frame-split-88": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the q' left of a line": 4,
+    "'24▎/// Returned when the qu' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-108-frame-split-88-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the q' left of a line": 4,
+    "'24▎/// Returned when the qu' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-108-frame-split-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-108-frame-split-narrow": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-108-frame-split-narrow-light": {
+    "'23▎' left of a line": 4,
+    "'24▎/// Returned when the queue is full.' left of a line": 4,
+    "'25▎pub struct Full;' left of a line": 4
   },
   "cells-108-state-review-140": {
     "'[Keep]' above a line": 6

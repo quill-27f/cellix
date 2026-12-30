@@ -216,6 +216,9 @@ pub(super) struct Link {
     pub colours: bool,
     /// Its client opens what a program's output names, and reads which document (1.33).
     pub opens_from: bool,
+    /// The window shows what an agent opens (1.107), and how many it was told of.
+    brings: bool,
+    brought: u64,
     /// Its client finds in a document here (1.33).
     pub searches: bool,
     /// Its client asks what completes a word (1.33).
@@ -604,6 +607,7 @@ impl Link {
         new.refusals_named = minor >= PROGRAM_MINOR;
         new.colours = minor >= COLOUR_MINOR;
         new.opens_from = minor >= OPEN_FROM_MINOR;
+        new.brings = minor >= cellix_wire::state::BROUGHT_SINCE;
         new.searches = minor >= SEARCH_MINOR;
         new.suggests = minor >= SUGGEST_MINOR;
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
@@ -727,6 +731,8 @@ impl Link {
             refusals_named: false,
             colours: false,
             opens_from: false,
+            brings: false,
+            brought: 0,
             searches: false,
             suggests: false,
             compass_opens: false,
@@ -773,6 +779,7 @@ impl Link {
     /// its lines, so the window shows it without asking first.
     pub fn first(&mut self, app: &App, shared: &mut Shared, rows: u16) -> Snapshot {
         let shell = self.shell_of(app, app.state_shell());
+        self.brought = app.state_brought().0;
         if let Some(id) = shell.active
             && let Some(buffer) = app.state_buffer(id)
         {
@@ -1165,6 +1172,13 @@ impl Link {
                     .push(Change::Opened { id, line: None }),
                 Err(std::sync::mpsc::TryRecvError::Empty) => remote.opened = Some(opened),
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+            }
+        }
+        let (count, id, line) = app.state_brought();
+        if count > self.brought {
+            self.brought = count;
+            if self.brings {
+                self.programs.pending.push(Change::Brought { id, line });
             }
         }
         let mut out = Vec::new();

@@ -3756,7 +3756,14 @@ impl App {
             } else {
                 Buffer::open(path)
             }
-        })
+        })?;
+        // A state window puts what it asked for in front itself.
+        if self.view.behalf.is_none()
+            && let Some(id) = self.state_id_of(path)
+        {
+            self.view.brought = (self.view.brought.0 + 1, id, None);
+        }
+        Ok(())
     }
 
     fn open_file(
@@ -6217,11 +6224,13 @@ impl App {
                     head: chars(to),
                     goal: None,
                 };
+                let line = editor.buffer.rope().byte_to_line(from) as u32;
                 editor.selections.set_single(selection);
                 let area = self.focused_area();
                 if let Some(editor) = self.editors.get_mut(index) {
                     editor.reveal(area);
                 }
+                self.view.brought.2 = Some(line + 1);
             }
         }
         format!("Opened file: {}", path.display())
@@ -21420,44 +21429,16 @@ impl App {
         grid.lift_since(words, -drop);
     }
 
-    /// The side pane's program starts on the row under its tabs, whose line is that row's top
-    /// pixels, and a cell is its row's whole height, so its cursor, or a coloured cell, stood
-    /// on the line (58, the final review's T8). Where a row has room, the first row's top is
-    /// painted the pane's ground `LINE_AIR` past the line, short of its words' capitals, which
-    /// stay whole: 10 px of a row of 50, so what's on it stands 8 px under the line. Under
-    /// whatever the program painted, its pictures and Find's ring. Rows, presses and the cell
-    /// tier are as they were: the cells don't move, and on the terminal's own line a row has
-    /// no air to give.
+    /// The side pane's program, its first row's top kept clear of the tabs' line
+    /// (`measures::inset_program`).
     fn inset_program(&self, grid: &mut Grid, screen: Rect, from: usize) {
-        let air = self.program_inset();
-        if air <= 0.0 || screen.w == 0 || screen.h == 0 {
-            return;
-        }
-        let band = Bounds::cells(
-            f32::from(screen.x),
-            f32::from(screen.y),
-            f32::from(screen.w),
-            air,
-        );
-        grid.exact_fill_under(from, band, self.view.theme.sidebar.bg);
+        let ground = self.view.theme.sidebar.bg;
+        measures::inset_program(grid, screen, from, ground, &*self.view.measure);
     }
 
-    /// How much of the side pane's first row, as a fraction of it, is the pane's own ground
-    /// under the tabs' line: the line and `LINE_AIR`, kept short of the words' capitals. None
-    /// where a row has no room to give (the cell tier, a tight row).
+    /// How much of the side pane's first row is its own ground (`measures::program_inset`).
     fn program_inset(&self) -> f32 {
-        let measure = &*self.view.measure;
-        let (Some((_, row)), Some((caps, _))) =
-            (measure.cell_pixels(), measures::words_in_row(measure))
-        else {
-            return 0.0;
-        };
-        let line = measures::line_pixels(measure);
-        let band = (line + measures::LINE_AIR).min(caps - 2.0);
-        if !measures::roomy(measure) || band <= line {
-            return 0.0;
-        }
-        band / row as f32
+        measures::program_inset(&*self.view.measure)
     }
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.
@@ -25125,7 +25106,11 @@ impl App {
                 {
                     let _ = editor.reload();
                 }
-                match self.open(&path) {
+                // A state window keeps its file in front, and offers "Review plan" beside it.
+                let brought = self.view.brought;
+                let opened = self.open(&path);
+                self.view.brought = brought;
+                match opened {
                     Ok(()) => {
                         let earlier = plan_versions(&path).len();
                         self.carry_plan_threads(&path, earlier.max(1));

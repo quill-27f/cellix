@@ -162,7 +162,7 @@ impl Chrome {
     /// `details` ending at `to`, its painted words at `edge`, two columns apart. `details` is
     /// the caret's place, then the file's facts, which go from the last while they'd leave
     /// what's said no room, as the frame route's do; they read from the last, the caret's
-    /// place at the end. What's said gives way to the caret's place. The row's ground, and
+    /// place at the end, which goes too where a message needs its room. The row's ground, and
     /// what stands before and after the words, the window draws (#153, #195).
     pub fn draw_status(
         &self,
@@ -207,7 +207,7 @@ impl Chrome {
         let mut end = to;
         if !right.is_empty() {
             let wide = span(right);
-            if wide <= to - from {
+            if wide <= room {
                 grid.label_right_at(edge, to, y, right, status, STATUS_FONT.size);
                 // Two columns between what's said and the details.
                 end = to.saturating_sub(wide.saturating_add(2));
@@ -220,7 +220,9 @@ impl Chrome {
                 ink.fg = look.theme.attention;
             }
             let x = f32::from(from) - if marked { 0.4 } else { 0.0 };
-            grid.label_at(x, from, y, said, ink, end, size);
+            let room = f32::from(end) - x;
+            let said = crate::measures::elide_in(said, room, STATUS_FONT, look.measure);
+            grid.label_at(x, from, y, &said, ink, end, size);
         }
     }
 }

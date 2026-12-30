@@ -37,6 +37,15 @@ const RECENT: usize = 6;
 pub const RECENTLY_USED: &str = "RECENTLY USED";
 pub const OTHER_COMMANDS: &str = "OTHER COMMANDS";
 
+/// The window's own arrangement, which needs no server (`panes.rs`).
+pub(super) fn on_panes(command: Command) -> bool {
+    use Command::*;
+    matches!(
+        command,
+        SplitPane | FocusNextPane | MaximizePane | MaximizeEditor
+    )
+}
+
 /// The commands a state window lists.
 fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool {
     use Command::*;
@@ -45,6 +54,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
     }
     on_workspace(command)
         || (settings && on_window(command))
+        || on_panes(command)
         || (review && on_review(command))
         || matches!(
             command,
@@ -932,6 +942,18 @@ impl Window {
         ) {
             return self.open_quick(replica, command);
         }
+        if let Some(out) = self.uncover_sidebar(command) {
+            return Some(out);
+        }
+        if on_panes(command) {
+            // The side pane stands beside a page as beside a file.
+            if command != Command::MaximizePane
+                && let Some(out) = self.kept_from_file(replica, command)
+            {
+                return Some(out);
+            }
+            return self.pane_command(replica, command);
+        }
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
@@ -1185,7 +1207,7 @@ mod tests {
             let itself = matches!(
                 command,
                 FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab
-            );
+            ) || on_panes(*command);
             let runs = runs(*command);
             assert_eq!(itself, runs == Runs::Nowhere, "{title}");
             assert_ne!(runs, Runs::Unseen, "{title}");

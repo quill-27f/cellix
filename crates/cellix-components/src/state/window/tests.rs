@@ -465,6 +465,8 @@ fn copy_gives_the_selected_text_and_save_is_an_action() {
 #[test]
 fn panes_side_by_side_watch_both_documents() {
     let mut f = fixture("alpha\nbeta\n");
+    let out = f.window.resize(&mut f.replica, (120, 12));
+    f.take(out);
     f.sent.clear();
     f.window.panes.push(Pane::showing(Some(B)));
     let out = f.window.watch(&mut f.replica);
@@ -481,7 +483,9 @@ fn panes_side_by_side_watch_both_documents() {
     assert_eq!(watches(&f), [(B, false)], "B asked for, A still held");
     let layout = f.window.layout();
     assert_eq!(layout.panes.len(), 2);
-    assert_eq!(layout.panes[0].w + layout.panes[1].w, 40);
+    let (left, right) = (layout.panes[0], layout.panes[1]);
+    assert_eq!(left.right() + 1, right.x, "a column between");
+    assert_eq!(right.right(), 120);
     assert!(f.row(1).starts_with("  1  alpha"), "{}", f.row(1));
     let right = layout.panes[1];
     f.press(right.x + 6, right.y);
@@ -2932,6 +2936,176 @@ fn with_program() -> Fixture {
         ],
     );
     f
+}
+
+fn run(f: &mut Fixture, command: cellix_input::Command) {
+    f.draw();
+    let out = (f.window.command(&mut f.replica, command, &CellMeasure)).expect("it has a way");
+    f.take(out);
+    f.draw();
+}
+
+/// A split shows the file twice, the new pane with the keyboard. Its file closing takes the
+/// pane with it, and the last pane stays.
+/// As on frames, what's said goes before the caret's place, and says where it was cut.
+#[test]
+fn a_state_message_too_long_for_its_row_goes_first_and_ends_in_dots() {
+    let mut f = with_program();
+    let out = f.window.resize(&mut f.replica, (45, 12));
+    f.take(out);
+    f.draw_only();
+    let y = f.window.layout().status.y;
+    assert!(f.row(y).contains("Ln 1, Col 1"), "{}", f.row(y));
+    f.window.said =
+        Some("Still runs: cargo test, paper-mill. 1 asked to end: 1 still runs.".into());
+    f.draw_only();
+    let status = f.row(y);
+    assert!(status.contains("Still runs: cargo"), "{status}");
+    assert!(status.contains('…') && !status.contains("Ln 1"), "{status}");
+}
+
+#[test]
+fn a_state_split_stands_beside_the_file_and_goes_with_its_own() {
+    use cellix_input::Command;
+    let mut f = with_program();
+    run(&mut f, Command::SplitPane);
+    assert_eq!((f.window.panes.len(), f.window.focus), (2, 1));
+    assert_eq!(f.row(1).matches("hello").count(), 2, "{}", f.row(1));
+    f.window.panes[1].doc = Some(B);
+    run(&mut f, Command::FocusNextPane);
+    assert_eq!(f.window.active(), Some(A));
+    let without_b = Shell {
+        revision: 3,
+        tabs: vec![tab(A, "a.txt", false)],
+        programs: f.replica.shell.programs.clone(),
+        ..Shell::default()
+    };
+    f.batch(0, vec![Change::Shell(without_b)]);
+    assert_eq!((f.window.panes.len(), f.window.active()), (1, Some(A)));
+    // Too narrow for two: it says so, and one there already keeps to the one in front.
+    run(&mut f, Command::SplitPane);
+    let out = f.window.resize(&mut f.replica, (45, 12));
+    f.take(out);
+    let widths: Vec<u16> = f.window.layout().panes.iter().map(|p| p.w).collect();
+    assert_eq!(widths[0], 0);
+    assert!(widths[1] >= 40, "{widths:?}");
+    run(&mut f, Command::SplitPane);
+    assert_eq!(f.window.panes.len(), 2);
+    let status = f.row(f.window.layout().status.y);
+    assert!(status.contains("Not enough room to split"), "{status}");
+}
+
+/// A second press on a tab gives the editor the window, and what opens behind it gives the
+/// window back.
+#[test]
+fn a_state_editor_given_the_window_gives_it_back_for_what_opens_behind() {
+    use cellix_input::Command;
+    let mut f = with_program();
+    f.replica.minor = cellix_wire::MINOR;
+    let tab = f.window.layout().tabs;
+    f.press(tab.x + 3, 0);
+    f.press(tab.x + 3, 0);
+    let layout = f.window.layout();
+    assert!(layout.side.is_none() && layout.tree.is_none());
+    assert_eq!(layout.panes[0].right(), 120);
+    f.draw_only();
+    let status = f.row(layout.status.y);
+    assert!(
+        status.contains("Sidebar and panes hidden while a.txt is"),
+        "{status}"
+    );
+    run(&mut f, Command::MaximizePane);
+    f.draw_only();
+    let status = f.row(layout.status.y);
+    assert!(status.contains("a.txt hidden while the pane"), "{status}");
+    let side = f.window.layout().side.expect("the pane took the window");
+    assert_eq!(side.tabs.right(), 120);
+    assert!(f.window.side.maximized && f.window.side.focused);
+    run(&mut f, Command::MaximizeEditor);
+    assert!(f.window.layout().side.is_none());
+    run(&mut f, Command::ShowComments);
+    assert!(
+        f.window.layout().side.is_some(),
+        "Comments came out from behind"
+    );
+    f.draw_only();
+    let status = f.row(layout.status.y);
+    assert!(!status.contains("hidden while"), "{status}");
+}
+
+/// A program's cursor, a cell tall on the first row, stands off the line under the tabs where
+/// there's room, as on frames: the pane's ground is painted over the row's top, and the line
+/// over that.
+#[test]
+fn a_state_programs_first_row_stands_clear_of_the_tabs_line() {
+    use cellix_render::{FontMeasure, Paint};
+    let mut f = with_program();
+    let mut painted = |measure: &dyn Measure| {
+        let mut grid = Grid::new(120, 12, Style::default());
+        f.window.draw(&f.replica, &mut grid, measure);
+        f.window.draw(&f.replica, &mut grid, measure);
+        let body = f.window.layout().side.expect("the side pane").body;
+        let top = i32::from(body.y) * cellix_render::UNIT;
+        let left = i32::from(body.x) * cellix_render::UNIT;
+        let band = grid.paint.iter().rposition(
+            |p| matches!(p, Paint::Image { bounds, .. } if (bounds.x, bounds.y) == (left, top)),
+        );
+        let line = grid.paint.iter().rposition(
+            |p| matches!(p, Paint::Hairline { bounds, .. } if bounds.y == top && bounds.x <= left),
+        );
+        (band, line)
+    };
+    let (band, line) = painted(&FontMeasure::new(17, 50).with_type_row(37));
+    assert!(band.expect("a band") < line.expect("the tabs' line"));
+    assert_eq!(painted(&FontMeasure::new(17, 37)).0, None, "a tight row");
+    assert_eq!(painted(&CellMeasure).0, None);
+}
+
+/// With something maximized the views keep their columns, and one brings the sidebar back
+/// rather than put away what isn't seen, as on frames.
+#[test]
+fn a_state_sidebar_comes_back_by_its_view_from_behind_what_is_maximized() {
+    use cellix_input::Command;
+    let mut f = with_program();
+    f.replica.minor = cellix_wire::MINOR;
+    f.window.tree_on = true;
+    f.window.lay_out();
+    let tree = f.window.layout().tree.expect("a sidebar");
+    for (command, view) in [(Command::MaximizePane, 0), (Command::MaximizeEditor, 0)] {
+        run(&mut f, command);
+        let layout = f.window.layout();
+        assert!(layout.tree.is_none());
+        assert_eq!(layout.tabs.x.max(layout.side.map_or(0, |s| s.tabs.x)), 4);
+        f.draw_only();
+        assert!(f.window.hits.iter().any(|(_, hit)| *hit == Hit::View(view)));
+        f.press(1, 0);
+        assert_eq!(f.window.layout().tree, Some(tree), "{command:?}");
+    }
+    run(&mut f, Command::MaximizeEditor);
+    run(&mut f, Command::ToggleSidebar);
+    assert_eq!(f.window.layout().tree, Some(tree));
+    // Put away by itself, its views stay too.
+    run(&mut f, Command::ToggleSidebar);
+    assert_eq!(
+        (f.window.layout().tree, f.window.layout().tabs.x),
+        (None, 4)
+    );
+}
+
+/// An agent working in a pane given the window opens a file: the file shows, and the
+/// keyboard stays with the agent, as on frames.
+#[test]
+fn a_state_file_an_agent_opens_leaves_the_keyboard_with_the_agent() {
+    use cellix_input::Command;
+    let mut f = with_program();
+    f.replica.minor = cellix_wire::MINOR;
+    run(&mut f, Command::MaximizePane);
+    assert!(f.window.side.maximized && f.window.side.focused);
+    assert_eq!(f.window.active(), Some(A));
+    f.batch(0, vec![Change::Brought { id: B, line: None }]);
+    assert_eq!(f.window.active(), Some(B));
+    assert!(!f.window.side.maximized && f.window.side.focused);
+    assert!(f.window.layout().panes[0].w > 0);
 }
 
 /// The side pane stands at the window's right, beside the editor, as the frame route's does:

@@ -16,7 +16,8 @@ const VIEWS: [(Icon, Command); 7] = [
     (Icon::Search, Command::FindInProject),
     (Icon::Outline, Command::ShowOutline),
     (Icon::Git, Command::ShowSourceControl),
-    (Icon::Layers, Command::ListAgents),
+    // The robot, as frames mark agents: the layers there open Agent Context, not here yet.
+    (Icon::Agents, Command::ListAgents),
     (Icon::ListTodo, Command::ShowTodos),
     (Icon::Compass, Command::ShowCompass),
 ];
@@ -70,6 +71,42 @@ impl Window {
         } else {
             RAIL
         }
+    }
+
+    /// The views' columns where the sidebar is away: none where the side pane fits only
+    /// without them.
+    pub(super) fn rail_alone(&self, full: bool) -> u16 {
+        let rail = self.rail_width();
+        let fits = |left| self.side.area(self.size, left, false).is_some();
+        if !self.tree_on || !full && fits(0) && !fits(rail) {
+            0
+        } else {
+            rail
+        }
+    }
+
+    /// Brings the sidebar out from behind what's maximized, for a command of its own. Some
+    /// where that's all there is to do: what it asks for was there already, and going by
+    /// what's shown it would be put away instead.
+    pub(super) fn uncover_sidebar(&mut self, command: Command) -> Option<Vec<Out>> {
+        if !self.editor_maximized && !self.side.maximized {
+            return None;
+        }
+        let there = match command {
+            Command::ToggleSidebar => true,
+            Command::ShowSourceControl => self.source.shown,
+            Command::ShowOutline => self.outline.shown,
+            Command::ShowTodos => self.todos.shown,
+            _ => return None,
+        };
+        let hidden = self.tree_hidden;
+        self.editor_maximized = false;
+        self.side.maximized = false;
+        if command == Command::ToggleSidebar {
+            self.tree_hidden = false;
+        }
+        self.lay_out();
+        (there && (!hidden || command == Command::ToggleSidebar)).then(Vec::new)
     }
 
     /// The views have their own columns or rows, outside the panel.
@@ -134,7 +171,7 @@ impl Window {
                 break;
             }
             let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
-            let on = current == command;
+            let on = body.w > 0 && current == command;
             // The icon itself carries the alert, as on frames: no room is left for a dot.
             let fg = if command == Command::ListAgents && needs_you(replica) {
                 theme.attention
