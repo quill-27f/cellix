@@ -158,6 +158,33 @@ impl CompassLink {
                     return false;
                 }
             }
+            Press::ProjectTodo(root, _) | Press::ProjectRun(root, _) => {
+                let Some(research) = sent
+                    .projects
+                    .iter()
+                    .find(|p| p.root == *root && tracked(root))
+                    .and_then(|p| p.research.as_ref())
+                else {
+                    return false;
+                };
+                let listed = match press {
+                    Press::ProjectTodo(_, words) => research
+                        .manuscript
+                        .iter()
+                        .filter_map(|s| s.follow_up())
+                        .chain(research.runs.iter().filter_map(|r| r.follow_up()))
+                        .any(|w| w == *words),
+                    Press::ProjectRun(_, id) => research
+                        .scout
+                        .as_ref()
+                        .is_some_and(|s| s.suggestions.iter().any(|r| r.id == *id)),
+                    _ => unreachable!(),
+                };
+                if !listed {
+                    return false;
+                }
+            }
+            Press::Todo(_) | Press::PlanRun(_) => return false,
             Press::TrackFolder(root) if !sent.folders.iter().any(|(f, _)| f == root) => {
                 return false;
             }

@@ -204,6 +204,14 @@ impl App {
             Press::CatchUpStop => Hit::CatchUpStop,
             Press::CatchUpSend => Hit::CatchUpSend,
             Press::Scout(root) => Hit::Scout(root),
+            Press::ProjectTodo(root, words) => {
+                self.compass_todo(root, &words);
+                return Ok(());
+            }
+            Press::ProjectRun(root, id) => {
+                self.plan_suggested_run(root, &id);
+                return Ok(());
+            }
             Press::Todo(words) => Hit::Todo(words),
             Press::PlanRun(id) => Hit::PlanRun(id),
             Press::ManageHarness(root) => Hit::ManageHarness(root),

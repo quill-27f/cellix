@@ -585,6 +585,11 @@ impl Run {
         self.status == Some(RunStatus::Finished)
     }
 
+    pub fn follow_up(&self) -> Option<String> {
+        self.going()
+            .then(|| format!("Check the run \"{}\" once it finishes", self.name))
+    }
+
     /// Still going, or not started: its numbers aren't final.
     pub fn going(&self) -> bool {
         matches!(self.status, Some(RunStatus::Running | RunStatus::Queued))
@@ -644,6 +649,14 @@ pub struct Section {
 }
 
 impl Section {
+    pub fn follow_up(&self) -> Option<String> {
+        match self.state() {
+            SectionState::NotStarted => Some(format!("Write the {} section", self.title)),
+            SectionState::Draft => Some(format!("Finish the {} section", self.title)),
+            SectionState::Written => None,
+        }
+    }
+
     pub fn state(&self) -> SectionState {
         if self.empty || self.words == 0 {
             SectionState::NotStarted
@@ -1422,6 +1435,9 @@ pub enum GiveTo {
 /// the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Press {
+    /// The project on the page can differ from the workspace (1.107).
+    ProjectTodo(PathBuf, String),
+    ProjectRun(PathBuf, String),
     /// A private draft on a recommendation. Only this link holds its anchor.
     Discuss {
         root: PathBuf,

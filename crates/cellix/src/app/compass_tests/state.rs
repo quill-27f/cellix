@@ -531,3 +531,36 @@ fn state_compass_catch_up_stop_belongs_to_one_window_and_one_tab() {
     assert_eq!(core.app().member_index("catch-up"), Some(index));
     core.app_mut().dock.sessions[index].local_id = old;
 }
+
+#[test]
+fn state_compass_adds_the_manuscripts_work_to_the_project_on_the_page() {
+    let workspace = project();
+    let study = research_project();
+    let mut app = App::new(workspace.path().to_path_buf(), (180, 90));
+    app.route.set(true);
+    let root = app
+        .compass
+        .track(study.path(), model::Kind::Research)
+        .unwrap();
+    app.run(Command::ShowCompass);
+    app.open_project_compass(root.clone());
+    let grid = until(&mut app, "read the other project", |t| {
+        t.contains("Project brief") && t.contains("Research")
+    });
+    click(&mut app, place(&grid, "Research", true));
+    let grid = until(&mut app, "showed the manuscript", |t| {
+        t.contains("The manuscript") && t.contains("Conclusion")
+    });
+    let y = place(&grid, "Conclusion", true).1;
+    let row = grid.row_text(y);
+    let x = row[..row.find("Add a To-do").unwrap()].chars().count() as u16;
+    click(&mut app, (x, y));
+    assert!(
+        cellix_review::todos::list(&root)
+            .iter()
+            .any(|i| i.text == "Write the Conclusion section"),
+        "{}",
+        screen(&app).text()
+    );
+    assert!(cellix_review::todos::list(workspace.path()).is_empty());
+}

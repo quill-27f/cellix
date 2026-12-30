@@ -2149,6 +2149,13 @@ impl Link {
                     .want_pictures(app, &root)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Compass(
+                cellix_wire::compass::Press::ProjectTodo(..)
+                | cellix_wire::compass::Press::ProjectRun(..),
+            ) if !self.compass.sidebar => Err((
+                Outcome::Rejected,
+                "Update this window to plan work in Compass".into(),
+            )),
             Action::Compass(press) if self.compass.on() && id == COMPASS => {
                 self.compass.pressed();
                 app.state_compass_press(press)

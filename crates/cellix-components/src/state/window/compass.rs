@@ -690,6 +690,18 @@ impl Window {
         }
         if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE {
             match hit {
+                Pressed::Todo(_) | Pressed::PlanRun(_) => {
+                    let Some(root) = self.compass.page.as_ref().and_then(|p| p.project.clone())
+                    else {
+                        return Vec::new();
+                    };
+                    let press = match hit {
+                        Pressed::Todo(words) => Press::ProjectTodo(root, words),
+                        Pressed::PlanRun(id) => Press::ProjectRun(root, id),
+                        _ => unreachable!(),
+                    };
+                    return vec![act(self, press)];
+                }
                 Pressed::BriefTodo(id) => {
                     if let Some(target) = self.todos.linked_task(&format!("brief-{id}")) {
                         return self.begin_todo(replica, target);

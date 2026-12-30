@@ -4015,8 +4015,7 @@ fn row_detail(
             false,
             Hit::RunsOf(run.folder.clone()),
         );
-        if run.going() {
-            let words = format!("Check the run \"{}\" once it finishes", run.name);
+        if let Some(words) = run.follow_up() {
             pen.button((after + 2, r), "Add a To-do", false, Hit::Todo(words));
         }
     }
@@ -4073,11 +4072,7 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
     let titles = 34.min(right.saturating_sub(x + 40));
     for section in &research.manuscript {
         let (state, color) = section_state(section, theme);
-        let wanted = match section.state() {
-            SectionState::NotStarted => Some(format!("Write the {} section", section.title)),
-            SectionState::Draft => Some(format!("Finish the {} section", section.title)),
-            SectionState::Written => None,
-        };
+        let wanted = section.follow_up();
         let button = "Add a To-do";
         // A fixed way after the words, near what it acts on, not at the far edge.
         let words_at = x + titles + 16;

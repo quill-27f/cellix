@@ -620,8 +620,8 @@ impl App {
                 }
             }
             CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
-            CompassHit::Todo(words) => self.compass_todo(&words),
-            CompassHit::PlanRun(id) => self.plan_suggested_run(&id),
+            CompassHit::Todo(words) => self.compass_todo(self.compass_root(), &words),
+            CompassHit::PlanRun(id) => self.plan_suggested_run(self.compass_root(), &id),
             CompassHit::Scout(root) => self.start_scout(root),
             CompassHit::CatchUp(root) => self.start_catch_up(root),
             CompassHit::CatchUpLater(root) => match model::catch_up_later(&root) {
@@ -1914,8 +1914,7 @@ impl App {
     /// The literature scout's suggestion made a planned run: a to-do saying what to try, from
     /// which paper and what it should beat, with the paper, its reported number, the cost and
     /// the risk in its description, and how to link the run back to the idea.
-    fn plan_suggested_run(&mut self, id: &str) {
-        let root = self.compass_root();
+    pub(super) fn plan_suggested_run(&mut self, root: PathBuf, id: &str) {
         let Some(suggestion) = self
             .compass
             .project(&root)
@@ -1981,8 +1980,7 @@ impl App {
         ));
     }
 
-    fn compass_todo(&mut self, words: &str) {
-        let root = self.compass_root();
+    pub(super) fn compass_todo(&mut self, root: PathBuf, words: &str) {
         let you = cellix_review::compass::YOU;
         match cellix_review::todos::add(&root, words, you, you, None, "") {
             Ok(_) => self.say(format!("Added a to-do: {words}")),
