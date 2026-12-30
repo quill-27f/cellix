@@ -6,7 +6,7 @@ use std::time::Instant;
 use crate::look::Look;
 use crate::state::window::QUESTION_WAIT as WAIT;
 use crate::whole::{DrawnLine, SpanKind, shown_wrapped};
-use cellix_render::{Font, Grid, Rect, Style};
+use cellix_render::{Font, Grid, Measure, Rect, Style};
 use cellix_wire::state::Action;
 use cellix_wire::state::program::{AcpPress, Choice, Permission};
 use cellix_wire::{Input, Key, MouseKind};
@@ -34,6 +34,45 @@ pub(in crate::state::window) struct Card {
     // Until presentation, presses still name the buttons the person saw.
     replaced: Vec<Rect>,
     moved: Vec<Rect>,
+    /// The room it was last given.
+    space: Rect,
+}
+
+fn fits(measure: &dyn Measure, text: &str, room: u16, bold: bool) -> bool {
+    let font = Font {
+        bold,
+        ..Font::default()
+    };
+    measure.width(text, font) <= f32::from(room)
+        && unicode_width::UnicodeWidthStr::width(text) <= usize::from(room)
+}
+
+/// A heading too long for its row: what stands on the first, and where the second starts.
+fn split_heading(ask: &Permission, space: Rect, measure: &dyn Measure) -> Option<(String, usize)> {
+    let fits = |text: &str| fits(measure, text, space.w - 4, true);
+    (!fits(&ask.heading) && space.h > 4)
+        .then(|| ask.heading.rfind(" asks to "))
+        .flatten()
+        .map(|at| {
+            let lead = format!("{}…", &ask.heading[..at + " asks".len()]);
+            if !fits(&ask.heading[at + 1..]) && fits(&lead) {
+                (lead, at + " asks ".len())
+            } else {
+                (ask.heading[..at].to_string(), at + 1)
+            }
+        })
+}
+
+/// A short claim stands above the command. A longer one, or one with hidden characters, goes
+/// through the same escaped rows as the command.
+fn claim_above(claim: &str, split: bool, space: Rect, measure: &dyn Measure) -> bool {
+    space.h >= 5 + u16::from(split)
+        && fits(measure, claim, space.w - 4, false)
+        && !claim.chars().any(|c| crate::whole::escape(c).is_some())
+}
+
+fn claim_words(ask: &Permission) -> Option<String> {
+    ask.claim.as_ref().map(|s| format!("It says: {s}"))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -63,6 +102,21 @@ use super::cells;
 impl Card {
     pub(super) fn well(&self) -> Option<Rect> {
         self.drawn.as_ref().map(|f| f.well)
+    }
+
+    /// Whether a row of what it asks would show in a pane `by` columns wider and no taller.
+    pub(super) fn shows_if_wider(&self, ask: &Permission, by: u16, measure: &dyn Measure) -> bool {
+        let space = Rect {
+            w: self.space.w.saturating_add(by),
+            ..self.space
+        };
+        if space.h < 4 || space.w < 14 {
+            return false;
+        }
+        let split = split_heading(ask, space, measure).is_some();
+        let above = claim_words(ask).is_some_and(|s| claim_above(&s, split, space, measure));
+        let taken = 4 + u16::from(split) + u16::from(above) + u16::from(ask.warning.is_some());
+        space.h > taken
     }
 
     fn commit(&mut self, now: Instant) {
@@ -328,6 +382,7 @@ impl Card {
                 ..Self::default()
             };
         }
+        self.space = space;
         let ground = theme.popup_ground(measure.in_cells());
         let base = Style {
             bg: ground,
@@ -344,48 +399,26 @@ impl Card {
         };
         if space.h < 4 || space.w < 14 {
             if space.h > 0 {
-                grid.label(
-                    space.x,
-                    space.y,
-                    "Make room to read the request",
-                    warn,
-                    space.right(),
-                );
+                // The card folded up to a row, on a ground that shows in a light theme too.
+                let row = Rect::new(space.x, space.y, space.w, 1);
+                let mut raised = *theme;
+                raised.popup = theme.popup_ground(true);
+                crate::acp::request_panel(grid, row, &raised);
+                let warn = Style {
+                    bg: raised.popup,
+                    ..warn
+                };
+                grid.fill(row, warn);
+                let words = crate::acp::folded_words(crate::acp::asks_command(&ask.heading));
+                grid.label(row.x + 2, row.y, words, warn, row.right().saturating_sub(1));
             }
             return space.y;
         }
 
-        let fits = |text: &str, room: u16, bold: bool| {
-            measure.width(
-                text,
-                Font {
-                    bold,
-                    ..Font::default()
-                },
-            ) <= f32::from(room)
-                && unicode_width::UnicodeWidthStr::width(text) <= usize::from(room)
-        };
-        let split = (!fits(&ask.heading, space.w - 4, true) && space.h > 4)
-            .then(|| ask.heading.rfind(" asks to "))
-            .flatten()
-            .map(|at| {
-                let lead = format!("{}…", &ask.heading[..at + " asks".len()]);
-                if !fits(&ask.heading[at + 1..], space.w - 4, true)
-                    && fits(&lead, space.w - 4, true)
-                {
-                    (lead, at + " asks ".len())
-                } else {
-                    (ask.heading[..at].to_string(), at + 1)
-                }
-            });
-        // A short claim stands above the command. A longer one, or one
-        // with hidden characters, goes through the same escaped rows as the command.
-        let claim = ask.claim.as_ref().map(|s| format!("It says: {s}"));
-        let above = claim.as_deref().filter(|s| {
-            space.h >= 5 + u16::from(split.is_some())
-                && fits(s, space.w - 4, false)
-                && !s.chars().any(|c| crate::whole::escape(c).is_some())
-        });
+        let fits = |text: &str, room: u16, bold: bool| fits(measure, text, room, bold);
+        let split = split_heading(ask, space, measure);
+        let claim = claim_words(ask);
+        let above = (claim.as_deref()).filter(|s| claim_above(s, split.is_some(), space, measure));
         let inline = claim.as_ref().filter(|_| above.is_none());
         let lines: Vec<_> = inline
             .into_iter()
@@ -696,8 +729,6 @@ impl Card {
                     grid.label(x, y, text, style, end);
                 }
             }
-        } else if count == 0 && total > 0 && end > x {
-            grid.label(x, y, "Make this pane taller to read the command", warn, end);
         }
         if let Some(row) = hint {
             let text = if fits(&ask.detail, right - x, false) {

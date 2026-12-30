@@ -57,6 +57,15 @@ impl Talk {
         self.card.borrow().well()
     }
 
+    pub(super) fn shows_if_wider(
+        &self,
+        ask: &cellix_wire::state::program::Permission,
+        by: u16,
+        measure: &dyn cellix_render::Measure,
+    ) -> bool {
+        self.card.borrow().shows_if_wider(ask, by, measure)
+    }
+
     pub(super) fn draw(
         &self,
         grid: &mut Grid,

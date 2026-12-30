@@ -2380,7 +2380,17 @@ def acp_scenes(scratch):
     state_edit = [*state_start, ["keys", "please edit it\r"], ["until", "Always Allow"], ["wait", 1.2]]
     review = [*state_edit, ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"],
               ["until", "Done."], ["wait", 0.6]]
+    cramped = [*state_edit, ["resize", 100, 8], ["until", "Make the window taller"]]
+    zoomed = [*cramped, ["click", ["⤢"]], ["until", "⤡"]]
+    check = {"env": state_env, "size": "100x28", "plan": command_plan("Check the project", ["make check"])}
     scenes += [
+        ("254-state-acp-cramped", cramped, check),
+        ("254-state-acp-maximized", zoomed, {**check, "background": "eff1f5"}),
+        ("254-state-acp-room", [*zoomed, ["resize", 100, 25], ["until", "make check"], ["wait", 1.2]], check),
+        ("254-state-acp-restore", [*zoomed, ["resize", 100, 25], ["until", "make check"],
+                                   ["click", ["⤡"]], ["until", "⤢"], ["wait", 1.2]], check),
+        ("254-state-acp-tip", [*state_edit, ["resize", 100, 14], ["move", ["⤢"]],
+                               ["until", "Maximize pane"]], check),
         ("254-state-acp-checkpoint", offered, {"env": delayed, "size": "200x40"}),
         ("254-state-acp-checkpoint-narrow", offered,
          {"env": delayed, "size": "96x32", "background": "eff1f5"}),

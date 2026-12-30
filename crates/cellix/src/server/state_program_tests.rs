@@ -1813,6 +1813,59 @@ fn a_state_acp_review_only_restores_the_write_it_showed() {
 
 #[test]
 #[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering() {
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let plan = serde_json::json!({"call":{"kind":"execute","title":"Run the setup",
+        "locations":[], "rawInput":{"command":"echo verify"}}});
+    std::fs::write(dir.path().join("fake_acp_plan.json"), plan.to_string()).unwrap();
+    ask_to_edit(&mut core, &mut client);
+    let request = acp_request(&client, id).clone();
+    let size = |core: &mut Core, client: &mut StateClient, to: (u16, u16)| {
+        let out = client.state.resize(to);
+        client.out(out);
+        settle(core, &mut [client]);
+    };
+    // Too short at any width: it asks for a taller window at once, and a press does nothing.
+    size(&mut core, &mut client, (100, 8));
+    let area = client.state.window.layout().side.unwrap().body;
+    assert!(!client.grid.text().contains("[Allow]"));
+    press_word(&mut client, "Make the window taller to read the command");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(client.state.window.layout().side.unwrap().body, area);
+    // Where the heading wraps, width is worth a row, and one press shows the command.
+    let found = (60..100)
+        .flat_map(|w| (8..20).map(move |h| (w, h)))
+        .find(|to| {
+            size(&mut core, &mut client, *to);
+            client.grid.text().contains("Make this pane taller to read")
+        });
+    assert!(found.is_some(), "no size where width helps");
+    let area = client.state.window.layout().side.unwrap().body;
+    assert!(!client.grid.text().contains("[Allow]"));
+    press_word(&mut client, "Make this pane taller");
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.state.window.layout().side.unwrap().body.w > area.w);
+    let text = client.grid.text();
+    assert!(text.contains("echo verify"), "{found:?}: {text}");
+    press_word(&mut client, "⤡");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(client.state.window.layout().side.unwrap().body, area);
+    press_word(&mut client, "⤢");
+    settle(&mut core, &mut [&mut client]);
+    let out = client.state.resize((100, 26));
+    client.out(out);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("echo verify"),
+        "{}",
+        client.grid.text()
+    );
+    assert_eq!(acp_request(&client, id), &request);
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
 fn a_state_acp_card_in_a_short_pane_counts_only_presented_command_rows() {
     let (dir, mut core, mut client, id) = acp_window(false);
     let command = (1..=8)

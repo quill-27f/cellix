@@ -3550,7 +3550,9 @@ fn a_card_under_a_dragged_tab_takes_no_time_and_allow_waits_after_the_drop() {
 fn a_card_under_a_tip_takes_no_time_and_allow_waits() {
     let (_dir, mut app) = project_at("northwind-orchards/one/api");
     desktop_measure(&mut app);
-    app.view.size = (83, 24);
+    // The state pane starts at the top. At 24 rows its tip clears the
+    // heading entirely. Keep the whole command visible under the tip.
+    app.view.size = (83, if app.route.enabled() { 14 } else { 24 });
     let root = app.workspace.root().to_path_buf();
     app.open(&root.join("notes.txt")).unwrap();
     let clock = app.stop_clock();
@@ -4548,6 +4550,7 @@ fn a_card_in_a_small_pane_at_the_foot_reads_a_wrapped_row_by_keys_wheel_and_bar(
 #[cfg(unix)]
 fn a_card_with_no_room_for_its_command_says_so_and_a_press_makes_room() {
     let mut cramped = Vec::new();
+    let mut taller_window = false;
     for rows in (6u16..=18).rev() {
         let (_dir, mut app) =
             project_at("northwind-orchards/checkouts/winter-release-2026/one/api");
@@ -4562,14 +4565,27 @@ fn a_card_with_no_room_for_its_command_says_so_and_a_press_makes_room() {
         let text = screen(&app).text();
         // Never a card without what it asks or why it can't show it.
         let said = text.contains("Make this pane taller to read the command");
-        assert!(text.contains("make deploy") || said, "{rows} rows: {text}");
+        // A state window's pane has the window's height already: where width wouldn't show the
+        // command either, it asks for a taller window from the start.
+        let window =
+            app.route.enabled() && text.contains("Make the window taller to read the command");
+        assert!(
+            text.contains("make deploy") || said || window,
+            "{rows} rows: {text}"
+        );
+        taller_window |= window;
         if said {
             cramped.push(rows);
         }
     }
     // The tallest pane with no room for a row: on the card beside Deny, or where not even the
     // card has room, on the line under it.
-    let rows = *cramped.first().expect("a height with no room for a row");
+    let Some(&rows) = cramped.first() else {
+        // The press where width does help is
+        // a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering's.
+        assert!(taller_window, "a height with no room for a row");
+        return;
+    };
     let (_dir, mut app) = project_at("northwind-orchards/checkouts/winter-release-2026/one/api");
     desktop_measure(&mut app);
     app.view.size = (83, rows);
@@ -4580,7 +4596,9 @@ fn a_card_with_no_room_for_its_command_says_so_and_a_press_makes_room() {
     let (x, y) = place_of(&grid, "Make this pane taller");
     press(&mut app, x + 2, y);
     assert!(
-        app.view.maximized == Some(super::Maximized::Pane),
+        app.route
+            .window(|w| w.side.maximized)
+            .unwrap_or(app.view.maximized == Some(super::Maximized::Pane)),
         "the press didn't make the pane taller"
     );
     // Maximized, the command shows where the window has room for it, and where even the
@@ -4590,6 +4608,7 @@ fn a_card_with_no_room_for_its_command_says_so_and_a_press_makes_room() {
     let shown = text.contains("make deploy") && text.contains("Allow");
     let said = text.contains("Make the window taller to read the command");
     assert!(shown || said, "{text}");
+    assert!(shown || !app.route.enabled(), "a press for nothing: {text}");
 }
 
 /// Presses `label`'s button on the card as the screen shows it now, without letting it stand.

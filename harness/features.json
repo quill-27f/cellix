@@ -29092,5 +29092,12 @@
     "title": "Show Mac resident RAM for each process group and compare host totals with btop (#473)",
     "test": "machine_shows_vitrines_resident_ram_and_the_two_mac_totals_separately",
     "passes": true
+  },
+  {
+    "id": "state-acp-room",
+    "milestone": 17,
+    "title": "Maximize a short ACP pane and restore its size without answering a hidden request (#134)",
+    "test": "a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering",
+    "passes": true
   }
 ]

@@ -255,3 +255,27 @@ pub const CARD_CHANGED: &str = "Nothing was done: the question changed just befo
 
 pub const CARD_JUST_CAME: &str =
     "Nothing was done: that question just came up. Press again once you've read it";
+
+/// Whether a permission card's heading says it's about a command.
+pub fn asks_command(heading: &str) -> bool {
+    heading.ends_with(" asks to run a command")
+}
+
+/// What a card folded up to one row says.
+pub fn folded_words(command: bool) -> &'static str {
+    if command {
+        "Make room to read the command"
+    } else {
+        "Make room to read what it asks"
+    }
+}
+
+/// Where the permission card has no room for even one row.
+pub fn cramped_words(command: bool, maxed: bool) -> &'static str {
+    match (command, maxed) {
+        (true, false) => "Make this pane taller to read the command",
+        (true, true) => "Make the window taller to read the command",
+        (false, false) => "Make this pane taller to read what it asks",
+        (false, true) => "Make the window taller to read what it asks",
+    }
+}

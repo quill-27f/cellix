@@ -763,12 +763,7 @@ impl App {
     /// What a card with no room for a row of what it asks says: how to give it room.
     fn cramped_words(&self, ask: &acp::Ask) -> &'static str {
         let maxed = self.view.maximized == Some(super::Maximized::Pane);
-        match (ask.kind == "execute", maxed) {
-            (true, false) => "Make this pane taller to read the command",
-            (true, true) => "Make the window taller to read the command",
-            (false, false) => "Make this pane taller to read what it asks",
-            (false, true) => "Make the window taller to read what it asks",
-        }
+        cellix_components::acp::cramped_words(ask.kind == "execute", maxed)
     }
 
     fn acp_asking_laid(&self, tab: &acp::Tab, width: u16, rows: u16) -> Option<AskLaid> {

@@ -142,6 +142,7 @@ pub enum Hit {
     /// A program's tab in the side pane's strip.
     Program(ObjectId),
     StartProgram,
+    MaximizeSide,
     Ports,
     PortsClose,
     Comments,
@@ -661,9 +662,10 @@ impl Window {
     /// the rest, the status row at the foot, and the panes side by side between them.
     pub fn layout(&self) -> Layout {
         let (w, h) = self.size;
-        let left = self.tree_width();
+        let full = self.side.maximized && self.side.open && self.side.focused;
+        let left = if full { 0 } else { self.tree_width() };
         // The side pane takes its room off the right first; the editor has what's left.
-        let compact = self.compact();
+        let compact = full || self.compact();
         let side = self.side.area(self.size, left, compact);
         let right = side.map_or(w, |s| s.divider.x);
         let width = right.saturating_sub(left);
@@ -1319,6 +1321,7 @@ impl Window {
                 },
             ));
         }
+        let mut cramped = None;
         if let Some(area) = layout.side {
             // The + stays lit for its menu, including while the pointer is over a row.
             let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
@@ -1343,6 +1346,25 @@ impl Window {
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
                 part.draw(look, replica, area.body, self.side.focused, grid);
+                if part.permission_well().is_none_or(|r| r.h == 0)
+                    && let Some(chat) = replica
+                        .program(part.id)
+                        .and_then(|p| p.head.conversation.as_ref())
+                    && let Some(ask) = &chat.permission
+                    && !ask.lines.is_empty()
+                {
+                    // The button row may not even exist. Put the instruction
+                    // where there's room across the whole window.
+                    // Maximizing gives this pane width and no height, so it's offered only
+                    // where width is what the command wants for.
+                    let full = self.side.open_area(self.size, 0, true);
+                    let by = full.map_or(0, |full| full.body.w.saturating_sub(area.body.w));
+                    let helps = !self.side.maximized
+                        && by > 0
+                        && part.permission_shows_if_wider(ask, by, look.measure);
+                    let command = crate::acp::asks_command(&ask.heading);
+                    cramped = Some((crate::acp::cramped_words(command, !helps), helps));
+                }
             }
         }
         self.draw_plan(
@@ -1431,6 +1453,11 @@ impl Window {
             said.clear();
             details.clear();
         }
+        let cramped = cramped.filter(|_| !inspecting);
+        if let Some((words, _)) = cramped {
+            said = words.to_owned();
+            details.clear();
+        }
         let attention = said.is_empty() && self.foot.waiting > 0 && !inspecting;
         if attention {
             said = format!("An agent needs you ({})", self.foot.waiting);
@@ -1446,7 +1473,14 @@ impl Window {
         );
         let first = grid.painted_so_far();
         let from = self.draw_foot_start(look, replica, (y, to.0), grid);
+        // It's an agent that waits too, so it keeps that line's mark and colour.
+        let attention = attention || cramped.is_some();
         (self.chrome).draw_status(look, (&said, &details, attention), (from, to), y, grid);
+        if let Some((words, _)) = cramped.filter(|(_, helps)| *helps) {
+            let width = (words.len() as u16 + 2).min(to.0.saturating_sub(from));
+            self.hits
+                .push((Rect::new(from, y, width, 1), Hit::MaximizeSide));
+        }
         self.draw_foot_end(look, replica, y, grid);
         self.foot_paint = (first, grid.painted_so_far());
         // Time behind a menu, another page or a question never counts towards
@@ -1491,6 +1525,17 @@ impl Window {
             && area.contains(hover.0, hover.1)
         {
             self.todos.draw_tip(grid, area, hover, measure, &theme);
+        }
+        if !floats
+            && self.menu.is_none()
+            && !self.palette.is_open()
+            && question::asked(replica).is_none()
+            && let Some((x, y)) = hover
+            && let Some(area) = layout.side
+            && area.tabs.contains(x, y)
+            && self.hit(x, y) == Some(Hit::MaximizeSide)
+        {
+            self.side.zoom_tip(grid, look, area.tabs);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -2281,6 +2326,7 @@ impl Window {
                 return Some(self.act_on(replica, self.file().unwrap_or(SHELL), command));
             }
             let away = self.side.open && self.side.focused;
+            self.side.maximized = false;
             self.side.open = !away;
             self.side.focused = !away;
             return Some(Vec::new());
@@ -2292,6 +2338,7 @@ impl Window {
                 == Some(cellix_input::Command::FocusAgent)
             && self.side.active.is_some()
         {
+            self.side.maximized = false;
             self.side.focused = !self.side.focused;
             self.side.open = true;
             return Some(Vec::new());
@@ -2361,6 +2408,11 @@ impl Window {
                         Some(Vec::new())
                     }
                     MouseKind::Left => match self.hit(at.0, at.1) {
+                        Some(Hit::MaximizeSide) => {
+                            self.side.maximized = !self.side.maximized;
+                            self.side.focused = true;
+                            Some(Vec::new())
+                        }
                         Some(Hit::SideLine) => {
                             self.side.dragging = true;
                             Some(Vec::new())
@@ -2911,6 +2963,7 @@ impl Window {
                 Some(
                     Hit::View(_)
                     | Hit::Program(_)
+                    | Hit::MaximizeSide
                     | Hit::StartProgram
                     | Hit::Ports
                     | Hit::PortsClose

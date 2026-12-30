@@ -131,6 +131,16 @@ impl ProgramPart {
         self.conversation.permission_well()
     }
 
+    /// Whether its card, with no row of what it asks in view, would show one in a wider pane.
+    pub fn permission_shows_if_wider(
+        &self,
+        ask: &cellix_wire::state::program::Permission,
+        by: u16,
+        measure: &dyn cellix_render::Measure,
+    ) -> bool {
+        self.conversation.shows_if_wider(ask, by, measure)
+    }
+
     pub fn new(id: ObjectId) -> Self {
         Self {
             id,

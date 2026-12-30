@@ -59,6 +59,8 @@ pub struct Side {
     pub width: Option<u16>,
     /// It has the keyboard, not the editor's pane.
     pub focused: bool,
+    /// Full window until restored. Leave the dragged width alone.
+    pub maximized: bool,
     /// The program in front.
     pub active: Option<ObjectId>,
     /// Extra tabs keep their place when the person switches between them.
@@ -141,6 +143,7 @@ impl Side {
             return;
         }
         if programs.is_empty() {
+            self.maximized = false;
             if self.active.is_some() && self.panels.is_empty() {
                 self.focused = false;
             }
@@ -175,6 +178,7 @@ impl Side {
     pub fn put_away(&mut self) {
         self.listed = true;
         self.open = false;
+        self.maximized = false;
         self.focused = false;
     }
 
@@ -306,6 +310,42 @@ impl Side {
         let front = self.front(programs);
         let plus = replica.minor >= cellix_wire::state::STARTERS_SINCE && tabs_area.w >= 7;
         let mut slots = tabs_area;
+        if tabs_area.w >= 11
+            && (self.maximized || programs.iter().any(|t| Some(t.id) == self.active && t.acp))
+        {
+            use cellix_render::Icon;
+            slots.w -= 3;
+            let button = Rect::new(slots.right(), slots.y, 3, 1);
+            let lit = hover.is_some_and(|(x, y)| button.contains(x, y));
+            let (icon, bg) = if self.maximized {
+                (Icon::Minimize, theme.tint)
+            } else {
+                (Icon::Maximize, theme.row_hover)
+            };
+            let fg = if self.maximized || lit {
+                crate::measures::bar_chip(
+                    grid,
+                    (button.x as f32 + 0.1, slots.y, 2.8),
+                    (16, bg),
+                    look.measure,
+                );
+                theme.text.fg
+            } else {
+                theme.gutter.fg
+            };
+            // Where chips can't be painted, the cells say it's on.
+            let ground = cellix_render::Style {
+                bg: if self.maximized && look.measure.in_cells() {
+                    theme.tint
+                } else {
+                    theme.tab.bg
+                },
+                ..theme.tab
+            };
+            grid.fill(button, ground);
+            crate::icons::draw_icon(grid, (icon, cellix_render::GLYPH), button, fg, ground);
+            hits.push((button, Hit::MaximizeSide));
+        }
         if plus {
             slots.w -= 3;
         }
@@ -353,6 +393,49 @@ impl Side {
             }
         }
         self.strip = strip;
+    }
+
+    /// Draw after the conversation. A tip covering even the heading
+    /// keeps the permission from counting as seen on either tier.
+    pub(super) fn zoom_tip(&self, grid: &mut Grid, look: Look, tabs: Rect) {
+        let words = if self.maximized {
+            "Restore pane"
+        } else {
+            "Maximize pane"
+        };
+        let w = (words.len() as u16 + 4)
+            .max(look.measure.width(words, Default::default()).ceil() as u16 + 4);
+        if w > tabs.w || grid.height() < 5 {
+            return;
+        }
+        if look.measure.in_cells() {
+            // No border or shadow parts it from a card there: one row, on a ground of its own.
+            let row = Rect::new(tabs.right() - w, tabs.bottom(), w, 1);
+            let style = cellix_render::Style {
+                fg: look.theme.text.fg,
+                bg: look.theme.tint,
+                ..look.theme.bar
+            };
+            grid.clear_paint_in(row);
+            grid.fill(row, style);
+            grid.label(row.x + 2, row.y, words, style, row.right() - 1);
+            return;
+        }
+        let area = Rect::new(tabs.right() - w, tabs.bottom(), w, 3);
+        let style = cellix_render::Style {
+            fg: look.theme.text.fg,
+            bg: look.theme.popup_ground(look.measure.in_cells()),
+            ..look.theme.bar
+        };
+        grid.clear_paint_in(area);
+        grid.fill(area, style);
+        grid.popup(
+            Bounds::cells(area.x.into(), area.y.into(), area.w.into(), area.h.into()),
+            8,
+            style.bg,
+            look.theme.popup_border,
+        );
+        grid.label(area.x + 2, area.y + 1, words, style, area.right() - 1);
     }
 
     /// Turns its strip a tab on, or back, as the wheel over it does.

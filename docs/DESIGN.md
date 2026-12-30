@@ -7304,6 +7304,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   The server resolves the file within the workspace and replies after the
   agent takes the name. An ACP draft keeps control characters in names.
   A terminal refuses those names. Earlier servers still open a clicked file.
+- **Room for permissions.** A state window can maximize an ACP pane and
+  restore its previous width. Where even a single command row cannot fit,
+  the status line explains how to make room. It offers the pane only where
+  its extra width would show a row, since maximizing adds no height there,
+  and otherwise asks for a taller window. Pressing the hint may enlarge
+  the pane but can never answer. A tip covering a request stops its read
+  timer just like any other overlay.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the
