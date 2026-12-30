@@ -45,6 +45,10 @@ struct Question {
 #[derive(Default)]
 pub(crate) struct CompassLink {
     pub(super) sidebar: bool,
+    /// A busy agent is stopped only by the window that asked, for the
+    /// same run and the same session shown with it.
+    stop: Option<(u64, String, usize)>,
+    tab: Option<usize>,
     question: Option<Question>,
     chart: Option<RunWatch>,
     samples: BTreeMap<String, ((u64, u32, u64), cellix_wire::compass::RunHistory)>,
@@ -140,6 +144,15 @@ impl CompassLink {
             {
                 return false;
             }
+            Press::CatchUpStop | Press::CatchUpTab | Press::CatchUpSend => {
+                // Starting the run changes the journal and its first notes
+                // can arrive before the next reading. The target is the
+                // running card, not the projects or the list of notes.
+                return sent.running.as_ref().is_some_and(|run| {
+                    app.compass().running.as_ref() == Some(run)
+                        && self.tab.is_none_or(|id| app.catch_up_tab_id() == Some(id))
+                });
+            }
             Press::Answer { root, id, .. } => {
                 if !Self::still_waiting(sent, root, std::iter::once(id.as_str())) {
                     return false;
@@ -193,6 +206,7 @@ impl CompassLink {
         budget: &mut usize,
     ) -> Option<Object> {
         self.sent = None;
+        self.stop = None;
         self.looked = None;
         self.offer(app, now, batch, budget).map(Object::Compass)
     }
@@ -220,7 +234,8 @@ impl CompassLink {
         self.owed = false;
         self.looked = Some(now);
         let mut shown = self.shown(app);
-        if self.sent.as_ref() == Some(&shown) {
+        let tab = self.sidebar.then(|| app.catch_up_tab_id()).flatten();
+        if self.tab == tab && self.sent.as_ref() == Some(&shown) {
             return None;
         }
         if self.sidebar {
@@ -255,6 +270,7 @@ impl CompassLink {
             *budget -= cost;
         }
         self.forget_question();
+        self.tab = tab;
         self.revision = batch;
         self.sent = Some(shown.clone());
         Some(Box::new(shown))
@@ -353,6 +369,46 @@ impl CompassLink {
             .map(|n| (n.id.clone(), cellix_review::compass::note_event(n)))
             .collect();
         ids.all(|id| now.get(id).is_some_and(|n| p.events.contains(n)))
+    }
+
+    pub fn stop(&mut self, app: &mut App, out: &mut Vec<Change>) -> Result<(), String> {
+        if self.stop.is_some() || app.state_question().is_some() {
+            return Err("Answer the open question first".into());
+        }
+        let running = self
+            .sent
+            .as_ref()
+            .and_then(|s| s.running.as_ref())
+            .ok_or("That catch-up has ended")?;
+        if let Some((tab, question)) = app.state_stop_catch_up()? {
+            self.stop = Some((question.id, running.id.clone(), tab));
+            out.push(Change::Question(question));
+        }
+        self.pressed();
+        Ok(())
+    }
+
+    pub fn asked_stop(&self, id: u64) -> bool {
+        self.stop.as_ref().is_some_and(|q| q.0 == id)
+    }
+
+    pub fn answer_stop(
+        &mut self,
+        app: &mut App,
+        index: u32,
+        ms: u32,
+        out: &mut Vec<Change>,
+    ) -> Result<(), String> {
+        if index > 1 {
+            return Err("Choose a button in the question".into());
+        }
+        let (id, run, tab) = self.stop.take().ok_or("That question is gone")?;
+        out.push(Change::Gone(id));
+        if index == 1 {
+            self.pressed();
+            app.confirm_catch_up_stop(&run, tab, ms)?;
+        }
+        Ok(())
     }
 
     pub fn forget_question(&mut self) {

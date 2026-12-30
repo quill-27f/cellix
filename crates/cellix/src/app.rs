@@ -19662,6 +19662,10 @@ impl App {
             self.dock.close(index);
             return;
         }
+        self.put_question(self.close_session_question(index));
+    }
+
+    fn close_session_question(&self, index: usize) -> Confirm {
         let name = self.dock.sessions[index].name.clone();
         let id = self.dock.sessions[index].local_id;
         let detail = if self.dock.sessions[index].left_by_earlier() {
@@ -19669,7 +19673,7 @@ impl App {
         } else {
             "What it's doing will stop."
         };
-        self.put_question(Confirm {
+        Confirm {
             title: format!("Stop {name}?"),
             detail: detail.to_string(),
             buttons: vec![
@@ -19677,7 +19681,7 @@ impl App {
                 ("Stop", Choice::CloseSession(id)),
             ],
             selected: 0,
-        });
+        }
     }
 
     /// Sets the side pane as wide as dragging its edge would, for a picture of it at a width.

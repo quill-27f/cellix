@@ -435,3 +435,99 @@ fn state_compass_chart_moves_with_its_page_and_keeps_the_held_step() {
     point_at(&mut app, x + 30, y);
     assert!(screen(&app).text().contains("Step 3 · loss 0.7"));
 }
+
+/// A second connection cannot even answer a Stop whose object id it knows.
+/// The only agent here is the test project's stand-in.
+#[test]
+#[cfg(unix)]
+fn state_compass_catch_up_stop_belongs_to_one_window_and_one_tab() {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle},
+    };
+    use cellix_agent::AgentState;
+    use cellix_wire::{
+        ClientMsg,
+        state::{Act, Action, COMPASS, Outcome},
+    };
+    let (_dir, mut app) = catch_up_project((160, 50));
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
+    click(&mut app, on_row(&grid, "Not now", "Start"));
+    agent_shows(&mut app, "stand-in up");
+    agent_says(&mut app, AgentState::Idle, "Ready");
+    agent_shows(&mut app, "noted two");
+    agent_says(&mut app, AgentState::Working, "Working");
+    until(&mut app, "offered Stop", |t| t.contains("Stop catching up"));
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (160, 50));
+    let mut b = StateClient::attach(&mut core, (160, 50));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let send = |c: &mut StateClient, serial, target, revision, action| {
+        c.send(&ClientMsg::Act(Act {
+            epoch: c.state.replica.epoch,
+            serial,
+            target,
+            revision,
+            action,
+        }));
+    };
+    a.side_away();
+    b.side_away();
+    let revision = a.state.replica.compass.as_ref().unwrap().revision;
+    send(
+        &mut a,
+        99,
+        COMPASS,
+        revision,
+        Action::Compass(model::Press::CatchUpTab),
+    );
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let index = core.app().member_index("catch-up").unwrap();
+    assert!(a.state.window.side.open);
+    assert_eq!(
+        a.state.window.side.active,
+        Some(core.app().dock.sessions[index].object)
+    );
+    assert!(!b.state.window.side.open);
+    let revision = a.state.replica.compass.as_ref().unwrap().revision;
+    send(
+        &mut a,
+        100,
+        COMPASS,
+        revision,
+        Action::Compass(model::Press::CatchUpStop),
+    );
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.grid.text().contains("Stop Claude Code?"),
+        "{:?} {}",
+        a.replies,
+        a.grid.text()
+    );
+    assert!(b.state.replica.questions.is_empty() && !b.grid.text().contains("Stop Claude Code?"));
+    let id = a.state.replica.questions[0].id;
+    let stop = Action::AnswerSeen { index: 1, ms: 1000 };
+    send(&mut b, 101, id, 0, stop.clone());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.replies
+            .iter()
+            .any(|r| r.serial == 101 && r.outcome == Outcome::Rejected)
+    );
+    assert_eq!(a.state.replica.questions[0].id, id);
+    let index = core.app().member_index("catch-up").unwrap();
+    // Simulate a replacement reusing the name while the dialog is up.
+    let old = core.app().dock.sessions[index].local_id;
+    core.app_mut().dock.sessions[index].local_id = old + 1;
+    send(&mut a, 102, id, 0, stop);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.replies
+            .iter()
+            .any(|r| r.serial == 102 && r.outcome == Outcome::Rejected)
+    );
+    assert!(a.state.replica.questions.is_empty());
+    assert_eq!(core.app().member_index("catch-up"), Some(index));
+    core.app_mut().dock.sessions[index].local_id = old;
+}

@@ -841,10 +841,12 @@ impl App {
         else {
             return;
         };
-        self.dock.open = true;
-        self.dock.active = Some(index);
-        self.dock.front = Front::Session;
-        self.dock.agents_tab = false;
+        if !self.show_state_program(index) {
+            self.dock.open = true;
+            self.dock.active = Some(index);
+            self.dock.front = Front::Session;
+            self.dock.agents_tab = false;
+        }
         if let Some(run) = &mut self.catch_up {
             run.shown = true;
         }
@@ -1205,6 +1207,65 @@ impl App {
             task_arg: false,
         });
         true
+    }
+
+    /// The tab behind the card. Names can be reused as soon as a tab closes.
+    pub(crate) fn catch_up_tab_id(&self) -> Option<usize> {
+        let run = self.catch_up.as_ref()?;
+        let index = self.member_index(&run.member)?;
+        Some(self.dock.sessions[index].local_id)
+    }
+
+    pub(crate) fn state_stop_catch_up(
+        &mut self,
+    ) -> Result<Option<(usize, cellix_wire::state::Question)>, String> {
+        use cellix_wire::state::{Button, Question};
+        let run = self.catch_up.as_ref().ok_or("That catch-up has ended")?;
+        if let Some(index) = self.member_index(&run.member)
+            && self.dock.sessions[index].busy()
+        {
+            let confirm = self.close_session_question(index);
+            return Ok(Some((
+                self.dock.sessions[index].local_id,
+                Question {
+                    id: crate::editor::next_object(),
+                    title: confirm.title,
+                    detail: confirm.detail,
+                    buttons: confirm
+                        .buttons
+                        .into_iter()
+                        .map(|(label, choice)| Button {
+                            label: label.into(),
+                            destructive: choice.destroys(),
+                            waits: choice.loses_work(),
+                        })
+                        .collect(),
+                    default: Some(0),
+                    cancel: Some(0),
+                },
+            )));
+        }
+        self.stop_catch_up();
+        Ok(None)
+    }
+
+    pub(crate) fn confirm_catch_up_stop(
+        &mut self,
+        run: &str,
+        tab: usize,
+        ms: u32,
+    ) -> Result<(), String> {
+        if u128::from(ms) < self.dialog_arm.as_millis() {
+            return Err(super::state_surfaces::TOO_SOON.into());
+        }
+        if self.state_question().is_some()
+            || self.catch_up.as_ref().is_none_or(|r| r.id != run)
+            || self.catch_up_tab_id() != Some(tab)
+        {
+            return Err("The catch-up changed. Nothing was stopped".into());
+        }
+        self.choose(Choice::CloseSession(tab));
+        Ok(())
     }
 
     /// Stop on the running catch-up's card: its agent's tab is closed as its × closes it,

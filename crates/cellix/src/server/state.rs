@@ -1877,6 +1877,10 @@ impl Link {
                     .answer(app, index, ms)
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::AnswerSeen { index, ms } if self.compass.asked_stop(id) => self
+                .compass
+                .answer_stop(app, index, ms, &mut self.programs.pending)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::AnswerSeen { index, ms } => app
                 .state_answer(
                     id,
@@ -2060,6 +2064,13 @@ impl Link {
             {
                 self.compass
                     .chart(watch)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Compass(cellix_wire::compass::Press::CatchUpStop)
+                if id == COMPASS && self.compass.sidebar =>
+            {
+                self.compass
+                    .stop(app, &mut self.programs.pending)
                     .map_err(|why| (Outcome::Rejected, why))
             }
             Action::Compass(cellix_wire::compass::Press::AskAll { root, yes })
