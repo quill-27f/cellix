@@ -5294,12 +5294,12 @@ workspace, with the bar at the foot still under it (approved in Claude Design, b
   which asks first, naming the job, who started it and what it holds: While memory is short
   the status bar says so before its icons, whatever is on the screen; a press opens the page.
   The bar is the workspace's server's to draw, from the totals of the machine it runs on, which
-  over SSH it names; the window reads the whole machine only while the page is up. Desktop's
+  over SSH it names. The whole machine is read only while the page is up. Desktop's
   sidebar says so at its foot, from what its workspaces' servers say. Its Machine page, in the
   sidebar, is of the machine Desktop runs on: the CLI's `--desktop-sessions machine` reads it while the page is
   up, a line of JSON each two seconds, and ends as its input closes. A press on the sign opens
   that page. For a workspace on another machine the sign names both and the press goes to the
-  workspace: that machine has no page yet. The state window has no sign yet (#134).
+  workspace. That machine has no page yet.
   Keep Running has the
   keyboard, and Stop takes no key or press before the window has shown that question, with Stop
   where it is, as long as other dangerous questions stand; another tab takes it down; where the
@@ -7311,6 +7311,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   and otherwise asks for a taller window. Pressing the hint may enlarge
   the pane but can never answer. A tip covering a request stops its read
   timer just like any other overlay.
+- **Machine on wire 1.107.** The state window opens the same layer as a
+  frame from its command or the memory sign. Its server shares a reader
+  among the terminals watching Machine. Each window gets the latest complete
+  reading, up to 4,096 rows and 384 KiB, or a reason it cannot be shown.
+  The window owns the chart, order, folds, scroll and question. A press
+  names a session or job in the reading the terminal presented. Only the
+  asking connection may answer. The server checks the job's owner, process
+  number, start time and original offer again before the usual Stop checks.
+  A stop already confirmed reports to that window even after it leaves the
+  page. Older clients keep their reader.
 - **Source Control and History on wire 1.107.** A window watches one complete
   list of changes. Stashes, History and expanded files use the space left
   within 4,096 rows and 384 KiB. If the changes alone exceed either limit,
@@ -9043,8 +9053,9 @@ by itself.
   exec. On Linux a pidfd holds the process, not what it runs. macOS has no such handle, so in that moment
   the number could be another process's. What a job starts after the last look isn't asked to end.
 
-The page is read by the window that shows it, on a thread of its own (`machine::Watch`), which it
-only asks and never waits for: one that hangs holds up neither drawing nor quitting. All is read as
+On frames, and with an older server, the terminal reads the page. From wire 1.107 a workspace
+server reads it once for all its state windows that have the page open. The reader runs on a
+thread of its own (`machine::Watch`), so one that hangs holds up neither drawing nor quitting. All is read as
 the page opens and every two seconds while it's up, and nothing while it's shut. There's never a
 second reading beside one that runs, and a slow one skips those that fell due meanwhile. Where the
 last was done six seconds ago, however late it was taken, or the thread is gone, the numbers go with their rows and what can be done to

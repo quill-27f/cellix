@@ -44,8 +44,10 @@ const BESIDE_ROOM: u16 = 12 + MEMORY_COL + CPU_COL + ACT_COL;
 const LEAST_NAME: u16 = 10;
 
 /// Where the page's list stands, among the page's rows.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(super) struct Listed {
+    /// Each logical row's top, including the space for reasons under earlier rows.
+    pub tops: Vec<u16>,
     /// The row it starts on.
     pub from: Option<u16>,
     /// The picked row's first row and the one after its last, its reason with it.
@@ -127,9 +129,7 @@ pub(super) fn draw(
         ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
     }
     r += 1;
-    let (rows, picked) = list(ink, (x, r, right), page, busy, narrow);
-    let from = Some(r);
-    (rows, Listed { from, picked })
+    list(ink, (x, r, right), page, busy, narrow)
 }
 
 fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: bool) -> u16 {
@@ -191,7 +191,7 @@ fn picture(
     let rows = chart_rows(narrow);
     // 8 px of air between one area's edge and the next.
     let gap = if cells { 1.0 } else { 0.6 };
-    let inset = if cells { 0.0 } else { 1.1 };
+    let inset = if cells { 1.0 } else { 1.1 };
     let total = f32::from(right - x);
     let areas = folded(ink, whole, areas, (total, gap, inset), (by_cpu, cores));
     let shares = model::shares(whole, &areas);
@@ -259,6 +259,13 @@ fn picture(
         }
         // The name and size stand in it where the name fits whole; where it doesn't, they're
         // said under the pointer, and the list names it.
+        // An unfilled area has no edge to crowd. A folded group cannot
+        // fold any further, so keep its size even if it needs the last cell.
+        let inset = if cells && (fill.is_none() || area.count > 1) {
+            0.0
+        } else {
+            inset
+        };
         let room = wide - inset * 2.0;
         // "Everything else" keeps its name: on two rows where one has no room for it.
         let long = ink.measure.width(&area.name, font(100, true)) > room;
@@ -282,6 +289,7 @@ fn picture(
         // Preserve labels that need the full width of a narrow cell
         // area, and leave one blank cell at each edge wherever they fit.
         let pad = cells
+            && inset == 0.0
             && (!named || ink.measure.width(name, font(100, true)) + 2.0 <= room)
             && more.is_none_or(|word| ink.measure.width(word, font(100, true)) + 2.0 <= room)
             && figure
@@ -399,7 +407,9 @@ fn parts_of(
         return None;
     }
     let gap = if cells { 1.0 } else { 0.25 };
-    let inset = if cells { 0.0 } else { 1.0 };
+    // Give the hottest job its two cells of padding when sharing out
+    // columns, before folding the smaller jobs.
+    let inset = 1.0;
     let measure = ink.measure;
     let needs = |part: &model::Part| {
         let name = measure.width(&part.name, font(NOTE, part.hot));
@@ -415,7 +425,16 @@ fn parts_of(
     let holds_name = |part: &model::Part| needs(part).ceil() <= room;
     let parts = model::drawn_parts(&area.parts, holds_name, shows, (by_cpu, cores));
     let across = wide - gap * (parts.len() + 1) as f32;
-    let mut wides = model::part_widths(&parts, area.value, across, |part| needs(part).ceil());
+    let mut wides = model::part_widths(&parts, area.value, across, |part| {
+        // Preserve the hottest job's full attribution, including “at least”,
+        // when there is room beside the other parts.
+        let note = measure.width(&part.note, font(NOTE, false)) + 2.0 * inset;
+        if cells && part.hot && !narrow && note + parts.len().saturating_sub(1) as f32 <= across {
+            needs(part).max(note).ceil()
+        } else {
+            needs(part).ceil()
+        }
+    });
     if cells {
         model::whole_cells(&mut wides);
     }
@@ -450,9 +469,7 @@ fn parts_of(
         }
         let room = wide - inset * 2.0;
         let name_width = ink.measure.width(&part.name, font(NOTE, part.hot));
-        let note_width = ink.measure.width(&part.note, font(NOTE, false));
-        let pad = cells && name_width.max(note_width) + 2.0 <= room;
-        let start = at + if pad { 1.0 } else { inset };
+        let start = at + inset;
         let cell = start.ceil() as u16;
         let back = ink.ground;
         ink.ground = fill;
@@ -710,7 +727,7 @@ fn list(
     page: &Page,
     busy: &Busy,
     narrow: bool,
-) -> (u16, Option<(u16, u16)>) {
+) -> (u16, Listed) {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     // Narrow, the figures stand closer, so a job's name and age keep their room.
@@ -748,10 +765,16 @@ fn list(
     if show_cpu {
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
+    let mut listed = Listed {
+        from: Some(r),
+        ..Default::default()
+    };
     let mut r = r + 1;
-    let mut picked = None;
     for line in page.lines() {
         let top = r;
+        if ink.grid.is_none() {
+            listed.tops.push(top);
+        }
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
         let on = ink.spot(
@@ -894,10 +917,10 @@ fn list(
             r = reason(ink, (at + 3, r, right), (rows, &words), &line.key);
         }
         if chosen {
-            picked = Some((top, r));
+            listed.picked = Some((top, r));
         }
     }
-    (r, picked)
+    (r, listed)
 }
 
 /// Why the job above has no Stop, in the `rows` from row `r` down, under its name; gives the

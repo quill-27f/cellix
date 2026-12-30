@@ -44,6 +44,7 @@ pub struct Foot {
 pub enum FootItem {
     Branch,
     Problems,
+    Machine,
     Workspaces,
     Compass,
     Bell,
@@ -56,6 +57,7 @@ pub enum FootItem {
 pub struct Spots {
     pub branch: Option<(u16, u16)>,
     pub problems: Option<(u16, u16)>,
+    pub sign: Option<(u16, u16)>,
     pub workspaces: Option<(u16, u16)>,
     pub compass: Option<(u16, u16)>,
     pub bell: Option<(u16, u16)>,
@@ -70,7 +72,8 @@ impl Spots {
     /// Where the items at the end start: Workspaces', else Compass's, the bell's or Settings'.
     pub fn tail(&self) -> Option<u16> {
         (self
-            .workspaces
+            .sign
+            .or(self.workspaces)
             .or(self.compass)
             .or(self.bell)
             .or(self.settings))
@@ -257,7 +260,8 @@ impl Window {
         let digits = foot.bell.digits.clone();
         let dotted = foot.bell.dotted(&self.theme);
         let ends = Ends {
-            sign: None,
+            sign: (foot.framed && replica.shell.memory_tip.is_some())
+                .then(|| shared::sign_width(measure)),
             width: w,
             last,
             quit: quit.is_some(),
@@ -282,6 +286,7 @@ impl Window {
         match shared::place(measure, &ends) {
             Some(placed) => {
                 spots.placed = Some(placed);
+                spots.sign = placed.sign.map(shared::cells_of);
                 spots.settings = placed.settings.map(shared::cells_of);
                 spots.bell = placed.bell.map(shared::cells_of);
                 spots.compass = placed.compass.map(shared::cells_of);
@@ -312,6 +317,10 @@ impl Window {
                     let next = spots.compass.or(spots.bell).or(spots.settings);
                     let end = before(next).unwrap_or(last);
                     spots.workspaces = Some((end.saturating_sub(shared::BELL_WIDTH), end));
+                    if let Some(width) = ends.sign {
+                        let end = before(spots.workspaces).unwrap_or(last);
+                        spots.sign = Some((end.saturating_sub(width as u16), end));
+                    }
                 }
             }
         }
@@ -405,6 +414,16 @@ impl Window {
         };
         let above = self.foot.above;
         let mut hits = Vec::new();
+        if let Some(spot) = spots.sign {
+            shared::draw_sign(
+                grid,
+                spot,
+                y,
+                (spots.placed.and_then(|e| e.sign), on(spot)),
+                theme_look,
+            );
+            hits.push((spot, FootItem::Machine));
+        }
         if let Some(spot) = spots.workspaces {
             let hovered = on(spot);
             let showing = above == Some(AboveTab::Workspaces);
@@ -496,6 +515,7 @@ impl Window {
         [
             (spots.branch, FootItem::Branch),
             (spots.problems, FootItem::Problems),
+            (spots.sign, FootItem::Machine),
             (spots.workspaces, FootItem::Workspaces),
             (spots.compass, FootItem::Compass),
             (spots.bell, FootItem::Bell),
@@ -517,9 +537,72 @@ impl Window {
         &self.foot_spots
     }
 
+    pub(super) fn show_machine(&mut self, replica: &Replica) -> Vec<Out> {
+        self.act_on(
+            replica,
+            cellix_wire::state::SHELL,
+            Action::Command("show_machine".into()),
+        )
+    }
+
+    pub(super) fn memory_tip(&self, grid: &mut Grid, look: Look, replica: &Replica) {
+        use cellix_render::{Bounds, Font, Style};
+        let Some((at, end)) = self.foot_spots.sign else {
+            return;
+        };
+        let Some(text) = &replica.shell.memory_tip else {
+            return;
+        };
+        let (w, h) = self.size;
+        if h < 4
+            || !self
+                .hover
+                .is_some_and(|(x, y)| y + 1 == h && (at..end).contains(&x))
+        {
+            return;
+        }
+        let font = Font {
+            size: 92,
+            ..Font::default()
+        };
+        let width = (look.measure.width(text, font).ceil() as u16)
+            .max(text.chars().count() as u16)
+            .saturating_add(4)
+            .min(w.saturating_sub(2));
+        if width < 5 {
+            return;
+        }
+        let x = end.saturating_sub(width).clamp(1, w - width - 1);
+        let y = h - 3;
+        let area = Rect::new(x, y, width, 1);
+        let style = Style {
+            fg: look.theme.text.fg,
+            bg: look.theme.popup_ground(look.measure.in_cells()),
+            ..look.theme.bar
+        };
+        grid.clear_paint_in(area);
+        grid.fill(area, style);
+        grid.panel(
+            Bounds::cells(x.into(), y.into(), width.into(), 1.0),
+            8,
+            Some(style.bg),
+            Some(look.theme.popup_border),
+        );
+        grid.label_at(
+            f32::from(x + 2),
+            x + 2,
+            y,
+            text,
+            style,
+            area.right() - 1,
+            font.size,
+        );
+    }
+
     /// A press on an item of the foot the client left to the window.
     pub(super) fn press_foot(&mut self, replica: &mut Replica, item: FootItem) -> Vec<super::Out> {
         match item {
+            FootItem::Machine => self.show_machine(replica),
             FootItem::Settings => {
                 match self.run_command(replica, cellix_input::Command::OpenSettings) {
                     Some(out) => out,

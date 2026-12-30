@@ -749,7 +749,7 @@ pub(crate) struct Route {
     client: Client,
     /// Actions that came while the App could only be read, for its next turn.
     acts: Vec<ClientMsg>,
-    opened: Option<String>,
+    opened: Option<crate::app::WorkspaceRequest>,
     /// What the window copied last, for the App's `outgoing_clipboard`.
     copied: Option<String>,
 }
@@ -807,8 +807,8 @@ impl Route {
         }
         while let Some(msg) = self.conn.try_recv() {
             moved = true;
-            if let ServerMsg::Workspace(cellix_wire::WorkspaceAsk::Open(path)) = msg {
-                self.opened = Some(path);
+            if let ServerMsg::Workspace(ask) = msg {
+                self.opened = crate::client::request_in(ask);
             } else if Client::wants(&msg) {
                 let out = self.client.take(msg);
                 self.out(out);
@@ -832,8 +832,8 @@ impl Route {
             self.link.request_outline(app);
             let moved = self.turn(app);
             // Expose the workspace request delivered to this window to App tests.
-            if let Some(path) = self.opened.take() {
-                app.workspace_request = Some(crate::app::WorkspaceRequest::Open(path.into()));
+            if let Some(request) = self.opened.take() {
+                app.workspace_request = Some(request);
             }
             let acts = std::mem::take(&mut self.acts);
             let acted = !acts.is_empty();

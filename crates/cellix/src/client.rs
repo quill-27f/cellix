@@ -267,7 +267,22 @@ impl Space {
     pub fn draw_foot(&self, grid: &mut Grid) {
         match self {
             Self::Local(app) => app.draw_foot(grid),
-            Self::Remote(remote) => remote.draw(grid),
+            Self::Remote(remote) => {
+                remote.draw(grid);
+                if remote.drawing_state() && remote.notice.is_none() {
+                    // The state client just drew its whole workspace. The layer
+                    // replaces the cells above the bar, but its paint and the
+                    // editor's blinking cursor would still show through.
+                    let (from, to) = remote.foot_paint.get();
+                    grid.paint.truncate(to);
+                    grid.paint.drain(..from.min(grid.paint.len()));
+                    remote.foot_paint.set((0, grid.paint.len()));
+                    grid.cursor = None;
+                    grid.caret = None;
+                    grid.cursor_blinks = false;
+                    grid.term_cursors.clear();
+                }
+            }
         }
     }
 
@@ -387,6 +402,21 @@ impl Space {
         match self {
             Self::Local(app) => app.say(text),
             Self::Remote(remote) => remote.said.borrow_mut().push(text.into()),
+        }
+    }
+
+    /// The verdict belongs on the asking window's own status row.
+    pub(crate) fn say_machine(&self, text: impl Into<String>) {
+        if let Self::Remote(remote) = self
+            && let Some(client) = remote
+                .state
+                .borrow_mut()
+                .as_mut()
+                .filter(|c| c.started() && c.replica.minor >= wire::state::MACHINE_SINCE)
+        {
+            client.window.said = Some(text.into());
+        } else {
+            self.say(text);
         }
     }
 
@@ -849,6 +879,50 @@ impl Space {
         match self {
             Self::Local(app) => app.status_full_room(),
             Self::Remote(remote) => remote.status_items().map_or(0, |items| items.full),
+        }
+    }
+
+    pub(crate) fn state_sign(&self) -> Option<(u16, u16)> {
+        let Self::Remote(remote) = self else {
+            return None;
+        };
+        remote.state.borrow().as_ref()?.window.foot_spots().sign
+    }
+
+    /// The terminal alone draws the layer. State servers from 1.107 own
+    /// its reader, older servers leave the local Watch to the window.
+    pub(crate) fn machine_client(&mut self) -> Option<&mut state::Client> {
+        let Self::Remote(remote) = self else {
+            return None;
+        };
+        remote
+            .state
+            .get_mut()
+            .as_mut()
+            .filter(|c| c.started() && c.replica.minor >= wire::state::MACHINE_SINCE)
+    }
+
+    pub(crate) fn watch_machine(&mut self, opening: u64) {
+        let Some(client) = self.machine_client() else {
+            return;
+        };
+        let out = client.watch_machine(opening);
+        if let Self::Remote(remote) = self {
+            remote.state_out(out);
+        }
+    }
+
+    pub(crate) fn machine_press(&mut self, press: wire::machine::Press) {
+        let Some(client) = self.machine_client() else {
+            return;
+        };
+        let out = client.window.act_on(
+            &client.replica,
+            wire::state::SHELL,
+            wire::state::Action::Machine(press),
+        );
+        if let Self::Remote(remote) = self {
+            remote.state_out(out);
         }
     }
 
@@ -2046,6 +2120,16 @@ impl Remote {
         if self.notice.is_some() {
             // The workspace tile can still close this view while it waits.
             self.quit |= command == Command::Quit;
+            return;
+        }
+        if command == Command::ShowMachine
+            && let Some(state) = self.state.get_mut().as_mut().filter(|s| s.started())
+            && let Some(out) =
+                state
+                    .window
+                    .command(&mut state.replica, command, self.measure.as_ref())
+        {
+            self.state_out(out);
             return;
         }
         let wire = match command {
@@ -3604,7 +3688,7 @@ fn tab_in(tab: wire::AboveTab) -> Option<Tab> {
 }
 
 /// What a server asks of the window, as the window's own request.
-fn request_in(ask: wire::WorkspaceAsk) -> Option<WorkspaceRequest> {
+pub(crate) fn request_in(ask: wire::WorkspaceAsk) -> Option<WorkspaceRequest> {
     use wire::WorkspaceAsk as Ask;
     Some(match ask {
         Ask::Open(root) => WorkspaceRequest::Open(root.into()),
@@ -4789,7 +4873,7 @@ mod tests {
     /// a row sends it back to frames (Codex's batch 1 review, 9).
     #[test]
     fn one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames() {
-        use wire::state::{Object, Shell, Snapshot, Start};
+        use wire::state::{Object, Snapshot, Start};
         OFFER_STATE.with(|offer| offer.set(true));
         let (_dir, mut server, mut space) = terminal_link();
         OFFER_STATE.with(|offer| offer.set(false));
@@ -4802,7 +4886,7 @@ mod tests {
             })
         };
         let unknown = || vec![Object::Unknown(rmpv::Value::from("Fold"))];
-        let shell = || vec![Object::Shell(Shell::default())];
+        let shell = || vec![Object::Shell(Box::default())];
         let said = |server: &mut wire::ServerConn| {
             std::iter::from_fn(|| server.try_recv()).collect::<Vec<_>>()
         };

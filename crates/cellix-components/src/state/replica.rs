@@ -590,7 +590,7 @@ pub struct Replica {
 pub type QuickPick = (u64, ObjectId, Option<(u32, u32)>);
 
 /// What a batch changed, for the window to redraw and to watch again.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Applied {
     pub seq: u64,
     /// It was a snapshot: every page in it starts again.
@@ -611,6 +611,8 @@ pub struct Applied {
     pub tasks: Option<cellix_wire::state::TaskList>,
     pub recent: Option<cellix_wire::state::RecentList>,
     pub todos: Option<cellix_wire::review::todos::Patch>,
+    pub machine: Option<Box<cellix_wire::machine::Sample>>,
+    pub machine_reply: Option<cellix_wire::machine::Notice>,
     pub source: Option<Box<cellix_wire::source::List>>,
     pub committed: Option<u64>,
     pub commit_prompt: Option<u64>,
@@ -844,7 +846,7 @@ impl Replica {
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
-                Object::Shell(s) => shell = Some(s),
+                Object::Shell(s) => shell = Some(*s),
                 Object::Document {
                     id,
                     head,
@@ -1220,6 +1222,18 @@ impl Replica {
                 Change::ProjectTasks(list) => applied.tasks = Some(list),
                 Change::Recent(list) => applied.recent = Some(list),
                 Change::Todos(patch) => applied.todos = Some(patch),
+                Change::Machine(sample) => {
+                    if applied.machine.is_some() || sample.cost().is_none() {
+                        return Err(bad(cellix_wire::state::SHELL, "Invalid Machine reading"));
+                    }
+                    applied.machine = Some(sample);
+                }
+                Change::MachineReply(reply) => {
+                    if applied.machine_reply.is_some() || reply.cost().is_none() {
+                        return Err(bad(cellix_wire::state::SHELL, "Invalid Machine response"));
+                    }
+                    applied.machine_reply = Some(reply);
+                }
                 Change::Source(list) => {
                     if applied.source.is_some() || list.cost().is_none() {
                         return Err(bad(

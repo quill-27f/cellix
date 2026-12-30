@@ -1,8 +1,6 @@
 use cellix_wire::page::{Edit, Edits, Fill, Head};
 use cellix_wire::review::{Basis, DiffHead, Row, RowKind, Side};
-use cellix_wire::state::{
-    Change, Delta, Lines, Object, Run, Shell, Snapshot, Start, Token, VERSION,
-};
+use cellix_wire::state::{Change, Delta, Lines, Object, Run, Snapshot, Start, Token, VERSION};
 
 use crate::state::replica::{Problem, Replica};
 
@@ -97,7 +95,7 @@ fn offered(n: u32) -> Replica {
         .snapshot(Snapshot {
             epoch: 4,
             seq: 1,
-            objects: vec![Object::Shell(Shell::default())],
+            objects: vec![Object::Shell(Box::default())],
             through: 0,
         })
         .unwrap();
@@ -298,7 +296,7 @@ fn a_page_gone_or_left_out_of_a_whole_snapshot_is_let_go() {
         .snapshot(Snapshot {
             epoch: 4,
             seq: 9,
-            objects: vec![Object::Shell(Shell::default())],
+            objects: vec![Object::Shell(Box::default())],
             through: 0,
         })
         .unwrap();
@@ -370,7 +368,7 @@ fn a_fill_from_before_a_snapshot_never_lands_though_the_page_is_named_the_same()
             epoch: 4,
             seq: 5,
             objects: vec![
-                Object::Shell(Shell::default()),
+                Object::Shell(Box::default()),
                 Object::Diff {
                     head: head(1, 3),
                     fills: vec![fresh.clone()],

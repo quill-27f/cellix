@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Instant;
 
+mod machine_state;
+
 use crate::measures::{LINE_AIR, STATUS_ITEM_GAP};
 use cellix_input::{Command, Event, Key, KeyEvent, MouseEvent, MouseKind};
 use cellix_render::{Bounds, Font, Grid, Icon, Measure, Rect, Rgb, Style};
@@ -198,6 +200,7 @@ pub struct Workspaces {
     /// program, as for a commit message.
     pub bar: bool,
     machine: String,
+    machine_state: machine_state::LayerState,
     /// With what the question offered to end.
     job_stop: Option<(PathBuf, PathBuf, crate::machine::ProcId, u64)>,
     /// The stops that are under way, till it's said what came of each: only one can still send,
@@ -446,6 +449,7 @@ impl Workspaces {
             switched: false,
             bar: true,
             machine,
+            machine_state: Default::default(),
             job_stop: None,
             stoppings: Vec::new(),
             stops_begun: 0,
@@ -908,6 +912,9 @@ impl Workspaces {
     /// Brings workspace `index` to the front.
     pub fn switch(&mut self, index: usize) {
         if index < self.list.len() && index != self.active {
+            if self.machine_state.attached() {
+                self.openings += 1;
+            }
             self.active = index;
             self.switched = true;
         }
@@ -1080,6 +1087,7 @@ impl Workspaces {
         match event {
             Event::Resize(width, height) => {
                 self.size = (width, height);
+                self.machine_state.cancel_down();
                 self.fit();
                 self.share_row();
                 self.keep_unless_stop_shows();
@@ -1206,7 +1214,15 @@ impl Workspaces {
         changed |= self.layer.is_some() && self.read_machine(false);
         #[cfg(debug_assertions)]
         {
-            changed |= self.stand_in_reading();
+            if self.layer.as_ref().is_some_and(|l| l.tab == Tab::Machine)
+                && self
+                    .list
+                    .get_mut(self.active)
+                    .and_then(|w| w.space.machine_client())
+                    .is_none()
+            {
+                changed |= self.stand_in_reading();
+            }
         }
         // What came of a row's answer sent from here, from whichever workspace heard: shown
         // while the layer that pressed it is up, and gone with it.
@@ -3063,6 +3079,13 @@ impl Workspaces {
         let open = (self.layer.as_ref())
             .is_some_and(|layer| layer.tab == Tab::Machine)
             .then_some(self.openings);
+        let (server, changed) = self.poll_machine_state(open);
+        if server {
+            if let Some(watch) = &mut self.watch {
+                watch.poll(None, now);
+            }
+            return changed;
+        }
         let watch = self.watch.as_mut();
         match watch.and_then(|watch| watch.poll(open, now)) {
             Some(Ok(busy)) => self.machine_read(busy),
@@ -3074,7 +3097,7 @@ impl Workspaces {
                 self.stop_shown.unseen();
                 self.clamp_machine();
             }
-            None => return false,
+            None => return changed,
         }
         true
     }
@@ -3152,7 +3175,8 @@ impl Workspaces {
             .max_by_key(|(stands, told)| (*stands, told.sent(), told.of.nth));
         if let Some((_, told)) = said {
             let detail = told.came.detail(told.of.containers);
-            self.space().say(format!("{}. {detail}", told.title()));
+            self.space()
+                .say_machine(format!("{}. {detail}", told.title()));
         }
     }
 
@@ -3191,6 +3215,7 @@ impl Workspaces {
             return;
         }
         let laid = self.lay_out_layer(None);
+        let anchor = self.machine_anchor(&laid);
         if let Some(layer) = &mut self.layer {
             // The tab's rows stand two under the top, less what's scrolled past.
             // Scrolled under them, the tabs' two rows are still not the list.
@@ -3200,7 +3225,7 @@ impl Workspaces {
                 .is_some_and(|(list, (_, y))| y >= list);
             layer.machine_page.take(busy, held, now);
         }
-        self.clamp_machine();
+        self.restore_machine_anchor(anchor);
     }
 
     /// Keeps what's scrolled past within the page, which can grow shorter.
@@ -3348,6 +3373,7 @@ impl Workspaces {
     fn draw_layer(&self, grid: &mut Grid, record: &crate::rows_shown::Recording) {
         let laid = self.lay_out_layer(Some(grid));
         self.layer_rows.borrow_mut().note(record, laid.lines());
+        self.record_machine(record);
         self.stop_drawn.set(self.stop_on(&laid));
         // Timed from their presenting, not from here (`present_answer_buttons`).
         *self.answer_drawn.borrow_mut() = (laid.spots.iter())
@@ -3415,7 +3441,10 @@ impl Workspaces {
             return false;
         }
         let on = |spot: Option<(u16, u16)>| spot.is_some_and(|(at, end)| x >= at && x < end);
-        on(app.status_workspaces()) || on(app.status_compass()) || on(app.status_bell())
+        on(app.state_sign())
+            || on(app.status_workspaces())
+            || on(app.status_compass())
+            || on(app.status_bell())
     }
 
     /// The pointer and presses while the layer is up. On the foot they're the bar's and the
@@ -3424,6 +3453,7 @@ impl Workspaces {
     fn layer_mouse(&mut self, mouse: MouseEvent) {
         let area = self.layer_area();
         if !area.contains(mouse.x, mouse.y) {
+            self.machine_state.cancel_down();
             if let Some(layer) = &mut self.layer {
                 layer.hover = None;
             }
@@ -3446,6 +3476,9 @@ impl Workspaces {
             return;
         };
         layer.hover = Some((mouse.x, mouse.y));
+        if self.machine_release(&mouse) {
+            return;
+        }
         match mouse.kind {
             MouseKind::ScrollUp | MouseKind::ScrollDown => {
                 let delta = if mouse.kind == MouseKind::ScrollUp {
@@ -3532,7 +3565,9 @@ impl Workspaces {
                     self.answer_row(&named, answer, ms);
                     return;
                 }
-                if let Some(hit) = hit {
+                if let Some(hit) = hit
+                    && !self.machine_down(&mouse, &hit)
+                {
                     self.use_layer_hit(hit);
                 }
             }
@@ -3553,6 +3588,7 @@ impl Workspaces {
     /// commands move to their tab or put it away; any other command's put it away and go to
     /// the workspace, as Quit's does.
     fn layer_key(&mut self, key: KeyEvent) {
+        self.machine_state.cancel_down();
         let command = self.space().command_for(key);
         let page = self.layer_area().h.saturating_sub(4) as isize;
         let Some(layer) = &self.layer else {
@@ -3668,8 +3704,27 @@ impl Workspaces {
         self.job_stop.take()
     }
 
+    fn go_to_machine_tab(&mut self, folder: PathBuf, socket: PathBuf) {
+        let Some(tab) = socket.file_stem().and_then(|s| s.to_str()) else {
+            return;
+        };
+        self.layer = None;
+        let at = match self.find(&folder) {
+            Some(at) => at,
+            None => self.open(folder),
+        };
+        self.switch(at);
+        // The tab's key, as a program's news names its tab: any tab's, asking or not,
+        // by a message a server already knows.
+        let named = format!("{}{tab}", crate::program::SESSION);
+        self.list[at].space.look_at_agent(&named);
+    }
+
     /// Does what a press on the layer landed on.
     fn use_layer_hit(&mut self, hit: LayerHit) {
+        if self.request_machine_hit(&hit) {
+            return;
+        }
         match hit {
             LayerHit::Tab(tab) => self.show_tab(tab),
             LayerHit::Machine(key) => {
@@ -3678,21 +3733,7 @@ impl Workspaces {
                 }
                 self.clamp_machine();
             }
-            LayerHit::GoTo(folder, socket) => {
-                let Some(tab) = socket.file_stem().and_then(|s| s.to_str()) else {
-                    return;
-                };
-                self.layer = None;
-                let at = match self.find(&folder) {
-                    Some(at) => at,
-                    None => self.open(folder),
-                };
-                self.switch(at);
-                // The tab's key, as a program's news names its tab: any tab's, asking or not,
-                // by a message a server already knows.
-                let named = format!("{}{tab}", crate::program::SESSION);
-                self.list[at].space.look_at_agent(&named);
-            }
+            LayerHit::GoTo(folder, socket) => self.go_to_machine_tab(folder, socket),
             LayerHit::AskStop(id) => {
                 self.asks += 1;
                 self.stop_shown.unseen();
@@ -3722,13 +3763,21 @@ impl Workspaces {
                 let of = layer.machine_page.asked().map(Stopped::of);
                 match layer.machine_page.answer(true) {
                     Some(Ok(job)) => {
-                        self.job_stop = Some(job);
-                        if let Some(of) = of {
-                            self.begin_stop(of);
+                        if self.machine_state.attached() {
+                            if let Some(of) = of {
+                                self.answer_machine_stop(of);
+                            }
+                        } else {
+                            self.job_stop = Some(job);
+                            if let Some(of) = of {
+                                self.begin_stop(of);
+                            }
                         }
                     }
-                    Some(Err(Refused::Ended)) => self.space().say(crate::above::JOB_ENDED),
-                    Some(Err(Refused::Changed)) => self.space().say(crate::above::JOB_CHANGED),
+                    Some(Err(Refused::Ended)) => self.space().say_machine(crate::above::JOB_ENDED),
+                    Some(Err(Refused::Changed)) => {
+                        self.space().say_machine(crate::above::JOB_CHANGED)
+                    }
                     None => {}
                 }
             }
@@ -3884,6 +3933,8 @@ impl Workspaces {
     fn say_pressed(&mut self, words: &'static str) {
         if (self.layer.as_ref()).is_some_and(|layer| layer.tab == Tab::Notifications) {
             self.note_answer(words);
+        } else if self.machine_state.attached() {
+            self.space().say_machine(words);
         } else {
             self.space().say(words);
         }
@@ -4000,7 +4051,7 @@ mod above_tests;
 
 #[cfg(test)]
 #[path = "machine_tests.rs"]
-mod machine_tests;
+pub(crate) mod machine_tests;
 
 #[cfg(test)]
 mod tests {

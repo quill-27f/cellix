@@ -374,7 +374,7 @@ fn golden_state() -> Vec<Either> {
             epoch: 9,
             seq: 1,
             objects: vec![
-                Object::Shell(shell.clone()),
+                Object::Shell(Box::new(shell.clone())),
                 Object::Document {
                     id: 7,
                     head: head.clone(),
@@ -525,6 +525,7 @@ fn golden_tree() -> Vec<Either> {
             changes: vec![
                 Change::Shell(Shell {
                     disabled_starters: Default::default(),
+                    memory_tip: None,
                     changed_files: 0,
                     revision: 5,
                     tabs: vec![Tab {
@@ -3646,6 +3647,7 @@ struct OldShell {
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
     let new = Shell {
+        memory_tip: Some("Memory short".into()),
         changed_files: 7,
         disabled_starters: Default::default(),
         revision: 2,
@@ -3713,6 +3715,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     assert_eq!(
         back,
         Shell {
+            memory_tip: None,
             changed_files: 0,
             tabs: vec![Tab {
                 remote: false,

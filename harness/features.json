@@ -29218,5 +29218,82 @@
     "title": "A rebase too large to list continues with the listed resolution only (#471)",
     "test": "large_rebase_continues_with_the_listed_resolution_only",
     "passes": true
+  },
+  {
+    "id": "state-machine-opens",
+    "milestone": 17,
+    "title": "Machine opens in the asking state window alone, from the palette and the memory sign (#471)",
+    "test": "state_machine_show_from_the_palette_and_sign_opens_only_the_asking_window",
+    "passes": true
+  },
+  {
+    "id": "state-machine-one-reader",
+    "milestone": 17,
+    "title": "One reading serves every state window on Machine, and none is taken once nobody looks (#471)",
+    "test": "state_machine_reads_once_for_two_widths_and_goes_idle_with_the_last_watcher",
+    "passes": true
+  },
+  {
+    "id": "state-machine-stop",
+    "milestone": 17,
+    "title": "A Stop is the asking window's, used once, and says what came of it after the page closes (#471)",
+    "test": "state_machine_stop_is_private_single_use_and_reports_after_the_page_closes",
+    "passes": true
+  },
+  {
+    "id": "state-machine-question",
+    "milestone": 17,
+    "title": "A Stop's question dies with the page it was asked on (#471)",
+    "test": "state_machine_a_question_dies_with_its_opening_even_when_the_job_survives",
+    "passes": true
+  },
+  {
+    "id": "state-machine-pid",
+    "milestone": 17,
+    "title": "A Stop checks the process's start again, so a reused number is never stopped (#471)",
+    "test": "state_machine_slow_link_rechecks_process_start_even_before_the_next_reading",
+    "passes": true
+  },
+  {
+    "id": "state-machine-offer",
+    "milestone": 17,
+    "title": "A Stop is refused on a late row, a changed offer, or a job frames can't stop (#471)",
+    "test": "state_machine_rechecks_the_offer_and_refuses_a_late_row_or_a_job_frames_cannot_stop",
+    "passes": true
+  },
+  {
+    "id": "state-machine-old",
+    "milestone": 17,
+    "title": "An older window can't ask for the process table, nor one for too many rows (#471)",
+    "test": "state_machine_oversized_watches_and_older_links_cannot_request_a_process_table",
+    "passes": true
+  },
+  {
+    "id": "state-machine-late",
+    "milestone": 17,
+    "title": "A late reading of Machine never mixes with a newer one (#471)",
+    "test": "state_machine_late_readings_do_not_mix_and_a_bad_batch_copies_nothing",
+    "passes": true
+  },
+  {
+    "id": "state-machine-cursor",
+    "milestone": 17,
+    "title": "The editor's cursor doesn't show through Machine, and comes back after it (#471)",
+    "test": "state_machine_covers_the_editor_cursor_and_restores_it_on_close",
+    "passes": true
+  },
+  {
+    "id": "state-machine-gesture",
+    "milestone": 17,
+    "title": "A press across a reflow of Machine does nothing (#471)",
+    "test": "state_machine_terminal_cancels_a_gesture_across_a_reflow_and_a_press_before_repaint",
+    "passes": true
+  },
+  {
+    "id": "state-machine-go",
+    "milestone": 17,
+    "title": "Go to Tab on Machine goes to the session its row showed (#471)",
+    "test": "state_machine_terminal_sign_opens_the_layer_and_go_to_tab_uses_the_shown_session",
+    "passes": true
   }
 ]

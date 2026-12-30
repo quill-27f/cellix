@@ -73,7 +73,7 @@ fn place(name: &str, memory: f64, cpu: f64, sessions: Vec<Held>) -> Of {
 }
 
 /// A machine of 32 GB and ten cores that's running short, `harbor`'s test holding the most.
-fn short() -> Busy {
+pub(crate) fn short() -> Busy {
     let test = job(10, "cargo test", 240, 6.1, 31.0);
     let server = job(11, "language server", 7200, 1.1, 0.0);
     let harbor = place(
@@ -143,7 +143,7 @@ fn window(width: u16) -> (tempfile::TempDir, Workspaces) {
 
 fn screen(spaces: &Workspaces) -> Grid {
     let (width, height) = spaces.size();
-    let mut grid = Grid::new(width, height, spaces.app().background());
+    let mut grid = Grid::new(width, height, spaces.space().background());
     spaces.draw(&mut grid);
     spaces.written();
     grid
@@ -631,6 +631,23 @@ fn at_72_columns_small_boxes_fold_and_an_idle_cpu_takes_no_room() {
     // Boxes that use none have their rows and no area.
     for (words, times) in [(" more", 0), ("Vitrine", 2), ("OrbStack", 1)] {
         assert_eq!(text.matches(words).count(), times, "{words:?}:\n{text}");
+    }
+}
+
+#[test]
+fn the_hot_job_has_a_cell_inside_each_edge_at_72_columns() {
+    let (_dir, mut spaces) = window(72);
+    spaces.machine_read(short());
+    let grid = screen(&spaces);
+    let list = row(&spaces, "cargo test");
+    let y = (0..list)
+        .find(|y| grid.row_text(*y).trim_start().starts_with("cargo test"))
+        .unwrap_or_else(|| panic!("{}", grid.text()));
+    let line = grid.row_text(y);
+    let x = line[..line.find("cargo test").unwrap()].chars().count() as u16;
+    for side in [x - 1, x + 10] {
+        assert_eq!(grid.cell(side, y).style.bg, grid.cell(x, y).style.bg);
+        assert_eq!(grid.cell(side, y).symbol.as_str(), " ");
     }
 }
 
@@ -2620,4 +2637,249 @@ fn a_narrow_row_begins_with_the_verdict() {
     spaces.tell_came(vec![(of, came(&[12], &[10, 11]))]);
     let text = screen(&spaces).text();
     assert!(text.contains("Still runs: cargo test"), "{text}");
+}
+
+/// A real state terminal, through the in-process pipe. Only the server
+/// has a reader. Its order sink cannot signal any process.
+struct Terminal {
+    dir: tempfile::TempDir,
+    spaces: Workspaces,
+    core: std::rc::Rc<std::cell::RefCell<crate::server::Core>>,
+    orders: std::sync::mpsc::Receiver<crate::machine::Wanted>,
+}
+
+impl Terminal {
+    fn new(width: u16) -> Self {
+        use crate::client::{OFFER_STATE, Remote, Space};
+        use std::{cell::RefCell, rc::Rc};
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("harbor");
+        let target = dir.path().join("other");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir(&target).unwrap();
+        let mut busy = short();
+        busy.workspaces[1].folder = target;
+        let mut app = App::new(root.clone(), (width, 44));
+        let file = root.join("underneath.rs");
+        std::fs::write(&file, "fn underneath() {}").unwrap();
+        app.open(&file).unwrap();
+        app.machine_totals(&busy.machine);
+        let mut core = crate::server::Core::new(app, None);
+        let (sent, orders) = std::sync::mpsc::channel();
+        let watch = crate::machine::Watch::by(move |_| busy.clone()).that_stops(
+            false,
+            || {},
+            move |wanted, how| {
+                assert_eq!(how, "sent");
+                sent.send(wanted).unwrap();
+            },
+            |id| crate::machine::After {
+                runs: vec![id],
+                ..Default::default()
+            },
+        );
+        core.feed_machine(watch, |_| Some(1));
+        let core = Rc::new(RefCell::new(core));
+        let held = core.clone();
+        let start: Starter = Box::new(move |root, size| {
+            if root.ends_with("other") {
+                return Workspace {
+                    space: App::new(root, size).into(),
+                    server: None,
+                };
+            }
+            let display = cellix_wire::Display {
+                cols: size.0,
+                rows: size.1,
+                ..Default::default()
+            };
+            OFFER_STATE.with(|offer| offer.set(true));
+            let remote = Remote::in_process(held.clone(), &display);
+            OFFER_STATE.with(|offer| offer.set(false));
+            Workspace {
+                space: Space::Remote(Box::new(remote.unwrap())),
+                server: None,
+            }
+        });
+        let mut spaces = Workspaces::new((width, 44), "dev-box".into(), start);
+        spaces.open(root);
+        let mut terminal = Self {
+            dir,
+            spaces,
+            core,
+            orders,
+        };
+        terminal.until(|spaces| spaces.space().state_sign().is_some());
+        assert_eq!(terminal.core.borrow().state_clients(), 1);
+        terminal
+    }
+
+    fn until(&mut self, done: impl Fn(&Workspaces) -> bool) {
+        let start = std::time::Instant::now();
+        loop {
+            self.spaces.poll();
+            let grid = screen(&self.spaces);
+            self.spaces.presented();
+            if done(&self.spaces) {
+                break;
+            }
+            assert!(start.elapsed() < LONG, "{}", grid.text());
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    fn open(&mut self) {
+        self.spaces.space_mut().run(Command::ShowMachine);
+        self.until(has_numbers);
+    }
+}
+
+#[test]
+fn state_machine_covers_the_editor_cursor_and_restores_it_on_close() {
+    let mut terminal = Terminal::new(170);
+    let editor = screen(&terminal.spaces);
+    assert!(editor.cursor.is_some() || editor.caret.is_some());
+    terminal.open();
+    let page = screen(&terminal.spaces);
+    assert!(page.cursor.is_none() && page.caret.is_none() && !page.blinks());
+    key(&mut terminal.spaces, Key::Esc);
+    terminal.until(|s| s.layer.is_none());
+    let editor = screen(&terminal.spaces);
+    assert!(editor.cursor.is_some() || editor.caret.is_some());
+}
+
+#[test]
+fn state_machine_terminal_draws_the_frame_list_at_40_and_88_columns() {
+    for width in [40, 88] {
+        let mut terminal = Terminal::new(width);
+        terminal.open();
+        let (_dir, mut frames) = window(width);
+        let mut busy = short();
+        busy.workspaces[1].folder = terminal.dir.path().join("other");
+        frames.machine_read(busy);
+        let expected = screen(&frames);
+        let actual = screen(&terminal.spaces);
+        for y in 2..frames.layer_area().h {
+            assert_eq!(
+                actual.row_text(y),
+                expected.row_text(y),
+                "width {width}, row {y}"
+            );
+        }
+        assert_eq!(terminal.core.borrow().grid_draws(), 0);
+    }
+}
+
+#[test]
+fn state_machine_terminal_sign_opens_the_layer_and_go_to_tab_uses_the_shown_session() {
+    let mut terminal = Terminal::new(170);
+    let at = terminal.spaces.open(terminal.dir.path().join("other"));
+    let other = &mut terminal.spaces.list[at].space;
+    let target = other.tab_for("Claude Code", "s1");
+    other.tab_for("Codex", "s2");
+    other.keep_tab_as_for_test(target, "Claude 1");
+    terminal.spaces.switch(0);
+    terminal.until(|s| s.space().state_sign().is_some());
+    let sign = terminal.spaces.space().state_sign().unwrap();
+    let y = terminal.spaces.app_size().1 - 1;
+    press(&mut terminal.spaces, (sign.0 + 1, y));
+    terminal.until(has_numbers);
+    let button = in_list(&terminal.spaces, "Go to Tab");
+    press(&mut terminal.spaces, button);
+    terminal.until(|s| s.layer.is_none());
+    assert_eq!(terminal.spaces.active, at);
+    assert_eq!(terminal.spaces.space().front_tab_for_test(), Some(target));
+}
+
+#[test]
+fn state_machine_terminal_cancels_a_gesture_across_a_reflow_and_a_press_before_repaint() {
+    let mut terminal = Terminal::new(170);
+    terminal.open();
+    let spaces = &mut terminal.spaces;
+    let at = in_list(spaces, "Stop");
+    mouse(spaces, MouseKind::Left, at);
+    spaces.handle(Event::Resize(145, 44));
+    spaces.handle(Event::Resize(170, 44));
+    mouse(spaces, MouseKind::Up, at);
+    for _ in 0..10 {
+        spaces.poll();
+    }
+    assert!(!spaces.asked_on_machine());
+    let at = in_list(spaces, "Stop");
+    // A replacement with the same pid is already applied but has not been
+    // drawn. A press here cannot ask about either process.
+    let mut next = short();
+    next.workspaces[1].sessions[0].jobs[0].id.started = 2;
+    let client = spaces.space_mut().machine_client().unwrap();
+    client.machine.revision += 1;
+    client.machine.sample = Some(Box::new(cellix_wire::machine::Sample {
+        generation: client.machine.generation,
+        revision: client.machine.revision,
+        reading: Ok(next),
+    }));
+    spaces.poll();
+    press(spaces, at);
+    for _ in 0..10 {
+        spaces.poll();
+    }
+    assert!(!spaces.asked_on_machine());
+    assert!(terminal.orders.try_recv().is_err());
+}
+
+#[test]
+fn state_machine_terminal_waits_for_the_presented_question_and_relayed_stop_result() {
+    let mut terminal = Terminal::new(170);
+    terminal.open();
+    let at = in_list(&terminal.spaces, "Stop");
+    press(&mut terminal.spaces, at);
+    terminal.until(|s| s.asked_on_machine());
+    assert!(screen(&terminal.spaces).text().contains("Keep Running"));
+    assert!(terminal.orders.try_recv().is_err());
+    std::thread::sleep(crate::app::DIALOG_ARM + Duration::from_millis(30));
+    answer_stop(&mut terminal.spaces);
+    terminal.until(|s| !s.stops_told.is_empty());
+    let wanted = terminal.orders.recv_timeout(LONG).unwrap();
+    assert_eq!(
+        (wanted.id, wanted.offer),
+        (
+            ProcId {
+                pid: 10,
+                started: 1
+            },
+            7
+        )
+    );
+    assert_eq!(notes(&terminal.spaces), ["Still runs: cargo test, other"]);
+    assert!(screen(&terminal.spaces).text().contains("Still runs"));
+}
+
+#[test]
+fn state_machine_scroll_follows_a_surviving_row_and_tracks_only_a_followed_tail() {
+    let mut terminal = Terminal::new(88);
+    terminal.open();
+    let spaces = &mut terminal.spaces;
+    let mut busy = calm();
+    busy.workspaces = (0..100)
+        .map(|i| place(&format!("place-{i:03}"), 0.1, 1.0, vec![]))
+        .collect();
+    spaces.machine_read(busy.clone());
+    spaces.scroll_layer(53);
+    let first = |spaces: &Workspaces| {
+        let grid = screen(spaces);
+        (2..grid.height())
+            .find_map(|y| {
+                let text = grid.row_text(y);
+                text.contains("place-").then_some(text)
+            })
+            .unwrap()
+    };
+    let row = first(spaces);
+    busy.workspaces.insert(0, place("before", 1.0, 1.0, vec![]));
+    spaces.machine_read(busy.clone());
+    assert_eq!(first(spaces), row);
+    spaces.scroll_layer(1000);
+    let bottom = spaces.layer.as_ref().unwrap().top();
+    busy.workspaces.push(place("after", 0.1, 1.0, vec![]));
+    spaces.machine_read(busy);
+    assert_eq!(spaces.layer.as_ref().unwrap().top(), bottom + 1);
 }

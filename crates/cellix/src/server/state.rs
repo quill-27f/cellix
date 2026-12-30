@@ -51,6 +51,7 @@ pub(super) const REPLACE_MINOR: u16 = 39;
 /// folders and the workspace's question.
 #[derive(Debug, Default)]
 pub(super) struct Shared {
+    pub machine: super::state_machine::Monitor,
     pub origins: Origins,
     pub folders: Folders,
     pub asking: Asking,
@@ -172,6 +173,7 @@ pub(super) struct Link {
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
+    pub machine: Option<Box<super::state_machine::Subscription>>,
     source: Option<Box<crate::app::source_state::Subscription>>,
     outline: Option<Box<crate::app::outline::Subscription>>,
     quick: Option<crate::app::quick::Picker>,
@@ -611,6 +613,7 @@ impl Link {
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
         }
+        new.machine = (minor >= cellix_wire::state::MACHINE_SINCE).then(Box::default);
         new.source = (minor >= cellix_wire::source::SINCE).then(Box::default);
         new.outline = (minor >= cellix_wire::state::OUTLINE_SINCE).then(Box::default);
         new.quick = (minor >= cellix_wire::state::QUICK_SINCE).then(Default::default);
@@ -688,6 +691,7 @@ impl Link {
             step_problem: false,
             multiple: None,
             project: None,
+            machine: None,
             source: None,
             outline: None,
             quick: None,
@@ -792,6 +796,9 @@ impl Link {
 
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
+        if self.machine.is_none() {
+            shell.memory_tip = None;
+        }
         if self.source.is_none() {
             shell.changed_files = 0;
         }
@@ -832,7 +839,7 @@ impl Link {
     fn snapshot(&mut self, app: &App, shared: &mut Shared, mut shell: Shell) -> Snapshot {
         self.shell_revision += 1;
         shell.revision = self.shell_revision;
-        let mut objects = vec![Object::Shell(shell.clone())];
+        let mut objects = vec![Object::Shell(Box::new(shell.clone()))];
         shell.active = None;
         self.shell = Some(shell);
         let mut gone = Vec::new();
@@ -1070,6 +1077,9 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        if let Some(machine) = &mut self.machine {
+            machine.reset();
+        }
         if let Some(s) = &mut self.source {
             s.reset();
         }
@@ -1178,6 +1188,7 @@ impl Link {
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
             || self.review.owed()
+            || self.machine.as_ref().is_some_and(|m| m.owed())
             || self.source.as_ref().is_some_and(|s| s.owed())
             || self.quick.as_ref().is_some_and(|q| q.walking())
             || self.project.as_ref().is_some_and(project::Search::waiting);
@@ -1392,6 +1403,9 @@ impl Link {
             if let Some(done) = s.sync_result(app) {
                 self.tell(done);
             }
+        }
+        if let Some(machine) = &mut self.machine {
+            machine.changes(&shared.machine, &mut changes, &mut budget);
         }
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
@@ -1735,6 +1749,23 @@ impl Link {
             {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
+            Action::Command(command) if command == "show_machine" => {
+                if self.machine.is_some()
+                    && id == SHELL
+                    && app.can_run(cellix_input::Command::ShowMachine)
+                    && self.opened_workspace.is_none()
+                {
+                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(
+                        cellix_wire::AboveTab::Machine,
+                    ));
+                    Ok(())
+                } else {
+                    Err((
+                        Outcome::Rejected,
+                        "Machine isn't available in this window".into(),
+                    ))
+                }
+            }
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2075,6 +2106,17 @@ impl Link {
                 app.state_conflict(id, act.revision, start, choice)
                     .map_err(|why| (Outcome::Conflict, why))
             }
+            Action::Machine(press)
+                if id == SHELL
+                    && self.machine.is_some()
+                    && app.can_run(cellix_input::Command::ShowMachine) =>
+            {
+                let machine = self.machine.as_mut().unwrap();
+                machine.press(&mut shared.machine, press).map_err(|why| {
+                    machine.reset();
+                    (Outcome::Rejected, why.into())
+                })
+            }
             Action::WatchSource { rows } if self.source.is_some() && id == SHELL => self
                 .source
                 .as_mut()
@@ -2303,6 +2345,7 @@ impl Link {
             | Action::Conflict { .. }
             | Action::AskCommit
             | Action::ReviewCommit { .. }
+            | Action::Machine(_)
             | Action::Source(_)
             | Action::WatchSource { .. }
             | Action::WatchOutline

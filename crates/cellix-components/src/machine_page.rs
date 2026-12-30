@@ -366,7 +366,7 @@ pub fn cells(line: &Line, cores: u32, first: bool) -> (String, String) {
 }
 
 /// A row of the list, and an area of the picture that stands for one.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
     Place(PathBuf),
     Session(PathBuf),

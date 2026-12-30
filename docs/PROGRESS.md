@@ -11394,3 +11394,12 @@ argument". An attach that was taken by a server that then went was said to have 
 - 19 scenes on each tier, no new air marks.
 - ui-expert on the sidebar change before this: no fault of its own. The state rail's agents icon is the layers one, which on frames opens Agent Context; the robot comes with the splits. Older, still open: cells cut a search result with no ellipsis, a wide gap between a result's file and folder, and to-do marks that touch their words in cells.
 - Left: low contrast on tinted rows, the "Message (Enter)" hint chosen by columns, "Reading Source Control…" without its heading, and Review's two header rows (#472).
+
+## 2026-12-30 · Machine on the state route (#471)
+
+- ShowMachine stopped 74 App tests on the state route, the most of any command. The layer drew there already; the window had no way to open it and no memory sign, and the App harness read only one of the server's workspace requests. All 74 pass now, through the window's own command and the client's own reader.
+- One reader for each server while a window looks, in place of one in each window. Frames and older clients keep theirs.
+- A Stop names the process and the offer the window was shown. The server checks the asking connection, the number, its start and the whole offer again at the answer, then goes through the frames' own checks before any signal.
+- 28 scenes on each tier, no new air marks. 17 cell measurements were accepted: a button's fill at its bracket and at a g's tail.
+- `Object::Shell` is boxed; its bytes on the wire are the same.
+- Unproven: Stop on a real process from a state window. The tests use a made-up process table, so nothing of the person's is signalled.

@@ -49,7 +49,7 @@ fn holding(mouse: bool) -> (Replica, ProgramPart) {
             epoch: 4,
             seq: 1,
             objects: vec![
-                Object::Shell(Shell {
+                Object::Shell(Box::new(Shell {
                     revision: 1,
                     programs: vec![ProgramTab {
                         id: PROGRAM,
@@ -58,7 +58,7 @@ fn holding(mouse: bool) -> (Replica, ProgramPart) {
                         ..ProgramTab::default()
                     }],
                     ..Shell::default()
-                }),
+                })),
                 Object::Program {
                     id: PROGRAM,
                     head: Head {

@@ -1347,6 +1347,7 @@ pub fn draw(
         marks,
         list: listed.from,
         picked: listed.picked,
+        machine_tops: listed.tops,
     }
 }
 
@@ -1359,6 +1360,7 @@ pub struct Laid {
     marks: Vec<(u16, u16, u16, Named, u16)>,
     /// The row of Machine's tab its list starts on.
     pub list: Option<u16>,
+    pub machine_tops: Vec<u16>,
     /// The rows of the one picked in it, first and after the last.
     pub picked: Option<(u16, u16)>,
 }

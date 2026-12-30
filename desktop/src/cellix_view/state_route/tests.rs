@@ -644,7 +644,7 @@ fn desktop_state_view_goes_back_to_frames_after_two_unreadable_snapshots() {
     server
         .write_all(&fake::bytes(&[snapshot(
             2,
-            vec![Object::Shell(Shell::default())],
+            vec![Object::Shell(Box::default())],
         )]))
         .unwrap();
     fake::until(&mut view, &ctx, |v, _| v.route.shown);
@@ -736,7 +736,7 @@ fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
             ServerMsg::Snapshot(Snapshot {
                 epoch: 1,
                 seq: 1,
-                objects: vec![Object::Shell(Shell {
+                objects: vec![Object::Shell(Box::new(Shell {
                     revision: 1,
                     programs: vec![ProgramTab {
                         id: PROGRAM,
@@ -745,7 +745,7 @@ fn desktop_state_window_shows_a_programs_picture_once_its_bitmap_comes() {
                         ..ProgramTab::default()
                     }],
                     ..Shell::default()
-                })],
+                }))],
                 through: 0,
             }),
         ],
@@ -1163,7 +1163,7 @@ fn desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_
         view.connect(link, None);
         assert!(matches!(next(&server), ClientMsg::Hello(_)));
         use cellix_wire::state::{Chunk, Head, Tab};
-        let shell = Object::Shell(Shell {
+        let shell = Object::Shell(Box::new(Shell {
             revision: 1,
             tabs: vec![Tab {
                 id: 7,
@@ -1173,7 +1173,7 @@ fn desktop_state_window_opens_compass_only_by_news_and_keeps_pastes_from_behind_
             }],
             active: Some(7),
             ..Shell::default()
-        });
+        }));
         let file = Object::Document {
             id: 7,
             generation: 0,

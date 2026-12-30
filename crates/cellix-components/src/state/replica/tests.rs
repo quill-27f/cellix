@@ -31,7 +31,7 @@ fn holding(text: &str) -> Replica {
             epoch: 4,
             seq: 1,
             objects: vec![
-                Object::Shell(Shell {
+                Object::Shell(Box::new(Shell {
                     revision: 1,
                     tabs: vec![Tab {
                         id: DOC,
@@ -42,7 +42,7 @@ fn holding(text: &str) -> Replica {
                     }],
                     active: Some(DOC),
                     ..Shell::default()
-                }),
+                })),
                 Object::Document {
                     id: DOC,
                     head: head(text, 1),
@@ -573,7 +573,7 @@ fn a_question_comes_changes_and_goes() {
             epoch: 4,
             seq: 9,
             objects: vec![
-                Object::Shell(replica.shell.clone()),
+                Object::Shell(Box::new(replica.shell.clone())),
                 Object::Question(ask(42, "Third?")),
             ],
             through: 0,
