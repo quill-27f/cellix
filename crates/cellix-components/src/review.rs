@@ -959,10 +959,7 @@ impl<K: Copy> View<K> {
     /// Whether a hunk's new text is in `index`, the file as staged.
     pub fn staged_in(&self, hunk: usize, index: &str) -> bool {
         use cellix_wire::staging::{Kept, Stands};
-        if index.is_empty()
-            && self.new.is_empty()
-            && self.presence.is_some_and(|(disk, staged)| disk != staged)
-        {
+        if self.empty_presence_changed(index) {
             return false;
         }
         Kept::location(
@@ -973,6 +970,30 @@ impl<K: Copy> View<K> {
             hunk,
             index,
         ) == Stands::Staged
+    }
+
+    fn empty_presence_changed(&self, index: &str) -> bool {
+        index.is_empty()
+            && self.new.is_empty()
+            && self.presence.is_some_and(|(disk, staged)| disk != staged)
+    }
+
+    /// The kept marks for a whole diff from a single reading of the index.
+    pub fn staged_hunks(&self, index: &str) -> Vec<bool> {
+        use cellix_wire::staging::{Kept, Stands};
+        if self.empty_presence_changed(index) {
+            return vec![false; self.diff.hunks.len()];
+        }
+        Kept::locations(
+            self.previous_keep(),
+            &self.old,
+            &self.new,
+            &self.diff.hunks,
+            index,
+        )
+        .into_iter()
+        .map(|at| at == Stands::Staged)
+        .collect()
     }
 
     pub fn previous_keep(&self) -> Option<&cellix_wire::staging::Kept> {
@@ -1468,6 +1489,20 @@ impl<K: Copy> View<K> {
             return fallback;
         };
         let lines: Vec<&str> = self.new.lines().collect();
+        Self::label_above(h, &lines, fallback)
+    }
+
+    /// The labels for a whole reading share one set of line starts.
+    pub fn hunk_labels(&self, lines: &[&str]) -> Vec<String> {
+        self.diff
+            .hunks
+            .iter()
+            .enumerate()
+            .map(|(i, h)| Self::label_above(h, lines, format!("Change {}", i + 1)))
+            .collect()
+    }
+
+    fn label_above(h: &cellix_wire::review::Hunk, lines: &[&str], fallback: String) -> String {
         let depth = |line: &str| line.len() - line.trim_start().len();
         let start = h.new_start.min(lines.len().saturating_sub(1));
         let here = lines.get(start).map_or(0, |line| depth(line));

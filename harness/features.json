@@ -28959,5 +28959,26 @@
     "title": "A terminal can restart from either status and inspect the server crash location without its panic text (#222)",
     "test": "pty_the_server_status_restarts_after_a_second_stop_and_a_version_refusal",
     "passes": true
+  },
+  {
+    "id": "state-review-one-reading",
+    "milestone": 17,
+    "title": "Ten watches of a hundred-hunk Review build one page and rereading after an edit replaces it (#258)",
+    "test": "unchanged_review_watches_share_one_reading_and_edits_replace_it",
+    "passes": true
+  },
+  {
+    "id": "state-review-row-budget",
+    "milestone": 17,
+    "title": "Review defers a row until the batch can hold it without exceeding the remaining bytes (#258)",
+    "test": "a_review_row_waits_for_a_batch_with_room_for_the_whole_row",
+    "passes": true
+  },
+  {
+    "id": "state-review-staged-positions",
+    "milestone": 17,
+    "title": "One pass locates the hunks in the partial index and respects the last Keep after a later edit (#258)",
+    "test": "all_hunk_positions_follow_the_partial_index_and_the_previous_keep",
+    "passes": true
   }
 ]

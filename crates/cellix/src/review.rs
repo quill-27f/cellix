@@ -30,6 +30,8 @@ pub struct Review {
     view: View<Token>,
     /// A reopened review starts a fresh reading even on the same path.
     pub(crate) instance: Rc<()>,
+    /// Held by each state connection while it has this reading's rows and head.
+    pub(crate) reading_id: Rc<()>,
     keep: Option<ForKeep>,
     /// A file to show once the changes have been read.
     wanted: Option<PathBuf>,
@@ -54,6 +56,9 @@ impl std::ops::Deref for Review {
 
 impl std::ops::DerefMut for Review {
     fn deref_mut(&mut self) -> &mut View<Token> {
+        // Change identity on the first write since the page was sent. This also
+        // covers a selection or a proposal answer between readings of git.
+        Rc::make_mut(&mut self.reading_id);
         &mut self.view
     }
 }
@@ -245,6 +250,7 @@ impl Review {
             commit_draft: None,
             revision: 0,
             instance: Rc::new(()),
+            reading_id: Rc::new(()),
             reads: 0,
             keep: None,
         };
@@ -305,6 +311,7 @@ impl Review {
             commit_draft: None,
             revision: 0,
             instance: Rc::new(()),
+            reading_id: Rc::new(()),
             reads: 0,
             keep: None,
         };
@@ -570,7 +577,7 @@ impl Review {
             kept = next;
             Some(text)
         })?;
-        self.view.presence = Some(shown.presence());
+        self.presence = Some(shown.presence());
         self.kept_file = kept.map(|k| (path, k));
         self.staged = staged_count(&self.root);
         self.staged_tree = staged_tree(&self.root);

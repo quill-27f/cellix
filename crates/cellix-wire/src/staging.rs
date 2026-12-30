@@ -60,10 +60,10 @@ impl<'a> Lines<'a> {
         (self.index.get(at..end) == Some(part)).then_some(end)
     }
 
-    /// Where the hunk stands, the index being the old text with some of the hunks taken in and
+    /// Where each hunk stands, the index being the old text with some of the hunks taken in and
     /// nothing else: each hunk's lines followed from the top to the very end. None where it holds
     /// anything else.
-    fn by_hunks(&self, hunk: usize) -> Option<Stands> {
+    fn by_hunks(&self) -> Option<Vec<Stands>> {
         // The index's line each hunk could start at, and each way on from there.
         let mut starts: BTreeSet<usize> = self.past(0, self.between(0)?).into_iter().collect();
         let mut ways: Vec<Vec<(usize, bool, usize)>> = Vec::new();
@@ -79,30 +79,26 @@ impl<'a> Lines<'a> {
             }
             starts = from_here.iter().map(|(.., next)| *next).collect();
             if starts.len() > WAYS_MOST {
-                return Some(Stands::Unclear);
+                return None;
             }
             ways.push(from_here);
         }
         // Back from the end: only the ways that reach it count.
         let mut reach = BTreeSet::from([self.index.len()]);
-        let mut found = BTreeSet::new();
+        let mut places = vec![Stands::Unclear; self.hunks.len()];
         for (h, from_here) in ways.iter().enumerate().rev() {
             let live = from_here.iter().filter(|(.., next)| reach.contains(next));
             let live: Vec<_> = live.copied().collect();
-            if h == hunk {
-                found = live.iter().map(|(at, staged, _)| (*staged, *at)).collect();
+            if let [(at, staged, _)] = live.as_slice() {
+                places[h] = if *staged {
+                    Stands::Staged
+                } else {
+                    Stands::At(*at)
+                };
             }
             reach = live.iter().map(|(at, ..)| *at).collect();
         }
-        if reach.is_empty() {
-            return None;
-        }
-        let mut found = found.into_iter();
-        match (found.next(), found.next()) {
-            (Some((true, _)), None) => Some(Stands::Staged),
-            (Some((false, at)), None) => Some(Stands::At(at)),
-            _ => Some(Stands::Unclear),
-        }
+        (!reach.is_empty()).then_some(places)
     }
 }
 
@@ -118,13 +114,7 @@ pub fn stands(old: &str, new: &str, hunks: &[Hunk], hunk: usize, index: &str) ->
     if index == old {
         return Stands::At(hunks[hunk].old_start);
     }
-    let all = Lines {
-        old: lines(old),
-        new: lines(new),
-        index: lines(index),
-        hunks,
-    };
-    all.by_hunks(hunk).unwrap_or(Stands::Unclear)
+    Kept::locations(None, old, new, hunks, index)[hunk]
 }
 
 #[cfg(test)]
@@ -143,11 +133,10 @@ pub struct Kept {
 }
 
 impl Kept {
-    fn places(&self, h: &Hunk, put: &[&str]) -> Stands {
+    fn places(&self, h: &Hunk, put: &[&str], held: &[&str]) -> Stands {
         let mut at = h.old_start;
         for &(from, old_len, new_len) in &self.spans {
             if from == h.old_start && old_len == h.old_len {
-                let held = lines(&self.written);
                 return if held.get(at..at + new_len) == Some(put) {
                     Stands::Staged
                 } else {
@@ -167,6 +156,41 @@ impl Kept {
         self.base == old && self.written == index
     }
 
+    /// All the hunk positions for one reading. Split each file once and trace
+    /// the paths through a partially staged index just once, even for a long diff.
+    pub fn locations(
+        previous: Option<&Self>,
+        old: &str,
+        new: &str,
+        hunks: &[Hunk],
+        index: &str,
+    ) -> Vec<Stands> {
+        if let Some(known) = previous.filter(|k| k.matches(old, index)) {
+            let (new, held) = (lines(new), lines(index));
+            return hunks
+                .iter()
+                .map(|h| {
+                    new.get(h.new_start..h.new_start + h.new_len)
+                        .map_or(Stands::Unclear, |put| known.places(h, put, &held))
+                })
+                .collect();
+        }
+        if index == new {
+            return vec![Stands::Staged; hunks.len()];
+        }
+        if index == old {
+            return hunks.iter().map(|h| Stands::At(h.old_start)).collect();
+        }
+        Lines {
+            old: lines(old),
+            new: lines(new),
+            index: lines(index),
+            hunks,
+        }
+        .by_hunks()
+        .unwrap_or_else(|| vec![Stands::Unclear; hunks.len()])
+    }
+
     pub fn location(
         previous: Option<&Self>,
         old: &str,
@@ -181,7 +205,7 @@ impl Kept {
         if let Some(known) = previous.filter(|k| k.matches(old, index)) {
             let new = lines(new);
             if let Some(put) = new.get(h.new_start..h.new_start + h.new_len) {
-                return known.places(h, put);
+                return known.places(h, put, &lines(index));
             }
         }
         stands(old, new, hunks, hunk, index)
@@ -238,6 +262,30 @@ mod tests {
             new_start,
             new_len,
         }
+    }
+
+    #[test]
+    fn all_hunk_positions_follow_the_partial_index_and_the_previous_keep() {
+        let hunks = [hunk(0, 1, 0, 2), hunk(2, 1, 3, 1)];
+        let old = "a\nb\nc\n";
+        let new = "A\nmore\nb\nC\n";
+        let (index, kept) = Kept::prepare(None, old, new, &hunks, 0, old).unwrap();
+        let kept = kept.unwrap();
+        for previous in [None, Some(&kept)] {
+            assert_eq!(
+                Kept::locations(previous, old, new, &hunks, &index),
+                [Stands::Staged, Stands::At(3)]
+            );
+        }
+        let edited = new.replace("more", "edited");
+        assert_eq!(
+            Kept::locations(Some(&kept), old, &edited, &hunks, &index),
+            [Stands::Unclear, Stands::At(3)]
+        );
+        assert_eq!(
+            Kept::locations(None, old, &edited, &hunks, &index),
+            [Stands::Unclear; 2]
+        );
     }
 
     /// Two blocks that read the same, only the first changed: once it's staged, the second is

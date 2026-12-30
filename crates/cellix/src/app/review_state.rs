@@ -299,6 +299,10 @@ impl App {
         )
     }
 
+    pub(crate) fn state_review_reading(&self) -> Option<std::rc::Rc<()>> {
+        Some(self.state_review_shown()?.reading_id.clone())
+    }
+
     /// The kinds of code of row `index` of the page `state_review` gives, its old side's then
     /// its new side's, by byte within the text sent.
     pub(crate) fn state_review_runs(&self, index: usize) -> [Vec<(u32, u32, Token)>; 2] {
@@ -337,6 +341,8 @@ impl App {
     /// where Review isn't open in this window.
     pub(crate) fn state_review(&self) -> Option<(DiffHead, Vec<Row>)> {
         let review = self.state_review_shown()?;
+        #[cfg(test)]
+        PAGE_BUILDS.set(PAGE_BUILDS.get() + 1);
         let basis = if review.is_proposal() {
             Basis::Proposal
         } else {
@@ -380,13 +386,22 @@ impl App {
         // A proposal's kept hunks are its own, and what's fixed is never staged.
         let live = carried && !review.is_proposal() && review.fixed.is_none();
         let staged = live.then(|| self.state_staged(review)).flatten();
-        let staged = staged.as_ref().and_then(|s| s.as_ref());
-        let hunks = (review.diff.hunks.iter().enumerate())
-            .map(|(h, hunk)| HunkHead {
+        let staged = staged
+            .as_ref()
+            .and_then(|s| s.as_ref())
+            .map(|s| review.staged_hunks(&s.text));
+        let lines: Vec<_> = review.new.lines().collect();
+        let hunks = review
+            .diff
+            .hunks
+            .iter()
+            .zip(review.hunk_labels(&lines))
+            .enumerate()
+            .map(|(h, (hunk, label))| HunkHead {
                 hunk: *hunk,
-                label: review.hunk_label(h),
-                kept: match staged {
-                    Some(staged) => review.staged_in(h, &staged.text),
+                label,
+                kept: match &staged {
+                    Some(staged) => staged[h],
                     None => review.is_accepted(h),
                 },
             })
@@ -402,7 +417,7 @@ impl App {
                 title,
                 basis,
                 hunks,
-                new_lines: review.new.lines().count() as u32,
+                new_lines: lines.len() as u32,
                 drawn: rows.iter().map(drawn).sum(),
             },
             rows,
@@ -412,6 +427,7 @@ impl App {
 
 #[cfg(test)]
 thread_local! {
+    pub(crate) static PAGE_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static INDEX_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 

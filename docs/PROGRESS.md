@@ -11296,3 +11296,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Show Log reads at most 8 KiB and five recent entries on demand from this workspace’s server.log on Unix. The standalone server records the source location of a main-thread panic without its payload. The new PTY test waits for the file checkpoint before inducing two crashes, as the existing single-crash test does.
 - 40 focused client tests, three PTY tests and Clippy passed. Reviewed 16 captures. The four air marks are a minimap tick and three gutter markers. Air passes both tiers. Windows and verify passed for #221 (4,103 features). Run both here. Next is #258.
 - Separate #134 audit on 5e9563aa8 with the state route enabled found 2,117 App passes and 1,625 failures, including 115 waiting for Enter to send. Desktop had 438 passes and two failures (alert dismissal and SSH screenshot paste). See target/test-state/gaps.md and target/desktop-state/gaps.md. Keep the existing default while these are open.
+
+## 2026-12-30 · Reuse the Review page across watches (#258)
+
+- The state connection keeps the reading it sent. A write to the view, another proposal version or a press invalidates it. Presses still check fresh rows. One reading now shares the line starts for labels and finds all staged hunks in one pass through the index. Rows and colors that exceed the remaining bytes wait.
+- 276 existing focused tests and Clippy passed. Three new tests cover ten watches of a hundred hunks followed by an edit and close, a batch one byte short, and the partial index after a Keep and another edit. No layout or input changes.
+- Windows compilation and verification passed for #222 (4,106 features). Run both here. Next is #134, starting with the failures in the state audit. The default has not switched.

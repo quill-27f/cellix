@@ -122,7 +122,11 @@ impl Sent {
             }
             let mut stop = start;
             while stop < end && most > 0 && *budget > 0 {
-                *budget = budget.saturating_sub(cost(&self.rows[stop as usize].1));
+                let bytes = cost(&self.rows[stop as usize].1);
+                if bytes > *budget {
+                    break;
+                }
+                *budget -= bytes;
                 most -= 1;
                 stop += 1;
             }
@@ -173,12 +177,12 @@ impl Sent {
                     continue;
                 }
                 if held.is_some() || !(old.is_empty() && new.is_empty()) {
-                    if *budget == 0 {
+                    let bytes = COLOURS_BYTES + RUN_BYTES * (old.len() + new.len());
+                    if bytes > *budget {
                         self.plain = true;
                         break;
                     }
-                    *budget =
-                        budget.saturating_sub(COLOURS_BYTES + RUN_BYTES * (old.len() + new.len()));
+                    *budget -= bytes;
                     out.push((id, old, new));
                 }
                 self.coloured.insert(id, hash);
@@ -228,6 +232,9 @@ pub(crate) struct ReviewLink {
     originals: Option<Vec<cellix_wire::review::Change>>,
     on: bool,
     sent: Option<Sent>,
+    /// Skip rebuilding the head and all rows while serving watches of the
+    /// same reading. A new review or a write gives the view a fresh identity.
+    reading: Option<std::rc::Rc<()>>,
     /// Pages the window closed, whose going it hasn't been sent.
     gone: Vec<ObjectId>,
     /// Pages this Review had before the one it has, another file's: a window that closes one
@@ -298,6 +305,7 @@ impl ReviewLink {
     pub fn close(&mut self) {
         self.asking = None;
         self.undo = None;
+        self.reading = None;
         self.gone.extend(self.sent.take().map(|sent| sent.id));
         self.before.clear();
     }
@@ -310,6 +318,9 @@ impl ReviewLink {
         (id, revision): (ObjectId, u64),
         press: Press,
     ) -> Result<(), (Outcome, String)> {
+        // A press can change the pending confirmation or undo without changing
+        // the file. Always recheck the actual rows before acting.
+        self.reading = None;
         let unsupported = || (Outcome::Rejected, "Not something this server does".into());
         let proposal = matches!(press, Press::DecideHunk { .. });
         if proposal && !self.decisions || !matches!(press, Press::Keep { .. }) && !self.discards {
@@ -511,6 +522,14 @@ impl ReviewLink {
                 && sent.head.carried == head.carried
                 && (head.carried || sent.head.files == head.files)
         };
+        let reading = app.state_review_reading();
+        if let (Some(last), Some(now), Some(sent)) = (&self.reading, &reading, &self.sent)
+            && std::rc::Rc::ptr_eq(last, now)
+            && sent.made == app.state_review_generation()
+        {
+            return out;
+        }
+        self.reading = reading;
         let mut current = app.state_review();
         if self.lists
             && let Some((head, _)) = &mut current
@@ -714,6 +733,76 @@ impl Sent {
 mod tests {
     use super::*;
     use cellix_wire::state::Token;
+
+    #[test]
+    fn unchanged_review_watches_share_one_reading_and_edits_replace_it() {
+        use crate::app::review_state::PAGE_BUILDS;
+        let (dir, mut core, new) = crate::server::state_review_tests::repo(800, 8);
+        let app = core.app_mut();
+        app.state_open_review();
+        app.reread_state_review();
+        let mut link = ReviewLink::new(true);
+        let start = PAGE_BUILDS.get();
+        let mut budget = usize::MAX;
+        assert!(!link.changes(app, &mut budget).is_empty());
+        assert_eq!(link.sent.as_ref().unwrap().head.hunks.len(), 100);
+        for from in 0..10 {
+            let sent = link.sent.as_mut().unwrap();
+            sent.ranges = vec![Lines::new(from, from + 10)];
+            sent.need = sent.ranges.clone();
+            assert!(
+                link.changes(app, &mut budget)
+                    .iter()
+                    .any(|c| matches!(c, Change::DiffRows(_)))
+            );
+        }
+        assert_eq!(PAGE_BUILDS.get() - start, 1);
+        std::fs::write(dir.path().join("long.txt"), format!("{new}extra line\n")).unwrap();
+        app.reread_state_review();
+        let changed = link.changes(app, &mut budget);
+        assert!(changed.iter().any(|c| matches!(c, Change::DiffEdits(_))));
+        assert_eq!(link.sent.as_ref().unwrap().head.new_lines, 801);
+        assert_eq!(PAGE_BUILDS.get() - start, 2);
+        app.state_close_review();
+        assert!(
+            link.changes(app, &mut budget)
+                .iter()
+                .any(|c| matches!(c, Change::Gone(_)))
+        );
+    }
+
+    #[test]
+    fn a_review_row_waits_for_a_batch_with_room_for_the_whole_row() {
+        let (_dir, mut core, _) = crate::server::state_review_tests::repo(40, 10);
+        let app = core.app_mut();
+        app.state_open_review();
+        app.reread_state_review();
+        let mut link = ReviewLink::new(true);
+        link.changes(app, &mut 0);
+        let sent = link.sent.as_mut().unwrap();
+        let first = cost(&sent.rows[0].1);
+        let next = cost(&sent.rows[1].1);
+        sent.ranges = vec![Lines::new(0, 2)];
+        sent.need = sent.ranges.clone();
+        let mut budget = first + next - 1;
+        let sent_rows = |changes: Vec<Change>| {
+            changes
+                .into_iter()
+                .filter_map(|change| match change {
+                    Change::DiffRows(fill) => Some((fill.first, fill.rows.len())),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(sent_rows(link.changes(app, &mut budget)), [(0, 1)]);
+        assert_eq!(budget, next - 1);
+        assert_eq!(link.sent.as_ref().unwrap().need, [Lines::new(1, 2)]);
+        assert!(sent_rows(link.changes(app, &mut budget)).is_empty());
+        budget += 1;
+        assert_eq!(sent_rows(link.changes(app, &mut budget)), [(1, 1)]);
+        assert_eq!(budget, 0);
+        assert!(link.sent.as_ref().unwrap().need.is_empty());
+    }
 
     /// The batch's budget counts colours by the most they can take on the wire.
     #[test]
