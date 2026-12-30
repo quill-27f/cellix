@@ -81,7 +81,10 @@ pub(crate) fn take_beside(
             side.research = !side.research;
             Then::default()
         }
-        Hit::PreviewBrief => {
+        Hit::PreviewBrief(root) => {
+            if root != here {
+                return Then::say("This workspace changed");
+            }
             let research = side.research;
             let mut then = open(here.to_path_buf(), View::Brief, None, compass, page);
             if let Some(page) = page {

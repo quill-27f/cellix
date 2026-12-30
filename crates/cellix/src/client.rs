@@ -1026,11 +1026,11 @@ impl Space {
         }
     }
 
-    pub fn open_project_compass(&mut self, root: PathBuf) {
+    pub fn open_project_compass(&mut self, root: PathBuf, preview: bool) {
         match self {
             Self::Local(app) => app.as_person(|app| app.open_project_compass(root)),
             Self::Remote(remote) => {
-                remote.pending_compass = Some(root);
+                remote.pending_compass = Some(CompassOpen { root, preview });
                 remote.open_pending_compass(false);
             }
         }
@@ -1514,6 +1514,13 @@ enum PictureRead {
     Comment(u64),
 }
 
+/// What All projects offered. A tracked row that disappeared must never
+/// turn into the read-only preview offered for an untracked workspace.
+struct CompassOpen {
+    root: PathBuf,
+    preview: bool,
+}
+
 /// A workspace held by its server: the connection, the grid its frames make, and what it
 /// last said of itself.
 pub struct Remote {
@@ -1612,7 +1619,7 @@ pub struct Remote {
     pending_files: Vec<String>,
     /// All Projects can open a workspace before the first snapshot or
     /// frame tells this client which route it is drawing.
-    pending_compass: Option<PathBuf>,
+    pending_compass: Option<CompassOpen>,
     /// What the window shows over the workspace while it can't reach its server.
     notice: Option<Notice>,
     notice_actions: Cell<NoticeActions>,
@@ -1958,7 +1965,7 @@ impl Remote {
     }
 
     fn open_pending_compass(&mut self, waited: bool) {
-        let Some(root) = self.pending_compass.as_deref() else {
+        let Some(CompassOpen { root, preview }) = &self.pending_compass else {
             return;
         };
         if self.ended() {
@@ -1973,26 +1980,15 @@ impl Remote {
                 self.pending_compass = None;
                 return;
             }
-            let Some(compass) = &state.replica.compass else {
-                return;
-            };
-            if !compass.shown.tracked.iter().any(|t| t.folder == root) {
-                state.window.said = Some(
-                    if compass.shown.too_large {
-                        "Too much Compass data to open this project"
-                    } else {
-                        "This project is no longer tracked"
-                    }
-                    .into(),
-                );
-                self.pending_compass = None;
-                self.changed = true;
+            if state.replica.compass.is_none() {
                 return;
             }
-            let out =
-                state
-                    .window
-                    .open_project_compass(&mut state.replica, root, self.measure.as_ref());
+            let out = state.window.open_project_compass(
+                &mut state.replica,
+                root,
+                *preview,
+                self.measure.as_ref(),
+            );
             self.pending_compass = None;
             self.state_out(out);
             self.changed = true;
@@ -3963,7 +3959,7 @@ mod tests {
         let remote = Remote::over(client, root.clone(), display, None);
         OFFER_STATE.with(|offer| offer.set(false));
         let mut space = Space::Remote(Box::new(remote));
-        space.open_project_compass(root.clone());
+        space.open_project_compass(root.clone(), false);
         intervene(&mut space);
         core.connect(server).unwrap();
         let deadline = Instant::now() + Duration::from_secs(10);

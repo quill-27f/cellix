@@ -6218,6 +6218,47 @@ fn machine_memory_tip_fits_the_measured_words_and_rounds_its_corners() {
 }
 
 #[test]
+fn compass_previews_only_the_workspace_listed_for_the_press() {
+    use cellix_wire::compass::Press;
+    let mut f = fixture("open document");
+    f.replica.minor = cellix_wire::compass::SIDEBAR_SINCE;
+    let (shown, root) = crate::compass::tests::shown();
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let other = root.join("other");
+    let out = f
+        .window
+        .open_project_compass(&mut f.replica, &other, true, &CellMeasure);
+    assert!(out.is_empty() && !f.window.compass.is_open());
+    assert_eq!(
+        f.window.said.as_deref(),
+        Some("This workspace is no longer listed")
+    );
+
+    // Even if tracking changed while the window opened, the listed
+    // workspace's preview stays a preview.
+    f.sent.clear();
+    let out = f
+        .window
+        .open_project_compass(&mut f.replica, &root, true, &CellMeasure);
+    f.take(out);
+    assert!(f.window.compass.page.as_ref().unwrap().brief.preview);
+    let presses: Vec<_> = f
+        .acts()
+        .into_iter()
+        .filter_map(|a| match &a.action {
+            Action::Compass(press) => Some(press),
+            _ => None,
+        })
+        .collect();
+    assert!(presses.iter().any(|p| matches!(p, Press::Preview { .. })));
+    assert!(
+        !presses
+            .iter()
+            .any(|p| matches!(p, Press::Track { .. } | Press::TrackFolder(_)))
+    );
+}
+
+#[test]
 fn compass_scrolls_by_the_displays_lines_for_each_notch_in_a_packet() {
     let mut f = fixture("open document");
     let (shown, _) = crate::compass::tests::shown();
@@ -6523,7 +6564,7 @@ fn the_briefs_main_give_names_the_tab_painted_or_opens_its_menu() {
     f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
     let out = f
         .window
-        .open_project_compass(&mut f.replica, &root, &CellMeasure);
+        .open_project_compass(&mut f.replica, &root, false, &CellMeasure);
     f.take(out);
     f.draw();
     let give = |f: &mut Fixture| {

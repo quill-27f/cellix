@@ -202,20 +202,34 @@ impl Window {
             && replica.minor >= cellix_wire::compass::SIDEBAR_SINCE
     }
 
-    /// The project chosen above the workspaces opens in its own window.
+    /// Keep the offer made on All projects. A preview is for the listed
+    /// workspace itself. A tracked row may never fall back to a preview.
     pub fn open_project_compass(
         &mut self,
         replica: &mut Replica,
         root: &std::path::Path,
+        preview: bool,
         measure: &dyn Measure,
     ) -> Vec<Out> {
         let Some(c) = replica.compass.as_ref() else {
             return Vec::new();
         };
-        let hit = if let Some(t) = c.tracked(root) {
-            Pressed::Open(t.folder.clone(), View::Brief, None)
-        } else if here(c) == root {
-            Pressed::PreviewBrief
+        if c.shown.too_large {
+            self.said = Some("Too much Compass data to open this project".into());
+            return Vec::new();
+        }
+        let hit = if preview {
+            if c.shown
+                .folders
+                .first()
+                .is_none_or(|(folder, _)| folder != root)
+            {
+                self.said = Some("This workspace is no longer listed".into());
+                return Vec::new();
+            }
+            Pressed::PreviewBrief(root.to_path_buf())
+        } else if c.shown.tracked.iter().any(|t| t.folder == root) {
+            Pressed::Open(root.to_path_buf(), View::Brief, None)
         } else {
             self.said = Some("This project is no longer tracked".into());
             return Vec::new();
@@ -679,7 +693,7 @@ impl Window {
         {
             page.brief.typing = false;
         }
-        if matches!(hit, Pressed::Open(..) | Pressed::PreviewBrief) && self.compact() {
+        if matches!(hit, Pressed::Open(..) | Pressed::PreviewBrief(_)) && self.compact() {
             self.sidebar_drawer = false;
         }
         if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE {

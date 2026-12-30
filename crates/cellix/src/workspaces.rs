@@ -4012,14 +4012,15 @@ impl Workspaces {
     /// layer's; tracking and the rest are Compass's, as the workspace in front has it.
     fn layer_compass(&mut self, hit: crate::compass_view::Hit) {
         use crate::compass_view::Hit as CompassHit;
+        let preview = matches!(hit, CompassHit::PreviewBrief(_));
         match hit {
-            CompassHit::Open(root, ..) => {
+            CompassHit::Open(root, ..) | CompassHit::PreviewBrief(root) => {
                 self.layer = None;
                 // Desktop owns the workspace list. Show the selected tracked
                 // project's existing Compass brief without opening a second
                 // hidden workspace inside this PTY.
                 if self.space().desktop() {
-                    self.space_mut().open_project_compass(root);
+                    self.space_mut().open_project_compass(root, preview);
                     return;
                 }
                 let found = self.find(&root).or_else(|| {
@@ -4035,7 +4036,7 @@ impl Workspaces {
                     None => self.open(root.clone()),
                 };
                 self.switch(at);
-                self.list[at].space.open_project_compass(root);
+                self.list[at].space.open_project_compass(root, preview);
             }
             CompassHit::Manage => {
                 if let Some(layer) = &mut self.layer {
