@@ -663,9 +663,21 @@ fn an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you() {
 /// 0.36.0).
 #[test]
 fn compass_counts_what_needs_you_as_the_bar_does() {
+    check_compass_counts_what_needs_you_as_the_bar_does(false);
+}
+
+#[test]
+fn state_compass_counts_what_needs_you_as_the_bar_does() {
+    check_compass_counts_what_needs_you_as_the_bar_does(true);
+}
+
+fn check_compass_counts_what_needs_you_as_the_bar_does(state_window: bool) {
     let dir = project();
     agent_note(dir.path(), "Sync goes over HTTP");
     let mut app = App::new(dir.path().to_path_buf(), (160, 50));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     until(&mut app, "showed the note", |t| {
         t.contains("Yes, record it")
@@ -683,6 +695,17 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
     catch_ups.runs.clear();
     catch_ups.later = None;
     catch_ups.worth = true;
+    // Give the link its next reading without polling the synthetic second
+    // project away.
+    if state_window {
+        // The frame below sets its page's previous look to zero. A state
+        // window takes that value from the reading when it opens the page.
+        app.compass.tracking.look(&app.compass.projects[0].root, 0);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !foot(&screen(&app)).contains("2 need you") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     let grid = screen(&app);
     assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
     let (_, heading_at) = place(&grid, "NEEDS YOU", false);
@@ -726,7 +749,11 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
     if let Some(page) = &mut app.compass_page {
         page.seen_before.insert(root, Some(0));
     }
-    app.view.show_sidebar = false;
+    if state_window {
+        app.run(Command::ToggleSidebar);
+    } else {
+        app.view.show_sidebar = false;
+    }
     // Drawn as it is: a poll could read the projects again, without the one made up here.
     let grid = screen(&app);
     // The paragraph's lines as one, without the marks the grid's text has at rows' starts.
@@ -741,7 +768,11 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
         "{flat}"
     );
     assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
-    app.view.show_sidebar = true;
+    if state_window {
+        app.run(Command::ToggleSidebar);
+    } else {
+        app.view.show_sidebar = true;
+    }
     let text = screen(&app).text();
     assert!(text.contains("Since you last looked"), "{text}");
     assert!(!text.contains("here needs you"), "{text}");
@@ -4298,6 +4329,15 @@ fn compass_previews_an_existing_study_and_switches_baselines_without_tracking() 
 
 #[test]
 fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
+    check_compass_previews_and_refreshes_an_untracked_brief_without_enrollment(false);
+}
+
+#[test]
+fn state_compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
+    check_compass_previews_and_refreshes_an_untracked_brief_without_enrollment(true);
+}
+
+fn check_compass_previews_and_refreshes_an_untracked_brief_without_enrollment(state_window: bool) {
     use crate::compass_view::{BriefAction, Hit};
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
@@ -4305,6 +4345,9 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
         crate::harness::preview("Check the first signal", &["engineering"], &[], None).unwrap();
     crate::harness::save(&root, &proposal).unwrap();
     let mut app = App::new(root.clone(), (160, 50));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::ShowCompass);
     let grid = screen(&app);
     click(&mut app, place(&grid, "Preview project brief", false));
@@ -4339,14 +4382,18 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
         .clone();
     app.use_compass_hit(Hit::BriefAction(rec.clone(), BriefAction::Request));
     assert!(app.compass.brief_busy.is_none());
-    let (more, _) = app
-        .compass_page_spots()
-        .0
-        .into_iter()
-        .find(|(_, hit)| hit == &Hit::BriefExpand(rec.clone()))
-        .expect("its More");
-    assert!(grid.row_text(more.y).contains("More"), "{}", grid.text());
-    click(&mut app, (more.x + 1, more.y));
+    if state_window {
+        click(&mut app, place(&grid, "More", false));
+    } else {
+        let (more, _) = app
+            .compass_page_spots()
+            .0
+            .into_iter()
+            .find(|(_, hit)| hit == &Hit::BriefExpand(rec.clone()))
+            .expect("its More");
+        assert!(grid.row_text(more.y).contains("More"), "{}", grid.text());
+        click(&mut app, (more.x + 1, more.y));
+    }
     assert!(screen(&app).text().contains("Acceptance criteria"));
     proposal.contract.objective = "Check the second signal".into();
     fs::write(
@@ -4367,8 +4414,14 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     click(&mut app, place(&grid, "Sources (", false));
     let grid = screen(&app);
     click(&mut app, place(&grid, "harness.json", true));
+    let active = if state_window {
+        let id = app.route.window(|w| w.active()).flatten().unwrap();
+        app.editors.iter().position(|e| e.object == id).unwrap()
+    } else {
+        app.active()
+    };
     assert!(
-        app.editors[app.active()]
+        app.editors[active]
             .buffer
             .path()
             .unwrap()
@@ -4652,11 +4705,8 @@ fn check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(
         t.contains("Claude Code is writing the summary")
     });
     assert!(!grid.text().contains("Write summary"), "{}", grid.text());
-    if state_window {
-        assert!(!grid.text().contains("Write summary"));
-    } else {
-        app.use_compass_hit(crate::compass_view::Hit::BriefWrite);
-    }
+    // Even a duplicate request reaching the server must not start another agent.
+    app.use_compass_hit(crate::compass_view::Hit::BriefWrite);
     assert!(app.member_index("brief-2").is_none(), "started twice");
     let requests = model::load(dir.path())
         .into_iter()
@@ -5509,12 +5559,10 @@ fn check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(state_window
 
     let dir = research_project();
     let mut app = App::new(dir.path().to_path_buf(), (170, 70));
-    {
-        if state_window {
-            app.route.set(true);
-        }
-        track_research(&mut app)
-    };
+    if state_window {
+        app.route.set(true);
+    }
+    track_research(&mut app);
     open_research(&mut app);
     let root = app.workspace.root().to_path_buf();
     let page = if state_window {
@@ -5555,6 +5603,27 @@ fn check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(state_window
         );
         [side, whole, all]
     };
+    if state_window {
+        // The same unwrapped reading is laid out at each width, including
+        // controls that wrap or move below the fold on a narrow page.
+        for width in [40, 88] {
+            let draw = |source: &dyn Source| {
+                let area = Rect::new(0, 0, width, 70);
+                let mut grid = Grid::new(width, 70, app.background());
+                let (hits, rows) = crate::compass_view::page(
+                    Some(&mut grid),
+                    area,
+                    (source, &page, &root, false),
+                    (None, &app.view.theme, &*app.view.measure),
+                );
+                (grid, hits, rows)
+            };
+            assert!(
+                draw(&app.compass) == draw(&replica),
+                "different page at {width} columns"
+            );
+        }
+    }
     let own = surfaces(&app.compass);
     for (grid, words) in own
         .iter()

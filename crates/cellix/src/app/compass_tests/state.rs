@@ -310,9 +310,12 @@ fn state_compass_opens_a_projects_map_from_its_row_and_shows_the_mark_pressed() 
 
 #[test]
 fn state_compass_opens_the_notification_in_its_workspace() {
-    let (_dir, mut spaces) = tracked((170, 50));
+    use cellix_agent::{AgentEvent, AgentState, Request};
+    let (dir, mut spaces) = tracked((170, 50));
     let grid = window_screen(&spaces);
     let y = spaces.app().size().1 - 1;
+    assert!(grid.row_text(y).contains("1 needs you"));
+    assert_eq!(crate::inbox::count(&spaces.app().inbox_listed()), 1);
     let (at, _) = place(&grid, "◬", true);
     assert_eq!(
         spaces.app().route.window(|w| w.foot_at(at, y)),
@@ -328,15 +331,57 @@ fn state_compass_opens_the_notification_in_its_workspace() {
     let grid = window_until(&mut spaces, "showed the notification", |t| {
         t.contains("claude noted, for your yes")
     });
-    press(
-        &mut spaces,
-        place(&grid, "claude noted, for your yes", false),
+    for text in [
+        "Needs you 1",
+        "NEEDS YOU",
+        &dir.path().file_name().unwrap().to_string_lossy(),
+    ] {
+        assert!(grid.text().contains(text), "{}", grid.text());
+    }
+    let (x, row) = place(&grid, "claude noted, for your yes", false);
+    spaces.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::Move,
+        x,
+        y: row,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(row) + 0.5,
+        mods: Mods::default(),
+    }));
+    let lit = window_screen(&spaces).row_text(row);
+    assert!(
+        lit.contains("Open in Compass") && !lit.contains('×'),
+        "{lit}"
     );
+    press(&mut spaces, (x, row));
     assert!(spaces.layer.is_none());
     window_until(&mut spaces, "opened its Brief", |t| {
         t.contains("Project brief")
     });
     assert!(page(spaces.app()).project.is_some());
+
+    // An agent asks: the bell counts it with Compass's, and the bar's two items say whose
+    // each is.
+    let app = spaces.app_mut();
+    app.tab_for("Claude Code", "s1");
+    app.serve(Request::Agent(AgentEvent {
+        session: "s1".into(),
+        agent: "Claude Code".into(),
+        state: AgentState::NeedsYou,
+        detail: "Claude Code asks to run cargo publish".into(),
+        folder: "/w".into(),
+        pid: None,
+        transcript: String::new(),
+        name: String::new(),
+        prompt: String::new(),
+        by: None,
+    }));
+    spaces.poll();
+    let grid = window_screen(&spaces);
+    let row = grid.row_text(y);
+    assert!(row.contains("An agent needs you (1)"), "{row}");
+    assert!(row.contains("1 needs you"), "{row}");
+    assert!(row.contains("◬ 2"), "{row}");
+    assert_eq!(crate::inbox::count(&spaces.app().inbox_listed()), 2);
 }
 
 #[test]
