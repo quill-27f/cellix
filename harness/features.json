@@ -29085,5 +29085,12 @@
     "title": "An Explorer drop gives only the named file to the chosen agent, once and without submitting (#134)",
     "test": "a_state_explorer_drop_names_the_file_once_in_the_agent_draft",
     "passes": true
+  },
+  {
+    "id": "machine-mac-resident-ram",
+    "milestone": 17,
+    "title": "Show Mac resident RAM for each process group and compare host totals with btop (#473)",
+    "test": "machine_shows_vitrines_resident_ram_and_the_two_mac_totals_separately",
+    "passes": true
   }
 ]

@@ -1246,8 +1246,8 @@ def workspaces(scratch):
     shoot("381-machine-ended",
           [*seen, build, ["until", "Keep Running"], ["wait", 0.6], yes, ["until", "Ended: "],
            ["wait", 0.6]], CODE_FILE, size="160x48", **stopping())
-    # More than the machine: the charges add up to more than it holds.
-    shoot("381-machine-over", [*command("Show Machine"), ["until", "add up to more than the"], ["wait", 0.8]],
+    # A much larger charge than the resident size, identified separately.
+    shoot("381-machine-over", [*command("Show Machine"), ["until", "footprint"], ["wait", 0.8]],
           CODE_FILE, size="160x48", **machine("over"))
     # The sign on the bar, the page put away, and pointed at.
     put_away = [*seen, ["keys", "\x1b"], ["until", "Memory sh"], ["wait", 0.6]]

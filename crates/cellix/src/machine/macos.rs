@@ -223,12 +223,18 @@ pub fn totals() -> Totals {
     let page = value::<u64>(c"hw.pagesize");
     // As Activity Monitor counts what's used: what programs hold and can't be let go of, what's
     // the system's own and what's compressed. All else is free or a cache of files.
-    let used = counters::<libc::vm_statistics64>(libc::HOST_VM_INFO64)
+    let ram = counters::<libc::vm_statistics64>(libc::HOST_VM_INFO64)
         .zip(page)
         .map(|(vm, page)| {
             let held = vm.internal_page_count.saturating_sub(vm.purgeable_count);
             let pages = [held, vm.wire_count, vm.compressor_page_count];
-            pages.into_iter().map(u64::from).sum::<u64>() * page
+            let used = pages.into_iter().map(u64::from).sum::<u64>() * page;
+            let info = super::MacRam {
+                active_wired: (u64::from(vm.active_count) + u64::from(vm.wire_count)) * page,
+                free: u64::from(vm.free_count) * page,
+                compressed: u64::from(vm.compressor_page_count) * page,
+            };
+            (used, info)
         });
     let mut loads = [0f64; 3];
     // SAFETY: it writes at most the three it's told there's room for.
@@ -238,7 +244,10 @@ pub fn totals() -> Totals {
         ticks,
         load1: (said >= 1).then_some(loads[0]),
         memory_total: total,
-        memory_free: total.zip(used).map(|(all, used)| all.saturating_sub(used)),
+        memory_free: total
+            .zip(ram)
+            .map(|(all, (used, _))| all.saturating_sub(used)),
+        mac_ram: ram.map(|(_, info)| info),
         swap_used: value::<libc::xsw_usage>(c"vm.swapusage").map(|swap| swap.xsu_used),
         pressure: match value::<u32>(c"kern.memorystatus_vm_pressure_level") {
             Some(1) => Some(Pressure::Normal),

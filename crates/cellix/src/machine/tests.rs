@@ -802,6 +802,16 @@ fn the_rest_is_known_whatever_the_workspaces_come_to() {
     roots.procs.insert(60, hidden);
     let rest = read(ours, &roots).elsewhere;
     assert_eq!((rest.memory, rest.unknown), (Some(MIB), 1));
+    assert_eq!(
+        rest.ram(),
+        Some(MIB / 4),
+        "readable RSS stays a lower bound"
+    );
+    assert_eq!(
+        rest.in_memory(),
+        None,
+        "no exact footprint for a partial row"
+    );
 
     let load = much.workspaces[0].load;
     assert_eq!(load.resident, load.memory.map(|memory| memory / 4));

@@ -3850,11 +3850,47 @@
   "cells-36-hover-accept": {
     "'[Keep]' above a line": 6
   },
+  "cells-381-machine": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-calm": {
+    "'1.2 GB' left of a line": 4,
+    "'1.2 GB' right of a line": 2,
+    "'1.8 GB' right of a line": 2,
+    "'2 more' left of a line": 3,
+    "'2 more' right of a line": 1,
+    "'lantern' right of a line": 0
+  },
+  "cells-381-machine-over": {
+    "'0.9 GB' right of a line": 2,
+    "'1.4 GB' right of a line": 2,
+    "'2 more' right of a line": 2,
+    "'2.7 GB' right of a line": 2,
+    "'[Stop…]' left of a line": 7,
+    "'cargo test' right of a line": 1,
+    "'paper-mill' right of a line": 2
+  },
   "cells-39-hover-agents": {
     "'1 Pick an agent under Start. It runs h' left of a line": 4,
     "'23▎' left of a line": 4,
     "'24▎/// Returned when the queue is full.' left of a line": 4,
     "'25▎pub struct Full;' left of a line": 4
+  },
+  "cells-390-machine-whole": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-390-machine-whole-cpu": {
+    "'2%' right of a line": 2,
+    "'3%' right of a line": 2,
+    "'[Stop…]' left of a line": 7,
+    "'kite' left of a line": 3,
+    "'kite' right of a line": 2
+  },
+  "cells-390-machine-whole-light": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-390-machine-whole-narrow": {
+    "'cargo test' right of a line": 1
   },
   "cells-44-note": {
     "'The weights come from a softmax over similarity scores:' above a line": 6

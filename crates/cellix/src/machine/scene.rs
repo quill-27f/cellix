@@ -121,6 +121,7 @@ fn busy(name: &str) -> Busy {
             memory_free: Some(gib(4.5)),
             swap_used: Some(gib(3.2)),
             disk_free: Some(gib(44.0)),
+            mac_ram: None,
             short: true,
         },
         workspaces: vec![
@@ -199,6 +200,11 @@ fn busy(name: &str) -> Busy {
             claude.jobs[0].load.resident = Some(gib(2.7));
             busy.elsewhere.memory = None;
             busy.memory_is = MemoryIs::Footprint;
+            busy.machine.mac_ram = Some(super::MacRam {
+                active_wired: gib(16.0),
+                free: gib(1.0),
+                compressed: gib(9.0),
+            });
         }
         // All of the machine (#390): a Linux box large enough to say its name and one that
         // isn't, sessions in no workspace, and programs whose memory wasn't read.
@@ -221,6 +227,16 @@ fn busy(name: &str) -> Busy {
                 load: load(0.4, 0.0),
                 ..Unplaced::default()
             });
+            // The Linux box's macOS charge can exceed even the
+            // machine's used RAM. Its process is much smaller in RSS.
+            busy.memory_is = MemoryIs::Footprint;
+            busy.machine.mac_ram = Some(super::MacRam {
+                active_wired: gib(13.4),
+                free: gib(2.6),
+                compressed: gib(6.5),
+            });
+            busy.boxes[0].load.memory = Some(gib(26.5));
+            busy.boxes[0].load.resident = Some(gib(6.7));
             busy.elsewhere = Load {
                 unknown: 198,
                 // 58% the workspaces', 4% the boxes', and the rest of the machine's 64%.

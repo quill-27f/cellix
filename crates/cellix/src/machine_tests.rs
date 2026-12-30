@@ -94,6 +94,7 @@ fn short() -> Busy {
             memory_free: Some(gib(4.5)),
             swap_used: Some(gib(3.2)),
             disk_free: Some(gib(44.0)),
+            mac_ram: None,
             short: true,
         },
         workspaces: vec![
@@ -2023,6 +2024,82 @@ fn a_machine_page_drops_old_numbers_when_no_reading_comes() {
 }
 
 #[test]
+fn machine_shows_vitrines_resident_ram_and_the_two_mac_totals_separately() {
+    use crate::machine::{BoxKind, LinuxBox, MacRam};
+    use cellix_components::machine_page::{Page, areas, cells};
+    let mut busy = calm();
+    busy.workspaces.clear();
+    busy.machine.memory_free = Some(gib(6.3));
+    busy.machine.mac_ram = Some(MacRam {
+        active_wired: gib(13.4),
+        free: gib(2.6),
+        compressed: gib(6.5),
+    });
+    busy.memory_is = MemoryIs::Footprint;
+    busy.boxes = vec![LinuxBox {
+        id: ProcId {
+            pid: 40,
+            started: 1,
+        },
+        kind: BoxKind::Vitrine,
+        tie: None,
+        load: Load {
+            resident: Some(gib(6.7)),
+            ..load(26.5, 2.0)
+        },
+    }];
+    busy.elsewhere = Load {
+        resident: Some(gib(9.8)),
+        unknown: 208,
+        ..load(20.0, 14.0)
+    };
+    let mut page = Page::default();
+    page.take(busy.clone(), false, std::time::Instant::now());
+    let (whole, chart) = areas(&page, &busy).unwrap();
+    let vm = chart.iter().find(|a| a.name == "Vitrine").unwrap();
+    assert_eq!(vm.value, gib(6.7) as f64);
+    assert_eq!(whole, (gib(6.7) + gib(9.8)) as f64);
+    assert_eq!(vm.said, "6.7 GB");
+    let row_of = |name: &str| page.lines().iter().find(|line| line.name == name).unwrap();
+    assert_eq!(cells(row_of("Vitrine"), 10, false).0, "6.7 GB");
+    assert_eq!(
+        cells(row_of("Everything else"), 10, false).0,
+        "at least 9.8 GB"
+    );
+    let (_dir, mut spaces) = window(170);
+    spaces.machine_read(busy);
+    let text = screen(&spaces).text();
+    for words in [
+        "25.7 GB used",
+        "6.3 GB free or cached",
+        "13.4 GB used (active + wired)",
+        "18.6 GB available",
+        "2.6 GB free",
+        "26.5 GB footprint",
+        "host RAM",
+    ] {
+        assert!(text.contains(words), "missing {words} in {text}");
+    }
+    assert!(!text.contains("add up to more"), "{text}");
+}
+
+#[test]
+fn machine_orders_workspaces_and_jobs_by_resident_ram_even_when_footprints_disagree() {
+    use cellix_components::machine_page::{Page, most};
+    let mut busy = short();
+    busy.memory_is = MemoryIs::Footprint;
+    let harbor = &mut busy.workspaces[1];
+    harbor.load.resident = Some(gib(3.0));
+    harbor.sessions[0].jobs[0].load.resident = Some(gib(0.5));
+    assert_eq!(most(&busy).unwrap().2.words, "language server");
+    let mut page = Page::default();
+    page.take(busy, false, std::time::Instant::now());
+    assert_eq!(page.lines()[0].name, "lantern");
+    page.order_by(true);
+    assert_eq!(page.lines()[0].name, "harbor");
+}
+
+#[test]
 fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     let (_dir, mut spaces) = window(170);
     let mut busy = short();
@@ -2043,9 +2120,11 @@ fn a_machine_charged_over_its_size_says_so_and_what_is_in_memory() {
     let rest = grid.row_text(row(&spaces, "Everything else"));
     assert!(rest.contains("not known"), "{rest}");
     let job = grid.row_text(row(&spaces, "cargo test"));
-    assert!(job.contains("2.7 GB of it in memory now"), "{job}");
-    assert!(job.contains("23.9 GB"), "{job}");
-    let most = "23.9 GB, 2.7 GB of it in memory now";
+    assert!(
+        job.contains("23.9 GB footprint") && job.contains("2.7 GB"),
+        "{job}"
+    );
+    let most = "2.7 GB, 23.9 GB footprint";
     assert!(text.contains(most), "{text}");
     spaces.machine_read(linux);
     let text = screen(&spaces).text();
@@ -2067,10 +2146,13 @@ fn a_machine_row_that_is_a_part_says_no_exact_amount_in_memory() {
     spaces.machine_read(busy);
     let grid = screen(&spaces);
     let place = grid.row_text(row(&spaces, "harbor"));
-    assert!(place.contains("at least 29 GB"), "{place}");
-    assert!(!place.contains("in memory now"), "{place}");
+    assert!(place.contains("at least 3.4 GB"), "{place}");
+    assert!(!place.contains("footprint"), "{place}");
     let job = grid.row_text(row(&spaces, "cargo test"));
-    assert!(job.contains("2.7 GB of it in memory now"), "{job}");
+    assert!(
+        job.contains("23.9 GB footprint") && job.contains("2.7 GB"),
+        "{job}"
+    );
 }
 
 /// Machine opened, with its rows read.

@@ -23,9 +23,8 @@ pub struct Load {
     pub cpu: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<u64>,
-    /// How much they have in memory at this moment, where the system charges them with more than
-    /// that (`MemoryIs::Footprint`): the rest is compressed or in swap. What they share is in it
-    /// for each, so it's said only by `in_memory`. None where any of them doesn't say.
+    /// Resident bytes on macOS, including shared pages. A process footprint
+    /// and its resident size are separate measurements, neither bounds the other.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resident: Option<u64>,
     /// How many of them the system didn't say the memory of: with any, `memory` is a part.
@@ -36,6 +35,12 @@ pub struct Load {
 }
 
 impl Load {
+    /// Use the resident count for the whole page, including its ranking.
+    /// On Linux memory already holds RSS. Older readings may only have that field.
+    pub fn ram(&self) -> Option<u64> {
+        self.resident.or(self.memory)
+    }
+
     /// What's in memory now of `memory`, where that's less than half of it: far enough from it
     /// to be said beside it.
     pub fn in_memory(&self) -> Option<u64> {
@@ -157,6 +162,16 @@ pub struct Machine {
     /// Memory is running short, by the reader's one rule: as two readings in a row say, or the
     /// first a page shows.
     pub short: bool,
+    /// Additional host counters sampled together on macOS.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mac_ram: Option<MacRam>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MacRam {
+    pub active_wired: u64,
+    pub free: u64,
+    pub compressed: u64,
 }
 
 /// What a process's memory is a count of, which differs by system.
@@ -356,6 +371,7 @@ mod tests {
                 swap_used: Some(0),
                 disk_free: Some(44 << 30),
                 short: true,
+                mac_ram: None,
             },
             memory_is: MemoryIs::Footprint,
             workspaces: vec![Workspace {

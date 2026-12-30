@@ -8961,10 +8961,8 @@ couldn't be read, it can't be told whose it is. All others are Everything else.
 - What's known of a process is kept till a list of all processes lacks it, or its number is
   another's. One that couldn't be read is still there. One that can never be read, as a hidden one
   on Linux, keeps nothing of those that are gone.
-- Everything else has the memory its own processes are charged with, added up as a workspace's is.
-  What's in use less all of Cellix's would be wrong: macOS charges a process with what it has
-  compressed or in swap too, and on Linux what's shared is counted in each, so Cellix's alone can
-  come to more than is in use. Its CPU is what's left of the machine's, so programs that ran only a
+- Everything else adds up resident memory for its own readable processes. Shared pages count
+  once per process, so the sum can exceed physical RAM. Unreadable processes leave a lower bound. Its CPU is what's left of the machine's, so programs that ran only a
   moment are in it, whoever's they were. It isn't known where something couldn't be read, nor where
   the two, read a moment apart, don't fit.
 
@@ -8983,8 +8981,16 @@ machine by name (`vitrine inspect --json`, which only reads, 3 s at most), once 
 bookmark spells it, its user too, each time the page is opened, and only where a Vitrine box shows.
 No name is proof. Open on its row brings its tab forward; a press on the row picks it.
 
-A load also has what's in memory at this moment
-(`resident`, on macOS), which the page says beside the charge where it's less than half of it (`Load::in_memory`).
+The Machine page ranks processes, draws areas and reports memory by resident bytes. On macOS
+the reader gives both RSS (`resident`) and the macOS footprint (`memory`), which can include
+compressed or swapped memory. A much larger footprint is shown separately. The chart compares
+shares of measured RSS alone because shared pages can appear in more than one process. A
+Linux box shows its host process here. The guest has its own counters.
+
+The Mac headline counts non-purgeable internal pages, wired pages and the compressor.
+Alongside it, btop's view counts active and wired pages, with available equal to total less
+those pages. Free pages are reported separately. Both calculations use the same sample.
+The memory pressure warning and job admission keep their existing rules.
 All hosts and servers are asked side by side, a host given half a second and a server at most two
 halves, one for what it says and one for who it is. Cellix ends nothing
 by itself.

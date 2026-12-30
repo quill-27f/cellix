@@ -135,6 +135,7 @@ pub fn totals() -> Totals {
         memory_free,
         swap_used: (of("SwapTotal").zip(of("SwapFree")))
             .map(|(all, free)| all.saturating_sub(free)),
+        mac_ram: None,
         pressure: None,
     }
 }

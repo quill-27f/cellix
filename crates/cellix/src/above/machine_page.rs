@@ -83,6 +83,10 @@ pub(super) fn draw(
     ink.words((after, 0), &what, (quiet, false, 100), right);
     let mut r = 2;
     r = headline(ink, (x, r, right), busy, narrow);
+    if let Some(detail) = model::ram_detail(busy, narrow) {
+        ink.words((x, r), &detail, (quiet, false, NOTE), right);
+        r += 1;
+    }
     r += 1;
     // Narrow, the switch stands alone: the chart needs no title of its own there.
     let mut after_title = x;
@@ -275,7 +279,15 @@ fn picture(
         ink.ground = fill
             .filter(|_| area.look == Look::Workspace)
             .unwrap_or(ground);
-        let start = at + inset;
+        // Preserve labels that need the full width of a narrow cell
+        // area, and leave one blank cell at each edge wherever they fit.
+        let pad = cells
+            && (!named || ink.measure.width(name, font(100, true)) + 2.0 <= room)
+            && more.is_none_or(|word| ink.measure.width(word, font(100, true)) + 2.0 <= room)
+            && figure
+                .iter()
+                .all(|word| ink.measure.width(word, font(NOTE, false)) + 2.0 <= room);
+        let start = at + if pad { 1.0 } else { inset };
         let cell = start.ceil() as u16;
         let color = match area.look {
             Look::Workspace | Look::Box => theme.text.fg,
@@ -437,14 +449,16 @@ fn parts_of(
             ink.panel((at, wide), (f32::from(r), to), (14, Some(fill), border));
         }
         let room = wide - inset * 2.0;
-        let start = at + inset;
+        let name_width = ink.measure.width(&part.name, font(NOTE, part.hot));
+        let note_width = ink.measure.width(&part.note, font(NOTE, false));
+        let pad = cells && name_width.max(note_width) + 2.0 <= room;
+        let start = at + if pad { 1.0 } else { inset };
         let cell = start.ceil() as u16;
         let back = ink.ground;
         ink.ground = fill;
         let fits = |words: &str| ink.measure.width(words, font(NOTE, false)) <= room;
         // The hot one's name is measured in the face it's drawn in.
-        let name = ink.measure.width(&part.name, font(NOTE, part.hot));
-        if !part.name.is_empty() && name <= room {
+        if !part.name.is_empty() && name_width <= room {
             let strong = part.hot;
             ink.words_at(
                 (start, cell, r),

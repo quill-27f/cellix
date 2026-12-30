@@ -11352,3 +11352,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - A state window drops a workspace file on the chosen agent tab or body. Wire 1.106 confirms receipt before reporting success. A changed cell or window size cancels the drag. Older servers get no drop. Preserve line breaks in names in ACP and document pastes including CRLF files. Terminals still refuse control characters.
 - The App tests used the frame window’s private drag state and clipboard focus. Now exercise the rendered rows, window status and real clipboard routing on state too. Seven focused tests on both routes, the wire sample, Clippy and six final tour captures passed. UI review found only a known attachment fill.
 - Windows and verification passed on part 6 (4,123 features). Run both here. The state ACP group reached 112 of 122. Keep #470 open for covered and cramped cards, commands and notifications. Address the reported Machine memory discrepancy next.
+
+## 2026-12-30 · Show what the Mac actually has resident (#473)
+
+- The Machine chart, list, workspace ranking and biggest job now use resident RAM. Large macOS footprints appear separately. A second host total uses btop 1.4.8’s calculation on the same sample. Pressure checks are unchanged. Linux guest usage remains separate (#390).
+- Live Vitrine RSS matched ps at 7.127 GiB. Active plus wired matched vm_stat at 16.349 GiB. Updated two tests that expected the footprint as the primary number. 118 App and reader tests and 25 component checks passed. UI review caught child tiles spilling into the next workspace when their sum exceeded the parent. Bounded them and retook both tiers and Desktop on Linux. Reviewed 17 cell labels against tile fills and five Stop button edges. All were legible.
+- Windows compilation and verification passed on #470 part 7 (4,124 features). Run both here. Resume #470 with 112 of 122 state ACP checks passing. Keep state opt-in.

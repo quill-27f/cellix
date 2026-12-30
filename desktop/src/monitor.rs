@@ -505,6 +505,9 @@ fn draw(ui: &mut Ui, monitor: &mut Monitor) -> Option<Act> {
             }
         });
     });
+    if let Some(detail) = model::ram_detail(&busy, narrow) {
+        ui.add(egui::Label::new(egui::RichText::new(detail).color(weak)).truncate());
+    }
     let line = vec2(ui.available_width(), ROW);
     ui.allocate_ui_with_layout(line, across, |ui| {
         ui.set_min_size(line);

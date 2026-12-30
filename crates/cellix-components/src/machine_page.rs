@@ -94,6 +94,26 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
         (Some(free), false) => format!("{lead}. {free}."),
         (None, _) => lead.to_string(),
     };
+    let said = match (machine.mac_ram, machine.memory_total, machine.memory_free) {
+        (Some(ram), Some(total), Some(left)) => {
+            let lead = if machine.short {
+                "Memory is running short"
+            } else {
+                "Mac RAM"
+            };
+            let used = size(total.saturating_sub(left));
+            if narrow {
+                format!("{lead} · {used} used · {} free or cached", size(left))
+            } else {
+                format!(
+                    "{lead} · {used} used ({} compressed) · {} free or cached",
+                    size(ram.compressed),
+                    size(left)
+                )
+            }
+        }
+        _ => said,
+    };
     let found = most(busy).filter(|_| machine.short);
     let folder = |at: usize| &busy.workspaces[at].folder;
     let most_short = found.as_ref().map(|(at, _, job)| {
@@ -117,7 +137,7 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
                 },
                 job.words,
                 name_of(folder(*at)),
-                in_memory_words(job.load).map_or_else(
+                footprint(job.load).map_or_else(
                     || memory_said(job.load, false),
                     |now| format!("{}, {now}", memory_said(job.load, false)),
                 ),
@@ -126,6 +146,20 @@ pub fn headline(busy: &Busy, narrow: bool) -> Headline {
         holder: found
             .map(|(at, held, _)| (held.name.clone(), folder(at).clone(), held.socket.clone())),
     }
+}
+
+/// macOS btop counts active and wired pages, so its available figure
+/// differs from both unused pages and the system-wide estimate above.
+pub fn ram_detail(busy: &Busy, narrow: bool) -> Option<String> {
+    let ram = busy.machine.mac_ram?;
+    let used = size(ram.active_wired);
+    let available = size(busy.machine.memory_total?.saturating_sub(ram.active_wired));
+    let free = size(ram.free);
+    Some(if narrow {
+        format!("btop · {used} used · {available} available · {free} free")
+    } else {
+        format!("btop · {used} used (active + wired) · {available} available · {free} free")
+    })
 }
 
 /// The title over the picture.
@@ -159,7 +193,11 @@ pub fn figures(
     match page.by_cpu {
         false => said.push(("CPU", cpu, (!narrow).then_some(true))),
         true => said.push((
-            "Memory free",
+            if machine.mac_ram.is_some() {
+                "Free or cached"
+            } else {
+                "Memory free"
+            },
             machine.memory_free.map_or_else(not, size),
             None,
         )),
@@ -189,7 +227,14 @@ pub fn over(busy: &Busy, narrow: bool) -> Option<String> {
     let boxes = busy.boxes.iter().map(|one| one.load);
     let rest = busy.unplaced.iter().map(|u| u.load);
     let loads = places.chain(boxes).chain(rest).chain([busy.elsewhere]);
-    let held: u64 = loads.filter_map(|load| load.memory).sum();
+    if machine.mac_ram.is_some() {
+        return Some(if narrow {
+            "Resident RAM".into()
+        } else {
+            "Resident RAM on this Mac · shared pages count in each process".into()
+        });
+    }
+    let held: u64 = loads.filter_map(|load| load.ram()).sum();
     let used = total.saturating_sub(free);
     // Sizes said apart can pass what's in use by a rounding.
     (held > used + used / 100).then(|| {
@@ -223,10 +268,10 @@ pub fn shares(whole: f64, areas: &[Area]) -> Vec<f64> {
         .collect()
 }
 
-/// What's in memory now of a charge far over it, as said in view.
-fn in_memory_words(load: Load) -> Option<String> {
-    let bytes = load.in_memory()?;
-    Some(format!("{} of it in memory now", size(bytes)))
+/// Only show the additional macOS charge where it differs materially.
+fn footprint(load: Load) -> Option<String> {
+    load.in_memory()?;
+    Some(format!("{} footprint", size(load.memory?)))
 }
 
 /// What can stand beside a row's name, the fullest first: the drawing says the first that fits
@@ -239,7 +284,7 @@ pub fn notes(line: &Line) -> Vec<String> {
     // A row that may be a part says no exact amount beside its "at least".
     let whole = !line.part && line.load.unknown == 0;
     let memory = (!line.ended && !line.unsure && whole)
-        .then(|| in_memory_words(line.load))
+        .then(|| footprint(line.load))
         .flatten();
     if let (Key::Box(_), Some(memory)) = (&line.key, &memory) {
         return vec![format!("{base} · {memory}"), memory.clone(), base];
@@ -268,7 +313,7 @@ pub fn incomplete(busy: &Busy) -> bool {
 fn unmeasured(busy: &Busy) -> bool {
     let sessions = busy.workspaces.iter().flat_map(|w| &w.sessions);
     let mut jobs = sessions.flat_map(|s| &s.jobs);
-    jobs.any(|job| job.load.memory.is_none() || job.load.unknown > 0)
+    jobs.any(|job| job.load.ram().is_none() || job.load.unknown > 0)
 }
 
 fn at_least(said: String, part: bool) -> String {
@@ -280,7 +325,7 @@ fn at_least(said: String, part: bool) -> String {
 
 /// A load's memory as said: unknown is said so, and a part is "at least".
 fn memory_said(load: Load, part: bool) -> String {
-    match load.memory {
+    match load.ram() {
         None => "not known".to_string(),
         Some(bytes) => at_least(size(bytes), part || load.unknown > 0),
     }
@@ -536,7 +581,7 @@ impl Page {
         let by_cpu = self.by_cpu;
         let size = |w: &Workspace| match by_cpu {
             true => w.load.cpu,
-            false => w.load.memory.map(|m| m as f64),
+            false => w.load.ram().map(|m| m as f64),
         };
         let mut largest: Vec<&Workspace> = busy.workspaces.iter().collect();
         // Unknown last. Alike, as they're given.
@@ -691,7 +736,7 @@ impl Page {
                 ),
             ];
             for (key, name, load) in others {
-                if load.memory.unwrap_or(0) > 0 || load.unknown > 0 {
+                if load.ram().unwrap_or(0) > 0 || load.unknown > 0 {
                     rows.push(Line {
                         key,
                         folder: folder.clone(),
@@ -725,7 +770,11 @@ impl Page {
                 (false, false) => (Icon::ChevronRight, "▸"),
             };
             rows.push(Line {
-                note: "Linux box".to_string(),
+                note: if one.load.resident.is_some() {
+                    "Linux box · host RAM".into()
+                } else {
+                    "Linux box".into()
+                },
                 load: one.load,
                 ..line(Key::Box(one.id), 0, box_name(one), icon)
             });
@@ -1002,7 +1051,7 @@ pub fn size(bytes: u64) -> String {
 
 /// A load's memory: unknown is said so, and a part is "at least".
 pub fn memory_of(load: Load) -> String {
-    match load.memory {
+    match load.ram() {
         None => "not known".to_string(),
         Some(bytes) if load.unknown > 0 => format!("at least {}", size(bytes)),
         Some(bytes) => size(bytes),
@@ -1019,8 +1068,8 @@ pub fn most(busy: &Busy) -> Option<(usize, &Held, &Job)> {
         let sessions = w.sessions.iter();
         sessions.flat_map(move |s| s.jobs.iter().map(move |j| (at, s, j)))
     });
-    jobs.filter(|(.., job)| job.load.memory.is_some())
-        .max_by_key(|(.., job)| job.load.memory)
+    jobs.filter(|(.., job)| job.load.ram().is_some())
+        .max_by_key(|(.., job)| job.load.ram())
 }
 
 /// One area of the picture.
@@ -1083,7 +1132,7 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
     };
     let value = |load: Load| match by_cpu {
         true => load.cpu,
-        false => load.memory.map(|m| m as f64),
+        false => load.ram().map(|m| m as f64),
     };
     let part = |said: String, partial: bool| match partial {
         true => format!("at least {said}"),
@@ -1166,7 +1215,11 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
             count: 1,
         });
     }
+    // A Mac process's RSS can include shared and cached pages. Show
+    // shares of observed RSS alone, never stack them with free RAM.
+    let rss = !by_cpu && machine.mac_ram.is_some();
     let free = match by_cpu {
+        false if rss => None,
         true => machine.cpu.map(|cpu| (whole - cpu).max(0.0)),
         false => machine.memory_free.map(|m| m as f64),
     };
@@ -1189,6 +1242,10 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
             parts: Vec::new(),
             count: 1,
         });
+    }
+    if rss {
+        let measured = held + other.unwrap_or_default();
+        return (measured > 0.0).then_some((measured, areas));
     }
     // What's left of the whole is nobody's: it's drawn as not known.
     let left = whole - held - other.unwrap_or(0.0) - free.unwrap_or(0.0);
@@ -1225,7 +1282,7 @@ pub fn areas(page: &Page, busy: &Busy) -> Option<(f64, Vec<Area>)> {
 fn parts(w: &Workspace, biggest: ProcId, whole: f64, by_cpu: bool, machine: &Machine) -> Vec<Part> {
     let value = |load: Load| match by_cpu {
         true => load.cpu.unwrap_or(0.0),
-        false => load.memory.unwrap_or(0) as f64,
+        false => load.ram().unwrap_or(0) as f64,
     };
     let amount = |value: f64| match by_cpu {
         true => percent(value, machine.cores),
@@ -1429,6 +1486,12 @@ pub fn part_widths(
     across: f32,
     needs: impl Fn(&Part) -> f32,
 ) -> Vec<f32> {
+    // A partial workspace or an older reading can report a smaller
+    // total than its children. Keep their paint and hits inside the group.
+    let whole = whole.max(parts.iter().map(|p| p.value).sum());
+    if whole <= 0.0 || across <= 0.0 {
+        return vec![0.0; parts.len()];
+    }
     let wides: Vec<f32> = (parts.iter())
         .map(|part| across * (part.value / whole) as f32)
         .collect();
@@ -1865,7 +1928,11 @@ mod tests {
                 .map(|(at, value)| part("p", value, at == hot))
                 .collect();
             for needs in [1.0, 40.0, 70.0, 200.0] {
-                ordered(&parts, &part_widths(&parts, 10.1, 101.0, |_| needs));
+                for total in [10.1, 3.4, 0.0] {
+                    let widths = part_widths(&parts, total, 101.0, |_| needs);
+                    ordered(&parts, &widths);
+                    assert!(widths.iter().sum::<f32>() <= 101.001, "{widths:?}");
+                }
             }
         }
     }

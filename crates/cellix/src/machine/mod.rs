@@ -48,8 +48,8 @@ mod words;
 
 pub use boxes::Boxed;
 pub use cellix_components::machine::{
-    BoxKind, Busy, Ends, Held, Job, LinuxBox, Load, Machine, MemoryIs, ProcId, Stop, Unplaced, Why,
-    Workspace,
+    BoxKind, Busy, Ends, Held, Job, LinuxBox, Load, MacRam, Machine, MemoryIs, ProcId, Stop,
+    Unplaced, Why, Workspace,
 };
 pub use found::Found;
 pub use gauge::Gauge;
@@ -660,11 +660,14 @@ fn load<'a>(spent: Option<&Spent>, procs: impl IntoIterator<Item = &'a Proc>) ->
     for proc in procs {
         all += 1;
         match proc.cost {
-            Some(cost) => memory += cost.memory,
+            Some(cost) => {
+                memory += cost.memory;
+                resident = resident.zip(cost.resident).map(|(all, now)| all + now);
+            }
+            // Keep the resident subtotal for the same readable processes.
+            // The row marks both figures as partial.
             None => unknown += 1,
         }
-        let now = proc.cost.and_then(|cost| cost.resident);
-        resident = resident.zip(now).map(|(all, now)| all + now);
         match spent.and_then(|spent| *spent.used.get(&proc.id)?) {
             Some(used) => cpu += used,
             None => cpu_unknown += 1,
@@ -677,7 +680,7 @@ fn load<'a>(spent: Option<&Spent>, procs: impl IntoIterator<Item = &'a Proc>) ->
         cpu: (took.filter(|took| says(cpu_unknown) && *took > 0))
             .map(|took| cpu as f64 / took as f64),
         memory: says(unknown).then_some(memory),
-        resident: resident.filter(|_| all > 0),
+        resident: resident.filter(|_| unknown < all),
         unknown,
         cpu_unknown,
     }
@@ -699,6 +702,7 @@ pub struct Totals {
     pub load1: Option<f64>,
     pub memory_total: Option<u64>,
     pub memory_free: Option<u64>,
+    pub mac_ram: Option<MacRam>,
     pub swap_used: Option<u64>,
     pub pressure: Option<Pressure>,
 }
@@ -723,6 +727,7 @@ impl Totals {
             load1: self.load1,
             memory_total: self.memory_total,
             memory_free: self.memory_free,
+            mac_ram: self.mac_ram,
             swap_used: self.swap_used,
             disk_free,
             short: self.short().unwrap_or_default(),
@@ -894,7 +899,6 @@ pub fn busy(
                 .filter(|_| told.cpu_unknown == 0 && !gap)
                 .map(|(all, told)| all - told)
                 .filter(|left| *left >= 0.0),
-            resident: None,
             cpu_unknown: told.cpu_unknown,
             ..rest
         },
