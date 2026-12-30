@@ -5837,3 +5837,112 @@ fn diagnostics_stay_under_the_visible_word_after_horizontal_scrolling() {
     }
     assert!(!f.grid.cell(x + 7, y).style.underline);
 }
+
+#[test]
+fn machine_memory_sign_fills_both_reserved_cells() {
+    use crate::foot::{draw_sign, sign_width};
+    let theme = crate::theme::Theme::named(None);
+    let mut grid = Grid::new(72, 1, theme.status);
+    let end = 5 + sign_width(&CellMeasure) as u16;
+    draw_sign(
+        &mut grid,
+        (5, end),
+        0,
+        (None, false),
+        (&theme, &CellMeasure, true),
+    );
+    assert!(grid.text().contains("◔ Memory short"));
+    for x in 5..end {
+        assert_eq!(grid.cell(x, 0).style.bg, theme.found);
+    }
+    for x in [4, end] {
+        assert_eq!(grid.cell(x, 0).style.bg, theme.status.bg);
+    }
+}
+
+#[test]
+fn machine_memory_sign_stays_amber_under_the_pointer_on_both_tiers() {
+    use crate::foot::draw_sign;
+    use cellix_render::{FontMeasure, Paint};
+    for name in [None, Some("light")] {
+        let theme = crate::theme::Theme::named(name);
+        let mut grid = Grid::new(72, 1, theme.status);
+        draw_sign(
+            &mut grid,
+            (5, 21),
+            0,
+            (None, true),
+            (&theme, &CellMeasure, true),
+        );
+        let fill = grid.cell(5, 0).style.bg;
+        assert_ne!(fill, theme.found);
+        assert_ne!(fill, theme.row_hover);
+        assert!(fill.0 > fill.2, "{fill:?}");
+        let pixels = FontMeasure::new(17, 36);
+        draw_sign(
+            &mut grid,
+            (5, 21),
+            0,
+            (Some((5.0, 21.0)), true),
+            (&theme, &pixels, true),
+        );
+        assert!(
+            grid.paint
+                .iter()
+                .any(|p| matches!(p,Paint::Panel {fill:Some(f),..} if *f == fill))
+        );
+    }
+}
+
+#[test]
+fn machine_memory_tip_fits_the_measured_words_and_rounds_its_corners() {
+    use cellix_render::{FontMeasure, Paint, UNIT, units};
+    let mut f = fixture("body");
+    let measure = FontMeasure::new(17, 36);
+    let text = "Memory short: 4.5 GB free";
+    f.replica.shell.memory_tip = Some(text.into());
+    f.window.foot.framed = true;
+    f.window.size = (160, 44);
+    f.window.draw(&f.replica, &mut f.grid, &measure);
+    f.window.hover = Some((f.window.foot_spots().sign.unwrap().0, 43));
+    f.window.draw(&f.replica, &mut f.grid, &measure);
+    let (x, width) = f
+        .grid
+        .paint
+        .iter()
+        .find_map(|p| match p {
+            Paint::Text {
+                x,
+                text: words,
+                font,
+                ..
+            } if words == text => Some((*x, units(measure.width(words, *font)))),
+            _ => None,
+        })
+        .unwrap();
+    let bounds = f
+        .grid
+        .paint
+        .iter()
+        .rev()
+        .find_map(|p| match p {
+            Paint::Panel {
+                bounds, radius: 22, ..
+            } if bounds.x < x
+                && x < bounds.x + bounds.w
+                && bounds.y <= 41 * UNIT
+                && bounds.y + bounds.h > 41 * UNIT =>
+            {
+                Some(*bounds)
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(x - bounds.x, UNIT);
+    assert!((bounds.x + bounds.w - x - width - UNIT).abs() <= 1);
+    assert_eq!(bounds.h, units(1.2));
+    assert_ne!(
+        f.grid.cell((bounds.x / UNIT) as u16, 41).style.bg,
+        f.window.theme.popup
+    );
+}

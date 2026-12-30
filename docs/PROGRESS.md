@@ -11403,3 +11403,10 @@ argument". An attach that was taken by a server that then went was said to have 
 - 28 scenes on each tier, no new air marks. 17 cell measurements were accepted: a button's fill at its bracket and at a g's tail.
 - `Object::Shell` is boxed; its bytes on the wire are the same.
 - Unproven: Stop on a real process from a state window. The tests use a made-up process table, so nothing of the person's is signalled.
+
+### Machine, after its review (#471)
+
+- The chart on cells folds jobs until what's left can be named, and a workspace too narrow for its name has it above its block, whose width stays exact. Before, "paper-mill" and "2 more" had lost their words to padding.
+- The memory sign fills the room it takes, stays amber under the pointer, and its tip is as wide as its words. These are the frames' own drawing too.
+- 28 scenes on each tier, no new air marks and none accepted. The pixel pictures were taken just before a last change to cells alone.
+- Still open from the review: grey figures on job blocks in the light theme (2.8:1), the Stop dialog's missing edge in light cells, and "dev-box" one cell from the next word.

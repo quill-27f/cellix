@@ -29295,5 +29295,33 @@
     "title": "Go to Tab on Machine goes to the session its row showed (#471)",
     "test": "state_machine_terminal_sign_opens_the_layer_and_go_to_tab_uses_the_shown_session",
     "passes": true
+  },
+  {
+    "id": "machine-sign-room",
+    "milestone": 17,
+    "title": "The memory sign has room round its words where there are no pictures (#471)",
+    "test": "machine_memory_sign_fills_both_reserved_cells",
+    "passes": true
+  },
+  {
+    "id": "machine-sign-hover",
+    "milestone": 17,
+    "title": "The memory sign stays amber under the pointer (#471)",
+    "test": "machine_memory_sign_stays_amber_under_the_pointer_on_both_tiers",
+    "passes": true
+  },
+  {
+    "id": "machine-sign-tip",
+    "milestone": 17,
+    "title": "The memory sign's tip fits its words (#471)",
+    "test": "machine_memory_tip_fits_the_measured_words_and_rounds_its_corners",
+    "passes": true
+  },
+  {
+    "id": "machine-chart-named",
+    "milestone": 17,
+    "title": "Machine's chart names what it draws where there are no pictures (#471)",
+    "test": "the_cell_chart_keeps_the_folded_jobs_and_the_last_workspace_named",
+    "passes": true
   }
 ]

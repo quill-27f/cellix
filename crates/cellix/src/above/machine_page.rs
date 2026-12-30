@@ -228,6 +228,18 @@ fn picture(
             Look::Workspace => Some(theme.quiet_button(ground)),
             Look::Box | Look::Else | Look::Free | Look::Unknown => None,
         };
+        // When a single small workspace cannot fold any further, put
+        // its labels above its swatch. The swatch and hit keep the exact
+        // share, and neither edge crowds the first or last letter.
+        let compact = cells
+            && fill.is_some()
+            && area.parts.is_empty()
+            && ink
+                .measure
+                .width(&area.name, font(100, true))
+                .max(ink.measure.width(&area.said, font(NOTE, false)))
+                + 2.0
+                > wide;
         let chosen = area.key.is_some() && area.key.as_ref() == picked;
         if let Some(key) = &area.key {
             ink.mark(
@@ -245,7 +257,8 @@ fn picture(
         let (from, to) = (f32::from(r) - 0.25, f32::from(r + rows));
         if cells {
             if let Some(fill) = fill.or(chosen.then_some(theme.tint)) {
-                block(ink, (first, last), (r, r + rows), fill);
+                let top = if compact { r + 2 } else { r };
+                block(ink, (first, last), (top, r + rows), fill);
             }
         } else if matches!(area.look, Look::Free | Look::Unknown) && border == Some(theme.border) {
             if let Some((from, to)) = ink.rows(from, to)
@@ -259,9 +272,7 @@ fn picture(
         }
         // The name and size stand in it where the name fits whole; where it doesn't, they're
         // said under the pointer, and the list names it.
-        // An unfilled area has no edge to crowd. A folded group cannot
-        // fold any further, so keep its size even if it needs the last cell.
-        let inset = if cells && (fill.is_none() || area.count > 1) {
+        let inset = if cells && (fill.is_none() || compact) {
             0.0
         } else {
             inset
@@ -284,7 +295,7 @@ fn picture(
         };
         let back = ink.ground;
         ink.ground = fill
-            .filter(|_| area.look == Look::Workspace)
+            .filter(|_| area.look == Look::Workspace && !compact)
             .unwrap_or(ground);
         // Preserve labels that need the full width of a narrow cell
         // area, and leave one blank cell at each edge wherever they fit.
@@ -423,21 +434,14 @@ fn parts_of(
     let rough = wide - gap * (area.parts.len() + 1) as f32;
     let shows = |part: &model::Part| rough * (part.value / area.value) as f32 >= needs(part);
     let holds_name = |part: &model::Part| needs(part).ceil() <= room;
-    let parts = model::drawn_parts(&area.parts, holds_name, shows, (by_cpu, cores));
-    let across = wide - gap * (parts.len() + 1) as f32;
-    let mut wides = model::part_widths(&parts, area.value, across, |part| {
-        // Preserve the hottest job's full attribution, including “at least”,
-        // when there is room beside the other parts.
-        let note = measure.width(&part.note, font(NOTE, false)) + 2.0 * inset;
-        if cells && part.hot && !narrow && note + parts.len().saturating_sub(1) as f32 <= across {
-            needs(part).max(note).ceil()
-        } else {
-            needs(part).ceil()
-        }
-    });
-    if cells {
-        model::whole_cells(&mut wides);
-    }
+    let (parts, wides, gap) = if cells {
+        cell_parts(area, wide, narrow, (by_cpu, cores), measure, needs, shows)
+    } else {
+        let parts = model::drawn_parts(&area.parts, holds_name, shows, (by_cpu, cores));
+        let across = wide - gap * (parts.len() + 1) as f32;
+        let widths = model::part_widths(&parts, area.value, across, |part| needs(part).ceil());
+        (parts, widths, gap)
+    };
     // An area with no room for a word of any piece shows none: the list has them.
     let says = |(part, wide): (&model::Part, &f32)| {
         let fits = |words: &str| ink.measure.width(words, font(NOTE, false)) <= *wide - inset * 2.0;
@@ -452,7 +456,8 @@ fn parts_of(
     let plain = theme.quiet_button(theme.quiet_button(theme.text.bg));
     for (part, wide) in parts.iter().zip(wides) {
         // Nor one that holds next to nothing.
-        if wide < 0.25 {
+        if wide < 0.25 || (cells && !says((part, &wide))) {
+            at += wide + gap;
             continue;
         }
         let fill = match part.hot {
@@ -507,6 +512,71 @@ fn parts_of(
         at += wide + gap;
     }
     pointed
+}
+
+fn cell_parts(
+    area: &Area,
+    wide: f32,
+    narrow: bool,
+    (by_cpu, cores): (bool, u32),
+    measure: &dyn cellix_render::Measure,
+    needs: impl Fn(&model::Part) -> f32,
+    shows: impl Fn(&model::Part) -> bool,
+) -> (Vec<model::Part>, Vec<f32>, f32) {
+    let holds_name = |part: &model::Part| needs(part) <= wide;
+    // Start with the same small jobs folded as on pixels. If a
+    // remaining label still cannot fit, fold the remaining jobs
+    // beside the headline into one. Always count from the original jobs.
+    let mut fold_rest = false;
+    loop {
+        let parts = model::drawn_parts(
+            &area.parts,
+            holds_name,
+            |part| !fold_rest && shows(part),
+            (by_cpu, cores),
+        );
+        let least = |part: &model::Part| {
+            let name = measure.width(&part.name, font(NOTE, part.hot));
+            let size = measure.width(figure_of(part), font(NOTE, false));
+            // A long command may only have room for its figure.
+            if (part.hot && holds_name(part)) || shows(part) {
+                name + 2.0
+            } else {
+                name.min(size) + 2.0
+            }
+        };
+        let mut minima: Vec<_> = parts.iter().map(least).collect();
+        // The parts are largest first. No smaller job gets more cells.
+        let mut min = 0.0_f32;
+        for width in minima.iter_mut().rev() {
+            min = min.max(*width);
+            *width = min;
+        }
+        let needed = minima.iter().sum::<f32>();
+        let with_gaps = wide - (parts.len() + 1) as f32;
+        let gap = if needed <= with_gaps { 1.0 } else { 0.0 };
+        let across = if gap == 0.0 { wide } else { with_gaps };
+        let mut widths = model::part_widths(&parts, area.value, across, &needs);
+        let room = widths.iter().sum::<f32>().round();
+        if needed <= room {
+            // Add whose job it is only after the other labels fit.
+            if let Some(first) = parts.first().filter(|p| p.hot && !narrow) {
+                let note = measure.width(&first.note, font(NOTE, false)) + 2.0;
+                if needed - minima[0] + note <= room {
+                    minima[0] = minima[0].max(note);
+                }
+            }
+            model::whole_cells(&mut widths);
+            widths = model::widths(&widths, &minima);
+            model::whole_cells(&mut widths);
+            return (parts, widths, gap);
+        }
+        if fold_rest {
+            model::whole_cells(&mut widths);
+            return (parts, widths, gap);
+        }
+        fold_rest = true;
+    }
 }
 
 /// A part's size alone, without whose it is.

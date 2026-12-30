@@ -565,38 +565,33 @@ impl Window {
             size: 92,
             ..Font::default()
         };
-        let width = (look.measure.width(text, font).ceil() as u16)
-            .max(text.chars().count() as u16)
-            .saturating_add(4)
-            .min(w.saturating_sub(2));
-        if width < 5 {
+        let cells = look.measure.in_cells();
+        let wide = (look.measure.width(text, font) + 2.0).min(f32::from(w.saturating_sub(2)));
+        if wide < 5.0 {
             return;
         }
-        let x = end.saturating_sub(width).clamp(1, w - width - 1);
+        let left = (f32::from(end) - wide).clamp(1.0, f32::from(w) - wide - 1.0);
         let y = h - 3;
-        let area = Rect::new(x, y, width, 1);
+        let right = (left + wide).ceil() as u16;
+        let area = Rect::new(left as u16, y, right - left as u16, 1);
         let style = Style {
             fg: look.theme.text.fg,
-            bg: look.theme.popup_ground(look.measure.in_cells()),
+            bg: look.theme.popup_ground(cells),
             ..look.theme.bar
         };
         grid.clear_paint_in(area);
-        grid.fill(area, style);
-        grid.panel(
-            Bounds::cells(x.into(), y.into(), width.into(), 1.0),
-            8,
-            Some(style.bg),
-            Some(look.theme.popup_border),
-        );
-        grid.label_at(
-            f32::from(x + 2),
-            x + 2,
-            y,
-            text,
-            style,
-            area.right() - 1,
-            font.size,
-        );
+        if cells {
+            grid.fill(area, style);
+        } else {
+            // The same one-cell inset and rounded panel as the chart's tip.
+            grid.panel(
+                Bounds::cells(left, f32::from(y) - 0.1, wide, 1.2),
+                22,
+                Some(style.bg),
+                Some(look.theme.popup_border),
+            );
+        }
+        grid.label_at(left + 1.0, area.x + 1, y, text, style, right - 1, font.size);
     }
 
     /// A press on an item of the foot the client left to the window.
