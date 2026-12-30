@@ -743,6 +743,11 @@ impl Window {
         }
         let shown: Vec<bool> = (self.panes.iter()).map(Pane::caret_row_visible).collect();
         self.size = size;
+        // The sidebar beside a wide page is no longer an open drawer.
+        // Narrowing the window again must wait for another press.
+        if !self.compact() {
+            self.sidebar_drawer = false;
+        }
         self.lay_out();
         for (pane, shown) in self.panes.iter_mut().zip(shown) {
             if shown {

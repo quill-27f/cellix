@@ -6357,3 +6357,31 @@ fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail(
         }
     }
 }
+
+#[test]
+fn the_compass_sidebar_drawer_stays_closed_after_widening_and_narrowing() {
+    let mut f = fixture("open document");
+    f.replica.minor = cellix_wire::compass::SIDEBAR_SINCE;
+    f.replica.kinds.push("Folder".into());
+    f.window.foot.framed = true;
+    f.batch(0, vec![Change::Compass(Box::default())]);
+    f.window.show_compass(&f.replica, true);
+    f.window.compass.sidebar = true;
+    let resize = |f: &mut Fixture, width| {
+        let out = f.window.resize(&mut f.replica, (width, 44));
+        f.take(out);
+        f.grid = Grid::new(width, 44, Style::default());
+        f.draw();
+    };
+    resize(&mut f, 72);
+    assert!(f.window.layout().tree.is_none());
+    let row = f.window.layout().tabs;
+    f.press(row.x + 1, row.y);
+    assert!(f.window.layout().tree.is_some());
+    resize(&mut f, 80);
+    assert!(f.window.layout().tree.is_some());
+    resize(&mut f, 120);
+    assert!(f.window.layout().tree.is_some());
+    resize(&mut f, 72);
+    assert!(f.window.layout().tree.is_none() && f.window.compass.is_open());
+}
