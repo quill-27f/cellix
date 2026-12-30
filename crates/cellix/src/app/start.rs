@@ -10,7 +10,6 @@ use cellix_wire::state::{Starter, StarterKind};
 /// Everything that can be chosen, including private launch data kept on
 /// the server. Rebuild before acting so a replacement at the same row
 /// cannot run with a different command, prompt or working directory.
-#[derive(PartialEq)]
 pub(crate) struct Offer {
     pub serial: u64,
     rows: Vec<(Starter, MenuAction)>,
@@ -176,14 +175,17 @@ impl App {
 
     pub(crate) fn pick_starter(&mut self, offer: Offer, index: u32) -> Result<(), String> {
         let moved = "The list changed. Open the + menu again.";
-        if self.starters(offer.serial) != offer {
+        let now = self.starters(offer.serial);
+        if now.root != offer.root || now.own_worktree != offer.own_worktree {
             return Err(moved.into());
         }
-        let (_, action) = offer
-            .rows
-            .get(index as usize)
-            .filter(|(row, _)| row.available)
-            .ok_or(moved)?;
+        // Only the row picked has to be as it was shown. Git's first look at a folder that
+        // isn't a repository dims New Worktree, and that refused an agent picked meanwhile.
+        let picked = offer.rows.get(index as usize).ok_or(moved)?;
+        if !picked.0.available || !now.rows.contains(picked) {
+            return Err(moved.into());
+        }
+        let action = &picked.1;
         match action {
             MenuAction::Start(program) => self.start_from_list(program),
             MenuAction::StartRole(stem, program, prompt) => {
@@ -298,6 +300,36 @@ pub(super) mod tests {
         let mut app = App::new(dir.path().to_path_buf(), (150, 40));
         app.agents.pretend_installed(&["codex", "gemini"]);
         (dir, app)
+    }
+
+    /// Git's first look at the folder can come while the menu is open: it dims New Worktree
+    /// where there's no repository, and the agent picked starts all the same. A row that
+    /// changed itself is refused.
+    #[cfg_attr(not(unix), ignore = "the stand-in agent is a Unix program")]
+    #[test]
+    fn a_pick_from_the_start_menu_minds_only_its_own_row() {
+        #[cfg(unix)]
+        {
+            let (_dir, mut app) = project();
+            app.stand_in_for_agents("/bin/cat");
+            let at = |offer: &Offer, name: &str| {
+                let row = offer.rows.iter().position(|(row, _)| row.name == name);
+                row.unwrap_or_else(|| panic!("no {name}"))
+            };
+            app.git_now = None;
+            let (first, second, third) = (app.starters(1), app.starters(2), app.starters(3));
+            let (codex, worktree) = (at(&first, "Codex"), at(&first, "New Worktree…"));
+            assert!(first.rows[worktree].0.available, "before git's first look");
+            app.git_now = Some(super::super::available::GitNow::default());
+            assert!(!app.starters(0).rows[worktree].0.available, "and after it");
+            assert!(app.pick_starter(second, worktree as u32).is_err());
+            assert_eq!(app.dock.sessions.len(), 0);
+            app.pick_starter(first, codex as u32).unwrap();
+            assert_eq!(app.dock.sessions.len(), 1);
+            app.agents.pretend_installed(&["gemini"]);
+            assert!(app.pick_starter(third, codex as u32).is_err(), "gone since");
+            assert_eq!(app.dock.sessions.len(), 1);
+        }
     }
 
     /// Opens the pane on the Agents list, and presses the + after its tabs.
