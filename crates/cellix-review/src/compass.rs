@@ -312,6 +312,29 @@ pub fn notes(root: &Path) -> Vec<Note> {
     replay(&load(root))
 }
 
+/// The same words and links for drawing a note and for checking that it
+/// hasn't been edited in the journal since the window showed it.
+pub fn note_event(note: Note) -> Event {
+    Event {
+        kind: note.kind.event(),
+        at: note.at,
+        title: note_title(note.kind, &note.title),
+        plain: String::new(),
+        why: note.why.clone(),
+        by: note.by.clone(),
+        confirmed: note.confirmed,
+        id: note.id.clone(),
+        before: note.before.clone(),
+        after: note.after.clone(),
+        source: Source::new(SourceKind::Note, note.id),
+        from: note.from,
+        catch_up: note.catch_up,
+        captured: note.captured,
+        files: note.files,
+        commits: note.commits,
+    }
+}
+
 /// What a new note says.
 #[derive(Clone, Debug, Default)]
 pub struct NewNote {
@@ -1043,24 +1066,7 @@ fn build(tracked: &Tracked, now: u64, history: &History, runtime: RuntimeReader)
                 source: Source::new(SourceKind::Note, note.id.clone()),
             });
         }
-        events.push(Event {
-            kind: note.kind.event(),
-            at: note.at,
-            title: note_title(note.kind, &note.title),
-            plain: String::new(),
-            why: note.why.clone(),
-            by: note.by.clone(),
-            confirmed: note.confirmed,
-            id: note.id.clone(),
-            before: note.before.clone(),
-            after: note.after.clone(),
-            source: Source::new(SourceKind::Note, note.id),
-            from: note.from,
-            catch_up: note.catch_up,
-            captured: note.captured,
-            files: note.files,
-            commits: note.commits,
-        });
+        events.push(note_event(note));
     }
     for decision in decisions.iter().filter(|d| d.open) {
         needs.push(Need {

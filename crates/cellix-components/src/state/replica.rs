@@ -884,7 +884,18 @@ impl Replica {
                     programs.push((id, prog));
                 }
                 Object::TodosDoing(n) => todos_doing = Some(n),
-                Object::Compass(shown) => compass = Some(*shown),
+                Object::Compass(shown) => {
+                    if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
+                        && (compass.is_some()
+                            || shown.cost(cellix_wire::compass::MOST_BYTES).is_none())
+                    {
+                        return Err(Problem::Resync {
+                            ids: vec![cellix_wire::state::COMPASS],
+                            why: "Invalid Compass reading".into(),
+                        });
+                    }
+                    compass = Some(*shown);
+                }
                 Object::Settings(shown) => settings = Some(*shown),
                 Object::Setup(shown) => setup = Some(*shown),
                 Object::Comments(mut shown) => {
@@ -989,6 +1000,11 @@ impl Replica {
                 self.programs.insert(id, prog);
                 applied.programs.push(id);
             }
+        }
+        if applied.compass
+            && let Some(compass) = self.compass.as_mut()
+        {
+            compass.revision = snapshot.seq;
         }
         self.seq = snapshot.seq;
         self.reset = snapshot.seq;
@@ -1333,7 +1349,18 @@ impl Replica {
                     }
                 }
                 Change::TodosDoing(n) => todos_doing = Some(n),
-                Change::Compass(shown) => compass = Some(*shown),
+                Change::Compass(shown) => {
+                    if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
+                        && (compass.is_some()
+                            || shown.cost(cellix_wire::compass::MOST_BYTES).is_none())
+                    {
+                        return Err(Problem::Resync {
+                            ids: vec![cellix_wire::state::COMPASS],
+                            why: "Invalid Compass reading".into(),
+                        });
+                    }
+                    compass = Some(*shown);
+                }
                 Change::Settings(shown) => settings = Some(Some(*shown)),
                 Change::Setup(shown) => setup = Some(Some(*shown)),
                 Change::Comments(mut change) => {
@@ -1424,6 +1451,11 @@ impl Replica {
             applied.programs.retain(|p| *p != id);
             self.diffs.remove(&id);
             applied.pages.retain(|p| *p != id);
+        }
+        if applied.compass
+            && let Some(compass) = self.compass.as_mut()
+        {
+            compass.revision = delta.seq;
         }
         self.seq = delta.seq;
         self.through = self.through.max(delta.through);

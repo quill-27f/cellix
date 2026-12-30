@@ -248,6 +248,53 @@ fn tracked_window(size: (u16, u16)) -> (TempDir, Workspaces) {
     (dir, spaces)
 }
 
+/// The state window owns its sidebar. Track and untrack from what
+/// it paints, leaving the server's view free to show another panel.
+#[test]
+fn the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it() {
+    let dir = project();
+    let mut app = App::new(dir.path().to_path_buf(), (160, 44));
+    app.route.set(true);
+    app.open(&dir.path().join("docs/PLAN.md")).unwrap();
+    app.run(Command::ShowCompass);
+    let grid = screen(&app);
+    let text = grid.text();
+    for word in [
+        "COMPASS",
+        "It's research",
+        "Track this workspace",
+        "## Scope",
+    ] {
+        assert!(text.contains(word), "{word} in {text}");
+    }
+    assert!(!foot(&grid).contains("Compass"));
+    click(&mut app, place(&grid, "Track this workspace", false));
+    let grid = until(&mut app, "tracked this project", |t| {
+        t.contains("THIS PROJECT")
+    });
+    for word in [
+        "Moving",
+        "Fix the sync retry loop.",
+        "Map",
+        "Plan then and now",
+        "RECENT",
+        "Use SQLite.",
+    ] {
+        assert!(grid.text().contains(word), "{word} in {}", grid.text());
+    }
+    assert!(foot(&grid).contains("Compass"));
+    assert!(!grid.text().contains("All projects"));
+    app.run(Command::CompassUntrack);
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Track this workspace") && !foot(&grid).contains("Compass"),
+        "{}",
+        grid.text()
+    );
+    app.run(Command::ShowCompass);
+    assert!(!screen(&app).text().contains("Track this workspace"));
+}
+
 /// Not tracked, the sidebar's view says what Compass is and offers to track the workspace;
 /// a press tracks it, and once it's read the view shows the project, its status, where it
 /// stands and its parts, and the bar at the foot has Compass's item. Stopping tracking from
@@ -616,9 +663,21 @@ fn an_agents_note_confirmed_from_the_sidebar_leaves_what_needs_you() {
 /// 0.36.0).
 #[test]
 fn compass_counts_what_needs_you_as_the_bar_does() {
+    check_compass_counts_what_needs_you_as_the_bar_does(false);
+}
+
+#[test]
+fn state_compass_counts_what_needs_you_as_the_bar_does() {
+    check_compass_counts_what_needs_you_as_the_bar_does(true);
+}
+
+fn check_compass_counts_what_needs_you_as_the_bar_does(state_window: bool) {
     let dir = project();
     agent_note(dir.path(), "Sync goes over HTTP");
     let mut app = App::new(dir.path().to_path_buf(), (160, 50));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     until(&mut app, "showed the note", |t| {
         t.contains("Yes, record it")
@@ -636,6 +695,17 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
     catch_ups.runs.clear();
     catch_ups.later = None;
     catch_ups.worth = true;
+    // Give the link its next reading without polling the synthetic second
+    // project away.
+    if state_window {
+        // The frame below sets its page's previous look to zero. A state
+        // window takes that value from the reading when it opens the page.
+        app.compass.tracking.look(&app.compass.projects[0].root, 0);
+        let until = Instant::now() + Duration::from_secs(3);
+        while !foot(&screen(&app)).contains("2 need you") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
     let grid = screen(&app);
     assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
     let (_, heading_at) = place(&grid, "NEEDS YOU", false);
@@ -679,7 +749,11 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
     if let Some(page) = &mut app.compass_page {
         page.seen_before.insert(root, Some(0));
     }
-    app.view.show_sidebar = false;
+    if state_window {
+        app.run(Command::ToggleSidebar);
+    } else {
+        app.view.show_sidebar = false;
+    }
     // Drawn as it is: a poll could read the projects again, without the one made up here.
     let grid = screen(&app);
     // The paragraph's lines as one, without the marks the grid's text has at rows' starts.
@@ -694,7 +768,11 @@ fn compass_counts_what_needs_you_as_the_bar_does() {
         "{flat}"
     );
     assert!(foot(&grid).contains("2 need you"), "{}", foot(&grid));
-    app.view.show_sidebar = true;
+    if state_window {
+        app.run(Command::ToggleSidebar);
+    } else {
+        app.view.show_sidebar = true;
+    }
     let text = screen(&app).text();
     assert!(text.contains("Since you last looked"), "{text}");
     assert!(!text.contains("here needs you"), "{text}");
@@ -860,6 +938,44 @@ fn open_research(app: &mut App) -> Grid {
     let grid = screen(app);
     click(app, place(&grid, "runs done", true));
     screen(app)
+}
+
+#[test]
+fn the_state_research_page_scrolls_over_the_table_and_products_have_no_research_tab() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    app.route.set(true);
+    assert!(track_research(&mut app).text().contains("2 of 3 runs done"));
+    let grid = open_research(&mut app);
+    for label in ["Map", "Decisions", "Plan then and now", "Table 1 · Results"] {
+        assert!(grid.text().contains(label), "{}", grid.text());
+    }
+    app.handle(Event::Resize(170, 30));
+    let grid = screen(&app);
+    let (x, y) = place(&grid, "Table 1", false);
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::ScrollDown,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+    let next = screen(&app);
+    assert!(place(&next, "Table 1", false).1 < y, "{}", next.text());
+
+    let product = project();
+    let mut app = App::new(product.path().to_path_buf(), (170, 70));
+    app.route.set(true);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the product", |t| t.contains("THIS PROJECT"));
+    assert!(!grid.text().contains(" runs"));
+    click(&mut app, place(&grid, "Map", false));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Plan then and now") && !text.contains("Research"),
+        "{text}"
+    );
 }
 
 /// Only a research project has the Research view, as a tab on its page and a row under
@@ -1955,6 +2071,15 @@ fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
 /// The pinned label band has no row action, and it leaves with the results table.
 #[test]
 fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
+    check_compass_research_keeps_column_labels_while_opening_a_deep_result(false);
+}
+
+#[test]
+fn state_compass_research_keeps_column_labels_while_opening_a_deep_result() {
+    check_compass_research_keeps_column_labels_while_opening_a_deep_result(true);
+}
+
+fn check_compass_research_keeps_column_labels_while_opening_a_deep_result(state_window: bool) {
     use cellix_input::{Key, KeyEvent};
     let dir = research_project();
     let refs: Vec<_> = (0..48)
@@ -1977,7 +2102,12 @@ fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
     fs::write(dir.path().join("paper/main.tex"), sections).unwrap();
     for width in [100, 170] {
         let mut app = App::new(dir.path().to_path_buf(), (width, 32));
-        let sidebar = track_research(&mut app);
+        let sidebar = {
+            if state_window {
+                app.route.set(true);
+            }
+            track_research(&mut app)
+        };
         click(&mut app, place(&sidebar, "Research", true));
         let mut grid = screen(&app);
         for _ in 0..55 {
@@ -2001,7 +2131,11 @@ fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
         let text = grid.row_text(row);
         assert!(text.contains("›") && text.contains("split 28"), "{text}");
         click(&mut app, (col, header));
-        assert!(app.compass_page.as_ref().unwrap().row.is_none());
+        if state_window {
+            assert!(state::page(&app).row.is_none());
+        } else {
+            assert!(app.compass_page.as_ref().unwrap().row.is_none());
+        }
         click(&mut app, (source, row));
         let grid = screen(&app);
         for words in [
@@ -2722,7 +2856,11 @@ fn a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end()
     app.team.quiet = Duration::from_millis(100);
     app.compass.read();
     let grid = until(&mut app, "followed it on", |t| {
-        t.contains("Go to Claude Code") && t.contains("Catching up")
+        // Both words were already on the pre-reopen card. Wait for
+        // the restored card before delivering the new agent event.
+        t.contains("Go to Claude Code")
+            && t.contains("Catching up")
+            && t.contains("Send instructions now")
     });
     assert!(!grid.text().contains("Try again"), "{}", grid.text());
     agent_says(&mut app, AgentState::Idle, "Finished");
@@ -4195,6 +4333,15 @@ fn compass_previews_an_existing_study_and_switches_baselines_without_tracking() 
 
 #[test]
 fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
+    check_compass_previews_and_refreshes_an_untracked_brief_without_enrollment(false);
+}
+
+#[test]
+fn state_compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
+    check_compass_previews_and_refreshes_an_untracked_brief_without_enrollment(true);
+}
+
+fn check_compass_previews_and_refreshes_an_untracked_brief_without_enrollment(state_window: bool) {
     use crate::compass_view::{BriefAction, Hit};
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
@@ -4202,6 +4349,9 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
         crate::harness::preview("Check the first signal", &["engineering"], &[], None).unwrap();
     crate::harness::save(&root, &proposal).unwrap();
     let mut app = App::new(root.clone(), (160, 50));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::ShowCompass);
     let grid = screen(&app);
     click(&mut app, place(&grid, "Preview project brief", false));
@@ -4236,14 +4386,18 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
         .clone();
     app.use_compass_hit(Hit::BriefAction(rec.clone(), BriefAction::Request));
     assert!(app.compass.brief_busy.is_none());
-    let (more, _) = app
-        .compass_page_spots()
-        .0
-        .into_iter()
-        .find(|(_, hit)| hit == &Hit::BriefExpand(rec.clone()))
-        .expect("its More");
-    assert!(grid.row_text(more.y).contains("More"), "{}", grid.text());
-    click(&mut app, (more.x + 1, more.y));
+    if state_window {
+        click(&mut app, place(&grid, "More", false));
+    } else {
+        let (more, _) = app
+            .compass_page_spots()
+            .0
+            .into_iter()
+            .find(|(_, hit)| hit == &Hit::BriefExpand(rec.clone()))
+            .expect("its More");
+        assert!(grid.row_text(more.y).contains("More"), "{}", grid.text());
+        click(&mut app, (more.x + 1, more.y));
+    }
     assert!(screen(&app).text().contains("Acceptance criteria"));
     proposal.contract.objective = "Check the second signal".into();
     fs::write(
@@ -4264,8 +4418,14 @@ fn compass_previews_and_refreshes_an_untracked_brief_without_enrollment() {
     click(&mut app, place(&grid, "Sources (", false));
     let grid = screen(&app);
     click(&mut app, place(&grid, "harness.json", true));
+    let active = if state_window {
+        let id = app.route.window(|w| w.active()).flatten().unwrap();
+        app.editors.iter().position(|e| e.object == id).unwrap()
+    } else {
+        app.active()
+    };
     assert!(
-        app.editors[app.active()]
+        app.editors[active]
             .buffer
             .path()
             .unwrap()
@@ -4485,8 +4645,24 @@ fn a_finished_catch_up_asks_its_agent_for_the_summary_once() {
 #[test]
 #[cfg(unix)]
 fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
+    check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
+    check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(true);
+}
+
+#[cfg(unix)]
+fn check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(
+    state_window: bool,
+) {
     use cellix_agent::AgentState;
     let (dir, mut app) = catch_up_project((170, 60));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     click(&mut app, place(&grid, "Brief", false));
@@ -4500,7 +4676,11 @@ fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
     );
     // The headline is the project's standing, not its last commit's subject.
     assert!(text.contains("has shipped one release, 0.1.0"), "{text}");
-    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let root = if state_window {
+        state::page(&app).project.unwrap()
+    } else {
+        app.compass_page.as_ref().unwrap().project.clone().unwrap()
+    };
     let headline = &app.compass.briefs[&root].summary;
     assert!(!headline.contains("Fix the sync retry loop"), "{headline}");
     click(&mut app, place(&grid, "Write summary", false));
@@ -4529,6 +4709,7 @@ fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
         t.contains("Claude Code is writing the summary")
     });
     assert!(!grid.text().contains("Write summary"), "{}", grid.text());
+    // Even a duplicate request reaching the server must not start another agent.
     app.use_compass_hit(crate::compass_view::Hit::BriefWrite);
     assert!(app.member_index("brief-2").is_none(), "started twice");
     let requests = model::load(dir.path())
@@ -4648,16 +4829,34 @@ fn started_by_itself(app: &mut App, wait: Duration) -> bool {
 #[test]
 #[cfg(unix)]
 fn ask_compass_answers_on_the_brief_with_its_sources() {
+    check_ask_compass_answers_on_the_brief_with_its_sources(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_ask_compass_answers_on_the_brief_with_its_sources() {
+    check_ask_compass_answers_on_the_brief_with_its_sources(true);
+}
+
+#[cfg(unix)]
+fn check_ask_compass_answers_on_the_brief_with_its_sources(state_window: bool) {
     use cellix_agent::AgentState;
     use cellix_input::{Key, KeyEvent};
     let (dir, mut app) = catch_up_project((170, 60));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     app.run(Command::CompassAsk);
     until(&mut app, "showed Ask Compass", |t| {
         t.contains("Ask Compass") && t.contains("Where are we on")
     });
-    assert!(app.compass_page.as_ref().unwrap().brief.typing);
+    if state_window {
+        assert!(state::page(&app).brief.typing);
+    } else {
+        assert!(app.compass_page.as_ref().unwrap().brief.typing);
+    }
     for c in "Where are we on sync?".chars() {
         app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
     }
@@ -4701,6 +4900,15 @@ fn ask_compass_answers_on_the_brief_with_its_sources() {
 /// its session's work is linked to it, the detail on the map says what that work changed.
 #[test]
 fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
+    check_a_decision_noted_from_your_answer_says_so_and_what_it_changed(false);
+}
+
+#[test]
+fn state_a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
+    check_a_decision_noted_from_your_answer_says_so_and_what_it_changed(true);
+}
+
+fn check_a_decision_noted_from_your_answer_says_so_and_what_it_changed(state_window: bool) {
     let dir = project();
     let id = model::note(
         dir.path(),
@@ -4721,6 +4929,9 @@ fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
         .unwrap();
     model::link(dir.path(), &note, model::LINK_FILE, "src/link.rs").unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (170, 50));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "showed the card", |t| t.contains("Your answer"));
     let text = grid.text();
@@ -4740,11 +4951,16 @@ fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
         .iter()
         .position(|e| e.id == id)
         .unwrap();
-    app.use_compass_hit(crate::compass_view::Hit::Open(
-        root,
-        crate::compass_view::View::Map,
-        Some(index),
-    ));
+    if state_window {
+        click(&mut app, place(&grid, "Map", false));
+        assert_eq!(state::page(&app).selected, Some(index));
+    } else {
+        app.use_compass_hit(crate::compass_view::Hit::Open(
+            root,
+            crate::compass_view::View::Map,
+            Some(index),
+        ));
+    }
     let grid = until(&mut app, "showed the decision", |t| {
         t.contains("More detail: where this comes from")
     });
@@ -5106,6 +5322,7 @@ fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
 
 #[cfg(test)]
 mod standing;
+mod state;
 
 /// Compass's item says what needs the person as the bell does (#154): its icon in the amber
 /// with a dot on its corner and the count in the amber, not a grey icon, a dot of its own and
@@ -5242,6 +5459,17 @@ fn a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis() {
 #[cfg(unix)]
 #[test]
 fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
+    check_a_recommendation_is_given_to_an_agent_from_its_one_button(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_a_recommendation_is_given_to_an_agent_from_its_one_button() {
+    check_a_recommendation_is_given_to_an_agent_from_its_one_button(true);
+}
+
+#[cfg(unix)]
+fn check_a_recommendation_is_given_to_an_agent_from_its_one_button(state_window: bool) {
     use super::start::tests::{heard, stand_in};
     let dir = project();
     let proposal =
@@ -5250,6 +5478,9 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     let mut app = App::new(dir.path().to_path_buf(), (180, 70));
     app.agents.pretend_installed(&["codex"]);
     let file = stand_in(&mut app, dir.path(), "agent");
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     click(&mut app, place(&grid, "Brief", false));
@@ -5261,7 +5492,11 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     for gone in ["Request work", "Schedule work"] {
         assert!(!text.contains(gone), "{gone:?}:\n{text}");
     }
-    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let root = if state_window {
+        state::page(&app).project.unwrap()
+    } else {
+        app.compass_page.as_ref().unwrap().project.clone().unwrap()
+    };
     let rec = app.compass.briefs[&root]
         .recommendations
         .iter()
@@ -5282,12 +5517,22 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     )
     .unwrap();
     app.todos.reload(&root);
-    let spots = app.compass_page_spots().0;
-    let (give, _) = spots
-        .iter()
-        .find(|(_, h)| h == &crate::compass_view::Hit::BriefGive(rec.id.clone()))
-        .expect("its Give");
-    click(&mut app, (give.x + 1, give.y));
+    if state_window {
+        let (_, title) = place(&grid, &rec.title, false);
+        let y = (title..grid.height())
+            .find(|y| grid.row_text(*y).contains("Give to Codex"))
+            .unwrap();
+        let row = grid.row_text(y);
+        let x = row[..row.find("Give to Codex").unwrap()].chars().count() as u16;
+        click(&mut app, (x + 1, y));
+    } else {
+        let spots = app.compass_page_spots().0;
+        let (give, _) = spots
+            .iter()
+            .find(|(_, h)| h == &crate::compass_view::Hit::BriefGive(rec.id.clone()))
+            .expect("its Give");
+        click(&mut app, (give.x + 1, give.y));
+    }
     let said = heard(&mut app, &file);
     assert_eq!(app.dock.sessions.len(), 1, "a new Codex");
     assert!(said.contains("Define a measurable outcome"), "{said}");
@@ -5304,15 +5549,31 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
 /// research project's page and All projects cell for cell as the window's own Compass does.
 #[test]
 fn compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
+    check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(false);
+}
+
+#[test]
+fn state_compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
+    check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(true);
+}
+
+fn check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(state_window: bool) {
     use cellix_components::compass::Source;
     use cellix_render::Rect;
 
     let dir = research_project();
     let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    if state_window {
+        app.route.set(true);
+    }
     track_research(&mut app);
     open_research(&mut app);
     let root = app.workspace.root().to_path_buf();
-    let page = app.compass_page.clone().expect("the research page is open");
+    let page = if state_window {
+        state::page(&app)
+    } else {
+        app.compass_page.clone().expect("the research page is open")
+    };
     let replica = app.compass.replica(&[root.as_path()]);
     let surfaces = |source: &dyn Source| {
         let look = (None, &app.view.theme, &*app.view.measure);
@@ -5346,6 +5607,27 @@ fn compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
         );
         [side, whole, all]
     };
+    if state_window {
+        // The same unwrapped reading is laid out at each width, including
+        // controls that wrap or move below the fold on a narrow page.
+        for width in [40, 88] {
+            let draw = |source: &dyn Source| {
+                let area = Rect::new(0, 0, width, 70);
+                let mut grid = Grid::new(width, 70, app.background());
+                let (hits, rows) = crate::compass_view::page(
+                    Some(&mut grid),
+                    area,
+                    (source, &page, &root, false),
+                    (None, &app.view.theme, &*app.view.measure),
+                );
+                (grid, hits, rows)
+            };
+            assert!(
+                draw(&app.compass) == draw(&replica),
+                "different page at {width} columns"
+            );
+        }
+    }
     let own = surfaces(&app.compass);
     for (grid, words) in own
         .iter()

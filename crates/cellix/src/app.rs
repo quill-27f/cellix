@@ -15031,118 +15031,34 @@ impl App {
             // Nor for a state window, which shows neither: it closes the file it named.
             Command::CloseTab if own && self.compass_page.is_some() => self.compass_page = None,
             Command::CloseTab if own && self.setup_page.is_some() => self.setup_page = None,
-            // The Runs view's chart, by the keys: the pointer's place moves one sample, the
-            // ends jump to them.
-            Command::Move(cellix_input::Direction::Left, _)
-            | Command::Move(cellix_input::Direction::Right, _)
+            // The same folder, pin and step as a window drawing Compass from batches.
+            Command::Move(
+                cellix_input::Direction::Left
+                | cellix_input::Direction::Right
+                | cellix_input::Direction::Top
+                | cellix_input::Direction::Bottom,
+                _,
+            )
+            | Command::Indent
+            | Command::Outdent
                 if self
                     .compass_page
                     .as_ref()
                     .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
             {
-                // The keys move within the same snapshot the chart draws, so the two
-                // never disagree; the poll re-reads the file as it grows. The held
-                // sample is the step, so an appended line never moves it.
                 self.load_runs_histories();
-                let Some(page) = &mut self.compass_page else {
-                    return;
-                };
-                let Some(folder) = page.runs.run.clone() else {
-                    return;
-                };
-                let Some((_, history)) = page.runs.history.get(&folder) else {
-                    return;
-                };
-                let Some(series) = history.metric(&page.runs.metric) else {
-                    return;
-                };
-                if series.points.is_empty() {
-                    return;
+                if let Some(page) = &mut self.compass_page
+                    && let Some(research) = page
+                        .project
+                        .as_deref()
+                        .and_then(|p| self.compass.project(p))
+                        .and_then(|p| p.research.as_ref())
+                {
+                    page.runs.navigate(research, command);
                 }
-                let at = page
-                    .runs
-                    .step
-                    .and_then(|step| crate::compass_view::nearest(series, step))
-                    .unwrap_or(series.points.len().saturating_sub(1));
-                let at = if matches!(command, Command::Move(cellix_input::Direction::Left, _)) {
-                    at.saturating_sub(1)
-                } else {
-                    (at + 1).min(series.points.len().saturating_sub(1))
-                };
-                page.runs.step = Some(series.points[at].0);
-            }
-            Command::Move(cellix_input::Direction::Top, _)
-            | Command::Move(cellix_input::Direction::Bottom, _)
-                if self
-                    .compass_page
-                    .as_ref()
-                    .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
-            {
-                // As Left and Right: within the chart's own snapshot.
-                self.load_runs_histories();
-                let Some(page) = &mut self.compass_page else {
-                    return;
-                };
-                let Some(folder) = page.runs.run.clone() else {
-                    return;
-                };
-                let Some((_, history)) = page.runs.history.get(&folder) else {
-                    return;
-                };
-                let Some(series) = history.metric(&page.runs.metric) else {
-                    return;
-                };
-                if series.points.is_empty() {
-                    return;
-                }
-                let at = if matches!(command, Command::Move(cellix_input::Direction::Top, _)) {
-                    0
-                } else {
-                    series.points.len().saturating_sub(1)
-                };
-                page.runs.step = Some(series.points[at].0);
-            }
-            // Tab walks the pick down the runs, past the published rows, whose numbers
-            // have no steps; Shift+Tab walks it back.
-            Command::Indent | Command::Outdent
-                if self
-                    .compass_page
-                    .as_ref()
-                    .is_some_and(|p| p.view == crate::compass_view::View::Runs) =>
-            {
-                let Some(page) = &self.compass_page else {
-                    return;
-                };
-                let Some(project) = page
-                    .project
-                    .as_deref()
-                    .and_then(|root| self.compass.project(root))
-                else {
-                    return;
-                };
-                let Some(research) = &project.research else {
-                    return;
-                };
-                let (base, count, current) = if research.runs.is_empty() {
-                    let current = page
-                        .runs
-                        .reference
-                        .as_ref()
-                        .and_then(|row| research.reference.iter().position(|p| p == row));
-                    (0, research.reference.len(), current)
-                } else {
-                    let current = page.runs.run.as_ref().and_then(|folder| {
-                        research.runs.iter().position(|run| run.folder == *folder)
-                    });
-                    (research.reference.len(), research.runs.len(), current)
-                };
-                if count > 0 {
-                    let index = if matches!(command, Command::Indent) {
-                        current.map_or(0, |i| (i + 1).min(count - 1))
-                    } else {
-                        current.map_or(0, |i| i.saturating_sub(1))
-                    };
-                    self.pick_runs_row(base + index, None);
+                if matches!(command, Command::Indent | Command::Outdent) {
+                    self.load_runs_histories();
+                    self.reveal_compass_opened();
                 }
             }
             // The Task page's tab is the one in front while it shows.
@@ -19746,6 +19662,10 @@ impl App {
             self.dock.close(index);
             return;
         }
+        self.put_question(self.close_session_question(index));
+    }
+
+    fn close_session_question(&self, index: usize) -> Confirm {
         let name = self.dock.sessions[index].name.clone();
         let id = self.dock.sessions[index].local_id;
         let detail = if self.dock.sessions[index].left_by_earlier() {
@@ -19753,7 +19673,7 @@ impl App {
         } else {
             "What it's doing will stop."
         };
-        self.put_question(Confirm {
+        Confirm {
             title: format!("Stop {name}?"),
             detail: detail.to_string(),
             buttons: vec![
@@ -19761,7 +19681,7 @@ impl App {
                 ("Stop", Choice::CloseSession(id)),
             ],
             selected: 0,
-        });
+        }
     }
 
     /// Sets the side pane as wide as dragging its edge would, for a picture of it at a width.

@@ -241,7 +241,30 @@ impl Space {
         matches!(self, Self::Remote(remote) if remote.notice.is_none())
     }
 
+    /// Input on the workspace bar or a layer can be consumed before it
+    /// reaches the workspace. A release still belongs to the opening press.
+    pub(crate) fn cancel_compass_open(&mut self) {
+        if let Self::Remote(remote) = self {
+            remote.pending_compass = None;
+        }
+    }
+
+    pub(crate) fn before_input(&mut self, event: &Event) {
+        if !matches!(
+            event,
+            Event::Tick
+                | Event::Resize(..)
+                | Event::Mouse(MouseEvent {
+                    kind: MouseKind::Up | MouseKind::Move | MouseKind::Drag,
+                    ..
+                })
+        ) {
+            self.cancel_compass_open();
+        }
+    }
+
     pub fn handle(&mut self, event: Event) {
+        self.before_input(&event);
         match self {
             Self::Local(app) => app.handle_seen(event, Instant::now()),
             Self::Remote(remote) => remote.handle(event),
@@ -698,6 +721,7 @@ impl Space {
             Self::Remote(remote) => {
                 if !front {
                     remote.last_press = None;
+                    remote.pending_compass = None;
                     remote.answer_clipboard(None);
                 }
                 remote.chrome.front = front;
@@ -1006,7 +1030,8 @@ impl Space {
         match self {
             Self::Local(app) => app.as_person(|app| app.open_project_compass(root)),
             Self::Remote(remote) => {
-                remote.command(WireCommand::OpenProjectCompass(root.display().to_string()));
+                remote.pending_compass = Some(root);
+                remote.open_pending_compass(false);
             }
         }
     }
@@ -1585,6 +1610,9 @@ pub struct Remote {
     starting: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// Files requested by the command line before a version refusal was resolved.
     pending_files: Vec<String>,
+    /// All Projects can open a workspace before the first snapshot or
+    /// frame tells this client which route it is drawing.
+    pending_compass: Option<PathBuf>,
     /// What the window shows over the workspace while it can't reach its server.
     notice: Option<Notice>,
     notice_actions: Cell<NoticeActions>,
@@ -1733,6 +1761,7 @@ impl Remote {
             connecting: None,
             starting: Default::default(),
             pending_files: Vec::new(),
+            pending_compass: None,
             notice: None,
             notice_actions: Cell::default(),
             notice_log: None,
@@ -1928,6 +1957,52 @@ impl Remote {
             .is_some_and(state::Client::started)
     }
 
+    fn open_pending_compass(&mut self, waited: bool) {
+        let Some(root) = self.pending_compass.as_deref() else {
+            return;
+        };
+        if self.ended() {
+            self.pending_compass = None;
+            return;
+        }
+        if let Some(state) = self.state.get_mut().as_mut().filter(|s| s.started())
+            && state.replica.minor >= cellix_wire::compass::SIDEBAR_SINCE
+        {
+            // A full first batch can leave the Compass reading for the next.
+            if waited && state.window.over().is_some() {
+                self.pending_compass = None;
+                return;
+            }
+            let Some(compass) = &state.replica.compass else {
+                return;
+            };
+            if !compass.shown.tracked.iter().any(|t| t.folder == root) {
+                state.window.said = Some(
+                    if compass.shown.too_large {
+                        "Too much Compass data to open this project"
+                    } else {
+                        "This project is no longer tracked"
+                    }
+                    .into(),
+                );
+                self.pending_compass = None;
+                self.changed = true;
+                return;
+            }
+            let out =
+                state
+                    .window
+                    .open_project_compass(&mut state.replica, root, self.measure.as_ref());
+            self.pending_compass = None;
+            self.state_out(out);
+            self.changed = true;
+        } else if self.seq != 0 || self.drawing_state() {
+            let path = root.display().to_string();
+            self.pending_compass = None;
+            self.command(WireCommand::OpenProjectCompass(path));
+        }
+    }
+
     /// Takes a message of the state route into the window, or hands it back.
     fn take_state(&mut self, msg: ServerMsg) -> Option<ServerMsg> {
         if !state::Client::wants(&msg) {
@@ -2009,6 +2084,12 @@ impl Remote {
     }
 
     fn command(&mut self, command: WireCommand) {
+        if matches!(
+            command,
+            WireCommand::OpenFile(_) | WireCommand::StartAgent(_) | WireCommand::LookAtAgent(_)
+        ) {
+            self.pending_compass = None;
+        }
         self.send(ClientMsg::Command(command));
     }
 
@@ -2117,6 +2198,7 @@ impl Remote {
     }
 
     fn run(&mut self, command: Command) {
+        self.pending_compass = None;
         if self.notice.is_some() {
             // The workspace tile can still close this view while it waits.
             self.quit |= command == Command::Quit;
@@ -2415,15 +2497,12 @@ impl Remote {
         }
         let item = (self.state.get_mut().as_ref())
             .and_then(|state| state.window.foot_at(mouse.x, mouse.y));
-        match item {
-            Some(FootItem::Workspaces) => self
-                .requests
-                .push_back(WorkspaceRequest::Above(Tab::Workspaces)),
-            Some(FootItem::Bell) => self
-                .requests
-                .push_back(WorkspaceRequest::Above(Tab::Notifications)),
-            Some(FootItem::Quit) => self.run(Command::Quit),
-            _ => return false,
+        if let Some(tab) = foot_layer(item) {
+            self.requests.push_back(WorkspaceRequest::Above(tab));
+        } else if matches!(item, Some(FootItem::Quit)) {
+            self.run(Command::Quit);
+        } else {
+            return false;
         }
         self.changed = true;
         true
@@ -2800,6 +2879,7 @@ impl Remote {
     /// arrived. Said here, at once, never sent again, and never waiting for a link to come
     /// back (codex-106 on 6aaa16f3, 7).
     fn link_lost(&mut self) {
+        self.pending_compass = None;
         self.link += 1;
         (self.unacked, self.presented) = (None, None);
         // Every offer goes with it: a row answers again only once a summary on a new link
@@ -2841,6 +2921,7 @@ impl Remote {
         while let Some(msg) = self.conn.try_recv() {
             self.take(msg);
         }
+        self.open_pending_compass(true);
         if self.refused.is_some() && self.notice.is_none() {
             self.check_version();
             self.changed = true;
@@ -3638,6 +3719,16 @@ pub(crate) fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
     }
 }
 
+/// Which status row presses open a layer above the workspace.
+pub(crate) fn foot_layer(item: Option<state::window::FootItem>) -> Option<Tab> {
+    use state::window::FootItem;
+    match item? {
+        FootItem::Workspaces => Some(Tab::Workspaces),
+        FootItem::Bell => Some(Tab::Notifications),
+        _ => None,
+    }
+}
+
 /// A mouse event as the wire has it: the place with its fractions, kept inside the cell
 /// the event names, so the server's `floor` finds the same cell.
 pub(crate) fn mouse_out(mouse: MouseEvent, steps: u8) -> wire::Input {
@@ -3850,6 +3941,106 @@ mod tests {
         let remote = Remote::in_process(core.clone(), &display);
         OFFER_STATE.with(|offer| offer.set(false));
         (dir, core, Space::Remote(Box::new(remote.unwrap())))
+    }
+
+    fn before_first_compass(tracked: bool, intervene: impl FnOnce(&mut Space), opens: bool) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let mut app = App::new(root.clone(), (160, 48));
+        if tracked {
+            app.state_compass_press(cellix_wire::compass::Press::Track { research: false })
+                .unwrap();
+        }
+        let mut core = crate::server::Core::new(app, None);
+        let (server, client) = wire::Pipe::pair();
+        let display = wire::Display {
+            cols: 160,
+            rows: 48,
+            ..Default::default()
+        };
+        OFFER_STATE.with(|offer| offer.set(true));
+        let remote = Remote::over(client, root.clone(), display, None);
+        OFFER_STATE.with(|offer| offer.set(false));
+        let mut space = Space::Remote(Box::new(remote));
+        space.open_project_compass(root.clone());
+        intervene(&mut space);
+        core.connect(server).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            core.step(Instant::now());
+            space.poll();
+            let Space::Remote(remote) = &space else {
+                unreachable!()
+            };
+            if let Some(state) = remote
+                .state
+                .borrow()
+                .as_ref()
+                .filter(|s| s.replica.compass.is_some())
+            {
+                if opens {
+                    let page = state
+                        .window
+                        .compass
+                        .page
+                        .as_ref()
+                        .expect("the selected Brief");
+                    assert_eq!(page.project.as_ref(), Some(&root));
+                } else {
+                    assert!(state.window.compass.page.is_none());
+                }
+                if !tracked {
+                    assert_eq!(
+                        state.window.said.as_deref(),
+                        Some("This project is no longer tracked")
+                    );
+                }
+                assert!(remote.pending_compass.is_none());
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the first snapshot never arrived"
+            );
+        }
+    }
+
+    #[test]
+    fn a_project_chosen_before_its_workspaces_first_snapshot_opens_in_compass() {
+        before_first_compass(true, |_| {}, true);
+    }
+
+    #[test]
+    fn a_press_before_the_first_snapshot_cancels_the_compass_open() {
+        before_first_compass(
+            true,
+            |s| s.handle(Event::Key(KeyEvent::plain(Key::Left))),
+            false,
+        );
+    }
+
+    #[test]
+    fn another_page_before_the_first_snapshot_cancels_the_compass_open() {
+        before_first_compass(true, |s| s.run(Command::ShowMachine), false);
+    }
+
+    #[test]
+    fn an_open_in_compass_cannot_survive_its_connection() {
+        before_first_compass(
+            true,
+            |s| {
+                let Space::Remote(remote) = s else {
+                    unreachable!()
+                };
+                remote.link_lost();
+            },
+            false,
+        );
+    }
+
+    #[test]
+    fn a_project_missing_from_the_first_reading_says_so_instead_of_opening_a_preview() {
+        before_first_compass(false, |_| {}, false);
     }
 
     /// A remote workspace's card names what its Stop would end as its server says it: a job

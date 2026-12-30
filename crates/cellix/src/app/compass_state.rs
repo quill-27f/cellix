@@ -14,6 +14,10 @@ use super::App;
 use crate::compass_view::{BriefAction, Hit};
 
 impl App {
+    pub(crate) fn state_catch_up(&mut self) {
+        self.catch_up_workspace();
+    }
+
     /// What a state window is sent of Compass: what it read and is doing, with the tracked
     /// project of this workspace's folder.
     pub(crate) fn state_compass(&self) -> model::Shown {
@@ -79,6 +83,15 @@ impl App {
                 .map_err(|e| format!("Couldn't open {file}: {e}"))?;
             (path, None)
         };
+        self.open_compass_path(path, line, file)
+    }
+
+    fn open_compass_path(
+        &mut self,
+        path: std::path::PathBuf,
+        line: Option<usize>,
+        file: &str,
+    ) -> Result<(cellix_wire::state::ObjectId, Option<u32>), String> {
         self.open(&path)
             .map_err(|e| format!("Couldn't open {file}: {e}"))?;
         let object = (self.editors.iter())
@@ -86,6 +99,33 @@ impl App {
             .map(|e| e.object)
             .ok_or_else(|| format!("{file} isn't a text file"))?;
         Ok((object, line.and_then(|n| u32::try_from(n).ok())))
+    }
+
+    pub(crate) fn state_brief_evidence(
+        &mut self,
+        root: &std::path::Path,
+        preview: bool,
+        link: &str,
+    ) -> Result<(cellix_wire::state::ObjectId, Option<u32>), String> {
+        let missing = "That evidence is no longer listed";
+        let (project, brief) = if preview {
+            let report = self
+                .compass
+                .preview_for(root)
+                .and_then(|p| p.report.as_ref())
+                .ok_or(missing)?;
+            (&report.project, &report.brief)
+        } else {
+            (
+                self.compass.project(root).ok_or(missing)?,
+                self.compass.briefs.get(root).ok_or(missing)?,
+            )
+        };
+        if !super::brief::listed_evidence(project, brief, link) {
+            return Err(missing.into());
+        }
+        let (path, line) = super::brief::evidence_file(root, link).map_err(|e| e.to_string())?;
+        self.open_compass_path(path, line, link)
     }
 
     /// The pictures of the research paper of the tracked project at `root`, as paths the
@@ -118,6 +158,7 @@ impl App {
             }
         };
         let hit = match press {
+            Press::Discuss { .. } => return Err("Open the Brief in this window".into()),
             Press::Track { research } => {
                 self.track_workspace(kind(research));
                 return Ok(());
@@ -156,11 +197,28 @@ impl App {
             } => Hit::Dismiss(root, id),
             Press::CatchUp(root) => Hit::CatchUp(root),
             Press::CatchUpLater(root) => Hit::CatchUpLater(root),
+            Press::AskAll { .. } | Press::AnswerAll { .. } => {
+                return Err("There is no question here".into());
+            }
+            Press::CatchUpTab if self.catch_up_tab_id().is_none() => {
+                return Err("The catch-up tab hasn't joined yet. Try again shortly".into());
+            }
+            Press::CatchUpTab => Hit::CatchUpTab,
             Press::CatchUpStop => Hit::CatchUpStop,
             Press::CatchUpSend => Hit::CatchUpSend,
             Press::Scout(root) => Hit::Scout(root),
+            Press::ProjectTodo(root, words) => {
+                self.compass_todo(root, &words);
+                return Ok(());
+            }
+            Press::ProjectRun(root, id) => {
+                self.plan_suggested_run(root, &id);
+                return Ok(());
+            }
             Press::Todo(words) => Hit::Todo(words),
             Press::PlanRun(id) => Hit::PlanRun(id),
+            Press::ManageHarness(root) => Hit::ManageHarness(root),
+            Press::SummarySettings => Hit::BriefSummarySettings,
             Press::AdoptHarness(root) => Hit::AdoptHarness(root),
             Press::Ask(question) => {
                 let question = question.trim();
@@ -187,7 +245,9 @@ impl App {
             // Answered with the document it opened, which the server tells that window alone.
             Press::Open { .. } => return Err("Not something this server does".into()),
             // Decoded for the window that asked, by its link (`state_compass_figures`).
-            Press::Pictures(_) => return Err("Not something this server does".into()),
+            Press::Chart(_) | Press::Pictures(_) => {
+                return Err("Not something this server does".into());
+            }
             Press::Unknown(_) => return Err("Not something this server does".into()),
         };
         self.use_compass_hit(hit);

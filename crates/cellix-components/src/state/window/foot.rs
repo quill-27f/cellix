@@ -497,7 +497,7 @@ impl Window {
         for ((at, end), item) in hits {
             // Compass's press is its own (`compass_input`), as before.
             let hit = match item {
-                FootItem::Compass => Hit::CompassButton,
+                FootItem::Compass if !self.terminal_compass(replica) => Hit::CompassButton,
                 item => Hit::Foot(item),
             };
             self.hits
@@ -597,6 +597,7 @@ impl Window {
     /// A press on an item of the foot the client left to the window.
     pub(super) fn press_foot(&mut self, replica: &mut Replica, item: FootItem) -> Vec<super::Out> {
         match item {
+            FootItem::Compass if self.terminal_compass(replica) => self.all_projects(replica),
             FootItem::Machine => self.show_machine(replica),
             FootItem::Settings => {
                 match self.run_command(replica, cellix_input::Command::OpenSettings) {

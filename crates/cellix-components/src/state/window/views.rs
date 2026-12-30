@@ -22,6 +22,10 @@ const VIEWS: [(Icon, Command); 7] = [
     (Icon::Compass, Command::ShowCompass),
 ];
 
+// The last view control toggles the current sidebar, leaving its contents alone.
+const SIDEBAR_BUTTON: usize = VIEWS.len();
+const MENU_BUTTON: u16 = 3;
+
 /// Whether an agent here asks the person something, or a plan waits for their review.
 fn needs_you(replica: &Replica) -> bool {
     replica.shell.plan.is_some()
@@ -41,6 +45,110 @@ fn available(replica: &Replica, command: Command) -> bool {
 }
 
 impl Window {
+    /// Paint and register the sidebar button. Return the room left for tabs.
+    /// Where the views have room, Hide goes there. With the sidebar away,
+    /// Show starts at the row's own left edge, after any rail.
+    pub(super) fn draw_sidebar_button(&mut self, grid: &mut Grid, look: Look, row: Rect) -> Rect {
+        if row.w <= MENU_BUTTON || row.h == 0 || !self.tree_on {
+            return row;
+        }
+        let body = self.layout().tree;
+        let (cell, remaining) = match body {
+            Some(area) if area.y > 0 && area.w >= 2 + STEP * (VIEWS.len() as u16 + 1) => {
+                (Rect::new(area.right() - 1 - STEP, 0, STEP, 1), row)
+            }
+            Some(area) if area.x > 0 && area.h > 2 * VIEWS.len() as u16 + 1 => {
+                (Rect::new(0, 2 * VIEWS.len() as u16, area.x, 1), row)
+            }
+            _ => (
+                Rect::new(row.x, row.y, MENU_BUTTON, 1),
+                Rect::new(row.x + MENU_BUTTON, row.y, row.w - MENU_BUTTON, row.h),
+            ),
+        };
+        let icon = if body.is_some() {
+            Icon::HideSidebar
+        } else {
+            Icon::ShowSidebar
+        };
+        let theme = look.theme;
+        let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
+        let ground = if remaining == row {
+            theme.activity
+        } else {
+            theme.tab
+        };
+        let color = if hot {
+            let at = f32::from(cell.x) + (f32::from(cell.w) - 1.95) / 2.0;
+            crate::measures::bar_chip(
+                grid,
+                (at, cell.y, 1.95),
+                (crate::tabs::PILL_RADIUS, theme.row_hover),
+                look.measure,
+            );
+            theme.text.fg
+        } else {
+            theme.activity.fg
+        };
+        toolbar::draw_icon(grid, (icon, cellix_render::GLYPH), cell, color, ground);
+        self.hits.push((cell, Hit::View(SIDEBAR_BUTTON)));
+        remaining
+    }
+
+    pub(super) fn sidebar_tip(&self, grid: &mut Grid, look: Look) {
+        let Some((x, y)) = self.hover else { return };
+        if self.hit(x, y) != Some(Hit::View(SIDEBAR_BUTTON)) || y + 3 >= grid.height() {
+            return;
+        }
+        let text = if self.layout().tree.is_some() {
+            "Hide Sidebar"
+        } else {
+            "Show Sidebar"
+        };
+        let font = cellix_render::Font {
+            size: 92,
+            ..Default::default()
+        };
+        let width = (look.measure.width(text, font).ceil() as u16) + 2;
+        if width + 2 > grid.width() {
+            return;
+        }
+        let left = x
+            .saturating_sub(width / 2)
+            .clamp(1, grid.width() - width - 1);
+        let area = Rect::new(left, y + 2, width, 1);
+        let cells = look.measure.in_cells();
+        let style = Style {
+            fg: look.theme.text.fg,
+            bg: look.theme.popup_ground(cells),
+            ..look.theme.bar
+        };
+        grid.clear_paint_in(area);
+        if cells {
+            grid.fill(area, style);
+        } else {
+            grid.panel(
+                Bounds::cells(
+                    f32::from(left),
+                    f32::from(area.y) - 0.1,
+                    f32::from(width),
+                    1.2,
+                ),
+                22,
+                Some(style.bg),
+                Some(look.theme.popup_border),
+            );
+        }
+        grid.label_at(
+            f32::from(left) + 1.,
+            left + 1,
+            area.y,
+            text,
+            style,
+            area.right() - 1,
+            font.size,
+        );
+    }
+
     /// The pointer on the row of air under the views is on the heading, which is painted part
     /// way into it (`tree::raise_heading`), as on frames.
     pub(super) fn on_sidebar_heading(&self, input: &Input) -> Option<Input> {
@@ -104,6 +212,7 @@ impl Window {
         self.side.maximized = false;
         if command == Command::ToggleSidebar {
             self.tree_hidden = false;
+            self.sidebar_drawer = self.compact();
         }
         self.lay_out();
         (there && (!hidden || command == Command::ToggleSidebar)).then(Vec::new)
@@ -144,7 +253,7 @@ impl Window {
         if above {
             grid.hairline(Bounds::cells(0., 1., f32::from(area.w), 0.), theme.border);
         }
-        let current = if self.compass.is_open() {
+        let current = if self.compass.sidebar || self.compass.is_open() {
             Command::ShowCompass
         } else if self.source.shown {
             Command::ShowSourceControl
@@ -272,6 +381,11 @@ impl Window {
         index: usize,
         measure: &dyn Measure,
     ) -> Vec<Out> {
+        if index == SIDEBAR_BUTTON {
+            return self
+                .run_command(replica, Command::ToggleSidebar)
+                .unwrap_or_default();
+        }
         let command = VIEWS[index].1;
         if command == Command::ShowSourceControl && replica.minor < cellix_wire::source::SINCE {
             return self
@@ -282,8 +396,13 @@ impl Window {
             return Vec::new();
         }
         if command == Command::ToggleSidebar
-            && (self.source.shown || self.outline.shown || self.todos.shown || self.project.shown)
+            && (self.compass.sidebar
+                || self.source.shown
+                || self.outline.shown
+                || self.todos.shown
+                || self.project.shown)
         {
+            self.compass.sidebar = false;
             self.source.shown = false;
             self.outline.shown = false;
             self.todos.shown = false;

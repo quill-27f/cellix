@@ -43,13 +43,17 @@ fn desktop_state_window_drops_a_path_at_the_pointer_and_pastes_after_it() {
         bench.until(&mut view, "both edits accepted", &|v| {
             v.state_pending() == 0
         });
-        assert!(rows(&view)[1].contains("row 001"));
+        assert!(rows(&view)[FILE].contains("row 001"));
         assert!(rows(&view)[y].contains("rowtwo\\ words.txt 005"));
         drop(view);
         let _ = child.kill();
         let _ = child.wait();
     }
 }
+
+/// The row a file starts on: under its tab and its path.
+#[cfg(feature = "cli-smoke")]
+const FILE: usize = 2;
 
 /// One frame at 60 Hz: what a scroll or a typed letter may take to reach the window's grid
 /// (REVIEW-115's target).
@@ -231,8 +235,8 @@ fn scrolls_and_echoes_before_a_slow_server() {
     let (link, mut child) = bench.slow(&view, 1, held.clone());
     view.connect(link, None);
     bench.open(&mut view);
-    // Its pane shows the file from its second row, under the tabs.
-    assert!(rows(&view)[1].contains("row 001"), "{:?}", rows(&view));
+    // Its pane shows the file from its first row, under its tab and its path.
+    assert!(rows(&view)[FILE].contains("row 001"), "{:?}", rows(&view));
 
     // Five lines of the wheel, three a line, over lines it holds: the next draw shows them,
     // with nothing asked of the server on the way.
@@ -240,7 +244,7 @@ fn scrolls_and_echoes_before_a_slow_server() {
     eprintln!("the scroll reached the grid in {scrolled:?}");
     assert!(scrolled <= FRAME, "the scroll took {scrolled:?}");
     bench.frame(&mut view);
-    assert!(rows(&view)[1].contains("row 016"), "{:?}", rows(&view));
+    assert!(rows(&view)[FILE].contains("row 016"), "{:?}", rows(&view));
 
     // A letter typed inside a line shows at once, though nothing it sends gets through.
     let (y, x) = find(&view, "row 020").unwrap();
@@ -350,13 +354,13 @@ fn keeps_its_place_across_a_slow_reconnect() {
     bench.frame(&mut view);
     bench.until(&mut view, "the file again, drawn from data", &|v| {
         let rows = rows(v);
-        assert!(rows[1].contains("row 016"), "the place moved: {rows:?}");
+        assert!(rows[FILE].contains("row 016"), "the place moved: {rows:?}");
         v.drawing_state() && !v.stale()
     });
     bench.until(&mut view, "its lines", &|v| {
         let rows = rows(v);
-        assert!(rows[1].contains("row 016"), "the place moved: {rows:?}");
-        (1..rows.len() - 1).all(|y| rows[y].contains(&format!("row {:03}", 15 + y)))
+        assert!(rows[FILE].contains("row 016"), "the place moved: {rows:?}");
+        (FILE..rows.len() - 1).all(|y| rows[y].contains(&format!("row {:03}", 16 + y - FILE)))
     });
     let _ = second.kill();
     let _ = second.wait();
@@ -387,8 +391,10 @@ fn resizes_over_a_slow_link() {
     // Each row of the pane shows its own line, or none yet.
     let in_place = |v: &CellixView| {
         let rows = rows(v);
-        for (y, row) in rows.iter().enumerate().take(rows.len() - 1).skip(1) {
-            let line = format!("row {:03}", 15 + y);
+        // A window too small for the file's path starts the file under its tab.
+        let first = if rows[1].contains("row ") { 1 } else { FILE };
+        for (y, row) in rows.iter().enumerate().take(rows.len() - 1).skip(first) {
+            let line = format!("row {:03}", 16 + y - first);
             assert!(
                 row.contains(&line) || !row.contains("row "),
                 "row {y} isn't {line}: {rows:?}"
@@ -417,12 +423,12 @@ fn resizes_over_a_slow_link() {
     let took = resize(&mut view, vec2(1050., 1000.));
     let rows = in_place(&view);
     assert!(rows.len() > tall, "{rows:?}");
-    assert!(rows[1].contains("row 016"), "{rows:?}");
+    assert!(rows[FILE].contains("row 016"), "{rows:?}");
     eprintln!("the taller window reached the grid in {took:?}");
     assert!(took <= FRAME, "the resize took {took:?}");
     bench.until(&mut view, "the lines below", &|v| {
         let rows = in_place(v);
-        (1..rows.len() - 1).all(|y| rows[y].contains("row "))
+        (FILE..rows.len() - 1).all(|y| rows[y].contains("row "))
     });
     let _ = child.kill();
     let _ = child.wait();
@@ -567,7 +573,7 @@ impl Bench {
         Self::input(view, &[wheel]);
         view.draw_state();
         let took = started.elapsed();
-        assert!(rows(view)[1].contains("row 016"), "{:?}", rows(view));
+        assert!(rows(view)[FILE].contains("row 016"), "{:?}", rows(view));
         took
     }
 }
@@ -989,9 +995,9 @@ fn takes_its_pointer_from_the_window() {
         "over the file's words"
     );
     assert_eq!(
-        hover(&mut view, "notes.txt"),
+        hover(&mut view, "notes.tx×"),
         Pointer::Pointer,
-        "over its tab or the tree"
+        "over its tab"
     );
     assert_eq!(hover(&mut view, "row 007"), Pointer::Text, "and back");
     drop(view);
@@ -1111,7 +1117,7 @@ fn keeps_up_with_a_fast_wheel_run() {
         let top = 1 + 3 * notches;
         bench.until(&mut view, "the run's last lines", &|v| waiting(v) == 0);
         assert!(
-            rows(&view)[1].contains(&format!("line {top:04}")),
+            rows(&view)[FILE].contains(&format!("line {top:04}")),
             "{notches} notches: {:?}",
             rows(&view)
         );

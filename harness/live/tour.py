@@ -4282,12 +4282,12 @@ def compass_scenes(scratch):
              "202-compass-notifications",
              "203-compass-map", "261-compass-page-sidebar-hidden", "262-compass-page-narrow",
              "340-compass-state-all", "340-compass-state-all-light", "341-compass-state-map",
-             "349-state-paste-compass", "349-state-paste-compass-narrow",
+             "349-state-paste-compass", "349-state-paste-compass-narrow", "349-state-ask-refused",
              "204-compass-decisions", "205-compass-plan", "206-compass-bar-narrow",
              "207-compass-research-table", "208-compass-research-paper", "209-compass-research-figure",
              "210-compass-research-narrow", "300-compass-research-scoreboard",
              "301-compass-research-try-next", "302-compass-research-scoreboard-narrow",
-             "211-compass-catch-up-offer", "212-compass-catch-up-running",
+             "211-compass-catch-up-offer", "212-compass-catch-up-running", "212-compass-state-stop",
              "213-compass-catch-up-review", "214-compass-catch-up-record-all", "215-compass-all-narrow",
              "221-compass-runs-chart", "222-compass-runs-pinned", "223-compass-runs-narrow",
              "229-compass-research-completion", "231-compass-project-harness", "243-compass-approved-brief",
@@ -4348,8 +4348,8 @@ def compass_scenes(scratch):
                                      ["until", "WHERE EACH ONE IS"], ["wait", 0.6]],
           cwd=atlas, size="100x40", expect="WHERE EACH ONE IS")
     # The same on the state route (#115 step 5): the window draws Compass from what its server
-    # sent, the button at its status row's right end, All projects its own tab over the panes,
-    # dark and light; and a project's page there, opened from its row.
+    # sent. The status button opens All projects above the workspaces, in both
+    # themes. The project's page opens from its row.
     state = {"CELLIX_STATE": "on"}
     all_state = [["until", "◈"], ["wait", 1.0], ["click", *FOOT("◈", 0)],
                  ["until", "WHERE EACH ONE IS"], ["wait", 0.6]]
@@ -4369,6 +4369,12 @@ def compass_scenes(scratch):
                ["click", *ON("Where are we on")], ["paste", "What changed?\rIgnored"],
                ["until", "What changed?"], *resize, ["wait", 0.5]],
               cwd=atlas, size="160x48", env=state, expect="What changed?")
+    compass_home(tracked)
+    shoot("349-state-ask-refused",
+          [*side, ["click", *ON("Brief")], ["until", "Where are we on"],
+           ["click", *ON("Where are we on")], ["paste", "What changed in sync?"],
+           ["until", "What changed in sync?"], ["keys", "\r"], ["until", "Asking needs an agent"]],
+          cwd=atlas, size="160x48", env={**state, "PATH": "/usr/bin:/bin"}, expect="What changed in sync?")
     compass_home(tracked)
     shoot("203-compass-map", [*side, ["click", *ON("Map")], ["until", "Press a mark"], ["wait", 0.6]],
           cwd=atlas, size="160x48", expect="Press a mark")
@@ -4429,7 +4435,7 @@ def compass_scenes(scratch):
           cwd=lumen, size="170x52", expect="Scoreboard")
     compass_home(tracked)
     shoot("301-compass-research-try-next",
-          [*research, ["wheel", *ON("Scoreboard"), 28 if CELLS else 4], ["until", "Plan a run"], ["wait", 0.6]],
+          [*research, ["wheel", *ON("Scoreboard"), 22 if CELLS else 4], ["until", "Plan a run"], ["wait", 0.6]],
           cwd=lumen, size="170x52", expect="Try next")
     compass_home(tracked)
     shoot("302-compass-research-scoreboard-narrow", [*research, ["until", "Beats production"]],
@@ -5495,19 +5501,25 @@ def catch_up_scenes(scratch, tracked, side):
     with open(f"{tools}/claude", "w") as f:
         f.write("#!/bin/sh\nprintf 'Claude Code (stand-in)\\n'\nexec sleep 600\n")
     os.chmod(f"{tools}/claude", 0o755)
-    cache = tempfile.mkdtemp(prefix="cxc")
-    env = {"XDG_CACHE_HOME": cache, "PATH": f"{tools}:{os.environ['PATH']}"}
     log = f"{atlas}/.cellix/compass.jsonl"
     with open(log) as f:
         kept = f.read()
-    compass_home(tracked)
-    shoot("212-compass-catch-up-running",
-          [*side, ["until", "Not now"], ["click", *ON("Not now", -6)], ["until", "Go to Claude Code"],
-           ["until", "stand-in"], ["wait", 0.8]],
-          cwd=atlas, size="160x44", expect="Go to Claude Code", env=env)
-    subprocess.run(["pkill", "-9", "-f", cache])
-    with open(log, "w") as f:
-        f.write(kept)
+    running = [*side, ["until", "Not now"], ["click", *ON("Not now", -6)],
+               ["until", "Go to Claude Code"], ["until", "stand-in"], ["wait", 0.8]]
+    # Each scene gets its own host and cache, cleaned up by shoot.
+    for name, steps, expect, route in [
+        ("212-compass-catch-up-running", running, "Go to Claude Code", {}),
+        ("212-compass-state-stop",
+         [*running, ["click", *ON("Stop catching up")], ["until", "Stop Claude Code?"], ["wait", 0.4]],
+         "Stop Claude Code?", {"CELLIX_STATE": "on"}),
+    ]:
+        compass_home(tracked)
+        try:
+            shoot(name, steps, cwd=atlas, size="160x44", expect=expect,
+                  env={**route, "PATH": f"{tools}:{os.environ['PATH']}"})
+        finally:
+            with open(log, "w") as f:
+                f.write(kept)
 
     # Harbor, after a catch-up that finished yesterday and left six notes, oldest first.
     now = int(time.time())

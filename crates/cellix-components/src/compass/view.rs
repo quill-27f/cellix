@@ -234,6 +234,7 @@ pub struct BriefPage {
 /// histories are read on demand and kept until their files change, as (modified, length).
 #[derive(Clone, Debug, Default)]
 pub struct RunsPick {
+    pub too_large: bool,
     /// The run picked to chart, by its folder: the rows may move under it as the
     /// project's files change, and the pick stays on the run.
     pub run: Option<String>,
@@ -4014,8 +4015,7 @@ fn row_detail(
             false,
             Hit::RunsOf(run.folder.clone()),
         );
-        if run.going() {
-            let words = format!("Check the run \"{}\" once it finishes", run.name);
+        if let Some(words) = run.follow_up() {
             pen.button((after + 2, r), "Add a To-do", false, Hit::Todo(words));
         }
     }
@@ -4072,11 +4072,7 @@ fn paper_sections(pen: &mut Pen, research: &Research, (x, r, right): (u16, u16, 
     let titles = 34.min(right.saturating_sub(x + 40));
     for section in &research.manuscript {
         let (state, color) = section_state(section, theme);
-        let wanted = match section.state() {
-            SectionState::NotStarted => Some(format!("Write the {} section", section.title)),
-            SectionState::Draft => Some(format!("Finish the {} section", section.title)),
-            SectionState::Written => None,
-        };
+        let wanted = section.follow_up();
         let button = "Add a To-do";
         // A fixed way after the words, near what it acts on, not at the far edge.
         let words_at = x + titles + 16;
@@ -5059,7 +5055,11 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         } else {
             detail += pen.para(
                 (chart_x, detail),
-                "No step history recorded: this row's numbers stand in results.json alone.",
+                if page.runs.too_large {
+                    "Too many samples to chart here."
+                } else {
+                    "No step history recorded: this row's numbers stand in results.json alone."
+                },
                 (quiet, NOTE),
                 right,
             );

@@ -1451,6 +1451,57 @@ fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
     assert_eq!(n(&mut f), [Action::Answer(1)]);
 }
 
+/// Waiting in the event queue doesn't turn an early answer into a deliberate one.
+#[test]
+fn the_answer_is_timed_at_input_even_when_the_question_has_stood_longer_since() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = 35;
+    f.batch(
+        1,
+        vec![Change::Question(Question {
+            id: 50,
+            title: "Save changes to a.txt?".into(),
+            detail: "Your changes are lost if you don't save them.".into(),
+            buttons: ["Save", "Don't Save", "Cancel"]
+                .map(|label| Button {
+                    label: label.into(),
+                    destructive: label == "Don't Save",
+                    waits: label == "Don't Save",
+                })
+                .to_vec(),
+            default: Some(0),
+            cancel: Some(2),
+        })],
+    );
+    let shown = Instant::now() - Duration::from_secs(5);
+    f.draw_only();
+    f.window.presented_at(shown);
+    let mut answer = |at| {
+        f.sent.clear();
+        let out = f
+            .window
+            .input_at(&mut f.replica, &Input::Text("n".into()), &CellMeasure, at);
+        f.take(out);
+        f.acts()
+            .iter()
+            .map(|a| a.action.clone())
+            .collect::<Vec<_>>()
+    };
+    let one = Duration::from_millis(1);
+    let wait = super::QUESTION_WAIT;
+    assert!(answer(shown - one).is_empty());
+    assert!(answer(shown + wait - one).is_empty());
+    assert_eq!(
+        answer(shown + wait + one),
+        [Action::AnswerSeen {
+            index: 1,
+            ms: (wait + one).as_millis() as u32,
+        }]
+    );
+}
+
 /// A button that can't be taken back (`Button::waits`), pressed before its question has
 /// stood 300 ms on the screen, isn't sent: it's drawn dimmed until then, and the window says
 /// when to draw it again, as a frame window's dialog does. Save goes at once (#149).
@@ -6233,5 +6284,279 @@ fn machine_memory_tip_fits_the_measured_words_and_rounds_its_corners() {
     assert_ne!(
         f.grid.cell((bounds.x / UNIT) as u16, 41).style.bg,
         f.window.theme.popup
+    );
+}
+
+#[test]
+fn compass_side_accepts_only_the_presented_reading_and_old_windows_keep_the_page() {
+    use cellix_input::Command;
+    use cellix_wire::compass::{Press, SIDEBAR_SINCE, Shown};
+    for minor in [SIDEBAR_SINCE - 1, SIDEBAR_SINCE] {
+        let mut f = fixture("open document");
+        f.replica.minor = minor;
+        f.window.foot.framed = true;
+        let out = f.window.resize(&mut f.replica, (160, 42));
+        f.take(out);
+        let mut shown = Shown {
+            folders: vec![("/work".into(), None)],
+            ..Shown::default()
+        };
+        f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
+        let out = f
+            .window
+            .command(&mut f.replica, Command::ShowCompass, &CellMeasure)
+            .unwrap();
+        f.take(out);
+        f.draw();
+        if minor < SIDEBAR_SINCE {
+            assert!(f.window.compass.is_open() && !f.window.compass.sidebar);
+            assert!(
+                f.window
+                    .command(&mut f.replica, Command::CompassTrack, &CellMeasure)
+                    .is_none()
+            );
+            continue;
+        }
+        let (x, y) = (0..42)
+            .find_map(|y| at_words(&f, y, "Track this workspace").map(|x| (x, y)))
+            .unwrap();
+        shown.folders[0].0 = "/another".into();
+        f.batch(0, vec![Change::Compass(Box::new(shown))]);
+        let tracked = |f: &Fixture| {
+            f.sent
+                .iter()
+                .filter_map(|m| match m {
+                    ClientMsg::Act(a)
+                        if matches!(a.action, Action::Compass(Press::Track { .. })) =>
+                    {
+                        Some(a.revision)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        f.press(x, y);
+        assert!(tracked(&f).is_empty());
+        f.press(x, y);
+        assert_eq!(tracked(&f), [f.seq]);
+        f.batch(
+            0,
+            vec![Change::Compass(Box::new(Shown {
+                too_large: true,
+                ..Shown::default()
+            }))],
+        );
+        f.draw();
+        assert!(f.grid.text().contains("Too much Compass data"));
+        f.press(x, y);
+        assert_eq!(tracked(&f).len(), 1);
+    }
+}
+
+#[test]
+fn compass_side_accepts_only_one_bounded_reading_per_batch() {
+    use cellix_wire::compass::{MOST_BYTES, SIDEBAR_SINCE, Shown};
+    let mut f = fixture("open document");
+    f.replica.minor = SIDEBAR_SINCE;
+    let huge = Shown {
+        folders: vec![("a".repeat(MOST_BYTES).into(), None)],
+        ..Shown::default()
+    };
+    for rows in [vec![huge], vec![Shown::default(), Shown::default()]] {
+        assert!(
+            f.replica
+                .snapshot(Snapshot {
+                    epoch: 2,
+                    seq: 5,
+                    through: 0,
+                    objects: rows
+                        .iter()
+                        .cloned()
+                        .map(|s| Object::Compass(Box::new(s)))
+                        .collect()
+                })
+                .is_err()
+        );
+        assert!(
+            f.replica
+                .delta(Delta {
+                    epoch: 2,
+                    base: f.seq,
+                    seq: f.seq + 1,
+                    through: 0,
+                    changes: rows
+                        .into_iter()
+                        .map(|s| Change::Compass(Box::new(s)))
+                        .collect()
+                })
+                .is_err()
+        );
+        assert!(f.replica.compass.is_none());
+    }
+}
+
+#[test]
+fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail() {
+    use cellix_render::{FontMeasure, Icon, Paint};
+    let pixels = FontMeasure::new(17, 37);
+    for (width, measure) in [
+        (72, &pixels as &dyn Measure),
+        (92, &pixels),
+        (160, &CellMeasure),
+    ] {
+        let mut f = fixture("open document");
+        f.replica.minor = cellix_wire::compass::SIDEBAR_SINCE;
+        f.window.foot.framed = true;
+        f.replica.kinds.push("Folder".into());
+        f.batch(0, vec![Change::Compass(Box::default())]);
+        f.window.show_compass(&f.replica, true);
+        f.window.compass.sidebar = true;
+        f.window.resize(&mut f.replica, (width, 44));
+        f.grid = Grid::new(width, 44, Style::default());
+        let draw = |f: &mut Fixture| {
+            f.window.draw(&f.replica, &mut f.grid, measure);
+            f.window.presented();
+        };
+        let press = |f: &mut Fixture, x: u16, y: u16| {
+            let out = f.window.input(
+                &mut f.replica,
+                &Input::Mouse {
+                    kind: MouseKind::Left,
+                    x: f32::from(x) + 0.5,
+                    y: f32::from(y) + 0.5,
+                    steps: 1,
+                    mods: Mods::default(),
+                },
+                measure,
+            );
+            f.take(out);
+            draw(f);
+        };
+        draw(&mut f);
+        if width == 72 {
+            assert!(!f.window.tree_hidden && f.window.layout().tree.is_none());
+        } else {
+            let area = f.window.layout().tree.unwrap();
+            if measure.in_cells() {
+                press(&mut f, 1, 14);
+            } else {
+                assert!(f.grid.paint.iter().any(|p| matches!(
+                    p,
+                    Paint::Icon {
+                        icon: Icon::HideSidebar,
+                        ..
+                    }
+                )));
+                press(&mut f, area.right() - 2, 0);
+            }
+            assert!(f.window.layout().tree.is_none());
+        }
+        let x = f.window.layout().tabs.x + 1;
+        if measure.in_cells() {
+            assert!(x > 1);
+        } else {
+            assert!(f.grid.paint.iter().any(|p| matches!(
+                p,
+                Paint::Icon {
+                    icon: Icon::ShowSidebar,
+                    ..
+                }
+            )));
+        }
+        f.window.hover = Some((x, 0));
+        draw(&mut f);
+        if measure.in_cells() {
+            assert!(f.grid.text().contains("Show Sidebar"), "{}", f.grid.text());
+        } else {
+            assert!(f.grid.paint.iter().any(|p|matches!(p,Paint::Text{text,max_width,font,..} if text=="Show Sidebar" && *max_width>=cellix_render::units(measure.width(text,*font)))));
+        }
+        press(&mut f, x, 0);
+        assert!(f.window.layout().tree.is_some() && f.window.compass.is_open());
+        if width == 72 {
+            press(&mut f, crate::tree::WIDTH + 1, 0);
+            assert!(f.window.layout().tree.is_none());
+        }
+    }
+}
+
+#[test]
+fn the_compass_sidebar_drawer_stays_closed_after_widening_and_narrowing() {
+    let mut f = fixture("open document");
+    f.replica.minor = cellix_wire::compass::SIDEBAR_SINCE;
+    f.replica.kinds.push("Folder".into());
+    f.window.foot.framed = true;
+    f.batch(0, vec![Change::Compass(Box::default())]);
+    f.window.show_compass(&f.replica, true);
+    f.window.compass.sidebar = true;
+    let resize = |f: &mut Fixture, width| {
+        let out = f.window.resize(&mut f.replica, (width, 44));
+        f.take(out);
+        f.grid = Grid::new(width, 44, Style::default());
+        f.draw();
+    };
+    resize(&mut f, 72);
+    assert!(f.window.layout().tree.is_none());
+    let row = f.window.layout().tabs;
+    f.press(row.x + 1, row.y);
+    assert!(f.window.layout().tree.is_some());
+    resize(&mut f, 80);
+    assert!(f.window.layout().tree.is_some());
+    resize(&mut f, 120);
+    assert!(f.window.layout().tree.is_some());
+    resize(&mut f, 72);
+    assert!(f.window.layout().tree.is_none() && f.window.compass.is_open());
+}
+
+#[test]
+fn the_briefs_main_give_names_the_tab_painted_or_opens_its_menu() {
+    use cellix_wire::compass::{
+        BriefPress, GiveTo, Giver, Givers, Press, SIDEBAR_SINCE, brief::Brief,
+    };
+    let mut f = fixture("open document");
+    f.replica.minor = SIDEBAR_SINCE;
+    let out = f.window.resize(&mut f.replica, (170, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.briefs = vec![(
+        root.clone(),
+        Brief {
+            recommendations: vec![crate::compass::tests::recommendation("a")],
+            ..Default::default()
+        },
+    )];
+    let row = Giver {
+        label: "Give to Claude".into(),
+        icon: None,
+        note: None,
+        to: GiveTo::Tab(7),
+    };
+    shown.give = Some(Givers {
+        default: Some(row.clone()),
+        groups: vec![("Open tabs".into(), vec![row])],
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
+    let out = f
+        .window
+        .open_project_compass(&mut f.replica, &root, &CellMeasure);
+    f.take(out);
+    f.draw();
+    let give = |f: &mut Fixture| {
+        let (x, y) = (0..69)
+            .find_map(|y| at_words(f, y, "Give to").map(|x| (x, y)))
+            .unwrap_or_else(|| panic!("{}", f.grid.text()));
+        f.sent.clear();
+        f.press(x + 1, y);
+    };
+    give(&mut f);
+    assert!(f.acts().iter().any(|a|matches!(&a.action,Action::Compass(Press::Brief{root:r,press:BriefPress::GiveTo(id,GiveTo::Tab(7)),preview:false}) if r==&root && id=="a")));
+    shown.give.as_mut().unwrap().default = None;
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    f.draw();
+    give(&mut f);
+    assert!(f.window.menu.is_some(), "{}", f.grid.text());
+    assert!(
+        !f.acts()
+            .iter()
+            .any(|a| matches!(a.action, Action::Compass(Press::Brief { .. })))
     );
 }

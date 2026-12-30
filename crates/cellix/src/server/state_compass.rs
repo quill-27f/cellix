@@ -12,13 +12,17 @@
 //! route's page has them decoded for its own, and its bitmap goes before the batch whose
 //! Compass names it in `Shown::pictures`. A window on cells draws none and is sent none.
 
+mod target;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
+use target::Reading;
 
 use cellix_review::compass::Shown;
 use cellix_wire::compass::Pictured;
+use cellix_wire::compass::{RunWatch, Samples};
 use cellix_wire::state::{Change, Object};
 use cellix_wire::{BitmapHead, ServerMsg, ledger};
 
@@ -31,13 +35,31 @@ const LOOK: Duration = Duration::from_millis(250);
 /// A figure decoded for a cell, as its thread hands it back.
 type Decoded = ((u32, u32), PathBuf, Option<Figure>);
 
+/// Only the connection that requested the question can answer it,
+/// and only while the notes that it names are unchanged.
+struct Question {
+    asked: u64,
+    root: PathBuf,
+    yes: bool,
+    ids: Vec<String>,
+}
+
 /// What a state window was sent of Compass.
 #[derive(Default)]
 pub(crate) struct CompassLink {
+    pub(super) sidebar: bool,
+    /// A busy agent is stopped only by the window that asked, for the
+    /// same run and the same session shown with it.
+    stop: Option<(u64, String, usize)>,
+    question: Option<Question>,
+    chart: Option<RunWatch>,
+    samples: BTreeMap<String, ((u64, u32, u64), cellix_wire::compass::RunHistory)>,
+    pub(super) owed: bool,
     on: bool,
     /// Whether the window takes `Press::Pictures` (1.40).
     pictures: bool,
-    sent: Option<Shown>,
+    sent: Option<Box<Reading>>,
+    previous: Option<Box<Reading>>,
     looked: Option<Instant>,
     /// The projects whose figures the window asked for.
     asked: Vec<PathBuf>,
@@ -88,8 +110,7 @@ impl CompassLink {
     }
 
     pub(super) fn offered_giver(&self, give: &cellix_wire::review::todos::Give) -> bool {
-        self.sent
-            .as_ref()
+        self.shown_rows()
             .and_then(|s| s.give.as_ref())
             .is_some_and(|g| give.offered_by(g))
     }
@@ -98,29 +119,331 @@ impl CompassLink {
         self.on
     }
 
-    /// Compass, whole, for a snapshot.
-    pub fn object(&mut self, app: &App, now: Instant) -> Option<Object> {
-        if !self.on {
-            return None;
-        }
-        let shown = self.shown(app);
-        self.sent = Some(shown.clone());
-        self.looked = Some(now);
-        Some(Object::Compass(Box::new(shown)))
+    fn shown_rows(&self) -> Option<&Shown> {
+        self.sent.as_ref().map(|s| &s.rows.shown)
     }
 
-    /// Compass, whole, when it changed since it was last sent.
-    pub fn change(&mut self, app: &App, now: Instant) -> Option<Change> {
+    /// Keep a press that crossed the next Compass update in flight. Compare
+    /// with both readings so moving away and back cannot revive an old hit.
+    pub(super) fn current(
+        &self,
+        app: &App,
+        revision: u64,
+        press: &cellix_wire::compass::Press,
+    ) -> bool {
+        let Some(latest) = self.sent.as_ref() else {
+            return false;
+        };
+        if latest.rows.shown.too_large {
+            return false;
+        }
+        let offered = if revision == latest.rows.revision {
+            latest
+        } else {
+            let Some(previous) = self.previous.as_ref() else {
+                return false;
+            };
+            if previous.rows.revision != revision
+                || previous.rows.shown.too_large
+                || !previous.matches(&latest.rows, latest.tab, press)
+            {
+                return false;
+            }
+            previous
+        };
+        if !offered.matches(app.compass(), app.catch_up_tab_id(), press) {
+            return false;
+        }
+        if let cellix_wire::compass::Press::Answer { root, id, .. } = press {
+            return Self::still_waiting(&offered.rows.shown, root, std::iter::once(id.as_str()));
+        }
+        true
+    }
+
+    /// The snapshot always supersedes the last offer, including after a resync.
+    pub fn object(
+        &mut self,
+        app: &App,
+        now: Instant,
+        batch: u64,
+        budget: &mut usize,
+    ) -> Option<Object> {
+        self.sent = None;
+        self.previous = None;
+        self.forget_question();
+        self.stop = None;
+        self.looked = None;
+        self.offer(app, now, batch, budget).map(Object::Compass)
+    }
+
+    pub fn change(
+        &mut self,
+        app: &App,
+        now: Instant,
+        batch: u64,
+        budget: &mut usize,
+    ) -> Option<Change> {
+        self.offer(app, now, batch, budget).map(Change::Compass)
+    }
+
+    fn offer(
+        &mut self,
+        app: &App,
+        now: Instant,
+        batch: u64,
+        budget: &mut usize,
+    ) -> Option<Box<Shown>> {
         if !self.on || self.looked.is_some_and(|at| now.duration_since(at) < LOOK) {
             return None;
         }
+        self.owed = false;
         self.looked = Some(now);
-        let shown = self.shown(app);
-        if self.sent.as_ref() == Some(&shown) {
+        let mut shown = self.shown(app);
+        let tab = self.sidebar.then(|| app.catch_up_tab_id()).flatten();
+        if self
+            .sent
+            .as_ref()
+            .is_some_and(|s| s.tab == tab && s.rows.shown == shown)
+        {
             return None;
         }
-        self.sent = Some(shown.clone());
-        Some(Change::Compass(Box::new(shown)))
+        if self.sidebar {
+            let limit = cellix_wire::compass::MOST_BYTES.min(super::state::BATCH_TEXT_MOST / 2);
+            let mut cost = shown.cost(limit);
+            if cost.is_none() && !shown.histories.is_empty() {
+                shown.histories.clear();
+                shown.chart_too_large = true;
+                if self
+                    .sent
+                    .as_ref()
+                    .is_some_and(|s| s.tab == tab && s.rows.shown == shown)
+                {
+                    return None;
+                }
+                cost = shown.cost(limit);
+            }
+            let cost = match cost {
+                Some(cost) => cost,
+                None => {
+                    shown = Shown {
+                        too_large: true,
+                        ..Shown::default()
+                    };
+                    if self
+                        .sent
+                        .as_ref()
+                        .is_some_and(|s| s.tab == tab && s.rows.shown == shown)
+                    {
+                        return None;
+                    }
+                    256
+                }
+            };
+            if cost > *budget {
+                self.owed = true;
+                self.looked = None;
+                return None;
+            }
+            *budget -= cost;
+        }
+        let next = Box::new(Reading {
+            rows: cellix_components::compass::Replica {
+                shown: shown.clone(),
+                revision: batch,
+                ..Default::default()
+            },
+            tab,
+        });
+        if self.question.as_ref().is_some_and(|q| {
+            self.sent
+                .as_ref()
+                .is_none_or(|s| !s.same_notes(&next.rows, &q.root))
+        }) {
+            self.forget_question();
+        }
+        let last = self.sent.replace(next);
+        if self.sidebar {
+            self.previous = last;
+        }
+        Some(Box::new(shown))
+    }
+
+    pub fn chart(&mut self, watch: Option<RunWatch>) -> Result<(), String> {
+        if let Some(w) = &watch
+            && !self.shown_rows().is_some_and(|s| Self::offered(s, w))
+        {
+            return Err("That run is no longer listed".into());
+        }
+        if self.chart.as_ref().map(|w| &w.root) != watch.as_ref().map(|w| &w.root) {
+            self.samples.clear();
+        }
+        self.chart = watch;
+        self.pressed();
+        Ok(())
+    }
+
+    fn offered(shown: &Shown, watch: &RunWatch) -> bool {
+        let Some(research) = shown
+            .projects
+            .iter()
+            .find(|p| p.root == watch.root)
+            .and_then(|p| p.research.as_ref())
+        else {
+            return false;
+        };
+        target::lists(research, watch)
+    }
+
+    fn read_chart(&mut self, shown: &mut Shown) {
+        let Some(watch) = &self.chart else { return };
+        if !Self::offered(shown, watch) {
+            return;
+        }
+        self.samples.retain(|name, _| {
+            watch.run.as_ref() == Some(name) || watch.pinned.as_ref() == Some(name)
+        });
+        for folder in [&watch.run, &watch.pinned].into_iter().flatten() {
+            let file = watch.root.join("runs").join(folder).join("history.jsonl");
+            let source = dunce::canonicalize(file)
+                .ok()
+                .filter(|p| p.starts_with(&watch.root))
+                .and_then(|path| {
+                    std::fs::metadata(&path)
+                        .ok()
+                        .filter(|m| m.is_file())
+                        .map(|m| (path, m))
+                });
+            let Some((path, meta)) = source else {
+                self.samples.remove(folder);
+                shown.histories.push(Samples {
+                    root: watch.root.clone(),
+                    folder: folder.clone(),
+                    history: Default::default(),
+                });
+                continue;
+            };
+            let stamp = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|s| (s.as_secs(), s.subsec_nanos(), meta.len()))
+                .unwrap_or_default();
+            if self
+                .samples
+                .get(folder)
+                .is_none_or(|(was, _)| *was != stamp)
+            {
+                let history = cellix_review::compass::read_history(&path);
+                self.samples.insert(folder.clone(), (stamp, history));
+            }
+            shown.histories.push(Samples {
+                root: watch.root.clone(),
+                folder: folder.clone(),
+                history: self.samples[folder].1.clone(),
+            });
+        }
+    }
+
+    fn still_waiting<'a>(
+        sent: &Shown,
+        root: &Path,
+        mut ids: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        let Some(p) = sent.projects.iter().find(|p| p.root == root) else {
+            return false;
+        };
+        let now: BTreeMap<_, _> = cellix_review::compass::notes(root)
+            .into_iter()
+            .filter(|n| !n.confirmed)
+            .map(|n| (n.id.clone(), cellix_review::compass::note_event(n)))
+            .collect();
+        ids.all(|id| now.get(id).is_some_and(|n| p.events.contains(n)))
+    }
+
+    pub fn stop(&mut self, app: &mut App, out: &mut Vec<Change>) -> Result<(), String> {
+        if self.stop.is_some() || app.state_question().is_some() {
+            return Err("Answer the open question first".into());
+        }
+        let running = self
+            .shown_rows()
+            .and_then(|s| s.running.as_ref())
+            .ok_or("That catch-up has ended")?;
+        if let Some((tab, question)) = app.state_stop_catch_up()? {
+            self.stop = Some((question.id, running.id.clone(), tab));
+            out.push(Change::Question(question));
+        }
+        self.pressed();
+        Ok(())
+    }
+
+    pub fn asked_stop(&self, id: u64) -> bool {
+        self.stop.as_ref().is_some_and(|q| q.0 == id)
+    }
+
+    pub fn answer_stop(
+        &mut self,
+        app: &mut App,
+        index: u32,
+        ms: u32,
+        out: &mut Vec<Change>,
+    ) -> Result<(), String> {
+        if index > 1 {
+            return Err("Choose a button in the question".into());
+        }
+        let (id, run, tab) = self.stop.take().ok_or("That question is gone")?;
+        out.push(Change::Gone(id));
+        if index == 1 {
+            self.pressed();
+            app.confirm_catch_up_stop(&run, tab, ms)?;
+        }
+        Ok(())
+    }
+
+    pub fn forget_question(&mut self) {
+        self.question = None;
+    }
+
+    pub fn ask_all(&mut self, root: PathBuf, yes: bool, asked: u64) -> Result<(), String> {
+        self.question = None;
+        let Some(p) = self
+            .shown_rows()
+            .and_then(|s| s.projects.iter().find(|p| p.root == root))
+        else {
+            return Err("That project is no longer tracked".into());
+        };
+        let ids: Vec<_> = cellix_components::compass::view::review_notes(p)
+            .into_iter()
+            .map(|i| p.events[i].id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Err("There are no notes left to review".into());
+        }
+        self.question = Some(Question {
+            root,
+            ids,
+            asked,
+            yes,
+        });
+        Ok(())
+    }
+
+    pub fn answer_all(&mut self, app: &mut App, asked: u64, confirm: bool) -> Result<(), String> {
+        let q = self
+            .question
+            .take()
+            .filter(|q| q.asked == asked)
+            .ok_or("That question is no longer open here")?;
+        if confirm {
+            self.pressed();
+            if !self
+                .shown_rows()
+                .is_some_and(|s| Self::still_waiting(s, &q.root, q.ids.iter().map(String::as_str)))
+            {
+                return Err("The notes changed. Review them again".into());
+            }
+            app.answer_listed_notes(&q.root, &q.ids, q.yes);
+        }
+        Ok(())
     }
 
     /// A press was taken: what it changed goes in the next batch.
@@ -177,6 +500,7 @@ impl CompassLink {
     /// may hold, their bitmaps named to go before it.
     fn shown(&mut self, app: &App) -> Shown {
         let mut shown = app.state_compass();
+        self.read_chart(&mut shown);
         if self.asked.is_empty() {
             return shown;
         }

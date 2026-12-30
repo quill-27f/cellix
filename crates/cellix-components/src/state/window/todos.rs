@@ -41,6 +41,14 @@ pub(super) struct Panel {
 }
 
 impl Panel {
+    pub(super) fn linked_task(&self, id: &str) -> Option<Target> {
+        let at = self.view.items.iter().position(|t| t.id == id)?;
+        Some(Target::Existing {
+            id: id.into(),
+            version: *self.versions.get(at)?,
+        })
+    }
+
     pub(super) fn in_progress(&self) -> usize {
         if self.loaded {
             self.view.in_progress()
@@ -299,6 +307,7 @@ impl Window {
         (self.todos.shown && !self.tree_hidden).then_some(&self.todos.view)
     }
     pub(super) fn show_todos(&mut self, replica: &Replica) -> Vec<Out> {
+        self.compass.sidebar = false;
         self.source.shown = false;
         self.side.focused = false;
         self.project.shown = false;
@@ -317,7 +326,20 @@ impl Window {
             self.todos = Panel::default();
             return Vec::new();
         }
-        let open = (self.todos.shown && !self.tree_hidden) || self.palette.choosing_todo();
+        let open = (self.todos.shown && !self.tree_hidden)
+            || self.palette.choosing_todo()
+            || self.compass.page.as_ref().is_some_and(|page| {
+                page.view == crate::compass::view::View::Brief
+                    && !page.brief.preview
+                    && page.project.as_ref().is_some_and(|root| {
+                        replica.compass.as_ref().is_some_and(|c| {
+                            c.shown
+                                .projects
+                                .iter()
+                                .any(|p| &p.root == root && !p.brief_states.is_empty())
+                        })
+                    })
+            });
         if open == self.todos.watching {
             return Vec::new();
         }
