@@ -930,7 +930,7 @@ impl Window {
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
         if applied.compass {
-            self.compass.received(replica);
+            self.compass.received(replica, applied.snapshot);
             if replica.compass.is_none() {
                 self.compass.page = None;
             }

@@ -34,7 +34,7 @@ pub struct CompassPart {
     pub side: Side,
     pub(super) sidebar: bool,
     submitting: Option<(u64, PathBuf, String)>,
-    asked: Option<u64>,
+    asked: Option<(u64, PathBuf, Vec<cellix_wire::compass::Event>)>,
     chart: Option<cellix_wire::compass::RunWatch>,
     reveal_chart: bool,
     side_hits: Vec<(Rect, Pressed)>,
@@ -63,10 +63,29 @@ impl CompassPart {
         self.side_hits.clear();
         self.hits.clear();
     }
-    pub(super) fn received(&mut self, replica: &Replica) {
-        self.asked = None;
+    pub(super) fn received(&mut self, replica: &Replica, snapshot: bool) {
         if let Some(page) = &mut self.page {
-            page.asking = None;
+            // A new reading can arrive while a person considers Record all.
+            // Keep the question only for these exact notes on this link.
+            if snapshot
+                || !self.asked.as_ref().is_some_and(|(_, root, asked)| {
+                    page.review
+                        && page.project.as_ref() == Some(root)
+                        && replica
+                            .compass
+                            .as_ref()
+                            .and_then(|c| c.project(root))
+                            .is_some_and(|p| {
+                                view::review_notes(p)
+                                    .into_iter()
+                                    .map(|i| &p.events[i])
+                                    .eq(asked)
+                            })
+                })
+            {
+                self.asked = None;
+                page.asking = None;
+            }
             if page.review
                 && let Some(p) = page
                     .project
@@ -106,7 +125,9 @@ impl CompassPart {
                 page.brief.typing = true;
             }
         }
-        if self.asked == Some(reply.serial) && reply.outcome != cellix_wire::state::Outcome::Done {
+        if self.asked.as_ref().is_some_and(|q| q.0 == reply.serial)
+            && reply.outcome != cellix_wire::state::Outcome::Done
+        {
             self.asked = None;
             if let Some(page) = &mut self.page {
                 page.asking = None;
@@ -667,15 +688,28 @@ impl Window {
                     if let Some(page) = self.compass.page.as_mut().filter(|p| p.review)
                         && let Some(root) = page.project.clone()
                     {
+                        let Some(p) = compass.project(&root) else {
+                            return Vec::new();
+                        };
+                        let notes = view::review_notes(p)
+                            .into_iter()
+                            .map(|i| p.events[i].clone())
+                            .collect();
                         page.asking = Some(yes);
-                        let ask = act(self, Press::AskAll { root, yes });
-                        self.compass.asked = Some(self.serial);
+                        let ask = act(
+                            self,
+                            Press::AskAll {
+                                root: root.clone(),
+                                yes,
+                            },
+                        );
+                        self.compass.asked = Some((self.serial, root, notes));
                         return vec![ask];
                     }
                     return Vec::new();
                 }
                 Pressed::AnswerAll(_) | Pressed::CancelAll => {
-                    if let Some(asked) = self.compass.asked.take()
+                    if let Some((asked, ..)) = self.compass.asked.take()
                         && let Some(page) = &mut self.compass.page
                         && let Some(yes) = page.asking.take()
                     {

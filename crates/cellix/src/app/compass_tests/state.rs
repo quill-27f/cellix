@@ -679,3 +679,48 @@ fn state_compass_adds_the_manuscripts_work_to_the_project_on_the_page() {
     );
     assert!(cellix_review::todos::list(workspace.path()).is_empty());
 }
+
+#[test]
+fn state_compass_record_all_stays_for_the_same_notes_only() {
+    let dir = project();
+    let root = dir.path();
+    let run = model::start_catch_up(root, "Claude Code", "catch-up").unwrap();
+    let mut ids = Vec::new();
+    for title in ["A policy for syncing", "Offline maps before sharing"] {
+        ids.push(
+            model::note(
+                root,
+                NoteKind::Change,
+                NewNote {
+                    title: title.into(),
+                    why: "It came up in review".into(),
+                    by: "Claude Code".into(),
+                    catch_up: Some(run.clone()),
+                    ..Default::default()
+                },
+            )
+            .unwrap(),
+        );
+    }
+    model::end_catch_up(root, &run, model::CatchUpEnd::Finished, "").unwrap();
+    let mut app = App::new(root.to_path_buf(), (170, 50));
+    app.route.set(true);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "the notes", |t| t.contains("2 notes wait for"));
+    click(&mut app, place(&grid, "Review them", false));
+    let grid = screen(&app);
+    click(&mut app, place(&grid, "Record all 2", false));
+    assert!(screen(&app).text().contains("Yes, record all"));
+    app.compass.projects[0].where_it_stands = "A refreshed release summary.".into();
+    let grid = until(&mut app, "an unrelated reading", |t| {
+        t.contains("A refreshed release summary")
+    });
+    assert!(grid.text().contains("Yes, record all"));
+    model::edit(root, &ids[0], "Change the sync policy", "").unwrap();
+    app.compass.read();
+    let grid = until(&mut app, "the edited note", |t| {
+        t.contains("Change the sync policy")
+    });
+    assert!(!grid.text().contains("Yes, record all"));
+    assert!(model::notes(root).iter().all(|n| !n.confirmed));
+}
