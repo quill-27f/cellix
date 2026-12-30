@@ -11467,3 +11467,15 @@ The state run passed 92 of 112 Compass App tests, including 63 of the 81 that fi
 | `write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote` | `state_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote` |
 | `a_decision_noted_from_your_answer_says_so_and_what_it_changed` | `state_a_decision_noted_from_your_answer_says_so_and_what_it_changed` |
 | `a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes` | `state_compass_catch_up_delivers_the_prompt_and_counts_notes_in_the_starting_window` |
+
+## 2026-12-31 · The top right, long paths and presses that cross an update, on the state route (#134)
+
+- Comments and Terminal stand at a state window's top right: over the files' tabs, or on the side pane's row before its own button. Agents, Browser and Layouts join them when they work there.
+- The sidebar's button stands before the files' tabs too, as Compass had it. In a window too narrow for the sidebar beside the file, opening a file puts the sidebar away.
+- One tip (`tip.rs`) for these, the maximize button and the sidebar's: the maximize button's was a square box three rows tall that touched the window's edge.
+- **A path too long for its row was cut inside a letter**, on both routes. It gives up folders in its middle now and keeps the first folder and the file's name.
+- **A press on Machine was refused or dropped when a new reading crossed it**, which over a slow link was often. Go to Tab and Stop compare the row pressed, in the reading it was pressed on and the newest. Stop is still refused where anything it would end changed. Sending one comment compares that comment alone; sending them all still compares all.
+- `state_machine_rechecks_the_offer_and_refuses_a_late_row_or_a_job_frames_cannot_stop` expected a press one reading old to be refused, which was this fault. It checks a press two readings old now; the changed offer and the job frames can't stop are refused as before.
+- The pictures: 13 scenes of the icons and paths, then 12 of the tips, the sidebar button and crowded rows, each on both tiers. One air mark is accepted, in 108-state-sidebar-away-light: no letter is there, it's the tip's shadow where it meets the current line's ground.
+- Not pictured: Comments in the colour it takes when something waits for the person. To settle later: the maximize icon is a dimmer grey than its neighbours, and on cells Terminal's "T" is a letter other places use too.
+- Next: changed-line marks, bracket colours, the minimap and the Timeline, then Vim and Neovim keys.

@@ -916,7 +916,7 @@ fn changed_comments_are_never_sent_by_a_stale_state_button() {
 #[test]
 fn one_comment_is_sent_whatever_happened_to_another() {
     use cellix_wire::comments::{Destination, Press, SendWhat};
-    use cellix_wire::state::{Action, COMMENTS, Outcome};
+    use cellix_wire::state::{Act, Action, COMMENTS, Outcome};
     for (changed, sent) in [(1, true), (1, false), (0, true), (0, false)] {
         let (dir, mut core) = in_view();
         core.app_mut()
@@ -929,23 +929,26 @@ fn one_comment_is_sent_whatever_happened_to_another() {
             name: program.name.clone(),
         };
         let first = held(&a)[0].id;
-        let act = a.state.window.act_on(
-            &a.state.replica,
-            COMMENTS,
-            Action::Comment {
+        // As the card's button sends it, by the list the window shows.
+        let act = cellix_wire::ClientMsg::Act(Act {
+            epoch: a.state.replica.epoch,
+            serial: 1_000,
+            target: COMMENTS,
+            revision: a.state.replica.comments.as_ref().unwrap().revision,
+            action: Action::Comment {
                 thread: first,
                 press: Press::Deliver {
                     to,
                     what: SendWhat::One,
                 },
             },
-        );
+        });
         core.app_mut().threads_for_test()[changed].text = "New words not seen".into();
         if sent {
-            settle(&mut core, &mut [&mut a]);
+            settle_change(&mut core, &mut a);
             assert_eq!(held(&a)[changed].text, "New words not seen");
         }
-        a.out(act);
+        a.send(&act);
         settle(&mut core, &mut [&mut a]);
         let case = format!("changed {changed}, sent {sent}: {:?}", a.replies);
         let refused = a.replies.iter().any(|r| r.outcome == Outcome::Conflict);

@@ -4,7 +4,7 @@ use super::state_harness::*;
 use super::*;
 use crate::machine::{After, Watch};
 use crate::workspaces::machine_tests::short;
-use cellix_wire::machine::{Came, MOST_ROWS, Notice, Press, ProcId, Sample};
+use cellix_wire::machine::{Busy, Came, MOST_ROWS, Notice, Press, ProcId, Sample};
 use cellix_wire::state::{Action, Change, Delta, Outcome, SHELL};
 
 const JOB: ProcId = ProcId {
@@ -317,9 +317,10 @@ fn state_machine_rechecks_the_offer_and_refuses_a_late_row_or_a_job_frames_canno
     let mut next = short();
     next.workspaces[1].sessions[0].jobs[0].stops = false;
     core.shared.machine.publish(Ok(next));
-    settle(&mut core, &mut [&mut a]);
+    settle_until(&mut core, &mut [&mut a], |cs| {
+        cs[0].state.machine.revision > revision + 1
+    });
     let new = a.state.machine.revision;
-    assert!(new > revision + 1);
     press(
         &mut a,
         Press::Go {
@@ -456,6 +457,14 @@ fn state_machine_late_readings_do_not_mix_and_a_bad_batch_copies_nothing() {
     assert!(sample.cost().is_none());
 }
 
+/// Publishes a reading and waits for the window to have it: with no event it goes at the
+/// server's next tick.
+fn arrives(core: &mut Core, a: &mut StateClient, busy: Busy) {
+    let was = a.state.machine.revision;
+    core.shared.machine.publish(Ok(busy));
+    settle_until(core, &mut [a], |cs| cs[0].state.machine.revision > was);
+}
+
 /// A new reading comes by itself every little while, so on a slow link many a press crosses
 /// one. What was pressed is compared, not everything else on the page.
 #[test]
@@ -481,10 +490,11 @@ fn state_machine_a_press_that_crosses_a_new_reading_still_finds_its_row() {
     };
     for sent in [true, false] {
         let revision = a.state.machine.revision;
-        core.shared.machine.publish(Ok(more()));
         if sent {
-            settle(&mut core, &mut [&mut a]);
+            arrives(&mut core, &mut a, more());
             assert_eq!(a.state.machine.revision, revision + 1);
+        } else {
+            core.shared.machine.publish(Ok(more()));
         }
         press(&mut a, Press::Ask { revision, id: JOB });
         settle(&mut core, &mut [&mut a]);
@@ -502,8 +512,7 @@ fn state_machine_a_press_that_crosses_a_new_reading_still_finds_its_row() {
     }
     // Back to the first reading's rows: the session is another row by then, and the same one.
     let revision = a.state.machine.revision;
-    core.shared.machine.publish(Ok(short()));
-    settle(&mut core, &mut [&mut a]);
+    arrives(&mut core, &mut a, short());
     press(
         &mut a,
         Press::Go {
@@ -519,11 +528,9 @@ fn state_machine_a_press_that_crosses_a_new_reading_still_finds_its_row() {
     );
     // The one that has gone is no other's row.
     let refused = a.replies.len();
-    core.shared.machine.publish(Ok(more()));
-    settle(&mut core, &mut [&mut a]);
+    arrives(&mut core, &mut a, more());
     let revision = a.state.machine.revision;
-    core.shared.machine.publish(Ok(short()));
-    settle(&mut core, &mut [&mut a]);
+    arrives(&mut core, &mut a, short());
     press(
         &mut a,
         Press::Go {
@@ -557,8 +564,7 @@ fn state_machine_refuses_a_stop_whose_job_changed_as_the_press_crossed_it() {
         panic!("no offer to change")
     };
     ends.offer += 1;
-    core.shared.machine.publish(Ok(next));
-    settle(&mut core, &mut [&mut a]);
+    arrives(&mut core, &mut a, next);
     press(&mut a, Press::Ask { revision, id: JOB });
     settle(&mut core, &mut [&mut a]);
     assert!(a.state.machine.notice.is_none());

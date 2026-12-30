@@ -122,12 +122,14 @@ impl Window {
 
     pub(super) fn corner_tip(&self, grid: &mut Grid, look: Look) {
         let Some((x, y)) = self.hover else { return };
-        let Some(Hit::Corner(i)) = self.hit(x, y) else {
+        let Some((cell, Hit::Corner(i))) = self.hit_cell(x, y) else {
             return;
         };
         let layout = self.layout();
         let row = layout.side.map_or(layout.tabs, |side| side.tabs);
-        super::side::tip(grid, look, row, ACTIONS[i].2);
+        let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
+        let within = (row.x, row.right());
+        crate::tip::draw(grid, look, ACTIONS[i].2, (middle, row.bottom()), within);
     }
 
     /// Runs one, as its key does.

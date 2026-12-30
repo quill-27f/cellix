@@ -6395,6 +6395,94 @@ fn compass_side_accepts_only_one_bounded_reading_per_batch() {
     }
 }
 
+/// The sidebar's button stands on the files' row too: before the tabs with the sidebar away,
+/// and what it does is said in a tip clear of the lines round it.
+#[test]
+fn a_files_tabs_have_the_sidebars_button_before_them_while_its_away() {
+    use cellix_render::{FontMeasure, Paint, RegionKind, UNIT};
+    let pixels = FontMeasure::new(17, 50).with_type_row(36);
+    for measure in [&pixels as &dyn Measure, &CellMeasure] {
+        let mut f = fixture("open document");
+        f.window.foot.framed = true;
+        f.replica.kinds.push("Folder".into());
+        f.window.tree_on = true;
+        let out = f.window.resize(&mut f.replica, (120, 40));
+        f.take(out);
+        f.grid = Grid::new(120, 40, Style::default());
+        let draw = |f: &mut Fixture| f.window.draw(&f.replica, &mut f.grid, measure);
+        draw(&mut f);
+        let first = |f: &Fixture| {
+            let tab = f.window.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(_)));
+            tab.expect("a tab").0.x
+        };
+        assert!(f.window.layout().tree.is_some());
+        assert_eq!(first(&f), f.window.layout().tabs.x, "beside the sidebar");
+        let command = cellix_input::Command::ToggleSidebar;
+        f.window.run_command(&mut f.replica, command);
+        draw(&mut f);
+        assert!(f.window.layout().tree.is_none());
+        let row = f.window.layout().tabs;
+        assert_eq!(first(&f), row.x + 3, "room for the button");
+        f.window.hover = Some((row.x + 1, row.y));
+        draw(&mut f);
+        assert!(
+            f.grid.row_text(1).contains("Show Sidebar"),
+            "{}",
+            f.grid.text()
+        );
+        if !measure.in_cells() {
+            let tip = (f.grid.regions().iter())
+                .find(|r| matches!(r.kind, RegionKind::Tooltip))
+                .expect("the tip's box")
+                .bounds;
+            // 50 px a row and 17 a column: 8 px and the line's own from each.
+            assert!((tip.y - UNIT) * 50 >= 9 * UNIT, "{tip:?}");
+            assert!(tip.x * 17 >= 9 * UNIT, "{tip:?}");
+            // Into the next row by no more than its air over its words, 7 px of its 50.
+            assert!(
+                (tip.y + tip.h - 2 * UNIT) * 50 <= 7 * UNIT,
+                "over the next row's words: {tip:?}"
+            );
+            let words = f.grid.paint.iter().find_map(|p| match p {
+                Paint::Text { x, text, .. } if text == "Show Sidebar" => Some(*x),
+                _ => None,
+            });
+            assert!(words.is_some_and(|x| x > tip.x), "{tip:?}");
+        }
+        let out = f.window.input(
+            &mut f.replica,
+            &Input::Mouse {
+                kind: MouseKind::Left,
+                x: f32::from(row.x) + 1.5,
+                y: 0.5,
+                steps: 1,
+                mods: Mods::default(),
+            },
+            measure,
+        );
+        f.take(out);
+        assert!(f.window.layout().tree.is_some(), "one press brings it back");
+    }
+}
+
+/// In a narrow window the sidebar is a drawer over the file: opening a file puts it away.
+#[test]
+fn a_file_opened_from_the_drawer_of_a_narrow_window_puts_it_away() {
+    let mut f = fixture("open document");
+    f.window.foot.framed = true;
+    f.replica.kinds.push("Folder".into());
+    f.window.tree_on = true;
+    let out = f.window.resize(&mut f.replica, (60, 30));
+    f.take(out);
+    assert!(f.window.layout().tree.is_none(), "no room beside the file");
+    f.window.sidebar_drawer = true;
+    f.window.lay_out();
+    assert!(f.window.layout().tree.is_some());
+    let path = f.replica.shell.tabs[0].path.clone();
+    f.window.open(&f.replica, path);
+    assert!(f.window.layout().tree.is_none());
+}
+
 #[test]
 fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail() {
     use cellix_render::{FontMeasure, Icon, Paint};

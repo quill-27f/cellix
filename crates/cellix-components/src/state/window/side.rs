@@ -410,13 +410,15 @@ impl Side {
 
     /// Draw after the conversation. A tip covering even the heading
     /// keeps the permission from counting as seen on either tier.
-    pub(super) fn zoom_tip(&self, grid: &mut Grid, look: Look, tabs: Rect) {
+    pub(super) fn zoom_tip(&self, grid: &mut Grid, look: Look, tabs: Rect, button: Rect) {
         let words = if self.maximized {
             "Restore pane"
         } else {
             "Maximize pane"
         };
-        tip(grid, look, tabs, words);
+        let middle = f32::from(button.x) + f32::from(button.w) / 2.0;
+        let within = (tabs.x, tabs.right());
+        crate::tip::draw(grid, look, words, (middle, tabs.bottom()), within);
     }
 
     /// Turns its strip a tab on, or back, as the wheel over it does.
@@ -426,41 +428,4 @@ impl Side {
             self.turned = Some(turned);
         }
     }
-}
-
-/// What a button at the end of the tab row `tabs` does, said under the row.
-pub(super) fn tip(grid: &mut Grid, look: Look, tabs: Rect, words: &str) {
-    let w = (words.len() as u16 + 4)
-        .max(look.measure.width(words, Default::default()).ceil() as u16 + 4);
-    if w > tabs.w || grid.height() < 5 {
-        return;
-    }
-    if look.measure.in_cells() {
-        // No border or shadow parts it from a card there: one row, on a ground of its own.
-        let row = Rect::new(tabs.right() - w, tabs.bottom(), w, 1);
-        let style = cellix_render::Style {
-            fg: look.theme.text.fg,
-            bg: look.theme.tint,
-            ..look.theme.bar
-        };
-        grid.clear_paint_in(row);
-        grid.fill(row, style);
-        grid.label(row.x + 2, row.y, words, style, row.right() - 1);
-        return;
-    }
-    let area = Rect::new(tabs.right() - w, tabs.bottom(), w, 3);
-    let style = cellix_render::Style {
-        fg: look.theme.text.fg,
-        bg: look.theme.popup_ground(look.measure.in_cells()),
-        ..look.theme.bar
-    };
-    grid.clear_paint_in(area);
-    grid.fill(area, style);
-    grid.popup(
-        Bounds::cells(area.x.into(), area.y.into(), area.w.into(), area.h.into()),
-        8,
-        style.bg,
-        look.theme.popup_border,
-    );
-    grid.label(area.x + 2, area.y + 1, words, style, area.right() - 1);
 }

@@ -7259,6 +7259,10 @@ with scene_home.tour_root(binary) as made:
     terminal = [*settled, ["keys", CTRL("j")], ["until", "⤢"], ["wait", 1.0]]
     comments = [*terminal, ["click", *ON("⤢", -6)], ["wait", 1.0]]
     hover = [*terminal, ["move", *ON("⤢", -6)], ["wait", 1.0]]
+    # The sidebar's button on the files' row: with the sidebar put away, and its tip; and what
+    # it brings back in a window too narrow for one beside the file.
+    away = [*settled, ["keys", CTRL("b")], ["wait", 0.6], ["move", *ON("queue.rs", -4)], ["wait", 1.0]]
+    drawer = [*settled, ["click", *ON("queue.rs", -4)], ["wait", 1.0]]
     for light in (False, True):
         for what, steps, size in (("corner", settled, "150x44"), ("corner-88", settled, "88x30"),
                                   ("corner-terminal", terminal, "150x44"),
@@ -7266,6 +7270,8 @@ with scene_home.tour_root(binary) as made:
                                   ("corner-comments", comments, "150x44"),
                                   ("corner-terminal-88", terminal, "88x30"),
                                   ("corner-hover", hover, "150x44"),
+                                  ("sidebar-away", away, "88x30"),
+                                  ("sidebar-drawer", drawer, "60x30"),
                                   ("corner-maximized", full_pane, "150x44")):
             with tempfile.TemporaryDirectory(prefix="cx") as cache:
                 shoot(f"108-state-{what}" + ("-light" if light else ""), steps, CODE_FILE, size=size,

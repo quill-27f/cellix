@@ -29484,5 +29484,54 @@
     "title": "Go to an agent whose tab is still opening says why it can't yet (#134)",
     "test": "state_compass_go_says_why_when_the_tab_has_not_joined",
     "passes": true
+  },
+  {
+    "id": "state-corner-icons",
+    "milestone": 17,
+    "title": "Comments and Terminal stand at a state window's top right (#134)",
+    "test": "a_state_windows_top_right_opens_its_comments_and_terminal",
+    "passes": true
+  },
+  {
+    "id": "state-sidebar-button-files",
+    "milestone": 17,
+    "title": "The sidebar's button stands before the files' tabs, with its tip clear of the lines (#134)",
+    "test": "a_files_tabs_have_the_sidebars_button_before_them_while_its_away",
+    "passes": true
+  },
+  {
+    "id": "state-drawer-closes-on-open",
+    "milestone": 17,
+    "title": "A file opened from a narrow state window's sidebar puts the sidebar away (#134)",
+    "test": "a_file_opened_from_the_drawer_of_a_narrow_window_puts_it_away",
+    "passes": true
+  },
+  {
+    "id": "path-keeps-name",
+    "milestone": 17,
+    "title": "A path too long for its row gives up folders before the file's name (#134)",
+    "test": "a_long_path_gives_up_folders_before_its_name",
+    "passes": true
+  },
+  {
+    "id": "state-machine-press-crosses",
+    "milestone": 17,
+    "title": "A press on Machine that crossed a new reading still finds its row (#134)",
+    "test": "state_machine_a_press_that_crosses_a_new_reading_still_finds_its_row",
+    "passes": true
+  },
+  {
+    "id": "state-machine-stop-changed",
+    "milestone": 17,
+    "title": "Stop is refused where its job changed as the press crossed a reading (#134)",
+    "test": "state_machine_refuses_a_stop_whose_job_changed_as_the_press_crossed_it",
+    "passes": true
+  },
+  {
+    "id": "state-comment-one",
+    "milestone": 17,
+    "title": "One comment is sent whatever happened to another (#134)",
+    "test": "one_comment_is_sent_whatever_happened_to_another",
+    "passes": true
   }
 ]

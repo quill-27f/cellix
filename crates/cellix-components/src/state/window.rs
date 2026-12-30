@@ -1352,7 +1352,12 @@ impl Window {
         if !page {
             self.draw_remote(grid, layout.tabs, measure);
             self.draw_path(replica, grid, layout.tabs, measure);
-            let strip = self.file_strip(replica, measure);
+            chrome::Chrome::draw_tab_row(look, layout.tabs, grid);
+            let mut strip = self.file_strip(replica, measure);
+            // Desktop has the button in its own bar.
+            if self.foot.framed {
+                strip = self.draw_sidebar_button(grid, look, strip);
+            }
             (self.chrome).draw_tabs(
                 look,
                 replica,
@@ -1657,9 +1662,9 @@ impl Window {
             && let Some((x, y)) = hover
             && let Some(area) = layout.side
             && area.tabs.contains(x, y)
-            && self.hit(x, y) == Some(Hit::MaximizeSide)
+            && let Some((button, Hit::MaximizeSide)) = self.hit_cell(x, y)
         {
-            self.side.zoom_tip(grid, look, area.tabs);
+            self.side.zoom_tip(grid, look, area.tabs, button);
         }
         if !floats
             && self.menu.is_none()
@@ -1838,6 +1843,13 @@ impl Window {
             }
             None => Pointer::Default,
         }
+    }
+
+    /// The button at a cell and where it stands, as the last draw laid it out.
+    fn hit_cell(&self, x: u16, y: u16) -> Option<(Rect, Hit)> {
+        (self.hits.iter())
+            .find(|(cell, _)| cell.contains(x, y))
+            .copied()
     }
 
     /// What a press at a cell acts on, as the last draw laid it out.
@@ -3356,6 +3368,10 @@ impl Window {
 
     /// Puts a file in front: at once where a tab has it, or once the server has opened it.
     fn open(&mut self, replica: &Replica, path: String) -> Vec<Out> {
+        // A drawer over the file would cover what it just opened.
+        if std::mem::take(&mut self.sidebar_drawer) {
+            self.lay_out();
+        }
         if let Some(tab) = replica.shell.tabs.iter().find(|t| t.path == path) {
             self.pick(Some(tab.id));
             return Vec::new();

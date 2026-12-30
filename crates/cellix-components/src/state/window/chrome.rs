@@ -96,6 +96,21 @@ impl Chrome {
             .collect()
     }
 
+    /// The ground of the tab row in `area`, with the line under it, between it and what its
+    /// tabs are of: what stands on the row is drawn over it.
+    pub fn draw_tab_row(look: Look, area: Rect, grid: &mut Grid) {
+        if area.w == 0 {
+            return;
+        }
+        grid.fill(area, look.theme.tab);
+        let (x, y, w) = (
+            f32::from(area.x),
+            f32::from(area.y) + 1.0,
+            f32::from(area.w),
+        );
+        grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
+    }
+
     /// Draws the tab row in `area` as every window draws its strip (`tabs`), `active` in
     /// front and the pointer at `hover`, and says where presses land.
     #[allow(clippy::too_many_arguments)]
@@ -115,14 +130,6 @@ impl Chrome {
             self.strip = tabs::Strip::default();
             return;
         }
-        grid.fill(area, look.theme.tab);
-        // The line under the strip, between it and what its tabs are of.
-        let (x, y, w) = (
-            f32::from(area.x),
-            f32::from(area.y) + 1.0,
-            f32::from(area.w),
-        );
-        grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
         // Its last columns are for what stands at the window's top right.
         let area = strip;
         let shown = self.shown(replica);
