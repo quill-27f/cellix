@@ -416,10 +416,7 @@ const COMMAND_PADDING: f32 = 12.0;
 /// of air under the views' line and as much before its list: on the row straight under the
 /// line it read as part of the views.
 const SIDEBAR_AIR: u16 = 1;
-/// How far the heading is raised into it, in rows: a little over a third, which leaves the
-/// same air between the views' line and its capitals as between it and the capitals of the
-/// first row of its list. At half a row it was 39 px to 58.
-pub(crate) const SIDEBAR_RAISE: f32 = 0.34;
+pub(crate) const SIDEBAR_RAISE: f32 = cellix_components::tree::HEADING_RAISE;
 const CARD_TOP: f32 = 0.4;
 const CARD_BOTTOM: f32 = 0.1;
 /// The same on a row with room. A title's capitals stand 15 px into their row and a button
@@ -7432,22 +7429,9 @@ impl App {
     /// moves: its cells and where a press lands are its row, and a press on the row of air
     /// counts as one on it too (`on_sidebar_heading`).
     fn raise_sidebar_heading(&self, grid: &mut Grid, from: usize, area: Rect) {
-        if !self.views_on_top() || area.h == 0 {
-            return;
+        if self.views_on_top() {
+            cellix_components::tree::raise_heading(grid, from, area);
         }
-        let unit = cellix_render::UNIT;
-        let row = i32::from(area.y) * unit;
-        // What's on the heading's row starts in it or a little over it, where its words
-        // are raised in a chip. What's on the next row starts no more than a quarter over
-        // that one.
-        let on_it = row - unit / 4..row + unit * 3 / 4;
-        for paint in grid.paint.iter_mut().skip(from) {
-            if on_it.contains(&paint.top()) {
-                paint.lift(cellix_render::units(SIDEBAR_RAISE));
-            }
-        }
-        // Its controls with it: Desktop lights the branch's picker over its region.
-        grid.lift_regions(from, on_it, cellix_render::units(SIDEBAR_RAISE));
     }
 
     /// A press or the pointer on the row of air under the views is on the heading under it,

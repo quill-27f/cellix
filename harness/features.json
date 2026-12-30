@@ -29120,5 +29120,26 @@
     "title": "With too many changes to list, only the complete staged set can be committed or unstaged (#471)",
     "test": "an_oversized_list_can_unstage_and_commit_only_the_complete_index",
     "passes": true
+  },
+  {
+    "id": "state-acp-covered",
+    "milestone": 17,
+    "title": "A card covered by a tip or the palette grants nothing until it's seen whole again (#470)",
+    "test": "a_state_acp_card_covered_by_a_tip_or_the_palette_grants_nothing_until_seen_again",
+    "passes": true
+  },
+  {
+    "id": "state-sidebar-heading",
+    "milestone": 17,
+    "title": "A state sidebar's heading stands in the air under the views, and a press there is on it (#471)",
+    "test": "a_state_sidebars_heading_has_air_under_the_views_and_takes_a_press_there",
+    "passes": true
+  },
+  {
+    "id": "state-drawer-width",
+    "milestone": 17,
+    "title": "A state window's views take no more room than its tree would (#471)",
+    "test": "a_state_drawer_is_no_wider_than_the_tree_would_be",
+    "passes": true
   }
 ]

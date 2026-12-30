@@ -195,6 +195,31 @@ fn clip_branch(branch: &str, room: f32, font: Font, measure: &dyn Measure) -> St
 /// The sidebar's columns where a quarter of the window is more, and the fewest it has.
 pub const WIDTH: u16 = 29;
 pub const LEAST_WIDTH: u16 = 26;
+/// How far a sidebar's heading is raised into the row of air under the views, in rows: a
+/// little over a third, which leaves the same air between the views' line and its capitals as
+/// between it and the capitals of the first row of its list. At half a row it was 39 px to 58.
+pub const HEADING_RAISE: f32 = 0.34;
+
+/// Raises what was painted since `from` on the first row of `area`, a sidebar's heading, into
+/// the air over it. Only paint and its regions move: its cells are its row's.
+pub fn raise_heading(grid: &mut Grid, from: usize, area: Rect) {
+    if area.h == 0 {
+        return;
+    }
+    let unit = cellix_render::UNIT;
+    let row = i32::from(area.y) * unit;
+    // What's on the heading's row starts in it or a little over it, where its words are
+    // raised in a chip. What's on the next row starts no more than a quarter over that one.
+    let on_it = row - unit / 4..row + unit * 3 / 4;
+    let by = cellix_render::units(HEADING_RAISE);
+    for paint in grid.paint.iter_mut().skip(from) {
+        if on_it.contains(&paint.top()) {
+            paint.lift(by);
+        }
+    }
+    // Its controls with it: Desktop lights the branch's picker over its region.
+    grid.lift_regions(from, on_it, by);
+}
 /// Below this width a window is a side pane, as beside an agent: the sidebar isn't beside
 /// the file.
 pub const COMPACT_WIDTH: u16 = 70;

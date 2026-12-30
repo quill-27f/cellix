@@ -4,7 +4,8 @@ use super::{Hit, Out, Replica, Window};
 use crate::{look::Look, toolbar};
 use cellix_input::Command;
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect, Style};
-use cellix_wire::state::{OUTLINE_SINCE, PROJECT_SEARCH_SINCE, REVIEW_SINCE, TODOS_SINCE};
+use cellix_wire::Input;
+use cellix_wire::state::{Mark, OUTLINE_SINCE, PROJECT_SEARCH_SINCE, REVIEW_SINCE, TODOS_SINCE};
 
 const STEP: u16 = 3;
 const RAIL: u16 = 4;
@@ -20,6 +21,13 @@ const VIEWS: [(Icon, Command); 7] = [
     (Icon::Compass, Command::ShowCompass),
 ];
 
+/// Whether an agent here asks the person something, or a plan waits for their review.
+fn needs_you(replica: &Replica) -> bool {
+    replica.shell.plan.is_some()
+        || (replica.shell.programs.iter())
+            .any(|p| matches!(p.mark, Some(Mark::NeedsYou | Mark::Question)))
+}
+
 fn available(replica: &Replica, command: Command) -> bool {
     match command {
         Command::FindInProject => replica.minor >= PROJECT_SEARCH_SINCE,
@@ -32,6 +40,30 @@ fn available(replica: &Replica, command: Command) -> bool {
 }
 
 impl Window {
+    /// The pointer on the row of air under the views is on the heading, which is painted part
+    /// way into it (`tree::raise_heading`), as on frames.
+    pub(super) fn on_sidebar_heading(&self, input: &Input) -> Option<Input> {
+        let Input::Mouse {
+            kind,
+            x,
+            y,
+            steps,
+            mods,
+        } = *input
+        else {
+            return None;
+        };
+        let area = self.layout().tree.filter(|area| area.y > 1)?;
+        let across = f32::from(area.x)..f32::from(area.right());
+        (y as u16 + 1 == area.y && y >= 1.0 && across.contains(&x)).then_some(Input::Mouse {
+            kind,
+            x,
+            y: y + 1.0,
+            steps,
+            mods,
+        })
+    }
+
     pub(super) fn rail_width(&self) -> u16 {
         if self.views_above || self.compact() || self.size.1 < 5 {
             0
@@ -103,7 +135,10 @@ impl Window {
             }
             let hot = self.hover.is_some_and(|(x, y)| cell.contains(x, y));
             let on = current == command;
-            let fg = if on || hot {
+            // The icon itself carries the alert, as on frames: no room is left for a dot.
+            let fg = if command == Command::ListAgents && needs_you(replica) {
+                theme.attention
+            } else if on || hot {
                 theme.text.fg
             } else {
                 theme.activity.fg
@@ -214,5 +249,65 @@ impl Window {
             return Vec::new();
         }
         self.command(replica, command, measure).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cellix_render::{CellMeasure, FontMeasure, Paint};
+    use cellix_wire::MouseKind;
+
+    fn outline(width: u16) -> Window {
+        let mut window = Window::new((width, 40), 1);
+        window.outline.shown = true;
+        window.lay_out();
+        window
+    }
+
+    #[test]
+    fn a_state_sidebars_heading_has_air_under_the_views_and_takes_a_press_there() {
+        let mut replica = Replica::default();
+        let mut window = outline(150);
+        let measure = FontMeasure::new(17, 37);
+        let mut grid = Grid::new(150, 40, Style::default());
+        // Laid out for this measure once drawn with it.
+        window.draw(&replica, &mut grid, &measure);
+        window.draw(&replica, &mut grid, &measure);
+        let area = window.layout().tree.unwrap();
+        assert_eq!(area.y, 2, "the views' row, and one of air");
+        let top = grid.paint.iter().find_map(|p| match p {
+            Paint::Text { text, y, .. } if text == "OUTLINE" => Some(*y),
+            _ => None,
+        });
+        let raised = cellix_render::units(crate::tree::HEADING_RAISE);
+        assert_eq!(top, Some(2 * cellix_render::UNIT - raised));
+        assert!(grid.row_text(2).contains("OUTLINE"), "{}", grid.text());
+        let mut hover = |x: f32, y: f32| {
+            let input = Input::Mouse {
+                kind: MouseKind::Move,
+                x,
+                y,
+                steps: 1,
+                mods: Default::default(),
+            };
+            window.input(&mut replica, &input, &measure);
+            window.hover
+        };
+        assert_eq!(hover(3.5, 1.5), Some((3, 2)), "the air is the heading's");
+        assert_eq!(hover(3.5, 0.5), Some((3, 0)), "the views' row is its own");
+        let right = f32::from(area.right());
+        assert_eq!(hover(right + 2.5, 1.5).map(|at| at.1), Some(1));
+    }
+
+    #[test]
+    fn a_state_drawer_is_no_wider_than_the_tree_would_be() {
+        for (width, wide) in [(80, crate::tree::LEAST_WIDTH), (150, crate::tree::WIDTH)] {
+            let mut window = outline(width);
+            let replica = Replica::default();
+            let mut grid = Grid::new(width, 40, Style::default());
+            window.draw(&replica, &mut grid, &CellMeasure);
+            assert_eq!(window.layout().tree.unwrap().w, wide, "{width} columns");
+        }
     }
 }

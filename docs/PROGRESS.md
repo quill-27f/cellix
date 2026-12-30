@@ -11378,3 +11378,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - Run by Codex on its last commit: 38 App tests on each route, 4 server, 7 component, 37 of git's safety and conflicts, 2 of the wire, Clippy, and 14 scenes on both tiers with no new air marks.
 - Left for #472: during a merge or rebase with more changes than fit, only Review is offered, so it can't be finished or abandoned from the sidebar as it can on frames.
 - CI's run of the App suite on the state route at 0.41.9, before this: 2,254 passed, 1,505 failed. That's the whole audit, and where to measure from.
+
+## 2026-12-30 · A state window's sidebars stand as on frames, and its Agents icon says who waits (#470, #471)
+
+- The Agents icon takes the attention colour while an agent asks or a plan waits, from the marks the window already has. It had no such state on the state route.
+- From ui-expert's review of Source Control: every sidebar's heading was 20 px too low, and at 80 columns the views took three columns more than the tree. The heading's lift is one function for both routes now (`tree::raise_heading`), and a press on the air over it is on it, as on frames.
+- What takes a covered ACP card's standing had no test on the state route. It has one, seen to fail with the check removed: the press under a tip was then granted. The palette's half of it wasn't seen to fail by itself.
+- Pictures of nine scenes on both tiers, no new air marks. Two unrelated tests failed in a run while the machine's load was over 40, and passed alone after it.
+- Left of the state ACP tests: Agent Task and Undo Turn, two whose set-up covers the card as frames do, a dragged tab, Notifications' row, and the tick of a window not in front.

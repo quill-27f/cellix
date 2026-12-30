@@ -1811,6 +1811,97 @@ fn a_state_acp_review_only_restores_the_write_it_showed() {
     }
 }
 
+/// What lies over a card takes its standing: Allow counts again only once the whole card has
+/// been on the screen since. A tab row's tip covers a row of it, the palette the most.
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_card_covered_by_a_tip_or_the_palette_grants_nothing_until_seen_again() {
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let plan = serde_json::json!({"call":{"kind":"execute","title":"Run the setup",
+        "locations":[], "rawInput":{"command":"echo verify"}}});
+    std::fs::write(dir.path().join("fake_acp_plan.json"), plan.to_string()).unwrap();
+    ask_to_edit(&mut core, &mut client);
+    let request = acp_request(&client, id).clone();
+    let point = |client: &mut StateClient, (x, y): (u16, u16)| {
+        client.input(cellix_wire::Input::Mouse {
+            kind: cellix_wire::MouseKind::Move,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    };
+    let title = "Fake ACP asks";
+    let row_of = |client: &StateClient, words: &str| {
+        (0..client.grid.height()).find(|&y| client.grid.row_text(y).contains(words))
+    };
+    // The card's rows, from the empty one over its title to its buttons'.
+    let card = |client: &StateClient| {
+        Some(row_of(client, title)?.checked_sub(1)?..=row_of(client, "[Allow]")?)
+    };
+    // A height at which the tip of the pane's button stands on one of them.
+    let mut seen = String::new();
+    let found = (8..30).find(|&h| {
+        let out = client.state.resize((100, h));
+        client.out(out);
+        point(&mut client, (0, h - 1));
+        settle(&mut core, &mut [&mut client]);
+        // All read, its Allow lit: the tip alone is what refuses the press below.
+        let read = !client.grid.text().contains(" to allow");
+        let Some(rows) = card(&client).filter(|_| read) else {
+            return false;
+        };
+        let tabs = client.state.window.layout().side.unwrap().tabs;
+        let row = client.grid.row_text(tabs.y);
+        let Some(at) = row.find('⤢') else {
+            return false;
+        };
+        let x = row[..at].chars().count() as u16;
+        point(&mut client, (x, tabs.y));
+        settle(&mut core, &mut [&mut client]);
+        seen += &format!("\n--- {h} rows, card {rows:?}\n{}", client.grid.text());
+        row_of(&client, "Maximize pane").is_some_and(|tip| rows.contains(&tip))
+    });
+    assert!(
+        found.is_some(),
+        "no height puts the tip on the card: {seen}"
+    );
+    client.hold_picture = true;
+    press_word(&mut client, "[Allow]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &request, "under the tip");
+    client.hold_picture = false;
+
+    let out = client.state.resize((100, 26));
+    client.out(out);
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.grid.text().contains(title));
+    let palette = cellix_wire::Input::Key {
+        key: cellix_wire::Key::Char('p'),
+        mods: cellix_wire::Mods {
+            ctrl: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    };
+    client.input(palette);
+    settle(&mut core, &mut [&mut client]);
+    // Closed again, but not on the screen yet.
+    client.hold_picture = true;
+    client.key(cellix_wire::Key::Esc, false);
+    press_word(&mut client, "[Allow]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &request, "since the palette");
+    client.hold_picture = false;
+    settle(&mut core, &mut [&mut client]);
+    press_word(&mut client, "[Allow]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Done.")
+    });
+    assert_eq!(core.grid_draws(), 0);
+}
+
 #[test]
 #[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
 fn a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering() {

@@ -644,7 +644,13 @@ impl Window {
             && !self.tree_hidden)
             || self.project.focused();
         if drawer && self.over().is_none() {
-            let width = crate::tree::WIDTH.min(w.saturating_sub(1));
+            // As wide as the tree would be, but whole where it's a drawer over the file.
+            let width = if self.compact() {
+                crate::tree::WIDTH
+            } else {
+                (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH)
+            }
+            .min(w.saturating_sub(1));
             // Preserve a pane that fitted before the rail. Narrow the drawer
             // to its minimum first, then leave out the rail if necessary.
             if rail != 0 && self.side.area(self.size, width, false).is_some() {
@@ -1235,6 +1241,7 @@ impl Window {
                 measure,
             };
             self.draw_views(grid, look, replica, area);
+            let painted = grid.paint.len();
             if self.source.shown {
                 self.draw_source(grid, area, replica, look);
             } else if self.outline.shown {
@@ -1252,6 +1259,9 @@ impl Window {
                 self.project.panel.focus = focus;
             } else {
                 (self.tree).draw(look, replica, area, hover, grid, &mut self.hits);
+            }
+            if area.y > 1 {
+                crate::tree::raise_heading(grid, painted, area);
             }
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
@@ -1898,6 +1908,8 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        let raised = self.on_sidebar_heading(input);
+        let input = raised.as_ref().unwrap_or(input);
         let file_drag = self.file_drag.take();
         if matches!(
             input,
