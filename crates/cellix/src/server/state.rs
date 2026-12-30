@@ -1760,11 +1760,15 @@ impl Link {
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Acp { generation, press } => self
                 .programs
-                .controls(id)
-                .filter(|shown| shown.generation == generation)
+                .conversation(id)
+                .filter(|(chat, _)| {
+                    chat.controls
+                        .as_ref()
+                        .is_some_and(|shown| shown.generation == generation)
+                })
                 .ok_or_else(|| (Outcome::Rejected, "This conversation has changed".into()))
-                .and_then(|shown| {
-                    app.state_acp(id, shown, press)
+                .and_then(|(chat, since)| {
+                    app.state_acp(id, chat, since, press)
                         .map_err(|why| (Outcome::Rejected, why))
                 }),
             // 1.30's input to a program, from a window that reads programs.

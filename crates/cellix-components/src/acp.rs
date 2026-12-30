@@ -178,3 +178,43 @@ pub fn panel(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Them
         grid.panel(bar, 0, Some(theme.accent), None);
     }
 }
+
+/// Position of the visible request rows within a longer tool call.
+pub fn scroll_bar(
+    grid: &mut cellix_render::Grid,
+    well: cellix_render::Rect,
+    top: usize,
+    count: usize,
+    painted: bool,
+    theme: &crate::theme::Theme,
+) {
+    use cellix_render::{Bounds, Style};
+    let y = well.y;
+    // The bar: where the rows in view stand among them all.
+    let track = f32::from(well.h);
+    let total = count as f32;
+    let thumb = (track * track / total).max(1.0);
+    let start = (track - thumb) * top as f32 / (total - track).max(1.0);
+    let column = well.right().saturating_sub(1);
+    if painted {
+        let bounds = Bounds::cells(f32::from(column) + 0.35, f32::from(y) + start, 0.3, thumb);
+        grid.panel(bounds, 2, Some(theme.scrollbar), None);
+    } else {
+        let style = Style {
+            fg: theme.scrollbar,
+            bg: theme.well,
+            ..theme.bar
+        };
+        let from = start.round() as u16;
+        for row in from..(from + thumb.round().max(1.0) as u16).min(well.h) {
+            grid.put_str(column, y + row, "▐", style, column + 1);
+        }
+    }
+}
+
+pub const CARD_READY: &str = "Nothing was done: Allow wasn't lit yet. Press it again";
+
+pub const CARD_CHANGED: &str = "Nothing was done: the question changed just before the press";
+
+pub const CARD_JUST_CAME: &str =
+    "Nothing was done: that question just came up. Press again once you've read it";

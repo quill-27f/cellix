@@ -1477,3 +1477,219 @@ fn a_state_window_attaches_its_own_open_document_to_the_next_acp_message() {
     assert!(session(&core, id).acp.as_ref().unwrap().context.is_empty());
     assert_eq!(core.grid_draws(), 0);
 }
+
+fn acp_request(client: &StateClient, id: ObjectId) -> &program::Permission {
+    client
+        .state
+        .replica
+        .program(id)
+        .unwrap()
+        .head
+        .conversation
+        .as_ref()
+        .unwrap()
+        .permission
+        .as_deref()
+        .unwrap()
+}
+
+fn ask_to_edit(core: &mut Core, client: &mut StateClient) {
+    press_word(client, "Message Fake ACP");
+    client.typed("please edit");
+    client.key(cellix_wire::Key::Enter, false);
+    settle_until(core, &mut [client], |c| {
+        c[0].grid.text().contains("Always Allow")
+    });
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_permission_refuses_an_old_request_an_unread_grant_and_an_unoffered_choice() {
+    use program::Choice::{Allow, AlwaysDeny};
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (150, 42),
+        cellix_wire::state::ACP_PERMISSION_SINCE - 1,
+    );
+    let clock = core.app_mut().stop_clock();
+    core.app_mut().arm_dialogs();
+    ask_to_edit(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    assert!(
+        old.state
+            .replica
+            .program(id)
+            .unwrap()
+            .head
+            .conversation
+            .as_ref()
+            .unwrap()
+            .permission
+            .is_none()
+    );
+    let ask = acp_request(&client, id).clone();
+    let answer = |request: &str, choice, read, ms| program::AcpPress::Answer {
+        request: request.into(),
+        choice,
+        read,
+        ms,
+    };
+    // Even an exaggerated client timer cannot grant an ask that just arrived.
+    acp_press(
+        &mut client,
+        id,
+        0,
+        answer(&ask.request, Allow, ask.required, 5000),
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &ask);
+    clock.advance(std::time::Duration::from_secs(1));
+    acp_press(
+        &mut old,
+        id,
+        0,
+        answer(&ask.request, Allow, ask.required, 5000),
+    );
+    settle(&mut core, &mut [&mut old, &mut client]);
+    // A hidden window cannot answer, and a state window never sends
+    // a frame acknowledgement to restart its timer after uncovering.
+    for covered in [true, false] {
+        client.send(&ClientMsg::Covered(covered));
+        settle(&mut core, &mut [&mut client]);
+        acp_press(
+            &mut client,
+            id,
+            0,
+            answer(&ask.request, Allow, ask.required, 5000),
+        );
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(acp_request(&client, id), &ask);
+        clock.advance(std::time::Duration::from_secs(1));
+    }
+    for press in [
+        answer("0.stale", Allow, ask.required, 500),
+        answer(&ask.request, Allow, 0, 500),
+        answer(&ask.request, Allow, ask.required, 1),
+        answer(&ask.request, AlwaysDeny, 0, 500),
+    ] {
+        acp_press(&mut client, id, 0, press);
+        settle(&mut core, &mut [&mut client]);
+        assert_eq!(acp_request(&client, id), &ask);
+    }
+    press_word(&mut client, "[Deny]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Not allowed")
+    });
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_card_reads_a_changed_command_again_and_approves_only_the_new_call() {
+    let (dir, mut core, mut client, id) = acp_window(false);
+    std::fs::write(dir.path().join("fake_acp_plan.json"),r#"{
+        "call":{"kind":"execute","title":"Check the project","locations":[],"rawInput":{"command":"echo first"}},
+        "later":[{"rawInput":{"command":"echo second"}}]
+    }"#).unwrap();
+    ask_to_edit(&mut core, &mut client);
+    let before = acp_request(&client, id).clone();
+    assert!(client.grid.text().contains("echo first"));
+    std::fs::write(dir.path().join("fake_acp_go"), "").unwrap();
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("echo second")
+    });
+    assert_ne!(before.request, acp_request(&client, id).request);
+    acp_press(
+        &mut client,
+        id,
+        0,
+        program::AcpPress::Answer {
+            request: before.request,
+            choice: program::Choice::Allow,
+            read: before.required,
+            ms: 600,
+        },
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.grid.text().contains("echo second"));
+    press_word(&mut client, "[Allow]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Done.")
+    });
+    assert!(
+        std::fs::read_to_string(dir.path().join("notes.txt"))
+            .unwrap()
+            .ends_with("edited by the fake agent\n")
+    );
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_grant_waits_for_every_page_and_a_visible_lit_button_in_that_window() {
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let command = (1..=16)
+        .map(|i| format!("echo step {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let plan = serde_json::json!({"call":{"kind":"execute","title":"Run the setup",
+        "locations":[], "rawInput":{"command":command}}});
+    std::fs::write(dir.path().join("fake_acp_plan.json"), plan.to_string()).unwrap();
+    client.hold_picture = true;
+    ask_to_edit(&mut core, &mut client);
+    let request = acp_request(&client, id).clone();
+    assert!(client.grid.text().contains("echo step 01"));
+    press_word(&mut client, "[Allow]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &request);
+    client.hold_picture = false;
+    settle(&mut core, &mut [&mut client]);
+    // Reading the beginning must not clear a command with hidden rows.
+    press_word(&mut client, "[Allow]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &request);
+    assert!(
+        client.grid.text().contains("Show less"),
+        "{}",
+        client.grid.text()
+    );
+    for _ in 0..4 {
+        if !client.grid.text().contains(" to allow") {
+            break;
+        }
+        client.key(cellix_wire::Key::PageDown, false);
+        settle(&mut core, &mut [&mut client]);
+    }
+    assert!(
+        client.grid.text().contains("echo step 16"),
+        "{}",
+        client.grid.text()
+    );
+    assert!(
+        !client.grid.text().contains(" to allow"),
+        "{}",
+        client.grid.text()
+    );
+    client.state.unseen();
+    client.hold_picture = true;
+    press_word(&mut client, "[Allow]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &request);
+    client.hold_picture = false;
+    settle(&mut core, &mut [&mut client]);
+    press_word(&mut client, "[Allow]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Done.")
+    });
+    assert!(
+        std::fs::read_to_string(dir.path().join("notes.txt"))
+            .unwrap()
+            .ends_with("edited by the fake agent\n")
+    );
+    assert_eq!(core.grid_draws(), 0);
+}

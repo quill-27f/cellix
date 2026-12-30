@@ -848,13 +848,16 @@ impl Route {
         self.client.window.theme = *app.theme();
         self.client.window.foot = app.foot_facts();
         self.client.window.chrome.room = app.view.status_room.get();
+        // Just as for input, a test with armed dialogs must wait on its own clock.
+        let (now, arm) = app.press_clock();
+        let draw_at = now + cellix_components::state::window::QUESTION_WAIT.saturating_sub(arm);
         if (grid.width(), grid.height()) == app.size() {
-            self.client.draw(grid, &app.measure());
+            self.client.draw_at(grid, &app.measure(), draw_at);
             return;
         }
         let blank = cellix_render::Style::default();
         let mut own = Grid::new(1, 1, blank);
-        self.client.draw(&mut own, &app.measure());
+        self.client.draw_at(&mut own, &app.measure(), draw_at);
         let mut parts = own.into_parts();
         let under = std::mem::replace(grid, Grid::new(1, 1, blank)).into_parts();
         let mut cells = under.cells;

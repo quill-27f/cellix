@@ -707,20 +707,18 @@ thread_local! {
 }
 
 /// What a press on Allow drawn dimmed says, its rows all read since.
-pub(super) const CARD_READY: &str = "Nothing was done: Allow wasn't lit yet. Press it again";
+pub(super) use cellix_components::acp::CARD_READY;
 
 /// What the person is told when they answer a card a broker of before 0.39.2 asked.
 pub(super) const OLD_BROKER: &str = "Nothing was done: an older Cellix runs this folder and can't tell this question from another for the same name. Restart it to answer";
 
 /// What the person is told when a card's button is pressed on another question than the one
 /// the window showed.
-pub(super) const CARD_CHANGED: &str =
-    "Nothing was done: the question changed just before the press";
+pub(super) use cellix_components::acp::CARD_CHANGED;
 
 /// What the person is told when a card's button is pressed on a question that came up too
 /// lately to have been read.
-pub(crate) const CARD_JUST_CAME: &str =
-    "Nothing was done: that question just came up. Press again once you've read it";
+pub(crate) use cellix_components::acp::CARD_JUST_CAME;
 
 /// What the person is told when they press a button that grants something on a card the
 /// window didn't show whole: cut short at its edge, or under something else.

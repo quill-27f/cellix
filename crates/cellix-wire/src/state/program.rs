@@ -167,6 +167,49 @@ pub struct Conversation {
     pub partial_draft: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub controls: Option<Controls>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission: Option<Box<Permission>>,
+}
+
+/// An agent supplies option identifiers, never the meaning of the buttons.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Choice {
+    Allow,
+    AlwaysAllow,
+    Deny,
+    AlwaysDeny,
+}
+
+impl Choice {
+    pub fn grants(self) -> bool {
+        matches!(self, Self::Allow | Self::AlwaysAllow)
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Allow => "Allow",
+            Self::AlwaysAllow => "Always Allow",
+            Self::Deny => "Deny",
+            Self::AlwaysDeny => "Always Deny",
+        }
+    }
+}
+
+/// What the pending tool call would do. Lines are logical lines before
+/// wrapping. An edit's optional diff follows its required summary.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Permission {
+    pub request: String,
+    pub heading: String,
+    pub claim: Option<String>,
+    pub lines: Vec<String>,
+    /// Lines supplied by Cellix as a named field, never inferred from the command.
+    pub keyed: Vec<u32>,
+    pub marks: Vec<(u32, String)>,
+    pub required: u32,
+    pub detail: String,
+    pub warning: Option<String>,
+    pub choices: Vec<Choice>,
 }
 
 /// Only a session the window is watching can take a press. It chooses the
@@ -190,6 +233,14 @@ pub enum AcpPress {
         path: String,
     },
     Remove(String),
+    Answer {
+        request: String,
+        choice: Choice,
+        /// Logical lines the window read in full before lighting Allow.
+        read: u32,
+        /// Time the button stood where it was pressed.
+        ms: u32,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

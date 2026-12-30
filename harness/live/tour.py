@@ -2342,7 +2342,7 @@ def acp_scenes(scratch):
         ("254-acp-command-long", [*run, ["until", "Show all"], ["wait", 1.2]],
          {"plan": command_plan("Run the setup script", setup)}),
         ("254-acp-command-long-open", [*run, ["until", "Show all"], ["click", ["Show all"]],
-                                       ["until", "Show less"], ["wait", 1.2]],
+                                       ["until", "Show less"], ["until", "Read 13 more rows to allow"]],
          {"plan": command_plan("Run the setup script", setup)}),
         # claude-1: the long card shut and opened in light, and at 80 columns.
         ("254-acp-command-long-light", [*run, ["until", "Show all"], ["wait", 1.2]],
@@ -2360,6 +2360,22 @@ def acp_scenes(scratch):
                             "rawInput": {"command": "cargo build", "args": ["--release", "-p", "cellix"],
                                          "cwd": "/tmp/build  here", "timeout": 600,
                                          "env": {"RUSTFLAGS": "-D warnings"}}}}}),
+    ]
+    # Exercise the same fake calls on the client-drawn conversation.
+    state_env = {**env, "CELLIX_STATE": "on"}
+    state_edit = [*state_start, ["keys", "please edit it\r"], ["until", "Always Allow"], ["wait", 1.2]]
+    scenes += [
+        ("254-state-acp-edit", state_edit, {"env": state_env}),
+        ("254-state-acp-edit-light", state_edit, {"env": state_env, "background": "eff1f5"}),
+        ("254-state-acp-command", state_edit,
+         {"env": state_env, "plan": command_plan("Check the project", ["make check"])}),
+        ("254-state-acp-command-long", [*state_edit, ["until", "Show all"]],
+         {"env": state_env, "plan": command_plan("Run the setup script", setup)}),
+        ("254-state-acp-command-open", [*state_edit, ["click", ["Show all"]], ["until", "Show less"],
+                                       ["until", "Read 13 more rows to allow"]],
+         {"env": state_env, "background": "eff1f5", "plan": command_plan("Run the setup script", setup)}),
+        ("254-state-acp-command-narrow", state_edit,
+         {"env": state_env, "size": "96x40", "plan": command_plan("Check the project", ["make check"])}),
     ]
     for name, steps, extra in scenes:
         # Allow really edits the file. Other scenes expect the original sample.

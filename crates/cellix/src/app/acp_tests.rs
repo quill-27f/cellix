@@ -69,6 +69,14 @@ fn project_at(sub: &str) -> (TempDir, App) {
     (dir, app)
 }
 
+/// Read the feedback where it was produced. A state client's own
+/// refusals never go to the server's status line.
+fn card_message(app: &App) -> String {
+    app.route
+        .window(|w| w.said.clone().unwrap_or_default())
+        .unwrap_or_else(|| app.message.borrow().clone())
+}
+
 fn screen(app: &App) -> Grid {
     let mut grid = Grid::new(app.size().0, app.size().1, app.background());
     app.draw(&mut grid);
@@ -150,8 +158,20 @@ fn start(app: &mut App) -> usize {
         app.dock.sessions[index].acp.is_some(),
         "a conversation tab, not a terminal"
     );
-    until_shown(app, "Enter to send");
+    focus_conversation(app);
     index
+}
+
+fn focus_conversation(app: &mut App) {
+    let grid = until_shown(app, "Enter to send");
+    // open_agent started a session on the server, outside this
+    // window. It must not steal typing from a file open here. Focus
+    // the composer through the same click a person uses in that case.
+    if app.route.window(|w| w.side.focused) == Some(false) {
+        let (x, y) = place_of(&grid, "Message Fake ACP");
+        press(app, x, y);
+        assert_eq!(app.route.window(|w| w.side.focused), Some(true));
+    }
 }
 
 fn send(app: &mut App, text: &str) {
@@ -501,7 +521,7 @@ fn told_to_edit(app: &mut App, file: &str, words: &str) -> String {
     app.open_agent(&command);
     let index = app.dock.sessions.len() - 1;
     assert!(app.dock.sessions[index].acp.is_some());
-    until_shown(app, "Enter to send");
+    focus_conversation(app);
     send(app, words);
     until_shown(app, "Fake ACP asks to edit a file");
     let (x, y) = lit_allow(app);
@@ -527,7 +547,7 @@ fn agent_on(app: &mut App, file: &str) {
     let added = app.settings.agents.clone();
     app.agents.look_for_agents(&added, &[], &path);
     app.open_agent(&command);
-    until_shown(app, "Enter to send");
+    focus_conversation(app);
 }
 
 /// Asks the agent in front for an edit, which it has read the file for and waits to make.
@@ -1900,7 +1920,7 @@ fn an_acp_cards_allow_answers_only_the_request_it_showed() {
     press(&mut app, x + 1, y);
     settle(&mut app);
     assert!(app.acp_ask_for_test(index).1, "the next still asks");
-    assert_eq!(app.message.borrow().as_str(), super::team::CARD_CHANGED);
+    assert_eq!(card_message(&app).as_str(), super::team::CARD_CHANGED);
     // Drawn, 100 ms on: not yet.
     let grid = screen(&app);
     assert_eq!(place_of(&grid, "Allow"), (x, y), "{}", grid.text());
@@ -1908,7 +1928,7 @@ fn an_acp_cards_allow_answers_only_the_request_it_showed() {
     press(&mut app, x + 1, y);
     settle(&mut app);
     assert!(app.acp_ask_for_test(index).1, "not 100 ms after it came");
-    assert_eq!(app.message.borrow().as_str(), super::team::CARD_JUST_CAME);
+    assert_eq!(card_message(&app).as_str(), super::team::CARD_JUST_CAME);
     assert_eq!(notes(), "remember the milk\n");
     // Its rows read, then Allow lit, each for its time.
     clock.advance(super::DIALOG_ARM);
@@ -1945,7 +1965,7 @@ fn an_acp_cards_allow_drawn_before_an_update_answers_nothing() {
     press(&mut app, x + 1, y);
     settle(&mut app);
     assert!(app.acp_ask_for_test(index).1, "it still asks");
-    assert_eq!(app.message.borrow().as_str(), super::team::CARD_CHANGED);
+    assert_eq!(card_message(&app).as_str(), super::team::CARD_CHANGED);
     assert_eq!(notes(), "remember the milk\n");
     // The update's rows read, then Allow lit, each for its time.
     screen(&app);
@@ -2895,7 +2915,7 @@ fn a_long_command_allows_nothing_until_every_row_has_stood_in_view() {
     press_allow(&mut app, &clock);
     assert!(app.acp_ask_for_test(index).1, "it still asks");
     assert_eq!(notes_of(dir.path()), MILK);
-    let said = app.message.borrow().clone();
+    let said = card_message(&app);
     assert!(
         said.starts_with("Read the ") && said.ends_with("rows left before allowing"),
         "{said}"
@@ -2913,7 +2933,7 @@ fn a_long_command_allows_nothing_until_every_row_has_stood_in_view() {
     let grid = stand(&app, &clock);
     assert!(!grid.text().contains(" to allow"), "{}", grid.text());
     press_allow(&mut app, &clock);
-    let said = app.message.borrow().clone();
+    let said = card_message(&app);
     assert!(
         !said.starts_with("Read the"),
         "{said}\nbefore:\n{}\nafter:\n{}",
@@ -2953,7 +2973,7 @@ fn rows_scrolled_past_unread_are_still_unread() {
     assert!(!grid.text().contains("echo step 10"), "{}", grid.text());
     press_allow(&mut app, &clock);
     assert!(app.acp_ask_for_test(index).1, "it still asks");
-    let said = app.message.borrow().clone();
+    let said = card_message(&app);
     assert!(said.contains("rows left before allowing"), "{said}");
     let grid = screen(&app);
     assert!(
@@ -3217,7 +3237,7 @@ fn allow_drawn_dimmed_answers_nothing_though_its_rows_are_read_since() {
     press(&mut app, x + 2, y);
     settle(&mut app);
     assert!(app.acp_ask_for_test(index).1, "it still asks");
-    assert_eq!(app.message.borrow().as_str(), super::team::CARD_READY);
+    assert_eq!(card_message(&app).as_str(), super::team::CARD_READY);
     assert_eq!(notes_of(dir.path()), MILK);
     press_allow(&mut app, &clock);
     until(&mut app, "the call allowed", |_| {

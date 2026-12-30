@@ -29,6 +29,7 @@ struct Watched {
     need: Vec<Lines>,
     /// The head it holds, none until one is sent.
     head: Option<Head>,
+    asked_at: Option<std::time::Instant>,
     /// A hash of each line it holds, by number.
     sent: HashMap<u32, u64>,
     /// The pictures it was last told of, none until they're sent.
@@ -36,6 +37,17 @@ struct Watched {
 }
 
 impl Watched {
+    fn sent_head(&mut self, app: &App, head: &Head) {
+        let before = self.head.as_ref().and_then(|h| h.conversation.as_ref());
+        let next = head.conversation.as_ref();
+        if before.and_then(|c| c.permission.as_ref()) != next.and_then(|c| c.permission.as_ref()) {
+            self.asked_at = next
+                .and_then(|c| c.permission.as_ref())
+                .map(|_| app.state_clock());
+        }
+        self.head = Some(head.clone());
+    }
+
     /// Lets go of what the client no longer holds: lines outside what it keeps and the
     /// screen, and those it asks for again.
     fn forget(&mut self) {
@@ -48,7 +60,7 @@ impl Watched {
     }
 }
 
-fn program_head(session: &crate::dock::Session, minor: u16) -> Head {
+fn program_head(app: &App, session: &crate::dock::Session, minor: u16) -> Head {
     let mut head = session.program_head();
     if minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
         && let Some(tab) = &session.acp
@@ -56,6 +68,9 @@ fn program_head(session: &crate::dock::Session, minor: u16) -> Head {
         let mut chat = tab.conversation();
         if minor >= cellix_wire::state::ACP_CONTROLS_SINCE {
             chat.controls = Some(tab.controls(session.restarts));
+        }
+        if minor >= cellix_wire::state::ACP_PERMISSION_SINCE {
+            chat.permission = app.acp_permission(tab);
         }
         head.conversation = Some(Box::new(chat));
     }
@@ -172,15 +187,18 @@ impl ProgramLink {
     }
 
     /// The controls this connection actually received for this program.
-    pub fn controls(&self, id: ObjectId) -> Option<&cellix_wire::state::program::Controls> {
-        self.watched
-            .get(&id)?
-            .head
-            .as_ref()?
-            .conversation
-            .as_ref()?
-            .controls
-            .as_ref()
+    pub fn conversation(
+        &self,
+        id: ObjectId,
+    ) -> Option<(
+        &cellix_wire::state::program::Conversation,
+        Option<std::time::Instant>,
+    )> {
+        let watched = self.watched.get(&id)?;
+        Some((
+            watched.head.as_ref()?.conversation.as_deref()?,
+            watched.asked_at,
+        ))
     }
 
     /// The programs it watches.
@@ -230,7 +248,7 @@ impl ProgramLink {
                 gone.push(*id);
                 continue;
             };
-            let head = program_head(session, self.minor);
+            let head = program_head(app, session, self.minor);
             let reach = numbered(&head);
             watched.sent.clear();
             // Its pictures go in the batch after, with their bitmaps before it.
@@ -243,7 +261,7 @@ impl ProgramLink {
                 .map(|r| Lines::new(r.start.max(reach.start), r.end.min(reach.end)))
                 .filter(|r| !r.is_empty())
                 .collect();
-            watched.head = Some(head.clone());
+            watched.sent_head(app, &head);
             let lines = lines(session, watched, &head, budget);
             out.push(Object::Program {
                 id: *id,
@@ -270,7 +288,7 @@ impl ProgramLink {
                 out.push(Change::Gone(*id));
                 continue;
             };
-            let head = program_head(session, self.minor);
+            let head = program_head(app, session, self.minor);
             if watched.head.as_ref() != Some(&head) {
                 if watched.head.as_ref().is_none_or(|h| h.epoch != head.epoch) {
                     // The client lets go of all it held: the screen goes again, and it asks
@@ -279,7 +297,7 @@ impl ProgramLink {
                     watched.interest.clear();
                     watched.need.clear();
                 }
-                watched.head = Some(head.clone());
+                watched.sent_head(app, &head);
                 watched.forget();
                 out.push(Change::Program {
                     id: *id,

@@ -25,7 +25,6 @@ const OUTPUT_ROWS: usize = 3;
 /// The rows a wheel's notch scrolls the conversation.
 const WHEEL_ROWS: usize = 3;
 pub(super) const ALLOW: &str = "Allow";
-pub(super) const DENY: &str = "Deny";
 pub(super) const ALWAYS_ALLOW: &str = "Always Allow";
 pub(super) const ALWAYS_DENY: &str = "Always Deny";
 pub(super) const STOP: &str = "Stop";
@@ -738,6 +737,14 @@ impl App {
     /// What the card for `ask` shows in its well, with where it runs: two checkouts of one
     /// name look alike everywhere else (codex-106; claude-1's ruling).
     fn will_run_of(&self, tab: &acp::Tab, ask: &acp::Ask) -> WillRun {
+        self.acp_call(
+            tab,
+            ask,
+            tab.card.of == ask.card_request() && tab.card.diffs,
+        )
+    }
+
+    fn acp_call(&self, tab: &acp::Tab, ask: &acp::Ask, diffs: bool) -> WillRun {
         // The machine is named unless Cellix knows the server, the window and its terminal are
         // all on this one: a terminal over SSH with the App held here has files_remote false
         // (codex-106 on c1ce3700; claude-1: fail safe).
@@ -749,7 +756,6 @@ impl App {
             machine: machine.as_ref().and_then(Option::as_deref),
             unnamed: matches!(machine, Some(None)),
         };
-        let diffs = tab.card.of == ask.card_request() && tab.card.diffs;
         will_run(ask, &place, diffs)
     }
 
@@ -816,13 +822,7 @@ impl App {
             .then(|| run.required.and_then(|lines| lines.checked_sub(1)))
             .flatten()
             .and_then(|line| starts.get(line).copied());
-        let detail = match (ask.kind.as_str(), run.compact) {
-            (_, Some(true)) => "Press the change to see it here. It's in Review too.",
-            (_, Some(false)) => "File changes appear in Review.",
-            ("execute", _) => "It runs a command as you.",
-            ("fetch", _) => "It reads from the network.",
-            _ => "It goes on once you answer.",
-        };
+        let detail = acp_detail(ask, &run);
         let mut detail = self.wrap(detail, room);
         let what = if ask.kind == "execute" { "run" } else { "do" };
         let mut vague = Vec::new();
@@ -909,20 +909,10 @@ impl App {
     /// at most three.
     fn acp_card_labels(tab: &acp::Tab, allow: bool) -> Vec<String> {
         if let Some(ask) = &tab.acp.session.ask {
-            let mut labels = Vec::new();
-            if ask.offers(Answer::Deny) {
-                labels.push(DENY.to_string());
-            } else if ask.offers(Answer::AlwaysDeny) {
-                labels.push(ALWAYS_DENY.to_string());
-            }
-            // A card with no room for one row of what it asks offers Deny alone (#185).
-            if allow && ask.offers(Answer::AlwaysAllow) {
-                labels.push(ALWAYS_ALLOW.to_string());
-            }
-            if allow && ask.offers(Answer::Allow) {
-                labels.push(ALLOW.to_string());
-            }
-            return labels;
+            return acp_choices(ask, allow)
+                .into_iter()
+                .map(|choice| choice.label().to_string())
+                .collect();
         }
         if let Phase::SignIn(ways) = &tab.acp.session.phase {
             return ways.iter().take(3).map(|way| way.name.clone()).collect();
@@ -1802,27 +1792,14 @@ impl App {
             grid.label(toggle_x, row, toggle, link, text_right);
         }
         if (laid.open || !laid.more) && laid.shown < laid.well.len() {
-            // The bar: where the rows in view stand among them all.
-            let track = laid.shown as f32;
-            let total = laid.well.len() as f32;
-            let thumb = (track * track / total).max(1.0);
-            let start = (track - thumb) * laid.top as f32 / (total - track).max(1.0);
-            let column = well.right().saturating_sub(1);
-            if painted {
-                let bounds =
-                    Bounds::cells(f32::from(column) + 0.35, f32::from(y) + start, 0.3, thumb);
-                grid.panel(bounds, 2, Some(theme.scrollbar), None);
-            } else {
-                let style = Style {
-                    fg: theme.scrollbar,
-                    bg: theme.well,
-                    ..theme.bar
-                };
-                let from = start.round() as u16;
-                for row in from..(from + thumb.round().max(1.0) as u16).min(laid.shown as u16) {
-                    grid.put_str(column, y + row, "▐", style, column + 1);
-                }
-            }
+            cellix_components::acp::scroll_bar(
+                grid,
+                Rect::new(well.x, y, well.w, laid.shown as u16),
+                laid.top,
+                laid.well.len(),
+                painted,
+                theme,
+            );
         }
         rows
     }
@@ -2660,7 +2637,35 @@ fn wants_to(name: &str, title: &str) -> String {
     }
 }
 
-/// The answer a card's button gives, by its label.
+/// Both kinds of window offer only the choices present in the request.
+fn acp_choices(ask: &acp::Ask, allow: bool) -> Vec<Answer> {
+    let mut choices = Vec::new();
+    if ask.offers(Answer::Deny) {
+        choices.push(Answer::Deny);
+    } else if ask.offers(Answer::AlwaysDeny) {
+        choices.push(Answer::AlwaysDeny);
+    }
+    // A card with no room for one row of what it asks offers Deny alone (#185).
+    if allow && ask.offers(Answer::AlwaysAllow) {
+        choices.push(Answer::AlwaysAllow);
+    }
+    if allow && ask.offers(Answer::Allow) {
+        choices.push(Answer::Allow);
+    }
+    choices
+}
+
+fn acp_detail(ask: &acp::Ask, run: &WillRun) -> &'static str {
+    match (ask.kind.as_str(), run.compact) {
+        (_, Some(true)) => "Press the change to see it here. It's in Review too.",
+        (_, Some(false)) => "File changes appear in Review.",
+        ("execute", _) => "It runs a command as you.",
+        ("fetch", _) => "It reads from the network.",
+        _ => "It goes on once you answer.",
+    }
+}
+
+/// The answer a frame card's button gives, by its label.
 fn answer_of(label: &str) -> Answer {
     match label {
         ALLOW => Answer::Allow,
@@ -3377,6 +3382,7 @@ impl acp::Tab {
             caret,
             partial_draft: draft.len() < self.input.text().len(),
             controls: None,
+            permission: None,
         }
     }
 }
@@ -3425,12 +3431,72 @@ impl acp::Tab {
 }
 
 impl App {
+    /// Always describe the complete tool call, independently of another
+    /// window's scroll position or whether it expanded an edit.
+    pub(crate) fn acp_permission(
+        &self,
+        tab: &acp::Tab,
+    ) -> Option<Box<cellix_wire::state::program::Permission>> {
+        use cellix_wire::state::program::Permission;
+        let ask = tab.acp.session.ask.as_ref()?;
+        let name = self.acp_agent_name(tab);
+        let mut run = self.acp_call(tab, ask, true);
+        let mut heading = asked_heading(&name, ask);
+        // Keep a hostile or simply very large request out of the head. Never
+        // approve from a prefix, even if only an optional diff was omitted.
+        let large = run.lines.len() > 2048
+            || heading.len() > 512
+            || run
+                .lines
+                .iter()
+                .chain(&run.says)
+                .map(String::len)
+                .sum::<usize>()
+                > 48 * 1024;
+        let warning = if large {
+            if heading.len() > 512 {
+                heading = "Agent asks for permission".into();
+            }
+            run.lines.clear();
+            run.keyed.clear();
+            run.marks.clear();
+            run.says = None;
+            Some("This request is too large to show in full".into())
+        } else if run.unnamed {
+            Some("Cellix can't tell which machine this is".into())
+        } else if run.vague {
+            let what = if ask.kind == "execute" { "run" } else { "do" };
+            Some(format!("{name} didn't say exactly what it will {what}"))
+        } else {
+            None
+        };
+        let detail = acp_detail(ask, &run);
+        let choices = acp_choices(ask, !large && !run.unnamed && !run.lines.is_empty());
+        Some(Box::new(Permission {
+            request: ask.card_request(),
+            heading,
+            claim: run.says,
+            required: run.required.unwrap_or(run.lines.len()).min(run.lines.len()) as u32,
+            lines: run.lines,
+            keyed: run.keyed.into_iter().map(|n| n as u32).collect(),
+            marks: run
+                .marks
+                .into_iter()
+                .map(|(i, m)| (i as u32, m.into()))
+                .collect(),
+            detail: detail.into(),
+            warning,
+            choices,
+        }))
+    }
+
     /// Only a program the window saw, still on that conversation. A file is
     /// resolved from its open document. Never take a path from a client alone.
     pub(crate) fn state_acp(
         &mut self,
         id: cellix_wire::state::ObjectId,
-        shown: &cellix_wire::state::program::Controls,
+        chat: &cellix_wire::state::program::Conversation,
+        since: Option<std::time::Instant>,
         press: cellix_wire::state::program::AcpPress,
     ) -> Result<(), String> {
         use cellix_wire::state::program::AcpPress;
@@ -3443,10 +3509,34 @@ impl App {
             .ok_or(MOVED)?;
         let session = &self.dock.sessions[index];
         let tab = session.acp.as_ref().ok_or(MOVED)?;
+        let shown = chat.controls.as_ref().ok_or(MOVED)?;
         if tab.controls(session.restarts) != *shown {
             return Err(MOVED.into());
         }
         match press {
+            AcpPress::Answer {
+                request,
+                choice,
+                read,
+                ms,
+            } => {
+                let sent = chat.permission.as_ref().ok_or(MOVED)?;
+                if self.state_question().is_some()
+                    || request != sent.request
+                    || !sent.choices.contains(&choice)
+                    || self.acp_permission(tab).as_ref() != Some(sent)
+                    || (choice.grants() && (read == 0 || read != sent.required))
+                {
+                    return Err(MOVED.into());
+                }
+                let visible = self.view.draws.borrow().seen_since(since.ok_or(MOVED)?);
+                if !crate::rows_shown::stood(visible, self.state_clock(), self.dialog_arm)
+                    || std::time::Duration::from_millis(ms.into()) < self.dialog_arm
+                {
+                    return Err("Read the request before answering".into());
+                }
+                self.answer_acp(index, choice);
+            }
             AcpPress::Restart if matches!(tab.acp.session.phase, Phase::Failed(_)) => {
                 self.restart_acp(index);
             }

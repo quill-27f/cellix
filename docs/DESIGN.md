@@ -7274,6 +7274,18 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   can attach the file it has open by document number and path, both checked against
   the workspace. The next message consumes the references. Another window looking
   at that conversation sees the same references and can remove them.
+- **ACP permissions on wire 1.103.** A watched conversation carries the pending
+  request, its revision, the choices the agent actually offers and the same logical
+  lines as the frame card, including the workspace and machine. A window wraps
+  these lines locally. Each required row must stand uncovered before Allow lights,
+  then the button must stand in place. A new request or a different wrapping starts
+  the reading over. Deny can still be pressed with rows unread.
+  The window reports the number of logical lines read and the time the button stood.
+  The server checks the watched request against the live tool call, instance,
+  offered choice, required count and elapsed time. The server relies on the
+  client for actual presentation, as it does for other window confirmations.
+  Above 2,048 lines or 48 KiB of text it sends a warning and omits the grant
+  choices. Older clients receive no permission field.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

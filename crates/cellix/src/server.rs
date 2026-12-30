@@ -3305,6 +3305,11 @@ impl Core {
                 app.rows_unseen();
                 app.forget_dialog_layouts();
             });
+        } else if client.state.is_some() {
+            // A state window never acknowledges a server frame. Its
+            // Covered(false) follows its own presentation. Restart the
+            // server's lower bound on permission timing at that point.
+            self.app.with_view(view, App::rows_seen_again);
         } else {
             client.fresh = Some(None);
             client.sender.restart();

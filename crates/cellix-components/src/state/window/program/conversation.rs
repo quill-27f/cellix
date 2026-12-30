@@ -3,6 +3,7 @@ use crate::{acp::Composer, look::Look, threads::wrap_spans};
 use cellix_render::{Grid, Rect, Style};
 use cellix_wire::state::program::{AcpPress, Controls, Conversation, Entry, Progress};
 
+mod permission;
 use crate::acp::Mark;
 
 #[derive(Clone, Copy)]
@@ -26,6 +27,7 @@ fn mark(state: Progress, tool: bool) -> Prefix {
 
 #[derive(Debug, Default)]
 pub(in crate::state::window) struct Talk {
+    pub(in crate::state::window) card: std::cell::RefCell<permission::Card>,
     pub(in crate::state::window) markdown: Option<&'static dyn crate::markdown::Markdown>,
     pub(super) max: std::cell::Cell<u32>,
     hits: std::cell::RefCell<Vec<Hit>>,
@@ -173,7 +175,21 @@ impl Talk {
         }
         let end = x + width;
         let top = area.y + 1;
-        let available = usize::from(status.saturating_sub(top + 1));
+        let above = if let (Some(ask), Some(controls)) = (&chat.permission, &chat.controls) {
+            let space = Rect::new(
+                area.x + 1,
+                area.y + 1,
+                area.w - 2,
+                status.saturating_sub(area.y + 2),
+            );
+            self.card
+                .borrow_mut()
+                .draw(grid, look, space, controls.generation, ask)
+        } else {
+            // The previous card can still be on screen until presentation.
+            status
+        };
+        let available = usize::from(above.saturating_sub(top + 1));
         if available == 0 {
             return;
         }

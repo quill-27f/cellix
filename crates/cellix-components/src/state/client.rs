@@ -194,8 +194,13 @@ impl Client {
 
     /// Draws the window with the client's `measure`, in the window's theme.
     pub fn draw(&mut self, grid: &mut Grid, measure: &Rc<dyn Measure>) {
+        self.draw_at(grid, measure, std::time::Instant::now());
+    }
+
+    /// The same clock as presentation and input, for rows that must stand before a press.
+    pub fn draw_at(&mut self, grid: &mut Grid, measure: &Rc<dyn Measure>, now: std::time::Instant) {
         // Review's page keeps the measure it's drawn by, as on the frame route.
         self.window.review.view.measure = Some(measure.clone());
-        self.window.draw(&self.replica, grid, &**measure);
+        self.window.draw_at(&self.replica, grid, &**measure, now);
     }
 }

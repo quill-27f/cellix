@@ -173,13 +173,7 @@ pub enum Entry {
 }
 
 /// A choice the person makes on a permission.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answer {
-    Allow,
-    AlwaysAllow,
-    Deny,
-    AlwaysDeny,
-}
+pub use cellix_wire::state::program::Choice as Answer;
 
 /// A permission the agent is waiting on.
 #[derive(Clone, Debug, PartialEq)]

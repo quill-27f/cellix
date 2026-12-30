@@ -3465,6 +3465,18 @@
   "cells-253-state-acp-working": {
     "'[Stop]' above a line": 6
   },
+  "cells-254-acp-command-claim": {
+    "'[Deny]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-acp-command-long-open": {
+    "'[Deny]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-acp-command-long-open-80": {
+    "'[Deny]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
   "cells-254-layout-agents-150": {
     "'og tags ●' above a line": 4,
     "'og tags' above a line": 4
@@ -3480,6 +3492,30 @@
   "cells-254-project-harness-management": {
     "'[Open in Codex]' left of a line": 7,
     "'[Open in Codex]' right of a line": 5
+  },
+  "cells-254-state-acp-command": {
+    "'[Deny] [Always Allow] [Allow]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-state-acp-command-long": {
+    "'[Deny] [Always Allow] [Allow]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-state-acp-command-narrow": {
+    "'[Deny] [Always Allow] [Allow]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-state-acp-command-open": {
+    "'[Deny] [Always Allow] [Allow]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-state-acp-edit": {
+    "'[Deny] [Always Allow] [Allow]' above a line": 6,
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-state-acp-edit-light": {
+    "'[Deny] [Always Allow] [Allow]' above a line": 6,
+    "'[Stop]' above a line": 6
   },
   "cells-255-project-harness-management-narrow": {
     "'[Open in Codex]' left of a line": 7,

@@ -29029,5 +29029,26 @@
     "title": "An ACP agent signs in with its offered method and only a failed instance can be restarted (#134)",
     "test": "a_state_window_signs_in_with_the_offered_method_and_restarts_only_the_ended_agent",
     "passes": true
+  },
+  {
+    "id": "state-acp-permission",
+    "milestone": 17,
+    "title": "A watched ACP request accepts only a current, offered and timed answer after uncovering (#134)",
+    "test": "a_state_acp_permission_refuses_an_old_request_an_unread_grant_and_an_unoffered_choice",
+    "passes": true
+  },
+  {
+    "id": "state-acp-permission-update",
+    "milestone": 17,
+    "title": "Changing the tool call invalidates the permission the window read (#134)",
+    "test": "a_state_acp_card_reads_a_changed_command_again_and_approves_only_the_new_call",
+    "passes": true
+  },
+  {
+    "id": "state-acp-permission-pages",
+    "milestone": 17,
+    "title": "A multi-page ACP command waits for every row and a visible Allow button (#134)",
+    "test": "a_state_acp_grant_waits_for_every_page_and_a_visible_lit_button_in_that_window",
+    "passes": true
   }
 ]

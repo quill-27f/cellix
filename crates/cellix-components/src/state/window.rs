@@ -254,6 +254,7 @@ pub struct Window {
     /// The pane whose scrollbar a press started a drag on, until the button comes up.
     scrolling: Option<usize>,
     wheel: crate::wheel::Wheel,
+    input_at: std::time::Instant,
     wheel_at: std::time::Instant,
     /// The last press on a pane's text, which a second and third soon after count on.
     pressed: Option<clicks::Pressed>,
@@ -396,6 +397,7 @@ impl Window {
             finding: None,
             scrolling: None,
             wheel: Default::default(),
+            input_at: std::time::Instant::now(),
             wheel_at: std::time::Instant::now(),
             pressed: None,
             suggesting: None,
@@ -1142,6 +1144,19 @@ impl Window {
     /// Draws the window into `grid`, at the window's size, in its theme and with the client's
     /// `measure`, and keeps where presses land.
     pub fn draw(&mut self, replica: &Replica, grid: &mut Grid, measure: &dyn Measure) {
+        self.draw_at(replica, grid, measure, std::time::Instant::now());
+    }
+
+    pub(super) fn draw_at(
+        &mut self,
+        replica: &Replica,
+        grid: &mut Grid,
+        measure: &dyn Measure,
+        now: std::time::Instant,
+    ) {
+        for p in &mut self.programs {
+            p.conversation.card.get_mut().begin(now);
+        }
         self.comments.drew = false;
         let theme = self.theme;
         let look = Look {
@@ -1481,6 +1496,13 @@ impl Window {
         let pointer = self.hover.map(|_| self.pointer);
         let screen = self.question_screen(replica, Rect::new(0, 0, w, h));
         (self.asking).draw(look, replica, screen, pointer, grid);
+        let covered = floats
+            || self.plan.feedback.is_some()
+            || self.menu.is_some()
+            || self.comments.emoji.is_some();
+        for p in &mut self.programs {
+            p.conversation.card.get_mut().finish(grid, covered);
+        }
     }
 
     /// The pointer for what's under it, as the frame route's (`App::pointer`): a bar over the
@@ -1635,6 +1657,9 @@ impl Window {
             part.presented(now);
         }
         self.review.read.presented(now);
+        for p in &mut self.programs {
+            p.conversation.card.get_mut().presented(now);
+        }
         if let Some(q) = &mut self.review.asking {
             q.shown = q.drawn;
         }
@@ -1652,6 +1677,9 @@ impl Window {
             part.reset_wait();
         }
         self.review.read.unseen();
+        for p in &mut self.programs {
+            p.conversation.card.get_mut().unseen();
+        }
         if let Some(q) = &mut self.review.asking {
             q.shown = false;
             q.drawn = false;
@@ -1663,6 +1691,11 @@ impl Window {
     pub fn wake(&self) -> Option<std::time::Instant> {
         (self.asking.wake().into_iter())
             .chain(self.review.read.wake())
+            .chain(
+                self.programs
+                    .iter()
+                    .filter_map(|p| p.conversation.card.borrow().wake()),
+            )
             .min()
     }
 
@@ -1761,6 +1794,7 @@ impl Window {
         measure: &dyn Measure,
         now: std::time::Instant,
     ) -> Vec<Out> {
+        self.input_at = now;
         if matches!(
             input,
             Input::Mouse {
@@ -2284,6 +2318,16 @@ impl Window {
             return Vec::new();
         };
         let id = part.id;
+        if let Some(result) = part.conversation.card.get_mut().input(input, self.input_at) {
+            return match result {
+                Ok(Some(action)) => self.act_on(replica, id, action),
+                Ok(None) => Vec::new(),
+                Err(why) => {
+                    self.said = Some(why);
+                    Vec::new()
+                }
+            };
+        }
         if let Input::Mouse {
             kind: MouseKind::Left,
             x,
