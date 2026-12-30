@@ -4446,11 +4446,23 @@ def compass_scenes(scratch):
     runs_tab = [*research, ["click", *ON("Runs")], ["until", "Step 5 · loss 0.5"], ["wait", 1.0]]
     compass_home(tracked)
     shoot("221-compass-runs-chart", runs_tab, cwd=lumen, size="170x48", expect="Step 5 · loss 0.5")
-    compass_home(tracked)
-    shoot("222-compass-runs-pinned",
-          [*runs_tab, ["move", *ON("Done", 1, 0, 1)], ["until", "Pin"], ["click", *ON("Pin")],
-           ["keys", "\\e[D\\e[D"], ["until", "Our item text 1.6"], ["wait", 1.0]],
-          cwd=lumen, size="170x48", expect="Our item text 1.6")
+    # Air names the chart's lines after the run beside them, including its
+    # date. Keep the date of the reviewed picture for this scene alone.
+    if not only or "222-compass-runs-pinned" in only.split(","):
+        compass_home(tracked)
+        result = Path(lumen, "runs/a-reproduce/results.json")
+        original = result.read_text()
+        pinned = json.loads(original)
+        pinned.update(started="2026-12-07T09:00", finished="2026-12-10T18:40")
+        try:
+            result.write_text(json.dumps(pinned, indent=1))
+            shoot("222-compass-runs-pinned",
+                  [*runs_tab, ["until", "Done 10 Dec"],
+                   ["move", *ON("Done", 1, 0, 1)], ["until", "Pin"], ["click", *ON("Pin")],
+                   ["keys", "\\e[D\\e[D"], ["until", "Our item text 1.6"], ["wait", 1.0]],
+                  cwd=lumen, size="170x48", expect="Our item text 1.6")
+        finally:
+            result.write_text(original)
     compass_home(tracked)
     shoot("223-compass-runs-narrow", runs_tab, cwd=lumen, size="100x44", expect="Step 5 · loss 0.5")
     calibration = f"{scratch}/calibration"
