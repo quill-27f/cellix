@@ -4435,7 +4435,7 @@ def compass_scenes(scratch):
           cwd=lumen, size="170x52", expect="Scoreboard")
     compass_home(tracked)
     shoot("301-compass-research-try-next",
-          [*research, ["wheel", *ON("Scoreboard"), 22 if CELLS else 4], ["until", "Plan a run"], ["wait", 0.6]],
+          [*research, ["wheel", *ON("Scoreboard"), 28 if CELLS else 4], ["until", "Plan a run"], ["wait", 0.6]],
           cwd=lumen, size="170x52", expect="Try next")
     compass_home(tracked)
     shoot("302-compass-research-scoreboard-narrow", [*research, ["until", "Beats production"]],

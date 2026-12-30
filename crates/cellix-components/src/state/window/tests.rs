@@ -6218,6 +6218,62 @@ fn machine_memory_tip_fits_the_measured_words_and_rounds_its_corners() {
 }
 
 #[test]
+fn compass_scrolls_by_the_displays_lines_for_each_notch_in_a_packet() {
+    let mut f = fixture("open document");
+    let (shown, _) = crate::compass::tests::shown();
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    f.window.show_compass(&f.replica, true);
+    f.draw();
+    let top = |f: &Fixture| f.window.compass.page.as_ref().unwrap().top;
+    let first = f.grid.text();
+    f.window.compass.wheel_lines = Some(1);
+    f.input(Input::Mouse {
+        kind: MouseKind::ScrollDown,
+        steps: 2,
+        x: 10.5,
+        y: 3.5,
+        mods: Mods::default(),
+    });
+    assert_eq!(top(&f), 2);
+    assert_ne!(f.grid.text(), first);
+    f.wheel(false);
+    assert_eq!(top(&f), 1);
+    f.window.compass.wheel_lines = Some(3);
+    f.wheel(true);
+    assert_eq!(top(&f), 4);
+    f.wheel(false);
+    assert_eq!(top(&f), 1);
+}
+
+#[test]
+fn compass_sidebar_starts_a_wheel_gesture_one_row_at_a_time() {
+    let mut f = fixture("open document");
+    f.replica.minor = cellix_wire::compass::SIDEBAR_SINCE;
+    f.window.foot.framed = true;
+    let out = f.window.resize(&mut f.replica, (160, 10));
+    f.take(out);
+    let (shown, _) = crate::compass::tests::shown();
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    let out = f
+        .window
+        .command(
+            &mut f.replica,
+            cellix_input::Command::ShowCompass,
+            &CellMeasure,
+        )
+        .unwrap();
+    f.take(out);
+    f.draw();
+    let first = f.grid.text();
+    f.wheel(true);
+    assert_eq!(f.window.compass.side.top, 1);
+    assert_ne!(f.grid.text(), first);
+    f.wheel(false);
+    assert_eq!(f.window.compass.side.top, 0);
+    assert_eq!(f.grid.text(), first);
+}
+
+#[test]
 fn compass_side_accepts_only_the_presented_reading_and_old_windows_keep_the_page() {
     use cellix_input::Command;
     use cellix_wire::compass::{Press, SIDEBAR_SINCE, Shown};

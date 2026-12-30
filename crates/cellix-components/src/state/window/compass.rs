@@ -22,14 +22,13 @@ use crate::tabs;
 
 const TOO_LARGE: &str = "Too much Compass data to show";
 
-/// Rows the wheel moves the page a step.
-const WHEEL_ROWS: u16 = 3;
-
 /// The window's Compass: the page while it's open and what it keeps of its own.
 #[derive(Debug, Default)]
 pub struct CompassPart {
     /// The page while it's open, over the panes: its project None for All projects.
     pub page: Option<Page>,
+    /// Page rows per notch from the terminal's display. Desktop keeps three.
+    pub wheel_lines: Option<u8>,
     /// What the frame route's sidebar keeps: whether Track tracks as research.
     pub side: Side,
     pub(super) sidebar: bool,
@@ -394,9 +393,10 @@ impl Window {
             MouseKind::ScrollDown | MouseKind::ScrollUp => {
                 let rows = view::side_rows(area, c, &here(c), measure, &self.theme.on_frame());
                 let most = rows.saturating_sub(area.h.saturating_sub(1));
+                let down = *kind == MouseKind::ScrollDown;
+                let by = self.wheel.batch(down, self.wheel_at, *steps) as u16;
                 let top = &mut self.compass.side.top;
-                let by = u16::from((*steps).max(1)) * WHEEL_ROWS;
-                *top = if *kind == MouseKind::ScrollDown {
+                *top = if down {
                     top.saturating_add(by).min(most)
                 } else {
                     top.saturating_sub(by)
@@ -1083,11 +1083,6 @@ impl Window {
         vec![act(self, Press::Drift(root, since))]
     }
 
-    /// The wheel over the page, a step of rows, kept within it.
-    pub(super) fn scroll_compass(&mut self, down: bool, steps: u8) {
-        self.compass_rows(down, WHEEL_ROWS * u16::from(steps.max(1)));
-    }
-
     fn compass_rows(&mut self, down: bool, by: u16) {
         let most = self
             .compass
@@ -1149,13 +1144,15 @@ impl Window {
                 .area
                 .contains(x.max(0.0) as u16, y.max(0.0) as u16) =>
             {
+                let lines = self.compass.wheel_lines.unwrap_or(3).max(1);
+                let by = u16::from((*steps).max(1)) * u16::from(lines);
                 if let Some((first, last)) = self.compass.hits.iter().find_map(|(r, h)| match h {
                     Pressed::RunList { first, last_start } if r.contains(*x as u16, *y as u16) => {
                         Some((*first, *last_start))
                     }
                     _ => None,
                 }) {
-                    let by = usize::from((*steps).max(1)) * usize::from(WHEEL_ROWS);
+                    let by = usize::from(by);
                     page.runs.top = Some(if *kind == MouseKind::ScrollDown {
                         first.saturating_add(by).min(last)
                     } else {
@@ -1163,7 +1160,7 @@ impl Window {
                     });
                     return Some(Vec::new());
                 }
-                self.scroll_compass(*kind == MouseKind::ScrollDown, *steps);
+                self.compass_rows(*kind == MouseKind::ScrollDown, by);
                 Some(Vec::new())
             }
             Input::Key { mods, .. } if mods.ctrl || mods.cmd => None,

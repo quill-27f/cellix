@@ -2250,6 +2250,7 @@ impl Remote {
                 state.window.chrome.room = self.chrome.room.get();
                 // Its foot has what the frame route's has (#153).
                 state.window.foot = self.foot();
+                state.window.compass.wheel_lines = Some(self.display.wheel_lines);
                 // The window draws at its own size, which leaves the workspace bar its row.
                 let mut drawn = Grid::new(1, 1, self.theme.activity);
                 state.draw(&mut drawn, &self.measure);
