@@ -33,6 +33,7 @@ pub struct CompassPart {
     /// What the frame route's sidebar keeps: whether Track tracks as research.
     pub side: Side,
     pub(super) sidebar: bool,
+    submitting: Option<(u64, PathBuf, String)>,
     asked: Option<u64>,
     chart: Option<cellix_wire::compass::RunWatch>,
     reveal_chart: bool,
@@ -88,6 +89,31 @@ impl CompassPart {
             self.sidebar = false;
         }
     }
+    pub(super) fn reply(&mut self, reply: &cellix_wire::state::Reply) {
+        if self
+            .submitting
+            .as_ref()
+            .is_some_and(|(serial, ..)| *serial == reply.serial)
+            && let Some((_, root, words)) = self.submitting.take()
+            && let Some(page) = &mut self.page
+            && page.project.as_ref() == Some(&root)
+            && page.brief.question.text() == words
+        {
+            if reply.outcome == cellix_wire::state::Outcome::Done {
+                page.brief.question.clear();
+                page.brief.typing = false;
+            } else {
+                page.brief.typing = true;
+            }
+        }
+        if self.asked == Some(reply.serial) && reply.outcome != cellix_wire::state::Outcome::Done {
+            self.asked = None;
+            if let Some(page) = &mut self.page {
+                page.asking = None;
+            }
+        }
+    }
+
     pub(super) fn present(&mut self) {
         self.visible = self.drawn;
         self.visible_side.clone_from(&self.side_hits);
@@ -662,9 +688,78 @@ impl Window {
                 _ => {}
             }
         }
+        if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE {
+            match hit {
+                Pressed::BriefTodo(id) => {
+                    if let Some(target) = self.todos.linked_task(&format!("brief-{id}")) {
+                        return self.begin_todo(replica, target);
+                    }
+                    self.said = Some("The to-do changed. Refresh the Brief".into());
+                    return Vec::new();
+                }
+                Pressed::ManageHarness(root) => return vec![act(self, Press::ManageHarness(root))],
+                Pressed::BriefSummarySettings => return vec![act(self, Press::SummarySettings)],
+                _ => {}
+            }
+        }
+        if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE
+            && let Pressed::BriefAction(ref id, view::BriefAction::Discuss) = hit
+        {
+            if let Some(root) = self
+                .compass
+                .page
+                .as_ref()
+                .filter(|p| !p.brief.preview)
+                .and_then(|p| p.project.clone())
+                && let Some(rec) = compass
+                    .brief(&root)
+                    .and_then(|b| b.recommendations.iter().find(|r| r.id == *id))
+            {
+                if compass
+                    .shown
+                    .folders
+                    .first()
+                    .and_then(|(_, t)| t.as_ref())
+                    .is_none_or(|t| t.folder != root)
+                {
+                    self.said = Some("Open that workspace to discuss its recommendations".into());
+                    return Vec::new();
+                }
+                return self.discuss(replica, root, rec);
+            }
+            return Vec::new();
+        }
+        if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE && hit == Pressed::BriefAsk {
+            if self.compass.submitting.is_some() {
+                return Vec::new();
+            }
+            let Some(page) = self.compass.page.as_mut() else {
+                return Vec::new();
+            };
+            let Some(root) = page.project.clone() else {
+                return Vec::new();
+            };
+            let words = page.brief.question.text().to_owned();
+            if words.trim().is_empty() {
+                page.brief.typing = true;
+                self.said = Some(
+                    "Write a question first: where something stands, or why it was decided".into(),
+                );
+                return Vec::new();
+            }
+            let out = act(self, Press::Ask(words.clone()));
+            self.compass.submitting = Some((self.serial, root, words));
+            return vec![out];
+        }
         let was_open = self.compass.is_open();
         let here = here(compass);
-        let then = press::take(
+        let beside = self
+            .compass
+            .page
+            .as_ref()
+            .is_some_and(|p| self.compass_beside(compass, p));
+        let then = press::take_beside(
+            beside,
             hit,
             (&here, compass),
             &mut self.compass.page,
@@ -691,6 +786,17 @@ impl Window {
             self.lay_out();
         }
         for press in then.send {
+            if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE
+                && matches!(
+                    press,
+                    Press::Brief {
+                        press: cellix_wire::compass::BriefPress::Evidence(_),
+                        ..
+                    }
+                )
+            {
+                opens = true;
+            }
             if matches!(press, Press::Open { .. }) {
                 // A server before 1.38 can't open it here, or say which document it is.
                 if replica.minor < cellix_wire::compass::OPEN_SINCE {
@@ -896,6 +1002,10 @@ impl Window {
 
     /// The wheel over the page, a step of rows, kept within it.
     pub(super) fn scroll_compass(&mut self, down: bool, steps: u8) {
+        self.compass_rows(down, WHEEL_ROWS * u16::from(steps.max(1)));
+    }
+
+    fn compass_rows(&mut self, down: bool, by: u16) {
         let most = self
             .compass
             .rows
@@ -903,9 +1013,9 @@ impl Window {
         let Some(page) = &mut self.compass.page else {
             return;
         };
-        let by = WHEEL_ROWS * u16::from(steps.max(1));
+
         page.top = if down {
-            (page.top + by).min(most)
+            page.top.saturating_add(by).min(most)
         } else {
             page.top.saturating_sub(by)
         };
@@ -1015,8 +1125,46 @@ impl Window {
             }
             return Vec::new();
         }
+        if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE && page.view == View::Brief {
+            match key.key {
+                InputKey::Tab | InputKey::BackTab => {
+                    press::tab(
+                        page,
+                        self.compass.hits.iter().map(|(_, h)| h.clone()),
+                        key.key == InputKey::BackTab || key.mods.shift,
+                    );
+                    return Vec::new();
+                }
+                InputKey::Enter | InputKey::Char(' ') => {
+                    if let Some(i) = self
+                        .compass
+                        .hits
+                        .iter()
+                        .position(|(_, h)| Some(h) == page.brief.focus.as_ref())
+                    {
+                        return self.press_compass(replica, i, measure);
+                    }
+                    return Vec::new();
+                }
+                InputKey::Char('r') => {
+                    return self.compass_hit(replica, Pressed::BriefRefresh, measure);
+                }
+                _ => {}
+            }
+        }
         match key.key {
             InputKey::Esc => self.close_compass(replica),
+            InputKey::Down | InputKey::Up | InputKey::PageDown | InputKey::PageUp
+                if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE =>
+            {
+                let by = if matches!(key.key, InputKey::PageDown | InputKey::PageUp) {
+                    self.compass.area.h.saturating_sub(2)
+                } else {
+                    1
+                };
+                self.compass_rows(matches!(key.key, InputKey::Down | InputKey::PageDown), by);
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }

@@ -135,6 +135,11 @@ impl CompassLink {
         }
         let tracked = |root: &Path| sent.tracked.iter().any(|t| t.folder == root);
         match press {
+            Press::ManageHarness(root) | Press::AdoptHarness(root)
+                if !tracked(root) && !sent.folders.iter().any(|(f, _)| f == root) =>
+            {
+                return false;
+            }
             Press::Answer { root, id, .. } => {
                 if !Self::still_waiting(sent, root, std::iter::once(id.as_str())) {
                     return false;

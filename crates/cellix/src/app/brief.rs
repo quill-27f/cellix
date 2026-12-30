@@ -40,7 +40,70 @@ pub(super) fn inside(root: &Path, path: &Path) -> std::io::Result<PathBuf> {
     Ok(file)
 }
 
+pub(super) fn listed_evidence(
+    project: &cellix_wire::compass::Project,
+    brief: &cellix_wire::compass::brief::Brief,
+    link: &str,
+) -> bool {
+    brief
+        .findings
+        .iter()
+        .flat_map(|f| &f.evidence)
+        .chain(brief.recommendations.iter().flat_map(|r| &r.evidence))
+        .any(|p| p == link)
+        || brief.comparisons.iter().any(|row| row.evidence == link)
+        || brief
+            .facts
+            .iter()
+            .any(|fact| fact.links.iter().any(|l| l == link))
+        || (project.brief_synthesis.is_some() && link == cellix_review::compass::LOG)
+}
+
 impl App {
+    fn recommendation_anchor(
+        &self,
+        root: &Path,
+        rec: &Recommendation,
+    ) -> cellix_review::threads::Thread {
+        let source = rec
+            .evidence
+            .iter()
+            .find_map(|file| evidence_file(root, file).ok());
+        let (file, line) = source.map_or_else(
+            || (String::new(), 1),
+            |(path, line)| (self.relative(&path), line.unwrap_or(1)),
+        );
+        let context = format!("Compass recommendation {}\n{}", rec.id, rec.title);
+
+        cellix_review::threads::Thread {
+            file,
+            line,
+            quote: rec.title.clone(),
+            selection: context,
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn state_recommendation(
+        &self,
+        root: &Path,
+        id: &str,
+    ) -> Result<cellix_review::threads::Thread, String> {
+        if self.workspace.root() != root
+            && !dunce::canonicalize(self.workspace.root())
+                .is_ok_and(|w| dunce::canonicalize(root).is_ok_and(|r| w == r))
+        {
+            return Err("Open that workspace to discuss its recommendations".into());
+        }
+        let rec = self
+            .compass
+            .briefs
+            .get(root)
+            .and_then(|b| b.recommendations.iter().find(|r| r.id == id))
+            .ok_or("That recommendation has changed")?;
+        Ok(self.recommendation_anchor(root, rec))
+    }
+
     pub(super) fn brief_hit(&mut self, hit: Hit) {
         // What the sidebar shows beside the page, the Brief leaves out, and so does what
         // Select all picks.
@@ -178,15 +241,7 @@ impl App {
                 }
             }
             Hit::BriefEvidence(link) => {
-                let listed = brief
-                    .findings
-                    .iter()
-                    .flat_map(|f| &f.evidence)
-                    .chain(items.iter().flat_map(|r| &r.evidence))
-                    .any(|p| p == &link)
-                    || brief.comparisons.iter().any(|row| row.evidence == link)
-                    || brief.facts.iter().any(|fact| fact.links.contains(&link))
-                    || (project.brief_synthesis.is_some() && link == cellix_review::compass::LOG);
+                let listed = listed_evidence(project, brief, &link);
                 if listed {
                     match evidence_file(&root, &link) {
                         Ok((file, line)) => {
@@ -219,26 +274,18 @@ impl App {
                 let Some(rec) = items.iter().find(|r| r.id == id) else {
                     return;
                 };
-                let source = rec
-                    .evidence
-                    .iter()
-                    .find_map(|file| evidence_file(&root, file).ok());
-                let (file, line) = source.map_or_else(
-                    || (String::new(), 1),
-                    |(path, line)| (self.relative(&path), line.unwrap_or(1)),
-                );
-                let context = format!("Compass recommendation {}\n{}", rec.id, rec.title);
+                let anchor = self.recommendation_anchor(&root, rec);
                 let thread = self
                     .threads
                     .iter()
-                    .find(|t| t.selection == context && !t.resolved)
+                    .find(|t| t.selection == anchor.selection && !t.resolved)
                     .map(|t| t.id);
                 self.write_comment(Draft {
                     thread,
-                    file,
-                    line,
-                    quote: rec.title.clone(),
-                    selection: context,
+                    file: anchor.file,
+                    line: anchor.line,
+                    quote: anchor.quote,
+                    selection: anchor.selection,
                     text: TextBox::default(),
                     copy: (0, 0),
                     basis: None,
@@ -353,54 +400,12 @@ impl App {
             Key::Char('r') => self.brief_hit(Hit::BriefRefresh),
             Key::Tab | Key::BackTab => {
                 let reverse = key.key == Key::BackTab || key.mods.shift;
-                let mut available = Vec::new();
-                for hit in self
-                    .compass_page_spots()
-                    .0
-                    .into_iter()
-                    .map(|(_, hit)| hit)
-                    .filter(|hit| {
-                        matches!(
-                            hit,
-                            Hit::View(_)
-                                | Hit::BriefRefresh
-                                | Hit::BriefWrite
-                                | Hit::BriefEvidence(_)
-                                | Hit::BriefTodo(_)
-                                | Hit::BriefAction(..)
-                                | Hit::BriefSelect(_)
-                                | Hit::BriefCompare(_)
-                                | Hit::BriefExpand(_)
-                                | Hit::BriefSelectAll
-                                | Hit::BriefScheduleSelected
-                                | Hit::BriefRequestSelected
-                                | Hit::BriefIgnoreSelected
-                                | Hit::BriefShowAll
-                                | Hit::BriefSummarySettings
-                                | Hit::BriefQuestion
-                                | Hit::BriefAsk
-                        )
-                    })
-                {
-                    if !available.contains(&hit) {
-                        available.push(hit);
-                    }
-                }
-                if !available.is_empty() {
-                    let page = self.compass_page.as_mut().unwrap();
-                    let current = available
-                        .iter()
-                        .position(|hit| Some(hit) == page.brief.focus.as_ref());
-                    let next = if reverse {
-                        current
-                            .unwrap_or(0)
-                            .checked_sub(1)
-                            .unwrap_or(available.len() - 1)
-                    } else {
-                        current.map_or(0, |i| (i + 1) % available.len())
-                    };
-                    page.brief.focus = Some(available[next].clone());
-                }
+                let spots = self.compass_page_spots().0;
+                cellix_components::compass::press::tab(
+                    self.compass_page.as_mut().unwrap(),
+                    spots.into_iter().map(|(_, hit)| hit),
+                    reverse,
+                );
             }
             Key::Enter | Key::Char(' ') => {
                 if let Some(hit) = self

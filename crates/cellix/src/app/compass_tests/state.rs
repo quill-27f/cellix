@@ -1,12 +1,253 @@
 //! Frame tests inspect the App page, hits and overlay. Drive the corresponding
 //! state window through its rendered controls and check the window's own form.
 use super::*;
+use cellix_input::{Key, KeyEvent};
 
 pub(super) fn page(app: &App) -> crate::compass_view::Page {
     app.route
         .window(|w| w.compass.page.clone())
         .flatten()
         .expect("Compass page")
+}
+
+#[test]
+fn state_compass_brief_opens_requested_work_in_the_native_todo_editor() {
+    use cellix_review::todos;
+    let dir = project();
+    agent_note(dir.path(), "Review the proposed sync policy");
+    let mut app = App::new(dir.path().to_path_buf(), (170, 54));
+    app.route.set(true);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    // The note's recommendation is the sidebar's card's to answer while it's beside the
+    // Brief: put away, the Brief has it.
+    app.run(Command::ToggleSidebar);
+    let grid = until(&mut app, "showed recommendations", |t| {
+        t.contains("Give to")
+    });
+    let root = page(&app).project.unwrap();
+    let rec = app.compass.briefs[&root].recommendations[0].clone();
+    let id = format!("brief-{}", rec.id);
+    // A work request made in another client is already in the authoritative To-do
+    // log when the person refreshes. Opening it reuses that ID and existing editor.
+    todos::add_as(
+        &root,
+        &id,
+        todos::New {
+            text: &rec.title,
+            source: "compass-brief",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    click(&mut app, place(&grid, "Refresh", true));
+    let grid = until(&mut app, "showed the linked work", |t| {
+        t.contains("Awaiting approval") && t.contains("Open To-do")
+    });
+    click(&mut app, place(&grid, "Open To-do", true));
+
+    let form = app
+        .route
+        .window(|w| {
+            w.todo_form()
+                .map(|form| (form.id.clone(), form.opened_title.clone()))
+        })
+        .flatten();
+    assert_eq!(form, Some((Some(id), rec.title)), "{}", screen(&app).text());
+    assert_eq!(todos::list(&root).len(), 1);
+}
+
+fn contract() -> (TempDir, App, Grid) {
+    let dir = project();
+    agent_note(dir.path(), "Review the proposed sync policy");
+    let proposal =
+        crate::harness::preview("Ship offline sync", &["engineering"], &[], None).unwrap();
+    crate::harness::save(dir.path(), &proposal).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (180, 70));
+    app.route.set(true);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    click(&mut app, place(&grid, "Brief", false));
+    let grid = until(&mut app, "showed recommendations", |t| {
+        t.contains("Define a measurable outcome")
+    });
+    (dir, app, grid)
+}
+
+fn expand(app: &mut App, grid: &Grid) -> Grid {
+    let (_, y) = place(grid, "Define a measurable outcome", false);
+    let (x, y) = (y..grid.height())
+        .find_map(|y| {
+            let row = grid.row_text(y);
+            let at = row.find("More")?;
+            assert!(row.contains("Give to"), "{row}");
+            Some((row[..at].chars().count() as u16, y))
+        })
+        .expect("Give to and More on one line");
+    click(app, (x + 1, y));
+    until(app, "expanded the recommendation", |t| {
+        t.contains("Acceptance criteria")
+    })
+}
+
+#[test]
+fn state_compass_brief_selects_one_recommendation_and_hides_the_sidebars_cards() {
+    let (_dir, mut app, grid) = contract();
+    let text = grid.text();
+    for want in ["Yes, record it", "Catch up on this"] {
+        assert!(text.contains(want), "{text}");
+    }
+    for gone in [
+        "Review the project note",
+        "Catch up with an agent",
+        "Not useful",
+        "Discuss",
+    ] {
+        assert!(!text.contains(gone), "{text}");
+    }
+    let (x, y) = place(&grid, "Define a measurable outcome", false);
+    let row = grid.row_text(y);
+    let before: String = row.chars().take(x as usize).collect();
+    assert!(before.trim_end().ends_with('☐'), "{row}");
+    let pick = (before.trim_end().chars().count() as u16 - 1, y);
+    click(&mut app, pick);
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Add as to-dos (1)") && grid.row_text(y).contains('☑'),
+        "{}",
+        grid.text()
+    );
+    click(&mut app, pick);
+    let grid = screen(&app);
+    let text = expand(&mut app, &grid).text();
+    for want in [
+        "Less",
+        "Add as a to-do",
+        "Not now",
+        "Not useful",
+        "Discuss",
+        "hides it for 7 days",
+        "hides it until its",
+    ] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    app.run(Command::ToggleSidebar);
+    until(&mut app, "showed the hidden cards", |t| {
+        t.contains("Review the project note") && t.contains("Catch up with an agent")
+    });
+}
+
+#[test]
+fn state_compass_brief_tabs_past_evidence_and_discusses_the_displayed_recommendation() {
+    use crate::compass_view::{BriefAction, Hit};
+    let (dir, mut app, grid) = contract();
+    click(&mut app, place(&grid, "Select all", true));
+    let selected = page(&app).brief.selected;
+    assert!(!selected.is_empty());
+    let rec = selected
+        .values()
+        .find(|r| r.title == "Define a measurable outcome")
+        .unwrap();
+    let grid = screen(&app);
+    assert!(
+        grid.text()
+            .contains(&format!("Add as to-dos ({})", selected.len()))
+    );
+    let grid = expand(&mut app, &grid);
+    assert!(grid.text().contains("harness.json"), "{}", grid.text());
+    let target = Hit::BriefAction(rec.id.clone(), BriefAction::Discuss);
+    for _ in 0..100 {
+        app.handle(Event::Key(KeyEvent::plain(Key::Tab)));
+        if page(&app).brief.focus.as_ref() == Some(&target) {
+            break;
+        }
+    }
+    assert_eq!(page(&app).brief.focus, Some(target));
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    assert_eq!(
+        app.route.window(|w| w.comment_draft() == Some("")),
+        Some(true),
+        "{}",
+        screen(&app).text()
+    );
+    for c in "Check the outcome".chars() {
+        app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+    }
+    let draft = screen(&app).text();
+    assert!(
+        draft.contains("Check the outcome") && !draft.contains("Original gone"),
+        "{draft}"
+    );
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    assert!(
+        app.threads.iter().any(|t| t.selection
+            == format!("Compass recommendation {}\n{}", rec.id, rec.title)
+            && t.text == "Check the outcome"
+            && !t.asked),
+        "{}",
+        screen(&app).text()
+    );
+    assert!(cellix_review::todos::list(dir.path()).is_empty());
+}
+
+#[test]
+fn state_compass_brief_opens_its_evidence_in_the_asking_window() {
+    let (_dir, mut app, grid) = contract();
+    let grid = expand(&mut app, &grid);
+    click(&mut app, place(&grid, "harness.json", true));
+    let id = app.route.window(|w| w.active()).flatten().unwrap();
+    assert!(
+        app.editors.iter().any(|e| e.object == id
+            && e.buffer
+                .path()
+                .is_some_and(|p| p.ends_with(crate::harness::FILE_NAME))),
+        "{}",
+        screen(&app).text()
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn state_compass_keeps_a_refused_question_in_the_box_until_its_accepted() {
+    let (dir, mut app) = catch_up_project((170, 60));
+    app.route.set(true);
+    let agent = app
+        .side_path
+        .replace(dir.path().join("no-agent").into_os_string());
+    app.run(Command::CompassTrack);
+    until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
+    app.run(Command::CompassAsk);
+    until(&mut app, "offered the box", |t| {
+        t.contains("Where are we on")
+    });
+    let question = "What changed in sync?";
+    for c in question.chars() {
+        app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
+    }
+    let typed = screen(&app);
+    let (_, y) = place(&typed, question, false);
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    let refused = screen(&app);
+    assert!(
+        refused.row_text(y).contains(question) && foot(&refused).contains("Asking needs an agent"),
+        "{}",
+        refused.text()
+    );
+    assert!(cellix_review::compass_ask::asked(&model::load(dir.path())).is_empty());
+    app.side_path = agent;
+    app.handle(Event::Key(KeyEvent::plain(Key::Enter)));
+    let accepted = until(&mut app, "cleared the box after accepting", |t| {
+        t.contains("Where are we on") && t.contains("is answering")
+    });
+    assert!(
+        !accepted.row_text(y).contains(question),
+        "{}",
+        accepted.text()
+    );
+    let saved = cellix_review::compass_ask::asked(&model::load(dir.path()));
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].question, question);
 }
 
 fn tracked(size: (u16, u16)) -> (TempDir, Workspaces) {
@@ -19,6 +260,52 @@ fn tracked(size: (u16, u16)) -> (TempDir, Workspaces) {
         t.contains("1 needs you")
     });
     (dir, spaces)
+}
+
+#[test]
+fn state_compass_opens_a_projects_map_from_its_row_and_shows_the_mark_pressed() {
+    let (_dir, mut spaces) = tracked((170, 50));
+    spaces.app_mut().run(Command::CompassAllProjects);
+    let grid = window_until(&mut spaces, "opened all projects", |t| {
+        t.contains("WHERE EACH ONE IS")
+    });
+    press(&mut spaces, place(&grid, "Fix the sync retry loop.", true));
+    assert!(spaces.layer.is_none());
+    let app = spaces.app_mut();
+    let grid = until(app, "opened the project beside its sidebar", |t| {
+        t.contains("THIS PROJECT") && t.contains("Project brief")
+    });
+    click(app, place(&grid, "Map", true));
+    let grid = screen(app);
+    for want in [
+        "Press a mark to read it.",
+        "Releases",
+        "Side paths",
+        "Change of plan",
+        "Plan changed: sync goes over HTTP.",
+        "SSH keys are a hurdle for most people.",
+        "you haven't said yes",
+    ] {
+        assert!(grid.text().contains(want), "{want}: {}", grid.text());
+    }
+    let y = (0..grid.height())
+        .find(|y| grid.row_text(*y).contains("Decisions ") && grid.row_text(*y).contains('●'))
+        .unwrap();
+    let row = grid.row_text(y);
+    let x = row[..row.find('●').unwrap()].chars().count() as u16;
+    click(app, (x, y));
+    let grid = screen(app);
+    assert!(
+        grid.text().contains("Decided: Use SQLite.")
+            && grid.text().contains("One file is enough for one person.")
+    );
+    assert!(!grid.text().contains("you haven't said yes"));
+    click(app, place(&grid, "More detail", false));
+    let text = screen(app).text();
+    assert!(
+        text.contains("Decision file") && text.contains("docs/DECISIONS.md D1"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -50,4 +337,101 @@ fn state_compass_opens_the_notification_in_its_workspace() {
         t.contains("Project brief")
     });
     assert!(page(spaces.app()).project.is_some());
+}
+
+#[test]
+fn state_compass_desktop_management_and_timeline_open_the_tracked_brief() {
+    let (_dir, mut spaces) = tracked((170, 50));
+    spaces.app_mut().use_desktop("dark".into());
+    spaces.desktop_projects(true);
+    let grid = window_screen(&spaces);
+    for label in [
+        "All projects",
+        "1 project tracked",
+        "Manage",
+        "SINCE YOU LAST LOOKED",
+        "WHERE EACH ONE IS",
+        "Today",
+        "Fix the sync retry loop.",
+    ] {
+        assert!(grid.text().contains(label), "{label}: {}", grid.text());
+    }
+    assert!(!grid.row_text(0).contains("Workspaces"));
+    press(&mut spaces, place(&grid, "Manage", true));
+    assert!(spaces.layer.as_ref().unwrap().page.managing);
+    spaces.desktop_projects(false);
+    assert!(spaces.layer.is_none());
+    spaces.desktop_projects(true);
+    let grid = window_screen(&spaces);
+    press(&mut spaces, place(&grid, "Fix the sync retry loop.", true));
+    assert!(spaces.layer.is_none());
+    assert_eq!(spaces.list.len(), 1);
+    assert!(page(spaces.app()).project.is_some());
+}
+
+#[test]
+fn state_compass_chart_moves_with_its_page_and_keeps_the_held_step() {
+    let dir = research_project();
+    let history = dir.path().join("runs/a-tiger/history.jsonl");
+    let samples: String = [1., 0.8, 0.7, 0.6, 0.5]
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| format!("{{\"step\":{},\"metrics\":{{\"loss\":{value}}}}}\n", i + 1))
+        .collect();
+    fs::write(history, samples).unwrap();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 40));
+    app.route.set(true);
+    track_research(&mut app);
+    let grid = open_research(&mut app);
+    click(&mut app, place(&grid, "Runs", false));
+    until(&mut app, "the chart", |t| t.contains("Step 5 · loss 0.5"));
+    // Exercise the same off-screen positions as the frame test, beyond the
+    // wheel limit, with the series received by the actual window.
+    let mut shown = page(&app);
+    let root = shown.project.clone().unwrap();
+    let replica = app.compass.replica(&[root.as_path()]);
+    let mut at = |top| {
+        let mut grid = Grid::new(170, 40, app.background());
+        shown.top = top;
+        crate::compass_view::page(
+            Some(&mut grid),
+            cellix_render::Rect::new(0, 1, 170, 38),
+            (&replica, &shown, &root, false),
+            (None, &app.view.theme, &*app.view.measure),
+        );
+        grid
+    };
+    let last = |g: &Grid| {
+        (0..g.width())
+            .rev()
+            .find_map(|x| (0..g.height()).rev().find(|&y| g.cell(x, y).symbol == "█"))
+    };
+    assert_eq!(last(&at(0)).unwrap() - last(&at(10)).unwrap(), 10);
+    let foot = at(14);
+    assert!(
+        foot.text().contains("Step 5 · loss 0.5") && last(&foot).is_some(),
+        "{}",
+        foot.text()
+    );
+    assert_eq!(last(&at(40)), None);
+    let top = at(40);
+    let header = (0..top.height())
+        .find(|&y| top.row_text(y).contains("FROM THE PAPERS"))
+        .unwrap_or(1);
+    for scroll in 10..=25 {
+        let grid = at(scroll);
+        for y in 0..header {
+            assert!(!grid.row_text(y).contains(['█', '▒']), "{}", grid.text());
+        }
+    }
+    use cellix_input::Direction;
+    for dir in [Direction::Top, Direction::Right, Direction::Right] {
+        app.run(Command::Move(dir, false));
+    }
+    let grid = until(&mut app, "the held step", |t| {
+        t.contains("Step 3 · loss 0.7")
+    });
+    let (x, y) = place(&grid, "TIGER, reproduced", false);
+    point_at(&mut app, x + 30, y);
+    assert!(screen(&app).text().contains("Step 3 · loss 0.7"));
 }

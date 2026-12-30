@@ -22,6 +22,7 @@ fn fixed(card: &Card, mode: Write) -> Option<&Remote> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Source {
     Detached(u64),
+    Recommendation(u64),
     Card(Box<Card>, Write),
     File {
         id: u64,
@@ -43,7 +44,7 @@ impl Writing {
     pub(super) fn original(&self) -> Option<&Card> {
         match &self.source {
             Source::Card(card, _) => Some(card),
-            Source::File { .. } | Source::Detached(_) => None,
+            Source::File { .. } | Source::Detached(_) | Source::Recommendation(_) => None,
         }
     }
 
@@ -125,7 +126,7 @@ impl Writing {
 
     fn current(&self, shown: &Shown) -> bool {
         !self.stale
-            && !matches!(self.source, Source::Detached(number) if shown.checks.detached != Some(number))
+            && !matches!(self.source, Source::Detached(number) | Source::Recommendation(number) if shown.checks.detached != Some(number))
             && self.original().is_none_or(|card| {
                 shown
                     .card(card.thread.id)
@@ -206,6 +207,52 @@ impl Window {
             }
         }
         Vec::new()
+    }
+
+    pub(in crate::state::window) fn discuss(
+        &mut self,
+        replica: &Replica,
+        root: std::path::PathBuf,
+        rec: &cellix_wire::compass::brief::Recommendation,
+    ) -> Vec<Out> {
+        if self.comments.writing.is_some() {
+            self.said = Some("Finish your open comment first".into());
+            return Vec::new();
+        }
+        let selection = format!("Compass recommendation {}\n{}", rec.id, rec.title);
+        self.compass.sidebar = false;
+        self.side.show(Panel::Comments, self.compact());
+        if let Some(card) = replica.comments.as_ref().and_then(|s| {
+            s.threads
+                .iter()
+                .find(|c| !c.thread.resolved && c.thread.selection == selection)
+        }) {
+            return self.begin_comment(replica, card.thread.id, card.revision, Write::Reply);
+        }
+        self.side.focused = true;
+        self.comments.lit = None;
+        self.comments.words = None;
+        self.comments.undo_keys = false;
+        self.comments.reveal = true;
+        self.comments.draft_number += 1;
+        self.comments.can_attach = true;
+        let number = self.comments.draft_number;
+        let mut draft = Draft::on_file(String::new(), 1, rec.title.clone());
+        draft.selection = selection;
+        self.comments.writing = Some(Writing {
+            source: Source::Recommendation(number),
+            draft,
+            pending: None,
+            stale: false,
+        });
+        vec![super::super::compass::act(
+            self,
+            cellix_wire::compass::Press::Discuss {
+                root,
+                id: rec.id.clone(),
+                number,
+            },
+        )]
     }
 
     pub(crate) fn begin_comment(
@@ -349,7 +396,7 @@ impl Window {
             return Vec::new();
         }
         let out = match &writing.source {
-            Source::Detached(number) => {
+            Source::Detached(number) | Source::Recommendation(number) => {
                 // A key read before the window showed the detached draft
                 // still belonged to the vanished comment.
                 if !self

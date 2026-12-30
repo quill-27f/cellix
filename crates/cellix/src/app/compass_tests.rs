@@ -2040,6 +2040,15 @@ fn the_results_table_bolds_the_best_and_a_row_shows_its_detail() {
 /// The pinned label band has no row action, and it leaves with the results table.
 #[test]
 fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
+    check_compass_research_keeps_column_labels_while_opening_a_deep_result(false);
+}
+
+#[test]
+fn state_compass_research_keeps_column_labels_while_opening_a_deep_result() {
+    check_compass_research_keeps_column_labels_while_opening_a_deep_result(true);
+}
+
+fn check_compass_research_keeps_column_labels_while_opening_a_deep_result(state_window: bool) {
     use cellix_input::{Key, KeyEvent};
     let dir = research_project();
     let refs: Vec<_> = (0..48)
@@ -2062,7 +2071,12 @@ fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
     fs::write(dir.path().join("paper/main.tex"), sections).unwrap();
     for width in [100, 170] {
         let mut app = App::new(dir.path().to_path_buf(), (width, 32));
-        let sidebar = track_research(&mut app);
+        let sidebar = {
+            if state_window {
+                app.route.set(true);
+            }
+            track_research(&mut app)
+        };
         click(&mut app, place(&sidebar, "Research", true));
         let mut grid = screen(&app);
         for _ in 0..55 {
@@ -2086,7 +2100,11 @@ fn compass_research_keeps_column_labels_while_opening_a_deep_result() {
         let text = grid.row_text(row);
         assert!(text.contains("›") && text.contains("split 28"), "{text}");
         click(&mut app, (col, header));
-        assert!(app.compass_page.as_ref().unwrap().row.is_none());
+        if state_window {
+            assert!(state::page(&app).row.is_none());
+        } else {
+            assert!(app.compass_page.as_ref().unwrap().row.is_none());
+        }
         click(&mut app, (source, row));
         let grid = screen(&app);
         for words in [
@@ -4570,8 +4588,24 @@ fn a_finished_catch_up_asks_its_agent_for_the_summary_once() {
 #[test]
 #[cfg(unix)]
 fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
+    check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
+    check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(true);
+}
+
+#[cfg(unix)]
+fn check_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote(
+    state_window: bool,
+) {
     use cellix_agent::AgentState;
     let (dir, mut app) = catch_up_project((170, 60));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     click(&mut app, place(&grid, "Brief", false));
@@ -4585,7 +4619,11 @@ fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
     );
     // The headline is the project's standing, not its last commit's subject.
     assert!(text.contains("has shipped one release, 0.1.0"), "{text}");
-    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let root = if state_window {
+        state::page(&app).project.unwrap()
+    } else {
+        app.compass_page.as_ref().unwrap().project.clone().unwrap()
+    };
     let headline = &app.compass.briefs[&root].summary;
     assert!(!headline.contains("Fix the sync retry loop"), "{headline}");
     click(&mut app, place(&grid, "Write summary", false));
@@ -4614,7 +4652,11 @@ fn write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote() {
         t.contains("Claude Code is writing the summary")
     });
     assert!(!grid.text().contains("Write summary"), "{}", grid.text());
-    app.use_compass_hit(crate::compass_view::Hit::BriefWrite);
+    if state_window {
+        assert!(!grid.text().contains("Write summary"));
+    } else {
+        app.use_compass_hit(crate::compass_view::Hit::BriefWrite);
+    }
     assert!(app.member_index("brief-2").is_none(), "started twice");
     let requests = model::load(dir.path())
         .into_iter()
@@ -4733,16 +4775,34 @@ fn started_by_itself(app: &mut App, wait: Duration) -> bool {
 #[test]
 #[cfg(unix)]
 fn ask_compass_answers_on_the_brief_with_its_sources() {
+    check_ask_compass_answers_on_the_brief_with_its_sources(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_ask_compass_answers_on_the_brief_with_its_sources() {
+    check_ask_compass_answers_on_the_brief_with_its_sources(true);
+}
+
+#[cfg(unix)]
+fn check_ask_compass_answers_on_the_brief_with_its_sources(state_window: bool) {
     use cellix_agent::AgentState;
     use cellix_input::{Key, KeyEvent};
     let (dir, mut app) = catch_up_project((170, 60));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     app.run(Command::CompassAsk);
     until(&mut app, "showed Ask Compass", |t| {
         t.contains("Ask Compass") && t.contains("Where are we on")
     });
-    assert!(app.compass_page.as_ref().unwrap().brief.typing);
+    if state_window {
+        assert!(state::page(&app).brief.typing);
+    } else {
+        assert!(app.compass_page.as_ref().unwrap().brief.typing);
+    }
     for c in "Where are we on sync?".chars() {
         app.handle(Event::Key(KeyEvent::plain(Key::Char(c))));
     }
@@ -4786,6 +4846,15 @@ fn ask_compass_answers_on_the_brief_with_its_sources() {
 /// its session's work is linked to it, the detail on the map says what that work changed.
 #[test]
 fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
+    check_a_decision_noted_from_your_answer_says_so_and_what_it_changed(false);
+}
+
+#[test]
+fn state_a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
+    check_a_decision_noted_from_your_answer_says_so_and_what_it_changed(true);
+}
+
+fn check_a_decision_noted_from_your_answer_says_so_and_what_it_changed(state_window: bool) {
     let dir = project();
     let id = model::note(
         dir.path(),
@@ -4806,6 +4875,9 @@ fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
         .unwrap();
     model::link(dir.path(), &note, model::LINK_FILE, "src/link.rs").unwrap();
     let mut app = App::new(dir.path().to_path_buf(), (170, 50));
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "showed the card", |t| t.contains("Your answer"));
     let text = grid.text();
@@ -4825,11 +4897,16 @@ fn a_decision_noted_from_your_answer_says_so_and_what_it_changed() {
         .iter()
         .position(|e| e.id == id)
         .unwrap();
-    app.use_compass_hit(crate::compass_view::Hit::Open(
-        root,
-        crate::compass_view::View::Map,
-        Some(index),
-    ));
+    if state_window {
+        click(&mut app, place(&grid, "Map", false));
+        assert_eq!(state::page(&app).selected, Some(index));
+    } else {
+        app.use_compass_hit(crate::compass_view::Hit::Open(
+            root,
+            crate::compass_view::View::Map,
+            Some(index),
+        ));
+    }
     let grid = until(&mut app, "showed the decision", |t| {
         t.contains("More detail: where this comes from")
     });
@@ -5328,6 +5405,17 @@ fn a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis() {
 #[cfg(unix)]
 #[test]
 fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
+    check_a_recommendation_is_given_to_an_agent_from_its_one_button(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_a_recommendation_is_given_to_an_agent_from_its_one_button() {
+    check_a_recommendation_is_given_to_an_agent_from_its_one_button(true);
+}
+
+#[cfg(unix)]
+fn check_a_recommendation_is_given_to_an_agent_from_its_one_button(state_window: bool) {
     use super::start::tests::{heard, stand_in};
     let dir = project();
     let proposal =
@@ -5336,6 +5424,9 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     let mut app = App::new(dir.path().to_path_buf(), (180, 70));
     app.agents.pretend_installed(&["codex"]);
     let file = stand_in(&mut app, dir.path(), "agent");
+    if state_window {
+        app.route.set(true);
+    }
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "read the project", |t| t.contains("THIS PROJECT"));
     click(&mut app, place(&grid, "Brief", false));
@@ -5347,7 +5438,11 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     for gone in ["Request work", "Schedule work"] {
         assert!(!text.contains(gone), "{gone:?}:\n{text}");
     }
-    let root = app.compass_page.as_ref().unwrap().project.clone().unwrap();
+    let root = if state_window {
+        state::page(&app).project.unwrap()
+    } else {
+        app.compass_page.as_ref().unwrap().project.clone().unwrap()
+    };
     let rec = app.compass.briefs[&root]
         .recommendations
         .iter()
@@ -5368,12 +5463,22 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
     )
     .unwrap();
     app.todos.reload(&root);
-    let spots = app.compass_page_spots().0;
-    let (give, _) = spots
-        .iter()
-        .find(|(_, h)| h == &crate::compass_view::Hit::BriefGive(rec.id.clone()))
-        .expect("its Give");
-    click(&mut app, (give.x + 1, give.y));
+    if state_window {
+        let (_, title) = place(&grid, &rec.title, false);
+        let y = (title..grid.height())
+            .find(|y| grid.row_text(*y).contains("Give to Codex"))
+            .unwrap();
+        let row = grid.row_text(y);
+        let x = row[..row.find("Give to Codex").unwrap()].chars().count() as u16;
+        click(&mut app, (x + 1, y));
+    } else {
+        let spots = app.compass_page_spots().0;
+        let (give, _) = spots
+            .iter()
+            .find(|(_, h)| h == &crate::compass_view::Hit::BriefGive(rec.id.clone()))
+            .expect("its Give");
+        click(&mut app, (give.x + 1, give.y));
+    }
     let said = heard(&mut app, &file);
     assert_eq!(app.dock.sessions.len(), 1, "a new Codex");
     assert!(said.contains("Define a measurable outcome"), "{said}");
@@ -5390,15 +5495,33 @@ fn a_recommendation_is_given_to_an_agent_from_its_one_button() {
 /// research project's page and All projects cell for cell as the window's own Compass does.
 #[test]
 fn compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
+    check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(false);
+}
+
+#[test]
+fn state_compass_draws_a_replica_of_what_it_read_as_it_draws_itself() {
+    check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(true);
+}
+
+fn check_compass_draws_a_replica_of_what_it_read_as_it_draws_itself(state_window: bool) {
     use cellix_components::compass::Source;
     use cellix_render::Rect;
 
     let dir = research_project();
     let mut app = App::new(dir.path().to_path_buf(), (170, 70));
-    track_research(&mut app);
+    {
+        if state_window {
+            app.route.set(true);
+        }
+        track_research(&mut app)
+    };
     open_research(&mut app);
     let root = app.workspace.root().to_path_buf();
-    let page = app.compass_page.clone().expect("the research page is open");
+    let page = if state_window {
+        state::page(&app)
+    } else {
+        app.compass_page.clone().expect("the research page is open")
+    };
     let replica = app.compass.replica(&[root.as_path()]);
     let surfaces = |source: &dyn Source| {
         let look = (None, &app.view.theme, &*app.view.measure);

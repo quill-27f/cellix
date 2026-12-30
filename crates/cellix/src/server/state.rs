@@ -1653,8 +1653,20 @@ impl Link {
                     (to, what),
                 )
                 .map_err(|why| (Outcome::Conflict, why)),
+            // Discuss writes beside the Brief. Only the draft operations
+            // may pass through that page, with the usual per-link checks.
             Action::Comment { thread, press }
-                if id == cellix_wire::state::COMMENTS && self.shows.over().is_none() =>
+                if id == cellix_wire::state::COMMENTS
+                    && (self.shows.over().is_none()
+                        || self.compass.sidebar
+                            && self.shows.over() == Some(Over::Compass)
+                            && matches!(
+                                press,
+                                cellix_wire::comments::Press::BeginDraft(_)
+                                    | cellix_wire::comments::Press::CancelDraft(_)
+                                    | cellix_wire::comments::Press::SaveDetached { .. }
+                                    | cellix_wire::comments::Press::Write { .. }
+                            )) =>
             {
                 let write = matches!(
                     press,
@@ -2062,6 +2074,40 @@ impl Link {
             {
                 self.compass
                     .answer_all(app, asked, confirm)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Compass(cellix_wire::compass::Press::Discuss {
+                root,
+                id: rec,
+                number,
+            }) if id == COMPASS && self.compass.sidebar && self.shows.compass => self
+                .comments
+                .discuss(app, &root, &rec, number)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::Compass(cellix_wire::compass::Press::Brief {
+                root,
+                preview,
+                press: cellix_wire::compass::BriefPress::Evidence(link),
+            }) if id == COMPASS && self.compass.sidebar => {
+                self.compass.pressed();
+                app.state_brief_evidence(&root, preview, &link)
+                    .map(|(id, line)| self.programs.pending.push(Change::Opened { id, line }))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Compass(cellix_wire::compass::Press::Ask(question))
+                if id == COMPASS && self.compass.sidebar =>
+            {
+                self.compass.pressed();
+                app.try_ask_compass(&question)
+                    .map(|()| {
+                        self.replies.push(Reply {
+                            serial: act.serial,
+                            revision: act.revision,
+                            outcome: Outcome::Done,
+                            correction: None,
+                            refused: None,
+                        })
+                    })
                     .map_err(|why| (Outcome::Rejected, why))
             }
             // 1.32's presses in Compass, from a window that reads it.

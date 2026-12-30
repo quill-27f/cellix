@@ -62,6 +62,16 @@ pub fn take(
     page: &mut Option<Page>,
     side: &mut Side,
 ) -> Then {
+    take_beside(false, hit, (here, compass), page, side)
+}
+
+pub(crate) fn take_beside(
+    beside: bool,
+    hit: Hit,
+    (here, compass): (&Path, &dyn Source),
+    page: &mut Option<Page>,
+    side: &mut Side,
+) -> Then {
     match hit {
         Hit::Track => Then::send(Press::Track {
             research: side.research,
@@ -292,7 +302,7 @@ pub fn take(
         | Hit::BriefTodo(_)
         | Hit::BriefAction(..)
         | Hit::BriefGive(_)
-        | Hit::BriefGiveMenu(_) => brief(hit, compass, page),
+        | Hit::BriefGiveMenu(_) => brief(hit, compass, page, beside),
     }
 }
 
@@ -338,7 +348,7 @@ fn open(
 
 /// A press in a project's Brief: the window's own selection and what it shows stay here, the
 /// rest is sent with what was selected.
-fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>) -> Then {
+fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>, beside: bool) -> Then {
     let Some(page) = page else {
         return Then::default();
     };
@@ -410,9 +420,9 @@ fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>) -> Then {
             Then::default()
         }
         Hit::BriefSelectAll => {
-            // No sidebar shows beside this window's page, so nothing is left out for it.
             let all: BTreeMap<_, _> = (items.iter())
                 .filter(|rec| !project.brief_states.contains_key(&rec.id))
+                .filter(|rec| !(beside && view::says_a_need(rec)))
                 .map(|rec| (rec.id.clone(), rec.clone()))
                 .collect();
             if all == page.brief.selected {
@@ -441,5 +451,50 @@ fn brief(hit: Hit, compass: &dyn Source, page: &mut Option<Page>) -> Then {
             ..Then::default()
         },
         _ => Then::default(),
+    }
+}
+
+/// Several spots may belong to a single button. Visit it once.
+pub fn tab(page: &mut Page, hits: impl Iterator<Item = Hit>, reverse: bool) {
+    let mut available = Vec::new();
+    for hit in hits.filter(|hit| {
+        matches!(
+            hit,
+            Hit::View(_)
+                | Hit::BriefRefresh
+                | Hit::BriefWrite
+                | Hit::BriefEvidence(_)
+                | Hit::BriefTodo(_)
+                | Hit::BriefAction(..)
+                | Hit::BriefSelect(_)
+                | Hit::BriefCompare(_)
+                | Hit::BriefExpand(_)
+                | Hit::BriefSelectAll
+                | Hit::BriefScheduleSelected
+                | Hit::BriefRequestSelected
+                | Hit::BriefIgnoreSelected
+                | Hit::BriefShowAll
+                | Hit::BriefSummarySettings
+                | Hit::BriefQuestion
+                | Hit::BriefAsk
+        )
+    }) {
+        if !available.contains(&hit) {
+            available.push(hit);
+        }
+    }
+    if !available.is_empty() {
+        let current = available
+            .iter()
+            .position(|hit| Some(hit) == page.brief.focus.as_ref());
+        let next = if reverse {
+            current
+                .unwrap_or(0)
+                .checked_sub(1)
+                .unwrap_or(available.len() - 1)
+        } else {
+            current.map_or(0, |i| (i + 1) % available.len())
+        };
+        page.brief.focus = Some(available[next].clone());
     }
 }

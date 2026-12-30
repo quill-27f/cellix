@@ -1422,6 +1422,14 @@ pub enum GiveTo {
 /// the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Press {
+    /// A private draft on a recommendation. Only this link holds its anchor.
+    Discuss {
+        root: PathBuf,
+        id: String,
+        number: u64,
+    },
+    ManageHarness(PathBuf),
+    SummarySettings,
     /// 1.107: confirm only the batch of notes shown to this window.
     AskAll {
         root: PathBuf,

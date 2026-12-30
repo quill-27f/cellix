@@ -1131,6 +1131,7 @@ impl Window {
         }
         self.todo_reply(reply);
         self.comment_reply(reply);
+        self.compass.reply(reply);
         self.launch_reply(reply);
         if self
             .definition

@@ -1438,37 +1438,37 @@ impl App {
     /// files, citing them (`compass_ask`); its answer is kept only when it checks, and the
     /// Brief shows it with its sources. One agent writes for Compass at a time.
     pub(super) fn ask_compass(&mut self, question: &str) {
+        match self.try_ask_compass(question) {
+            Ok(()) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.brief.question.clear();
+                    page.brief.typing = false;
+                }
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// The window can clear its draft once the question is in the journal.
+    pub(crate) fn try_ask_compass(&mut self, question: &str) -> Result<(), String> {
         use cellix_review::compass_ask;
-        let Some(root) = self
+        let question = question.trim();
+        if question.is_empty() {
+            return Err("Write a question first".into());
+        }
+        let root = self
             .compass
             .tracked(self.workspace.root())
             .map(|t| t.folder.clone())
-        else {
-            self.say("Track this workspace in Compass to ask about it");
-            return;
-        };
+            .ok_or("Track this workspace in Compass to ask about it")?;
         if self.briefing.is_some() || self.catch_up.as_ref().is_some_and(|r| r.root == root) {
-            self.say("An agent is writing for Compass now: ask again once it's done");
-            return;
+            return Err("An agent is writing for Compass now: ask again once it's done".into());
         }
-        let cli = match self.side_cli() {
-            Ok(cli) => cli,
-            Err(_) => {
-                self.say("Asking needs an agent: install Claude Code, Codex or Gemini CLI");
-                return;
-            }
-        };
-        let id = match compass_ask::ask(&root, question, model::YOU) {
-            Ok(id) => id,
-            Err(e) => {
-                self.say(format!("Compass couldn't keep the question: {e}"));
-                return;
-            }
-        };
-        if let Some(page) = &mut self.compass_page {
-            page.brief.question.clear();
-            page.brief.typing = false;
-        }
+        let cli = self
+            .side_cli()
+            .map_err(|_| "Asking needs an agent: install Claude Code, Codex or Gemini CLI")?;
+        let id = compass_ask::ask(&root, question, model::YOU)
+            .map_err(|e| format!("Compass couldn't keep the question: {e}"))?;
         let mut member = "ask".to_string();
         let mut n = 2;
         while self.member_index(&member).is_some() || self.team.gone.contains_key(&member) {
@@ -1508,6 +1508,7 @@ impl App {
             "{} is answering from the project's facts and files, in the side pane",
             cli.name()
         ));
+        Ok(())
     }
 
     /// Ask's button, or Enter in its field: the question written there, asked.

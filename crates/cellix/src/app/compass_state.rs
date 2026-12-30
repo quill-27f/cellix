@@ -83,6 +83,15 @@ impl App {
                 .map_err(|e| format!("Couldn't open {file}: {e}"))?;
             (path, None)
         };
+        self.open_compass_path(path, line, file)
+    }
+
+    fn open_compass_path(
+        &mut self,
+        path: std::path::PathBuf,
+        line: Option<usize>,
+        file: &str,
+    ) -> Result<(cellix_wire::state::ObjectId, Option<u32>), String> {
         self.open(&path)
             .map_err(|e| format!("Couldn't open {file}: {e}"))?;
         let object = (self.editors.iter())
@@ -90,6 +99,33 @@ impl App {
             .map(|e| e.object)
             .ok_or_else(|| format!("{file} isn't a text file"))?;
         Ok((object, line.and_then(|n| u32::try_from(n).ok())))
+    }
+
+    pub(crate) fn state_brief_evidence(
+        &mut self,
+        root: &std::path::Path,
+        preview: bool,
+        link: &str,
+    ) -> Result<(cellix_wire::state::ObjectId, Option<u32>), String> {
+        let missing = "That evidence is no longer listed";
+        let (project, brief) = if preview {
+            let report = self
+                .compass
+                .preview_for(root)
+                .and_then(|p| p.report.as_ref())
+                .ok_or(missing)?;
+            (&report.project, &report.brief)
+        } else {
+            (
+                self.compass.project(root).ok_or(missing)?,
+                self.compass.briefs.get(root).ok_or(missing)?,
+            )
+        };
+        if !super::brief::listed_evidence(project, brief, link) {
+            return Err(missing.into());
+        }
+        let (path, line) = super::brief::evidence_file(root, link).map_err(|e| e.to_string())?;
+        self.open_compass_path(path, line, link)
     }
 
     /// The pictures of the research paper of the tracked project at `root`, as paths the
@@ -122,6 +158,7 @@ impl App {
             }
         };
         let hit = match press {
+            Press::Discuss { .. } => return Err("Open the Brief in this window".into()),
             Press::Track { research } => {
                 self.track_workspace(kind(research));
                 return Ok(());
@@ -169,6 +206,8 @@ impl App {
             Press::Scout(root) => Hit::Scout(root),
             Press::Todo(words) => Hit::Todo(words),
             Press::PlanRun(id) => Hit::PlanRun(id),
+            Press::ManageHarness(root) => Hit::ManageHarness(root),
+            Press::SummarySettings => Hit::BriefSummarySettings,
             Press::AdoptHarness(root) => Hit::AdoptHarness(root),
             Press::Ask(question) => {
                 let question = question.trim();
