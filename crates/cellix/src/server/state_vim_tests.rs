@@ -35,3 +35,297 @@ fn the_vim_setting_follows_its_view_while_the_file_is_open() {
     assert!(!a.state.replica.shell.vim && b.state.replica.shell.vim);
     assert!(!old.state.replica.shell.vim);
 }
+
+fn opened(text: &str) -> (tempfile::TempDir, Core, StateClient) {
+    let (dir, mut core) = core_with(&[("notes.txt", text)]);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    vim(&mut a, true);
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("NORMAL"), "{}", text_of(&a.grid));
+    (dir, core, a)
+}
+
+fn caret(a: &StateClient) -> (u32, usize) {
+    let window = &a.state.window;
+    window.panes[window.focus].view().caret
+}
+
+#[test]
+fn vim_motions_and_typing_draw_before_the_link_answers() {
+    let original = "one two three\nsecond\nthird\n";
+    let (_dir, mut core, mut a) = opened(original);
+    // No server turn between any of these presses. Even the second operator
+    // sees the text of the first, and typing sees the change.
+    a.typed("wdwjccHello");
+    assert_eq!(buffer_text(&core, "notes.txt"), original);
+    let screen = text_of(&a.grid);
+    assert!(
+        screen.contains("one three") && screen.contains("Hellothird") && screen.contains("INSERT"),
+        "{screen}"
+    );
+    assert_eq!(caret(&a), (1, 5));
+    assert_eq!(a.grid.cursor_shape, cellix_render::CursorShape::Bar);
+    a.key(Key::Esc, false);
+    assert_eq!(caret(&a), (1, 4));
+    assert_eq!(a.grid.cursor_shape, cellix_render::CursorShape::Bar);
+    assert!(text_of(&a.grid).contains("NORMAL"));
+    a.typed("ggvll");
+    assert!(text_of(&a.grid).contains("VISUAL"));
+    a.typed("y");
+    assert_eq!(a.copied.last().unwrap(), "one");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "one three\nHellothird\n");
+    assert_eq!(a.state.window.pending(), 0);
+}
+
+#[test]
+fn vim_changes_and_insert_groups_use_shared_undo_and_redo() {
+    let original = "one two\nthree\n";
+    let (_dir, mut core, mut a) = opened(original);
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    vim(&mut b, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("cwfour");
+    a.key(Key::Esc, false);
+    a.typed("u");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), " two\nthree\n");
+    b.typed("u");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), original);
+    a.key(Key::Char('r'), true);
+    a.key(Key::Char('r'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "four two\nthree\n");
+    a.typed("gg3x");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "r two\nthree\n");
+    a.typed("u");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "four two\nthree\n");
+}
+
+#[test]
+fn vim_windows_have_private_modes_carets_and_registers_across_files() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    vim(&mut a, true);
+    vim(&mut b, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.press_tab("notes.txt");
+    b.press_tab("notes.txt");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("yyi");
+    b.typed("jyy");
+    assert_eq!(a.copied.last().unwrap(), "one\n");
+    assert_eq!(b.copied.last().unwrap(), "two\n");
+    assert_eq!(caret(&a), (1, 0));
+    assert_eq!(caret(&b), (2, 0));
+    assert!(text_of(&a.grid).contains("INSERT"));
+    assert!(text_of(&b.grid).contains("NORMAL"));
+    a.press_tab("other.txt");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(text_of(&a.grid).contains("INSERT"));
+    a.key(Key::Esc, false);
+    a.typed("p");
+    b.typed("p");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "other.txt"), "alpha\none\n");
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\ntwo\nthree\ntwo\n");
+}
+
+#[test]
+fn vim_an_operator_waits_whole_then_takes_the_following_keys_in_order() {
+    let original = "abc\n".repeat(900);
+    let (_dir, mut core, mut a) = opened(&original);
+    a.typed("600cc");
+    assert!(
+        text_of(&a.grid).contains("Esc to cancel"),
+        "{}",
+        text_of(&a.grid)
+    );
+    assert_eq!(caret(&a), (0, 0));
+    assert_eq!(a.state.window.pending(), 0);
+    assert!(a.copied.is_empty());
+    a.typed("xyz");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "notes.txt"),
+        format!("xyz{}", "abc\n".repeat(300))
+    );
+    assert_eq!(a.copied.last().unwrap(), &"abc\n".repeat(600));
+    assert!(text_of(&a.grid).contains("INSERT"));
+    assert_eq!(caret(&a), (0, 3));
+}
+
+#[test]
+fn vim_escape_cancels_the_wait_even_if_the_lines_arrive_later() {
+    let original = "abc\n".repeat(900);
+    let (_dir, mut core, mut a) = opened(&original);
+    a.typed("600dd");
+    assert!(text_of(&a.grid).contains("Esc to cancel"));
+    a.key(Key::Esc, false);
+    a.typed("j");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), original);
+    assert!(a.copied.is_empty());
+    assert_eq!(caret(&a), (1, 0));
+    assert!(!text_of(&a.grid).contains("Waiting"));
+}
+
+#[test]
+fn vim_words_finds_replacements_and_joins_act_on_whole_characters() {
+    let (_dir, mut core, mut a) = opened("   café βeta\r\nnext\r\n");
+    a.typed("wdiw");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "    βeta\r\nnext\r\n");
+    a.typed("fβrBJ");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "    Beta next\r\n");
+    a.typed("0dfB");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "eta next\r\n");
+    a.typed("o!");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "eta next\r\n!\r\n");
+}
+
+#[test]
+fn vim_colon_saves_the_predicted_file_and_questions_still_own_their_keys() {
+    let (dir, mut core, mut a) = opened("first\nsecond\n");
+    a.typed(":2");
+    assert!(text_of(&a.grid).contains(":2"));
+    a.key(Key::Enter, false);
+    assert_eq!(caret(&a), (1, 0));
+    a.typed("A!");
+    a.key(Key::Esc, false);
+    a.typed(":w");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("notes.txt")).unwrap(),
+        "first\nsecond!\n"
+    );
+    a.typed("ggx:q");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        text_of(&a.grid).contains("Save changes"),
+        "{}",
+        text_of(&a.grid)
+    );
+    a.key(Key::Esc, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "irst\nsecond!\n");
+}
+
+#[test]
+fn vim_an_edit_rebased_past_another_windows_line_keeps_typing_at_its_caret() {
+    let (_dir, mut core, mut a) = opened("one two\n");
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    b.input(Input::Text("before\n".into()));
+    settle(&mut core, &mut [&mut b]);
+    a.typed("wcwthree");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "before\none three\n");
+    assert_eq!(caret(&a), (1, 9));
+    assert!(text_of(&a.grid).contains("INSERT"));
+    a.typed("!");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "before\none three!\n");
+}
+
+#[test]
+fn vim_a_waiting_operator_does_not_change_a_new_revision() {
+    let original = "abc\n".repeat(900);
+    let (_dir, mut core, mut a) = opened(&original);
+    let id = a.state.window.active().unwrap();
+    core.app_mut().state_edit(id, 0, 0, "new\n").unwrap();
+    a.typed("600ccxyz");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), format!("new\n{original}"));
+    assert!(text_of(&a.grid).contains("NORMAL"));
+    assert!(text_of(&a.grid).contains("changed"));
+    assert!(a.copied.is_empty());
+}
+
+#[test]
+fn vim_suggestions_find_and_palette_take_keys_before_the_file() {
+    let (_dir, mut core, mut a) = opened("counterweight\n");
+    a.typed("Gicou");
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.state
+            .window
+            .suggesting
+            .as_ref()
+            .is_some_and(|s| !s.items.is_empty())
+    );
+    a.key(Key::Esc, false);
+    assert!(text_of(&a.grid).contains("INSERT"));
+    a.key(Key::Esc, false);
+    a.typed("/count");
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("1 of 1"), "{}", text_of(&a.grid));
+    a.key(Key::Esc, false);
+    a.typed("v");
+    a.input(Input::Key {
+        key: Key::Char('p'),
+        mods: Mods {
+            cmd: true,
+            shift: true,
+            ..Default::default()
+        },
+        repeat: false,
+    });
+    a.typed("Open Settings");
+    assert!(a.state.window.palette.is_open());
+    a.key(Key::Esc, false);
+    assert!(text_of(&a.grid).contains("VISUAL"));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "counterweight\ncou");
+}
+
+#[test]
+fn vim_fast_escape_after_waiting_insert_text_runs_after_the_letters() {
+    let original = "one\n".repeat(900);
+    let (_dir, mut core, mut a) = opened(&original);
+    a.typed("600ccabc");
+    a.key(Key::Esc, false);
+    a.typed("0x");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(
+        buffer_text(&core, "notes.txt"),
+        format!("bc{}", "one\n".repeat(300))
+    );
+    assert!(text_of(&a.grid).contains("NORMAL"));
+}
+
+#[test]
+fn vim_switching_while_open_cancels_the_old_parser_on_each_connection() {
+    let (_dir, mut core, mut a) = opened("one two\n");
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    vim(&mut b, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("d");
+    b.typed("i");
+    for client in [&mut a, &mut b] {
+        vim(client, false);
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    a.typed("dd");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "ddone two\n");
+    for client in [&mut a, &mut b] {
+        vim(client, true);
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    for client in [&mut a, &mut b] {
+        assert!(text_of(&client.grid).contains("NORMAL"));
+        client.typed("d");
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "ddone two\n");
+}
