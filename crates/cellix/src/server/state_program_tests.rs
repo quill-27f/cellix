@@ -1693,3 +1693,120 @@ fn a_state_acp_grant_waits_for_every_page_and_a_visible_lit_button_in_that_windo
     );
     assert_eq!(core.grid_draws(), 0);
 }
+
+fn pending_review(client: &StateClient, id: ObjectId) -> &[program::Edit] {
+    &client
+        .state
+        .replica
+        .program(id)
+        .unwrap()
+        .head
+        .conversation
+        .as_ref()
+        .unwrap()
+        .edits
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_review_rejects_an_unseen_early_or_already_kept_discard() {
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (150, 42),
+        cellix_wire::state::ACP_EDITS_SINCE - 1,
+    );
+    let clock = core.app_mut().stop_clock();
+    core.app_mut().arm_dialogs();
+    ask_to_edit(&mut core, &mut client);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    clock.advance(std::time::Duration::from_secs(1));
+    press_word(&mut client, "[Allow]");
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].grid.text().contains("[Discard]")
+    });
+    assert!(pending_review(&old, id).is_empty());
+    let (x, y) = (0..client.grid.height())
+        .find_map(|y| {
+            let row = client.grid.row_text(y);
+            row.find("[Keep]")
+                .map(|i| (row[..i].chars().count() as u16, y))
+        })
+        .expect("Keep in the cell tier");
+    let style = client.grid.cell(x, y).style;
+    assert_eq!(style.bg, client.state.window.theme.button);
+    assert_eq!(style.fg, client.state.window.theme.button_text);
+    let change = &pending_review(&client, id)[0];
+    assert_eq!(change.path, "notes.txt");
+    let discard = program::AcpPress::Review {
+        edit: change.id,
+        keep: false,
+        ms: 5000,
+    };
+    acp_press(&mut client, id, 0, discard.clone());
+    settle(&mut core, &mut [&mut client]);
+    clock.advance(std::time::Duration::from_secs(1));
+    acp_press(&mut old, id, 0, discard.clone());
+    settle(&mut core, &mut [&mut old, &mut client]);
+    client.state.unseen();
+    client.hold_picture = true;
+    press_word(&mut client, "[Discard]");
+    settle(&mut core, &mut [&mut client]);
+    assert!(pending_review(&client, id)[0].decision.is_none());
+    client.hold_picture = false;
+    settle(&mut core, &mut [&mut client]);
+    press_word(&mut client, "[Keep]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(
+        pending_review(&client, id)[0].decision.as_deref(),
+        Some("Kept"),
+        "{} {:?}",
+        client.grid.text(),
+        client.state.window.said
+    );
+    acp_press(&mut client, id, 0, discard);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(
+        pending_review(&client, id)[0].decision.as_deref(),
+        Some("Kept")
+    );
+    assert!(
+        std::fs::read_to_string(dir.path().join("notes.txt"))
+            .unwrap()
+            .ends_with("edited by the fake agent\n")
+    );
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_review_only_restores_the_write_it_showed() {
+    for changed in [true, false] {
+        let (dir, mut core, mut client, id) = acp_window(false);
+        let path = dir.path().join("notes.txt");
+        let before = std::fs::read(&path).unwrap();
+        ask_to_edit(&mut core, &mut client);
+        settle(&mut core, &mut [&mut client]);
+        press_word(&mut client, "[Allow]");
+        settle_until(&mut core, &mut [&mut client], |c| {
+            c[0].grid.text().contains("[Discard]")
+        });
+        assert!(client.grid.text().contains("+ edited by the fake agent"));
+        assert_ne!(std::fs::read(&path).unwrap(), before);
+        let later = b"later work\n";
+        if changed {
+            std::fs::write(&path, later).unwrap();
+        }
+        press_word(&mut client, "[Discard]");
+        settle(&mut core, &mut [&mut client]);
+        let decision = pending_review(&client, id)[0].decision.as_deref();
+        if changed {
+            assert_eq!(std::fs::read(&path).unwrap(), later);
+            assert!(decision.is_none());
+        } else {
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert_eq!(decision, Some("Discarded"));
+        }
+        assert_eq!(core.grid_draws(), 0);
+    }
+}

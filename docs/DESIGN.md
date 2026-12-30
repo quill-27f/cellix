@@ -7286,6 +7286,13 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   client for actual presentation, as it does for other window confirmations.
   Above 2,048 lines or 48 KiB of text it sends a warning and omits the grant
   choices. Older clients receive no permission field.
+- **ACP edit review on wire 1.104.** A watched conversation can include previews
+  of up to sixteen actual writes beside the entries that made them. The server
+  budgets another 24 KiB for these previews and assigns each write a unique ID.
+  Keep and Discard require a button presented uncovered in the same position.
+  The server checks its own clock and the watched, still undecided write again.
+  Discard uses the same checks for unsaved buffers and subsequent disk changes
+  as a frame window. Earlier clients receive no edit controls.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

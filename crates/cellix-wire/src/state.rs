@@ -119,6 +119,7 @@ pub const ACP_CONVERSATION_SINCE: u16 = 101;
 /// Commands on an ACP tab refer to the agent instance seen in that window.
 pub const ACP_CONTROLS_SINCE: u16 = 102;
 pub const ACP_PERMISSION_SINCE: u16 = 103;
+pub const ACP_EDITS_SINCE: u16 = 104;
 
 /// Lines count from zero. For included files the server retains both
 /// the path and the line, so a client only chooses from offered headings.

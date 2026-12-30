@@ -3517,6 +3517,15 @@
     "'[Deny] [Always Allow] [Allow]' above a line": 6,
     "'[Stop]' above a line": 6
   },
+  "cells-254-state-acp-review": {
+    "'[Keep] [Discard]' above a line": 6
+  },
+  "cells-254-state-acp-review-light": {
+    "'[Keep] [Discard]' above a line": 6
+  },
+  "cells-254-state-acp-review-narrow": {
+    "'[Keep] [Discard]' above a line": 6
+  },
   "cells-255-project-harness-management-narrow": {
     "'[Open in Codex]' left of a line": 7,
     "'[Open in Codex]' right of a line": 5

@@ -169,6 +169,19 @@ pub struct Conversation {
     pub controls: Option<Controls>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission: Option<Box<Permission>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<Edit>,
+}
+
+/// A write Cellix actually made. The server alone keeps the original file.
+/// The entry is a position in the recent conversation, never an action target.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Edit {
+    pub id: u64,
+    pub entry: u32,
+    pub path: String,
+    pub preview: Vec<(char, String)>,
+    pub decision: Option<String>,
 }
 
 /// An agent supplies option identifiers, never the meaning of the buttons.
@@ -233,6 +246,11 @@ pub enum AcpPress {
         path: String,
     },
     Remove(String),
+    Review {
+        edit: u64,
+        keep: bool,
+        ms: u32,
+    },
     Answer {
         request: String,
         choice: Choice,

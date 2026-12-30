@@ -1743,7 +1743,9 @@ fn the_acp_tab_sends_attached_files_and_lets_the_person_review_the_actual_edit()
         assert!(
             screen(&app)
                 .text()
-                .contains(if keep { "Kept" } else { "Discarded" })
+                .contains(if keep { "Kept" } else { "Discarded" }),
+            "keep {keep}: {}",
+            screen(&app).text()
         );
         let wanted = if keep {
             "remember the milk\nedited by the fake agent\n"
@@ -1769,7 +1771,10 @@ fn the_acp_conversation_and_its_review_survive_a_view_leaving() {
         press(&mut app, x, y);
         until_shown(&mut app, "Done.");
         let other = app.add_view_sized((155, 42));
-        app.with_view(other, |app| app.view.direct_desktop = true);
+        app.with_view(other, |app| {
+            app.view.direct_desktop = true;
+            desktop_measure(app);
+        });
         app.remove_view(0);
         let mut grid = Grid::new(1, 1, cellix_render::Style::default());
         app.draw_view(other, &mut grid);

@@ -29050,5 +29050,19 @@
     "title": "A multi-page ACP command waits for every row and a visible Allow button (#134)",
     "test": "a_state_acp_grant_waits_for_every_page_and_a_visible_lit_button_in_that_window",
     "passes": true
+  },
+  {
+    "id": "state-acp-review-sent",
+    "milestone": 17,
+    "title": "Keep or discard only a presented, undecided ACP write in the watched session (#134)",
+    "test": "a_state_acp_review_rejects_an_unseen_early_or_already_kept_discard",
+    "passes": true
+  },
+  {
+    "id": "state-acp-review-file",
+    "milestone": 17,
+    "title": "Discard an actual ACP write from the window and preserve later disk changes (#134)",
+    "test": "a_state_acp_review_only_restores_the_write_it_showed",
+    "passes": true
   }
 ]

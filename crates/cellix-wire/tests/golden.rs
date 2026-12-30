@@ -648,6 +648,13 @@ fn golden_program() -> Vec<Either> {
                 attached: vec!["notes.txt".into()],
                 sign_in: Vec::new(),
             }),
+            edits: vec![cellix_wire::state::program::Edit {
+                id: 8,
+                entry: 0,
+                path: "notes.txt".into(),
+                preview: vec![('+', "new line".into())],
+                decision: None,
+            }],
             permission: Some(Box::new(cellix_wire::state::program::Permission {
                 request: "2.0".into(),
                 heading: "Agent asks to read a file".into(),
@@ -2870,6 +2877,20 @@ fn golden_starters() -> Vec<Either> {
                     choice: cellix_wire::state::program::Choice::Allow,
                     read: 1,
                     ms: 310,
+                },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 6,
+            target: 57,
+            revision: 0,
+            action: Action::Acp {
+                generation: 1,
+                press: cellix_wire::state::program::AcpPress::Review {
+                    edit: 8,
+                    keep: false,
+                    ms: 410,
                 },
             },
         })),

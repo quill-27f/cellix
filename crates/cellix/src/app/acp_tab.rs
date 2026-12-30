@@ -2086,29 +2086,27 @@ impl App {
         words_whole
     }
 
-    fn review_acp_edit(&mut self, index: usize, edit: usize, keep: bool) {
+    fn review_acp_edit(&mut self, index: usize, edit: usize, keep: bool) -> Result<(), String> {
         let Some(tab) = self.dock.sessions[index].acp.as_mut() else {
-            return;
+            return Err("This edit has already been reviewed or is no longer available".into());
         };
         let Some(change) = tab.edits.get_mut(edit) else {
-            return;
+            return Err("This edit has already been reviewed or is no longer available".into());
         };
         if change.decision.is_some() {
-            return;
+            return Err("This edit has already been reviewed or is no longer available".into());
         }
         if keep {
             change.decision = Some("Kept");
-            return;
+            return Ok(());
         }
         let path = change.path.clone();
         let open = |e: &crate::editor::Editor| e.buffer.path().is_some_and(|p| same_file(p, &path));
         if self.editors.iter().any(|e| open(e) && e.buffer.is_dirty()) {
-            self.say("Save or undo your edits to this file first");
-            return;
+            return Err("Save or undo your edits to this file first".into());
         }
         if let Err(error) = change.discard(self.workspace.root()) {
-            self.say(format!("Could not discard this edit. {error}"));
-            return;
+            return Err(format!("Could not discard this edit. {error}"));
         }
         change.decision = Some("Discarded");
         for editor in self.editors.iter_mut().filter(|e| open(e)) {
@@ -2120,6 +2118,7 @@ impl App {
             review.refresh();
         }
         self.say("Discarded the agent’s edit");
+        Ok(())
     }
 
     /// The same measured cells position each button and receive its press.
@@ -2370,8 +2369,9 @@ impl App {
                     .acp_actions(places.talk, mouse.y, &labels)
                     .iter()
                     .position(|(r, _)| r.contains(mouse.x, mouse.y))
+                    && let Err(why) = self.review_acp_edit(index, *edit, n == 0)
                 {
-                    self.review_acp_edit(index, *edit, n == 0);
+                    self.say(why);
                 }
                 return true;
             }
@@ -3279,6 +3279,54 @@ fn draft_window(text: &str, anchor: usize, caret: usize) -> (&str, u32, u32) {
 }
 
 impl acp::Tab {
+    /// Only actual writes still attached to the part of the conversation
+    /// being sent. Bound the total independently from the conversation.
+    pub(crate) fn recent_edits(&self, count: usize) -> Vec<cellix_wire::state::program::Edit> {
+        let session = &self.acp.session;
+        let start = session.entries.len().saturating_sub(count);
+        let mut left = TALK_BYTES;
+        let mut out = Vec::new();
+        for change in self.edits.iter().rev() {
+            let Some(entry) = change
+                .entry
+                .saturating_sub(1)
+                .checked_sub(start)
+                .filter(|n| *n < count)
+            else {
+                continue;
+            };
+            let Some(path) = change.relative.to_str() else {
+                continue;
+            };
+            if path.len() + 128 > left {
+                break;
+            }
+            left -= path.len() + 128;
+            let bytes = change
+                .preview
+                .iter()
+                .map(|(_, s)| s.len() + 8)
+                .sum::<usize>();
+            let preview = if change.decision.is_some() {
+                Vec::new()
+            } else if bytes <= left {
+                left -= bytes;
+                change.preview.clone()
+            } else {
+                vec![(' ', "Large edit · Open the file to review".into())]
+            };
+            out.push(cellix_wire::state::program::Edit {
+                id: change.id,
+                entry: entry as u32,
+                path: path.to_owned(),
+                preview,
+                decision: change.decision.map(str::to_owned),
+            });
+        }
+        out.reverse();
+        out
+    }
+
     pub(crate) fn conversation(&self) -> cellix_wire::state::program::Conversation {
         use cellix_wire::state::program::{Conversation, Entry as Item, Progress};
         let session = &self.acp.session;
@@ -3383,6 +3431,7 @@ impl acp::Tab {
             partial_draft: draft.len() < self.input.text().len(),
             controls: None,
             permission: None,
+            edits: Vec::new(),
         }
     }
 }
@@ -3514,6 +3563,28 @@ impl App {
             return Err(MOVED.into());
         }
         match press {
+            AcpPress::Review { edit, keep, ms } => {
+                if self.state_question().is_some()
+                    || !chat
+                        .edits
+                        .iter()
+                        .any(|e| e.id == edit && e.decision.is_none())
+                {
+                    return Err(MOVED.into());
+                }
+                let index_of = tab
+                    .edits
+                    .iter()
+                    .position(|e| e.id == edit && e.decision.is_none())
+                    .ok_or(MOVED)?;
+                let visible = self.view.draws.borrow().seen_since(since.ok_or(MOVED)?);
+                if !crate::rows_shown::stood(visible, self.state_clock(), self.dialog_arm)
+                    || std::time::Duration::from_millis(ms.into()) < self.dialog_arm
+                {
+                    return Err("Read the edit before choosing".into());
+                }
+                self.review_acp_edit(index, index_of, keep)?;
+            }
             AcpPress::Answer {
                 request,
                 choice,

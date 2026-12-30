@@ -2321,7 +2321,7 @@ def acp_scenes(scratch):
                             ["wait", 0.4]], {}),
         ("253-acp-context", [*start, ["click", ["+ File"]], ["until", "queue.rs ×"], ["wait", 0.4]], {}),
         ("253-acp-review", [*start, ["keys", "please edit it\r"], ["until", "Always Allow"],
-                            ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"], ["until", "Done."]], {}),
+                            ["wait", 1.2], ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"], ["until", "Done."]], {}),
         ("253-acp-ended", [*start, ["keys", "die\r"], ["until", "Start Again"], ["wait", 0.4]], {}),
         ("253-acp-narrow", asked, {"size": "96x40"}),
     ]
@@ -2364,7 +2364,16 @@ def acp_scenes(scratch):
     # Exercise the same fake calls on the client-drawn conversation.
     state_env = {**env, "CELLIX_STATE": "on"}
     state_edit = [*state_start, ["keys", "please edit it\r"], ["until", "Always Allow"], ["wait", 1.2]]
+    review = [*state_edit, ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"],
+              ["until", "Done."], ["wait", 0.6]]
     scenes += [
+        ("254-state-acp-review", review, {"env": state_env}),
+        ("254-state-acp-review-light", review, {"env": state_env, "background": "eff1f5"}),
+        ("254-state-acp-review-narrow", review, {"env": state_env, "size": "96x40"}),
+        ("254-state-acp-review-keep", [*review, ["click", ["Keep"]], ["until", "Kept"]],
+         {"env": state_env}),
+        ("254-state-acp-review-discard", [*review, ["click", ["Discard"]], ["until", "Discarded"],
+                                           ["wait", 1.0]], {"env": state_env}),
         ("254-state-acp-edit", state_edit, {"env": state_env}),
         ("254-state-acp-edit-light", state_edit, {"env": state_env, "background": "eff1f5"}),
         ("254-state-acp-command", state_edit,
@@ -2380,7 +2389,7 @@ def acp_scenes(scratch):
     for name, steps, extra in scenes:
         # Allow really edits the file. Other scenes expect the original sample.
         page = Path(ROOT, PAGE_FILE)
-        original = page.read_bytes() if name == "253-acp-review" else None
+        original = page.read_bytes() if name.startswith(("253-acp-review", "254-state-acp-review")) else None
         # A plan is given to the fake in FAKE_ACP_PLAN: a file in the project would stand in
         # the pictures' Explorer.
         shown = dict(extra.get("env", env))

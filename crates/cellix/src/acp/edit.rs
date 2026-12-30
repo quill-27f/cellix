@@ -13,8 +13,11 @@ pub(crate) const MAX_EDITS: usize = 16;
 
 #[derive(Debug)]
 pub(crate) struct Edit {
+    /// A position in the last sixteen edits is reused as old edits leave.
+    pub id: u64,
     pub entry: usize,
     pub path: PathBuf,
+    pub relative: PathBuf,
     before: Option<String>,
     after: String,
     pub preview: Vec<(char, String)>,
@@ -22,9 +25,8 @@ pub(crate) struct Edit {
 }
 
 fn checked_path(root: &Path, path: &Path) -> Option<PathBuf> {
-    let root = dunce::canonicalize(root).ok()?;
     let parent = dunce::canonicalize(path.parent()?).ok()?;
-    if !parent.starts_with(&root) {
+    if !parent.starts_with(root) {
         return None;
     }
     Some(parent.join(path.file_name()?))
@@ -35,7 +37,9 @@ impl Edit {
         if after.len() > MAX_BYTES {
             return None;
         }
-        let path = checked_path(root, path)?;
+        let root = dunce::canonicalize(root).ok()?;
+        let path = checked_path(&root, path)?;
+        let relative = path.strip_prefix(root).ok()?.to_owned();
         let before = match fs::symlink_metadata(&path) {
             Ok(m) if m.is_file() && m.len() <= MAX_BYTES as u64 => {
                 Some(fs::read_to_string(&path).ok()?)
@@ -47,9 +51,12 @@ impl Edit {
             return None;
         }
         let preview = preview(before.as_deref().unwrap_or_default(), after);
+        static EDITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         Some(Self {
+            id: EDITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             entry,
             path,
+            relative,
             before,
             after: after.to_owned(),
             preview,
@@ -58,7 +65,7 @@ impl Edit {
     }
 
     pub fn discard(&self, root: &Path) -> io::Result<()> {
-        if checked_path(root, &self.path).as_ref() != Some(&self.path) {
+        if checked_path(&dunce::canonicalize(root)?, &self.path).as_ref() != Some(&self.path) {
             return Err(io::Error::other("The file is no longer in this workspace"));
         }
         let metadata = fs::symlink_metadata(&self.path)?;

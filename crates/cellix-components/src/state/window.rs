@@ -1155,6 +1155,7 @@ impl Window {
         now: std::time::Instant,
     ) {
         for p in &mut self.programs {
+            p.conversation.review.get_mut().begin();
             p.conversation.card.get_mut().begin(now);
         }
         self.comments.drew = false;
@@ -1501,6 +1502,10 @@ impl Window {
             || self.menu.is_some()
             || self.comments.emoji.is_some();
         for p in &mut self.programs {
+            p.conversation
+                .review
+                .get_mut()
+                .finish(grid, covered || question::asked(replica).is_some());
             p.conversation.card.get_mut().finish(grid, covered);
         }
     }
@@ -1658,6 +1663,7 @@ impl Window {
         }
         self.review.read.presented(now);
         for p in &mut self.programs {
+            p.conversation.review.get_mut().presented(now);
             p.conversation.card.get_mut().presented(now);
         }
         if let Some(q) = &mut self.review.asking {
@@ -1678,6 +1684,7 @@ impl Window {
         }
         self.review.read.unseen();
         for p in &mut self.programs {
+            p.conversation.review.get_mut().unseen();
             p.conversation.card.get_mut().unseen();
         }
         if let Some(q) = &mut self.review.asking {
@@ -2334,11 +2341,18 @@ impl Window {
             y,
             ..
         } = input
-            && let Some(result) = part.conversation.press(
-                *x as u16,
-                *y as u16,
-                replica.shell.tabs.iter().find(|t| Some(t.id) == document),
-            )
+            && let Some(result) = part
+                .conversation
+                .review
+                .get_mut()
+                .press(*x as u16, *y as u16, self.input_at)
+                .or_else(|| {
+                    part.conversation.press(
+                        *x as u16,
+                        *y as u16,
+                        replica.shell.tabs.iter().find(|t| Some(t.id) == document),
+                    )
+                })
         {
             return match result {
                 Ok(action) => self.act_on(replica, id, action),

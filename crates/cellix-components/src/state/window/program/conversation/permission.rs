@@ -57,9 +57,7 @@ struct Seen {
     allow_since: Instant,
 }
 
-fn cells(area: Rect, grid: &Grid) -> impl Iterator<Item = &cellix_render::Cell> {
-    (area.y..area.bottom()).flat_map(move |y| (area.x..area.right()).map(move |x| grid.cell(x, y)))
-}
+use super::cells;
 
 impl Card {
     fn commit(&mut self, now: Instant) {
@@ -84,12 +82,7 @@ impl Card {
         };
         let Some(frame) = &self.drawn else { return };
         let r = frame.area;
-        let u = |n: u16| cellix_render::units(f32::from(n));
-        let inside = (u(r.x) + 1, u(r.y) + 1, u(r.right()) - 1, u(r.bottom()) - 1);
-        if covered
-            || !cells(r, grid).eq(&before)
-            || grid.paint_since(mark).iter().any(|p| p.inks_in(inside))
-        {
+        if covered || super::overpainted(r, grid, mark, &before) {
             self.drawn = None;
         }
     }

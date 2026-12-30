@@ -30,6 +30,7 @@ struct Watched {
     /// The head it holds, none until one is sent.
     head: Option<Head>,
     asked_at: Option<std::time::Instant>,
+    edits_at: Option<std::time::Instant>,
     /// A hash of each line it holds, by number.
     sent: HashMap<u32, u64>,
     /// The pictures it was last told of, none until they're sent.
@@ -43,6 +44,11 @@ impl Watched {
         if before.and_then(|c| c.permission.as_ref()) != next.and_then(|c| c.permission.as_ref()) {
             self.asked_at = next
                 .and_then(|c| c.permission.as_ref())
+                .map(|_| app.state_clock());
+        }
+        if before.map(|c| &c.edits) != next.map(|c| &c.edits) {
+            self.edits_at = next
+                .filter(|c| !c.edits.is_empty())
                 .map(|_| app.state_clock());
         }
         self.head = Some(head.clone());
@@ -71,6 +77,9 @@ fn program_head(app: &App, session: &crate::dock::Session, minor: u16) -> Head {
         }
         if minor >= cellix_wire::state::ACP_PERMISSION_SINCE {
             chat.permission = app.acp_permission(tab);
+        }
+        if minor >= cellix_wire::state::ACP_EDITS_SINCE {
+            chat.edits = tab.recent_edits(chat.entries.len());
         }
         head.conversation = Some(Box::new(chat));
     }
@@ -190,6 +199,7 @@ impl ProgramLink {
     pub fn conversation(
         &self,
         id: ObjectId,
+        press: &cellix_wire::state::program::AcpPress,
     ) -> Option<(
         &cellix_wire::state::program::Conversation,
         Option<std::time::Instant>,
@@ -197,7 +207,11 @@ impl ProgramLink {
         let watched = self.watched.get(&id)?;
         Some((
             watched.head.as_ref()?.conversation.as_deref()?,
-            watched.asked_at,
+            if matches!(press, cellix_wire::state::program::AcpPress::Review { .. }) {
+                watched.edits_at
+            } else {
+                watched.asked_at
+            },
         ))
     }
 

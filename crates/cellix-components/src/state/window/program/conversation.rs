@@ -4,6 +4,17 @@ use cellix_render::{Grid, Rect, Style};
 use cellix_wire::state::program::{AcpPress, Controls, Conversation, Entry, Progress};
 
 mod permission;
+mod review;
+fn cells(area: Rect, grid: &Grid) -> impl Iterator<Item = &cellix_render::Cell> {
+    (area.y..area.bottom()).flat_map(move |y| (area.x..area.right()).map(move |x| grid.cell(x, y)))
+}
+
+fn overpainted(r: Rect, grid: &Grid, mark: usize, before: &[cellix_render::Cell]) -> bool {
+    let u = |n: u16| cellix_render::units(f32::from(n));
+    let inside = (u(r.x) + 1, u(r.y) + 1, u(r.right()) - 1, u(r.bottom()) - 1);
+    !cells(r, grid).eq(before) || grid.paint_since(mark).iter().any(|p| p.inks_in(inside))
+}
+
 use crate::acp::Mark;
 
 #[derive(Clone, Copy)]
@@ -27,6 +38,7 @@ fn mark(state: Progress, tool: bool) -> Prefix {
 
 #[derive(Debug, Default)]
 pub(in crate::state::window) struct Talk {
+    pub(in crate::state::window) review: std::cell::RefCell<review::Review>,
     pub(in crate::state::window) card: std::cell::RefCell<permission::Card>,
     pub(in crate::state::window) markdown: Option<&'static dyn crate::markdown::Markdown>,
     pub(super) max: std::cell::Cell<u32>,
@@ -35,6 +47,7 @@ pub(in crate::state::window) struct Talk {
 }
 
 enum Line {
+    Review(u64, u64),
     Text(String, Style, Prefix),
     Page(std::rc::Rc<dyn crate::markdown::PageRow>),
 }
@@ -297,6 +310,36 @@ impl Talk {
                     }
                 }
             }
+            for edit in chat.edits.iter().filter(|e| e.entry as usize == i) {
+                if let Some(done) = &edit.decision {
+                    add(
+                        &mut lines,
+                        &format!("{done} · {}", edit.path),
+                        quiet,
+                        Prefix::Plain,
+                    );
+                    continue;
+                }
+                add(&mut lines, &edit.path, bold, Prefix::Plain);
+                for (sign, line) in &edit.preview {
+                    let fg = match sign {
+                        '+' => theme.git_added,
+                        '-' => theme.error,
+                        _ => quiet.fg,
+                    };
+                    add(
+                        &mut lines,
+                        &format!("{sign} {line}"),
+                        Style { fg, ..base },
+                        Prefix::Plain,
+                    );
+                }
+                if let Some(controls) = &chat.controls
+                    && chat.permission.is_none()
+                {
+                    lines.push(Line::Review(controls.generation, edit.id));
+                }
+            }
         }
         let max = lines.len().saturating_sub(available);
         self.max.set(max as u32);
@@ -322,6 +365,13 @@ impl Talk {
         for (i, line) in shown {
             let y = top + i as u16;
             match line {
+                Line::Review(generation, id) => self.review.borrow_mut().draw(
+                    grid,
+                    look,
+                    Rect::new(x, y, width, 1),
+                    *generation,
+                    *id,
+                ),
                 Line::Text(line, style, prefix) => match prefix {
                     Prefix::User => {
                         let mut raised_theme = *theme;

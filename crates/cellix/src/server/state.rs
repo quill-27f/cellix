@@ -1760,7 +1760,7 @@ impl Link {
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Acp { generation, press } => self
                 .programs
-                .conversation(id)
+                .conversation(id, &press)
                 .filter(|(chat, _)| {
                     chat.controls
                         .as_ref()
