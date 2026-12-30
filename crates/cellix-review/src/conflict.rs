@@ -132,42 +132,7 @@ pub fn resolve(text: &str, conflict: &Conflict, how: Resolution) -> String {
     take(0..conflict.start) + &kept + &after.concat()
 }
 
-/// What kind of operation stopped with conflicts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Operation {
-    Merge,
-    Rebase,
-    CherryPick,
-    Revert,
-}
-
-impl Operation {
-    pub fn verb(self) -> &'static str {
-        match self {
-            Operation::Merge => "Merging",
-            Operation::Rebase => "Rebasing",
-            Operation::CherryPick => "Cherry-picking",
-            Operation::Revert => "Reverting",
-        }
-    }
-
-    fn command(self) -> &'static str {
-        match self {
-            Operation::Merge => "merge",
-            Operation::Rebase => "rebase",
-            Operation::CherryPick => "cherry-pick",
-            Operation::Revert => "revert",
-        }
-    }
-}
-
-/// A merge, rebase, cherry-pick or revert under way.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Underway {
-    pub operation: Operation,
-    /// The branch or commit coming in, as plainly as git can name it.
-    pub incoming: String,
-}
+pub use cellix_wire::source::{Operation, Underway};
 
 fn git_path(root: &Path, name: &str) -> Option<PathBuf> {
     let path = path_said(root, &["rev-parse", "--git-path", name])?;

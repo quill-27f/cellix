@@ -2,7 +2,10 @@
 //! with square joins, which both the cell grid and the paint layer can draw.
 
 use cellix_render::{Bounds, Grid, Measure, Rect, Rgb, Style};
-use cellix_review::{Change, Commit, GraphRow};
+use cellix_wire::{
+    review::{Change, Commit},
+    source::GraphRow,
+};
 
 use crate::theme::Theme;
 
@@ -19,7 +22,7 @@ const MESSAGE_ROOM: usize = 14;
 const LINE_AT: f32 = 0.5;
 
 /// The commits listed, their lanes, and the one opened to show its files.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Graph {
     pub commits: Vec<Commit>,
     pub rows: Vec<GraphRow>,
@@ -29,7 +32,7 @@ pub struct Graph {
 
 impl Graph {
     pub fn new(commits: Vec<Commit>) -> Self {
-        let rows = cellix_review::graph(&commits);
+        let rows = cellix_wire::source::graph(&commits);
         Self {
             commits,
             rows,
@@ -204,7 +207,7 @@ pub fn draw_commit(
         fg: theme.gutter.fg,
         ..behind
     };
-    let age = cellix_review::age(commit.time, now);
+    let age = cellix_wire::source::age(commit.time, now);
     let right = row.right();
     grid.label_right(right, row.y, &age, quiet, 90);
     // The cells the message may take end two before the age's; in paint it ends a column

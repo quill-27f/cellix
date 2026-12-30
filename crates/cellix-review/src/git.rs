@@ -674,69 +674,7 @@ pub fn changed_files(root: &Path) -> Vec<Change> {
         .collect()
 }
 
-/// A file git knows something about: what's staged, and what isn't.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entry {
-    pub path: PathBuf,
-    /// X and Y of `git status`, with `?` for a file git doesn't track.
-    pub index: char,
-    pub worktree: char,
-    /// What a rename or a copy was called, on the side that says `R` or `C`.
-    pub old: Option<PathBuf>,
-    /// Whether these are the files git named. False for a name this system can't have, on
-    /// either: it's only shown then, and nothing may be done to it.
-    pub carried: bool,
-}
-
-impl Entry {
-    pub fn is_untracked(&self) -> bool {
-        self.index == '?'
-    }
-
-    /// Both sides changed it and git couldn't merge them: `UU`, `AA`, `DD` and the rest.
-    pub fn is_conflicted(&self) -> bool {
-        matches!(
-            (self.index, self.worktree),
-            ('U', _) | (_, 'U') | ('A', 'A') | ('D', 'D')
-        )
-    }
-
-    pub fn is_staged(&self) -> bool {
-        !self.is_conflicted() && !matches!(self.index, ' ' | '?')
-    }
-
-    pub fn is_unstaged(&self) -> bool {
-        !self.is_conflicted() && (self.is_untracked() || self.worktree != ' ')
-    }
-
-    /// The name it was renamed from, in one list or the other: gone there as this one is new.
-    pub fn renamed_from(&self, staged: bool) -> Option<&Path> {
-        let code = if staged { self.index } else { self.worktree };
-        self.old.as_deref().filter(|_| code == 'R')
-    }
-
-    /// The files its change is of, in one list or the other, to stage or to take back: both
-    /// names of a rename, or half of it would be left; none that can't be handed to git.
-    pub fn files(&self, staged: bool) -> Vec<PathBuf> {
-        if !self.carried {
-            return Vec::new();
-        }
-        let old = self.renamed_from(staged).map(Path::to_path_buf);
-        std::iter::once(self.path.clone()).chain(old).collect()
-    }
-
-    /// The letter it shows in one list or the other, as VS Code writes them.
-    pub fn letter(&self, staged: bool) -> char {
-        if self.is_conflicted() {
-            return 'C';
-        }
-        match (self.is_untracked(), staged) {
-            (true, _) => 'U',
-            (false, true) => self.index,
-            (false, false) => self.worktree,
-        }
-    }
-}
+pub use cellix_wire::source::Entry;
 
 /// Every changed file, with both sides of its status.
 pub fn status_entries(root: &Path) -> Vec<Entry> {

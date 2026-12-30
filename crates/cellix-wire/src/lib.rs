@@ -29,6 +29,7 @@ pub mod remote;
 pub mod review;
 pub mod settings;
 pub mod setup;
+pub mod source;
 pub mod staging;
 pub mod state;
 mod writer;
