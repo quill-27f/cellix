@@ -6436,3 +6436,57 @@ fn the_compass_sidebar_drawer_stays_closed_after_widening_and_narrowing() {
     resize(&mut f, 72);
     assert!(f.window.layout().tree.is_none() && f.window.compass.is_open());
 }
+
+#[test]
+fn the_briefs_main_give_names_the_tab_painted_or_opens_its_menu() {
+    use cellix_wire::compass::{
+        BriefPress, GiveTo, Giver, Givers, Press, SIDEBAR_SINCE, brief::Brief,
+    };
+    let mut f = fixture("open document");
+    f.replica.minor = SIDEBAR_SINCE;
+    let out = f.window.resize(&mut f.replica, (170, 70));
+    f.take(out);
+    let (mut shown, root) = crate::compass::tests::shown();
+    shown.briefs = vec![(
+        root.clone(),
+        Brief {
+            recommendations: vec![crate::compass::tests::recommendation("a")],
+            ..Default::default()
+        },
+    )];
+    let row = Giver {
+        label: "Give to Claude".into(),
+        icon: None,
+        note: None,
+        to: GiveTo::Tab(7),
+    };
+    shown.give = Some(Givers {
+        default: Some(row.clone()),
+        groups: vec![("Open tabs".into(), vec![row])],
+    });
+    f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
+    let out = f
+        .window
+        .open_project_compass(&mut f.replica, &root, &CellMeasure);
+    f.take(out);
+    f.draw();
+    let give = |f: &mut Fixture| {
+        let (x, y) = (0..69)
+            .find_map(|y| at_words(f, y, "Give to").map(|x| (x, y)))
+            .unwrap_or_else(|| panic!("{}", f.grid.text()));
+        f.sent.clear();
+        f.press(x + 1, y);
+    };
+    give(&mut f);
+    assert!(f.acts().iter().any(|a|matches!(&a.action,Action::Compass(Press::Brief{root:r,press:BriefPress::GiveTo(id,GiveTo::Tab(7)),preview:false}) if r==&root && id=="a")));
+    shown.give.as_mut().unwrap().default = None;
+    f.batch(0, vec![Change::Compass(Box::new(shown))]);
+    f.draw();
+    give(&mut f);
+    assert!(f.window.menu.is_some(), "{}", f.grid.text());
+    assert!(
+        !f.acts()
+            .iter()
+            .any(|a| matches!(a.action, Action::Compass(Press::Brief { .. })))
+    );
+}

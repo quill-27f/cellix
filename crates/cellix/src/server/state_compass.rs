@@ -184,7 +184,12 @@ impl CompassLink {
                     return false;
                 }
             }
-            Press::Todo(_) | Press::PlanRun(_) => return false,
+            Press::Todo(_)
+            | Press::PlanRun(_)
+            | Press::Brief {
+                press: cellix_wire::compass::BriefPress::Give(_),
+                ..
+            } => return false,
             Press::TrackFolder(root) if !sent.folders.iter().any(|(f, _)| f == root) => {
                 return false;
             }

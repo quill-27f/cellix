@@ -702,7 +702,37 @@ impl Window {
                     };
                     return vec![act(self, press)];
                 }
+                Pressed::BriefGive(id) => {
+                    let Some(root) = self
+                        .compass
+                        .page
+                        .as_ref()
+                        .filter(|p| !p.brief.preview)
+                        .and_then(|p| p.project.clone())
+                    else {
+                        return Vec::new();
+                    };
+                    let Some(giver) = compass.shown.give.as_ref().and_then(|g| g.default.as_ref())
+                    else {
+                        self.open_give_menu(replica, (root, false, id), measure);
+                        return Vec::new();
+                    };
+                    return vec![act(
+                        self,
+                        Press::Brief {
+                            root,
+                            preview: false,
+                            press: cellix_wire::compass::BriefPress::GiveTo(id, giver.to.clone()),
+                        },
+                    )];
+                }
                 Pressed::BriefTodo(id) => {
+                    if !self.compass.page.as_ref().is_some_and(|p| {
+                        p.project.as_ref() == compass.tracked(&here(compass)).map(|t| &t.folder)
+                    }) {
+                        self.said = Some("Open that workspace to use its to-dos".into());
+                        return Vec::new();
+                    }
                     if let Some(target) = self.todos.linked_task(&format!("brief-{id}")) {
                         return self.begin_todo(replica, target);
                     }
@@ -751,6 +781,13 @@ impl Window {
             let Some(root) = page.project.clone() else {
                 return Vec::new();
             };
+            if compass
+                .tracked(&here(compass))
+                .is_none_or(|t| t.folder != root)
+            {
+                self.said = Some("Open that workspace to ask about its project".into());
+                return Vec::new();
+            }
             let words = page.brief.question.text().to_owned();
             if words.trim().is_empty() {
                 page.brief.typing = true;
