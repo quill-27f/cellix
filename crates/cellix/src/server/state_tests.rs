@@ -1859,7 +1859,7 @@ fn the_app_suites_state_route_attaches_as_a_window_of_this_version() {
 }
 
 // Text before the code can include multi-byte Explorer icons. Locate cells, not bytes.
-fn code_cells(grid: &cellix_render::Grid, word: &str) -> (u16, u16) {
+pub(super) fn code_cells(grid: &cellix_render::Grid, word: &str) -> (u16, u16) {
     (0..grid.height())
         .find_map(|y| {
             grid.row(y)

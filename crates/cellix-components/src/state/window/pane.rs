@@ -279,13 +279,34 @@ impl Pane {
         v.caret.0 >= v.top && v.caret.0 < v.top + self.rows()
     }
 
-    pub(super) fn wrap_prose(&mut self, prose: bool, stable: bool) {
-        if prose {
+    pub(super) fn set_wrap(&mut self, wrap: bool, stable: bool) {
+        if wrap {
+            let new = self.wrapped.is_none();
             let w = self.wrapped.get_or_insert_with(Wrapped::default);
+            w.reveal |= new;
             w.stable = stable;
-        } else {
-            self.wrapped = None;
+        } else if self.wrapped.take().is_some() {
+            if let Some(view) = self.view_mut() {
+                view.top_column = 0;
+            }
+            self.show_caret();
         }
+    }
+
+    fn tab_width(&self) -> usize {
+        if self.indent == 0 { TAB } else { self.indent }
+    }
+
+    pub(super) fn wrapped_rows(&mut self, doc: &Doc) -> Option<&mut Wrapped> {
+        let tab = self.tab_width();
+        let wrap = self.wrapped.as_mut()?;
+        wrap.lay_out(
+            self.doc?,
+            doc,
+            self.text_right.saturating_sub(self.text_left),
+            tab,
+        );
+        Some(wrap)
     }
 
     /// Keeps the scroll, caret and selection inside the document.
@@ -349,18 +370,14 @@ impl Pane {
             row.clear();
         }
         let height = self.rows();
-        // Wrapped lines were laid out with stops of their own.
-        let tab = match self.indent {
-            0 => TAB,
-            _ if self.wrapped.is_some() => TAB,
-            columns => columns,
-        };
+        let tab = self.tab_width();
         let mut view = self.view();
-        let (top, total) = if let Some(wrap) = &mut self.wrapped {
-            wrap.lay_out(id, doc, right.saturating_sub(self.text_left));
+        let (top, total) = if let Some(wrap) = self.wrapped_rows(doc) {
+            view.left = 0;
             wrap.align(&mut view, doc.head.lines, height);
+            let rows = (wrap.first(view), wrap.total(doc.head.lines));
             self.views.insert(id, view);
-            (wrap.first(view), wrap.total(doc.head.lines))
+            rows
         } else {
             let width = usize::from(right.saturating_sub(self.text_left));
             if let Some(text) = doc.line(view.caret.0) {
@@ -878,6 +895,9 @@ impl Pane {
     /// After an edit: the caret to `at`, the selection gone, and the caret in view.
     pub fn after_edit(&mut self, at: Place) {
         if let Some(w) = &mut self.wrapped {
+            // More keys may arrive before the next draw. A predicted edit
+            // can move row breaks without changing the server revision.
+            w.stable = false;
             w.reset_goal();
             w.reveal = true;
         }

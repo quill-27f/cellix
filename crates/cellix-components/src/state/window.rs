@@ -1435,10 +1435,13 @@ impl Window {
                         .as_ref()
                         .is_some_and(|p| p.document == id);
                 let stable = self.pending() == 0;
-                self.panes[i].wrap_prose(prose, stable);
                 let facts = (replica.shell.tabs.iter())
                     .find(|t| t.id == id)
                     .and_then(|t| t.facts.as_ref());
+                let wrap = prose
+                    || (replica.minor >= cellix_wire::state::WRAP_SINCE
+                        && facts.is_some_and(|f| f.wrap));
+                self.panes[i].set_wrap(wrap, stable);
                 self.panes[i].indent = facts.map_or(0, |f| f.indent as usize);
                 self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
                 if replica.minor >= cellix_wire::source::SINCE && stable && !prose {

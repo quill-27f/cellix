@@ -1444,6 +1444,21 @@ pub struct Full;
             json.dump({"keymap": "vim"}, f)
         shoot(name, [["until", "NORMAL"], ["keys", keys]], CODE_FILE, cwd=place,
               env={"CELLIX_STATE": "on", "PATH": path}, size=size, expect=words)
+    for shape, size in [("wide", "120x32"), ("narrow", "54x22")]:
+        name = f"02-state-wrap-{shape}"
+        if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
+            continue
+        place = f"{scratch}/{name}"
+        project(place)
+        with open(f"{place}/{CODE_FILE}", "w") as f:
+            f.write(CODE.replace("A bounded queue.",
+                                 "A bounded queue lets workers finish the items already waiting when the producer "
+                                 "shuts down. Callers can request another item until the queue is empty."))
+        os.makedirs(f"{place}/.cellix", exist_ok=True)
+        with open(f"{place}/.cellix/settings.json", "w") as f:
+            json.dump({"word_wrap": True}, f)
+        shoot(name, [["until", "empty."], ["click", *ON("empty.")], ["wait", 0.3]],
+              CODE_FILE, cwd=place, env={"CELLIX_STATE": "on"}, size=size, expect="empty.")
     # Close a dirty tab by key or from the Search pane by mouse. Each terminal has
     # a separate project so the next one never inherits the previous edit.
     changed = [["until", "A bounded queue"], ["keys", "// Unsaved edit\r"], ["until", "Unsaved edit"]]

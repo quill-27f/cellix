@@ -11498,3 +11498,15 @@ The state run passed 92 of 112 Compass App tests, including 63 of the 81 that fi
 - Pictures: 108-state-margin and 108-frame-margin, wide and narrow, light and dark, on both tiers.
 - Documents as pages were missing from the list of what's left for 0.42 (#486). Their design is `docs/plans/client-drawing.md` section 10.
 - Next: built-in Vim and word wrap (codex/state-vim), then a README readable as a page. The minimap and the Timeline follow.
+
+## 2026-12-31 · Word wrap in a state window (#134)
+
+Settings changes Word wrap for open files. Alt+Z and View → Toggle Word Wrap
+change one file. From wire 1.107 the server sends the file’s wrap setting and
+each pane breaks its own rows at its width. Older windows keep their old view.
+The real-client tests cover two widths, switching while open, a press, selection,
+Find, a diagnostic and scrolling through a line taller than the pane.
+
+**Markdown still shows source.** It wraps here when frames would render a page.
+This does not cover the rendered-document App tests. Rendered Markdown,
+notebooks, LaTeX and tables remain separate work.

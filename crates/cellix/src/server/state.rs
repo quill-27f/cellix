@@ -191,6 +191,7 @@ pub(super) struct Link {
     typing: bool,
     last_typed: Option<Keystroke>,
     facts: bool,
+    wrap: bool,
     /// The word count subscription belongs to this connection alone.
     words: Option<(ObjectId, Words)>,
     words_due: bool,
@@ -742,6 +743,7 @@ impl Link {
         new.compass.sidebar = minor >= cellix_wire::compass::SIDEBAR_SINCE;
         new.comments = CommentsLink::new(minor, display);
         new.facts = minor >= cellix_wire::state::FACTS_MINOR;
+        new.wrap = minor >= cellix_wire::state::WRAP_SINCE;
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
         new.review = ReviewLink::new(minor >= cellix_wire::state::REVIEW_SINCE);
         new.review.lists = minor >= cellix_wire::state::REVIEW_FILES_SINCE;
@@ -792,6 +794,7 @@ impl Link {
             typing: false,
             last_typed: None,
             facts: false,
+            wrap: false,
             words: None,
             words_due: false,
             recent: None,
@@ -905,6 +908,10 @@ impl Link {
         if !self.facts {
             for tab in &mut shell.tabs {
                 tab.facts = None;
+            }
+        } else if !self.wrap {
+            for facts in shell.tabs.iter_mut().filter_map(|tab| tab.facts.as_mut()) {
+                facts.wrap = false;
             }
         }
         if self.remote_docs {
@@ -1898,6 +1905,9 @@ impl Link {
                 if !self.tree.on() =>
             {
                 Err((Outcome::Rejected, "Not something this server does".into()))
+            }
+            Action::Command(command) if command == "toggle_word_wrap" && !self.wrap => {
+                Err((Outcome::Rejected, "This window cannot wrap lines".into()))
             }
             // 1.49's Review, for a window that reads its page.
             Action::Command(command)

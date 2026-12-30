@@ -3729,4 +3729,6 @@ mod state_vim_tests;
 #[cfg(test)]
 mod state_worktree_tests;
 #[cfg(test)]
+mod state_wrap_tests;
+#[cfg(test)]
 mod tests;

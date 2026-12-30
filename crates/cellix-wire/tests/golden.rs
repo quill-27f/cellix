@@ -3230,6 +3230,7 @@ fn golden_facts() -> Vec<Either> {
                             final_newline: true,
                             tracking: true,
                             writing: true,
+                            wrap: true,
                         }),
                         ..Tab::default()
                     }],
@@ -3743,6 +3744,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
                 final_newline: true,
                 tracking: false,
                 writing: false,
+                wrap: false,
             }),
         }],
         active: Some(7),

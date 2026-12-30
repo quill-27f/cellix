@@ -268,6 +268,7 @@ impl App {
                         final_newline: Self::ends_line(editor),
                         tracking: editor.tracking,
                         writing: editor.rendered,
+                        wrap: editor.wrap || editor.rendered,
                     }),
                 }
             })

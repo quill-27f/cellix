@@ -549,6 +549,9 @@ pub struct Facts {
     /// The frame shows prose counts in place of indentation.
     #[serde(default)]
     pub writing: bool,
+    /// Wrap source lines at each pane's width (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub wrap: bool,
 }
 
 /// The active document's word count and this window's selection, since 1.89.
@@ -719,6 +722,8 @@ pub struct Shell {
 
 /// First window that runs the built-in Vim keymap on the replica.
 pub const VIM_SINCE: u16 = 107;
+/// First window that wraps ordinary files on request.
+pub const WRAP_SINCE: u16 = 107;
 
 /// Machine in a terminal window.
 pub const MACHINE_SINCE: u16 = 107;
