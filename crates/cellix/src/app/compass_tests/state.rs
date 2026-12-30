@@ -481,20 +481,9 @@ fn state_compass_chart_moves_with_its_page_and_keeps_the_held_step() {
     assert!(screen(&app).text().contains("Step 3 · loss 0.7"));
 }
 
-/// A second connection cannot even answer a Stop whose object id it knows.
-/// The only agent here is the test project's stand-in.
-#[test]
 #[cfg(unix)]
-fn state_compass_catch_up_stop_belongs_to_one_window_and_one_tab() {
-    use crate::server::{
-        Core,
-        state_harness::{StateClient, settle},
-    };
+fn busy_catch_up() -> (tempfile::TempDir, App) {
     use cellix_agent::AgentState;
-    use cellix_wire::{
-        ClientMsg,
-        state::{Act, Action, COMPASS, Outcome},
-    };
     let (_dir, mut app) = catch_up_project((160, 50));
     app.run(Command::CompassTrack);
     let grid = until(&mut app, "offered a catch-up", |t| t.contains("Not now"));
@@ -504,6 +493,87 @@ fn state_compass_catch_up_stop_belongs_to_one_window_and_one_tab() {
     agent_shows(&mut app, "noted two");
     agent_says(&mut app, AgentState::Working, "Working");
     until(&mut app, "offered Stop", |t| t.contains("Stop catching up"));
+    (_dir, app)
+}
+
+#[cfg(unix)]
+fn stop_in_flight(replace: bool) {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle, settle_until},
+    };
+    use cellix_wire::{
+        ClientMsg,
+        state::{Act, Action, COMPASS, Outcome},
+    };
+    let (_dir, app) = busy_catch_up();
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (160, 50));
+    settle(&mut core, &mut [&mut a]);
+    let revision = a.state.replica.compass.as_ref().unwrap().revision;
+    let stop = Act {
+        epoch: a.state.replica.epoch,
+        serial: 99,
+        target: COMPASS,
+        revision,
+        action: Action::Compass(model::Press::CatchUpStop),
+    };
+    let index = core.app().member_index("catch-up").unwrap();
+    let tab = core.app().dock.sessions[index].local_id;
+    if replace {
+        core.app_mut().dock.sessions[index].local_id = tab + 1;
+    } else {
+        core.app_mut().compass.summaries_a_day += 1;
+    }
+    settle_until(&mut core, &mut [&mut a], |clients| {
+        clients[0].state.replica.compass.as_ref().unwrap().revision != revision
+    });
+    a.send(&ClientMsg::Act(stop));
+    settle(&mut core, &mut [&mut a]);
+    if replace {
+        assert!(
+            a.replies
+                .iter()
+                .any(|r| r.serial == 99 && r.outcome == Outcome::Conflict)
+        );
+        assert!(a.state.replica.questions.is_empty());
+        core.app_mut().dock.sessions[index].local_id = tab;
+    } else {
+        assert!(
+            a.grid.text().contains("Stop Claude Code?"),
+            "{:?}",
+            a.replies
+        );
+    }
+    assert_eq!(core.app().member_index("catch-up"), Some(index));
+}
+
+#[test]
+#[cfg(unix)]
+fn state_compass_asks_to_stop_across_an_unrelated_reading() {
+    stop_in_flight(false);
+}
+
+#[test]
+#[cfg(unix)]
+fn state_compass_refuses_stop_when_the_offered_tab_was_replaced() {
+    stop_in_flight(true);
+}
+
+/// A second connection cannot even answer a Stop whose object id it knows.
+/// The only agent here is the test project's stand-in.
+#[test]
+#[cfg(unix)]
+fn state_compass_catch_up_stop_belongs_to_one_window_and_one_tab() {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle},
+    };
+    use cellix_wire::{
+        ClientMsg,
+        state::{Act, Action, COMPASS, Outcome},
+    };
+    let (_dir, app) = busy_catch_up();
     let mut core = Core::new(app, None);
     let mut a = StateClient::attach(&mut core, (160, 50));
     let mut b = StateClient::attach(&mut core, (160, 50));

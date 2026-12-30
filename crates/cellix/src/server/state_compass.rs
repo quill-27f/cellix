@@ -12,10 +12,13 @@
 //! route's page has them decoded for its own, and its bitmap goes before the batch whose
 //! Compass names it in `Shown::pictures`. A window on cells draws none and is sent none.
 
+mod target;
+
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
+use target::Reading;
 
 use cellix_review::compass::Shown;
 use cellix_wire::compass::Pictured;
@@ -33,7 +36,7 @@ const LOOK: Duration = Duration::from_millis(250);
 type Decoded = ((u32, u32), PathBuf, Option<Figure>);
 
 /// Only the connection that requested the question can answer it,
-/// and only until a different reading has been sent.
+/// and only while the notes that it names are unchanged.
 struct Question {
     asked: u64,
     root: PathBuf,
@@ -48,16 +51,15 @@ pub(crate) struct CompassLink {
     /// A busy agent is stopped only by the window that asked, for the
     /// same run and the same session shown with it.
     stop: Option<(u64, String, usize)>,
-    tab: Option<usize>,
     question: Option<Question>,
     chart: Option<RunWatch>,
     samples: BTreeMap<String, ((u64, u32, u64), cellix_wire::compass::RunHistory)>,
     pub(super) owed: bool,
-    revision: u64,
     on: bool,
     /// Whether the window takes `Press::Pictures` (1.40).
     pictures: bool,
-    sent: Option<Shown>,
+    sent: Option<Box<Reading>>,
+    previous: Option<Box<Reading>>,
     looked: Option<Instant>,
     /// The projects whose figures the window asked for.
     asked: Vec<PathBuf>,
@@ -108,8 +110,7 @@ impl CompassLink {
     }
 
     pub(super) fn offered_giver(&self, give: &cellix_wire::review::todos::Give) -> bool {
-        self.sent
-            .as_ref()
+        self.shown_rows()
             .and_then(|s| s.give.as_ref())
             .is_some_and(|g| give.offered_by(g))
     }
@@ -118,115 +119,45 @@ impl CompassLink {
         self.on
     }
 
-    /// The batch names only this link's rows. Recheck the underlying
-    /// reading too: an agent may have changed it during the poll interval.
+    fn shown_rows(&self) -> Option<&Shown> {
+        self.sent.as_ref().map(|s| &s.rows.shown)
+    }
+
+    /// Keep a press that crossed the next Compass update in flight. Compare
+    /// with both readings so moving away and back cannot revive an old hit.
     pub(super) fn current(
         &self,
         app: &App,
         revision: u64,
         press: &cellix_wire::compass::Press,
     ) -> bool {
-        use cellix_wire::compass::Press;
-        let Some(sent) = &self.sent else { return false };
-        if revision != self.revision || sent.too_large {
+        let Some(latest) = self.sent.as_ref() else {
+            return false;
+        };
+        if latest.rows.shown.too_large {
             return false;
         }
-        if matches!(
-            press,
-            Press::Refresh | Press::Looked(_) | Press::Pictures(_) | Press::Drift(..)
-        ) {
-            return true;
+        let offered = if revision == latest.rows.revision {
+            latest
+        } else {
+            let Some(previous) = self.previous.as_ref() else {
+                return false;
+            };
+            if previous.rows.revision != revision
+                || previous.rows.shown.too_large
+                || !previous.matches(&latest.rows, latest.tab, press)
+            {
+                return false;
+            }
+            previous
+        };
+        if !offered.matches(app.compass(), app.catch_up_tab_id(), press) {
+            return false;
         }
-        let tracked = |root: &Path| sent.tracked.iter().any(|t| t.folder == root);
-        match press {
-            Press::ManageHarness(root) | Press::AdoptHarness(root)
-                if !tracked(root) && !sent.folders.iter().any(|(f, _)| f == root) =>
-            {
-                return false;
-            }
-            Press::CatchUpStop | Press::CatchUpTab | Press::CatchUpSend => {
-                // Starting the run changes the journal and its first notes
-                // can arrive before the next reading. The target is the
-                // running card, not the projects or the list of notes.
-                return sent.running.as_ref().is_some_and(|run| {
-                    app.compass().running.as_ref() == Some(run)
-                        && self.tab.is_none_or(|id| app.catch_up_tab_id() == Some(id))
-                });
-            }
-            Press::Answer { root, id, .. } => {
-                if !Self::still_waiting(sent, root, std::iter::once(id.as_str())) {
-                    return false;
-                }
-            }
-            Press::ProjectTodo(root, _) | Press::ProjectRun(root, _) => {
-                let Some(research) = sent
-                    .projects
-                    .iter()
-                    .find(|p| p.root == *root && tracked(root))
-                    .and_then(|p| p.research.as_ref())
-                else {
-                    return false;
-                };
-                let listed = match press {
-                    Press::ProjectTodo(_, words) => research
-                        .manuscript
-                        .iter()
-                        .filter_map(|s| s.follow_up())
-                        .chain(research.runs.iter().filter_map(|r| r.follow_up()))
-                        .any(|w| w == *words),
-                    Press::ProjectRun(_, id) => research
-                        .scout
-                        .as_ref()
-                        .is_some_and(|s| s.suggestions.iter().any(|r| r.id == *id)),
-                    _ => unreachable!(),
-                };
-                if !listed {
-                    return false;
-                }
-            }
-            Press::Todo(_)
-            | Press::PlanRun(_)
-            | Press::Brief {
-                press: cellix_wire::compass::BriefPress::Give(_),
-                ..
-            } => return false,
-            Press::TrackFolder(root) if !sent.folders.iter().any(|(f, _)| f == root) => {
-                return false;
-            }
-            Press::Untrack(root)
-                if !tracked(root) && !sent.folders.iter().any(|(f, _)| f == root) =>
-            {
-                return false;
-            }
-            Press::SwitchKind(root)
-            | Press::CatchUp(root)
-            | Press::CatchUpLater(root)
-            | Press::Scout(root)
-                if !tracked(root) =>
-            {
-                return false;
-            }
-            // Give rechecks the workspace, recommendation and recipient
-            // itself and can name the exact reason for a refusal.
-            Press::Brief {
-                press: cellix_wire::compass::BriefPress::GiveTo(..),
-                ..
-            } => {}
-            Press::Brief { root, preview, .. }
-                if !tracked(root)
-                    && !(*preview && sent.preview.as_ref().is_some_and(|p| &p.folder == root)) =>
-            {
-                return false;
-            }
-            _ => {}
+        if let cellix_wire::compass::Press::Answer { root, id, .. } = press {
+            return Self::still_waiting(&offered.rows.shown, root, std::iter::once(id.as_str()));
         }
-        let now = app.state_compass();
-        sent.tracked == now.tracked
-            && sent.folders == now.folders
-            && sent.projects == now.projects
-            && sent.preview == now.preview
-            && sent.briefs == now.briefs
-            && sent.running == now.running
+        true
     }
 
     /// The snapshot always supersedes the last offer, including after a resync.
@@ -238,6 +169,8 @@ impl CompassLink {
         budget: &mut usize,
     ) -> Option<Object> {
         self.sent = None;
+        self.previous = None;
+        self.forget_question();
         self.stop = None;
         self.looked = None;
         self.offer(app, now, batch, budget).map(Object::Compass)
@@ -267,7 +200,11 @@ impl CompassLink {
         self.looked = Some(now);
         let mut shown = self.shown(app);
         let tab = self.sidebar.then(|| app.catch_up_tab_id()).flatten();
-        if self.tab == tab && self.sent.as_ref() == Some(&shown) {
+        if self
+            .sent
+            .as_ref()
+            .is_some_and(|s| s.tab == tab && s.rows.shown == shown)
+        {
             return None;
         }
         if self.sidebar {
@@ -276,7 +213,11 @@ impl CompassLink {
             if cost.is_none() && !shown.histories.is_empty() {
                 shown.histories.clear();
                 shown.chart_too_large = true;
-                if self.sent.as_ref() == Some(&shown) {
+                if self
+                    .sent
+                    .as_ref()
+                    .is_some_and(|s| s.tab == tab && s.rows.shown == shown)
+                {
                     return None;
                 }
                 cost = shown.cost(limit);
@@ -288,7 +229,11 @@ impl CompassLink {
                         too_large: true,
                         ..Shown::default()
                     };
-                    if self.sent.as_ref() == Some(&shown) {
+                    if self
+                        .sent
+                        .as_ref()
+                        .is_some_and(|s| s.tab == tab && s.rows.shown == shown)
+                    {
                         return None;
                     }
                     256
@@ -301,16 +246,31 @@ impl CompassLink {
             }
             *budget -= cost;
         }
-        self.forget_question();
-        self.tab = tab;
-        self.revision = batch;
-        self.sent = Some(shown.clone());
+        let next = Box::new(Reading {
+            rows: cellix_components::compass::Replica {
+                shown: shown.clone(),
+                revision: batch,
+                ..Default::default()
+            },
+            tab,
+        });
+        if self.question.as_ref().is_some_and(|q| {
+            self.sent
+                .as_ref()
+                .is_none_or(|s| !s.same_notes(&next.rows, &q.root))
+        }) {
+            self.forget_question();
+        }
+        let last = self.sent.replace(next);
+        if self.sidebar {
+            self.previous = last;
+        }
         Some(Box::new(shown))
     }
 
     pub fn chart(&mut self, watch: Option<RunWatch>) -> Result<(), String> {
         if let Some(w) = &watch
-            && !self.sent.as_ref().is_some_and(|s| Self::offered(s, w))
+            && !self.shown_rows().is_some_and(|s| Self::offered(s, w))
         {
             return Err("That run is no longer listed".into());
         }
@@ -331,10 +291,7 @@ impl CompassLink {
         else {
             return false;
         };
-        [&watch.run, &watch.pinned]
-            .into_iter()
-            .flatten()
-            .all(|folder| research.runs.iter().any(|r| &r.folder == folder))
+        target::lists(research, watch)
     }
 
     fn read_chart(&mut self, shown: &mut Shown) {
@@ -408,8 +365,7 @@ impl CompassLink {
             return Err("Answer the open question first".into());
         }
         let running = self
-            .sent
-            .as_ref()
+            .shown_rows()
             .and_then(|s| s.running.as_ref())
             .ok_or("That catch-up has ended")?;
         if let Some((tab, question)) = app.state_stop_catch_up()? {
@@ -450,8 +406,7 @@ impl CompassLink {
     pub fn ask_all(&mut self, root: PathBuf, yes: bool, asked: u64) -> Result<(), String> {
         self.question = None;
         let Some(p) = self
-            .sent
-            .as_ref()
+            .shown_rows()
             .and_then(|s| s.projects.iter().find(|p| p.root == root))
         else {
             return Err("That project is no longer tracked".into());
@@ -481,8 +436,7 @@ impl CompassLink {
         if confirm {
             self.pressed();
             if !self
-                .sent
-                .as_ref()
+                .shown_rows()
                 .is_some_and(|s| Self::still_waiting(s, &q.root, q.ids.iter().map(String::as_str)))
             {
                 return Err("The notes changed. Review them again".into());
