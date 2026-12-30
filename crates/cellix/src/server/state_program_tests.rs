@@ -1810,3 +1810,53 @@ fn a_state_acp_review_only_restores_the_write_it_showed() {
         assert_eq!(core.grid_draws(), 0);
     }
 }
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_card_in_a_short_pane_counts_only_presented_command_rows() {
+    let (dir, mut core, mut client, id) = acp_window(false);
+    let command = (1..=8)
+        .map(|i| format!("echo step {i:02}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let plan = serde_json::json!({"call":{"kind":"execute","title":"Run the setup",
+        "locations":[], "rawInput":{"command":command}}});
+    std::fs::write(dir.path().join("fake_acp_plan.json"), plan.to_string()).unwrap();
+    ask_to_edit(&mut core, &mut client);
+    let request = acp_request(&client, id).clone();
+    let out = client.state.resize((100, 11));
+    client.out(out);
+    settle(&mut core, &mut [&mut client]);
+    let first = client.grid.text();
+    assert!(
+        first.contains("echo step 01") && !first.contains("echo step 02"),
+        "{first}"
+    );
+    assert!(
+        first.contains(" to allow") && first.contains("[Allow]"),
+        "{first}"
+    );
+    client.hold_picture = true;
+    for _ in 0..12 {
+        client.key(cellix_wire::Key::PageDown, false);
+    }
+    client.hold_picture = false;
+    settle(&mut core, &mut [&mut client]);
+    press_word(&mut client, "[Allow]");
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(acp_request(&client, id), &request);
+    assert!(
+        client.grid.text().contains("echo step 02"),
+        "{}",
+        client.grid.text()
+    );
+    for _ in 0..12 {
+        client.key(cellix_wire::Key::PageDown, false);
+        settle(&mut core, &mut [&mut client]);
+    }
+    press_word(&mut client, "[Allow]");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Done.")
+    });
+    assert_eq!(core.grid_draws(), 0);
+}

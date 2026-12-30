@@ -2017,6 +2017,7 @@ fn an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
             })
     };
     let h = app.size().1;
+    app.route.hold_picture = true;
     let other = (80..app.size().0).rev().find_map(|w| {
         app.view.size = (w, h);
         let grid = screen(&app);
@@ -2026,7 +2027,8 @@ fn an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
     press(&mut app, deny.0 + 1, deny.1);
     settle(&mut app);
     assert!(app.acp_ask_for_test(index).1, "{other} or Deny took it");
-    assert_eq!(*app.message.borrow(), super::MOVED, "{other}");
+    assert_eq!(card_message(&app), super::MOVED, "{other}");
+    app.route.hold_picture = false;
     let shown = screen(&app);
     let number = app.draw_number();
     app.draw_made(number, true);
@@ -2035,7 +2037,10 @@ fn an_acp_card_takes_the_button_the_shown_frame_had_under_the_pointer() {
     let deny = place_of(&shown, "[Deny]");
     press(&mut app, deny.0 + 1, deny.1);
     settle(&mut app);
-    until(&mut app, "the answer", |app| !app.acp_ask_for_test(index).1);
+    let feedback = card_message(&app);
+    until(&mut app, &format!("the answer after {feedback:?}"), |app| {
+        !app.acp_ask_for_test(index).1
+    });
     settle(&mut app);
     assert_eq!(notes(), "remember the milk\n", "{other} took it");
 }
@@ -3751,7 +3756,16 @@ fn an_unbroken_claim_is_read_in_the_well() {
         if !grid.text().contains(" to allow") {
             break;
         }
-        let at = place_of(&grid, "aaaa");
+        // The run of letters may break at any column. It need not have
+        // four letters by themselves between word boundaries.
+        let at = (0..grid.height())
+            .rev()
+            .find_map(|y| {
+                let row = grid.row_text(y);
+                row.find("aaaa")
+                    .map(|i| (row[..i].chars().count() as u16 + 1, y))
+            })
+            .unwrap_or_else(|| panic!("no run of a's in {}", grid.text()));
         wheel(&mut app, at, true);
     }
     press_allow(&mut app, &clock);

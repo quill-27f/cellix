@@ -637,6 +637,10 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
     cell.busy.set(true);
     let mut slot = cell.route.borrow_mut();
     let route = slot.get_or_insert_with(|| Box::new(Route::new(app)));
+    // A view can change size without a terminal resize event, for example
+    // when the parent workspace resizes it or a test switches views.
+    let out = route.client.resize(app.size());
+    route.out(out);
     route.settle(app);
     route.draw(app, grid);
     // Only the test's visible grid presents the question. The scratch

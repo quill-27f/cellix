@@ -126,6 +126,11 @@ pub struct ProgramPart {
 }
 
 impl ProgramPart {
+    /// The command rows of the permission currently drawn in this window.
+    pub fn permission_well(&self) -> Option<Rect> {
+        self.conversation.permission_well()
+    }
+
     pub fn new(id: ObjectId) -> Self {
         Self {
             id,

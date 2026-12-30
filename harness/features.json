@@ -29064,5 +29064,12 @@
     "title": "Discard an actual ACP write from the window and preserve later disk changes (#134)",
     "test": "a_state_acp_review_only_restores_the_write_it_showed",
     "passes": true
+  },
+  {
+    "id": "state-acp-short-well",
+    "milestone": 17,
+    "title": "Read an ACP command one row at a time without crediting unpresented scrolls (#134)",
+    "test": "a_state_acp_card_in_a_short_pane_counts_only_presented_command_rows",
+    "passes": true
   }
 ]

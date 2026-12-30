@@ -147,13 +147,29 @@ impl Mark {
 }
 
 pub fn panel(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Theme) {
+    panel_with_top(grid, talk, tool, theme, 0.18);
+}
+
+/// A request flush with the program strip must leave its underline clear.
+/// Inset just the paint so a one-row command still fits on both tiers.
+pub(crate) fn request_panel(grid: &mut Grid, talk: Rect, theme: &crate::theme::Theme) {
+    panel_with_top(
+        grid,
+        talk,
+        false,
+        theme,
+        if talk.y == 1 { -0.18 } else { 0.18 },
+    );
+}
+
+fn panel_with_top(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Theme, pad: f32) {
     let from = f32::from(talk.y);
     let inset = if tool { -0.75 } else { 0. };
     let block = Bounds::cells(
         f32::from(talk.x) + inset,
-        from - 0.18,
+        from - pad,
         f32::from(talk.w) - 2. * inset,
-        f32::from(talk.h) + 0.36,
+        f32::from(talk.h) + (0.18 + pad),
     );
     let start = grid.painted_so_far();
     let fill = if tool {
@@ -171,9 +187,9 @@ pub fn panel(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Them
     if !tool {
         let bar = Bounds::cells(
             f32::from(talk.x),
-            from - 0.18,
+            from - pad,
             0.14,
-            f32::from(talk.h) + 0.36,
+            f32::from(talk.h) + (0.18 + pad),
         );
         grid.panel(bar, 0, Some(theme.accent), None);
     }

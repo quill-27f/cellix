@@ -585,6 +585,13 @@ impl App {
     /// `index`'s card.
     #[cfg(test)]
     pub(crate) fn acp_well_for_test(&self, index: usize) -> Option<(u16, u16, usize)> {
+        if let Some(area) = self.route.window(|w| {
+            let id = self.dock.sessions.get(index)?.object;
+            w.programs.iter().find(|p| p.id == id)?.permission_well()
+        }) {
+            let well = area?;
+            return Some((well.right().saturating_sub(1), well.y, usize::from(well.h)));
+        }
         let tab = self.dock.sessions.get(index)?.acp.as_deref()?;
         let screen = self.dock_screen()?;
         let places = self.acp_places(screen, tab);

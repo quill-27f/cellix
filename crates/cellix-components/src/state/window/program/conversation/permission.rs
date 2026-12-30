@@ -33,6 +33,7 @@ pub(in crate::state::window) struct Card {
     visible: Option<Seen>,
     // Until presentation, presses still name the buttons the person saw.
     replaced: Vec<Rect>,
+    moved: Vec<Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +61,10 @@ struct Seen {
 use super::cells;
 
 impl Card {
+    pub(super) fn well(&self) -> Option<Rect> {
+        self.drawn.as_ref().map(|f| f.well)
+    }
+
     fn commit(&mut self, now: Instant) {
         if let Some(seen) = &self.visible
             && seen.frame.whole
@@ -91,6 +96,7 @@ impl Card {
         self.visible = None;
         self.dragging = false;
         self.replaced.clear();
+        self.moved.clear();
         self.drawn = None;
         self.check = None;
     }
@@ -106,6 +112,7 @@ impl Card {
             return;
         };
         self.replaced.clear();
+        self.moved.clear();
         let prev = self.visible.as_ref();
         let same = prev.filter(|p| p.frame.buttons == frame.buttons);
         let grants = same.filter(|p| p.frame.lit == frame.lit && p.frame.whole == frame.whole);
@@ -146,27 +153,55 @@ impl Card {
             _ => None,
         };
         if let Some((x, y)) = click
+            && self.moved.iter().any(|r| r.contains(x, y))
+        {
+            return Some(Err("It moved as you pressed: press again".into()));
+        }
+        if let Some((x, y)) = click
             && self.replaced.iter().any(|r| r.contains(x, y))
         {
             return Some(Err(crate::acp::CARD_CHANGED.into()));
         }
+        // Repeated page keys may arrive before the previous scroll is
+        // presented. Move from the last layout, but credit no unseen rows.
+        if let Input::Key {
+            key: key @ (Key::PageUp | Key::PageDown),
+            ..
+        } = input
+            && let Some(frame) = &self.drawn
+            && !frame.rows.is_empty()
+            && frame.rows.len() < frame.total
+        {
+            let page = frame.rows.len();
+            self.open = true;
+            self.top = if *key == Key::PageDown {
+                frame.rows.end.min(frame.total - page)
+            } else {
+                frame.rows.start.saturating_sub(page)
+            };
+            return Some(Ok(None));
+        }
         let seen = self.visible.as_ref()?;
         let f = &seen.frame;
+        // Reading the last row lights Allow in the next draw. Deny
+        // has stood unchanged throughout and still takes its own press.
         if self.drawn.as_ref() != Some(f) || self.check.is_some() {
             let (x, y) = click?;
             let (_, choice) = f.buttons.iter().find(|(r, _)| r.contains(x, y))?;
-            let ready = choice.grants()
-                && !f.lit
-                && self
-                    .drawn
-                    .as_ref()
-                    .is_some_and(|next| next.lit && next.buttons == f.buttons);
-            return Some(Err(if ready {
-                crate::acp::CARD_READY
-            } else {
-                crate::acp::CARD_CHANGED
+            let Some(next) = self.drawn.as_ref().filter(|_| self.check.is_none()) else {
+                return Some(Err(crate::acp::CARD_CHANGED.into()));
+            };
+            if next.buttons != f.buttons {
+                return Some(Err("It moved as you pressed: press again".into()));
             }
-            .into()));
+            if choice.grants() && next.lit && !f.lit {
+                return Some(Err(crate::acp::CARD_READY.into()));
+            }
+            let mut same = f.clone();
+            same.lit = next.lit;
+            if choice.grants() || *next != same {
+                return Some(Err(crate::acp::CARD_CHANGED.into()));
+            }
         }
         let (generation, ask) = self.request.as_ref()?;
         let page = f.rows.len().max(1);
@@ -174,8 +209,7 @@ impl Card {
             if matches!(kind, MouseKind::Left | MouseKind::Up) {
                 self.dragging = false;
             }
-            if (self.open || f.toggle.is_none())
-                && f.total > page
+            if f.total > page
                 && f.well.h > 0
                 && *x as u16 == f.well.right() - 1
                 && ((*kind == MouseKind::Left && f.well.contains(*x as u16, *y as u16))
@@ -193,12 +227,6 @@ impl Card {
             }
         }
         let scroll = match input {
-            Input::Key {
-                key: Key::PageDown, ..
-            } => Some((true, page)),
-            Input::Key {
-                key: Key::PageUp, ..
-            } => Some((false, page)),
             Input::Mouse {
                 kind, x, y, steps, ..
             } if f.area.contains(*x as u16, *y as u16) => {
@@ -339,12 +367,22 @@ impl Card {
         };
         let split = (!fits(&ask.heading, space.w - 4, true) && space.h > 4)
             .then(|| ask.heading.rfind(" asks to "))
-            .flatten();
+            .flatten()
+            .map(|at| {
+                let lead = format!("{}…", &ask.heading[..at + " asks".len()]);
+                if !fits(&ask.heading[at + 1..], space.w - 4, true)
+                    && fits(&lead, space.w - 4, true)
+                {
+                    (lead, at + " asks ".len())
+                } else {
+                    (ask.heading[..at].to_string(), at + 1)
+                }
+            });
         // A short claim stands above the command. A longer one, or one
         // with hidden characters, goes through the same escaped rows as the command.
         let claim = ask.claim.as_ref().map(|s| format!("It says: {s}"));
         let above = claim.as_deref().filter(|s| {
-            space.h >= 7
+            space.h >= 5 + u16::from(split.is_some())
                 && fits(s, space.w - 4, false)
                 && !s.chars().any(|c| crate::whole::escape(c).is_some())
         });
@@ -374,7 +412,9 @@ impl Card {
         {
             self.layout = Some((width, rows.clone()));
             self.read.clear();
-            self.visible = None;
+            if let Some(old) = self.visible.take() {
+                self.moved = old.frame.buttons.iter().map(|(r, _)| *r).collect();
+            }
             self.top = 0;
         }
         let warning = if !drawn.whole && !rows.is_empty() {
@@ -386,9 +426,9 @@ impl Card {
         let mut room = usize::from(space.h - fixed);
         let show_warning = warning.is_some() && room > 0;
         room -= usize::from(show_warning);
-        let detail = room > total.min(6) + usize::from(total > 6);
+        let detail = room >= 2 && (room != total || total > 6);
         room -= usize::from(detail);
-        let more = total > 6 && room >= 2;
+        let more = total > 6 && room >= 6;
         room -= usize::from(more);
         let count = room.min(total).min(if self.open {
             8
@@ -407,16 +447,15 @@ impl Card {
         let mut y = area.y + 1;
         let mut raised = *theme;
         raised.popup = ground;
-        crate::acp::panel(grid, area, false, &raised);
+        crate::acp::request_panel(grid, area, &raised);
         grid.fill(area, base);
         let heading = Style { bold: true, ..base };
         let mut whole = true;
         let mut title = ask.heading.as_str();
-        if let Some(at) = split {
-            let name = &title[..at];
+        if let Some((ref name, at)) = split {
             grid.label(x, y, name, heading, right);
             whole &= fits(name, right - x, true) && stands(grid, x, y, right, name);
-            title = &title[at + 1..];
+            title = &title[at..];
             y += 1;
         }
         grid.label(x, y, title, heading, right);
@@ -536,7 +575,7 @@ impl Card {
             whole &= !line.cut && stands(grid, text, y, right - 2, &before);
             y += 1;
         }
-        if (self.open || !more) && count > 0 && count < total {
+        if count > 0 && count < total {
             crate::acp::scroll_bar(grid, well, top, total, !measure.in_cells(), theme);
         }
         let mut toggle = None;
@@ -598,7 +637,14 @@ impl Card {
         for choice in choices.into_iter().filter(|c| !c.grants() || whole) {
             let cells = crate::measures::button_cells(choice.label(), measure);
             let w = cells.chars().count() as u16;
-            if w > end.saturating_sub(x) {
+            // Keep a count beside the one-time choice when there is
+            // no hint row. Reserve it even after reading, so Allow stays put.
+            let keep_count = choice == Choice::AlwaysAllow
+                && !labels.is_empty()
+                && labels.iter().any(|(c, _, _)| *c == Choice::Allow)
+                && !detail
+                && count < needed;
+            if w > end.saturating_sub(x) || keep_count {
                 continue;
             }
             labels.push((choice, cells, w));
@@ -637,6 +683,18 @@ impl Card {
                 grid.label(x, y, &message, style, end);
             } else if let Some(row) = hint.take() {
                 grid.label(x, row, &message, style, right);
+            } else {
+                let short = [
+                    format!("Read {left} more to allow"),
+                    format!("Read {left} to allow"),
+                    format!("Read {left}"),
+                ];
+                if let Some(text) = short
+                    .iter()
+                    .find(|text| fits(text, end.saturating_sub(x), false))
+                {
+                    grid.label(x, y, text, style, end);
+                }
             }
         } else if count == 0 && total > 0 && end > x {
             grid.label(x, y, "Make this pane taller to read the command", warn, end);

@@ -2367,6 +2367,13 @@ def acp_scenes(scratch):
     review = [*state_edit, ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"],
               ["until", "Done."], ["wait", 0.6]]
     scenes += [
+        ("254-state-acp-short", [*state_start, ["keys", "please edit it\r"], ["until", "step 01"],
+                                 ["wait", 1.2]], {"env": state_env, "size": "100x17",
+                                 "plan": command_plan("Run the setup script", setup)}),
+        ("254-state-acp-one-row", [*state_start, ["keys", "please edit it\r"], ["until", "step 01"],
+                                   ["resize", 100, 12], ["wait", 1.2], ["until", "step 01"]],
+         {"env": state_env, "size": "100x17", "background": "eff1f5",
+          "plan": command_plan("Run the setup script", setup)}),
         ("254-state-acp-review", review, {"env": state_env}),
         ("254-state-acp-review-light", review, {"env": state_env, "background": "eff1f5"}),
         ("254-state-acp-review-narrow", review, {"env": state_env, "size": "96x40"}),

@@ -53,6 +53,10 @@ enum Line {
 }
 
 impl Talk {
+    pub(super) fn permission_well(&self) -> Option<Rect> {
+        self.card.borrow().well()
+    }
+
     pub(super) fn draw(
         &self,
         grid: &mut Grid,
@@ -83,8 +87,12 @@ impl Talk {
         let width = area.w - 4;
         let x = area.x + 2;
         let end = x + width;
+        let short = chat.permission.is_some() && area.h <= 18;
         let rows = wrap_spans(&chat.draft, f32::from(width - 2), measure);
-        let height = rows.len().clamp(1, 6).min(usize::from(area.h - 2)) as u16;
+        let height = rows
+            .len()
+            .clamp(1, if short { 1 } else { 6 })
+            .min(usize::from(area.h - 2)) as u16;
         let field = Rect::new(x, area.bottom() - height - 1, width, height);
         Composer {
             name,
@@ -94,6 +102,15 @@ impl Talk {
             caret: chat.caret as usize,
         }
         .draw(grid, field, focused, look);
+        // In short panes use the status and attachment rows to read the
+        // request. Leave the input visible for a draft in progress.
+        if short && let (Some(ask), Some(controls)) = (&chat.permission, &chat.controls) {
+            let space = Rect::new(area.x + 1, area.y, area.w - 2, area.h - 3);
+            self.card
+                .borrow_mut()
+                .draw(grid, look, space, controls.generation, ask);
+            return;
+        }
         let extra = chat.controls.as_ref().map_or(0, |controls| {
             self.controls(grid, look, field, area, chat, controls)
         });
