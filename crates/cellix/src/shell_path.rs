@@ -169,16 +169,11 @@ pub fn parse(out: &[u8], start: &str, end: &str) -> Option<OsString> {
         .then_some(path)
 }
 
-/// The person's login shell: `SHELL`, or what the user database says, or `/bin/sh`.
+/// What `read` takes from the person's entry in the user database, if they have one.
 #[cfg(unix)]
-pub fn login_shell() -> PathBuf {
-    if let Some(shell) = std::env::var_os("SHELL").map(PathBuf::from)
-        && shell.is_absolute()
-    {
-        return shell;
-    }
+fn account<T>(read: impl FnOnce(&libc::passwd) -> Option<T>) -> Option<T> {
     // SAFETY: getpwuid_r writes only into the buffers given, and the entry's strings point
-    // into `buf`, which outlives their use here.
+    // into `buf`, which outlives their use in `read`.
     unsafe {
         let mut entry: libc::passwd = std::mem::zeroed();
         let mut buf = vec![0 as libc::c_char; 4096];
@@ -190,13 +185,46 @@ pub fn login_shell() -> PathBuf {
             buf.len(),
             &mut found,
         );
-        if failed == 0 && !found.is_null() && !entry.pw_shell.is_null() {
+        (failed == 0 && !found.is_null())
+            .then(|| read(&entry))
+            .flatten()
+    }
+}
+
+/// The person's own folder as the user database has it, whatever `HOME` says: a Cellix given
+/// a home of its own still shares the machine with programs that keep to the real one.
+#[cfg(target_os = "macos")]
+pub fn account_home() -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStrExt;
+    let home = account(|entry| {
+        // SAFETY: a string of the entry's, or null.
+        (!entry.pw_dir.is_null()).then(|| unsafe {
+            let dir = std::ffi::CStr::from_ptr(entry.pw_dir);
+            PathBuf::from(std::ffi::OsStr::from_bytes(dir.to_bytes()))
+        })
+    })?;
+    home.is_absolute().then_some(home)
+}
+
+/// The person's login shell: `SHELL`, or what the user database says, or `/bin/sh`.
+#[cfg(unix)]
+pub fn login_shell() -> PathBuf {
+    if let Some(shell) = std::env::var_os("SHELL").map(PathBuf::from)
+        && shell.is_absolute()
+    {
+        return shell;
+    }
+    let shell = account(|entry| {
+        // SAFETY: a string of the entry's, or null.
+        (!entry.pw_shell.is_null()).then(|| unsafe {
             let shell = std::ffi::CStr::from_ptr(entry.pw_shell);
-            let shell = PathBuf::from(shell.to_string_lossy().into_owned());
-            if shell.is_absolute() {
-                return shell;
-            }
-        }
+            PathBuf::from(shell.to_string_lossy().into_owned())
+        })
+    });
+    if let Some(shell) = shell
+        && shell.is_absolute()
+    {
+        return shell;
     }
     "/bin/sh".into()
 }
@@ -377,6 +405,15 @@ pub fn failed(said: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Tests stand in a HOME of their own, as the preview does, and Vitrine doesn't follow it.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_accounts_folder_is_not_the_home_this_cellix_was_given() {
+        let home = account_home().expect("the person has an entry");
+        assert!(home.is_dir(), "{home:?}");
+        assert_ne!(Some(home.into_os_string()), std::env::var_os("HOME"));
+    }
 
     #[test]
     #[cfg(unix)]

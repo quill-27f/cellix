@@ -2,6 +2,33 @@
 
 All notable changes to Cellix. Versions follow semver; each one is on the [releases page](https://github.com/quill-27f/cellix/releases).
 
+## [0.41.9] - 2026-12-30
+
+Save your notebooks and let running cells finish before restarting your workspace servers to use the update.
+
+### Added
+- **Compare the results a study already has.** Compass's Brief compares recorded scores by dataset and protocol, with a choice of model, baseline and metric, before you track the project. It names each run's source and what's missing to replay it, and doesn't claim significance or a reproduction.
+- **Scores on the Brief say what they are**: a mean and its seeds, one seed's run, or a method's best.
+- **Show Log on a stopped workspace.** The card for a server that stopped shows its last few log entries, and pressing the status restarts it.
+
+### Changed
+- **Machine shows the memory your Mac's programs really hold.** The chart, the list and the biggest job go by resident RAM; a much larger footprint, as a Linux box's, stands beside it. A second line has btop's total, so the two can be compared.
+- **Keep and Accept wait until you've seen the whole change.** Scroll through a long one first; Cellix says which part you haven't seen.
+- **A proposal's buttons say whether they answer for one change or the whole file.**
+- **Review has its own status bar**, and long paths keep their end.
+
+### Fixed
+- **Keep stages a change once, at its own lines**, and refuses one that changed on disk since you saw it.
+- **Undo after a discard never overwrites a later edit**, a file made since or one Cellix can't read.
+- **Post All no longer turns down an approved comment** because its quote was being looked up.
+- **Names with line breaks** stay whole when you paste files into a page or an agent's message box.
+- **Vitrine's box is on Machine** also when Cellix runs with a home folder of its own.
+
+### Known
+- Drawing windows from the workspace's data (`CELLIX_STATE=on`) is still being finished and stays off by default.
+- A workspace on another machine still has no separate CPU and memory readings in Machine.
+- A push with `git push --mirror` or all refs includes Cellix checkpoints.
+
 ## [0.41.8] - 2026-12-26
 
 Save your notebooks and let running cells finish before restarting your workspace servers to use the update.

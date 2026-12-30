@@ -11365,3 +11365,8 @@ argument". An attach that was taken by a server that then went was said to have 
 - UI review found the first version's advice led nowhere: the pane has the window's height already, so maximizing only helps where width is worth a row. It's offered only there, and otherwise the window is asked for from the start. The folded card now has a ground in the light theme, and the tip is one row on a ground of its own on cells.
 - The App test for the tip uses a 14-row window on the state route, where at 24 rows the tip clears the card's heading. The cramped card's test accepts the taller window's words on that route. At its 83 columns width never helps there, so the press is tested in a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering, which finds a size where it does. The frame route's checks are unchanged.
 - 114 of 122 state ACP tests pass, up from 112, and all 122 on the frame route. Left: Agent Task and Undo Turn, the consent card, tab drags, Notifications' row and the icon's signal. A full state audit was cut off at 2,247 tests (859 passed), so run it again. Windows and Linux are checked on 0.41.9's tree. Keep #470 open and state opt-in.
+
+## 2026-12-30 · Cellix 0.41.9
+
+- Releases what has landed since 0.41.8 with the state route still opt-in; 0.42 is the release that makes it the default (#472). Vitrine's box was missing from Machine where Cellix runs with a HOME of its own, as the local preview does: its folder is now looked for under the account's home. The preview then showed its 3.7 GB, as ps has it.
+- Next: Source Control on the state route (#471, codex/state-scm), then the other surfaces the audit names, and a whole state audit again.

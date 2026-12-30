@@ -56,7 +56,7 @@ green **DONE**. Whatever needs you is amber and red means a failure only. Each a
 Agents list, named as other agents reach it, with its helpers under it in its own colour, in the terminal and in Desktop.
 The arrow after a lead's name folds its helpers away, and **Put Under** shows an agent under another.
 A press opens it wherever you are, and **Send to Background** lets it run on without a tab. The
-Agents list shows each agent's context and tokens, **Machine** shows which workspace, agent and job your computer's memory and CPU go to and stops a job once you confirm, and the bottom bar says when memory runs short, Cellix warns before a context compacts, and Blame
+Agents list shows each agent's context and tokens, **Machine** shows which workspace, agent and job your computer's memory (on a Mac, the RAM they really hold, with btop's total beside Cellix's) and CPU go to and stops a job once you confirm, and the bottom bar says when memory runs short, Cellix warns before a context compacts, and Blame
 and the Timeline name the agent that made a change.
 
 The first screen has a **Get started** walkthrough beside Start: work with an agent (each one
@@ -67,6 +67,7 @@ settings. Drag a file from the Explorer onto an agent's tab to give it as contex
 [Compass](GUIDE.md#where-your-projects-stand) keeps where each project stands and why, so you
 don't ask an agent for the same status twice. Ask it "where are we on sync?" or "why did we
 drop SSH?" on a project's Brief: your agent answers from the project's files, citing them.
+The Brief also compares the results a study already has, by dataset and protocol, before you track it.
 Plans you approve and your answers to an agent's questions become decisions waiting for your
 yes, linked to the files they changed.
 For research, its scoreboard sets your best run against your target, the best published

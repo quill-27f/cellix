@@ -355,7 +355,9 @@ impl Clues for Asked {
             started: std::ffi::OsStr::from_bytes(path).as_ref(),
             program: &program,
             first: std::str::from_utf8(args.get(1)?).ok()?,
-            home: &PathBuf::from(std::env::var_os("HOME")?),
+            // Vitrine keeps to the account's folder, also when this Cellix has another HOME.
+            home: &crate::shell_path::account_home()
+                .or_else(|| std::env::var_os("HOME").map(PathBuf::from))?,
         })
     }
 
