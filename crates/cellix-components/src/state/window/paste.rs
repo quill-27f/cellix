@@ -273,6 +273,9 @@ impl Window {
             return self.upload(replica, target, paste);
         }
         let text = match paste {
+            Paste::Text(text) if matches!(target, Target::Program(id) if replica.shell.programs.iter().any(|tab|tab.id==id && tab.acp)) => {
+                cellix_core::line_end::plain(&text).into_owned()
+            }
             Paste::Text(text) => text,
             Paste::Paths(paths) => {
                 let names = joined(&paths);

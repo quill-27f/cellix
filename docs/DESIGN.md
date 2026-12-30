@@ -7261,6 +7261,14 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   view back through history and its selection are its own, and what it's typed goes to the
   program as actions, never predicted. A
   peer older than 1.30 is told of no programs.
+- **ACP conversations on wire 1.101.** A watched ACP program carries its recent messages,
+  tool results, plan, status and shared draft in its head. Older peers see the program
+  without these fields. A window wraps the words, renders Markdown and scrolls independently.
+  It can send, queue and stop a turn through the same session that takes its checkpoint.
+  To bound updates, the window receives up to 64 entries with a 24 KiB text budget and
+  up to 8 KiB of draft around the caret. The session keeps the full draft. A single
+  conversation on an otherwise empty first screen takes the keyboard. An agent opened
+  by another window while you work leaves your keyboard focus alone.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

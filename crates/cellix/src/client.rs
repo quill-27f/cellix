@@ -1992,14 +1992,7 @@ impl Remote {
                     self.send(ClientMsg::Command(wire::WireCommand::Shortcut(name.into())));
                     return;
                 }
-                self.send(ClientMsg::Input(wire::Input::Key {
-                    key: key_out(key.key),
-                    mods: wire::Mods {
-                        cmd: key.key == Key::LineStart,
-                        ..mods_out(key.mods)
-                    },
-                    repeat: false,
-                }));
+                self.send(ClientMsg::Input(key_input(key)));
             }
             Event::Mouse(mouse) => {
                 if matches!(
@@ -3517,6 +3510,17 @@ fn look(
         theme = theme.on_background(cellix_render::Rgb(r, g, b));
     }
     theme
+}
+
+pub(crate) fn key_input(key: KeyEvent) -> wire::Input {
+    wire::Input::Key {
+        key: key_out(key.key),
+        mods: wire::Mods {
+            cmd: key.key == Key::LineStart,
+            ..mods_out(key.mods)
+        },
+        repeat: false,
+    }
 }
 
 pub(crate) fn key_out(key: Key) -> wire::Key {

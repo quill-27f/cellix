@@ -20,8 +20,6 @@ use cellix_agent::{AgentEvent, AgentState};
 const SIDE: u16 = 2;
 /// The most rows the box to write in grows to, before it scrolls.
 const BOX_MOST: usize = 6;
-/// How far the box's outline stands outside its rows, as the commit message's.
-const BOX_ROOM: f32 = 0.12;
 /// How many of a tool's last lines of output show under it.
 const OUTPUT_ROWS: usize = 3;
 /// The rows a wheel's notch scrolls the conversation.
@@ -40,8 +38,6 @@ const SAVING: [&str; 3] = [
     "Saving a checkpoint",
     "Saving\u{2026}",
 ];
-/// The hint in the box while nothing is written.
-const HINT: &str = "Message";
 
 /// Where a tab's news goes under, among every agent's: its own, apart from any hook's.
 pub(crate) fn session_id(session: &Session) -> String {
@@ -68,20 +64,7 @@ enum Line {
     Step(Option<Mark>, String),
 }
 
-/// The mark before a tool call or a step, one meaning each wherever it stands.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Mark {
-    /// Under way: turning, in the accent.
-    Turning,
-    /// What's being done now, in a plan: the accent's dot.
-    Current,
-    /// Not begun, or left: a quiet dot.
-    Waiting,
-    /// What the card asks the person about: the attention colour's dot.
-    Asking,
-    Done,
-    Failed,
-}
+use cellix_components::acp::Mark;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -122,7 +105,9 @@ impl App {
         }
         let root = self.workspace.root().to_path_buf();
         let argv = acp::split_command(command);
-        self.dock.open = true;
+        if self.view.behalf.is_none() {
+            self.dock.open = true;
+        }
         let member = self.member_for(name, &argv);
         let started = acp::Acp::start(argv, &root);
         let size = self.session_size().unwrap_or((80, 24));
@@ -131,7 +116,9 @@ impl App {
         session.member = member;
         self.dock.sessions.push(session);
         let index = self.dock.sessions.len() - 1;
-        self.show_started_session(name, index);
+        if !self.show_state_program(index) {
+            self.show_started_session(name, index);
+        }
         self.poll_acp();
     }
 
@@ -1283,31 +1270,12 @@ impl App {
                     }
                 })
                 .count();
-            let from = f32::from(talk.y) + n as f32;
-            let inset = if tool { -0.75 } else { 0. };
-            let block = Bounds::cells(
-                f32::from(talk.x) + inset,
-                from - 0.18,
-                f32::from(talk.w) - 2. * inset,
-                run as f32 + 0.36,
+            cellix_components::acp::panel(
+                grid,
+                Rect::new(talk.x, talk.y + n as u16, talk.w, run as u16),
+                tool,
+                theme,
             );
-            let start = grid.painted_so_far();
-            let fill = if tool {
-                theme.quiet_button(theme.sidebar.bg)
-            } else {
-                theme.popup
-            };
-            grid.panel(block, 12, Some(fill), None);
-            grid.tag_since(
-                start,
-                cellix_render::RegionKind::Card,
-                block,
-                cellix_render::region::key(("acp", block, tool)),
-            );
-            if !tool {
-                let bar = Bounds::cells(f32::from(talk.x), from - 0.18, 0.14, run as f32 + 0.36);
-                grid.panel(bar, 0, Some(theme.accent), None);
-            }
             n += run;
         }
         let linked = |_: &crate::rendered::Glyph| false;
@@ -1370,7 +1338,7 @@ impl App {
                     grid.label(talk.x, y, text, style, right);
                 }
                 Line::Tool(mark, title, _) => {
-                    self.draw_acp_mark(grid, (talk.x, y), *mark);
+                    mark.draw(grid, (talk.x, y), theme);
                     // The file it's about is a press away (`acp_mouse`).
                     words(grid, title, Style { bold: true, ..base });
                 }
@@ -1400,29 +1368,12 @@ impl App {
                 }
                 Line::Step(mark, text) => {
                     if let Some(mark) = mark {
-                        self.draw_acp_mark(grid, (talk.x, y), *mark);
+                        mark.draw(grid, (talk.x, y), theme);
                     }
                     let style = if *mark == Some(Mark::Done) { dim } else { base };
                     words(grid, text, style);
                 }
             }
-        }
-    }
-
-    /// A tool call's or a step's mark in the column before its words, every kind centred on
-    /// one line down the column (the ui-expert: the ✓ stood 6 px left of the dots).
-    fn draw_acp_mark(&self, grid: &mut Grid, (x, y): (u16, u16), mark: Mark) {
-        let theme = &self.view.theme;
-        let base = theme.sidebar;
-        let size = measures::WAIT_SPIN;
-        let at = f32::from(x);
-        match mark {
-            Mark::Turning => grid.spinner(at + 0.45, y, size, theme.accent, base),
-            Mark::Current => grid.dot(at + 0.4, y, size, theme.accent, base),
-            Mark::Waiting => grid.dot(at + 0.4, y, size, theme.gutter.fg, base),
-            Mark::Asking => grid.dot(at + 0.4, y, size, theme.attention, base),
-            Mark::Done => grid.glyph(at + 0.22, y, Icon::Check, theme.git_added, "✓", base),
-            Mark::Failed => grid.glyph(at + 0.22, y, Icon::CircleX, theme.error, "✗", base),
         }
     }
 
@@ -1543,101 +1494,24 @@ impl App {
         }
     }
 
-    /// The box to write in: an outlined well, as the commit message's, its words wrapped, the
-    /// caret where they're written.
     fn draw_acp_box(&self, grid: &mut Grid, field: Rect, tab: &acp::Tab, keys: bool) {
-        let theme = &self.view.theme;
-        let measure = &*self.view.measure;
-        let ended = matches!(tab.acp.session.phase, Phase::Failed(_));
-        let edge = if keys && !ended {
-            theme.accent
-        } else {
-            theme.field_line()
-        };
-        let tall = f32::from(field.h) + BOX_ROOM * 2.0;
-        let outline = Bounds::cells(
-            f32::from(field.x),
-            f32::from(field.y) - BOX_ROOM,
-            f32::from(field.w),
-            tall,
+        let (anchor, caret) = tab.input.ends();
+        cellix_components::acp::Composer {
+            name: &self.acp_agent_name(tab),
+            ended: matches!(tab.acp.session.phase, Phase::Failed(_)),
+            text: tab.input.text(),
+            anchor,
+            caret,
+        }
+        .draw(
+            grid,
+            field,
+            keys,
+            cellix_components::look::Look {
+                theme: &self.view.theme,
+                measure: &*self.view.measure,
+            },
         );
-        let writing = Style {
-            bg: theme.text.bg,
-            ..theme.text
-        };
-        grid.fill(field, writing);
-        let from = grid.painted_so_far();
-        grid.panel(outline, 22, Some(theme.text.bg), Some(edge));
-        grid.tag_since(
-            from,
-            cellix_render::RegionKind::Field,
-            outline,
-            cellix_render::region::key(("acp-input", field.x)),
-        );
-        let text = tab.input.text();
-        let words_end = field.right().saturating_sub(1);
-        if text.is_empty() {
-            let quiet = Style {
-                fg: theme.gutter.fg,
-                ..writing
-            };
-            let name = self.acp_agent_name(tab);
-            // Ended, nothing typed reaches it until it starts again, and the box says so.
-            let hint = if ended {
-                "Start again to send".to_string()
-            } else {
-                format!("{HINT} {name}")
-            };
-            grid.label(field.x + 1, field.y, &hint, quiet, words_end);
-        }
-        let rows = self.acp_box_rows(tab, field.w);
-        let caret = tab.input.caret();
-        let on = rows
-            .iter()
-            .rposition(|(start, _)| *start <= caret)
-            .unwrap_or(0);
-        let shown = (on + 1).saturating_sub(field.h as usize);
-        let selection = tab.input.selection().filter(|_| keys);
-        let x = field.x + 1;
-        for (offset, &(start, end)) in rows.iter().skip(shown).take(field.h as usize).enumerate() {
-            let y = field.y + offset as u16;
-            let row = &text[start..end];
-            let mark = |grid: &mut Grid, drawn| {
-                if let Some((a, b)) = selection {
-                    let range = (a.clamp(start, end) - start, b.clamp(start, end) - start);
-                    crate::palette::box_selection(
-                        grid,
-                        (f32::from(x), x, y),
-                        row,
-                        range,
-                        (100, words_end, crate::palette::ROWS_SELECTION_INSET),
-                        writing.bg,
-                        (measure, theme),
-                        drawn,
-                    );
-                }
-            };
-            mark(grid, false);
-            grid.label(x, y, row, writing, words_end);
-            mark(grid, true);
-        }
-        if keys {
-            let (start, end) = rows.get(on).copied().unwrap_or_default();
-            let before = &text[start..caret.clamp(start, end)];
-            let mut at = f32::from(x) + measure.width(before, Font::default());
-            if !measure.in_cells() {
-                let row = &text[start..end];
-                let advances = measure.advances(row, Font::default());
-                at += crate::palette::caret_nudge_in(
-                    row,
-                    &advances,
-                    before.chars().count(),
-                    selection.is_some(),
-                )
-                .unwrap_or(-0.2);
-            }
-            grid.set_caret(at, field.y + (on - shown) as u16, 0.62);
-        }
     }
 
     /// The card asking the person: what the agent wants, a word on what it means, and the
@@ -3382,5 +3256,132 @@ fn shell_word(word: &str) -> String {
         word.to_string()
     } else {
         format!("'{}'", word.replace('\'', "'\\''"))
+    }
+}
+
+// Keep bursts of tool output and long drafts from filling every state batch.
+// History is a suffix. The draft stays intact on the server even when the window
+// only needs a neighborhood of its caret.
+const DRAFT_BYTES: usize = 8192;
+const TALK_BYTES: usize = 24576;
+
+fn draft_window(text: &str, anchor: usize, caret: usize) -> (&str, u32, u32) {
+    let start = text.ceil_char_boundary(
+        caret
+            .saturating_sub(DRAFT_BYTES / 2)
+            .min(text.len().saturating_sub(DRAFT_BYTES)),
+    );
+    let end = text.floor_char_boundary(start + DRAFT_BYTES);
+    (
+        &text[start..end],
+        (anchor.clamp(start, end) - start) as u32,
+        (caret - start) as u32,
+    )
+}
+
+impl acp::Tab {
+    pub(crate) fn conversation(&self) -> cellix_wire::state::program::Conversation {
+        use cellix_wire::state::program::{Conversation, Entry as Item, Progress};
+        let session = &self.acp.session;
+        let working = session.phase == Phase::Working;
+        let asked = session.ask.as_ref().and_then(|ask| ask.tool.as_deref());
+        let mut left = TALK_BYTES;
+        let mut entries = Vec::new();
+        let mut earlier = false;
+        for entry in session.entries.iter().rev().take(64) {
+            if left < 128 {
+                break;
+            }
+            let mut take = |text: &str, limit: usize| {
+                let amount = left.min(limit);
+                if text.len() <= amount {
+                    left -= text.len();
+                    return text.to_string();
+                }
+                earlier = true;
+                left -= amount;
+                let start = text.ceil_char_boundary(text.len() - amount);
+                format!("…{}", &text[start..])
+            };
+            entries.push(match entry {
+                Entry::You(text) => Item::User(take(text, TALK_BYTES)),
+                Entry::Agent(text) => Item::Reply(take(text, TALK_BYTES)),
+                Entry::Thought(text) => Item::Thought(take(text, TALK_BYTES)),
+                Entry::Note(text, Tone::Error) => Item::Error(take(text, TALK_BYTES)),
+                Entry::Note(text, _) => Item::Note(take(text, TALK_BYTES)),
+                Entry::Tool(call) => {
+                    let state = match call.status {
+                        _ if asked == Some(call.id.as_str()) => Progress::Asking,
+                        ToolStatus::InProgress if working => Progress::Active,
+                        ToolStatus::InProgress | ToolStatus::Pending => Progress::Waiting,
+                        ToolStatus::Completed => Progress::Completed,
+                        ToolStatus::Failed => Progress::Failed,
+                    };
+                    let title = take(&call.title, 1024);
+                    let mut lines = Vec::new();
+                    for terminal in call.terminals.iter().rev().take(OUTPUT_ROWS) {
+                        if let Some(output) = self.acp.run_output(terminal) {
+                            for line in output
+                                .lines()
+                                .rev()
+                                .filter(|l| !l.trim().is_empty())
+                                .take(OUTPUT_ROWS - lines.len())
+                            {
+                                lines.push(take(line, 1024));
+                            }
+                        }
+                        if lines.len() == OUTPUT_ROWS {
+                            break;
+                        }
+                    }
+                    for line in call
+                        .output
+                        .lines()
+                        .rev()
+                        .filter(|l| !l.trim().is_empty())
+                        .take(OUTPUT_ROWS - lines.len())
+                    {
+                        lines.push(take(line, 1024));
+                    }
+                    lines.reverse();
+                    Item::Tool {
+                        title,
+                        state,
+                        output: lines.join("\n"),
+                    }
+                }
+                Entry::Plan(steps) => {
+                    let mut plan = Vec::new();
+                    for step in steps.iter().take(64) {
+                        let state = match step.status.as_str() {
+                            "completed" => Progress::Completed,
+                            "in_progress" if working => Progress::Active,
+                            _ => Progress::Waiting,
+                        };
+                        plan.push((state, take(&step.content, 1024)));
+                    }
+                    earlier |= steps.len() > plan.len();
+                    Item::Plan(plan)
+                }
+            });
+        }
+        entries.reverse();
+        let (anchor, caret) = self.input.ends();
+        let (draft, anchor, caret) = draft_window(self.input.text(), anchor, caret);
+        Conversation {
+            folder: session
+                .root
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+            status: acp_status_words(self),
+            can_stop: acp_status_buttons(self).contains(&STOP),
+            ended: matches!(session.phase, Phase::Failed(_)),
+            earlier: earlier || entries.len() < session.entries.len(),
+            entries,
+            draft: draft.to_string(),
+            anchor,
+            caret,
+            partial_draft: draft.len() < self.input.text().len(),
+        }
     }
 }

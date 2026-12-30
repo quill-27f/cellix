@@ -114,6 +114,8 @@ pub const TODO_GIVE_SINCE: u16 = 98;
 pub const OUTLINE_SINCE: u16 = 99;
 /// Number of active tasks for the views rail, independently of the list.
 pub const TODO_BADGE_SINCE: u16 = 100;
+/// A watched program can be an ACP conversation instead of a terminal.
+pub const ACP_CONVERSATION_SINCE: u16 = 101;
 
 /// Lines count from zero. For included files the server retains both
 /// the path and the line, so a client only chooses from offered headings.

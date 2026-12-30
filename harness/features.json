@@ -28994,5 +28994,26 @@
     "title": "The state status bar shows local requests in amber and clears them independently of the shared bell (#469)",
     "test": "the_state_workspace_bar_counts_its_own_requests_even_with_other_bell_items",
     "passes": true
+  },
+  {
+    "id": "state-acp-draft",
+    "milestone": 17,
+    "title": "Only windows that understand ACP receive the watched draft, bounded around the caret (#134)",
+    "test": "a_watched_acp_draft_tracks_the_caret_only_on_windows_that_speak_conversations",
+    "passes": true
+  },
+  {
+    "id": "state-acp-stop",
+    "milestone": 17,
+    "title": "Stop cancels a live ACP turn from its state conversation (#134)",
+    "test": "a_state_window_can_stop_a_working_acp_agent_from_the_conversation",
+    "passes": true
+  },
+  {
+    "id": "state-acp-launch",
+    "milestone": 17,
+    "title": "An ACP agent opened from + takes the requesting window’s typing, including keys held during launch (#134)",
+    "test": "starting_an_acp_conversation_from_plus_brings_it_forward_only_in_the_requesting_window",
+    "passes": true
   }
 ]

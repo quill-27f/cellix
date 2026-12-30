@@ -47,7 +47,7 @@ struct Picture {
 
 #[derive(Default, Debug)]
 pub(super) struct Part {
-    markdown: Option<&'static dyn crate::markdown::Markdown>,
+    pub(super) markdown: Option<&'static dyn crate::markdown::Markdown>,
     pub(super) writing: Option<Writing>,
     pub(super) draft_number: u64,
     can_attach: bool,

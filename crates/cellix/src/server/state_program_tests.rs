@@ -1174,3 +1174,158 @@ fn state_start_menu_stands_out_on_a_light_cell_screen() {
     let (x, y) = starter_button(&a).unwrap();
     assert_eq!(a.grid.cell(x, y).style.bg, theme.row_hover);
 }
+
+/// A tab has one draft across its windows. Old peers must not receive it and a
+/// large paste must not turn every keystroke into a transfer of the entire draft.
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_watched_acp_draft_tracks_the_caret_only_on_windows_that_speak_conversations() {
+    use cellix_components::state::window::Said;
+    use cellix_wire::state::{ACP_CONVERSATION_SINCE, Action};
+    let (_dir, mut core) = two_files();
+    core.app_mut().start_acp(
+        "Fake ACP",
+        concat!(
+            "python3 -I ",
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/fake_acp.py"
+        ),
+    );
+    let id = core.app().state_shell().programs[0].id;
+    let size = (112, 36);
+    let mut current = StateClient::attach(&mut core, size);
+    let mut old = StateClient::attach_at(&mut core, size, ACP_CONVERSATION_SINCE - 1);
+    for window in [&mut current, &mut old] {
+        let watch = window
+            .state
+            .replica
+            .watch_program(id, vec![Lines::new(0, 0)]);
+        window.send(&ClientMsg::Watch(watch));
+    }
+    settle_until(&mut core, &mut [&mut current, &mut old], |c| {
+        c.iter().all(|w| w.state.replica.program(id).is_some())
+            && c[0].grid.text().contains("Enter to send")
+    });
+    let text = format!("{}abc", "界".repeat(5000));
+    let out = current
+        .state
+        .window
+        .program_out(id, vec![Said::Act(Action::Paste(text.clone()))]);
+    current.out(out);
+    settle_until(&mut core, &mut [&mut current, &mut old], |c| {
+        c[0].state
+            .replica
+            .program(id)
+            .unwrap()
+            .head
+            .conversation
+            .as_ref()
+            .is_some_and(|chat| chat.draft.ends_with("abc"))
+    });
+    let chat = current
+        .state
+        .replica
+        .program(id)
+        .unwrap()
+        .head
+        .conversation
+        .as_ref()
+        .unwrap();
+    assert!(chat.partial_draft && chat.draft.len() <= 8192);
+    assert_eq!(chat.anchor, chat.caret);
+    assert_eq!(chat.caret as usize, chat.draft.len());
+    assert!(text.ends_with(&chat.draft));
+    assert_eq!(session(&core, id).acp.as_ref().unwrap().input.text(), text);
+    assert!(
+        old.state
+            .replica
+            .program(id)
+            .unwrap()
+            .head
+            .conversation
+            .is_none()
+    );
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_window_can_stop_a_working_acp_agent_from_the_conversation() {
+    let (_dir, mut core) = two_files();
+    let mut window = StateClient::attach(&mut core, (130, 34));
+    settle(&mut core, &mut [&mut window]);
+    core.app_mut().start_acp(
+        "Fake ACP",
+        concat!(
+            "python3 -I ",
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/fake_acp.py"
+        ),
+    );
+    settle_until(&mut core, &mut [&mut window], |c| {
+        c[0].grid.text().contains("Enter to send")
+    });
+    assert!(
+        !window.state.window.side.focused,
+        "a program that appeared while editing cannot take the keyboard"
+    );
+    press_word(&mut window, "Message Fake ACP");
+    window.typed("a slow one");
+    window.key(cellix_wire::Key::Enter, false);
+    settle_until(&mut core, &mut [&mut window], |c| {
+        c[0].grid.text().contains("Think for a long while")
+    });
+    press_word(&mut window, "Stop");
+    settle_until(&mut core, &mut [&mut window], |c| {
+        c[0].grid.text().contains("Stopped.")
+    });
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn starting_an_acp_conversation_from_plus_brings_it_forward_only_in_the_requesting_window() {
+    #[cfg(unix)]
+    {
+        let (dir, mut core, old) = with_program();
+        let program = dir.path().join("fake-acp");
+        crate::test_program::write_program(
+            &program,
+            concat!(
+                "#!/bin/sh\nexec python3 -I \"",
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/fake_acp.py\"\n"
+            ),
+        )
+        .unwrap();
+        let mut a = StateClient::attach(&mut core, (140, 38));
+        let mut b = StateClient::attach(&mut core, (140, 38));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        core.app_mut().settings.agents = vec![crate::settings::CustomAgent {
+            name: "Fake ACP".into(),
+            command: program.display().to_string(),
+            like: crate::agents::ACP.1.into(),
+        }];
+        press_starter(&mut a);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        press_word(&mut a, "Fake ACP");
+        a.typed("early draft");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert_ne!(a.state.window.side.active, Some(old), "{}", a.grid.text());
+        assert_eq!(b.state.window.side.active, Some(old));
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            let text = c[0].grid.text();
+            text.contains("Enter to send") && text.contains("early draft")
+        });
+        assert!(!b.grid.text().contains("early draft"));
+        a.key(Key::Char('`'), true);
+        assert!(!a.state.window.side.focused);
+        a.key(Key::Char('`'), true);
+        assert!(a.state.window.side.focused);
+        a.typed(" here");
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            c[0].grid.text().contains("early draft here")
+        });
+        assert_eq!(core.grid_draws(), 0);
+    }
+}

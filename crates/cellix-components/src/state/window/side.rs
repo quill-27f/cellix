@@ -136,7 +136,7 @@ impl Side {
 
     /// Takes the shell's programs: the pane opens the first time it lists any, and the
     /// program in front stays, or the first takes its place when it's gone.
-    pub fn take_programs(&mut self, programs: &[ProgramTab]) {
+    pub fn take_programs(&mut self, programs: &[ProgramTab], empty_start: bool) {
         if self.panel.is_some() && self.active.is_none() {
             return;
         }
@@ -148,6 +148,11 @@ impl Side {
             return;
         }
         if !self.listed {
+            // A conversation can be the only thing open on arrival. Let it
+            // take typing then, never when another window opens one later.
+            if empty_start && matches!(programs,[tab] if tab.acp && !tab.exited) {
+                self.focused = true;
+            }
             self.listed = true;
             self.open = true;
         }

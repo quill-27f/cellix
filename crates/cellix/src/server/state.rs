@@ -639,7 +639,11 @@ impl Link {
         new.ports = minor >= cellix_wire::state::PORTS_SINCE;
         new.compass_opens = minor >= COMPASS_OPEN_MINOR;
         new.replaces = minor >= REPLACE_MINOR;
-        new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, display);
+        new.programs = ProgramLink::new(
+            minor >= PROGRAM_MINOR,
+            minor >= cellix_wire::state::ACP_CONVERSATION_SINCE,
+            display,
+        );
         new.compass = CompassLink::new(
             minor >= COMPASS_MINOR,
             minor >= cellix_wire::compass::PICTURES_SINCE,

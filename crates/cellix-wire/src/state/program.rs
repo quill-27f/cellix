@@ -147,6 +147,48 @@ pub struct Head {
     /// It has ended, its last screen kept.
     #[serde(default, skip_serializing_if = "is_false")]
     pub exited: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation: Option<Box<Conversation>>,
+}
+
+/// Recent messages and the shared input of an ACP session (1.101). The window
+/// wraps these for its own pane and fonts. Offsets in the draft are UTF-8 bytes.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Conversation {
+    pub folder: String,
+    pub status: Vec<String>,
+    pub ended: bool,
+    pub can_stop: bool,
+    pub entries: Vec<Entry>,
+    pub earlier: bool,
+    pub draft: String,
+    pub anchor: u32,
+    pub caret: u32,
+    pub partial_draft: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Entry {
+    User(String),
+    Reply(String),
+    Thought(String),
+    Note(String),
+    Error(String),
+    Tool {
+        title: String,
+        state: Progress,
+        output: String,
+    },
+    Plan(Vec<(Progress, String)>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Progress {
+    Waiting,
+    Active,
+    Asking,
+    Completed,
+    Failed,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -640,6 +640,14 @@ fn golden_program() -> Vec<Either> {
         title: Some("cargo test".into()),
         bells: 1,
         exited: false,
+        conversation: Some(Box::new(cellix_wire::state::program::Conversation {
+            status: vec!["Enter to send".into()],
+            entries: vec![cellix_wire::state::program::Entry::User("Hi".into())],
+            draft: "next".into(),
+            anchor: 4,
+            caret: 4,
+            ..Default::default()
+        })),
     };
     let line = |at, text: &str| Line {
         at,

@@ -2293,7 +2293,18 @@ def acp_scenes(scratch):
     start = [*LIST_AGENTS, ["until", "Fake ACP"], ["click", *ON("Fake ACP")],
              ["until", "Enter to send"], ["wait", 0.4]]
     asked = [*start, ["keys", "What does the README say?\r"], ["until", "Done."], ["wait", 0.4]]
+    state_start = [*command("New Terminal", F1), ["wait", 1.0], ["click", *ON("+", 0)],
+                   ["until", "Fake ACP"], ["click", *ON("Fake ACP")], ["until", "Enter to send"], ["wait", 0.4]]
+    state_asked = [*state_start, ["keys", "What does the README say?\r"], ["until", "Done."], ["wait", 0.4]]
     scenes = [
+        ("253-state-acp-working", [*state_start, ["keys", "a slow one\r"], ["until", "Think for a long"],
+                                   ["wait", 0.4]], {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-ready", state_start, {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-draft", [*state_start, ["keys", "What did the agent read?"], ["until", "What did"]],
+         {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-turn", state_asked, {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-turn-light", state_asked, {"env": {**env, "CELLIX_STATE": "on"}, "background": "eff1f5"}),
+        ("253-state-acp-narrow", state_asked, {"env": {**env, "CELLIX_STATE": "on"}, "size": "96x40"}),
         ("253-acp-ready", start, {}),
         ("253-acp-turn", asked, {}),
         ("253-acp-turn-light", asked, {"background": "eff1f5"}),

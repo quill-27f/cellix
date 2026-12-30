@@ -743,13 +743,20 @@ impl Window {
                 self.bindings = crate::keys::Bindings::new(&set);
                 self.palette.keybindings = set;
             }
-            self.side.take_programs(&replica.shell.programs);
+            self.side.take_programs(
+                &replica.shell.programs,
+                applied.snapshot
+                    && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
+                    && replica.shell.tabs.is_empty(),
+            );
             let programs = &replica.shell.programs;
             self.programs
                 .retain(|p| programs.iter().any(|t| t.id == p.id));
             for tab in programs {
                 if !self.programs.iter().any(|p| p.id == tab.id) {
-                    self.programs.push(ProgramPart::new(tab.id));
+                    let mut part = ProgramPart::new(tab.id);
+                    part.conversation.markdown = self.comments.markdown;
+                    self.programs.push(part);
                 }
             }
         }
@@ -2157,6 +2164,17 @@ impl Window {
             self.side.focused = !away;
             return Some(Vec::new());
         }
+        // As on frames, a focus change leaves the transcript in place. A
+        // narrow window will tuck it away until the keyboard returns.
+        if let Input::Key { key, mods, .. } = input
+            && self.bindings.command(cellix_wire::key_event(*key, *mods))
+                == Some(cellix_input::Command::FocusAgent)
+            && self.side.active.is_some()
+        {
+            self.side.focused = !self.side.focused;
+            self.side.open = true;
+            return Some(Vec::new());
+        }
         // The palette is still reachable from a terminal, as on frames.
         if self.side.focused
             && let Input::Key { key, mods, .. } = input
@@ -2955,6 +2973,18 @@ impl Window {
             // The output of a build is watched while the editor keeps the keys.
             self.side.focused = !program.task || self.compact();
             self.side.active = Some(id);
+            if program.acp
+                && self.file().is_some()
+                && self.said.is_none()
+                && let Some(key) =
+                    self.bindings
+                        .hint(cellix_input::Command::FocusAgent, "Ctrl+`", false)
+            {
+                self.said = Some(format!(
+                    "{key} back to the file · typing goes to {}",
+                    program.name
+                ));
+            }
             return;
         }
         if !replica.shell.tabs.iter().any(|t| t.id == id) {

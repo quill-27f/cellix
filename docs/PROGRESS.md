@@ -11308,3 +11308,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Reproduced both Desktop state failures. The empty workspace now keeps copied pictures and files in .cellix/pasted. It cannot deliver their paths to a tab opened later. Desktop retains the local waiting count after handing its summary to the bell. The terminal uses its workspace inbox. Both display the same amber dot and count.
 - Both original tests and both new component tests passed. Desktop state passed 440 with three ignored before the amber styling. Reviewed eight captures across both tiers after correcting the initial muted count. Air passed. Run Desktop state on this tree too.
 - Windows compilation and verification passed for #258 (4,109 features). The 41 original children of #134 are done. Added #469–472 to track what the full state audit uncovered and keep the parent open through the switch. Next is #470.
+
+## 2026-12-30 · Compose and follow an ACP turn on the state route (#470, part 1)
+
+- Wire 1.101 gives a watched conversation a bounded recent history and draft. A new tab from + takes the requesting window’s typing. Ctrl+` returns to the file. The composer, progress marks and prompt background are shared with the frame route. A state window can stop a turn, queue another and see its plan and tool output.
+- The App state harness lost Command+Left while the terminal sent it correctly. Both now use the same key encoder. Twelve focused tests passed, including three new wire and window regressions, and Clippy passed. Reviewed 20 updated captures and retook both light cell scenes after correcting the prompt tint. The Stop button’s own fill accounted for the one new air mark. Air passed on both tiers.
+- Windows compilation, verify (4,111 features) and Desktop state (440 passed, three ignored) passed for #469. Run Windows and verify here. Keep #470 open for permission cards, sign-in, restart, attachments and review. The state route remains opt-in.

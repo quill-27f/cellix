@@ -117,7 +117,8 @@ pub const MAJOR: u16 = 1;
 /// 1.98 gives a task to the agent chosen in the requesting window.
 /// 1.99 follows the headings of the document in one window's Outline.
 /// 1.100 keeps the To-dos badge current without subscribing to task rows.
-pub const MINOR: u16 = 100;
+/// 1.101 carries the conversation and draft of a watched ACP program.
+pub const MINOR: u16 = 101;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

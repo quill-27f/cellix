@@ -3092,6 +3092,7 @@ impl Session {
             title: self.title.clone(),
             bells: self.bells,
             exited: self.exited,
+            conversation: None,
         }
     }
 

@@ -1,0 +1,180 @@
+//! The shared ACP composer. The session owns editing, each window wraps the draft.
+use crate::look::Look;
+use cellix_render::{Bounds, Font, Grid, Icon, Rect, Style};
+
+const BOX_ROOM: f32 = 0.12;
+
+pub struct Composer<'a> {
+    pub name: &'a str,
+    pub ended: bool,
+    pub text: &'a str,
+    pub anchor: usize,
+    pub caret: usize,
+}
+
+impl Composer<'_> {
+    pub fn draw(&self, grid: &mut Grid, field: Rect, keys: bool, look: Look) {
+        if field.w < 3 || field.h == 0 {
+            return;
+        }
+        let Look { measure, theme } = look;
+        let (name, ended, text) = (self.name, self.ended, self.text);
+        let edge = if keys && !ended {
+            theme.accent
+        } else {
+            theme.field_line()
+        };
+        let tall = f32::from(field.h) + BOX_ROOM * 2.0;
+        let outline = Bounds::cells(
+            f32::from(field.x),
+            f32::from(field.y) - BOX_ROOM,
+            f32::from(field.w),
+            tall,
+        );
+        let writing = Style {
+            bg: theme.text.bg,
+            ..theme.text
+        };
+        grid.fill(field, writing);
+        let from = grid.painted_so_far();
+        grid.panel(outline, 22, Some(theme.text.bg), Some(edge));
+        grid.tag_since(
+            from,
+            cellix_render::RegionKind::Field,
+            outline,
+            cellix_render::region::key(("acp-input", field.x)),
+        );
+
+        let words_end = field.right().saturating_sub(1);
+        if text.is_empty() {
+            let quiet = Style {
+                fg: theme.gutter.fg,
+                ..writing
+            };
+
+            // Ended, nothing typed reaches it until it starts again, and the box says so.
+            let hint = if ended {
+                "Start again to send".to_string()
+            } else {
+                format!("Message {name}")
+            };
+            grid.label(field.x + 1, field.y, &hint, quiet, words_end);
+        }
+        let rows =
+            crate::threads::wrap_spans(text, f32::from(field.w.saturating_sub(2).max(1)), measure);
+        let caret = text.floor_char_boundary(self.caret);
+        let on = rows
+            .iter()
+            .rposition(|(start, _)| *start <= caret)
+            .unwrap_or(0);
+        let shown = (on + 1).saturating_sub(field.h as usize);
+        let anchor = text.floor_char_boundary(self.anchor);
+        let selection = (keys && anchor != caret).then(|| (anchor.min(caret), anchor.max(caret)));
+        let x = field.x + 1;
+        for (offset, &(start, end)) in rows.iter().skip(shown).take(field.h as usize).enumerate() {
+            let y = field.y + offset as u16;
+            let row = &text[start..end];
+            let mark = |grid: &mut Grid, drawn| {
+                if let Some((a, b)) = selection {
+                    let range = (a.clamp(start, end) - start, b.clamp(start, end) - start);
+                    crate::palette::box_selection(
+                        grid,
+                        (f32::from(x), x, y),
+                        row,
+                        range,
+                        (100, words_end, crate::palette::ROWS_SELECTION_INSET),
+                        writing.bg,
+                        (measure, theme),
+                        drawn,
+                    );
+                }
+            };
+            mark(grid, false);
+            grid.label(x, y, row, writing, words_end);
+            mark(grid, true);
+        }
+        if keys {
+            let (start, end) = rows.get(on).copied().unwrap_or_default();
+            let before = &text[start..caret.clamp(start, end)];
+            let mut at = f32::from(x) + measure.width(before, Font::default());
+            if !measure.in_cells() {
+                let row = &text[start..end];
+                let advances = measure.advances(row, Font::default());
+                at += crate::palette::caret_nudge_in(
+                    row,
+                    &advances,
+                    before.chars().count(),
+                    selection.is_some(),
+                )
+                .unwrap_or(-0.2);
+            }
+            grid.set_caret(at, field.y + (on - shown) as u16, 0.62);
+        }
+    }
+}
+
+/// The mark before a tool call or a step, one meaning each wherever it stands.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// Under way: turning, in the accent.
+    Turning,
+    /// What's being done now, in a plan: the accent's dot.
+    Current,
+    /// Not begun, or left: a quiet dot.
+    Waiting,
+    /// What the card asks the person about: the attention colour's dot.
+    Asking,
+    Done,
+    Failed,
+}
+
+impl Mark {
+    /// A tool call's or a step's mark in the column before its words, every kind centred on
+    /// one line down the column (the ui-expert: the ✓ stood 6 px left of the dots).
+    pub fn draw(self, grid: &mut Grid, (x, y): (u16, u16), theme: &crate::theme::Theme) {
+        let base = theme.sidebar;
+        let size = crate::measures::WAIT_SPIN;
+        let at = f32::from(x);
+        match self {
+            Mark::Turning => grid.spinner(at + 0.45, y, size, theme.accent, base),
+            Mark::Current => grid.dot(at + 0.4, y, size, theme.accent, base),
+            Mark::Waiting => grid.dot(at + 0.4, y, size, theme.gutter.fg, base),
+            Mark::Asking => grid.dot(at + 0.4, y, size, theme.attention, base),
+            Mark::Done => grid.glyph(at + 0.22, y, Icon::Check, theme.git_added, "✓", base),
+            Mark::Failed => grid.glyph(at + 0.22, y, Icon::CircleX, theme.error, "✗", base),
+        }
+    }
+}
+
+pub fn panel(grid: &mut Grid, talk: Rect, tool: bool, theme: &crate::theme::Theme) {
+    let from = f32::from(talk.y);
+    let inset = if tool { -0.75 } else { 0. };
+    let block = Bounds::cells(
+        f32::from(talk.x) + inset,
+        from - 0.18,
+        f32::from(talk.w) - 2. * inset,
+        f32::from(talk.h) + 0.36,
+    );
+    let start = grid.painted_so_far();
+    let fill = if tool {
+        theme.quiet_button(theme.sidebar.bg)
+    } else {
+        theme.popup
+    };
+    grid.panel(block, 12, Some(fill), None);
+    grid.tag_since(
+        start,
+        cellix_render::RegionKind::Card,
+        block,
+        cellix_render::region::key(("acp", block, tool)),
+    );
+    if !tool {
+        let bar = Bounds::cells(
+            f32::from(talk.x),
+            from - 0.18,
+            0.14,
+            f32::from(talk.h) + 0.36,
+        );
+        grid.panel(bar, 0, Some(theme.accent), None);
+    }
+}

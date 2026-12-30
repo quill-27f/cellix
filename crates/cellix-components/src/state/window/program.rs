@@ -4,6 +4,7 @@
 //! server against the program's live modes; nothing it sends is predicted. The window places
 //! it (the side pane is claude-surfaces') and turns what it says into messages.
 
+mod conversation;
 use std::sync::Arc;
 
 use cellix_render::{Bitmap, Bounds, Grid, Paint, Pixels, Rect, Style};
@@ -113,6 +114,7 @@ pub struct ProgramPart {
     pub id: ObjectId,
     /// Lines scrolled back from its screen: 0 shows the screen.
     pub back: u32,
+    pub(super) conversation: conversation::Talk,
     /// Where a selection started and where it ends now, in the order made.
     selection: Option<(Place, Place)>,
     selecting: bool,
@@ -172,6 +174,17 @@ impl ProgramPart {
         let Some(prog) = replica.program(self.id) else {
             return;
         };
+        if let Some(chat) = &prog.head.conversation {
+            let name = replica
+                .shell
+                .programs
+                .iter()
+                .find(|t| t.id == self.id)
+                .map_or("agent", |tab| tab.name.as_str());
+            self.conversation
+                .draw(grid, look, area, focused, (name, chat), self.back);
+            return;
+        }
         let agent = (replica.shell.programs.iter())
             .find(|t| t.id == self.id)
             .is_some_and(drawn_as_agent);
@@ -317,6 +330,63 @@ impl ProgramPart {
             .any(|tab| tab.id == self.id && !tab.exited)
         {
             return said;
+        }
+        if replica
+            .program(self.id)
+            .is_some_and(|p| p.head.conversation.is_some())
+        {
+            if let Input::Mouse {
+                kind: MouseKind::Left,
+                x,
+                y,
+                ..
+            } = input
+                && self
+                    .conversation
+                    .stop
+                    .get()
+                    .is_some_and(|place| place.contains(*x as u16, *y as u16))
+                && replica
+                    .program(self.id)
+                    .and_then(|p| p.head.conversation.as_ref())
+                    .is_some_and(|chat| chat.can_stop)
+            {
+                return vec![Said::Act(Action::Key {
+                    key: Key::Esc,
+                    mods: Mods::default(),
+                })];
+            }
+            let up = match input {
+                Input::Mouse {
+                    kind: MouseKind::ScrollUp,
+                    steps,
+                    ..
+                } => Some((true, WHEEL_LINES * u32::from((*steps).max(1)))),
+                Input::Mouse {
+                    kind: MouseKind::ScrollDown,
+                    steps,
+                    ..
+                } => Some((false, WHEEL_LINES * u32::from((*steps).max(1)))),
+                Input::Key {
+                    key: Key::PageUp, ..
+                } => Some((true, 10)),
+                Input::Key {
+                    key: Key::PageDown, ..
+                } => Some((false, 10)),
+                _ => None,
+            };
+            if let Some((up, amount)) = up {
+                let max = self.conversation.max.get();
+                self.back = if up {
+                    self.back.saturating_add(amount).min(max)
+                } else {
+                    self.back.min(max).saturating_sub(amount)
+                };
+                return said;
+            }
+            if matches!(input, Input::Mouse { .. }) {
+                return said;
+            }
         }
         match input {
             Input::Key { key, mods, .. } => {

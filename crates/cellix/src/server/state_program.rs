@@ -48,11 +48,20 @@ impl Watched {
     }
 }
 
+fn program_head(session: &crate::dock::Session, conversations: bool) -> Head {
+    let mut head = session.program_head();
+    if conversations && let Some(tab) = &session.acp {
+        head.conversation = Some(Box::new(tab.conversation()));
+    }
+    head
+}
+
 /// The programs one state client watches.
 #[derive(Debug, Default)]
 pub(super) struct ProgramLink {
     /// Its client reads programs (1.30 and after).
     on: bool,
+    conversations: bool,
     watched: HashMap<ObjectId, Watched>,
     /// The size each program's area in its window last asked for, given it while this
     /// window sizes the programs.
@@ -132,10 +141,11 @@ fn size(row: &Row) -> usize {
 }
 
 impl ProgramLink {
-    pub fn new(on: bool, link: cellix_wire::Link) -> Self {
+    pub fn new(on: bool, conversations: bool, link: cellix_wire::Link) -> Self {
         let budget = picture_budget(link);
         Self {
             on,
+            conversations,
             bitmaps: ledger::Sent::with_budget(budget),
             budget,
             ..Self::default()
@@ -202,7 +212,7 @@ impl ProgramLink {
                 gone.push(*id);
                 continue;
             };
-            let head = session.program_head();
+            let head = program_head(session, self.conversations);
             let reach = numbered(&head);
             watched.sent.clear();
             // Its pictures go in the batch after, with their bitmaps before it.
@@ -242,7 +252,7 @@ impl ProgramLink {
                 out.push(Change::Gone(*id));
                 continue;
             };
-            let head = session.program_head();
+            let head = program_head(session, self.conversations);
             if watched.head.as_ref() != Some(&head) {
                 if watched.head.as_ref().is_none_or(|h| h.epoch != head.epoch) {
                     // The client lets go of all it held: the screen goes again, and it asks

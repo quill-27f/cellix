@@ -930,11 +930,7 @@ impl Route {
             {
                 return self.request_quit(app);
             }
-            Event::Key(key) => Some(Input::Key {
-                key: crate::client::key_out(key.key),
-                mods: crate::client::mods_out(key.mods),
-                repeat: false,
-            }),
+            Event::Key(key) => Some(crate::client::key_input(key)),
             Event::Paste(text) => {
                 let out = self.client.paste(&text, app.measure().as_ref());
                 self.out(out);
