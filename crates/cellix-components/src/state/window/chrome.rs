@@ -167,7 +167,7 @@ impl Chrome {
     pub fn draw_status(
         &self,
         look: Look,
-        (said, details): (&str, &[String]),
+        (said, details, attention): (&str, &[String], bool),
         (from, (to, edge)): (u16, (u16, f32)),
         y: u16,
         grid: &mut Grid,
@@ -177,6 +177,17 @@ impl Chrome {
             return;
         }
         let span = |words: &str| look.measure.width(words, STATUS_FONT).ceil() as u16;
+        let marked = attention && to - from > 2;
+        if marked {
+            grid.dot(
+                f32::from(from) + 0.1,
+                y,
+                crate::measures::WAIT_SPIN,
+                look.theme.attention,
+                status,
+            );
+        }
+        let from = from + if marked { 2 } else { 0 };
         let said_wide = if said.is_empty() {
             0
         } else {
@@ -204,7 +215,12 @@ impl Chrome {
         }
         if !said.is_empty() && from < end {
             let size = STATUS_FONT.size;
-            grid.label_at(f32::from(from), from, y, said, status, end, size);
+            let mut ink = status;
+            if attention {
+                ink.fg = look.theme.attention;
+            }
+            let x = f32::from(from) - if marked { 0.4 } else { 0.0 };
+            grid.label_at(x, from, y, said, ink, end, size);
         }
     }
 }

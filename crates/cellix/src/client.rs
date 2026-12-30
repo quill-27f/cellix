@@ -2285,6 +2285,11 @@ impl Remote {
         let count = crate::inbox::count(&rows);
         let showing = self.chrome.above.get();
         state::window::Foot {
+            waiting: self
+                .inbox
+                .iter()
+                .filter(|item| item.kind.needs_you())
+                .count(),
             bell: cellix_components::foot::Bell {
                 digits: (count > 0).then(|| count.to_string()),
                 lit: crate::inbox::bell_colour(&rows, &self.theme),

@@ -37,6 +37,7 @@ pub(super) struct Route {
     /// Compass, as the last summary on this link said, kept apart from `CellixView::summary`,
     /// which is handed on: only a change opens or closes the window's page.
     compass: Option<bool>,
+    waiting: usize,
 }
 
 /// What a measure is made for: the cell's width, row and line in pixels, and the family.
@@ -82,6 +83,7 @@ impl CellixView {
         self.route.kept = kept.zip(minor);
         self.route.dirty = false;
         self.route.compass = None;
+        self.route.waiting = 0;
     }
 
     /// Whether the window draws from the workspace's data.
@@ -245,6 +247,22 @@ impl CellixView {
         }
     }
 
+    /// Keep the workspace count after Desktop takes the summary for its own bell.
+    pub(super) fn state_waiting(&mut self, summary: &cellix_wire::Summary) {
+        let waiting = summary
+            .inbox
+            .iter()
+            .filter(|row| {
+                cellix_components::want::Want::of_row(&format!("{:?}", row.kind), Some(&row.key))
+                    .needs_you()
+            })
+            .count();
+        if self.route.waiting != waiting {
+            self.route.waiting = waiting;
+            self.route.dirty = true;
+        }
+    }
+
     /// Whether the person closed the window's Compass page since the last summary, which still
     /// says it's open. It stays closed till a summary says anew that it's open, so what asks
     /// for it meanwhile goes on waiting, and one that says it went, read on its own, is no
@@ -319,6 +337,7 @@ impl CellixView {
             return;
         }
         client.window.theme = theme;
+        client.window.foot.waiting = self.route.waiting;
         let mut grid = Grid::new(1, 1, cellix_render::Style::default());
         client.draw(&mut grid, measure);
         // Its pictures' pixels, sent once as bitmaps, as a frame's are.

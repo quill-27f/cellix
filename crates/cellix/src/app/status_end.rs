@@ -69,6 +69,7 @@ impl App {
             Tab::Machine => cellix_wire::AboveTab::Machine,
         });
         cellix_components::state::window::Foot {
+            waiting: self.needing_you(),
             bell: self.bell_shown(),
             first,
             quit: self.quit_button().is_some(),

@@ -1379,6 +1379,10 @@ impl Window {
             said.clear();
             details.clear();
         }
+        let attention = said.is_empty() && self.foot.waiting > 0 && !inspecting;
+        if attention {
+            said = format!("An agent needs you ({})", self.foot.waiting);
+        }
         // As the frame route's foot: the branch and the count of problems at its start, and
         // Workspaces, Compass, the bell, Settings and Quit at its end, by the same pixels.
         let y = layout.status.y;
@@ -1390,7 +1394,7 @@ impl Window {
         );
         let first = grid.painted_so_far();
         let from = self.draw_foot_start(look, replica, (y, to.0), grid);
-        (self.chrome).draw_status(look, (&said, &details), (from, to), y, grid);
+        (self.chrome).draw_status(look, (&said, &details, attention), (from, to), y, grid);
         self.draw_foot_end(look, replica, y, grid);
         self.foot_paint = (first, grid.painted_so_far());
         // Time behind a menu, another page or a question never counts towards

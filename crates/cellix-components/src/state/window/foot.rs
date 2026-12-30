@@ -18,6 +18,8 @@ use crate::state::replica::Replica;
 /// What a state window's client tells it of its foot.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Foot {
+    /// Requests still waiting in this workspace alone, independent of the shared bell.
+    pub waiting: usize,
     /// What the bell shows.
     pub bell: Bell,
     /// The first of what waits: its words, the workspace it's in, and whether that's this

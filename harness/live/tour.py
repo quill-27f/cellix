@@ -4875,6 +4875,8 @@ def bar_counts(scratch):
     path = {"PATH": f"{tools}:{os.environ['PATH']}"}
     asks = {**path, "CELLIX_TOUR_ASKS": "1"}
     for look, light in [("", {}), ("-light", {"background": "eff1f5"})]:
+        shoot(f"148-state-bar-one-needs-you{look}", [*one, *file, ["until", "An agent needs you (1)"]],
+              CODE_FILE, env={**asks, "CELLIX_STATE": "on"}, size="150x44", **light)
         shoot(f"148-bar-none-needs-you{look}", [*one, *file], CODE_FILE, env=path, size="150x44", **light)
         shoot(f"148-bar-one-needs-you{look}", [*ask, *file, ["until-painted", "An agent needs you (1)"]],
               CODE_FILE, env=asks, size="150x44", **light)

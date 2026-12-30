@@ -10,6 +10,8 @@ pub(super) const WAIT_FOR_PICTURE: &str = "Wait for the picture before sending t
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Target {
+    /// An empty workspace can keep uploaded bytes. It has nowhere to insert a path.
+    Workspace,
     Program(ObjectId),
     Comment {
         draft: u64,
@@ -90,6 +92,9 @@ impl Window {
         {
             return None;
         }
+        if self.active().is_none() && replica.shell.tabs.is_empty() {
+            return Some(Target::Workspace);
+        }
         let id = self.active()?;
         let view = self.panes[self.focus].view();
         Some(Target::Document {
@@ -142,6 +147,11 @@ impl Window {
             self.said = Some("Choose a file or terminal before pasting files".into());
             return Vec::new();
         };
+        if target == Target::Workspace
+            && let Paste::Paths(paths) = paste
+        {
+            return self.paste(replica, &joined(&paths), measure);
+        }
         self.paste_at(replica, target, paste)
     }
 
@@ -279,6 +289,7 @@ impl Window {
             return Vec::new();
         }
         match target {
+            Target::Workspace => Vec::new(),
             Target::Comment { .. } => unreachable!("attachments use upload"),
             Target::Program(id) => self.act_on(replica, id, Action::Paste(text)),
             Target::Document { .. } => {
@@ -414,6 +425,11 @@ impl Window {
         } = self.pastes.waiting.remove(index);
         if paths.is_empty() && (warning.is_some() || literal.is_none()) {
             self.said = warning;
+            return Vec::new();
+        }
+        if target == Target::Workspace {
+            // An editor or terminal opened during the transfer never inherits the paste.
+            self.said = warning.or_else(|| Some("Saved to .cellix/pasted".into()));
             return Vec::new();
         }
         if !matches!(target, Target::Program(_)) && self.paste_target(replica) != Some(target) {

@@ -5294,6 +5294,62 @@ fn go_to_line_asks_in_the_frames_box_and_moves_the_caret() {
     assert!(f.acts().is_empty(), "nothing sent");
 }
 
+#[test]
+fn an_empty_state_workspace_keeps_the_picture_without_pasting_into_a_later_tab() {
+    use cellix_wire::{Paste, Picture};
+    let mut f = fixture("do not change me");
+    f.replica.minor = cellix_wire::STORE_PASTE_SINCE;
+    let tabs = std::mem::take(&mut f.replica.shell.tabs);
+    f.window.panes[f.window.focus].doc = None;
+    let paste = Paste::Picture(Picture {
+        mime: "image/png".into(),
+        bytes: vec![1, 2, 3],
+    });
+    let sent = f
+        .window
+        .paste_data(&mut f.replica, paste.clone(), &CellMeasure);
+    let [
+        Out::Send(ClientMsg::StorePaste {
+            number,
+            paste: bytes,
+        }),
+    ] = sent.as_slice()
+    else {
+        panic!("one upload")
+    };
+    assert_eq!(bytes, &paste);
+    f.replica.shell.tabs = tabs;
+    f.window.panes[f.window.focus].doc = Some(A);
+    let out = f
+        .window
+        .stored_paste(&mut f.replica, *number, vec!["/tmp/test.png".into()], None);
+    assert!(out.is_empty());
+    f.draw();
+    assert!(f.grid.text().contains("do not change me"));
+    assert!(
+        f.grid.text().contains(".cellix/pasted"),
+        "{}",
+        f.grid.text()
+    );
+}
+
+#[test]
+fn the_state_workspace_bar_counts_its_own_requests_even_with_other_bell_items() {
+    let mut f = with_foot();
+    f.window.foot.waiting = 1;
+    f.draw();
+    let y = f.grid.height() - 1;
+    let foot = f.grid.row_text(y);
+    let at = foot.find("An agent needs you (1)").expect("local request");
+    let x = foot[..at].chars().count() as u16;
+    assert_eq!(f.grid.cell(x, y).style.fg, f.window.theme.attention);
+    assert_eq!(f.grid.cell(x - 2, y).style.fg, f.window.theme.attention);
+    f.window.foot.waiting = 0;
+    f.draw();
+    assert!(!f.grid.text().contains("needs you"));
+    assert_eq!(f.window.foot.bell.digits.as_deref(), Some("2"));
+}
+
 /// A state window's foot as its client sets it: framed, with Quit, and a bell counting two
 /// things that wait in another workspace (#153).
 fn with_foot() -> Fixture {
@@ -5304,6 +5360,7 @@ fn with_foot() -> Fixture {
     f.replica.shell.problems = (1, 2);
     let theme = f.window.theme;
     f.window.foot = Foot {
+        waiting: 0,
         bell: crate::foot::Bell {
             digits: Some("2".into()),
             lit: Some(theme.attention),

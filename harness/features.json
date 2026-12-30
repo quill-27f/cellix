@@ -28980,5 +28980,19 @@
     "title": "One pass locates the hunks in the partial index and respects the last Keep after a later edit (#258)",
     "test": "all_hunk_positions_follow_the_partial_index_and_the_previous_keep",
     "passes": true
+  },
+  {
+    "id": "state-workspace-paste",
+    "milestone": 17,
+    "title": "An empty workspace keeps the picture without inserting its path into a tab opened during the transfer (#469)",
+    "test": "an_empty_state_workspace_keeps_the_picture_without_pasting_into_a_later_tab",
+    "passes": true
+  },
+  {
+    "id": "state-workspace-attention",
+    "milestone": 17,
+    "title": "The state status bar shows local requests in amber and clears them independently of the shared bell (#469)",
+    "test": "the_state_workspace_bar_counts_its_own_requests_even_with_other_bell_items",
+    "passes": true
   }
 ]

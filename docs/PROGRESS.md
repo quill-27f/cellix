@@ -11302,3 +11302,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - The state connection keeps the reading it sent. A write to the view, another proposal version or a press invalidates it. Presses still check fresh rows. One reading now shares the line starts for labels and finds all staged hunks in one pass through the index. Rows and colors that exceed the remaining bytes wait.
 - 276 existing focused tests and Clippy passed. Three new tests cover ten watches of a hundred hunks followed by an edit and close, a batch one byte short, and the partial index after a Keep and another edit. No layout or input changes.
 - Windows compilation and verification passed for #222 (4,106 features). Run both here. Next is #134, starting with the failures in the state audit. The default has not switched.
+
+## 2026-12-30 · Restore Desktop state paste and the waiting agent count (#469)
+
+- Reproduced both Desktop state failures. The empty workspace now keeps copied pictures and files in .cellix/pasted. It cannot deliver their paths to a tab opened later. Desktop retains the local waiting count after handing its summary to the bell. The terminal uses its workspace inbox. Both display the same amber dot and count.
+- Both original tests and both new component tests passed. Desktop state passed 440 with three ignored before the amber styling. Reviewed eight captures across both tiers after correcting the initial muted count. Air passed. Run Desktop state on this tree too.
+- Windows compilation and verification passed for #258 (4,109 features). The 41 original children of #134 are done. Added #469–472 to track what the full state audit uncovered and keep the parent open through the switch. Next is #470.
