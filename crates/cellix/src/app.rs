@@ -120,6 +120,7 @@ mod serving;
 pub(crate) mod settings_state;
 mod setup_ui;
 mod side;
+pub(crate) mod source_state;
 pub(crate) mod start;
 mod state;
 pub(crate) use state::{Behalf, Over};
@@ -5055,10 +5056,8 @@ impl App {
         {
             self.sync_result = None;
             self.source.busy = None;
-            match result {
-                Ok(done) => self.say(done),
-                Err(why) => self.say(format!("Git refused: {why}")),
-            }
+            self.source.sync_status = result.unwrap_or_else(|why| format!("Git refused: {why}"));
+            self.say(self.source.sync_status.clone());
             self.source.refresh(self.workspace.root());
             changed = true;
         }
@@ -5402,6 +5401,28 @@ impl App {
         }
     }
 
+    fn source_discard_question(
+        entry: &cellix_review::Entry,
+        asked: cellix_review::Discard,
+    ) -> Confirm {
+        let name = entry.path.display().to_string();
+        let title = format!("Discard changes to {name}?");
+        let detail = if asked.deletes() {
+            "This file isn't in git, so it will be deleted.".to_string()
+        } else {
+            "This can't be undone.".to_string()
+        };
+        Confirm {
+            title,
+            detail,
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Discard", Choice::DiscardFile(asked)),
+            ],
+            selected: 0,
+        }
+    }
+
     fn click_source(&mut self, mouse: MouseEvent) {
         let (x, y) = (mouse.x, mouse.y);
         let Some(area) = self.sidebar_area() else {
@@ -5453,22 +5474,7 @@ impl App {
                         return;
                     }
                 };
-                let name = entry.path.display().to_string();
-                let title = format!("Discard changes to {name}?");
-                let detail = if asked.deletes() {
-                    "This file isn't in git, so it will be deleted.".to_string()
-                } else {
-                    "This can't be undone.".to_string()
-                };
-                self.put_question(Confirm {
-                    title,
-                    detail,
-                    buttons: vec![
-                        ("Cancel", Choice::Cancel),
-                        ("Discard", Choice::DiscardFile(asked)),
-                    ],
-                    selected: 0,
-                });
+                self.put_question(Self::source_discard_question(&entry, asked));
                 return;
             }
             Some(SourceHit::Stage(files)) => cellix_review::stage(&root, &files),

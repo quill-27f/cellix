@@ -12,6 +12,8 @@ use cellix_wire::{Input, MouseKind};
 use super::{Out, Window};
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Prompt {
+    Commit(u64),
+    Stash(u64, cellix_wire::source::Keep),
     Line,
     Remote,
 }
@@ -54,6 +56,31 @@ impl Window {
                     let action = *prompt;
                     self.prompt = None;
                     match action {
+                        Prompt::Commit(offer) => {
+                            if typed.is_empty() {
+                                return vec![];
+                            }
+                            self.source.review_draft = typed.clone();
+                            let out = self.act_on(
+                                replica,
+                                cellix_wire::state::SHELL,
+                                cellix_wire::state::Action::ReviewCommit {
+                                    offer,
+                                    message: typed,
+                                },
+                            );
+                            self.source.review_commit = Some(self.serial);
+                            return out;
+                        }
+                        Prompt::Stash(revision, kind) => {
+                            return self.send_source(
+                                revision,
+                                cellix_wire::source::Press::Stash {
+                                    kind,
+                                    message: typed,
+                                },
+                            );
+                        }
                         Prompt::Line => self.go_to_line(replica, &typed),
                         Prompt::Remote => {
                             return self
@@ -124,6 +151,8 @@ impl Window {
         let theme = &self.theme;
         let (area, line) = palette::prompt_area(screen);
         let label = match prompt {
+            Prompt::Commit(_) => "Commit message",
+            Prompt::Stash(..) => "Stash message (optional)",
             Prompt::Line => ASKED,
             Prompt::Remote if area.w >= 41 => "Link to the doc  ·  Enter to continue",
             Prompt::Remote => "Link to the doc",

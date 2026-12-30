@@ -598,6 +598,10 @@ impl Pane {
         }
     }
 
+    pub(super) fn code_area(&self) -> (Rect, u16) {
+        (self.area, self.text_left.saturating_sub(self.area.x))
+    }
+
     /// The place in the text at a cell of its area, as last drawn.
     pub fn place_at(&self, x: u16, y: u16) -> Option<Place> {
         if !self.area.contains(x, y) || x < self.text_left || x >= self.text_right {

@@ -28,6 +28,9 @@ struct Read {
 /// staged, as git's tree or why git can't write one, and each unstaged file's content.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Listed {
+    head: Option<String>,
+    branch: Option<String>,
+    conflicts: Vec<Option<String>>,
     pub staged: Result<String, String>,
     pub files: Vec<(PathBuf, Option<String>)>,
 }
@@ -36,6 +39,9 @@ impl Default for Listed {
     /// Nothing read yet: Commit waits for a read rather than take what's staged now.
     fn default() -> Self {
         Listed {
+            head: None,
+            branch: None,
+            conflicts: Vec::new(),
             staged: Err("Still reading what changed: Commit again in a moment".to_string()),
             files: Vec::new(),
         }
@@ -45,6 +51,8 @@ impl Default for Listed {
 /// The list's entries and what they were read from. What's staged is read first, so where
 /// something is staged meanwhile the two differ and Commit refuses, never the other way.
 fn read_listed(root: &Path) -> (Vec<Entry>, Listed) {
+    let head = cellix_review::head(root);
+    let branch = cellix_review::current_branch(root);
     let staged = cellix_review::staged_tree_or_why(root);
     let entries = status_entries(root);
     let paths: Vec<PathBuf> = (entries.iter())
@@ -53,11 +61,30 @@ fn read_listed(root: &Path) -> (Vec<Entry>, Listed) {
         .collect();
     let contents = cellix_review::contents(root, &paths);
     let files = paths.into_iter().zip(contents).collect();
-    (entries, Listed { staged, files })
+    let conflicts = cellix_review::contents(
+        root,
+        &entries
+            .iter()
+            .filter(|e| e.carried && e.is_conflicted())
+            .map(|e| e.path.clone())
+            .collect::<Vec<_>>(),
+    );
+    (
+        entries,
+        Listed {
+            staged,
+            files,
+            head,
+            branch,
+            conflicts,
+        },
+    )
 }
 
 #[derive(Default)]
 pub struct Source {
+    pub version: u64,
+    pub sync_status: String,
     panel: cellix_components::source::Source,
     pub listed: Option<Listed>,
     reading: Option<Receiver<Read>>,
@@ -76,6 +103,18 @@ impl std::ops::DerefMut for Source {
 }
 
 impl Source {
+    pub fn same_head(&self, root: &Path) -> bool {
+        self.listed.as_ref().is_some_and(|l| {
+            l.head == cellix_review::head(root) && l.branch == cellix_review::current_branch(root)
+        })
+    }
+    pub fn still_listed(&self, root: &Path) -> bool {
+        let (entries, listed) = read_listed(root);
+        self.entries == entries
+            && self.listed.as_ref() == Some(&listed)
+            && self.underway == underway(root)
+    }
+
     /// Reads the state of the repository, away from the screen.
     pub fn refresh(&mut self, root: &Path) {
         if self.reading.is_some() {
@@ -114,6 +153,7 @@ impl Source {
     /// Reads the list now, on this thread, with what it was read from.
     pub fn read_list_now(&mut self, root: &Path) {
         let (entries, listed) = read_listed(root);
+        self.version += 1;
         self.entries = entries;
         self.listed = Some(listed);
     }
@@ -130,12 +170,16 @@ impl Source {
             return false;
         };
         self.reading = None;
-        let changed = self.entries != read.entries
+        let changed = self.listed.as_ref() != Some(&read.listed)
+            || self.entries != read.entries
             || self.remote != read.remote
             || self.underway != read.underway
             || self.stashes != read.stashes
             || self.settled != read.settled
             || self.graph.commits != read.commits;
+        if changed {
+            self.version += 1;
+        }
         if self.graph.commits != read.commits {
             let open = self.graph.open.take();
             self.graph = Graph::new(read.commits);

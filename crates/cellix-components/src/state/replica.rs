@@ -611,6 +611,9 @@ pub struct Applied {
     pub tasks: Option<cellix_wire::state::TaskList>,
     pub recent: Option<cellix_wire::state::RecentList>,
     pub todos: Option<cellix_wire::review::todos::Patch>,
+    pub source: Option<Box<cellix_wire::source::List>>,
+    pub committed: Option<u64>,
+    pub commit_prompt: Option<u64>,
     pub outline: Option<cellix_wire::state::OutlineList>,
     pub todo_links: Vec<(u32, cellix_wire::review::todos::CommentLink)>,
     pub todo_given: Option<(u64, String)>,
@@ -1217,6 +1220,17 @@ impl Replica {
                 Change::ProjectTasks(list) => applied.tasks = Some(list),
                 Change::Recent(list) => applied.recent = Some(list),
                 Change::Todos(patch) => applied.todos = Some(patch),
+                Change::Source(list) => {
+                    if applied.source.is_some() || list.cost().is_none() {
+                        return Err(bad(
+                            cellix_wire::state::SHELL,
+                            "Invalid Source Control list",
+                        ));
+                    }
+                    applied.source = Some(list);
+                }
+                Change::CommitPrompt(serial) => applied.commit_prompt = Some(serial),
+                Change::SourceCommitted(serial) => applied.committed = Some(serial),
                 Change::Outline(list) => applied.outline = Some(list),
                 Change::TodoLinks(links) => applied.todo_links = links,
                 Change::TodoGiven(serial, note) => applied.todo_given = Some((serial, note)),

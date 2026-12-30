@@ -14,7 +14,7 @@ const VIEWS: [(Icon, Command); 7] = [
     (Icon::Files, Command::ToggleSidebar),
     (Icon::Search, Command::FindInProject),
     (Icon::Outline, Command::ShowOutline),
-    (Icon::Git, Command::OpenDiff),
+    (Icon::Git, Command::ShowSourceControl),
     (Icon::Layers, Command::ListAgents),
     (Icon::ListTodo, Command::ShowTodos),
     (Icon::Compass, Command::ShowCompass),
@@ -24,7 +24,7 @@ fn available(replica: &Replica, command: Command) -> bool {
     match command {
         Command::FindInProject => replica.minor >= PROJECT_SEARCH_SINCE,
         Command::ShowOutline => replica.minor >= OUTLINE_SINCE,
-        Command::OpenDiff => replica.minor >= REVIEW_SINCE,
+        Command::ShowSourceControl => replica.minor >= REVIEW_SINCE,
         Command::ShowTodos => replica.minor >= TODOS_SINCE,
         Command::ShowCompass => replica.compass.is_some(),
         _ => true,
@@ -77,6 +77,8 @@ impl Window {
         }
         let current = if self.compass.is_open() {
             Command::ShowCompass
+        } else if self.source.shown {
+            Command::ShowSourceControl
         } else if self.todos.shown {
             Command::ShowTodos
         } else if self.outline.shown {
@@ -190,12 +192,18 @@ impl Window {
         measure: &dyn Measure,
     ) -> Vec<Out> {
         let command = VIEWS[index].1;
+        if command == Command::ShowSourceControl && replica.minor < cellix_wire::source::SINCE {
+            return self
+                .command(replica, Command::OpenDiff, measure)
+                .unwrap_or_default();
+        }
         if !available(replica, command) {
             return Vec::new();
         }
         if command == Command::ToggleSidebar
-            && (self.outline.shown || self.todos.shown || self.project.shown)
+            && (self.source.shown || self.outline.shown || self.todos.shown || self.project.shown)
         {
+            self.source.shown = false;
             self.outline.shown = false;
             self.todos.shown = false;
             self.project.shown = false;

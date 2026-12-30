@@ -172,6 +172,7 @@ pub(super) struct Link {
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
+    source: Option<Box<crate::app::source_state::Subscription>>,
     outline: Option<Box<crate::app::outline::Subscription>>,
     quick: Option<crate::app::quick::Picker>,
     definitions: bool,
@@ -610,6 +611,7 @@ impl Link {
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
         }
+        new.source = (minor >= cellix_wire::source::SINCE).then(Box::default);
         new.outline = (minor >= cellix_wire::state::OUTLINE_SINCE).then(Box::default);
         new.quick = (minor >= cellix_wire::state::QUICK_SINCE).then(Default::default);
         new.project =
@@ -686,6 +688,7 @@ impl Link {
             step_problem: false,
             multiple: None,
             project: None,
+            source: None,
             outline: None,
             quick: None,
             definitions: false,
@@ -993,6 +996,9 @@ impl Link {
     }
 
     pub fn request_outline(&mut self, app: &mut App) {
+        if let Some(s) = &mut self.source {
+            s.request(app);
+        }
         if let Some(outline) = &mut self.outline {
             outline.request(app);
         }
@@ -1061,6 +1067,9 @@ impl Link {
     }
 
     pub fn resync(&mut self) {
+        if let Some(s) = &mut self.source {
+            s.reset();
+        }
         if let Some(outline) = &mut self.outline {
             outline.watch(SHELL);
         }
@@ -1166,6 +1175,7 @@ impl Link {
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
             || self.review.owed()
+            || self.source.as_ref().is_some_and(|s| s.owed())
             || self.quick.as_ref().is_some_and(|q| q.walking())
             || self.project.as_ref().is_some_and(project::Search::waiting);
         (out, owed)
@@ -1374,6 +1384,12 @@ impl Link {
             &mut shared.asking,
             Instant::now(),
         ));
+        if let Some(s) = &mut self.source {
+            changes.extend(s.change(app, &mut budget));
+            if let Some(done) = s.sync_result(app) {
+                self.tell(done);
+            }
+        }
         changes.extend(self.programs.changes(app, &mut budget));
         changes.extend(self.symbols_came(app));
         if let Some(owed) = &self.definition_owed
@@ -1572,7 +1588,7 @@ impl Link {
             }
             Action::Save => app.state_save(id).map_err(|why| (Outcome::Rejected, why)),
             Action::ReviewFile { list, index }
-                if self.review.lists && self.shows.over() == Some(Over::Review) =>
+                if self.review.lists && matches!(self.shows.over(), Some(Over::Review)) =>
             {
                 self.review
                     .select(app, id, act.revision, list, index)
@@ -1735,6 +1751,15 @@ impl Link {
                 .state_answer(id, index, Stood::SentAt(self.tree.sent(id)))
                 .map_err(|why| (Outcome::Rejected, why)),
             // Timed by the window's own clock, as it read the key or press (1.35).
+            Action::AnswerSeen { index, ms }
+                if self.source.as_ref().is_some_and(|s| s.asked(id)) =>
+            {
+                self.source
+                    .as_mut()
+                    .unwrap()
+                    .answer(app, index, ms, &mut self.programs.pending)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::AnswerSeen { index, ms }
                 if self.tasks.as_ref().is_some_and(|t| t.asked(id)) =>
             {
@@ -2038,6 +2063,57 @@ impl Link {
                     .map(|opened| self.programs.pending.extend(opened))
                     .map_err(|why| (Outcome::Rejected, why))
             }
+            Action::Conflict { start, choice }
+                if self.source.is_some()
+                    && self.watched.contains_key(&id)
+                    && self.shows.over().is_none()
+                    && app.state_question().is_none() =>
+            {
+                app.state_conflict(id, act.revision, start, choice)
+                    .map_err(|why| (Outcome::Conflict, why))
+            }
+            Action::WatchSource { rows } if self.source.is_some() && id == SHELL => self
+                .source
+                .as_mut()
+                .unwrap()
+                .watch(app, act.serial, rows)
+                .map_err(|why| (Outcome::Rejected, why)),
+            Action::AskCommit | Action::ReviewCommit { .. }
+                if self.source.is_some()
+                    && id == SHELL
+                    && self.shows.over() == Some(Over::Review) =>
+            {
+                let answer = match act.action {
+                    Action::ReviewCommit { offer, message } => Some((offer, message)),
+                    _ => None,
+                };
+                self.source
+                    .as_mut()
+                    .unwrap()
+                    .review_commit(app, act.serial, answer)
+                    .map(|change| self.programs.pending.push(change))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Source(press)
+                if self.source.is_some()
+                    && id == SHELL
+                    && matches!(self.shows.over(), None | Some(Over::Review)) =>
+            {
+                let before = app.take_said();
+                let result =
+                    self.source
+                        .as_mut()
+                        .unwrap()
+                        .press(app, act.revision, press, act.serial);
+                let said = app.take_said();
+                app.say(before);
+                if !said.is_empty() {
+                    self.tell(said);
+                }
+                result
+                    .map(|change| self.programs.pending.extend(change))
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
             Action::WatchOutline if self.outline.is_some() => {
                 self.outline.as_mut().unwrap().watch(id);
                 Ok(())
@@ -2221,6 +2297,11 @@ impl Link {
             | Action::AddComment(_)
             | Action::Rewrite { .. }
             | Action::Carets { .. }
+            | Action::Conflict { .. }
+            | Action::AskCommit
+            | Action::ReviewCommit { .. }
+            | Action::Source(_)
+            | Action::WatchSource { .. }
             | Action::WatchOutline
             | Action::PickHeading { .. }
             | Action::Quick(_)

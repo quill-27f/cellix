@@ -161,6 +161,76 @@ pub struct Source {
 }
 
 impl Source {
+    /// The identity of the row under a control, never its displayed (possibly
+    /// clipped or lossy) name. The server resolves it against this revision.
+    pub(crate) fn indices(&self, area: Rect, y: u16) -> Option<usize> {
+        let lines = self.lines();
+        match lines.get(self.line_at(&lines, usize::from(y.checked_sub(area.y)?)))? {
+            Line::Change(i, _) | Line::Stash(i) | Line::CommitFile(_, i) => Some(*i),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn offset(&self) -> usize {
+        self.top
+    }
+
+    /// Keep a file, stash or commit at the same place across a new read.
+    /// This list has no automatic tail following.
+    pub(crate) fn replace_list(&mut self, list: cellix_wire::source::List) {
+        let before = self.lines();
+        let at = Self::pinned(&before) + self.top;
+        let old = std::mem::take(self);
+        *self = Self {
+            entries: list.entries,
+            remote: list.remote,
+            settled: list.settled,
+            underway: list.underway,
+            stashes: list.stashes,
+            graph: Graph::new(list.commits),
+            busy: list.busy.as_deref().and_then(|b| {
+                ["Pushing…", "Pulling…", "Syncing…", "Publishing…"]
+                    .into_iter()
+                    .find(|s| *s == b)
+            }),
+            stashes_folded: old.stashes_folded,
+            graph_folded: old.graph_folded,
+            graph_wanted: old.graph_wanted,
+            focused: old.focused,
+            message: old.message,
+            ..Self::default()
+        };
+        self.graph.open = list.open;
+        let now = self.lines();
+        let pinned = Self::pinned(&now);
+        self.top = old.top.min(now.len().saturating_sub(pinned + 1));
+        if self.graph_wanted {
+            self.show_graph();
+        } else if old.top > 0
+            && let Some(anchor) = before.get(at)
+        {
+            let same = |line: &Line| match (anchor, line) {
+                (Line::Change(i, a), Line::Change(j, b)) => {
+                    a == b && old.entries[*i].path == self.entries[*j].path
+                }
+                (Line::Commit(i), Line::Commit(j)) => {
+                    old.graph.commits[*i].hash == self.graph.commits[*j].hash
+                }
+                (Line::Stash(i), Line::Stash(j)) => old.stashes[*i].hash == self.stashes[*j].hash,
+                (Line::CommitFile(i, a), Line::CommitFile(j, b)) => {
+                    a == b && old.graph.commits[*i].hash == self.graph.commits[*j].hash
+                }
+                (Line::Heading(a, _), Line::Heading(b, _)) => a == b,
+                (Line::GraphHeading, Line::GraphHeading)
+                | (Line::StashHeading(_), Line::StashHeading(_)) => true,
+                _ => false,
+            };
+            if let Some(top) = now[pinned..].iter().position(same) {
+                self.top = top;
+            }
+        }
+    }
+
     /// Files that still hold conflicts.
     pub fn conflicted(&self) -> Vec<PathBuf> {
         let conflicted = self.entries.iter().filter(|e| e.is_conflicted());
@@ -185,7 +255,9 @@ impl Source {
     }
 
     pub fn scroll_by(&mut self, delta: isize) {
-        self.top = self.top.saturating_add_signed(delta);
+        let lines = self.lines();
+        let max = lines.len().saturating_sub(Self::pinned(&lines) + 1);
+        self.top = self.top.saturating_add_signed(delta).min(max);
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -299,7 +371,13 @@ impl Source {
             let x = end + crate::measures::BUTTON_GAP;
             Rect::new(x, y, wide(REVIEW), 1)
         });
-        let review = review.filter(|r| r.right() <= left + width);
+        // Keep the only Push/Pull control reachable in a narrow sidebar.
+        let review = review.filter(|r| {
+            let reserve = self
+                .sync_label()
+                .map_or(0, |label| wide(&label) + crate::measures::BUTTON_GAP);
+            r.right() + reserve <= left + width
+        });
         if let Some(review) = review {
             end = review.right();
         }

@@ -7311,6 +7311,16 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   and otherwise asks for a taller window. Pressing the hint may enlarge
   the pane but can never answer. A tip covering a request stops its read
   timer just like any other overlay.
+- **Source Control and History on wire 1.107.** A window watches one complete
+  list of changes, stashes and commits. The server replaces it as a unit so
+  Commit All can never act on an omitted part of a list. Above 4,096 entries
+  or 384 KiB the window shows a warning and offers no actions. Each press
+  names a row in the revision presented. The server keeps Git's original
+  paths and checks the target again. The window owns the commit message,
+  scroll position and folds. Each confirmation belongs to the window that
+  asked. Conflict cards use complete blocks of the document's held lines.
+  A choice names the document revision and starting line and makes one undo
+  step. Earlier state windows still open Review from the Git icon.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

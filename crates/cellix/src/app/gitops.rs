@@ -125,15 +125,7 @@ impl App {
                     .into_iter()
                     .find(|s| s.hash == hash)
                     .map_or_else(String::new, |s| s.title().to_string());
-                self.put_question(Confirm {
-                    title: format!("Drop the stash \u{201c}{title}\u{201d}?"),
-                    detail: "Its changes will be gone.".to_string(),
-                    buttons: vec![
-                        ("Cancel", Choice::Cancel),
-                        ("Drop", Choice::Git(GitChoice::DropStash(hash))),
-                    ],
-                    selected: 0,
-                });
+                self.put_question(Self::drop_question(hash, &title));
                 return;
             }
         };
@@ -493,13 +485,29 @@ impl App {
             self.say("No merge or rebase is under way");
             return;
         };
+        self.put_question(Self::abort_question(&underway));
+    }
+
+    pub(super) fn drop_question(hash: String, title: &str) -> Confirm {
+        Confirm {
+            title: format!("Drop the stash \u{201c}{title}\u{201d}?"),
+            detail: "Its changes will be gone.".to_string(),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Drop", Choice::Git(GitChoice::DropStash(hash))),
+            ],
+            selected: 0,
+        }
+    }
+
+    pub(super) fn abort_question(underway: &conflict::Underway) -> Confirm {
         let what = match underway.operation {
             Operation::Merge => "merge",
             Operation::Rebase => "rebase",
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
         };
-        self.put_question(Confirm {
+        Confirm {
             title: format!("Abandon the {what} of {}?", underway.incoming),
             detail: "Files go back to how they were before it, conflicts you settled too."
                 .to_string(),
@@ -508,7 +516,7 @@ impl App {
                 ("Abandon", Choice::Git(GitChoice::Abort(underway.operation))),
             ],
             selected: 0,
-        });
+        }
     }
 
     /// Commits a merge, or goes on with a rebase, cherry-pick or revert. Returns false when

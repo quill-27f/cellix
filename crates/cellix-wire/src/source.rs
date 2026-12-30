@@ -258,6 +258,85 @@ pub struct Remote {
     pub can_publish: bool,
 }
 
+pub const SINCE: u16 = 107;
+pub const MOST_ROWS: usize = 4096;
+pub const MOST_BYTES: usize = 384 * 1024;
+pub const MOST_MESSAGE: usize = 64 * 1024;
+
+/// A complete, bounded list, like Outline. Commit All must never silently
+/// include rows outside the list. An oversized list has no active controls.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct List {
+    pub generation: u64,
+    pub revision: u64,
+    pub entries: Vec<Entry>,
+    pub settled: Vec<PathBuf>,
+    pub remote: Remote,
+    pub busy: Option<String>,
+    pub underway: Option<Underway>,
+    pub stashes: Vec<Stash>,
+    pub commits: Vec<Commit>,
+    pub open: Option<(String, Vec<crate::review::Change>)>,
+    pub too_large: bool,
+}
+
+impl List {
+    pub fn cost(&self) -> Option<usize> {
+        let files = self.open.as_ref().map_or(0, |(_, files)| files.len());
+        let count = files + self.entries.len() + self.commits.len() + self.stashes.len();
+        if self.revision == 0
+            || self.generation == 0
+            || count > MOST_ROWS
+            || self.commits.len() > 100
+            || self.settled.len() > self.entries.len()
+            || self
+                .commits
+                .iter()
+                .any(|c| c.parents.len() > 64 || c.refs.len() > 256)
+            || self.too_large && count != 0
+            || self
+                .open
+                .as_ref()
+                .is_some_and(|(hash, _)| !self.commits.iter().any(|c| c.hash == *hash))
+        {
+            return None;
+        }
+        let bytes = crate::encode(self).ok()?.len() + 64;
+        (bytes <= MOST_BYTES).then_some(bytes)
+    }
+}
+
+/// Names a row in the revision this window presented. No client-supplied
+/// path, branch name or commit hash ever goes to Git.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Press {
+    Stage(u32),
+    Unstage(u32),
+    StageAll,
+    UnstageAll,
+    Discard(u32),
+    Open(u32),
+    Resolve(u32),
+    Commit(String),
+    Review,
+    Sync,
+    Abort,
+    Expand(u32),
+    File(u32),
+    ShowStash(u32),
+    Apply(u32),
+    Pop(u32),
+    Drop(u32),
+    Stash { kind: Keep, message: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Keep {
+    Tracked,
+    Untracked,
+    Staged,
+}
+
 /// One conflict in a file. Lines count from 0 and name the marker lines themselves.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conflict {
