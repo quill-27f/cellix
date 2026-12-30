@@ -218,8 +218,9 @@ impl Fixture {
     /// What the window shows on text row `n`, after the line numbers' five columns and
     /// before the scrollbar's track in the last.
     fn shown(&self, n: u16) -> String {
+        let first = self.window.layout().panes.first().map_or(1, |area| area.y);
         let row: String = self
-            .row(n + 1)
+            .row(first + n)
             .chars()
             .take(usize::from(self.grid.width()) - 1)
             .collect();
@@ -3059,6 +3060,50 @@ fn a_state_programs_first_row_stands_clear_of_the_tabs_line() {
     assert!(band.expect("a band") < line.expect("the tabs' line"));
     assert_eq!(painted(&FontMeasure::new(17, 37)).0, None, "a tight row");
     assert_eq!(painted(&CellMeasure).0, None);
+}
+
+/// A file indented with tabs keeps its shape, a line stands down each level of indentation,
+/// and a press lands on the character under it.
+#[test]
+fn a_state_file_keeps_its_indentation_and_shows_its_levels() {
+    let mut f = fixture_named("fn a() {\n\tif b {\n\t\tgo();\n\n    ok\n", "src/a.go");
+    let mut shell = f.replica.shell.clone();
+    shell.revision += 1;
+    shell.tabs[0].facts = Some(cellix_wire::state::Facts {
+        tabs: true,
+        indent: 4,
+        ..Default::default()
+    });
+    f.batch(0, vec![Change::Shell(shell)]);
+    f.draw();
+    let row = |f: &Fixture, y| f.grid.row_text(y).chars().skip(5).collect::<String>();
+    assert!(row(&f, 1).starts_with("fn a() {"), "{}", f.grid.text());
+    assert!(row(&f, 2).starts_with("│   if b {"), "{}", f.grid.text());
+    assert!(row(&f, 3).starts_with("│   │   go();"), "{}", f.grid.text());
+    assert!(!row(&f, 4).contains('│'), "a blank line has none");
+    assert!(row(&f, 5).starts_with("│   ok"), "{}", f.grid.text());
+    f.press(5 + 8, 3);
+    assert_eq!(f.window.panes[0].view().caret, (2, 2));
+    f.press(5 + 5, 3);
+    assert_eq!(f.window.panes[0].view().caret, (2, 1), "in the second tab");
+}
+
+/// The file's path stands under its tab where there's room, as on frames, and a page of the
+/// app's own has the row to itself.
+#[test]
+fn a_state_file_says_where_it_is_under_its_tab() {
+    let mut f = fixture_named("one\ntwo\n", "src/deep/a.txt");
+    assert_eq!(f.window.layout().panes[0].y, 1, "no room at 40 by 8");
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.draw();
+    assert!(
+        f.grid.row_text(1).contains("src › deep › a.txt"),
+        "{}",
+        f.grid.text()
+    );
+    assert_eq!(f.window.layout().panes[0].y, 2);
+    assert!(f.grid.row_text(2).contains("one"), "{}", f.grid.text());
 }
 
 /// With something maximized the views keep their columns, and one brings the sidebar back

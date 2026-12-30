@@ -62,11 +62,17 @@ pub struct Pane {
     /// How far it looks ahead, in the document it last paced (#111).
     pace: Pace,
     wrapped: Option<Wrapped>,
+    /// Columns in a level of its document's indentation, and a tab's stop, as its server
+    /// says; 0 where it doesn't.
+    pub(super) indent: usize,
 }
 
-/// Grid shows control characters as single cells, including unwrapped tabs.
-fn glyph_width(glyph: &str) -> usize {
-    if glyph.as_bytes()[0].is_ascii_control() {
+/// The cells `glyph` takes from display column `at`, with a tab's stops every `tab`. Grid
+/// shows any other control character as one cell.
+fn glyph_width(glyph: &str, at: usize, tab: usize) -> usize {
+    if glyph == "\t" {
+        width_of('\t', at, tab)
+    } else if glyph.as_bytes()[0].is_ascii_control() {
         1
     } else {
         glyph.width()
@@ -74,7 +80,7 @@ fn glyph_width(glyph: &str) -> usize {
 }
 
 /// Display column of the grapheme at the caret, in cells rather than chars.
-fn cell_column(text: &str, column: usize) -> usize {
+fn cell_column(text: &str, column: usize, tab: usize) -> usize {
     let mut at = 0;
     let mut cells = 0;
     for glyph in text.graphemes(true) {
@@ -82,7 +88,7 @@ fn cell_column(text: &str, column: usize) -> usize {
         if at > column {
             break;
         }
-        cells += glyph_width(glyph);
+        cells += glyph_width(glyph, cells, tab);
     }
     cells
 }
@@ -336,6 +342,12 @@ impl Pane {
             row.clear();
         }
         let height = self.rows();
+        // Wrapped lines were laid out with stops of their own.
+        let tab = match self.indent {
+            0 => TAB,
+            _ if self.wrapped.is_some() => TAB,
+            columns => columns,
+        };
         let mut view = self.view();
         let (top, total) = if let Some(wrap) = &mut self.wrapped {
             wrap.lay_out(id, doc, right.saturating_sub(self.text_left));
@@ -345,7 +357,7 @@ impl Pane {
         } else {
             let width = usize::from(right.saturating_sub(self.text_left));
             if let Some(text) = doc.line(view.caret.0) {
-                let col = cell_column(text, view.caret.1);
+                let col = cell_column(text, view.caret.1, tab);
                 // Leave room for the insertion bar and a little context.
                 let margin = 4.min(width / 4);
                 if col < view.left {
@@ -438,6 +450,9 @@ impl Pane {
                     let mut ring: Option<(u16, u16)> = None;
                     let mut skip = if part.is_some() { 0 } else { view.left };
                     let mut first_glyph = hits.len();
+                    // How far the line's words are indented, for the guides before them.
+                    let mut blank = Some(0);
+                    let mut level = 0;
                     for (at, glyph) in text[byte..].grapheme_indices(true) {
                         if after >= end {
                             break;
@@ -445,8 +460,14 @@ impl Pane {
                         let column = after;
                         let at = byte + at;
                         after += glyph.chars().count();
+                        let cells = glyph_width(glyph, display, tab);
+                        if matches!(glyph, " " | "\t") {
+                            blank = blank.map(|_| display + cells);
+                        } else if let Some(columns) = blank.take() {
+                            level = columns;
+                        }
                         if skip > 0 {
-                            let cells = glyph_width(glyph);
+                            display += cells;
                             // Leave a space for a wide glyph cut by the left edge.
                             if cells > skip {
                                 x += (cells - skip) as u16;
@@ -487,13 +508,12 @@ impl Pane {
                         if view.caret.0 == line && (column..after).contains(&view.caret.1) {
                             self.caret = Some((x, y));
                         }
-                        if part.is_some() && glyph == "\t" {
-                            let cells = width_of('\t', display, TAB);
-                            x = grid.put_str(x, y, &"    "[..cells], s, right);
+                        if glyph == "\t" {
+                            x = grid.put_str(x, y, &" ".repeat(cells), s, right);
                         } else {
                             x = grid.put_str(x, y, glyph, s, right);
                         }
-                        display += usize::from(x - before);
+                        display += cells;
                         hits.resize(usize::from(x - self.text_left), column);
                         if on {
                             ring = Some((ring.map_or(before, |r| r.0), x));
@@ -558,6 +578,24 @@ impl Pane {
                         }
                     }
                     hits.push(after.min(end.saturating_sub(1)));
+                    // A line down each level of indentation, as on frames.
+                    let level = if start > 0 {
+                        usize::from(indent)
+                    } else {
+                        blank.unwrap_or(level)
+                    };
+                    let left = if part.is_some() { 0 } else { view.left };
+                    let levels = (0..level).step_by(tab).filter(|at| *at >= left);
+                    for at in levels.take_while(|_| self.indent > 0) {
+                        let x = self.text_left + (at - left) as u16;
+                        if x < right {
+                            let guide = Style {
+                                fg: theme.guide,
+                                ..grid.cell(x, y).style
+                            };
+                            grid.put_str(x, y, "│", guide, right);
+                        }
+                    }
                     // Ringed in the focus colour, as the frame route's editor rings it, so
                     // it's told from the other matches and from a selection.
                     if let Some((from, to)) = ring.filter(|_| !look.measure.in_cells()) {

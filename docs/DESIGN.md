@@ -7322,6 +7322,15 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   or a maximized pane, with the keyboard left where it was. A plan isn't brought. It waits
   behind Review Plan. What an agent points at in the file is shown by its line and
   isn't selected yet.
+- **A file's path and indentation.** The row under the tabs says where the file in front is,
+  where a window has 16 rows or more, isn't compact and shows no page of the app's own; a
+  remote doc's strip has that row instead. A tab character goes to its file's next stop and a
+  line stands down each level of indentation, both by the size the server says
+  (`Facts::indent`). With the sidebar away, or something maximized, the views keep their
+  columns, so there's always a way to bring it back.
+- **Picking from the + menu.** The server builds the list again and minds only the row picked:
+  another row that changed meanwhile, as New Worktree does once git has looked at the folder,
+  doesn't refuse it.
 - **The status row's message.** A message goes before the caret's place and the
   file's facts, and ends in "…" where it still has no room, as on frames.
 - **Machine on wire 1.107.** The state window opens the same layer as a
