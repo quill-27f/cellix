@@ -80,6 +80,9 @@ pub(super) fn offered(hello: &cellix_wire::Hello) -> bool {
 /// What one client watches of a document.
 #[derive(Debug)]
 struct Watched {
+    /// After an overlapping Vim edit, further typing may have been composed on
+    /// its prediction. Resume only once the window has seen the conflicting text.
+    vim_conflict: u64,
     generation: u32,
     interest: Vec<Lines>,
     need: Vec<Lines>,
@@ -871,6 +874,7 @@ impl Link {
             self.watched.insert(
                 id,
                 Watched {
+                    vim_conflict: 0,
                     generation: 0,
                     interest: vec![lines],
                     need: Vec::new(),
@@ -1037,6 +1041,7 @@ impl Link {
             return;
         }
         let entry = self.watched.entry(watch.id).or_insert(Watched {
+            vim_conflict: 0,
             generation: 0,
             interest: Vec::new(),
             need: Vec::new(),
@@ -1671,6 +1676,7 @@ impl Link {
             return;
         }
         self.through = act.serial;
+        let edited = matches!(act.action, Action::Edit { .. } | Action::Typed { .. });
         let id = act.target;
         // The person's own act in this window: a question it puts stands in front of one up.
         let bidden = app.bid(true);
@@ -1700,6 +1706,17 @@ impl Link {
                 Outcome::Conflict,
                 "Track Changes is on. Check the document and try again".into(),
             )),
+            Action::Edit { .. } | Action::Typed { .. }
+                if self
+                    .watched
+                    .get(&id)
+                    .is_some_and(|w| act.revision < w.vim_conflict) =>
+            {
+                Err((
+                    Outcome::Conflict,
+                    "The file changed before that Vim edit. Check the text and try again".into(),
+                ))
+            }
             Action::Edit { at, remove, insert }
             | Action::Typed {
                 at, remove, insert, ..
@@ -2635,6 +2652,13 @@ impl Link {
         app.bid(bidden);
         if let Err((outcome, why)) = result {
             let revision = app.state_buffer(id).map_or(0, Buffer::revision);
+            if outcome == Outcome::Conflict
+                && edited
+                && self.shell.as_ref().is_some_and(|s| s.vim)
+                && let Some(watched) = self.watched.get_mut(&id)
+            {
+                watched.vim_conflict = revision;
+            }
             self.replies.push(Reply {
                 serial: act.serial,
                 outcome,

@@ -221,6 +221,28 @@ fn vim_colon_saves_the_predicted_file_and_questions_still_own_their_keys() {
 }
 
 #[test]
+fn vim_a_refused_change_never_types_its_replacement_into_another_windows_word() {
+    let (_dir, mut core, mut a) = opened("one two\n");
+    let mut b = StateClient::attach(&mut core, (100, 30));
+    vim(&mut b, true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    b.typed("wcwother");
+    // Only b hears the result. a still sees "two".
+    settle(&mut core, &mut [&mut b]);
+    a.typed("wcwmine");
+    assert!(text_of(&a.grid).contains("one mine"));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "one other\n");
+    assert_eq!(caret(&a), (0, 4));
+    assert!(text_of(&a.grid).contains("NORMAL"));
+    assert!(!a.replies.is_empty());
+    assert_eq!(a.state.window.pending(), 0);
+    a.typed("cwours");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "one ours\n");
+}
+
+#[test]
 fn vim_an_edit_rebased_past_another_windows_line_keeps_typing_at_its_caret() {
     let (_dir, mut core, mut a) = opened("one two\n");
     let mut b = StateClient::attach(&mut core, (100, 30));
