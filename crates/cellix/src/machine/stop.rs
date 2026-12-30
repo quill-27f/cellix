@@ -360,20 +360,7 @@ impl Plan {
     }
 }
 
-/// Why nothing was sent. Only ever said where no signal went.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Nothing {
-    /// The top had ended already.
-    Ended,
-    /// It runs something else than what was agreed to.
-    Changed,
-    /// It can't be told for sure what would end, or the top couldn't be asked.
-    Refused,
-    /// Its time was over.
-    Late,
-    /// Another stop of this window's is under way.
-    Busy,
-}
+pub use cellix_wire::machine::{After, Nothing};
 
 /// What was sent.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -383,14 +370,6 @@ pub(super) struct Sent {
     pub skipped: Vec<ProcId>,
     /// Those of the job that were seen to have ended before they could be asked.
     pub gone: Vec<ProcId>,
-}
-
-/// How those that were asked are, some time after: each is in one of these.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct After {
-    pub ended: Vec<ProcId>,
-    pub runs: Vec<ProcId>,
-    pub unknown: Vec<ProcId>,
 }
 
 /// Sends what the person said yes to in a question with the number `offer`, by what `number` gives

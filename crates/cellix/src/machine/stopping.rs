@@ -2,7 +2,6 @@
 //! reading that hangs doesn't hold it up, and the window waits for neither: it keeps the time
 //! itself, and takes the order back where nothing was sent in it.
 
-use std::collections::HashSet;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
@@ -21,21 +20,7 @@ enum Said {
     After(After),
 }
 
-/// What came of a stop.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Came {
-    /// No signal went, and why.
-    Nothing(Nothing),
-    /// How those that were asked are, and which of the job weren't, as they had changed or couldn't
-    /// be. Those `gone` had ended before they could be asked.
-    Asked {
-        after: After,
-        skipped: Vec<ProcId>,
-        gone: Vec<ProcId>,
-    },
-    /// A signal went, or may have, and there's no word of to which.
-    Unsure,
-}
+pub use cellix_wire::machine::Came;
 
 /// A stop that's under way. Let go of, it's taken back where nothing was sent.
 pub struct Stopping {
@@ -200,141 +185,6 @@ impl Stopping {
 impl Drop for Stopping {
     fn drop(&mut self) {
         self.order.expire();
-    }
-}
-
-impl From<Nothing> for Came {
-    fn from(why: Nothing) -> Self {
-        Self::Nothing(why)
-    }
-}
-
-/// The verdict on a job of which all has ended.
-const ENDED: &str = "Ended";
-
-impl Came {
-    /// The word or two it comes down to. It's said first, as a narrow row cuts the end.
-    fn verdict(&self) -> &'static str {
-        match self {
-            Self::Nothing(_) => "Not sent",
-            Self::Unsure => "Not known",
-            Self::Asked { after, .. } if !after.runs.is_empty() => "Still runs",
-            Self::Asked { after, .. } if !after.unknown.is_empty() => "Not known",
-            Self::Asked { skipped, .. } if !skipped.is_empty() => "Not all asked",
-            Self::Asked { .. } => ENDED,
-        }
-    }
-
-    /// Whether all of it ended, as far as Cellix can tell: nothing is left for the person to know.
-    pub fn plain(&self, containers: bool) -> bool {
-        self.verdict() == ENDED && !containers
-    }
-
-    /// Those it proved to have ended, asked or not.
-    pub fn ended(&self) -> Vec<ProcId> {
-        match self {
-            Self::Asked { after, gone, .. } => [&after.ended[..], gone].concat(),
-            _ => Vec::new(),
-        }
-    }
-
-    /// Goes by what's known since: a process that has ended stays so, whoever proved it.
-    pub fn know(&mut self, ended: &HashSet<ProcId>) {
-        if let Self::Asked { after, skipped, .. } = self {
-            for left in [&mut after.runs, &mut after.unknown] {
-                let (gone, open): (Vec<_>, Vec<_>) = left.iter().partition(|id| ended.contains(id));
-                after.ended.extend(gone);
-                *left = open;
-            }
-            skipped.retain(|id| !ended.contains(id));
-        }
-    }
-
-    /// Whether this says how every process is that `earlier` left open. Nothing does where it isn't
-    /// known which those are.
-    pub fn covers(&self, earlier: &Self) -> bool {
-        match (self, earlier) {
-            (Self::Asked { .. }, Self::Asked { .. }) => {
-                let left = self.left();
-                earlier.left().iter().all(|id| left.contains(id))
-            }
-            (Self::Unsure, Self::Unsure) => true,
-            _ => false,
-        }
-    }
-
-    /// Those of the job that aren't known to have ended.
-    fn left(&self) -> Vec<ProcId> {
-        match self {
-            Self::Asked { after, skipped, .. } => {
-                [&after.runs[..], &after.unknown, skipped].concat()
-            }
-            _ => Vec::new(),
-        }
-    }
-
-    /// What it came to, of the job called `words` in the workspace `at`.
-    pub fn title(&self, words: &str, at: &str) -> String {
-        format!("{}: {words}, {at}", self.verdict())
-    }
-
-    /// What was seen of it, and no more. `containers` is whether docker or podman was in it.
-    pub fn detail(&self, containers: bool) -> String {
-        let said = match self {
-            Self::Nothing(why) => {
-                return match why {
-                    Nothing::Ended => {
-                        "It had already ended, so nothing was sent. What it started may still run."
-                    }
-                    Nothing::Changed => "It runs something else now. Press Stop again.",
-                    Nothing::Refused => "It can't be told for sure what would end.",
-                    Nothing::Late => "This machine couldn't be read in time.",
-                    Nothing::Busy => "Another stop is under way.",
-                }
-                .to_string();
-            }
-            Self::Unsure => {
-                "It may have been asked to stop. What came of it can't be told.".to_string()
-            }
-            Self::Asked { after, skipped, .. } => {
-                let [ended, runs, unknown] =
-                    [&after.ended, &after.runs, &after.unknown].map(Vec::len);
-                let asked = ended + runs + unknown;
-                let mut said = if ended == asked {
-                    match asked {
-                        1 => "The process asked has ended.".to_string(),
-                        many => format!("The {many} processes asked have ended."),
-                    }
-                } else {
-                    let mut parts = Vec::new();
-                    if ended > 0 {
-                        parts.push(format!("{ended} ended"));
-                    }
-                    if runs > 0 {
-                        let run = if runs == 1 { "runs" } else { "run" };
-                        parts.push(format!("{runs} still {run}"));
-                    }
-                    if unknown > 0 {
-                        parts.push(format!("{unknown} can't be told"));
-                    }
-                    format!("{asked} asked to end: {}.", parts.join(", "))
-                };
-                match skipped.len() {
-                    0 => {}
-                    1 => said += " 1 wasn't asked, as it had changed or couldn't be.",
-                    many => {
-                        said +=
-                            &format!(" {many} weren't asked, as they had changed or couldn't be.");
-                    }
-                }
-                said
-            }
-        };
-        if containers {
-            said + " A container it started can still run."
-        } else {
-            said
-        }
     }
 }
 
