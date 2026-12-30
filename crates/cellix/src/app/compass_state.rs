@@ -191,7 +191,9 @@ impl App {
             // Answered with the document it opened, which the server tells that window alone.
             Press::Open { .. } => return Err("Not something this server does".into()),
             // Decoded for the window that asked, by its link (`state_compass_figures`).
-            Press::Pictures(_) => return Err("Not something this server does".into()),
+            Press::Chart(_) | Press::Pictures(_) => {
+                return Err("Not something this server does".into());
+            }
             Press::Unknown(_) => return Err("Not something this server does".into()),
         };
         self.use_compass_hit(hit);

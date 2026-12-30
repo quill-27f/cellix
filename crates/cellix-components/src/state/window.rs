@@ -2854,6 +2854,9 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
+        if let Some(out) = self.chart_command(replica, command, measure) {
+            return Some(out);
+        }
         self.last_typed = None;
         if self.prompt.is_none()
             && self.worktree.is_none()

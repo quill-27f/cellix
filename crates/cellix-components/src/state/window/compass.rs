@@ -33,6 +33,8 @@ pub struct CompassPart {
     /// What the frame route's sidebar keeps: whether Track tracks as research.
     pub side: Side,
     pub(super) sidebar: bool,
+    chart: Option<cellix_wire::compass::RunWatch>,
+    reveal_chart: bool,
     side_hits: Vec<(Rect, Pressed)>,
     pub(super) revision: u64,
     drawn: u64,
@@ -398,6 +400,7 @@ impl Window {
     /// showing the page till it's told: only this says that the page has gone here (1.49).
     pub(super) fn close_compass(&mut self, replica: &Replica) -> Vec<Out> {
         self.compass.shown = false;
+        self.compass.chart = None;
         if self.compass.page.take().is_none() {
             return Vec::new();
         }
@@ -430,6 +433,22 @@ impl Window {
         layout: &Layout,
         grid: &mut Grid,
     ) -> bool {
+        // The chart can be taller than the placeholder. Reveal it once
+        // its samples arrive, never again on a live update or a wheel.
+        if self.compass.reveal_chart
+            && let Some(c) = replica.compass.as_ref()
+            && let Some(page) = &self.compass.page
+            && page.view == View::Runs
+            && (page.runs.too_large
+                || page
+                    .runs
+                    .run
+                    .as_ref()
+                    .is_none_or(|name| page.runs.history.contains_key(name)))
+        {
+            self.compass.reveal_chart = false;
+            self.reveal_compass(c, look.measure);
+        }
         // Give's words and mark, as the server's own window says them (1.40): "Give to…"
         // before, where its ▾ was all there was.
         if let (Some(page), Some(compass)) = (&mut self.compass.page, replica.compass.as_ref()) {
@@ -501,7 +520,7 @@ impl Window {
         self.compass.area = area;
         self.compass.rows = rows;
         self.compass.hits = spots;
-        for (i, (rect, _)) in self.compass.hits.iter().enumerate() {
+        for (i, (rect, _)) in self.compass.hits.iter().enumerate().rev() {
             // Within the page, whose rows scrolled out of it aren't pressed.
             if let Some(rect) = within(*rect, area) {
                 self.hits.push((rect, Hit::Compass(i)));
@@ -699,10 +718,90 @@ impl Window {
         }
     }
 
+    fn chart(&mut self, replica: &Replica) -> Vec<Out> {
+        if replica.minor < cellix_wire::compass::SIDEBAR_SINCE {
+            return Vec::new();
+        }
+        let watch = self
+            .compass
+            .page
+            .as_mut()
+            .filter(|p| p.view == View::Runs)
+            .and_then(|page| {
+                let c = replica.compass.as_ref()?;
+                let root = page.project.as_ref()?;
+                let research = c.project(root)?.research.as_ref()?;
+                page.runs.follow(research);
+                page.runs.too_large = c.shown.chart_too_large;
+                page.runs.history.clear();
+                for s in &c.shown.histories {
+                    if &s.root == root
+                        && (page.runs.run.as_ref() == Some(&s.folder)
+                            || page.runs.pinned.as_ref() == Some(&s.folder))
+                    {
+                        page.runs
+                            .history
+                            .insert(s.folder.clone(), (Default::default(), s.history.clone()));
+                    }
+                }
+                page.runs.choose_metric();
+                Some(cellix_wire::compass::RunWatch {
+                    root: root.clone(),
+                    run: page.runs.run.clone(),
+                    pinned: page.runs.pinned.clone(),
+                })
+            });
+        if self.compass.chart == watch {
+            return Vec::new();
+        }
+        self.compass.chart = watch.clone();
+        self.compass.reveal_chart = watch.is_some();
+        vec![act(self, Press::Chart(watch))]
+    }
+
+    pub(super) fn chart_command(
+        &mut self,
+        replica: &Replica,
+        command: Command,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        use cellix_input::Direction;
+        if !matches!(
+            command,
+            Command::Move(
+                Direction::Left | Direction::Right | Direction::Top | Direction::Bottom,
+                _
+            ) | Command::Indent
+                | Command::Outdent
+        ) || replica.minor < cellix_wire::compass::SIDEBAR_SINCE
+            || self.over() != Some(super::Over::Compass)
+        {
+            return None;
+        }
+        let page = self
+            .compass
+            .page
+            .as_mut()
+            .filter(|p| p.view == View::Runs)?;
+        let c = replica.compass.as_ref()?;
+        let research = c.project(page.project.as_deref()?)?.research.as_ref()?;
+        page.runs.navigate(research, command);
+        if matches!(command, Command::Indent | Command::Outdent) {
+            self.reveal_compass(c, measure);
+        }
+        Some(self.chart(replica))
+    }
+
     /// What the page wants of the server that it hasn't asked: the plan compared from the
     /// moment it shows, as the frame route asks when its Plan view shows; and a research
     /// paper's figures, once, as its Research view shows them (1.43).
     pub(super) fn compass_wants(&mut self, replica: &Replica) -> Vec<Out> {
+        let mut out = self.chart(replica);
+        out.extend(self.compass_content(replica));
+        out
+    }
+
+    fn compass_content(&mut self, replica: &Replica) -> Vec<Out> {
         if self.compass.shown && self.compass.page.is_none() {
             self.show_compass(replica, true);
         }
@@ -803,6 +902,20 @@ impl Window {
                 .area
                 .contains(x.max(0.0) as u16, y.max(0.0) as u16) =>
             {
+                if let Some((first, last)) = self.compass.hits.iter().find_map(|(r, h)| match h {
+                    Pressed::RunList { first, last_start } if r.contains(*x as u16, *y as u16) => {
+                        Some((*first, *last_start))
+                    }
+                    _ => None,
+                }) {
+                    let by = usize::from((*steps).max(1)) * usize::from(WHEEL_ROWS);
+                    page.runs.top = Some(if *kind == MouseKind::ScrollDown {
+                        first.saturating_add(by).min(last)
+                    } else {
+                        first.saturating_sub(by)
+                    });
+                    return Some(Vec::new());
+                }
                 self.scroll_compass(*kind == MouseKind::ScrollDown, *steps);
                 Some(Vec::new())
             }
@@ -823,6 +936,11 @@ impl Window {
     /// A key on the page: the question's while it's written, Enter asking it and Escape
     /// leaving it; otherwise Escape closes the page.
     fn compass_key(&mut self, replica: &Replica, key: KeyEvent, measure: &dyn Measure) -> Vec<Out> {
+        if let Some(command) = self.bindings.command(key)
+            && let Some(out) = self.chart_command(replica, command, measure)
+        {
+            return out;
+        }
         let Some(page) = self.compass.page.as_mut() else {
             return Vec::new();
         };

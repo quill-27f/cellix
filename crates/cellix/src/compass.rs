@@ -724,6 +724,8 @@ impl Compass {
             (&a.0.0, since(&a.0.1)).cmp(&(&b.0.0, since(&b.0.1)))
         });
         model::Shown {
+            chart_too_large: false,
+            histories: Vec::new(),
             too_large: false,
             projects: self.projects.clone(),
             tracked: self.tracking.tracked.clone(),

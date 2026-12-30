@@ -3,6 +3,7 @@
 //! window from a [`Replica`] of what its server read, so both draw the same cells.
 
 pub mod press;
+mod runs;
 #[cfg(test)]
 pub(crate) mod tests;
 pub mod view;

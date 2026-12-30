@@ -234,6 +234,7 @@ pub struct BriefPage {
 /// histories are read on demand and kept until their files change, as (modified, length).
 #[derive(Clone, Debug, Default)]
 pub struct RunsPick {
+    pub too_large: bool,
     /// The run picked to chart, by its folder: the rows may move under it as the
     /// project's files change, and the pick stays on the run.
     pub run: Option<String>,
@@ -5059,7 +5060,11 @@ fn runs(pen: &mut Pen, page: &Page, project: &Project, (x, r, right): (u16, u16,
         } else {
             detail += pen.para(
                 (chart_x, detail),
-                "No step history recorded: this row's numbers stand in results.json alone.",
+                if page.runs.too_large {
+                    "Too many samples to chart here."
+                } else {
+                    "No step history recorded: this row's numbers stand in results.json alone."
+                },
                 (quiet, NOTE),
                 right,
             );

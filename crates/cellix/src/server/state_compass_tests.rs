@@ -715,3 +715,73 @@ fn compass_rechecks_a_press_even_before_the_next_read_and_keeps_older_presses() 
     settle(&mut core, &mut [&mut old, &mut client]);
     assert!(core.app().state_compass().tracked.is_empty());
 }
+
+#[test]
+fn compass_charts_only_the_runs_watched_by_that_connection() {
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    for folder in ["train", "baseline"] {
+        let picked = root.join("runs").join(folder);
+        std::fs::create_dir_all(&picked).unwrap();
+        std::fs::write(
+            picked.join("results.json"),
+            r#"{"method":"tiny","status":"done","metrics":{"loss":1.0}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            picked.join("history.jsonl"),
+            r#"{"step":1,"metrics":{"loss":1.0}}"#,
+        )
+        .unwrap();
+    }
+    let mut a = StateClient::attach(&mut core, (160, 42));
+    let mut b = StateClient::attach(&mut core, (160, 42));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press(&mut a, 100, Press::Track { research: true });
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients.iter().all(|c| {
+            held(c).is_some_and(|s| {
+                s.projects
+                    .iter()
+                    .any(|p| p.research.as_ref().is_some_and(|r| r.runs.len() == 2))
+            })
+        })
+    });
+    a.send(&ClientMsg::Command(cellix_wire::WireCommand::ShowCompass(
+        true,
+    )));
+    let watch = |picked: &str| {
+        Press::Chart(Some(cellix_wire::compass::RunWatch {
+            root: root.clone(),
+            run: Some(picked.to_owned()),
+            pinned: Some("baseline".into()),
+        }))
+    };
+    press(&mut a, 101, watch("../unlisted"));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        a.replies
+            .iter()
+            .any(|r| r.serial == 101 && r.outcome == Outcome::Rejected)
+    );
+    press(&mut a, 102, watch("train"));
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        held(clients[0]).is_some_and(|s| s.histories.len() == 2)
+    });
+    assert!(held(&b).unwrap().histories.is_empty());
+    let many: String = (0..20000)
+        .map(|i| format!("{{\"step\":{i},\"metrics\":{{\"loss\":1.0}}}}\n"))
+        .collect();
+    std::fs::write(root.join("runs/train/history.jsonl"), many).unwrap();
+    press(&mut a, 103, watch("train"));
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        held(clients[0])
+            .is_some_and(|s| s.chart_too_large && !s.projects.is_empty() && s.histories.is_empty())
+    });
+    a.send(&ClientMsg::Command(cellix_wire::WireCommand::ShowCompass(
+        false,
+    )));
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        !held(clients[0]).unwrap().chart_too_large && held(clients[0]).unwrap().histories.is_empty()
+    });
+}

@@ -19,6 +19,7 @@ use std::time::{Duration, Instant};
 
 use cellix_review::compass::Shown;
 use cellix_wire::compass::Pictured;
+use cellix_wire::compass::{RunWatch, Samples};
 use cellix_wire::state::{Change, Object};
 use cellix_wire::{BitmapHead, ServerMsg, ledger};
 
@@ -35,6 +36,8 @@ type Decoded = ((u32, u32), PathBuf, Option<Figure>);
 #[derive(Default)]
 pub(crate) struct CompassLink {
     pub(super) sidebar: bool,
+    chart: Option<RunWatch>,
+    samples: BTreeMap<String, ((u64, u32, u64), cellix_wire::compass::RunHistory)>,
     pub(super) owed: bool,
     revision: u64,
     on: bool,
@@ -211,9 +214,17 @@ impl CompassLink {
             return None;
         }
         if self.sidebar {
-            let cost = match shown
-                .cost(cellix_wire::compass::MOST_BYTES.min(super::state::BATCH_TEXT_MOST / 2))
-            {
+            let limit = cellix_wire::compass::MOST_BYTES.min(super::state::BATCH_TEXT_MOST / 2);
+            let mut cost = shown.cost(limit);
+            if cost.is_none() && !shown.histories.is_empty() {
+                shown.histories.clear();
+                shown.chart_too_large = true;
+                if self.sent.as_ref() == Some(&shown) {
+                    return None;
+                }
+                cost = shown.cost(limit);
+            }
+            let cost = match cost {
                 Some(cost) => cost,
                 None => {
                     shown = Shown {
@@ -236,6 +247,85 @@ impl CompassLink {
         self.revision = batch;
         self.sent = Some(shown.clone());
         Some(Box::new(shown))
+    }
+
+    pub fn chart(&mut self, watch: Option<RunWatch>) -> Result<(), String> {
+        if let Some(w) = &watch
+            && !self.sent.as_ref().is_some_and(|s| Self::offered(s, w))
+        {
+            return Err("That run is no longer listed".into());
+        }
+        if self.chart.as_ref().map(|w| &w.root) != watch.as_ref().map(|w| &w.root) {
+            self.samples.clear();
+        }
+        self.chart = watch;
+        self.pressed();
+        Ok(())
+    }
+
+    fn offered(shown: &Shown, watch: &RunWatch) -> bool {
+        let Some(research) = shown
+            .projects
+            .iter()
+            .find(|p| p.root == watch.root)
+            .and_then(|p| p.research.as_ref())
+        else {
+            return false;
+        };
+        [&watch.run, &watch.pinned]
+            .into_iter()
+            .flatten()
+            .all(|folder| research.runs.iter().any(|r| &r.folder == folder))
+    }
+
+    fn read_chart(&mut self, shown: &mut Shown) {
+        let Some(watch) = &self.chart else { return };
+        if !Self::offered(shown, watch) {
+            return;
+        }
+        self.samples.retain(|name, _| {
+            watch.run.as_ref() == Some(name) || watch.pinned.as_ref() == Some(name)
+        });
+        for folder in [&watch.run, &watch.pinned].into_iter().flatten() {
+            let file = watch.root.join("runs").join(folder).join("history.jsonl");
+            let source = dunce::canonicalize(file)
+                .ok()
+                .filter(|p| p.starts_with(&watch.root))
+                .and_then(|path| {
+                    std::fs::metadata(&path)
+                        .ok()
+                        .filter(|m| m.is_file())
+                        .map(|m| (path, m))
+                });
+            let Some((path, meta)) = source else {
+                self.samples.remove(folder);
+                shown.histories.push(Samples {
+                    root: watch.root.clone(),
+                    folder: folder.clone(),
+                    history: Default::default(),
+                });
+                continue;
+            };
+            let stamp = meta
+                .modified()
+                .ok()
+                .and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|s| (s.as_secs(), s.subsec_nanos(), meta.len()))
+                .unwrap_or_default();
+            if self
+                .samples
+                .get(folder)
+                .is_none_or(|(was, _)| *was != stamp)
+            {
+                let history = cellix_review::compass::read_history(&path);
+                self.samples.insert(folder.clone(), (stamp, history));
+            }
+            shown.histories.push(Samples {
+                root: watch.root.clone(),
+                folder: folder.clone(),
+                history: self.samples[folder].1.clone(),
+            });
+        }
     }
 
     /// A press was taken: what it changed goes in the next batch.
@@ -292,6 +382,7 @@ impl CompassLink {
     /// may hold, their bitmaps named to go before it.
     fn shown(&mut self, app: &App) -> Shown {
         let mut shown = app.state_compass();
+        self.read_chart(&mut shown);
         if self.asked.is_empty() {
             return shown;
         }

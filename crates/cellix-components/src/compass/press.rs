@@ -173,7 +173,34 @@ pub fn take(
             Then::default()
         }
         Hit::RunList { .. } | Hit::RunChart => Then::default(),
-        Hit::RunPick(..) | Hit::RunPin(_) | Hit::RunsOf(_) => not_here("Charting a run"),
+        Hit::RunPick(..) | Hit::RunPin(_) | Hit::RunsOf(_) => {
+            let Some(page) = page else {
+                return Then::default();
+            };
+            let Some(research) = page
+                .project
+                .as_deref()
+                .and_then(|r| compass.project(r))
+                .and_then(|p| p.research.as_ref())
+            else {
+                return Then::default();
+            };
+            match hit {
+                Hit::RunPick(row, first) => page.runs.pick(research, row, Some(first)),
+                Hit::RunPin(row) => {
+                    page.runs.pin(research, row);
+                    return Then::default();
+                }
+                Hit::RunsOf(folder) => {
+                    page.view = View::Runs;
+                    page.runs = Default::default();
+                    page.runs.run = Some(folder);
+                    page.top = 0;
+                }
+                _ => unreachable!(),
+            }
+            Then::reveal()
+        }
         Hit::Todo(words) => Then::send(Press::Todo(words)),
         Hit::PlanRun(id) => Then::send(Press::PlanRun(id)),
         Hit::Scout(root) => Then::send(Press::Scout(root)),

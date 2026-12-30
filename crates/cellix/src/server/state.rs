@@ -1057,6 +1057,9 @@ impl Link {
     /// goes by its summary (`told_compass`).
     pub fn show_compass(&mut self, open: bool) {
         self.shows.compass = open;
+        if !open {
+            let _ = self.compass.chart(None);
+        }
     }
 
     /// Desktop's window was sent a summary, ahead of the next batch, by which it opens or
@@ -2034,6 +2037,15 @@ impl Link {
                     Outcome::Conflict,
                     "Compass changed. Look again before acting".into(),
                 ))
+            }
+            Action::Compass(cellix_wire::compass::Press::Chart(watch))
+                if id == COMPASS
+                    && self.compass.sidebar
+                    && (self.shows.compass || watch.is_none()) =>
+            {
+                self.compass
+                    .chart(watch)
+                    .map_err(|why| (Outcome::Rejected, why))
             }
             // 1.32's presses in Compass, from a window that reads it.
             // 1.38's Open from Compass: what it opened goes to this window.

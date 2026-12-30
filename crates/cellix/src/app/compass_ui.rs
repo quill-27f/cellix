@@ -557,17 +557,14 @@ impl App {
             }
             CompassHit::RunList { .. } => (),
             CompassHit::RunPin(row) => {
-                let folder = self.runs_row_folder(row);
-                if let Some(page) = &mut self.compass_page {
-                    if page.runs.pinned == folder {
-                        page.runs.pinned = None;
-                    } else {
-                        // Only a run pins: a published row has no steps to chart.
-                        if folder.is_some() {
-                            page.runs.pinned = folder;
-                        }
-                    }
-                    page.runs.step = None;
+                if let Some(page) = &mut self.compass_page
+                    && let Some(research) = page
+                        .project
+                        .as_deref()
+                        .and_then(|p| self.compass.project(p))
+                        .and_then(|p| p.research.as_ref())
+                {
+                    page.runs.pin(research, row);
                 }
                 self.load_runs_histories();
             }
@@ -2355,64 +2352,18 @@ impl App {
 }
 
 impl App {
-    /// Reads the Runs view's picked rows' histories, and only those: each run's
-    /// `runs/<name>/history.jsonl`, read afresh when it changed since the page kept it. The
-    /// reference's published numbers have no steps, so no history.
-    /// The Runs view's pick, moved to `row` by press or key: picking the pinned run swaps
-    /// pick and pin, so the two stay compared and a run never stands beside itself. The
-    /// histories keep only what the two still need, by their folders, never by a row's
-    /// place.
-    /// A list row's run folder: None for a published row, whose numbers have no steps.
-    fn runs_row_folder(&self, row: usize) -> Option<String> {
-        let page = self.compass_page.as_ref()?;
-        let research = page
-            .project
-            .as_deref()
-            .and_then(|root| self.compass.project(root))?
-            .research
-            .as_ref()?;
-        research
-            .runs
-            .get(row.checked_sub(research.reference.len())?)
-            .map(|run| run.folder.clone())
-    }
-
-    /// The Runs view's pick, moved to the run at `row` by a press: picking the pinned
-    /// run swaps pick and pin, so the two stay compared and a run never stands beside
-    /// itself. The pick is the run's folder, so the rows may move under it.
     pub(super) fn pick_runs_row(&mut self, row: usize, first: Option<usize>) {
-        let Some(page) = &mut self.compass_page else {
-            return;
-        };
-        let Some(research) = page
-            .project
-            .as_ref()
-            .and_then(|root| self.compass.project(root))
-            .and_then(|project| project.research.as_ref())
-        else {
-            return;
-        };
-        let folder = row
-            .checked_sub(research.reference.len())
-            .and_then(|index| research.runs.get(index))
-            .map(|run| run.folder.clone());
-        let published = research.reference.get(row);
-        if folder.is_none() && published.is_none() {
-            return;
+        if let Some(page) = &mut self.compass_page
+            && let Some(research) = page
+                .project
+                .as_deref()
+                .and_then(|p| self.compass.project(p))
+                .and_then(|p| p.research.as_ref())
+        {
+            page.runs.pick(research, row, first);
+            self.load_runs_histories();
+            self.reveal_compass_opened();
         }
-        if page.runs.pinned.is_some() && page.runs.pinned == folder {
-            page.runs.pinned = page.runs.run.clone();
-        }
-        page.runs.run = folder;
-        page.runs.reference = published.cloned();
-        page.runs.top = first;
-        page.runs.step = None;
-        page.runs.history.retain(|kept, _| {
-            Some(kept.as_str()) == page.runs.run.as_deref()
-                || Some(kept.as_str()) == page.runs.pinned.as_deref()
-        });
-        self.load_runs_histories();
-        self.reveal_compass_opened();
     }
 
     /// The picked and pinned runs' histories, by their folders, re-read when a file's
@@ -2432,25 +2383,7 @@ impl App {
         let Some(research) = &project.research else {
             return false;
         };
-        if page
-            .runs
-            .run
-            .as_ref()
-            .is_none_or(|folder| !research.runs.iter().any(|r| r.folder == *folder))
-            && page
-                .runs
-                .reference
-                .as_ref()
-                .is_none_or(|p| !research.reference.contains(p))
-        {
-            page.runs.run = research.runs.first().map(|r| r.folder.clone());
-            page.runs.reference = if page.runs.run.is_none() {
-                research.reference.first().cloned()
-            } else {
-                None
-            };
-            page.runs.top = None;
-        }
+        page.runs.follow(research);
         let want: Vec<String> = [&page.runs.run, &page.runs.pinned]
             .into_iter()
             .flatten()
@@ -2480,26 +2413,7 @@ impl App {
             page.runs.history.insert(folder.clone(), (stamp, history));
             changed = true;
         }
-        // The picked run's own metrics are what the chips offer: one picked stays while
-        // the run has it, and none yet (or one the new run lacks) takes its first.
-        let picked = page
-            .runs
-            .run
-            .as_deref()
-            .and_then(|folder| page.runs.history.get(folder))
-            .map(|(_, history)| {
-                history
-                    .series
-                    .iter()
-                    .map(|series| series.metric.as_str())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if !picked.iter().any(|metric| *metric == page.runs.metric)
-            && let Some(metric) = picked.first()
-        {
-            page.runs.metric = (*metric).to_string();
-        }
+        page.runs.choose_metric();
         changed
     }
 }

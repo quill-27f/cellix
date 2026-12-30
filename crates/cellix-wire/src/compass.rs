@@ -1280,10 +1280,30 @@ pub struct Preview {
     pub loading: bool,
 }
 
+/// A chart watches at most two runs, identified by folder even after
+/// the table has reordered. A published result has no history.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunWatch {
+    pub root: PathBuf,
+    pub run: Option<String>,
+    pub pinned: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Samples {
+    pub root: PathBuf,
+    pub folder: String,
+    pub history: RunHistory,
+}
+
 /// What a server's Compass read and is doing, whole, as it sends a state window (1.32): what
 /// its views draw, but for figures' pixels.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub histories: Vec<Samples>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub chart_too_large: bool,
     /// 1.107: this reading could not fit. No project controls are offered.
     #[serde(default, skip_serializing_if = "is_false")]
     pub too_large: bool,
@@ -1402,6 +1422,8 @@ pub enum GiveTo {
 /// the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Press {
+    /// 1.107: stop watching on leaving the Runs page.
+    Chart(Option<RunWatch>),
     /// Track the window's workspace as a product, or as research.
     Track {
         research: bool,
