@@ -519,20 +519,24 @@ impl Panel {
                 .trim()
                 .to_owned()
         };
-        crate::conflicts::draw(
-            grid,
-            crate::conflicts::Cards {
-                list: &list,
-                text: area,
-                gutter,
-                rows: &rows,
-                base: &base,
-                zoomed: false,
-            },
-            hover,
-            look.measure,
-            look.theme,
-        );
+        // Window draws into a new grid. In cells the chip itself carries
+        // the fill and hover colour that pixels put on a painted panel.
+        grid.with_cells(look.measure.in_cells(), |grid| {
+            crate::conflicts::draw(
+                grid,
+                crate::conflicts::Cards {
+                    list: &list,
+                    text: area,
+                    gutter,
+                    rows: &rows,
+                    base: &base,
+                    zoomed: false,
+                },
+                hover,
+                look.measure,
+                look.theme,
+            );
+        });
         for c in list {
             if let Some(&y) = rows(c.start).first() {
                 for (choice, x, cells, _) in crate::conflicts::buttons(area, look.measure) {

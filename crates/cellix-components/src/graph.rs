@@ -275,9 +275,10 @@ fn ref_font() -> cellix_render::Font {
     }
 }
 
-/// Columns between two chips, and between the last and the message: a space on cells.
+/// The cell on either side of a name carries the chip's wash. The first
+/// uses the space after the lanes. Keep a space before the message too.
 fn ref_gap(measure: &dyn Measure) -> f32 {
-    if measure.in_cells() { 1.0 } else { REF_GAP }
+    if measure.in_cells() { 2.0 } else { REF_GAP }
 }
 
 /// The chips before a commit's message, as the name each shows, the column it starts at and
@@ -340,6 +341,10 @@ fn draw_ref(
     let (cell, end) = (x.floor() as u16, (x + wide).ceil() as u16);
     grid.put_str(cell, y, name, style, end);
     if cells {
+        grid.set_style(
+            Rect::new(cell.saturating_sub(1), y, end - cell + 2, 1),
+            |s| Style { bg: wash, ..s },
+        );
         return;
     }
     let top = f32::from(y) + (1.0 - REF_HIGH) / 2.0;
