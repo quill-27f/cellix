@@ -2856,7 +2856,11 @@ fn a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end()
     app.team.quiet = Duration::from_millis(100);
     app.compass.read();
     let grid = until(&mut app, "followed it on", |t| {
-        t.contains("Go to Claude Code") && t.contains("Catching up")
+        // Both words were already on the pre-reopen card. Wait for
+        // the restored card before delivering the new agent event.
+        t.contains("Go to Claude Code")
+            && t.contains("Catching up")
+            && t.contains("Send instructions now")
     });
     assert!(!grid.text().contains("Try again"), "{}", grid.text());
     agent_says(&mut app, AgentState::Idle, "Finished");

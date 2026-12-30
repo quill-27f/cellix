@@ -200,6 +200,9 @@ impl App {
             Press::AskAll { .. } | Press::AnswerAll { .. } => {
                 return Err("There is no question here".into());
             }
+            Press::CatchUpTab if self.catch_up_tab_id().is_none() => {
+                return Err("The catch-up tab hasn't joined yet. Try again shortly".into());
+            }
             Press::CatchUpTab => Hit::CatchUpTab,
             Press::CatchUpStop => Hit::CatchUpStop,
             Press::CatchUpSend => Hit::CatchUpSend,

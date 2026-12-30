@@ -724,3 +724,169 @@ fn state_compass_record_all_stays_for_the_same_notes_only() {
     assert!(!grid.text().contains("Yes, record all"));
     assert!(model::notes(root).iter().all(|n| !n.confirmed));
 }
+
+/// The frame's dock.active belongs to the frame. In state the starting
+/// window should see the agent and a second window should keep its tab.
+#[test]
+#[cfg(unix)]
+fn state_compass_catch_up_delivers_the_prompt_and_counts_notes_in_the_starting_window() {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle, settle_until},
+    };
+    use cellix_agent::AgentState;
+    use cellix_wire::{Input, Mods, MouseKind};
+    let (dir, mut app) = catch_up_project((160, 50));
+    app.start_stand_in("Codex", "exec sleep 60");
+    let other = app.dock.sessions[0].object;
+    let mut core = Core::new(app, None);
+    core.app_mut()
+        .state_compass_press(model::Press::Track { research: false })
+        .unwrap();
+    let mut a = StateClient::attach(&mut core, (160, 50));
+    let mut b = StateClient::attach(&mut core, (160, 50));
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients[0]
+            .state
+            .replica
+            .compass
+            .as_ref()
+            .is_some_and(|c| !c.shown.projects.is_empty())
+    });
+    b.state.window.side.active = Some(other);
+    b.state.window.side.bring();
+    let watch = b.state.window.watch(&mut b.state.replica);
+    b.out(watch);
+    // A terminal opens the sidebar. An unframed Desktop pane opens All projects.
+    a.state.window.foot.framed = true;
+    let show = a
+        .state
+        .window
+        .command(
+            &mut a.state.replica,
+            Command::ShowCompass,
+            &cellix_render::CellMeasure,
+        )
+        .unwrap();
+    a.out(show);
+    a.side_away();
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(b.state.window.side.active, Some(other));
+    a.input(Input::Mouse {
+        kind: MouseKind::Move,
+        steps: 1,
+        x: 0.5,
+        y: 0.5,
+        mods: Mods::default(),
+    });
+    let (x, y) = on_row(&a.grid, "Not now", "Start");
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            steps: 1,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            mods: Mods::default(),
+        });
+    }
+    settle(&mut core, &mut [&mut a, &mut b]);
+    agent_shows(core.app_mut(), "noted two");
+    let started: Vec<_> = model::load(dir.path())
+        .into_iter()
+        .filter(|l| l.kind == "catch_up")
+        .collect();
+    assert_eq!(started.len(), 1);
+    let id = &started[0].id;
+    let text = agent_screen(core.app());
+    assert!(
+        text.contains(&format!("stand-in up as Claude Code for {id}")),
+        "{text}"
+    );
+    assert!(!text.contains("argv:") && !text.contains("got:"), "{text}");
+    let index = core.app().member_index("catch-up").unwrap();
+    let agent = core.app().dock.sessions[index].object;
+    core.app_mut().compass.read();
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients[0].state.replica.compass.as_ref().is_some_and(|c| {
+            c.shown.projects[0]
+                .catch_ups
+                .runs
+                .iter()
+                .any(|r| &r.id == id && r.left == 2)
+        })
+    });
+    assert!(
+        a.grid.text().contains("2 notes so far."),
+        "{}",
+        a.grid.text()
+    );
+    assert!(a.state.window.side.open);
+    assert_eq!(a.state.window.side.active, Some(agent));
+    assert!(b.state.window.side.open);
+    assert_eq!(b.state.window.side.active, Some(other));
+    let notes = model::notes(dir.path());
+    assert_eq!(notes.len(), 2);
+    assert!(
+        notes
+            .iter()
+            .all(|n| n.catch_up.as_ref() == Some(id) && !n.confirmed)
+    );
+
+    agent_says(core.app_mut(), AgentState::Working, "Working");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    agent_says(core.app_mut(), AgentState::Idle, "Finished");
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients[0]
+            .state
+            .replica
+            .compass
+            .as_ref()
+            .is_some_and(|c| c.shown.running.is_none())
+    });
+    assert!(
+        model::load(dir.path())
+            .iter()
+            .any(|l| l.kind == "catch_up_end" && &l.id == id && l.title == "finished")
+    );
+    assert_eq!(b.state.window.side.active, Some(other));
+}
+
+/// The running card may reach the window before a broker's tab does.
+#[test]
+#[cfg(unix)]
+fn state_compass_go_says_why_when_the_tab_has_not_joined() {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle},
+    };
+    use cellix_wire::{
+        ClientMsg,
+        state::{Act, Action, COMPASS, Outcome},
+    };
+    let (_dir, mut app) = busy_catch_up();
+    let index = app.member_index("catch-up").unwrap();
+    let held = app.dock.sessions.remove(index);
+    let mut core = Core::new(app, None);
+    let mut a = StateClient::attach(&mut core, (160, 50));
+    settle(&mut core, &mut [&mut a]);
+    let card = a.state.replica.compass.as_ref().unwrap();
+    assert!(card.shown.running.is_some());
+    a.send(&ClientMsg::Act(Act {
+        epoch: a.state.replica.epoch,
+        serial: 99,
+        target: COMPASS,
+        revision: card.revision,
+        action: Action::Compass(model::Press::CatchUpTab),
+    }));
+    settle(&mut core, &mut [&mut a]);
+    core.app_mut().dock.sessions.insert(index, held);
+    assert!(
+        a.replies.iter().any(|r| r.serial == 99
+            && r.outcome == Outcome::Rejected
+            && r.correction
+                .as_deref()
+                .is_some_and(|s| s.contains("hasn't joined"))),
+        "{:?}",
+        a.replies
+    );
+}
