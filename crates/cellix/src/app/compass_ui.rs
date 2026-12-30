@@ -349,6 +349,10 @@ impl App {
     /// A project pressed in All projects, in its own workspace: Compass in the sidebar, and
     /// the project's brief in front.
     pub(crate) fn open_project_compass(&mut self, root: PathBuf) {
+        #[cfg(test)]
+        if crate::server::state_harness::compass_project(self, &root) {
+            return;
+        }
         self.show_compass();
         if let Some(tracked) = self.compass.tracked(&root) {
             self.open_compass_project(tracked.folder.clone(), CompassView::Brief, None);
@@ -553,17 +557,14 @@ impl App {
             }
             CompassHit::RunList { .. } => (),
             CompassHit::RunPin(row) => {
-                let folder = self.runs_row_folder(row);
-                if let Some(page) = &mut self.compass_page {
-                    if page.runs.pinned == folder {
-                        page.runs.pinned = None;
-                    } else {
-                        // Only a run pins: a published row has no steps to chart.
-                        if folder.is_some() {
-                            page.runs.pinned = folder;
-                        }
-                    }
-                    page.runs.step = None;
+                if let Some(page) = &mut self.compass_page
+                    && let Some(research) = page
+                        .project
+                        .as_deref()
+                        .and_then(|p| self.compass.project(p))
+                        .and_then(|p| p.research.as_ref())
+                {
+                    page.runs.pin(research, row);
                 }
                 self.load_runs_histories();
             }
@@ -619,8 +620,8 @@ impl App {
                 }
             }
             CompassHit::OpenAt(file, line) => self.open_in_project(&file, line),
-            CompassHit::Todo(words) => self.compass_todo(&words),
-            CompassHit::PlanRun(id) => self.plan_suggested_run(&id),
+            CompassHit::Todo(words) => self.compass_todo(self.compass_root(), &words),
+            CompassHit::PlanRun(id) => self.plan_suggested_run(self.compass_root(), &id),
             CompassHit::Scout(root) => self.start_scout(root),
             CompassHit::CatchUp(root) => self.start_catch_up(root),
             CompassHit::CatchUpLater(root) => match model::catch_up_later(&root) {
@@ -840,10 +841,12 @@ impl App {
         else {
             return;
         };
-        self.dock.open = true;
-        self.dock.active = Some(index);
-        self.dock.front = Front::Session;
-        self.dock.agents_tab = false;
+        if !self.show_state_program(index) {
+            self.dock.open = true;
+            self.dock.active = Some(index);
+            self.dock.front = Front::Session;
+            self.dock.agents_tab = false;
+        }
         if let Some(run) = &mut self.catch_up {
             run.shown = true;
         }
@@ -1206,6 +1209,65 @@ impl App {
         true
     }
 
+    /// The tab behind the card. Names can be reused as soon as a tab closes.
+    pub(crate) fn catch_up_tab_id(&self) -> Option<usize> {
+        let run = self.catch_up.as_ref()?;
+        let index = self.member_index(&run.member)?;
+        Some(self.dock.sessions[index].local_id)
+    }
+
+    pub(crate) fn state_stop_catch_up(
+        &mut self,
+    ) -> Result<Option<(usize, cellix_wire::state::Question)>, String> {
+        use cellix_wire::state::{Button, Question};
+        let run = self.catch_up.as_ref().ok_or("That catch-up has ended")?;
+        if let Some(index) = self.member_index(&run.member)
+            && self.dock.sessions[index].busy()
+        {
+            let confirm = self.close_session_question(index);
+            return Ok(Some((
+                self.dock.sessions[index].local_id,
+                Question {
+                    id: crate::editor::next_object(),
+                    title: confirm.title,
+                    detail: confirm.detail,
+                    buttons: confirm
+                        .buttons
+                        .into_iter()
+                        .map(|(label, choice)| Button {
+                            label: label.into(),
+                            destructive: choice.destroys(),
+                            waits: choice.loses_work(),
+                        })
+                        .collect(),
+                    default: Some(0),
+                    cancel: Some(0),
+                },
+            )));
+        }
+        self.stop_catch_up();
+        Ok(None)
+    }
+
+    pub(crate) fn confirm_catch_up_stop(
+        &mut self,
+        run: &str,
+        tab: usize,
+        ms: u32,
+    ) -> Result<(), String> {
+        if u128::from(ms) < self.dialog_arm.as_millis() {
+            return Err(super::state_surfaces::TOO_SOON.into());
+        }
+        if self.state_question().is_some()
+            || self.catch_up.as_ref().is_none_or(|r| r.id != run)
+            || self.catch_up_tab_id() != Some(tab)
+        {
+            return Err("The catch-up changed. Nothing was stopped".into());
+        }
+        self.choose(Choice::CloseSession(tab));
+        Ok(())
+    }
+
     /// Stop on the running catch-up's card: its agent's tab is closed as its × closes it,
     /// asking first where that would stop what it's doing, and the run ends as stopped once
     /// it has gone. One whose agent isn't here yet (the folder's broker still starting it)
@@ -1437,37 +1499,37 @@ impl App {
     /// files, citing them (`compass_ask`); its answer is kept only when it checks, and the
     /// Brief shows it with its sources. One agent writes for Compass at a time.
     pub(super) fn ask_compass(&mut self, question: &str) {
+        match self.try_ask_compass(question) {
+            Ok(()) => {
+                if let Some(page) = &mut self.compass_page {
+                    page.brief.question.clear();
+                    page.brief.typing = false;
+                }
+            }
+            Err(why) => self.say(why),
+        }
+    }
+
+    /// The window can clear its draft once the question is in the journal.
+    pub(crate) fn try_ask_compass(&mut self, question: &str) -> Result<(), String> {
         use cellix_review::compass_ask;
-        let Some(root) = self
+        let question = question.trim();
+        if question.is_empty() {
+            return Err("Write a question first".into());
+        }
+        let root = self
             .compass
             .tracked(self.workspace.root())
             .map(|t| t.folder.clone())
-        else {
-            self.say("Track this workspace in Compass to ask about it");
-            return;
-        };
+            .ok_or("Track this workspace in Compass to ask about it")?;
         if self.briefing.is_some() || self.catch_up.as_ref().is_some_and(|r| r.root == root) {
-            self.say("An agent is writing for Compass now: ask again once it's done");
-            return;
+            return Err("An agent is writing for Compass now: ask again once it's done".into());
         }
-        let cli = match self.side_cli() {
-            Ok(cli) => cli,
-            Err(_) => {
-                self.say("Asking needs an agent: install Claude Code, Codex or Gemini CLI");
-                return;
-            }
-        };
-        let id = match compass_ask::ask(&root, question, model::YOU) {
-            Ok(id) => id,
-            Err(e) => {
-                self.say(format!("Compass couldn't keep the question: {e}"));
-                return;
-            }
-        };
-        if let Some(page) = &mut self.compass_page {
-            page.brief.question.clear();
-            page.brief.typing = false;
-        }
+        let cli = self
+            .side_cli()
+            .map_err(|_| "Asking needs an agent: install Claude Code, Codex or Gemini CLI")?;
+        let id = compass_ask::ask(&root, question, model::YOU)
+            .map_err(|e| format!("Compass couldn't keep the question: {e}"))?;
         let mut member = "ask".to_string();
         let mut n = 2;
         while self.member_index(&member).is_some() || self.team.gone.contains_key(&member) {
@@ -1507,6 +1569,7 @@ impl App {
             "{} is answering from the project's facts and files, in the side pane",
             cli.name()
         ));
+        Ok(())
     }
 
     /// Ask's button, or Enter in its field: the question written there, asked.
@@ -1771,10 +1834,14 @@ impl App {
         if let Some(page) = &mut self.compass_page {
             page.asking = None;
         }
-        match model::answer_all(&root, &ids, yes) {
+        self.answer_listed_notes(&root, &ids, yes);
+    }
+
+    pub(crate) fn answer_listed_notes(&mut self, root: &Path, ids: &[String], yes: bool) {
+        match model::answer_all(root, ids, yes) {
             Ok(done) => {
                 self.compass.answered_all(&done, yes);
-                self.pick_after_answer(&root, None);
+                self.pick_after_answer(root, None);
                 let n = done.len();
                 let notes = if n == 1 {
                     "1 note".to_string()
@@ -1847,8 +1914,7 @@ impl App {
     /// The literature scout's suggestion made a planned run: a to-do saying what to try, from
     /// which paper and what it should beat, with the paper, its reported number, the cost and
     /// the risk in its description, and how to link the run back to the idea.
-    fn plan_suggested_run(&mut self, id: &str) {
-        let root = self.compass_root();
+    pub(super) fn plan_suggested_run(&mut self, root: PathBuf, id: &str) {
         let Some(suggestion) = self
             .compass
             .project(&root)
@@ -1914,8 +1980,7 @@ impl App {
         ));
     }
 
-    fn compass_todo(&mut self, words: &str) {
-        let root = self.compass_root();
+    pub(super) fn compass_todo(&mut self, root: PathBuf, words: &str) {
         let you = cellix_review::compass::YOU;
         match cellix_review::todos::add(&root, words, you, you, None, "") {
             Ok(_) => self.say(format!("Added a to-do: {words}")),
@@ -2351,64 +2416,18 @@ impl App {
 }
 
 impl App {
-    /// Reads the Runs view's picked rows' histories, and only those: each run's
-    /// `runs/<name>/history.jsonl`, read afresh when it changed since the page kept it. The
-    /// reference's published numbers have no steps, so no history.
-    /// The Runs view's pick, moved to `row` by press or key: picking the pinned run swaps
-    /// pick and pin, so the two stay compared and a run never stands beside itself. The
-    /// histories keep only what the two still need, by their folders, never by a row's
-    /// place.
-    /// A list row's run folder: None for a published row, whose numbers have no steps.
-    fn runs_row_folder(&self, row: usize) -> Option<String> {
-        let page = self.compass_page.as_ref()?;
-        let research = page
-            .project
-            .as_deref()
-            .and_then(|root| self.compass.project(root))?
-            .research
-            .as_ref()?;
-        research
-            .runs
-            .get(row.checked_sub(research.reference.len())?)
-            .map(|run| run.folder.clone())
-    }
-
-    /// The Runs view's pick, moved to the run at `row` by a press: picking the pinned
-    /// run swaps pick and pin, so the two stay compared and a run never stands beside
-    /// itself. The pick is the run's folder, so the rows may move under it.
     pub(super) fn pick_runs_row(&mut self, row: usize, first: Option<usize>) {
-        let Some(page) = &mut self.compass_page else {
-            return;
-        };
-        let Some(research) = page
-            .project
-            .as_ref()
-            .and_then(|root| self.compass.project(root))
-            .and_then(|project| project.research.as_ref())
-        else {
-            return;
-        };
-        let folder = row
-            .checked_sub(research.reference.len())
-            .and_then(|index| research.runs.get(index))
-            .map(|run| run.folder.clone());
-        let published = research.reference.get(row);
-        if folder.is_none() && published.is_none() {
-            return;
+        if let Some(page) = &mut self.compass_page
+            && let Some(research) = page
+                .project
+                .as_deref()
+                .and_then(|p| self.compass.project(p))
+                .and_then(|p| p.research.as_ref())
+        {
+            page.runs.pick(research, row, first);
+            self.load_runs_histories();
+            self.reveal_compass_opened();
         }
-        if page.runs.pinned.is_some() && page.runs.pinned == folder {
-            page.runs.pinned = page.runs.run.clone();
-        }
-        page.runs.run = folder;
-        page.runs.reference = published.cloned();
-        page.runs.top = first;
-        page.runs.step = None;
-        page.runs.history.retain(|kept, _| {
-            Some(kept.as_str()) == page.runs.run.as_deref()
-                || Some(kept.as_str()) == page.runs.pinned.as_deref()
-        });
-        self.load_runs_histories();
-        self.reveal_compass_opened();
     }
 
     /// The picked and pinned runs' histories, by their folders, re-read when a file's
@@ -2428,25 +2447,7 @@ impl App {
         let Some(research) = &project.research else {
             return false;
         };
-        if page
-            .runs
-            .run
-            .as_ref()
-            .is_none_or(|folder| !research.runs.iter().any(|r| r.folder == *folder))
-            && page
-                .runs
-                .reference
-                .as_ref()
-                .is_none_or(|p| !research.reference.contains(p))
-        {
-            page.runs.run = research.runs.first().map(|r| r.folder.clone());
-            page.runs.reference = if page.runs.run.is_none() {
-                research.reference.first().cloned()
-            } else {
-                None
-            };
-            page.runs.top = None;
-        }
+        page.runs.follow(research);
         let want: Vec<String> = [&page.runs.run, &page.runs.pinned]
             .into_iter()
             .flatten()
@@ -2476,26 +2477,7 @@ impl App {
             page.runs.history.insert(folder.clone(), (stamp, history));
             changed = true;
         }
-        // The picked run's own metrics are what the chips offer: one picked stays while
-        // the run has it, and none yet (or one the new run lacks) takes its first.
-        let picked = page
-            .runs
-            .run
-            .as_deref()
-            .and_then(|folder| page.runs.history.get(folder))
-            .map(|(_, history)| {
-                history
-                    .series
-                    .iter()
-                    .map(|series| series.metric.as_str())
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-        if !picked.iter().any(|metric| *metric == page.runs.metric)
-            && let Some(metric) = picked.first()
-        {
-            page.runs.metric = (*metric).to_string();
-        }
+        page.runs.choose_metric();
         changed
     }
 }

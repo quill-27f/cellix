@@ -236,6 +236,7 @@ pub struct Window {
     /// Whether the server sends the tree's folders (1.16).
     pub tree_on: bool,
     tree_hidden: bool,
+    sidebar_drawer: bool,
     views_above: bool,
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
@@ -402,6 +403,7 @@ impl Window {
             file_drop: None,
             tree_on: false,
             tree_hidden: false,
+            sidebar_drawer: false,
             views_above: false,
             opening: None,
             launching: None,
@@ -638,18 +640,24 @@ impl Window {
 
     fn compact(&self) -> bool {
         self.size.0 < crate::tree::COMPACT_WIDTH
-            || (matches!(self.over(), Some(Over::Setup | Over::Review))
-                && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
+            || (matches!(
+                self.over(),
+                Some(Over::Setup | Over::Review | Over::Compass | Over::Settings)
+            ) && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
     }
 
     /// The tree's columns: a quarter of the window within the sidebar's bounds, as a frame
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
+        if self.sidebar_drawer && self.compact() && !self.tree_hidden {
+            return crate::tree::WIDTH.min(self.size.0.saturating_sub(1));
+        }
         let w = self.size.0;
         let rail = self.rail_width();
-        let drawer = ((self.todos.shown || self.outline.shown || self.source.shown)
-            && !self.tree_hidden)
-            || self.project.focused();
+        let drawer =
+            ((self.todos.shown || self.outline.shown || self.source.shown || self.compass.sidebar)
+                && !self.tree_hidden)
+                || self.project.focused();
         if drawer && self.over().is_none() {
             // As wide as the tree would be, but whole where it's a drawer over the file.
             let width = if self.compact() {
@@ -735,6 +743,11 @@ impl Window {
         }
         let shown: Vec<bool> = (self.panes.iter()).map(Pane::caret_row_visible).collect();
         self.size = size;
+        // The sidebar beside a wide page is no longer an open drawer.
+        // Narrowing the window again must wait for another press.
+        if !self.compact() {
+            self.sidebar_drawer = false;
+        }
         self.lay_out();
         for (pane, shown) in self.panes.iter_mut().zip(shown) {
             if shown {
@@ -917,6 +930,7 @@ impl Window {
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
         if applied.compass {
+            self.compass.received(replica, applied.snapshot);
             if replica.compass.is_none() {
                 self.compass.page = None;
             }
@@ -974,6 +988,7 @@ impl Window {
             && !self.project.shown
             && !self.todos.shown
             && !self.outline.shown
+            && !self.compass.sidebar
             && !self.source.shown
         {
             self.tree.forget_gone(replica);
@@ -1116,6 +1131,7 @@ impl Window {
         }
         self.todo_reply(reply);
         self.comment_reply(reply);
+        self.compass.reply(reply);
         self.launch_reply(reply);
         if self
             .definition
@@ -1264,6 +1280,7 @@ impl Window {
         self.source.drawn = None;
         self.source.new_cards.clear();
         self.todos.drawn.clear();
+        self.compass.begin();
         if let Some(area) = layout.tree {
             // The sidebar sits on the window frame. Keep the editor and
             // any page beside it on their own sheet.
@@ -1276,6 +1293,8 @@ impl Window {
             let painted = grid.paint.len();
             if self.source.shown {
                 self.draw_source(grid, area, replica, look);
+            } else if self.compass.sidebar {
+                self.draw_compass_side(grid, area, replica, look);
             } else if self.outline.shown {
                 let line = self.panes.get(self.focus).map(|p| p.view().caret.0);
                 self.outline.draw(grid, area, line, hover, measure, &theme);
@@ -1634,6 +1653,7 @@ impl Window {
             && !self.palette.is_open()
             && question::asked(replica).is_none()
         {
+            self.sidebar_tip(grid, look);
             self.memory_tip(grid, look, replica);
         }
         self.machine_menu(measure, !floats);
@@ -1828,6 +1848,7 @@ impl Window {
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.outline.visible = self.outline.drawn;
         self.source.present();
+        self.compass.present();
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -1849,6 +1870,7 @@ impl Window {
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
         self.outline.visible = None;
+        self.compass.unseen();
         self.source.unseen();
         self.todos.unseen();
         self.comments.unseen();
@@ -2700,10 +2722,10 @@ impl Window {
             // Read now: how long the question had stood, for a server that times it (1.35).
             Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
                 // One that can't be taken back, too soon: dimmed, and not sent.
-                if self.asking.too_soon(replica, index) {
+                let ms = self.asking.stood(self.input_at);
+                if self.asking.too_soon(replica, index, ms) {
                     return Vec::new();
                 }
-                let ms = self.asking.stood();
                 let index = index as u32;
                 self.act_on(replica, id, Action::AnswerSeen { index, ms })
             }
@@ -2846,6 +2868,9 @@ impl Window {
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
         use cellix_input::{Command, Direction};
+        if let Some(out) = self.chart_command(replica, command, measure) {
+            return Some(out);
+        }
         self.last_typed = None;
         if self.prompt.is_none()
             && self.worktree.is_none()

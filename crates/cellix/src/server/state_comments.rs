@@ -152,6 +152,26 @@ impl CommentsLink {
             .map(|c| &c.thread)
     }
 
+    pub(super) fn discuss(
+        &mut self,
+        app: &mut App,
+        root: &std::path::Path,
+        id: &str,
+        number: u64,
+    ) -> Result<(), String> {
+        if !self.drafts || app.state_question().is_some() || self.draft.is_some() {
+            return Err("Finish the open question or comment before writing".into());
+        }
+        let original = Box::new(app.state_recommendation(root, id)?);
+        self.draft = Some(DraftAnchor {
+            number,
+            original,
+            detached: true,
+            _hold: app.hold_state_draft(),
+        });
+        Ok(())
+    }
+
     pub fn on(&self) -> bool {
         self.on
     }

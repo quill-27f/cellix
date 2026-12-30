@@ -11432,3 +11432,38 @@ argument". An attach that was taken by a server that then went was said to have 
 - Six of Desktop's state tests looked for the file on the second row, where its path is now: they look on the third, and the pointer's finds the tab by its cut name. Nothing they check changed.
 - The design review found nothing to hold this up. Older, to settle before state is the default: cells show `>`, `.` and `x` for `›`, `•` and `×` where frames keep them, there's no minimap, and the code starts a column or more away from the frame's.
 - Next: the sidebar's button on the file tabs once Codex's Compass brings it, then Comments, Terminal and Agents at the top right. Browser and Layouts join them when they work there.
+
+## 2026-12-30 · Compass in a state window (#134, #472)
+
+- The sidebar, All projects, a project's Brief, Map, Decisions, Plan, Research and Runs use the frame drawings. The state window keeps its own form, chart and catch-up questions. The server checks the item the person pressed against the current reading and allows a press that crossed one unrelated update. Older windows keep their existing page.
+- In 0.41.9, adding a research to-do or planning a run in a state window could write to the open workspace instead of the study on the page. Both name the study now. Selecting a project in another workspace waits for that window's first reading. A new press or a lost link cancels the selection. Frames already handled the project command.
+- The App harness now delivers ShowCompass and shares the client's dispatch for the bell and workspace layer. The standing tests scroll the state page with keys and still set the frame page directly on frames. Tests that inspect the frame page have separate state checks.
+- Kept a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes and its frame dock.active assertion unchanged. Its state counterpart checks the prompt, note count and active program in the starting window while another window keeps its own tab.
+- Strengthened a_catch_up_still_running_when_the_window_opens_again_is_followed_to_its_end to wait for “Send instructions now” on the restored card. The test reuses a window whose earlier card already said “Go to Claude Code”. A real reopen gets a fresh snapshot. A press before the tab joins now says why it cannot open yet.
+- Of the first 52 cells air marks with state forced, 40 are the selected Compass @ on row 12, counting from zero. The descender lies 5 px above the fill's edge, as on frames. The frame baseline has the same icon in 34 of those scenes. The other six are 212-compass-state-stop, 349-state-ask-refused, 349-state-paste-compass, its narrow version, 464-study-source and 464-study-state-preview. The frame baseline stays in place until the default changes.
+- Full verification belongs to the merge. The remaining status message word cut is with the status bar work.
+
+The state run passed 92 of 112 Compass App tests, including 63 of the 81 that first stopped at the command or the sidebar. The first 19 rows below are the remaining failures from the initial 23. The last row is the frame dock check described above. The status row test gains its word check in 55c912ff8 on the layout branch.
+
+| Frame test still failing when run on state | State counterpart |
+| --- | --- |
+| `a_long_message_beside_compass_is_cut_at_a_word_with_an_ellipsis` | `a_state_message_too_long_for_its_row_goes_first_and_ends_in_dots` |
+| `a_recommendation_is_given_to_an_agent_from_its_one_button` | `state_a_recommendation_is_given_to_an_agent_from_its_one_button` |
+| `a_project_page_keeps_the_sidebars_button_at_the_start_of_the_tabs` | `the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail` |
+| `a_scrolled_page_moves_the_same_sample_by_the_scroll` | `state_compass_chart_moves_with_its_page_and_keeps_the_held_step` |
+| `a_project_row_opens_its_map_and_a_mark_shows_its_detail` | `state_compass_opens_a_projects_map_from_its_row_and_shows_the_mark_pressed` |
+| `a_workspace_is_tracked_from_the_sidebar` | `the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it` |
+| `a_recommendation_row_is_a_box_one_button_and_more` | `state_compass_brief_selects_one_recommendation_and_hides_the_sidebars_cards` |
+| `ask_compass_answers_on_the_brief_with_its_sources` | `state_ask_compass_answers_on_the_brief_with_its_sources` |
+| `compass_brief_opens_requested_work_in_the_native_todo_editor` | `state_compass_brief_opens_requested_work_in_the_native_todo_editor` |
+| `compass_brief_links_evidence_and_selects_reviewable_work` | `state_compass_brief_tabs_past_evidence_and_discusses_the_displayed_recommendation` and `state_compass_brief_opens_its_evidence_in_the_asking_window` |
+| `compass_draws_a_replica_of_what_it_read_as_it_draws_itself` | `state_compass_draws_a_replica_of_what_it_read_as_it_draws_itself` |
+| `compass_previews_and_refreshes_an_untracked_brief_without_enrollment` | `state_compass_previews_and_refreshes_an_untracked_brief_without_enrollment` |
+| `compass_counts_what_needs_you_as_the_bar_does` | `state_compass_counts_what_needs_you_as_the_bar_does` |
+| `compass_research_keeps_column_labels_while_opening_a_deep_result` | `state_compass_research_keeps_column_labels_while_opening_a_deep_result` |
+| `only_a_research_project_has_a_research_view` | `the_state_research_page_scrolls_over_the_table_and_products_have_no_research_tab` |
+| `desktop_compass_reuses_tracked_projects_management_and_timeline` | `state_compass_desktop_management_and_timeline_open_the_tracked_brief` |
+| `the_bell_and_notifications_count_what_compass_has_for_you` | `state_compass_opens_the_notification_in_its_workspace` |
+| `write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote` | `state_write_summary_on_the_brief_runs_the_agent_once_and_shows_what_it_wrote` |
+| `a_decision_noted_from_your_answer_says_so_and_what_it_changed` | `state_a_decision_noted_from_your_answer_says_so_and_what_it_changed` |
+| `a_catch_up_runs_an_agent_with_the_prompt_and_counts_its_notes` | `state_compass_catch_up_delivers_the_prompt_and_counts_notes_in_the_starting_window` |

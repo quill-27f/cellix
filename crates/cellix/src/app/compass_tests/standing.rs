@@ -128,7 +128,13 @@ fn scrolled_to(app: &mut App, words: &str) -> Grid {
         if grid.text().contains(words) {
             return grid;
         }
-        if let Some(page) = &mut app.compass_page {
+        if app.route.enabled() {
+            for _ in 0..2 {
+                app.handle(Event::Key(cellix_input::KeyEvent::plain(
+                    cellix_input::Key::Down,
+                )));
+            }
+        } else if let Some(page) = &mut app.compass_page {
             page.top += 2;
         }
     }
@@ -374,4 +380,18 @@ fn the_ledger_says_what_came_of_each_idea() {
         assert!(text.contains(words), "{words:?} missing:\n{text}");
     }
     assert_eq!(colour_of(&grid, "Didn't hold"), app.theme().attention);
+}
+
+#[test]
+fn the_state_research_page_scrolls_from_the_scoreboard_to_the_idea_ledger() {
+    let dir = study();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 38));
+    app.route.set(true);
+    track_research(&mut app);
+    open_research(&mut app);
+    let first = scrolled_to(&mut app, "Scoreboard");
+    assert!(first.text().contains("Scoreboard"));
+    let end = scrolled_to(&mut app, "Titles carry what IDs miss");
+    assert!(end.text().contains("Ideas tried"), "{}", end.text());
+    assert!(!end.text().contains("Scoreboard"));
 }

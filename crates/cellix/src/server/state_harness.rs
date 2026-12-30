@@ -705,6 +705,21 @@ pub(crate) fn handle(app: &mut App, event: Event) -> Option<Event> {
     through_window(app, event, |route, app, event| route.handle(app, event))
 }
 
+/// All projects chose a workspace, as a terminal client does.
+pub(crate) fn compass_project(app: &mut App, root: &std::path::Path) -> bool {
+    through_window(app, (), |route, app, ()| {
+        route.settle_acting(app);
+        let client = &mut route.client;
+        let out =
+            client
+                .window
+                .open_project_compass(&mut client.replica, root, app.measure().as_ref());
+        route.out(out);
+        route.settle_acting(app);
+    })
+    .is_none()
+}
+
 /// Paths from the window's clipboard keep their line endings. Go
 /// through the same paste target as Desktop, including its focus.
 pub(crate) fn paste_paths(app: &mut App, paths: Vec<String>) -> Option<Vec<String>> {
@@ -792,7 +807,8 @@ impl Route {
                 ClientMsg::Watch(watch) => self.link.watch(watch),
                 ClientMsg::Applied { seq } => self.link.applied(seq),
                 ClientMsg::Resync(_) => self.link.resync(),
-                ClientMsg::Act(_) | ClientMsg::Command(WireCommand::RequestQuit) => {
+                ClientMsg::Act(_)
+                | ClientMsg::Command(WireCommand::RequestQuit | WireCommand::ShowCompass(_)) => {
                     self.acts.push(msg)
                 }
                 _ => {}
@@ -847,7 +863,15 @@ impl Route {
                     }
                     // One attached terminal, the last-window branch of Core::command_bidden.
                     ClientMsg::Command(WireCommand::RequestQuit) => app.run(Command::Quit),
-                    _ => unreachable!("only actions and Quit are queued"),
+                    ClientMsg::Command(WireCommand::ShowCompass(open)) => {
+                        // A terminal opens its own page. Desktop also
+                        // hears about the page through the view summary.
+                        if !app.view.desktop {
+                            self.link.show_compass(open);
+                        }
+                        app.set_compass_visible(open);
+                    }
+                    _ => unreachable!("only actions, Compass and Quit are queued"),
                 }
             }
             if !moved && !acted {
@@ -967,7 +991,17 @@ impl Route {
                 self.out(out);
                 None
             }
-            Event::Mouse(mouse) => Some(crate::client::mouse_out(mouse, 1)),
+            Event::Mouse(mouse) => {
+                if mouse.kind == cellix_input::MouseKind::Left
+                    && let Some(tab) =
+                        crate::client::foot_layer(self.client.window.foot_at(mouse.x, mouse.y))
+                {
+                    self.opened = Some(crate::app::WorkspaceRequest::Above(tab));
+                    None
+                } else {
+                    Some(crate::client::mouse_out(mouse, 1))
+                }
+            }
             Event::Resize(cols, rows) => {
                 app.handle(Event::Resize(cols, rows));
                 let out = self.client.resize((cols, rows));
@@ -1007,6 +1041,27 @@ mod route_tests {
         let mut grid = Grid::new(app.size().0, app.size().1, app.background());
         app.draw(&mut grid);
         text_of(&grid)
+    }
+
+    #[test]
+    fn the_app_route_delivers_both_compass_visibility_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dunce::canonicalize(dir.path()).unwrap(), (120, 40));
+        app.use_desktop("dark".into());
+        app.route.set(true);
+        assert!(!app.summary().compass);
+        app.run(Command::ShowCompass);
+        let text = screen(&app);
+        assert!(
+            text.contains("All projects") && app.summary().compass,
+            "{text}"
+        );
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Esc)));
+        let text = screen(&app);
+        assert!(
+            !text.contains("All projects") && !app.summary().compass,
+            "{text}"
+        );
     }
 
     /// Search owns ordinary keys, but the terminal client handles Quit

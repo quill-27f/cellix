@@ -29393,5 +29393,96 @@
     "title": "A pick from the + menu is refused only when its own row changed",
     "test": "a_pick_from_the_start_menu_minds_only_its_own_row",
     "passes": true
+  },
+  {
+    "id": "state-compass-sidebar",
+    "milestone": 17,
+    "title": "Compass's sidebar tracks a project in a state window, with the file beside it (#134)",
+    "test": "the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it",
+    "passes": true
+  },
+  {
+    "id": "state-sidebar-button",
+    "milestone": 17,
+    "title": "A state window's sidebar button shows and hides the sidebar on the first press (#134)",
+    "test": "the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail",
+    "passes": true
+  },
+  {
+    "id": "state-compass-map",
+    "milestone": 17,
+    "title": "A project's row opens its map in a state window, and a mark shows its detail (#134)",
+    "test": "state_compass_opens_a_projects_map_from_its_row_and_shows_the_mark_pressed",
+    "passes": true
+  },
+  {
+    "id": "state-compass-give",
+    "milestone": 17,
+    "title": "A recommendation is given to an agent from its one button in a state window (#134)",
+    "test": "state_a_recommendation_is_given_to_an_agent_from_its_one_button",
+    "passes": true
+  },
+  {
+    "id": "state-compass-ask",
+    "milestone": 17,
+    "title": "Ask Compass answers on the Brief of a state window, with its sources (#134)",
+    "test": "state_ask_compass_answers_on_the_brief_with_its_sources",
+    "passes": true
+  },
+  {
+    "id": "state-compass-runs",
+    "milestone": 17,
+    "title": "A run's chart in a state window moves with its page and keeps the held step (#134)",
+    "test": "state_compass_chart_moves_with_its_page_and_keeps_the_held_step",
+    "passes": true
+  },
+  {
+    "id": "state-compass-stop",
+    "milestone": 17,
+    "title": "Stopping a catch-up belongs to the window that asked, for the same run and tab (#134)",
+    "test": "state_compass_catch_up_stop_belongs_to_one_window_and_one_tab",
+    "passes": true
+  },
+  {
+    "id": "state-compass-crossed-press",
+    "milestone": 17,
+    "title": "A press in Compass that crosses an unrelated update still lands on its own item (#134)",
+    "test": "compass_rechecks_a_press_even_before_the_next_read_and_keeps_older_presses",
+    "passes": true
+  },
+  {
+    "id": "state-compass-changed-item",
+    "milestone": 17,
+    "title": "A press in Compass is refused when its own item changed (#134)",
+    "test": "compass_refuses_a_plan_whose_cost_changed_under_the_same_id",
+    "passes": true
+  },
+  {
+    "id": "state-compass-right-project",
+    "milestone": 17,
+    "title": "A to-do from a Compass page goes to the project on the page (#134)",
+    "test": "state_compass_adds_the_manuscripts_work_to_the_project_on_the_page",
+    "passes": true
+  },
+  {
+    "id": "state-compass-record-all",
+    "milestone": 17,
+    "title": "Record all stays open while its own notes are unchanged (#134)",
+    "test": "state_compass_record_all_stays_for_the_same_notes_only",
+    "passes": true
+  },
+  {
+    "id": "state-compass-first-open",
+    "milestone": 17,
+    "title": "A project chosen in All projects opens in Compass once its window has its first data (#134)",
+    "test": "a_project_chosen_before_its_workspaces_first_snapshot_opens_in_compass",
+    "passes": true
+  },
+  {
+    "id": "state-compass-joining",
+    "milestone": 17,
+    "title": "Go to an agent whose tab is still opening says why it can't yet (#134)",
+    "test": "state_compass_go_says_why_when_the_tab_has_not_joined",
+    "passes": true
   }
 ]
