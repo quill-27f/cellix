@@ -11529,3 +11529,16 @@ frames start Neovim. Explicit `neovim` still awaits the second series.
 A mixed-client test puts a real Neovim frame and a built-in window on one
 file and checks both edits and separate modes. The full verify belongs to
 the merge.
+
+The five Vim and default-keymap App cases pass on both routes.
+`app::view_tests::alt_z_wraps_long_lines_and_the_caret_moves_by_row` passes
+on frames. Under forced state its `caret_line` reads the frame editor’s
+selection at line 218, where the state window owns the caret. The original
+is unchanged. `state_alt_z_wraps_long_lines_and_the_caret_moves_by_row`
+checks that sequence against the state pane and the cursor it drew.
+
+Inspected six scenes on both tiers in `target/tour-vim-{cells,pixels}`.
+Both widths of Word wrap pass air, as do all six cell pictures. The pixel
+air check flags one 2 px gap beside the selection in `02-state-vim-visual`
+at (867, 377). The same Q in Queue on frames has 2 px at (924, 377).
+The baseline is unchanged.

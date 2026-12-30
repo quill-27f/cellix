@@ -161,3 +161,53 @@ fn a_markdown_source_line_wraps_even_with_code_wrap_off() {
         (2, line.lines().last().unwrap().find("final").unwrap())
     );
 }
+
+/// The frame App test reads Editor.selections. Here the window owns that caret.
+#[test]
+fn state_alt_z_wraps_long_lines_and_the_caret_moves_by_row() {
+    let long = format!("let s = \"{}\";", "alpha beta gamma delta ".repeat(10));
+    let text = format!("{long}\nnext();\n");
+    let (_dir, mut core) = core_with(&[("code.rs", &text)]);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a]);
+    let (x, y) = code_cells(&a.grid, "let s");
+    assert_eq!(code_cells(&a.grid, "next();").1, y + 1);
+    toggle(&mut a);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(code_cells(&a.grid, "let s"), (x, y));
+    let second = a.grid.row_text(y + 1);
+    assert!(second.contains("alpha"));
+    assert!(!second.chars().take(x as usize).any(|c| c.is_ascii_digit()));
+    let next = code_cells(&a.grid, "next();").1;
+    assert!(next > y + 2);
+    assert!((a.grid.width() - 2..a.grid.width()).all(|c| a.grid.cell(c, y).symbol == " "));
+    let caret = |client: &StateClient| client.state.window.panes[0].view().caret;
+    a.key(Key::Down, false);
+    assert_eq!(caret(&a).0, 0);
+    assert_eq!(a.grid.cursor, Some((x, y + 1)));
+    a.key(Key::End, false);
+    assert_eq!(caret(&a).0, 0);
+    assert_eq!(a.grid.cursor.unwrap().1, y + 1);
+    a.key(Key::End, false);
+    assert_eq!(caret(&a), (0, long.len()));
+    assert_eq!(a.grid.cursor.unwrap().1, next - 1);
+    a.key(Key::Down, false);
+    assert_eq!(caret(&a).0, 1);
+    assert_eq!(a.grid.cursor.unwrap().1, next);
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        a.input(Input::Mouse {
+            kind,
+            x: f32::from(x + 3) + 0.5,
+            y: f32::from(y + 1) + 0.5,
+            mods: Mods::default(),
+            steps: 1,
+        });
+    }
+    assert_eq!(caret(&a).0, 0);
+    assert_eq!(a.grid.cursor, Some((x + 3, y + 1)));
+    a.key(Key::End, true);
+    toggle(&mut a);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(code_cells(&a.grid, "next();").1, y + 1);
+    assert_eq!(buffer_text(&core, "code.rs"), text);
+}
