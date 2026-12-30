@@ -11479,3 +11479,10 @@ The state run passed 92 of 112 Compass App tests, including 63 of the 81 that fi
 - The pictures: 13 scenes of the icons and paths, then 12 of the tips, the sidebar button and crowded rows, each on both tiers. One air mark is accepted, in 108-state-sidebar-away-light: no letter is there, it's the tip's shadow where it meets the current line's ground.
 - Not pictured: Comments in the colour it takes when something waits for the person. To settle later: the maximize icon is a dimmer grey than its neighbours, and on cells Terminal's "T" is a letter other places use too.
 - Next: changed-line marks, bracket colours, the minimap and the Timeline, then Vim and Neovim keys.
+
+## 2026-12-31 · Open brief, the wheel and closing on Compass's state page (#134, #472)
+
+- **Open brief did nothing for a workspace that isn't tracked**, on the state route: since ea9dd127a a press that waited for its workspace was refused unless the project was tracked, which is right for a tracked row and wrong for this one. No test pressed it; picture 244 showed it. The press says which it was now: a preview opens for the workspace listed and never tracks it, and a row whose project is no longer tracked is refused and never turns into a preview.
+- Compass scrolled three rows a notch where frames go by the terminal's own setting. It takes that now, in the page and the Runs list; Desktop keeps three. Pictures 241 and 242 match frames line for line.
+- Scene 222's date is fixed at 10 December, so its words match the baseline's.
+- All 68 Compass pictures are taken on both tiers with the state route forced. Its air marks are the "@" icon's descender, as on frames, and ones frames have too: none was accepted, since the state route gets a baseline of its own when it becomes the default.

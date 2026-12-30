@@ -29533,5 +29533,26 @@
     "title": "One comment is sent whatever happened to another (#134)",
     "test": "one_comment_is_sent_whatever_happened_to_another",
     "passes": true
+  },
+  {
+    "id": "state-compass-open-brief",
+    "milestone": 17,
+    "title": "Open brief on All projects previews a workspace that isn't tracked, and never tracks it (#134)",
+    "test": "the_state_window_opens_an_untracked_brief_by_its_name_and_its_button",
+    "passes": true
+  },
+  {
+    "id": "state-compass-preview-listed",
+    "milestone": 17,
+    "title": "A preview opens for the workspace that was listed and no other (#134)",
+    "test": "compass_previews_only_the_workspace_listed_for_the_press",
+    "passes": true
+  },
+  {
+    "id": "state-compass-wheel",
+    "milestone": 17,
+    "title": "Compass scrolls by the terminal's own rows a notch in a state window (#134)",
+    "test": "compass_scrolls_by_the_displays_lines_for_each_notch_in_a_packet",
+    "passes": true
   }
 ]

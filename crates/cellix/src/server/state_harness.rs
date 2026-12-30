@@ -710,10 +710,13 @@ pub(crate) fn compass_project(app: &mut App, root: &std::path::Path) -> bool {
     through_window(app, (), |route, app, ()| {
         route.settle_acting(app);
         let client = &mut route.client;
-        let out =
-            client
-                .window
-                .open_project_compass(&mut client.replica, root, app.measure().as_ref());
+        let preview = app.compass().tracked(root).is_none();
+        let out = client.window.open_project_compass(
+            &mut client.replica,
+            root,
+            preview,
+            app.measure().as_ref(),
+        );
         route.out(out);
         route.settle_acting(app);
     })

@@ -357,7 +357,7 @@ impl App {
         if let Some(tracked) = self.compass.tracked(&root) {
             self.open_compass_project(tracked.folder.clone(), CompassView::Brief, None);
         } else if root == self.workspace.root() {
-            self.use_compass_hit(CompassHit::PreviewBrief);
+            self.use_compass_hit(CompassHit::PreviewBrief(root));
         }
     }
 
@@ -435,8 +435,11 @@ impl App {
                 }
             }
             CompassHit::BriefAsk => self.submit_compass_question(),
-            CompassHit::PreviewBrief => {
-                let root = self.workspace.root().to_path_buf();
+            CompassHit::PreviewBrief(root) => {
+                if root != self.workspace.root() {
+                    self.say("This workspace changed");
+                    return;
+                }
                 let kind = if self.compass_side.research {
                     ProjectKind::Research
                 } else {
