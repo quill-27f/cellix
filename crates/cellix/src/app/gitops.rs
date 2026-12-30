@@ -883,6 +883,35 @@ mod tests {
     }
 
     #[test]
+    fn source_conflict_choices_leave_air_above_and_below_on_tall_rows() {
+        let (_dir, mut app) = merging();
+        app.set_measure(std::rc::Rc::new(
+            cellix_render::FontMeasure::new(17, 56).with_type_row(36),
+        ));
+        let (x, y) = find_in_sidebar(&app, "queue.rs");
+        click(&mut app, x, y);
+        let grid = screen(&app);
+        let (header, y) = find(&grid, "Current · HEAD");
+        let choices = grid
+            .paint_on_row(y)
+            .filter_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    radius: 22,
+                    fill: Some(_),
+                    ..
+                } if bounds.x >= i32::from(header) * cellix_render::UNIT => Some(bounds.h),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(choices.len(), 4, "{choices:?}");
+        assert!(
+            choices.iter().all(|h| *h < cellix_render::UNIT),
+            "{choices:?}"
+        );
+    }
+
+    #[test]
     fn conflicts_can_be_stepped_through_and_settled_from_the_palette() {
         let dir = repo();
         let path = dir.path();
