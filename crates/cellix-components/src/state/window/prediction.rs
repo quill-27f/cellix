@@ -42,15 +42,11 @@ impl Mark {
     }
 
     fn shift(&mut self, at: u64, remove: u64, insert: u64) {
-        let moved = |p: u64| {
-            if p < at || (self.refused && p == at) {
-                p
-            } else {
-                at + insert + p.saturating_sub(at + remove)
+        for p in std::iter::once(&mut self.at).chain(&mut self.anchor) {
+            if *p > at || (*p == at && !self.refused) {
+                *p = at + insert + p.saturating_sub(at + remove);
             }
-        };
-        self.at = moved(self.at);
-        self.anchor = self.anchor.map(moved);
+        }
     }
 }
 

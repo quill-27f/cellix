@@ -351,3 +351,99 @@ fn vim_switching_while_open_cancels_the_old_parser_on_each_connection() {
     settle(&mut core, &mut [&mut a, &mut b]);
     assert_eq!(buffer_text(&core, "notes.txt"), "ddone two\n");
 }
+
+#[test]
+fn vim_settings_presses_switch_the_open_file_without_restarting_it() {
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (140, 60));
+    settle(&mut core, &mut [&mut a]);
+    a.press_tab("notes.txt");
+    let id = a.state.window.active().unwrap();
+    for choice in ["Vim", "Standard"] {
+        a.key(Key::Char(','), true);
+        settle(&mut core, &mut [&mut a]);
+        press_word(&mut a, "Keyboard");
+        settle(&mut core, &mut [&mut a]);
+        press_word(&mut a, choice);
+        settle(&mut core, &mut [&mut a]);
+        a.key(Key::Esc, false);
+        settle(&mut core, &mut [&mut a]);
+        assert_eq!(a.state.window.active(), Some(id));
+        assert_eq!(
+            text_of(&a.grid).contains("NORMAL"),
+            choice == "Vim",
+            "{}",
+            text_of(&a.grid)
+        );
+        a.typed("j");
+        settle(&mut core, &mut [&mut a]);
+    }
+    assert_eq!(buffer_text(&core, "notes.txt"), "one\njtwo\nthree\n");
+}
+
+#[test]
+fn vim_control_and_command_shortcuts_keep_the_mode_behind_find_and_the_palette() {
+    let (_dir, mut core, mut a) = opened("one two\n");
+    for (keys, mode) in [("", "NORMAL"), ("v", "VISUAL"), ("vi", "INSERT")] {
+        a.typed(keys);
+        for cmd in [false, true] {
+            for (key, shift) in [('f', false), ('p', true)] {
+                a.input(Input::Key {
+                    key: Key::Char(key),
+                    mods: Mods {
+                        cmd,
+                        ctrl: !cmd,
+                        shift,
+                        ..Default::default()
+                    },
+                    repeat: false,
+                });
+                a.typed("two");
+                settle(&mut core, &mut [&mut a]);
+                if shift {
+                    assert!(a.state.window.palette.is_open());
+                } else {
+                    assert!(a.state.window.finding.is_some());
+                }
+                a.key(Key::Esc, false);
+                settle(&mut core, &mut [&mut a]);
+                assert!(
+                    text_of(&a.grid).contains(mode),
+                    "{mode} after {key}: {}",
+                    text_of(&a.grid)
+                );
+            }
+        }
+    }
+    assert_eq!(buffer_text(&core, "notes.txt"), "one two\n");
+}
+
+#[test]
+fn vim_large_counts_and_refused_lines_never_shorten_a_change() {
+    let original = format!(
+        "{}{}\n",
+        "short\n".repeat(300),
+        "x".repeat(super::state::BATCH_TEXT_MOST + 1)
+    );
+    let (_dir, mut core, mut a) = opened(&original);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        let r = &c[0].state.replica;
+        let tab = &r.shell.tabs[0];
+        !tab.incomplete
+            && r.doc(tab.id)
+                .is_some_and(|d| d.head.bytes == original.len() as u64)
+    });
+    a.typed("9999999999999999999999x");
+    assert!(text_of(&a.grid).contains("too large"));
+    a.typed("301cc");
+    assert!(text_of(&a.grid).contains("Esc to cancel"));
+    settle(&mut core, &mut [&mut a]);
+    assert!(text_of(&a.grid).contains("NORMAL"));
+    assert!(!text_of(&a.grid).contains("Waiting"));
+    assert_eq!(a.state.window.pending(), 0);
+    assert!(a.copied.is_empty());
+    assert_eq!(buffer_text(&core, "notes.txt").len(), original.len());
+    a.typed("x");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt").len(), original.len() - 1);
+}
