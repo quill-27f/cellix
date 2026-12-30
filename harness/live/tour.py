@@ -2299,6 +2299,12 @@ def acp_scenes(scratch):
     scenes = [
         ("253-state-acp-working", [*state_start, ["keys", "a slow one\r"], ["until", "Think for a long"],
                                    ["wait", 0.4]], {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-context", [*state_start, ["click", ["+ File"]], ["until", "queue.rs ×"], ["wait", 0.4]],
+         {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-ended", [*state_start, ["keys", "die\r"], ["until", "Start Again"], ["wait", 0.4]],
+         {"env": {**env, "CELLIX_STATE": "on"}}),
+        ("253-state-acp-sign-in", [*state_start[:-2], ["until", "Use test account"], ["wait", 0.4]],
+         {"env": {**env, "CELLIX_STATE": "on", "FAKE_ACP_SIGN_IN": "1"}}),
         ("253-state-acp-ready", state_start, {"env": {**env, "CELLIX_STATE": "on"}}),
         ("253-state-acp-draft", [*state_start, ["keys", "What did the agent read?"], ["until", "What did"]],
          {"env": {**env, "CELLIX_STATE": "on"}}),

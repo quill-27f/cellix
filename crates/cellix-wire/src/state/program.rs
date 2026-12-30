@@ -165,6 +165,31 @@ pub struct Conversation {
     pub anchor: u32,
     pub caret: u32,
     pub partial_draft: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub controls: Option<Controls>,
+}
+
+/// Only a session the window is watching can take a press. It chooses the
+/// command or sign-in method itself. No credentials travel in the head.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Controls {
+    pub generation: u64,
+    pub attached: Vec<String>,
+    pub sign_in: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AcpPress {
+    Restart,
+    SignIn {
+        index: u32,
+        label: String,
+    },
+    Attach {
+        document: super::ObjectId,
+        path: String,
+    },
+    Remove(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

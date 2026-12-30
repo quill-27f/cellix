@@ -1,7 +1,7 @@
 //! The watched part of an ACP session. Keep wrapping and scrolling local to the window.
 use crate::{acp::Composer, look::Look, threads::wrap_spans};
 use cellix_render::{Grid, Rect, Style};
-use cellix_wire::state::program::{Conversation, Entry, Progress};
+use cellix_wire::state::program::{AcpPress, Controls, Conversation, Entry, Progress};
 
 use crate::acp::Mark;
 
@@ -28,6 +28,7 @@ fn mark(state: Progress, tool: bool) -> Prefix {
 pub(in crate::state::window) struct Talk {
     pub(in crate::state::window) markdown: Option<&'static dyn crate::markdown::Markdown>,
     pub(super) max: std::cell::Cell<u32>,
+    hits: std::cell::RefCell<Vec<Hit>>,
     pub(super) stop: std::cell::Cell<Option<Rect>>,
 }
 
@@ -43,9 +44,11 @@ impl Talk {
         look: Look,
         area: Rect,
         focused: bool,
-        (name, chat): (&str, &Conversation),
+        (tab, chat): (Option<&cellix_wire::state::ProgramTab>, &Conversation),
         back: u32,
     ) {
+        let name = tab.map_or("agent", |t| t.name.as_str());
+        self.hits.borrow_mut().clear();
         self.stop.set(None);
         self.max.set(0);
         if area.w < 7 || area.h < 3 {
@@ -76,9 +79,39 @@ impl Talk {
             caret: chat.caret as usize,
         }
         .draw(grid, field, focused, look);
-        let status = field.y.saturating_sub(2).max(area.y);
+        let extra = chat.controls.as_ref().map_or(0, |controls| {
+            self.controls(grid, look, field, area, chat, controls)
+        });
+        let status = field.y.saturating_sub(2 + extra).max(area.y);
         let mut end = end;
-        if chat.can_stop {
+        if chat.ended
+            && let Some(controls) = &chat.controls
+        {
+            let label = "Start Again";
+            let cells = crate::measures::button_cells(label, measure);
+            let w = cells.chars().count() as u16;
+            if w <= width {
+                let at = end - w;
+                grid.large_button(
+                    at,
+                    status,
+                    &cells,
+                    label,
+                    theme.button,
+                    Style {
+                        bg: theme.button,
+                        fg: theme.button_text,
+                        ..base
+                    },
+                );
+                self.hits.borrow_mut().push(Hit {
+                    place: Rect::new(at, status, w, 1),
+                    generation: controls.generation,
+                    action: Control::Press(AcpPress::Restart),
+                });
+                end = at.saturating_sub(1).max(x);
+            }
+        } else if chat.can_stop {
             let cells = crate::measures::button_cells("Stop", measure);
             let w = cells.chars().count() as u16;
             if width > w + 1 {
@@ -89,6 +122,21 @@ impl Talk {
                 end = at.saturating_sub(1);
             }
         }
+        let at = (x + 2).min(end);
+        if at >= x + 2 {
+            use cellix_wire::state::Mark as State;
+            let position = f32::from(x) + 0.5;
+            let size = crate::measures::WAIT_SPIN;
+            match tab.and_then(|t| t.mark) {
+                Some(State::Failed) => grid.dot(position, status, size, theme.error, base),
+                Some(State::NeedsYou | State::Question) => {
+                    grid.dot(position, status, size, theme.attention, base)
+                }
+                Some(State::Working) => grid.spinner(position, status, size, theme.accent, base),
+                _ if chat.ended => grid.dot(position, status, size, theme.error, base),
+                _ => {}
+            }
+        }
         let mut words = String::new();
         for hint in &chat.status {
             let candidate = if words.is_empty() {
@@ -97,7 +145,10 @@ impl Talk {
                 format!("{words} · {hint}")
             };
             if !words.is_empty()
-                && measure.width(&candidate, cellix_render::Font::default()) > f32::from(end - x)
+                && measure
+                    .width(&candidate, cellix_render::Font::default())
+                    .max(candidate.chars().count() as f32)
+                    > f32::from(end - at)
             {
                 break;
             }
@@ -106,7 +157,20 @@ impl Talk {
         if chat.partial_draft {
             words.insert_str(0, "Part of draft  ·  ");
         }
-        grid.label(x, status, &words, quiet, end);
+        let (state, hints) = words.split_once(" · ").unwrap_or((&words, ""));
+        grid.label(at, status, state, base, end);
+        if !hints.is_empty() {
+            let px = f32::from(at) + measure.width(state, cellix_render::Font::default());
+            grid.label_at(
+                px,
+                at + state.chars().count() as u16,
+                status,
+                &format!(" · {hints}"),
+                quiet,
+                end,
+                100,
+            );
+        }
         let end = x + width;
         let top = area.y + 1;
         let available = usize::from(status.saturating_sub(top + 1));
@@ -305,5 +369,121 @@ impl Talk {
                 ),
             }
         }
+    }
+}
+
+#[derive(Clone, Debug)]
+enum Control {
+    Add,
+    Press(AcpPress),
+}
+
+#[derive(Debug)]
+struct Hit {
+    place: Rect,
+    generation: u64,
+    action: Control,
+}
+
+impl Talk {
+    pub(in crate::state::window) fn press(
+        &self,
+        x: u16,
+        y: u16,
+        document: Option<&cellix_wire::state::Tab>,
+    ) -> Option<Result<cellix_wire::state::Action, &'static str>> {
+        let hits = self.hits.borrow();
+        let hit = hits.iter().find(|h| h.place.contains(x, y))?;
+        let press = match &hit.action {
+            Control::Add => {
+                let Some(tab) = document.filter(|t| !t.path.is_empty()) else {
+                    return Some(Err("Open a workspace file to add it to this message"));
+                };
+                AcpPress::Attach {
+                    document: tab.id,
+                    path: tab.path.clone(),
+                }
+            }
+            Control::Press(press) => press.clone(),
+        };
+        Some(Ok(cellix_wire::state::Action::Acp {
+            generation: hit.generation,
+            press,
+        }))
+    }
+
+    fn controls(
+        &self,
+        grid: &mut Grid,
+        look: Look,
+        field: Rect,
+        area: Rect,
+        chat: &Conversation,
+        controls: &Controls,
+    ) -> u16 {
+        let Look { theme, measure } = look;
+        if field.y.saturating_sub(area.y) < 5 || field.w < 10 || chat.ended {
+            return 0;
+        }
+        let y = field.y - 2;
+        let mut x = field.x;
+        let mut button = |label: &str, action: Control| {
+            let cells = crate::measures::button_cells(label, measure);
+            let width = cells.chars().count() as u16;
+            if width > field.right().saturating_sub(x) {
+                return false;
+            }
+            let bg = theme.quiet_button(theme.sidebar.bg);
+            grid.button(
+                x,
+                y,
+                &cells,
+                label,
+                bg,
+                Style {
+                    bg,
+                    fg: theme.text.fg,
+                    ..theme.sidebar
+                },
+            );
+            self.hits.borrow_mut().push(Hit {
+                place: Rect::new(x, y, width, 1),
+                generation: controls.generation,
+                action,
+            });
+            x += width + 1;
+            true
+        };
+        if !controls.sign_in.is_empty() {
+            for (index, label) in controls.sign_in.iter().enumerate() {
+                if !label.is_empty() {
+                    button(
+                        label,
+                        Control::Press(AcpPress::SignIn {
+                            index: index as u32,
+                            label: label.clone(),
+                        }),
+                    );
+                }
+            }
+        } else {
+            let budget = field
+                .w
+                .saturating_sub(if controls.attached.len() == 1 { 11 } else { 0 })
+                / controls.attached.len().max(1) as u16;
+            for path in &controls.attached {
+                let name = path.rsplit(['/', '\\']).next().unwrap_or(path);
+                let name =
+                    crate::measures::elide(name, f32::from(budget.saturating_sub(6)), measure);
+                button(
+                    &format!("{name} ×"),
+                    Control::Press(AcpPress::Remove(path.clone())),
+                );
+            }
+            if controls.attached.len() < 2 {
+                button("+ File", Control::Add);
+            }
+        }
+        2
     }
 }

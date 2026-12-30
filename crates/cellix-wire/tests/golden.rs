@@ -643,6 +643,11 @@ fn golden_program() -> Vec<Either> {
         conversation: Some(Box::new(cellix_wire::state::program::Conversation {
             status: vec!["Enter to send".into()],
             entries: vec![cellix_wire::state::program::Entry::User("Hi".into())],
+            controls: Some(cellix_wire::state::program::Controls {
+                generation: 1,
+                attached: vec!["notes.txt".into()],
+                sign_in: Vec::new(),
+            }),
             draft: "next".into(),
             anchor: 4,
             caret: 4,
@@ -2828,6 +2833,19 @@ fn golden_starters() -> Vec<Either> {
         }))
     };
     vec![
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 3,
+            target: 57,
+            revision: 0,
+            action: Action::Acp {
+                generation: 1,
+                press: cellix_wire::state::program::AcpPress::Attach {
+                    document: 2,
+                    path: "notes.txt".into(),
+                },
+            },
+        })),
         act(4, StartPress::List),
         Either::Server(ServerMsg::Delta(Delta {
             epoch: 3,

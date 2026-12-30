@@ -1329,3 +1329,151 @@ fn starting_an_acp_conversation_from_plus_brings_it_forward_only_in_the_requesti
         assert_eq!(core.grid_draws(), 0);
     }
 }
+
+fn acp_window(sign_in: bool) -> (tempfile::TempDir, Core, StateClient, ObjectId) {
+    let (dir, mut core) = two_files();
+    let command = concat!(
+        "python3 -I ",
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/fake_acp.py notes.txt"
+    );
+    core.app_mut().start_acp(
+        "Fake ACP",
+        &format!("{command}{}", if sign_in { " --sign-in" } else { "" }),
+    );
+    let id = core.app().state_shell().programs[0].id;
+    let mut client = StateClient::attach(&mut core, (150, 42));
+    let ready = if sign_in {
+        "Use test account"
+    } else {
+        "Enter to send"
+    };
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains(ready)
+    });
+    (dir, core, client, id)
+}
+
+fn acp_press(client: &mut StateClient, id: ObjectId, generation: u64, press: program::AcpPress) {
+    let out = client.state.window.act_on(
+        &client.state.replica,
+        id,
+        cellix_wire::state::Action::Acp { generation, press },
+    );
+    client.out(out);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_window_signs_in_with_the_offered_method_and_restarts_only_the_ended_agent() {
+    let (_dir, mut core, mut client, id) = acp_window(true);
+    acp_press(
+        &mut client,
+        id,
+        0,
+        program::AcpPress::SignIn {
+            index: 0,
+            label: "Different method".into(),
+        },
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.grid.text().contains("Use test account"));
+    press_word(&mut client, "Use test account");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Enter to send")
+    });
+    acp_press(&mut client, id, 0, program::AcpPress::Restart);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(session(&core, id).restarts, 0);
+    client.typed("die now");
+    client.key(cellix_wire::Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Start Again")
+    });
+    press_word(&mut client, "Start Again");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Use test account")
+    });
+    assert_eq!(session(&core, id).restarts, 1);
+    acp_press(
+        &mut client,
+        id,
+        0,
+        program::AcpPress::SignIn {
+            index: 0,
+            label: "Use test account".into(),
+        },
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.grid.text().contains("Use test account"));
+    press_word(&mut client, "Use test account");
+    settle_until(&mut core, &mut [&mut client], |c| {
+        c[0].grid.text().contains("Enter to send")
+    });
+    assert_eq!(core.grid_draws(), 0);
+}
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_window_attaches_its_own_open_document_to_the_next_acp_message() {
+    let (_dir, mut core, mut client, id) = acp_window(false);
+    let doc = client.state.window.active().unwrap();
+    let mut other = StateClient::attach(&mut core, (150, 42));
+    settle(&mut core, &mut [&mut client, &mut other]);
+    acp_press(
+        &mut client,
+        id,
+        0,
+        program::AcpPress::Attach {
+            document: doc,
+            path: "other.txt".into(),
+        },
+    );
+    settle(&mut core, &mut [&mut client, &mut other]);
+    assert!(session(&core, id).acp.as_ref().unwrap().context.is_empty());
+    press_word(&mut client, "+ File");
+    settle(&mut core, &mut [&mut client, &mut other]);
+    assert!(
+        client.grid.text().contains("notes.txt ×"),
+        "{}",
+        client.grid.text()
+    );
+    assert_eq!(
+        session(&core, id).acp.as_ref().unwrap().context,
+        vec![std::path::PathBuf::from("notes.txt")]
+    );
+    other.press_tab("other.txt");
+    settle(&mut core, &mut [&mut client, &mut other]);
+    press_word(&mut other, "+ File");
+    settle(&mut core, &mut [&mut client, &mut other]);
+    assert_eq!(session(&core, id).acp.as_ref().unwrap().context.len(), 2);
+    // The title strip has the file too. Press the removable reference below it.
+    let y = (2..client.grid.height())
+        .find(|y| client.grid.row_text(*y).contains("other.txt ×"))
+        .unwrap();
+    let row = client.grid.row_text(y);
+    let x = row[..row.find("other.txt ×").unwrap()].chars().count();
+    for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+        client.input(cellix_wire::Input::Mouse {
+            kind,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    settle(&mut core, &mut [&mut client, &mut other]);
+    assert_eq!(session(&core, id).acp.as_ref().unwrap().context.len(), 1);
+    client.typed("read it");
+    client.key(cellix_wire::Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client, &mut other], |c| {
+        c[0].grid.text().contains("Done.")
+    });
+    assert!(
+        client.grid.text().contains("@notes.txt"),
+        "{}",
+        client.grid.text()
+    );
+    assert!(session(&core, id).acp.as_ref().unwrap().context.is_empty());
+    assert_eq!(core.grid_draws(), 0);
+}

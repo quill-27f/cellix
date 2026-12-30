@@ -11314,3 +11314,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - Wire 1.101 gives a watched conversation a bounded recent history and draft. A new tab from + takes the requesting window’s typing. Ctrl+` returns to the file. The composer, progress marks and prompt background are shared with the frame route. A state window can stop a turn, queue another and see its plan and tool output.
 - The App state harness lost Command+Left while the terminal sent it correctly. Both now use the same key encoder. Twelve focused tests passed, including three new wire and window regressions, and Clippy passed. Reviewed 20 updated captures and retook both light cell scenes after correcting the prompt tint. The Stop button’s own fill accounted for the one new air mark. Air passed on both tiers.
 - Windows compilation, verify (4,111 features) and Desktop state (440 passed, three ignored) passed for #469. Run Windows and verify here. Keep #470 open for permission cards, sign-in, restart, attachments and review. The state route remains opt-in.
+
+## 2026-12-30 · Act on the ACP session in front (#470, part 2)
+
+- Wire 1.102 adds Start Again, offered sign-in methods, + File and removal. The server verifies the watched instance and resolves the document and path before attaching it. The shell's marks now stand beside the status. The fake agent can require a local test sign-in.
+- Ten focused tests and Clippy passed. Two new tests drive a stale sign-in after restart and two windows attaching different files. Reviewed 22 scenes plus 18 retakes after restoring the status marks. The new air mark is the attachment button’s own fill. Both tiers pass.
+- Windows compilation and verification passed for #470 part 1 (4,114 features). Run both here. Next are permission cards and reviewing the actual edit. Keep #470 open and state opt-in.

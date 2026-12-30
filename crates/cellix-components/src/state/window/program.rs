@@ -175,14 +175,9 @@ impl ProgramPart {
             return;
         };
         if let Some(chat) = &prog.head.conversation {
-            let name = replica
-                .shell
-                .programs
-                .iter()
-                .find(|t| t.id == self.id)
-                .map_or("agent", |tab| tab.name.as_str());
+            let tab = replica.shell.programs.iter().find(|t| t.id == self.id);
             self.conversation
-                .draw(grid, look, area, focused, (name, chat), self.back);
+                .draw(grid, look, area, focused, (tab, chat), self.back);
             return;
         }
         let agent = (replica.shell.programs.iter())

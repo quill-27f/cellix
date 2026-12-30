@@ -223,6 +223,9 @@ def turn(message, cwd):
 def main():
     threading.Thread(target=reader, daemon=True).start()
     cwd = os.getcwd()
+    # Optional local handshake for testing the account picker. No credentials or network.
+    needs_auth = "--sign-in" in sys.argv[2:] or os.environ.get("FAKE_ACP_SIGN_IN") == "1"
+    methods = [{"id": "test-provider", "name": "Use test account"}] if needs_auth else []
     while True:
         message = incoming.get()
         method = message.get("method")
@@ -231,8 +234,17 @@ def main():
                 "protocolVersion": 1,
                 "agentCapabilities": {"loadSession": False},
                 "agentInfo": {"name": "fake-acp", "title": "Fake ACP", "version": "1.0"},
-                "authMethods": []}})
+                "authMethods": methods}})
+        elif method == "authenticate":
+            if message["params"]["methodId"] == "test-provider":
+                needs_auth = False
+                send({"id": message["id"], "result": {}})
+            else:
+                send({"id": message["id"], "error": {"code": -32602, "message": "No such method"}})
         elif method == "session/new":
+            if needs_auth:
+                send({"id": message["id"], "error": {"code": -32000, "message": "Sign in first"}})
+                continue
             cwd = message["params"]["cwd"]
             send({"id": message["id"], "result": {"sessionId": "fake-1"}})
         elif method == "session/prompt":

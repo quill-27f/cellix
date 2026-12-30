@@ -7269,6 +7269,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   up to 8 KiB of draft around the caret. The session keeps the full draft. A single
   conversation on an otherwise empty first screen takes the keyboard. An agent opened
   by another window while you work leaves your keyboard focus alone.
+- **ACP controls on wire 1.102.** Restart and sign-in name a watched instance.
+  Only the server knows the command and authentication method identifiers. A window
+  can attach the file it has open by document number and path, both checked against
+  the workspace. The next message consumes the references. Another window looking
+  at that conversation sees the same references and can remove them.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

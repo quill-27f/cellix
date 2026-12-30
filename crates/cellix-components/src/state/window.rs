@@ -2279,10 +2279,31 @@ impl Window {
     /// Input for the program in front of the side pane, shown in `body`.
     fn send_to_program(&mut self, replica: &mut Replica, input: &Input, body: Rect) -> Vec<Out> {
         let active = self.side.active;
+        let document = self.active();
         let Some(part) = self.programs.iter_mut().find(|p| Some(p.id) == active) else {
             return Vec::new();
         };
         let id = part.id;
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(result) = part.conversation.press(
+                *x as u16,
+                *y as u16,
+                replica.shell.tabs.iter().find(|t| Some(t.id) == document),
+            )
+        {
+            return match result {
+                Ok(action) => self.act_on(replica, id, action),
+                Err(why) => {
+                    self.said = Some(why.into());
+                    Vec::new()
+                }
+            };
+        }
         let said = part.input(replica, input, body);
         self.program_out(id, said)
     }

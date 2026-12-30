@@ -116,6 +116,8 @@ pub const OUTLINE_SINCE: u16 = 99;
 pub const TODO_BADGE_SINCE: u16 = 100;
 /// A watched program can be an ACP conversation instead of a terminal.
 pub const ACP_CONVERSATION_SINCE: u16 = 101;
+/// Commands on an ACP tab refer to the agent instance seen in that window.
+pub const ACP_CONTROLS_SINCE: u16 = 102;
 
 /// Lines count from zero. For included files the server retains both
 /// the path and the line, so a client only chooses from offered headings.
@@ -1277,6 +1279,10 @@ pub enum Action {
     Port {
         row: crate::ports::PortRow,
         action: crate::ports::PortAction,
+    },
+    Acp {
+        generation: u64,
+        press: program::AcpPress,
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),

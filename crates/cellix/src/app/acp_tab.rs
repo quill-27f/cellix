@@ -2226,15 +2226,9 @@ impl App {
             self.say("Open a workspace file to add it to this message");
             return;
         };
-        if file.to_string_lossy().chars().any(char::is_control) {
-            self.say("Choose a file without control characters in its name");
-            return;
+        if let Err(why) = tab.attach(file) {
+            self.say(why);
         }
-        if tab.context.iter().any(|path| path == file) {
-            self.say("This file is already attached");
-            return;
-        }
-        tab.context.push(file.to_owned());
     }
 
     /// A press in ACP tab `index`, whose body is `screen`. Says whether it took it.
@@ -3382,6 +3376,126 @@ impl acp::Tab {
             anchor,
             caret,
             partial_draft: draft.len() < self.input.text().len(),
+            controls: None,
         }
+    }
+}
+
+impl acp::Tab {
+    pub(crate) fn controls(&self, restarts: usize) -> cellix_wire::state::program::Controls {
+        let sign_in = match &self.acp.session.phase {
+            Phase::SignIn(ways) => ways
+                .iter()
+                .take(3)
+                .map(|w| {
+                    let name = w.name.trim();
+                    if name.is_empty() || name.len() > 256 || name.chars().any(char::is_control) {
+                        String::new()
+                    } else {
+                        super::team::card_visible(name)
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        cellix_wire::state::program::Controls {
+            generation: restarts as u64,
+            attached: self
+                .context
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect(),
+            sign_in,
+        }
+    }
+
+    fn attach(&mut self, file: &Path) -> Result<(), &'static str> {
+        if file.to_string_lossy().chars().any(char::is_control) {
+            return Err("Choose a file without control characters in its name");
+        }
+        if self.context.iter().any(|path| path == file) {
+            return Err("This file is already attached");
+        }
+        if self.context.len() >= 2 {
+            return Err("Remove one of the attached files first");
+        }
+        self.context.push(file.to_owned());
+        Ok(())
+    }
+}
+
+impl App {
+    /// Only a program the window saw, still on that conversation. A file is
+    /// resolved from its open document. Never take a path from a client alone.
+    pub(crate) fn state_acp(
+        &mut self,
+        id: cellix_wire::state::ObjectId,
+        shown: &cellix_wire::state::program::Controls,
+        press: cellix_wire::state::program::AcpPress,
+    ) -> Result<(), String> {
+        use cellix_wire::state::program::AcpPress;
+        const MOVED: &str = "This conversation has changed";
+        let index = self
+            .dock
+            .sessions
+            .iter()
+            .position(|s| s.object == id)
+            .ok_or(MOVED)?;
+        let session = &self.dock.sessions[index];
+        let tab = session.acp.as_ref().ok_or(MOVED)?;
+        if tab.controls(session.restarts) != *shown {
+            return Err(MOVED.into());
+        }
+        match press {
+            AcpPress::Restart if matches!(tab.acp.session.phase, Phase::Failed(_)) => {
+                self.restart_acp(index);
+            }
+            AcpPress::SignIn { index: n, label } => {
+                let n = n as usize;
+                let Phase::SignIn(ways) = &tab.acp.session.phase else {
+                    return Err(MOVED.into());
+                };
+                if label.is_empty() || shown.sign_in.get(n) != Some(&label) {
+                    return Err(MOVED.into());
+                }
+                let method = ways.get(n).ok_or(MOVED)?.id.clone();
+                let tab = self.dock.sessions[index].acp.as_mut().ok_or(MOVED)?;
+                tab.acp.session.sign_in(&method);
+                tab.acp.flush();
+            }
+            AcpPress::Attach { document, path } => {
+                let file = self
+                    .state_index(document)
+                    .and_then(|i| self.editors[i].buffer.path())
+                    .and_then(|p| p.strip_prefix(self.workspace.root()).ok())
+                    .filter(|p| {
+                        p.to_str() == Some(&path)
+                            && !path.is_empty()
+                            && p.components()
+                                .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    })
+                    .ok_or("Open a workspace file to add it to this message")?;
+                self.dock.sessions[index]
+                    .acp
+                    .as_mut()
+                    .ok_or(MOVED)?
+                    .attach(file)?;
+            }
+            AcpPress::Remove(path) => {
+                let n = shown
+                    .attached
+                    .iter()
+                    .position(|p| p == &path)
+                    .ok_or(MOVED)?;
+                self.dock.sessions[index]
+                    .acp
+                    .as_mut()
+                    .ok_or(MOVED)?
+                    .context
+                    .remove(n);
+            }
+            _ => return Err(MOVED.into()),
+        }
+        Ok(())
     }
 }

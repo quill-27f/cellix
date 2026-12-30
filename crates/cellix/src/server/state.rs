@@ -639,11 +639,7 @@ impl Link {
         new.ports = minor >= cellix_wire::state::PORTS_SINCE;
         new.compass_opens = minor >= COMPASS_OPEN_MINOR;
         new.replaces = minor >= REPLACE_MINOR;
-        new.programs = ProgramLink::new(
-            minor >= PROGRAM_MINOR,
-            minor >= cellix_wire::state::ACP_CONVERSATION_SINCE,
-            display,
-        );
+        new.programs = ProgramLink::new(minor >= PROGRAM_MINOR, minor, display);
         new.compass = CompassLink::new(
             minor >= COMPASS_MINOR,
             minor >= cellix_wire::compass::PICTURES_SINCE,
@@ -1762,6 +1758,15 @@ impl Link {
                     Stood::Window(std::time::Duration::from_millis(u64::from(ms))),
                 )
                 .map_err(|why| (Outcome::Rejected, why)),
+            Action::Acp { generation, press } => self
+                .programs
+                .controls(id)
+                .filter(|shown| shown.generation == generation)
+                .ok_or_else(|| (Outcome::Rejected, "This conversation has changed".into()))
+                .and_then(|shown| {
+                    app.state_acp(id, shown, press)
+                        .map_err(|why| (Outcome::Rejected, why))
+                }),
             // 1.30's input to a program, from a window that reads programs.
             Action::Key { .. }
             | Action::Paste(_)
