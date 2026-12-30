@@ -37,7 +37,7 @@ pub(super) struct Panel {
     pub view: Source,
     generation: u64,
     revision: u64,
-    blocked: bool,
+    stashes_omitted: bool,
     pub drawn: Option<Painted>,
     pub visible: Option<Painted>,
     down: Option<(Painted, Hit, u16)>,
@@ -87,7 +87,7 @@ impl Panel {
             && list.revision > self.revision
         {
             self.revision = list.revision;
-            self.blocked = list.too_large;
+            self.stashes_omitted = list.stashes_omitted;
             self.view.replace_list(list.clone());
             self.cancel();
         }
@@ -105,10 +105,24 @@ impl Panel {
         }
     }
 }
+fn too_many(n: usize) -> String {
+    format!("Too many changes to list ({n}). Add a .gitignore or use Git.")
+}
+
 impl Window {
     pub(super) fn take_source(&mut self, replica: &Replica, applied: &Applied) {
-        self.source.take(applied);
         let s = &mut self.source;
+        let before = s.revision;
+        s.take(applied);
+        if s.revision != before
+            && let Some(list) = applied.source.as_deref()
+        {
+            if let Some(n) = list.too_large {
+                self.said = Some(too_many(n));
+            } else if list.files_omitted {
+                self.said = Some("Too many files to list here".into());
+            }
+        }
         if s.committing
             .as_ref()
             .is_some_and(|(serial, _)| replica.through >= *serial)
@@ -197,13 +211,9 @@ impl Window {
         look: Look,
     ) {
         let s = &mut self.source;
-        if s.revision == 0 || s.blocked {
+        if s.revision == 0 {
             grid.fill(area, look.theme.sidebar);
-            let text = if s.blocked {
-                "Too many changes. Use Git."
-            } else {
-                "Reading Source Control…"
-            };
+            let text = "Reading Source Control…";
             grid.label(area.x + 1, area.y, text, look.theme.sidebar, area.right());
             return;
         }
@@ -223,7 +233,7 @@ impl Window {
         s.drawn = Some(s.stamp(area, look.measure, self.size));
     }
     pub(super) fn send_source(&mut self, revision: u64, press: Press) -> Vec<Out> {
-        if revision != self.source.revision || revision == 0 || self.source.blocked {
+        if revision != self.source.revision || revision == 0 {
             self.said = Some("Source Control changed. Look again.".into());
             return vec![];
         }
@@ -372,6 +382,12 @@ impl Window {
         let press = match hit {
             Hit::Message | Hit::More => return vec![],
             Hit::Commit => {
+                if let Some(n) = view.too_large
+                    && view.entries.is_empty()
+                {
+                    self.said = Some(too_many(n));
+                    return vec![];
+                }
                 if view.message.trim().is_empty()
                     && view.underway.is_none()
                     && !view.entries.is_empty()
@@ -381,7 +397,12 @@ impl Window {
                 Press::Commit(view.message.text().into())
             }
             Hit::Sync => Press::Sync,
-            Hit::Review => Press::Review,
+            Hit::Review => {
+                if view.too_large.is_some() {
+                    s.beside = false;
+                }
+                Press::Review
+            }
             Hit::Abort => Press::Abort,
             Hit::StageAll => Press::StageAll,
             Hit::UnstageAll => Press::UnstageAll,
@@ -425,13 +446,15 @@ impl Window {
     }
     fn source_menu(&mut self, at: (u16, u16), measure: &dyn Measure) {
         let item = |title, cmd| Item::new(title, LinkPick::Source(self.source.revision, cmd));
-        let items = vec![
+        let mut items = vec![
             item("Stash", Command::Stash),
             item("Stash, Including Untracked", Command::StashUntracked),
             item("Stash Staged", Command::StashStaged),
-            item("Pop Latest Stash", Command::PopStash),
-            item("Show Git History", Command::ShowHistory),
         ];
+        if !self.source.stashes_omitted {
+            items.push(item("Pop Latest Stash", Command::PopStash));
+        }
+        items.push(item("Show Git History", Command::ShowHistory));
         self.menu = Some(Menu::new(
             at,
             items,
@@ -449,7 +472,15 @@ impl Window {
                 self.source.view.show_graph();
                 return vec![];
             }
-            Command::PopStash => return self.send_source(rev, Press::Pop(0)),
+            Command::PopStash => {
+                if self.source.view.stashes.is_empty() {
+                    if !self.source.stashes_omitted {
+                        self.said = Some("There are no stashes".into());
+                    }
+                    return vec![];
+                }
+                return self.send_source(rev, Press::Pop(0));
+            }
             Command::Stash => Keep::Tracked,
             Command::StashStaged => Keep::Staged,
             Command::StashUntracked => Keep::Untracked,
@@ -659,6 +690,55 @@ mod tests {
             kind,
             steps: 1,
             mods: Default::default(),
+        }
+    }
+
+    #[test]
+    fn source_omitted_rows_are_explained_and_empty_pop_uses_the_frame_words() {
+        let (mut w, r, mut g) = panel(88);
+        assert!(w.source_menu_pick(1, Command::PopStash).is_empty());
+        assert_eq!(w.said.as_deref(), Some("There are no stashes"));
+        let mut a = rows(w.source.generation, 2, &["first.txt"]);
+        let list = a.source.as_mut().unwrap();
+        list.files_omitted = true;
+        list.stashes_omitted = true;
+        w.take_source(&r, &a);
+        assert_eq!(w.said.as_deref(), Some("Too many files to list here"));
+        assert!(w.source_menu_pick(2, Command::PopStash).is_empty());
+        assert_eq!(w.said.as_deref(), Some("Too many files to list here"));
+        for revision in [3, 4] {
+            let list = a.source.as_mut().unwrap();
+            list.revision = revision;
+            list.files_omitted = false;
+            list.too_large = Some(5000);
+            if revision == 3 {
+                list.entries[0].index = 'M';
+                list.entries[0].worktree = ' ';
+            } else {
+                list.entries.clear();
+            }
+            w.take_source(&r, &a);
+            assert_eq!(
+                w.said.as_deref(),
+                Some("Too many changes to list (5000). Add a .gitignore or use Git.")
+            );
+            w.draw(&r, &mut g, &CellMeasure);
+            w.presented();
+            let text = g.text();
+            assert!(
+                text.contains("Review")
+                    && !text.contains("Commit All")
+                    && !text.contains("No changes"),
+                "{text}"
+            );
+            if revision == 3 {
+                assert!(
+                    text.contains("first.txt") && text.contains("Only staged"),
+                    "{text}"
+                );
+            } else {
+                assert!(w.source_press(Hit::Commit, None).is_empty());
+            }
         }
     }
 

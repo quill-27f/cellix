@@ -137,6 +137,7 @@ const SPIN_ROOM: f32 = 1.6;
 #[derive(Clone, Default)]
 pub struct Source {
     pub entries: Vec<Entry>,
+    pub(crate) too_large: Option<usize>,
     /// The commit's message, with its caret or selection.
     pub message: TextBox,
     pub focused: bool,
@@ -183,6 +184,7 @@ impl Source {
         let old = std::mem::take(self);
         *self = Self {
             entries: list.entries,
+            too_large: list.too_large,
             remote: list.remote,
             settled: list.settled,
             underway: list.underway,
@@ -284,7 +286,7 @@ impl Source {
             lines.extend(rows.map(|(index, _)| Line::Change(index, group)));
             lines.push(Line::Gap);
         };
-        if self.entries.is_empty() {
+        if self.entries.is_empty() || self.too_large.is_some() {
             lines.extend([Line::Clean, Line::Gap]);
         }
         list(&mut lines, Group::Merge);
@@ -346,8 +348,10 @@ impl Source {
     /// Whether Review stands beside Commit: there's something Commit or Push would take, and
     /// no merge or rebase is under way.
     pub fn reviewable(&self) -> bool {
-        self.underway.is_none()
-            && (!self.entries.is_empty() || self.remote.counts.is_some_and(|(ahead, _)| ahead > 0))
+        self.too_large.is_some()
+            || self.underway.is_none()
+                && (!self.entries.is_empty()
+                    || self.remote.counts.is_some_and(|(ahead, _)| ahead > 0))
     }
 
     /// Where Commit, Review and Sync stand on their row: Commit from the panel's text edge,
@@ -432,7 +436,7 @@ impl Source {
         match line {
             Line::Title => {
                 let more = right.saturating_sub(MORE_FROM_RIGHT);
-                (x >= more && x < more + 2).then_some(Hit::More)
+                (self.too_large.is_none() && x >= more && x < more + 2).then_some(Hit::More)
             }
             Line::Underway => {
                 // As wide as the button gets, in cells or measured: what it's about is cut
@@ -546,6 +550,9 @@ impl Source {
                     // Its title stays whole, and the branch has what's left (to-do 155's review).
                     let header = tree::label_header(heading, TITLE, branch, measure);
                     tree::draw_laid_header(look, heading, &header, (hover, desktop), grid);
+                    if self.too_large.is_some() {
+                        continue;
+                    }
                     let more = right.saturating_sub(MORE_FROM_RIGHT);
                     let on_more =
                         hover.is_some_and(|h| h.1 == y && (more..more + 2).contains(&h.0));
@@ -651,7 +658,12 @@ impl Source {
                     self.draw_buttons(grid, (area, y), hover, measure, theme);
                 }
                 Line::Clean => {
-                    grid.label(left, y, "No changes", quiet, right);
+                    let text = match self.too_large {
+                        Some(_) if self.entries.is_empty() => "Too many changes",
+                        Some(_) => "Only staged files shown",
+                        None => "No changes",
+                    };
+                    grid.label(left, y, text, quiet, right);
                 }
                 Line::Heading(group, count) => {
                     let name = match group {

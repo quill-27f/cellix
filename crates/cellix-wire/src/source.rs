@@ -263,8 +263,8 @@ pub const MOST_ROWS: usize = 4096;
 pub const MOST_BYTES: usize = 384 * 1024;
 pub const MOST_MESSAGE: usize = 64 * 1024;
 
-/// A complete, bounded list, like Outline. Commit All must never silently
-/// include rows outside the list. An oversized list has no active controls.
+/// Commit All requires a complete list. When only the staged changes fit,
+/// the window can still commit those, unstage them and open Review.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct List {
     pub generation: u64,
@@ -277,7 +277,10 @@ pub struct List {
     pub stashes: Vec<Stash>,
     pub commits: Vec<Commit>,
     pub open: Option<(String, Vec<crate::review::Change>)>,
-    pub too_large: bool,
+    pub files_omitted: bool,
+    pub stashes_omitted: bool,
+    /// Total change count when the window receives only the staged entries.
+    pub too_large: Option<usize>,
 }
 
 impl List {
@@ -293,7 +296,16 @@ impl List {
                 .commits
                 .iter()
                 .any(|c| c.parents.len() > 64 || c.refs.len() > 256)
-            || self.too_large && count != 0
+            || self.files_omitted && self.open.is_some()
+            || self.stashes_omitted && !self.stashes.is_empty()
+            || self.too_large.is_some()
+                && (count != self.entries.len()
+                    || !self.settled.is_empty()
+                    || self.underway.is_some()
+                    || self
+                        .entries
+                        .iter()
+                        .any(|e| !e.is_staged() || e.is_unstaged()))
             || self
                 .open
                 .as_ref()

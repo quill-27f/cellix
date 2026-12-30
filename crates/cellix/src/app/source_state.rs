@@ -3,7 +3,7 @@
 use super::*;
 use crate::review::Fixed;
 use crate::source::StashAction;
-use cellix_wire::source::{Keep, List, MOST_MESSAGE, Press};
+use cellix_wire::source::{Keep, List, MOST_MESSAGE, MOST_ROWS, Press};
 use cellix_wire::state::Change;
 
 const MOVED: &str = "Source Control changed. Look again before acting.";
@@ -16,7 +16,10 @@ pub(crate) struct Subscription {
     open: Option<(String, Vec<cellix_review::Change>)>,
     owed: bool,
     last: Option<std::time::Instant>,
-    blocked: bool,
+    /// Original Git row for each displayed entry when only the index fits.
+    staged: Option<Vec<usize>>,
+    commits: usize,
+    stashes_omitted: bool,
     syncing: bool,
     offer: Option<CommitOffer>,
     question: Option<(u64, Decision)>,
@@ -36,6 +39,26 @@ enum Decision {
     Discard(PathBuf, cellix_review::Discard),
     Abort(u64, gitops::GitChoice),
     Drop(gitops::GitChoice),
+}
+
+// Non-UTF8 names keep their server identity by index. The displayed
+// spelling is never used as a path by an action.
+fn display(p: &mut PathBuf) {
+    if p.to_str().is_none() {
+        *p = p.to_string_lossy().into_owned().into()
+    }
+}
+
+fn display_entries(list: &mut List) {
+    for e in &mut list.entries {
+        display(&mut e.path);
+        if let Some(old) = &mut e.old {
+            display(old);
+        }
+    }
+    for p in &mut list.settled {
+        display(p);
+    }
 }
 
 impl Subscription {
@@ -166,63 +189,96 @@ impl Subscription {
         if self.generation == 0 || s.listed.is_none() || self.sent == Some(stamp) {
             return None;
         }
-        self.open
-            .take_if(|(hash, _)| !s.graph.commits.iter().any(|c| c.hash == *hash));
         let blank = || List {
             generation: self.generation,
             revision: self.revision + 1,
             ..List::default()
         };
-        let count = s.entries.len()
-            + s.stashes.len()
-            + s.graph.commits.len()
-            + self.open.as_ref().map_or(0, |(_, files)| files.len());
-        let mut list = if count > cellix_wire::source::MOST_ROWS {
-            List {
-                too_large: true,
-                ..blank()
-            }
-        } else {
-            List {
-                entries: s.entries.clone(),
-                settled: s.settled.clone(),
-                remote: s.remote,
-                busy: s.busy.map(str::to_owned),
-                underway: s.underway.clone(),
-                stashes: s.stashes.clone(),
-                commits: s.graph.commits.clone(),
-                open: self.open.clone(),
-                ..blank()
-            }
-        };
-        // Non-UTF8 names keep their server identity by index. The displayed
-        // spelling is never used as a path by an action.
-        let display = |p: &mut PathBuf| {
-            if p.to_str().is_none() {
-                *p = p.to_string_lossy().into_owned().into()
-            }
-        };
-        for e in &mut list.entries {
-            display(&mut e.path);
-            if let Some(old) = &mut e.old {
-                display(old);
-            }
+        let mut list = blank();
+        let mut staged = None;
+        if s.entries.len() <= MOST_ROWS {
+            list.entries = s.entries.clone();
+            list.settled = s.settled.clone();
+            list.remote = s.remote;
+            list.busy = s.busy.map(str::to_owned);
+            list.underway = s.underway.clone();
+            display_entries(&mut list);
         }
-        for p in &mut list.settled {
-            display(p);
-        }
-        if let Some((_, files)) = &mut list.open {
-            for f in files {
-                display(&mut f.path);
-            }
-        }
-        let bytes = list.cost().unwrap_or_else(|| {
+        if s.entries.len() > MOST_ROWS || list.cost().is_none() {
             list = List {
-                too_large: true,
+                too_large: Some(s.entries.len()),
                 ..blank()
             };
-            list.cost().unwrap()
-        });
+            let mut rows = Vec::new();
+            // Never offer part of the index, or continue an operation from
+            // a view that may be missing its conflicts.
+            if s.underway.is_none() && !s.entries.iter().any(|e| e.is_conflicted()) {
+                for (i, entry) in s
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.is_staged())
+                    .take(MOST_ROWS + 1)
+                {
+                    rows.push(i);
+                    let mut e = entry.clone();
+                    e.worktree = ' ';
+                    list.entries.push(e);
+                }
+                display_entries(&mut list);
+                if list.cost().is_none() {
+                    list.entries.clear();
+                    rows.clear();
+                }
+            }
+            staged = Some(rows);
+        } else {
+            // Optional rows can never take the change list away. Keep the
+            // original commits for Git and clamp only the displayed graph.
+            if list.entries.len() + s.stashes.len() <= MOST_ROWS {
+                list.stashes = s.stashes.clone();
+                if !list.stashes.is_empty() && list.cost().is_none() {
+                    list.stashes.clear();
+                }
+            }
+            list.stashes_omitted = list.stashes.len() < s.stashes.len();
+            let room = MOST_ROWS - list.entries.len() - list.stashes.len();
+            list.commits = s
+                .graph
+                .commits
+                .iter()
+                .take(room.min(100))
+                .cloned()
+                .collect();
+            for c in &mut list.commits {
+                c.refs.truncate(256);
+                c.parents.truncate(64);
+            }
+            if !list.commits.is_empty() && list.cost().is_none() {
+                for c in &mut list.commits {
+                    c.refs.clear();
+                }
+                if list.cost().is_none() {
+                    list.commits.clear();
+                }
+            }
+            if let Some((hash, files)) = &self.open
+                && list.commits.iter().any(|c| c.hash == *hash)
+            {
+                if files.len() <= room - list.commits.len() {
+                    let mut shown = files.clone();
+                    for f in &mut shown {
+                        display(&mut f.path);
+                    }
+                    list.open = Some((hash.clone(), shown));
+                    if list.cost().is_none() {
+                        list.open = None;
+                    }
+                }
+                list.files_omitted = list.open.is_none();
+            }
+        }
+        let bytes = list.cost()?;
         self.owed = bytes > *budget;
         if self.owed {
             return None;
@@ -230,7 +286,12 @@ impl Subscription {
         *budget -= bytes;
         self.sent = Some(stamp);
         self.revision = list.revision;
-        self.blocked = list.too_large;
+        if list.open.is_none() {
+            self.open = None;
+        }
+        self.staged = staged;
+        self.commits = list.commits.len();
+        self.stashes_omitted = list.stashes_omitted;
         Some(Change::Source(Box::new(list)))
     }
 
@@ -289,13 +350,35 @@ impl Subscription {
     ) -> Result<Option<Change>, String> {
         if self.question.is_some()
             || self.generation == 0
-            || self.blocked
             || self.revision != revision
             || self.sent != Some((app.source.version, app.source.busy))
             || app.state_question().is_some()
         {
             self.sent = None;
             return Err(MOVED.into());
+        }
+        if let Some(rows) = &self.staged {
+            match press {
+                Press::Review => {
+                    app.state_close_review();
+                    app.state_open_review();
+                    return Ok(None);
+                }
+                Press::Commit(_) | Press::Unstage(_) | Press::UnstageAll | Press::Open(_)
+                    if !rows.is_empty() => {}
+                _ => return Err(MOVED.into()),
+            }
+        }
+        if self.stashes_omitted
+            && matches!(
+                press,
+                Press::ShowStash(_) | Press::Apply(_) | Press::Pop(_) | Press::Drop(_)
+            )
+        {
+            return Err(MOVED.into());
+        }
+        if matches!(press, Press::Pop(0)) && app.source.stashes.is_empty() {
+            return Err("There are no stashes".into());
         }
         let result = self.perform(app, press, serial);
         if result.is_err() {
@@ -315,22 +398,34 @@ impl Subscription {
         let root = app.workspace.root().to_path_buf();
         let s = &app.source;
         let entry = |n: u32| {
-            s.entries
-                .get(n as usize)
-                .filter(|e| e.carried)
-                .cloned()
-                .ok_or(MOVED)
+            let i = match &self.staged {
+                Some(rows) => *rows.get(n as usize).ok_or(MOVED)?,
+                None => n as usize,
+            };
+            s.entries.get(i).filter(|e| e.carried).cloned().ok_or(MOVED)
         };
 
         let check = || -> Result<(), String> {
-            if !s.still_listed(&root) {
+            let current = if self.staged.is_some() {
+                s.same_head(&root)
+                    && cellix_review::conflict::underway(&root).is_none()
+                    && s.listed
+                        .as_ref()
+                        .and_then(|l| l.staged.as_ref().ok())
+                        .is_some_and(|tree| {
+                            cellix_review::staged_tree_or_why(&root).as_ref() == Ok(tree)
+                        })
+            } else {
+                s.still_listed(&root)
+            };
+            if !current {
                 return Err(MOVED.into());
             }
             Ok(())
         };
         let git = |why: String| format!("Git refused: {why}");
         match press {
-            Press::Expand(n) => {
+            Press::Expand(n) if (n as usize) < self.commits => {
                 let c = s.graph.commits.get(n as usize).ok_or(MOVED)?;
                 if self.open.as_ref().is_some_and(|(hash, _)| hash == &c.hash) {
                     self.open = None;
@@ -555,5 +650,178 @@ impl App {
             (end - at) as u64,
             &result[at..result.len() - (text.len() - end)],
         )
+    }
+}
+
+#[cfg(test)]
+mod source_limits {
+    use super::super::tests::{git, git_says, source_app};
+    use super::*;
+    use cellix_wire::source::{MOST_BYTES, Stash};
+
+    fn watching(app: &mut App) -> Subscription {
+        let mut sub = Subscription::default();
+        sub.watch(app, 1, MOST_ROWS as u32).unwrap();
+        sub
+    }
+
+    fn offered(sub: &mut Subscription, app: &App) -> Box<List> {
+        let mut budget = usize::MAX;
+        let Change::Source(list) = sub.change(app, &mut budget).unwrap() else {
+            panic!("missing Source Control");
+        };
+        assert!(list.cost().is_some());
+        list
+    }
+
+    #[test]
+    fn expanding_too_many_files_by_count_or_size_keeps_the_list_working() {
+        let (dir, mut app) = source_app();
+        let mut sub = watching(&mut app);
+        app.source.graph.commits = cellix_review::log(dir.path(), 1, true);
+        let c = &app.source.graph.commits[0];
+        let hash = c.hash.clone();
+        let mut file = cellix_review::commit_files(dir.path(), c).remove(0);
+        let many = vec![file.clone(); MOST_ROWS];
+        file.path = "x".repeat(MOST_BYTES).into();
+        for files in [many, vec![file]] {
+            sub.open = Some((hash.clone(), files));
+            sub.sent = None;
+            let list = offered(&mut sub, &app);
+            assert!(list.files_omitted && list.open.is_none() && sub.open.is_none());
+            assert_eq!(list.entries, app.source.entries);
+            assert_eq!(list.commits.len(), 1);
+            sub.press(&mut app, list.revision, Press::Expand(0), 2)
+                .unwrap();
+            assert!(offered(&mut sub, &app).open.is_some());
+        }
+        sub.press(&mut app, sub.revision, Press::StageAll, 3)
+            .unwrap();
+        assert_eq!(app.source.staged().len(), 2);
+    }
+
+    #[test]
+    fn optional_rows_and_labels_cannot_block_changes_or_target_an_omitted_stash() {
+        let (dir, mut app) = source_app();
+        let mut sub = watching(&mut app);
+        let mut c = cellix_review::log(dir.path(), 1, true).remove(0);
+        c.refs = vec!["tag".into(); 257];
+        c.parents = vec!["parent".into(); 65];
+        app.source.graph.commits = vec![c];
+        app.source.stashes = vec![
+            Stash {
+                hash: "s".into(),
+                message: "m".into(),
+                time: 1
+            };
+            MOST_ROWS
+        ];
+        let list = offered(&mut sub, &app);
+        assert_eq!(list.entries, app.source.entries);
+        assert!(list.stashes.is_empty() && list.stashes_omitted);
+        assert_eq!(list.commits[0].refs.len(), 256);
+        assert_eq!(list.commits[0].parents.len(), 64);
+        assert_eq!(app.source.graph.commits[0].refs.len(), 257);
+        for press in [
+            Press::ShowStash(0),
+            Press::Apply(0),
+            Press::Pop(0),
+            Press::Drop(0),
+        ] {
+            assert!(sub.press(&mut app, list.revision, press, 2).is_err());
+            assert!(sub.sent.is_some());
+        }
+        app.source.stashes.truncate(1);
+        app.source.stashes[0].message = "x".repeat(MOST_BYTES);
+        app.source.graph.commits[0].summary = "x".repeat(MOST_BYTES);
+        app.source.version += 1;
+        let list = offered(&mut sub, &app);
+        assert!(list.commits.is_empty() && list.stashes_omitted);
+        assert_eq!(list.entries, app.source.entries);
+        sub.press(&mut app, list.revision, Press::StageAll, 3)
+            .unwrap();
+        assert_eq!(app.source.staged().len(), 2);
+    }
+
+    // Keep a real index but put more than a windowful of untracked rows
+    // before it. The displayed row number must never pick the original row 0.
+    fn overflow(app: &mut App) {
+        let extra = app
+            .source
+            .entries
+            .iter()
+            .find(|e| e.is_untracked())
+            .unwrap()
+            .clone();
+        app.source
+            .entries
+            .splice(0..0, std::iter::repeat_n(extra, MOST_ROWS));
+        app.source.version += 1;
+    }
+
+    #[test]
+    fn an_oversized_list_can_unstage_and_commit_only_the_complete_index() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        let mut sub = watching(&mut app);
+        for commit in [false, true] {
+            git(root, &["add", "kept.txt"]);
+            std::fs::write(root.join("kept.txt"), if commit { "four" } else { "three" }).unwrap();
+            app.source.read_list_now(root);
+            overflow(&mut app);
+            let list = offered(&mut sub, &app);
+            assert_eq!(list.too_large, Some(MOST_ROWS + 2));
+            assert_eq!(list.entries.len(), 1);
+            assert_eq!(list.entries[0].path, Path::new("kept.txt"));
+            assert!(!list.entries[0].is_unstaged());
+            for press in [Press::StageAll, Press::Stage(0), Press::Discard(0)] {
+                assert!(sub.press(&mut app, list.revision, press, 2).is_err());
+            }
+            if commit {
+                sub.press(
+                    &mut app,
+                    list.revision,
+                    Press::Commit("only staged".into()),
+                    3,
+                )
+                .unwrap();
+                assert_eq!(git_says(root, &["show", "HEAD:kept.txt"]), "three");
+                assert_eq!(
+                    git_says(root, &["ls-tree", "--name-only", "HEAD"]),
+                    "kept.txt\n"
+                );
+            } else {
+                sub.press(&mut app, list.revision, Press::Unstage(0), 3)
+                    .unwrap();
+                assert!(git_says(root, &["diff", "--cached", "--name-only"]).is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn no_staged_rows_or_too_many_leave_review_but_never_commit_all() {
+        let (dir, mut app) = source_app();
+        let mut sub = watching(&mut app);
+        overflow(&mut app);
+        let head = cellix_review::head(dir.path());
+        for too_many in [false, true] {
+            if too_many {
+                for e in &mut app.source.entries {
+                    e.index = 'A';
+                    e.worktree = ' ';
+                }
+                app.source.version += 1;
+            }
+            let list = offered(&mut sub, &app);
+            assert!(list.too_large.is_some() && list.entries.is_empty());
+            assert!(
+                sub.press(&mut app, list.revision, Press::Commit("hidden".into()), 1)
+                    .is_err()
+            );
+            assert_eq!(cellix_review::head(dir.path()), head);
+            sub.press(&mut app, list.revision, Press::Review, 2)
+                .unwrap();
+            assert!(app.view.state_review.is_some());
+        }
     }
 }

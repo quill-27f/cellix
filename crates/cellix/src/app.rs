@@ -41567,7 +41567,7 @@ mod tests {
         );
     }
 
-    fn git(dir: &Path, args: &[&str]) {
+    pub(super) fn git(dir: &Path, args: &[&str]) {
         let status = std::process::Command::new("git")
             .arg("-C")
             .arg(dir)
@@ -65387,7 +65387,7 @@ def held():
     }
 
     /// A repository with a commit, one changed file and one new one, with the panel showing.
-    fn source_app() -> (TempDir, App) {
+    pub(super) fn source_app() -> (TempDir, App) {
         let dir = tempfile::tempdir().unwrap();
         git(dir.path(), &["init", "-q"]);
         git(dir.path(), &["config", "user.email", "t@example.com"]);
@@ -66164,7 +66164,7 @@ def held():
         waits_for(app, |app| !app.source.is_reading());
     }
 
-    fn git_says(root: &Path, args: &[&str]) -> String {
+    pub(super) fn git_says(root: &Path, args: &[&str]) -> String {
         let output = (std::process::Command::new("git").args(args))
             .current_dir(root)
             .output()

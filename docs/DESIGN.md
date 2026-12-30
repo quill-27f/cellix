@@ -7312,9 +7312,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the pane but can never answer. A tip covering a request stops its read
   timer just like any other overlay.
 - **Source Control and History on wire 1.107.** A window watches one complete
-  list of changes, stashes and commits. The server replaces it as a unit so
-  Commit All can never act on an omitted part of a list. Above 4,096 entries
-  or 384 KiB the window shows a warning and offers no actions. Each press
+  list of changes. Stashes, History and expanded files use the space left
+  within 4,096 rows and 384 KiB. If the changes alone exceed either limit,
+  the window shows a warning and can still open Review. Outside a conflict
+  or operation it also offers Commit and Unstage when every staged row fits.
+  Commit All always requires the complete list. Each press
   names a row in the revision presented. The server keeps Git's original
   paths and checks the target again. The window owns the commit message,
   scroll position and folds. Each confirmation belongs to the window that
