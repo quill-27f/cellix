@@ -29596,5 +29596,96 @@
     "title": "Scroll through a line taller than the pane and find a word on it (#134)",
     "test": "word_wrap_scrolls_past_a_line_taller_than_the_pane_and_find_brings_it_back",
     "passes": true
+  },
+  {
+    "id": "state-vim-setting",
+    "milestone": 17,
+    "title": "Switch a file between standard and Vim keys from Settings without restarting (#134)",
+    "test": "vim_settings_presses_switch_the_open_file_without_restarting_it",
+    "passes": true
+  },
+  {
+    "id": "state-vim-local",
+    "milestone": 17,
+    "title": "Built-in Vim moves, edits and shows the mode before the link answers (#134)",
+    "test": "vim_motions_and_typing_draw_before_the_link_answers",
+    "passes": true
+  },
+  {
+    "id": "state-vim-views",
+    "milestone": 17,
+    "title": "Vim modes, carets and registers belong to the window (#134)",
+    "test": "vim_windows_have_private_modes_carets_and_registers_across_files",
+    "passes": true
+  },
+  {
+    "id": "state-vim-history",
+    "milestone": 17,
+    "title": "Vim operators and Insert typing use the workspace’s undo and redo (#134)",
+    "test": "vim_changes_and_insert_groups_use_shared_undo_and_redo",
+    "passes": true
+  },
+  {
+    "id": "state-vim-wait",
+    "milestone": 17,
+    "title": "While an operator waits for lines, Esc cancels it without an edit (#134)",
+    "test": "vim_escape_cancels_the_wait_even_if_the_lines_arrive_later",
+    "passes": true
+  },
+  {
+    "id": "state-vim-limit",
+    "milestone": 17,
+    "title": "A Vim command that needs too much text says to select less and leaves the file alone (#134)",
+    "test": "vim_an_oversized_operator_says_to_select_less_and_leaves_every_line",
+    "passes": true
+  },
+  {
+    "id": "state-vim-conflict",
+    "milestone": 17,
+    "title": "A refused Vim change cannot replace another window’s word (#134)",
+    "test": "vim_a_refused_change_never_types_its_replacement_into_another_windows_word",
+    "passes": true
+  },
+  {
+    "id": "state-vim-rebase",
+    "milestone": 17,
+    "title": "Typing after a concurrent change follows the rebased Vim caret (#134)",
+    "test": "vim_an_edit_rebased_past_another_windows_line_keeps_typing_at_its_caret",
+    "passes": true
+  },
+  {
+    "id": "state-vim-shortcuts",
+    "milestone": 17,
+    "title": "Control and Command shortcuts keep the Vim mode behind Find and the palette (#134)",
+    "test": "vim_control_and_command_shortcuts_keep_the_mode_behind_find_and_the_palette",
+    "passes": true
+  },
+  {
+    "id": "state-vim-colon",
+    "milestone": 17,
+    "title": "Vim’s command line saves predicted text and respects questions (#134)",
+    "test": "vim_colon_saves_the_predicted_file_and_questions_still_own_their_keys",
+    "passes": true
+  },
+  {
+    "id": "state-vim-tracking",
+    "milestone": 17,
+    "title": "Vim deletions in Track Changes produce suggestions (#134)",
+    "test": "vim_deletes_in_a_tracked_document_are_suggestions",
+    "passes": true
+  },
+  {
+    "id": "state-vim-wrap",
+    "milestone": 17,
+    "title": "Vim j, k and their operators follow the pane’s wrapped rows (#134)",
+    "test": "vim_j_k_and_operators_use_the_rows_the_pane_painted",
+    "passes": true
+  },
+  {
+    "id": "state-vim-wrap-wait",
+    "milestone": 17,
+    "title": "A Vim change waits for missing row breaks before taking the next keys in order (#134)",
+    "test": "vim_a_wrapped_change_waits_for_intervening_breaks_before_running_insert_keys",
+    "passes": true
   }
 ]

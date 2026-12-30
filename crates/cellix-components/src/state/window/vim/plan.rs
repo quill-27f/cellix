@@ -215,6 +215,69 @@ impl Trial {
     }
 }
 
+fn bounds(doc: &Doc, lo: u32, hi: u32) -> Result<(u64, u64), Need> {
+    let last = doc.head.lines.saturating_sub(1);
+    let span = hi - lo + 1;
+    if span as usize > MOST_LINES || hi > last {
+        return Err(Need::TooLarge);
+    }
+    // A count of lines doesn't bound the amount of text between them.
+    // On a large file ask for a missing endpoint first, then the interior
+    // only if the byte distance really fits this command.
+    if doc.head.bytes > MOST_BYTES as u64 {
+        for endpoint in [lo, hi] {
+            if doc.line(endpoint).is_none() {
+                return Err(Need::Lines(Lines::new(
+                    endpoint.saturating_sub(1),
+                    endpoint + 1,
+                )));
+            }
+        }
+    }
+    let missing = || Need::Lines(Lines::new(lo.saturating_sub(1), hi + 1));
+    let start = doc.line_start(lo).ok_or_else(missing)?;
+    let end =
+        doc.line_start(hi).ok_or_else(missing)? + doc.line(hi).ok_or_else(missing)?.len() as u64;
+    if end - start > MOST_BYTES as u64 {
+        return Err(Need::TooLarge);
+    }
+    Ok((start, end))
+}
+
+/// A missing line may add rows anywhere along the way. Only commit the
+/// motion after the pane knows the breaks on the entire path.
+pub(super) fn vertical(
+    doc: &Doc,
+    rows: &super::super::wrapped::Wrapped,
+    from: Place,
+    by: i64,
+    goal: &mut Option<usize>,
+) -> Result<Place, Need> {
+    let at = i64::from(rows.index(from)) + by;
+    let last = rows.total(doc.head.lines).saturating_sub(1);
+    let target = rows.row(at.clamp(0, i64::from(last)) as u32);
+    let lo = from.0.min(target.line);
+    let hi = from.0.max(target.line);
+    bounds(doc, lo, hi)?;
+    let span = Lines::new(lo, hi + 1);
+    if !doc.missing(span).is_empty() {
+        return Err(Need::Lines(span));
+    }
+    Ok(if at < 0 {
+        (0, 0)
+    } else if at > i64::from(last) {
+        (
+            target.line,
+            doc.line(target.line)
+                .ok_or(Need::Lines(span))?
+                .chars()
+                .count(),
+        )
+    } else {
+        rows.at_column(doc, from, target, goal)
+    })
+}
+
 pub(super) fn plan(
     doc: &Doc,
     view: DocView,
@@ -228,31 +291,15 @@ pub(super) fn plan(
     let last = doc.head.lines.saturating_sub(1);
     let mut lo = anchor.0.min(head.0);
     let mut hi = anchor.0.max(head.0);
+    // An operator reaching EOF names the entire span up front. Decide
+    // whether it fits before asking for any of the intervening lines.
+    if commands.contains(&Command::Move(Direction::Bottom, true)) {
+        hi = last;
+    }
     loop {
+        let (start, end) = bounds(doc, lo, hi)?;
         let span = hi - lo + 1;
-        if span as usize > MOST_LINES || hi > last {
-            return Err(Need::TooLarge);
-        }
-        // A count of lines doesn't bound the amount of text between them.
-        // On a large file ask for a missing endpoint first, then the interior
-        // only if the byte distance really fits this command.
-        if doc.head.bytes > MOST_BYTES as u64 {
-            for endpoint in [lo, hi] {
-                if doc.line(endpoint).is_none() {
-                    return Err(Need::Lines(Lines::new(
-                        endpoint.saturating_sub(1),
-                        endpoint + 1,
-                    )));
-                }
-            }
-        }
         let missing = || Need::Lines(Lines::new(lo.saturating_sub(1), hi + 1));
-        let start = doc.line_start(lo).ok_or_else(missing)?;
-        let end = doc.line_start(hi).ok_or_else(missing)?
-            + doc.line(hi).ok_or_else(missing)?.len() as u64;
-        if end - start > MOST_BYTES as u64 {
-            return Err(Need::TooLarge);
-        }
         let text = doc.text(start, end).ok_or_else(missing)?;
         let rope = Rope::from_str(&text);
         let index = |(line, column): Place| {

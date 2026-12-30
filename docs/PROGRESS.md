@@ -11510,3 +11510,22 @@ Find, a diagnostic and scrolling through a line taller than the pane.
 **Markdown still shows source.** It wraps here when frames would render a page.
 This does not cover the rendered-document App tests. Rendered Markdown,
 notebooks, LaTeX and tables remain separate work.
+
+## 2026-12-31 · Built-in Vim in state files (#134)
+
+Wire 1.107 tells the window when its keymap is `vim`. The built-in parser,
+mode and register live in that window. Each pane keeps its caret per file.
+Motions and Insert use the text on screen, including unconfirmed edits.
+An operator waits for missing lines as a whole, with Esc to cancel and later
+keys kept in order. With Word wrap, j, k and their operators count rows using
+the same breaks as drawing. gg, G and :number address file lines.
+The bar caret, shared undo and Insert grouping follow frames.
+
+Two differences remain. A state command that needs more than 65,536 lines or
+4 MiB at once can be refused where frames can run it, for example dG or yG.
+The window says “Too much text for one Vim command. Select less” and leaves
+the text intact. Also, `vim` uses the built-in parser here even on a host where
+frames start Neovim. Explicit `neovim` still awaits the second series.
+A mixed-client test puts a real Neovim frame and a built-in window on one
+file and checks both edits and separate modes. The full verify belongs to
+the merge.

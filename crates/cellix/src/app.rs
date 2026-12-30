@@ -44086,6 +44086,26 @@ mod tests {
     }
 
     #[test]
+    fn vim_up_down_and_delete_follow_the_rows_of_a_wrapped_line() {
+        let line = (0..60).map(|i| format!("w{i:02} ")).collect::<String>();
+        let text = format!("{line}\nnext\n");
+        let (_dir, mut app) = vim_app(&text);
+        app.run(Command::ToggleWordWrap);
+        let grid = screen(&app);
+        let (x, y) = grid.cursor.unwrap();
+        let second = grid.row_text(y + 1);
+        let start = second.find('w').unwrap();
+        let cut = line.find(&second[start..start + 3]).unwrap();
+        assert!(cut > 0);
+        typed(&mut app, "j");
+        assert_eq!(screen(&app).cursor, Some((x, y + 1)));
+        typed(&mut app, "k");
+        assert_eq!(screen(&app).cursor, Some((x, y)));
+        typed(&mut app, "dj");
+        assert_eq!(app.active_text().unwrap(), &text[cut..]);
+    }
+
+    #[test]
     fn vim_motions_and_operators() {
         let (_dir, mut app) = vim_app("one two three\nsecond\nthird\n");
         assert!(screen(&app).text().contains("NORMAL"));

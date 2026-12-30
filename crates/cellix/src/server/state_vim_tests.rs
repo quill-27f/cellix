@@ -559,3 +559,111 @@ fn vim_a_long_change_stays_visible_until_the_link_confirms_it() {
     assert_eq!(buffer_text(&core, "notes.txt"), "XYtail\n");
     assert_eq!(caret(&a), (0, 2));
 }
+
+#[test]
+fn vim_an_oversized_operator_says_to_select_less_and_leaves_every_line() {
+    let text = "x\n".repeat(65_537);
+    let (_dir, mut core, mut a) = opened(&text);
+    let id = a.state.window.active().unwrap();
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].state
+            .replica
+            .doc(id)
+            .is_some_and(|d| d.head.bytes == text.len() as u64)
+    });
+    for command in ["dG", "yG", "VGy"] {
+        a.typed(command);
+        settle(&mut core, &mut [&mut a]);
+        let screen = text_of(&a.grid);
+        assert!(
+            screen.contains("Too much text for one Vim command. Select less"),
+            "{command}: {screen}"
+        );
+        assert!(a.copied.is_empty());
+        assert_eq!(buffer_text(&core, "notes.txt").len(), text.len());
+        assert!(a.state.replica.doc(id).unwrap().line(30_000).is_none());
+    }
+}
+
+#[test]
+fn vim_j_k_and_operators_use_the_rows_the_pane_painted() {
+    let line = "aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp qq rr ss tt uu vv ww xx yy zz";
+    let text = format!("{line}\nnext\n");
+    let (_dir, mut core) = core_with(&[("src.rs", &text)]);
+    let mut a = StateClient::attach(&mut core, (42, 20));
+    settle(&mut core, &mut [&mut a]);
+    super::state_wrap_tests::toggle(&mut a);
+    vim(&mut a, true);
+    settle(&mut core, &mut [&mut a]);
+    let (x, y) = super::state_tests::code_cells(&a.grid, "aa bb");
+    let row_start = |dy: u16| {
+        let name = format!(
+            "{}{}",
+            a.grid.cell(x, y + dy).symbol,
+            a.grid.cell(x + 1, y + dy).symbol
+        );
+        line.find(&name)
+            .unwrap_or_else(|| panic!("no {name} in {}", a.grid.text()))
+    };
+    let second = row_start(1);
+    let third = row_start(2);
+    a.typed("lj");
+    assert_eq!(caret(&a), (0, second + 1));
+    a.typed("k");
+    assert_eq!(caret(&a), (0, 1));
+    a.typed("gg2j");
+    assert_eq!(caret(&a), (0, third));
+    a.typed("yk");
+    assert_eq!(a.copied.last().unwrap(), &line[second..third]);
+    a.typed("ggvj");
+    assert_eq!(
+        a.state.window.panes[0].selection(),
+        Some(((0, 0), (0, second)))
+    );
+    a.key(Key::Esc, false);
+    a.typed(":2");
+    a.key(Key::Enter, false);
+    assert_eq!(caret(&a), (1, 0));
+    a.typed("ggdj");
+    assert_eq!(buffer_text(&core, "src.rs"), text);
+    assert_eq!(a.copied.last().unwrap(), &line[..second]);
+    assert_eq!(caret(&a), (0, 0));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "src.rs"), &text[second..]);
+    a.typed("u");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "src.rs"), text);
+}
+
+#[test]
+fn vim_a_wrapped_change_waits_for_intervening_breaks_before_running_insert_keys() {
+    // At 100 columns the long line takes two rows. Neither it nor the
+    // destination is in the first watch.
+    let first = format!(
+        "{}{}\n{}",
+        "abc\n".repeat(300),
+        "x".repeat(100),
+        "abc\n".repeat(298)
+    );
+    let text = format!("{first}landing\n{}", "abc\n".repeat(300));
+    let (_dir, mut core) = core_with(&[("src.rs", &text)]);
+    let mut a = StateClient::attach(&mut core, (100, 30));
+    settle(&mut core, &mut [&mut a]);
+    super::state_wrap_tests::toggle(&mut a);
+    vim(&mut a, true);
+    settle(&mut core, &mut [&mut a]);
+    let id = a.state.window.active().unwrap();
+    assert!(a.state.replica.doc(id).unwrap().line(300).is_none());
+    a.typed("600cj");
+    assert!(text_of(&a.grid).contains("Esc to cancel"));
+    assert_eq!(caret(&a), (0, 0));
+    assert!(a.copied.is_empty());
+    a.typed("ok");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.copied.last(), Some(&first));
+    assert_eq!(
+        buffer_text(&core, "src.rs"),
+        format!("oklanding\n{}", "abc\n".repeat(300))
+    );
+    assert_eq!(caret(&a), (0, 2));
+}

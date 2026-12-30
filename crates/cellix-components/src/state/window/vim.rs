@@ -198,7 +198,7 @@ impl Window {
                         return Some(Vec::new());
                     }
                     Err(plan::Need::TooLarge) => {
-                        self.said = Some("Too much text for one Vim command".into());
+                        self.said = Some("Too much text for one Vim command. Select less".into());
                         next = Vim::default();
                         Vec::new()
                     }
@@ -263,7 +263,7 @@ impl Window {
         id: ObjectId,
         commands: &[Command],
     ) -> Result<Vec<Out>, plan::Need> {
-        let view = self.panes[self.focus].view();
+        let mut view = self.panes[self.focus].view();
         let Some(doc) = self.shown(replica, id).filter(|d| d.known) else {
             let line = view.caret.0;
             return Err(plan::Need::Lines(Lines::new(
@@ -282,30 +282,52 @@ impl Window {
             self.blocked = true;
             return Ok(Vec::new());
         }
-        // gg, G and :number don't need the intervening text.
         let last = doc.head.lines.saturating_sub(1);
-        // j and k only need the destination line. In a long file the column
-        // is clamped there when the line arrives, as for G.
+        let mut commands = commands;
+        let mut goal = self.vim.goal;
         if let [
             Command::Move(direction @ (Direction::Up | Direction::Down), extend),
             ..,
         ] = commands
-            && commands.iter().all(|c| *c == commands[0])
         {
-            let count = commands.len() as u32;
-            let col = *self.vim.goal.get_or_insert(view.caret.1);
-            let line = view.caret.0;
-            let to = match direction {
-                Direction::Up if count > line => (0, 0),
-                Direction::Up => (line - count, col),
-                _ if count > last - line => (last, usize::MAX),
-                _ => (line + count, col),
-            };
+            let count = commands.iter().take_while(|c| **c == commands[0]).count();
             let pane = &mut self.panes[self.focus];
-            pane.place(to, *extend);
-            pane.show_caret();
-            return Ok(Vec::new());
+            let to = if let Some(rows) = pane.wrapped_rows(&doc) {
+                let by = if *direction == Direction::Up {
+                    -(count as i64)
+                } else {
+                    count as i64
+                };
+                Some(plan::vertical(&doc, rows, view.caret, by, &mut goal)?)
+            } else if count == commands.len() {
+                // With one row per line only the landing line is needed.
+                let count = count as u32;
+                let col = *goal.get_or_insert(view.caret.1);
+                let line = view.caret.0;
+                Some(match direction {
+                    Direction::Up if count > line => (0, 0),
+                    Direction::Up => (line - count, col),
+                    _ if count > last.saturating_sub(line) => (last, usize::MAX),
+                    _ => (line + count, col),
+                })
+            } else {
+                None
+            };
+            if let Some(to) = to {
+                commands = &commands[count..];
+                if commands.is_empty() {
+                    self.vim.goal = goal;
+                    pane.place(to, *extend);
+                    pane.show_caret();
+                    return Ok(Vec::new());
+                }
+                // dj, yk and cj operate on this selection. Keep the actual
+                // pane untouched until the entire edit is ready.
+                view.anchor = extend.then_some(view.anchor.unwrap_or(view.caret));
+                view.caret = to;
+            }
         }
+        // gg, G and :number don't need the intervening text.
         let jump = match commands {
             [Command::Move(Direction::Top, false), ..] => {
                 let line = (commands.len() - 1) as u32;
@@ -333,14 +355,7 @@ impl Window {
             .iter()
             .find(|t| t.id == id)
             .is_some_and(|t| cellix_core::opens_as_page(std::path::Path::new(&t.path)));
-        let plan = plan::plan(
-            &doc,
-            view,
-            self.vim.goal,
-            commands,
-            &self.vim.register,
-            !page,
-        )?;
+        let plan = plan::plan(&doc, view, goal, commands, &self.vim.register, !page)?;
         let mut out = Vec::new();
         if let Some((at, end, insert)) = plan.edit {
             if self.tracking(replica) {
