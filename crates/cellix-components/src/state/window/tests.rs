@@ -3095,6 +3095,69 @@ fn a_state_file_keeps_its_indentation_and_shows_its_levels() {
     assert_eq!(f.window.panes[0].view().caret, (2, 1), "in the second tab");
 }
 
+/// Comments and the terminal are in reach at the window's top right, over the files' tabs or
+/// on the side pane's row before its own button, and neither row's tabs run under them.
+#[test]
+fn a_state_windows_top_right_opens_its_comments_and_terminal() {
+    let mut f = with_program();
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.draw();
+    let at = |f: &Fixture, i| {
+        let found = f.window.hits.iter().find(|(_, hit)| *hit == Hit::Corner(i));
+        found
+            .unwrap_or_else(|| panic!("no {i}: {}", f.grid.text()))
+            .0
+    };
+    let clear = |f: &Fixture| {
+        let tabs = |hit: &Hit| {
+            matches!(
+                hit,
+                Hit::Tab(_) | Hit::Close(_) | Hit::Program(_) | Hit::StartProgram
+            )
+        };
+        let end = (f.window.hits.iter())
+            .filter(|(cell, hit)| tabs(hit) && cell.x < at(f, 0).x + 20)
+            .map(|(cell, _)| cell.right())
+            .max();
+        assert!(end.is_none_or(|end| end <= at(f, 0).x), "{}", f.grid.text());
+    };
+    let shown = |f: &Fixture| (f.window.hits.iter()).any(|(_, hit)| matches!(hit, Hit::Corner(_)));
+    assert!(!shown(&f), "a server with no comments to show");
+    f.replica.minor = cellix_wire::comments::SINCE;
+    f.draw();
+    let side = f.window.layout().side.expect("the side pane");
+    assert!(at(&f, 0).x > side.tabs.x && at(&f, 1).right() < side.tabs.right());
+    clear(&f);
+    // The terminal's, with the pane put away: they stand at the end of the files' tabs.
+    f.window.side.put_away();
+    f.draw();
+    assert!(f.window.layout().side.is_none());
+    assert_eq!(at(&f, 1).right(), 119, "{}", f.grid.text());
+    clear(&f);
+    f.sent.clear();
+    let cell = at(&f, 1);
+    f.press(cell.x + 1, 0);
+    let sent = (f.sent.iter())
+        .any(|m| matches!(m, ClientMsg::Act(act) if act.action == Action::Command("toggle_terminal".into())));
+    assert!(sent, "{:?}", f.sent);
+    let cell = at(&f, 0);
+    f.press(cell.x + 1, 0);
+    assert!(
+        f.window.side.shows(side::Panel::Comments),
+        "{}",
+        f.grid.text()
+    );
+    let cell = at(&f, 0);
+    f.press(cell.x + 1, 0);
+    assert!(!f.window.side.shows(side::Panel::Comments), "pressed again");
+    // No room beside a tab: none, rather than one over it.
+    let out = f.window.resize(&mut f.replica, (24, 30));
+    f.take(out);
+    f.draw();
+    assert!(!shown(&f), "{}", f.grid.text());
+}
+
 /// The file's path stands under its tab where there's room, as on frames, and a page of the
 /// app's own has the row to itself.
 #[test]

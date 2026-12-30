@@ -5,6 +5,7 @@ use cellix_wire::state::{Action, SHELL};
 use cellix_wire::{Input, MouseKind};
 
 use super::{Out, Window, link_menu::LinkPick, side::Panel};
+use crate::measures::{PATH_TEXT, path_words};
 use crate::menu::{Item, Menu};
 use crate::remote::{self, OPEN_IN_BROWSER, SYNC};
 use crate::state::replica::Replica;
@@ -136,7 +137,13 @@ impl Window {
 
     /// Where the file in front is, on the row under the tabs, unless it's a remote doc, whose
     /// row says where it's from.
-    pub(super) fn draw_path(&self, replica: &Replica, grid: &mut Grid, tabs: Rect) {
+    pub(super) fn draw_path(
+        &self,
+        replica: &Replica,
+        grid: &mut Grid,
+        tabs: Rect,
+        measure: &dyn Measure,
+    ) {
         if self.strip_row() == 0 || self.remote_tab().is_some() {
             return;
         }
@@ -144,10 +151,10 @@ impl Window {
         grid.fill(Rect::new(tabs.x, 1, tabs.w, 1), style);
         let path = (self.file())
             .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
-            .map(|t| t.path.replace('/', " › "));
+            .map(|t| path_words(&t.path, tabs, tabs.right(), measure));
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             let x = f32::from(tabs.x) + 1.5;
-            grid.label_at(x, tabs.x + 2, 1, &path, style, tabs.right(), 90);
+            grid.label_at(x, tabs.x + 2, 1, &path, style, tabs.right(), PATH_TEXT);
         }
     }
 

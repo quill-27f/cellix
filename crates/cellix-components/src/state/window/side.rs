@@ -7,6 +7,7 @@ use cellix_render::{Bounds, Grid, Rect};
 use cellix_wire::state::{ObjectId, ProgramTab};
 
 use super::Hit;
+use super::corner::PILL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Panel {
@@ -71,6 +72,11 @@ pub struct Side {
     pub dragging: bool,
     strip: tabs::Strip,
     turned: Option<(usize, usize)>,
+}
+
+/// Where a button's chip starts, in its middle: the chip the icons beside it have.
+fn chip_at(button: Rect) -> f32 {
+    f32::from(button.x) + (f32::from(button.w) - PILL) / 2.0
 }
 
 impl Side {
@@ -253,7 +259,7 @@ impl Side {
         &mut self,
         look: Look,
         replica: &Replica,
-        area: SideArea,
+        (area, kept): (SideArea, u16),
         hover: Option<(u16, u16)>,
         grid: &mut Grid,
         hits: &mut Vec<(Rect, Hit)>,
@@ -330,8 +336,8 @@ impl Side {
             let fg = if self.maximized || lit {
                 crate::measures::bar_chip(
                     grid,
-                    (button.x as f32 + 0.1, slots.y, 2.8),
-                    (16, bg),
+                    (chip_at(button), slots.y, PILL),
+                    (tabs::PILL_RADIUS, bg),
                     look.measure,
                 );
                 theme.text.fg
@@ -350,6 +356,8 @@ impl Side {
             grid.fill(button, ground);
             crate::icons::draw_icon(grid, (icon, cellix_render::GLYPH), button, fg, ground);
             hits.push((button, Hit::MaximizeSide));
+            // Those at the window's top right stand before it, their room counted from the end.
+            slots.w = slots.w.min(tabs_area.w.saturating_sub(kept));
         }
         if plus {
             slots.w -= 3;
@@ -375,8 +383,8 @@ impl Side {
             if lit {
                 crate::measures::bar_chip(
                     grid,
-                    (x as f32 + 0.1, slots.y, 2.8),
-                    (16, theme.row_hover),
+                    (chip_at(button), slots.y, PILL),
+                    (tabs::PILL_RADIUS, theme.row_hover),
                     look.measure,
                 );
                 if !pictures {
@@ -408,39 +416,7 @@ impl Side {
         } else {
             "Maximize pane"
         };
-        let w = (words.len() as u16 + 4)
-            .max(look.measure.width(words, Default::default()).ceil() as u16 + 4);
-        if w > tabs.w || grid.height() < 5 {
-            return;
-        }
-        if look.measure.in_cells() {
-            // No border or shadow parts it from a card there: one row, on a ground of its own.
-            let row = Rect::new(tabs.right() - w, tabs.bottom(), w, 1);
-            let style = cellix_render::Style {
-                fg: look.theme.text.fg,
-                bg: look.theme.tint,
-                ..look.theme.bar
-            };
-            grid.clear_paint_in(row);
-            grid.fill(row, style);
-            grid.label(row.x + 2, row.y, words, style, row.right() - 1);
-            return;
-        }
-        let area = Rect::new(tabs.right() - w, tabs.bottom(), w, 3);
-        let style = cellix_render::Style {
-            fg: look.theme.text.fg,
-            bg: look.theme.popup_ground(look.measure.in_cells()),
-            ..look.theme.bar
-        };
-        grid.clear_paint_in(area);
-        grid.fill(area, style);
-        grid.popup(
-            Bounds::cells(area.x.into(), area.y.into(), area.w.into(), area.h.into()),
-            8,
-            style.bg,
-            look.theme.popup_border,
-        );
-        grid.label(area.x + 2, area.y + 1, words, style, area.right() - 1);
+        tip(grid, look, tabs, words);
     }
 
     /// Turns its strip a tab on, or back, as the wheel over it does.
@@ -450,4 +426,41 @@ impl Side {
             self.turned = Some(turned);
         }
     }
+}
+
+/// What a button at the end of the tab row `tabs` does, said under the row.
+pub(super) fn tip(grid: &mut Grid, look: Look, tabs: Rect, words: &str) {
+    let w = (words.len() as u16 + 4)
+        .max(look.measure.width(words, Default::default()).ceil() as u16 + 4);
+    if w > tabs.w || grid.height() < 5 {
+        return;
+    }
+    if look.measure.in_cells() {
+        // No border or shadow parts it from a card there: one row, on a ground of its own.
+        let row = Rect::new(tabs.right() - w, tabs.bottom(), w, 1);
+        let style = cellix_render::Style {
+            fg: look.theme.text.fg,
+            bg: look.theme.tint,
+            ..look.theme.bar
+        };
+        grid.clear_paint_in(row);
+        grid.fill(row, style);
+        grid.label(row.x + 2, row.y, words, style, row.right() - 1);
+        return;
+    }
+    let area = Rect::new(tabs.right() - w, tabs.bottom(), w, 3);
+    let style = cellix_render::Style {
+        fg: look.theme.text.fg,
+        bg: look.theme.popup_ground(look.measure.in_cells()),
+        ..look.theme.bar
+    };
+    grid.clear_paint_in(area);
+    grid.fill(area, style);
+    grid.popup(
+        Bounds::cells(area.x.into(), area.y.into(), area.w.into(), area.h.into()),
+        8,
+        style.bg,
+        look.theme.popup_border,
+    );
+    grid.label(area.x + 2, area.y + 1, words, style, area.right() - 1);
 }

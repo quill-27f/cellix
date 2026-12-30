@@ -104,7 +104,7 @@ impl Chrome {
         look: Look,
         replica: &Replica,
         active: Option<ObjectId>,
-        area: Rect,
+        (area, strip): (Rect, Rect),
         hover: Option<(u16, u16)>,
         grid: &mut Grid,
         hits: &mut Vec<(Rect, Hit)>,
@@ -123,6 +123,8 @@ impl Chrome {
             f32::from(area.w),
         );
         grid.hairline(Bounds::cells(x, y, w, 0.0), look.theme.border);
+        // Its last columns are for what stands at the window's top right.
+        let area = strip;
         let shown = self.shown(replica);
         let each: Vec<tabs::Tab> = (shown.iter().enumerate())
             .map(|(i, tab)| tabs::Tab {

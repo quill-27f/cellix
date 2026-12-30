@@ -12,6 +12,7 @@ mod chrome;
 mod clicks;
 mod comments;
 mod compass;
+mod corner;
 mod definition;
 mod finding;
 mod foot;
@@ -145,6 +146,8 @@ pub enum Hit {
     Program(ObjectId),
     StartProgram,
     MaximizeSide,
+    /// One of the icons at the top right, by its place there.
+    Corner(usize),
     Ports,
     PortsClose,
     Comments,
@@ -1329,12 +1332,13 @@ impl Window {
         }
         if !page {
             self.draw_remote(grid, layout.tabs, measure);
-            self.draw_path(replica, grid, layout.tabs);
+            self.draw_path(replica, grid, layout.tabs, measure);
+            let strip = self.file_strip(replica, measure);
             (self.chrome).draw_tabs(
                 look,
                 replica,
                 active,
-                layout.tabs,
+                (layout.tabs, strip),
                 hover,
                 grid,
                 &mut self.hits,
@@ -1406,7 +1410,15 @@ impl Window {
             // The + stays lit for its menu, including while the pointer is over a row.
             let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
             let from = grid.painted_so_far();
-            (self.side).draw_chrome(look, replica, area, strip_hover, grid, &mut self.hits);
+            let kept = self.corner_room(replica, area.tabs.right(), measure);
+            (self.side).draw_chrome(
+                look,
+                replica,
+                (area, kept),
+                strip_hover,
+                grid,
+                &mut self.hits,
+            );
             if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
@@ -1453,6 +1465,7 @@ impl Window {
                 }
             }
         }
+        self.draw_corner(grid, look, replica);
         self.draw_plan(
             replica,
             grid,
@@ -1635,6 +1648,7 @@ impl Window {
             && question::asked(replica).is_none()
         {
             self.memory_tip(grid, look, replica);
+            self.corner_tip(grid, look);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -2170,6 +2184,19 @@ impl Window {
             && replica.minor >= cellix_wire::state::STARTERS_SINCE
         {
             return self.ask_starters(replica);
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(Hit::Corner(index)) = self.hit(*x as u16, *y as u16)
+        {
+            let mut out = self.press_corner(replica, index);
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
         }
         if let Input::Mouse {
             kind: MouseKind::Left,
@@ -3105,6 +3132,7 @@ impl Window {
                     Hit::View(_)
                     | Hit::Program(_)
                     | Hit::MaximizeSide
+                    | Hit::Corner(_)
                     | Hit::StartProgram
                     | Hit::Ports
                     | Hit::PortsClose

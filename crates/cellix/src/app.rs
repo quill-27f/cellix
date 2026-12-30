@@ -34786,12 +34786,13 @@ impl App {
             // The tab and the reader's bar name the file; this row says where it is.
             path.parent()
                 .filter(|parent| *parent != self.workspace.root())
-                .map_or_else(String::new, |parent| {
-                    self.relative(parent).replace('/', " › ")
-                })
+                .map_or_else(String::new, |parent| self.relative(parent))
         } else {
-            self.relative(path).replace('/', " › ")
+            self.relative(path)
         };
+        // Up to the button that shows the page, where there is one.
+        let right = (self.page_switch()).map_or(main.right(), |(button, _)| button.x);
+        let text = measures::path_words(&text, main, right, &*self.view.measure);
         let style = self.view.theme.breadcrumb;
         grid.fill(Rect::new(main.x, 1, main.w, 1), style);
         if let Some(row) = self.toolbar_row() {
@@ -34829,8 +34830,8 @@ impl App {
             1,
             &text,
             style,
-            main.right(),
-            90,
+            right,
+            measures::PATH_TEXT,
         );
         if let Some((cell, name)) = self.page_switch() {
             // A quiet button, lighter when pointed at, as every one that isn't the main one.
@@ -75769,6 +75770,25 @@ def held():
         let (dir, mut app) = project();
         app.open(&dir.path().join("src/lib.rs")).unwrap();
         assert!(screen(&app).text().contains("src › lib.rs"));
+    }
+
+    #[test]
+    fn a_path_too_long_for_its_row_keeps_the_files_name() {
+        let (dir, mut app) = project();
+        let deep = "services/scheduling/internal/persistence/migrations/retention/policies";
+        fs::create_dir_all(dir.path().join(deep)).unwrap();
+        for name in ["bounded_queue_retention.rs", "bounded_queue_retention.md"] {
+            fs::write(dir.path().join(deep).join(name), "text\n").unwrap();
+            app.open(&dir.path().join(deep).join(name)).unwrap();
+            // A page opens as one, with no path: its source has the path beside Show Page.
+            if app.editors[app.active()].rendered {
+                app.run(Command::MarkdownPreview);
+            }
+            let row = screen(&app).row_text(1);
+            assert_eq!(row.contains("Show Page"), name.ends_with("md"), "{row}");
+            assert!(row.contains("services › … › "), "{row}");
+            assert!(row.contains(&format!("› {name} ")), "{row}");
+        }
     }
 
     #[test]

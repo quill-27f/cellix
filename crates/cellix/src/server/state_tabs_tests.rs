@@ -63,12 +63,16 @@ impl Both {
             w if w < COMPACT_WIDTH => 0,
             w => (w / 4).clamp(LEAST_WIDTH, WIDTH),
         };
-        let width = (area.w..area.w + 2 * WIDTH)
-            .find(|w| w - tree(*w) == area.w)
+        // Its row has what stands at the window's top right after the strip, as the frame's
+        // row has, which `tab_row` leaves out.
+        const CORNER: u16 = 6;
+        let width = (area.w..area.w + CORNER + 2 * WIDTH)
+            .find(|w| w - tree(*w) == area.w + CORNER)
             .expect("a width for the strip");
         let mut state = StateClient::attach(&mut state_core, (width, 30));
         settle(&mut state_core, &mut [&mut state]);
-        let tabs = state.state.window.layout().tabs;
+        let replica = &state.state.replica;
+        let tabs = (state.state.window).file_strip(replica, &cellix_render::CellMeasure);
         assert_eq!(tabs.w, area.w, "the state window's strip");
         Self {
             frame_dir,
