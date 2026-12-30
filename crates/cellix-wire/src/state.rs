@@ -781,7 +781,7 @@ pub struct Head {
 /// An object as a snapshot carries it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Object {
-    Shell(Shell),
+    Shell(Box<Shell>),
     Document {
         id: ObjectId,
         head: Head,

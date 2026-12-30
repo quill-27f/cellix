@@ -4858,7 +4858,7 @@ mod tests {
     /// a row sends it back to frames (Codex's batch 1 review, 9).
     #[test]
     fn one_unreadable_snapshot_is_repaired_and_two_fall_back_to_frames() {
-        use wire::state::{Object, Shell, Snapshot, Start};
+        use wire::state::{Object, Snapshot, Start};
         OFFER_STATE.with(|offer| offer.set(true));
         let (_dir, mut server, mut space) = terminal_link();
         OFFER_STATE.with(|offer| offer.set(false));
@@ -4871,7 +4871,7 @@ mod tests {
             })
         };
         let unknown = || vec![Object::Unknown(rmpv::Value::from("Fold"))];
-        let shell = || vec![Object::Shell(Shell::default())];
+        let shell = || vec![Object::Shell(Box::default())];
         let said = |server: &mut wire::ServerConn| {
             std::iter::from_fn(|| server.try_recv()).collect::<Vec<_>>()
         };

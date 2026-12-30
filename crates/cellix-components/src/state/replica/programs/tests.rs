@@ -79,11 +79,11 @@ fn holding() -> Replica {
             epoch: 4,
             seq: 1,
             objects: vec![
-                Object::Shell(Shell {
+                Object::Shell(Box::new(Shell {
                     revision: 1,
                     programs: vec![tab()],
                     ..Shell::default()
-                }),
+                })),
                 Object::Program {
                     id: PROGRAM,
                     head: head(1, 10, 10),

@@ -133,7 +133,7 @@ fn a_window_from_before_programs_is_not_told_of_them() {
         .flat_map(|m| match m {
             ServerMsg::Snapshot(s) => (s.objects.iter())
                 .filter_map(|o| match o {
-                    cellix_wire::state::Object::Shell(shell) => Some(shell.clone()),
+                    cellix_wire::state::Object::Shell(shell) => Some(shell.as_ref().clone()),
                     _ => None,
                 })
                 .collect::<Vec<_>>(),

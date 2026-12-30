@@ -839,7 +839,7 @@ impl Link {
     fn snapshot(&mut self, app: &App, shared: &mut Shared, mut shell: Shell) -> Snapshot {
         self.shell_revision += 1;
         shell.revision = self.shell_revision;
-        let mut objects = vec![Object::Shell(shell.clone())];
+        let mut objects = vec![Object::Shell(Box::new(shell.clone()))];
         shell.active = None;
         self.shell = Some(shell);
         let mut gone = Vec::new();

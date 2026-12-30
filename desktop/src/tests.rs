@@ -1989,7 +1989,7 @@ fn a_missing_local_runtime_can_be_reopened_from_the_banner() {
 #[test]
 #[cfg(unix)]
 fn compass_asked_for_again_stays_when_the_servers_two_answers_are_read_apart() {
-    use cellix_wire::state::{Object, Shell, Snapshot, Start};
+    use cellix_wire::state::{Object, Snapshot, Start};
     use cellix_wire::{ClientMsg, ServerMsg, Summary, WireCommand};
     use std::io::Write as _;
     use std::time::{Duration, Instant};
@@ -2020,7 +2020,7 @@ fn compass_asked_for_again_stays_when_the_servers_two_answers_are_read_apart() {
                 epoch: 1,
                 seq: 1,
                 objects: vec![
-                    Object::Shell(Shell::default()),
+                    Object::Shell(Box::default()),
                     Object::Compass(Box::default()),
                 ],
                 through: 0,

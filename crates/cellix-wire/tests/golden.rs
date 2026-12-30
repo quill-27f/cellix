@@ -374,7 +374,7 @@ fn golden_state() -> Vec<Either> {
             epoch: 9,
             seq: 1,
             objects: vec![
-                Object::Shell(shell.clone()),
+                Object::Shell(Box::new(shell.clone())),
                 Object::Document {
                     id: 7,
                     head: head.clone(),

@@ -846,7 +846,7 @@ impl Replica {
         let mut unknown = false;
         for object in snapshot.objects {
             match object {
-                Object::Shell(s) => shell = Some(s),
+                Object::Shell(s) => shell = Some(*s),
                 Object::Document {
                     id,
                     head,

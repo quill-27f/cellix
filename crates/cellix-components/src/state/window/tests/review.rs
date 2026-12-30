@@ -184,7 +184,7 @@ fn a_page_sent_again_by_a_snapshot_is_asked_for_again() {
             epoch: 2,
             seq: f.seq + 1,
             objects: vec![
-                Object::Shell(shell),
+                Object::Shell(Box::new(shell)),
                 Object::Diff {
                     head: page_head(),
                     fills: Vec::new(),

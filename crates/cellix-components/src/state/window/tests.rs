@@ -61,12 +61,12 @@ fn fixture_named(text: &str, path: &str) -> Fixture {
             epoch: 2,
             seq: 1,
             objects: vec![
-                Object::Shell(Shell {
+                Object::Shell(Box::new(Shell {
                     revision: 1,
                     tabs: vec![tab(A, path, false), tab(B, "b.txt", false)],
                     active: Some(A),
                     ..Shell::default()
-                }),
+                })),
                 Object::Document {
                     id: A,
                     head: head(text, 1),
@@ -594,12 +594,12 @@ fn held_in(text: &str, parts: &[(u32, u32)]) -> Fixture {
             epoch: 2,
             seq: 2,
             objects: vec![
-                Object::Shell(Shell {
+                Object::Shell(Box::new(Shell {
                     revision: 2,
                     tabs: vec![tab(A, "a.txt", false)],
                     active: Some(A),
                     ..Shell::default()
-                }),
+                })),
                 Object::Document {
                     id: A,
                     head: head(text, 1),
@@ -734,13 +734,13 @@ fn with_tree() -> Fixture {
             epoch: 2,
             seq: 1,
             objects: vec![
-                Object::Shell(Shell {
+                Object::Shell(Box::new(Shell {
                     revision: 1,
                     tabs: vec![tab(A, "a.txt", false)],
                     active: Some(A),
                     root: "project".into(),
                     ..Shell::default()
-                }),
+                })),
                 Object::Document {
                     id: A,
                     head: head("one\n", 1),
@@ -1636,12 +1636,12 @@ fn a_window_keeps_its_place_by_path_when_the_server_restarts() {
         let mut objects = Vec::new();
         if !tabs.is_empty() {
             let active = tabs.first().map(|t| t.id);
-            objects.push(Object::Shell(Shell {
+            objects.push(Object::Shell(Box::new(Shell {
                 revision: 1,
                 tabs,
                 active,
                 ..Shell::default()
-            }));
+            })));
         }
         for id in docs {
             objects.push(Object::Document {
@@ -1785,12 +1785,12 @@ fn a_restored_window_takes_only_unambiguous_paths_and_steps_on_from_a_gone_file(
         let mut objects = Vec::new();
         if !tabs.is_empty() {
             let active = tabs.first().map(|t| t.id);
-            objects.push(Object::Shell(Shell {
+            objects.push(Object::Shell(Box::new(Shell {
                 revision: seq,
                 tabs,
                 active,
                 ..Shell::default()
-            }));
+            })));
         }
         for id in docs {
             objects.push(Object::Document {
