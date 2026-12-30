@@ -1155,12 +1155,6 @@
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'ull> {' right of a line": 2
   },
-  "381-machine-ask": {
-    "'Everything e· not Cellix’s, and programs that ran only a moment' left of a line": 0
-  },
-  "381-machine-ask-light": {
-    "'Everything e· not Cellix’s, and programs that ran only a moment' left of a line": 0
-  },
   "40-hover-find": {
     "'/// Refuses work once it's full, so a fast producer can't outrun its' left of a line": 2,
     "'use std::collections::Ve' left of a line": 4
@@ -3853,22 +3847,51 @@
   "cells-381-machine": {
     "'[Stop…]' left of a line": 7
   },
-  "cells-381-machine-calm": {
-    "'1.2 GB' left of a line": 4,
-    "'1.2 GB' right of a line": 2,
-    "'1.8 GB' right of a line": 2,
-    "'2 more' left of a line": 3,
-    "'2 more' right of a line": 1,
-    "'lantern' right of a line": 0
+  "cells-381-machine-ask": {
+    "'[Keep Running] [Stop the Job]' above a line": 5,
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-ask-all": {
+    "'[Keep Running] [Stop the Job]' above a line": 5,
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-ask-light": {
+    "'[Keep Running] [Stop the Job]' above a line": 5,
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-ask-many": {
+    "'[Keep Running] [Stop the Job]' above a line": 5,
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-cpu": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-ended": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-light": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-many": {
+    "'[Stop…]' left of a line": 7
   },
   "cells-381-machine-over": {
-    "'0.9 GB' right of a line": 2,
-    "'1.4 GB' right of a line": 2,
-    "'2 more' right of a line": 2,
-    "'2.7 GB' right of a line": 2,
-    "'[Stop…]' left of a line": 7,
-    "'cargo test' right of a line": 1,
-    "'paper-mill' right of a line": 2
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-picked": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-point": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-stopped": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-unknown": {
+    "'[Stop…]' left of a line": 7
+  },
+  "cells-381-machine-why": {
+    "'[Stop…]' left of a line": 7
   },
   "cells-39-hover-agents": {
     "'1 Pick an agent under Start. It runs h' left of a line": 4,
@@ -3880,17 +3903,10 @@
     "'[Stop…]' left of a line": 7
   },
   "cells-390-machine-whole-cpu": {
-    "'2%' right of a line": 2,
-    "'3%' right of a line": 2,
-    "'[Stop…]' left of a line": 7,
-    "'kite' left of a line": 3,
-    "'kite' right of a line": 2
+    "'[Stop…]' left of a line": 7
   },
   "cells-390-machine-whole-light": {
     "'[Stop…]' left of a line": 7
-  },
-  "cells-390-machine-whole-narrow": {
-    "'cargo test' right of a line": 1
   },
   "cells-44-note": {
     "'The weights come from a softmax over similarity scores:' above a line": 6
