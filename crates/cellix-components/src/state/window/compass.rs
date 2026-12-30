@@ -460,7 +460,7 @@ impl Window {
                 (giver.label.clone(), icon)
             });
         }
-        let (Some(page), Some(compass)) = (&self.compass.page, replica.compass.as_ref()) else {
+        let (Some(_), Some(compass)) = (&self.compass.page, replica.compass.as_ref()) else {
             return false;
         };
         let Some(area) = Self::compass_area(layout) else {
@@ -478,6 +478,12 @@ impl Window {
             ),
             look.theme.border,
         );
+        let row = if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE && self.foot.framed {
+            self.draw_sidebar_button(grid, look, row)
+        } else {
+            row
+        };
+        let page = self.compass.page.as_ref().unwrap();
         let title = page.title();
         let tab = tabs::Tab {
             name: &title,
@@ -607,6 +613,9 @@ impl Window {
             && let Some(page) = &mut self.compass.page
         {
             page.brief.typing = false;
+        }
+        if matches!(hit, Pressed::Open(..) | Pressed::PreviewBrief) && self.compact() {
+            self.sidebar_drawer = false;
         }
         let was_open = self.compass.is_open();
         let here = here(compass);

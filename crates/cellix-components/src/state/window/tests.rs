@@ -6273,3 +6273,87 @@ fn compass_side_accepts_only_one_bounded_reading_per_batch() {
         assert!(f.replica.compass.is_none());
     }
 }
+
+#[test]
+fn the_compass_sidebar_button_shows_on_the_first_press_and_stays_after_the_rail() {
+    use cellix_render::{FontMeasure, Icon, Paint};
+    let pixels = FontMeasure::new(17, 37);
+    for (width, measure) in [
+        (72, &pixels as &dyn Measure),
+        (92, &pixels),
+        (160, &CellMeasure),
+    ] {
+        let mut f = fixture("open document");
+        f.replica.minor = cellix_wire::compass::SIDEBAR_SINCE;
+        f.window.foot.framed = true;
+        f.replica.kinds.push("Folder".into());
+        f.batch(0, vec![Change::Compass(Box::default())]);
+        f.window.show_compass(&f.replica, true);
+        f.window.compass.sidebar = true;
+        f.window.resize(&mut f.replica, (width, 44));
+        f.grid = Grid::new(width, 44, Style::default());
+        let draw = |f: &mut Fixture| {
+            f.window.draw(&f.replica, &mut f.grid, measure);
+            f.window.presented();
+        };
+        let press = |f: &mut Fixture, x: u16, y: u16| {
+            let out = f.window.input(
+                &mut f.replica,
+                &Input::Mouse {
+                    kind: MouseKind::Left,
+                    x: f32::from(x) + 0.5,
+                    y: f32::from(y) + 0.5,
+                    steps: 1,
+                    mods: Mods::default(),
+                },
+                measure,
+            );
+            f.take(out);
+            draw(f);
+        };
+        draw(&mut f);
+        if width == 72 {
+            assert!(!f.window.tree_hidden && f.window.layout().tree.is_none());
+        } else {
+            let area = f.window.layout().tree.unwrap();
+            if measure.in_cells() {
+                press(&mut f, 1, 14);
+            } else {
+                assert!(f.grid.paint.iter().any(|p| matches!(
+                    p,
+                    Paint::Icon {
+                        icon: Icon::HideSidebar,
+                        ..
+                    }
+                )));
+                press(&mut f, area.right() - 2, 0);
+            }
+            assert!(f.window.layout().tree.is_none());
+        }
+        let x = f.window.layout().tabs.x + 1;
+        if measure.in_cells() {
+            assert!(x > 1);
+        } else {
+            assert!(f.grid.paint.iter().any(|p| matches!(
+                p,
+                Paint::Icon {
+                    icon: Icon::ShowSidebar,
+                    ..
+                }
+            )));
+        }
+        f.window.hover = Some((x, 0));
+        draw(&mut f);
+        if measure.in_cells() {
+            assert!(f.grid.text().contains("Show Sidebar"), "{}", f.grid.text());
+        } else {
+            assert!(f.grid.paint.iter().any(|p|matches!(p,Paint::Text{text,max_width,font,..} if text=="Show Sidebar" && *max_width>=cellix_render::units(measure.width(text,*font)))));
+        }
+        press(&mut f, x, 0);
+        assert!(f.window.layout().tree.is_some() && f.window.compass.is_open());
+        if width == 72 {
+            press(&mut f, crate::tree::WIDTH + 1, 0);
+            assert!(f.window.layout().tree.is_none());
+        }
+    }
+}

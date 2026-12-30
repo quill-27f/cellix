@@ -236,6 +236,7 @@ pub struct Window {
     /// Whether the server sends the tree's folders (1.16).
     pub tree_on: bool,
     tree_hidden: bool,
+    sidebar_drawer: bool,
     views_above: bool,
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
@@ -402,6 +403,7 @@ impl Window {
             file_drop: None,
             tree_on: false,
             tree_hidden: false,
+            sidebar_drawer: false,
             views_above: false,
             opening: None,
             launching: None,
@@ -638,13 +640,18 @@ impl Window {
 
     fn compact(&self) -> bool {
         self.size.0 < crate::tree::COMPACT_WIDTH
-            || (matches!(self.over(), Some(Over::Setup | Over::Review))
-                && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
+            || (matches!(
+                self.over(),
+                Some(Over::Setup | Over::Review | Over::Compass | Over::Settings)
+            ) && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
     }
 
     /// The tree's columns: a quarter of the window within the sidebar's bounds, as a frame
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
+        if self.sidebar_drawer && self.compact() && !self.tree_hidden {
+            return crate::tree::WIDTH.min(self.size.0.saturating_sub(1));
+        }
         let w = self.size.0;
         let rail = self.rail_width();
         let drawer =
@@ -1640,6 +1647,7 @@ impl Window {
             && !self.palette.is_open()
             && question::asked(replica).is_none()
         {
+            self.sidebar_tip(grid, look);
             self.memory_tip(grid, look, replica);
         }
         self.machine_menu(measure, !floats);
