@@ -29,6 +29,7 @@ pub mod remote;
 pub mod review;
 pub mod settings;
 pub mod setup;
+pub mod source;
 pub mod staging;
 pub mod state;
 mod writer;
@@ -123,7 +124,8 @@ pub const MAJOR: u16 = 1;
 /// 1.104 adds inline review of actual ACP writes.
 /// 1.105 offers to release a specific ACP prompt waiting for a checkpoint.
 /// 1.106 lets an Explorer drop name a file in an agent draft.
-pub const MINOR: u16 = 106;
+/// 1.107 lets a state window watch and act on Source Control and History.
+pub const MINOR: u16 = 107;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;
 /// The first minor whose window knows a line in the lists of agents that is no agent

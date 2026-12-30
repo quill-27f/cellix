@@ -1018,6 +1018,9 @@ pub enum Change {
     Setup(Box<crate::setup::Page>),
     /// Project comments (1.64).
     Comments(Box<crate::comments::Changed>),
+    Source(Box<crate::source::List>),
+    SourceCommitted(u64),
+    CommitPrompt(u64),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1290,6 +1293,19 @@ pub enum Action {
     },
     /// A workspace-relative Explorer name for the target agent's draft.
     DropFile(String),
+    WatchSource {
+        rows: u32,
+    },
+    Source(crate::source::Press),
+    AskCommit,
+    ReviewCommit {
+        offer: u64,
+        message: String,
+    },
+    Conflict {
+        start: u32,
+        choice: crate::source::Choice,
+    },
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }

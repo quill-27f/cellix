@@ -11370,3 +11370,11 @@ argument". An attach that was taken by a server that then went was said to have 
 
 - Releases what has landed since 0.41.8 with the state route still opt-in; 0.42 is the release that makes it the default (#472). Vitrine's box was missing from Machine where Cellix runs with a HOME of its own, as the local preview does: its folder is now looked for under the account's home. The preview then showed its 3.7 GB, as ps has it.
 - Next: Source Control on the state route (#471, codex/state-scm), then the other surfaces the audit names, and a whole state audit again.
+
+## 2026-12-30 · Source Control on the state route (#471, codex-scm)
+
+- Built by Codex on wire 1.107 and reviewed by claude-2. A state window has the Source Control and History sidebar, stashes, and conflict cards over the code. Both routes draw the same rows. A press names a row of the list the window showed. The server keeps git's own paths and checks the contents, the index and the branch again before it acts. The message belongs to its window, and so does the answer to a discard, a dropped stash or an abandoned merge.
+- The review found that expanding a commit with thousands of files locked the whole sidebar, that a commit with hundreds of refs did the same, and that over 4,096 changes left nothing to press. Now history, stashes and an expanded commit are left out first. With too many changes, what's staged can still be committed or unstaged where all of it fits, and Review opens. Commit All never acts on files the window wasn't sent.
+- Run by Codex on its last commit: 38 App tests on each route, 4 server, 7 component, 37 of git's safety and conflicts, 2 of the wire, Clippy, and 14 scenes on both tiers with no new air marks.
+- Left for #472: during a merge or rebase with more changes than fit, only Review is offered, so it can't be finished or abandoned from the sidebar as it can on frames.
+- CI's run of the App suite on the state route at 0.41.9, before this: 2,254 passed, 1,505 failed. That's the whole audit, and where to measure from.

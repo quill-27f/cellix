@@ -39,6 +39,7 @@ mod scrollbar;
 mod settings;
 mod setup;
 mod side;
+mod source;
 mod start;
 mod suggesting;
 mod todos;
@@ -258,6 +259,7 @@ pub struct Window {
     definition: Option<definition::Jump>,
     project: project::Project,
     outline: outline::Panel,
+    source: source::Panel,
     todos: todos::Panel,
     /// Compass's page, this window's own tab over the panes while it's open (1.32).
     pub compass: CompassPart,
@@ -335,6 +337,7 @@ const WAITING_MOST: usize = 4096;
 /// one server's life the paths lead to the same ids.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Kept {
+    source_draft: String,
     writing: Option<comments::Writing>,
     todo: Option<Box<comments::Linked>>,
     runner: Option<Box<settings::Runner>>,
@@ -408,6 +411,7 @@ impl Window {
             definition: None,
             project: project::Project::default(),
             outline: outline::Panel::default(),
+            source: source::Panel::default(),
             todos: todos::Panel::default(),
             compass: CompassPart::default(),
             finding: None,
@@ -482,6 +486,7 @@ impl Window {
             })
             .collect();
         Kept {
+            source_draft: self.source.view.message.text().into(),
             worktree: self.worktree.clone().map(|mut draft| {
                 draft.disconnect();
                 draft
@@ -516,6 +521,7 @@ impl Window {
             .collect();
         window.focus = kept.focus.min(window.panes.len() - 1);
         window.runner = kept.runner.clone();
+        window.source.view.message.set(kept.source_draft.clone());
         window.worktree = kept.worktree.clone();
         if let Some(todo) = kept.todo.clone() {
             window.side.show(side::Panel::Comments, true);
@@ -634,7 +640,8 @@ impl Window {
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
         let rail = self.rail_width();
-        let drawer = ((self.todos.shown || self.outline.shown) && !self.tree_hidden)
+        let drawer = ((self.todos.shown || self.outline.shown || self.source.shown)
+            && !self.tree_hidden)
             || self.project.focused();
         if drawer && self.over().is_none() {
             let width = crate::tree::WIDTH.min(w.saturating_sub(1));
@@ -705,6 +712,7 @@ impl Window {
     pub fn resize(&mut self, replica: &mut Replica, size: (u16, u16)) -> Vec<Out> {
         self.lay_out();
         if self.size != size {
+            self.source.unseen();
             self.cancel_file_drag();
             self.comments.emoji = None;
             self.close_machines();
@@ -838,6 +846,7 @@ impl Window {
         }
         self.take_starters(replica, applied);
         self.outline.take(applied);
+        self.take_source(replica, applied);
         self.todos.take(applied);
         self.take_todo_dialog(applied);
         self.take_picker_list(replica, applied);
@@ -920,12 +929,14 @@ impl Window {
         self.preview_quick(replica);
         self.finish_quick_jump(replica);
         let mut out = Vec::new();
+        out.extend(self.watch_source(replica));
         out.extend(self.watch_outline(replica));
         out.extend(self.watch_todos(replica));
         if self.layout().tree.is_some()
             && !self.project.shown
             && !self.todos.shown
             && !self.outline.shown
+            && !self.source.shown
         {
             self.tree.forget_gone(replica);
             let folders = self.tree.watch(replica);
@@ -1212,6 +1223,8 @@ impl Window {
         let hover = self.hover;
         self.todos.offer(replica, &theme);
         self.outline.drawn = None;
+        self.source.drawn = None;
+        self.source.new_cards.clear();
         self.todos.drawn.clear();
         if let Some(area) = layout.tree {
             // The sidebar sits on the window frame. Keep the editor and
@@ -1222,7 +1235,9 @@ impl Window {
                 measure,
             };
             self.draw_views(grid, look, replica, area);
-            if self.outline.shown {
+            if self.source.shown {
+                self.draw_source(grid, area, replica, look);
+            } else if self.outline.shown {
                 let line = self.panes.get(self.focus).map(|p| p.view().caret.0);
                 self.outline.draw(grid, area, line, hover, measure, &theme);
             } else if self.todos.shown {
@@ -1294,8 +1309,9 @@ impl Window {
             };
             if let Some(doc) = self.shown(replica, id) {
                 let focused = i == self.focus && !self.side.focused;
-                let keys =
-                    !self.project.focused() && !self.finding.as_ref().is_some_and(|f| f.focused);
+                let keys = !self.source.view.focused
+                    && !self.project.focused()
+                    && !self.finding.as_ref().is_some_and(|f| f.focused);
                 let finding = self
                     .finding
                     .as_ref()
@@ -1311,6 +1327,10 @@ impl Window {
                 let stable = self.pending() == 0;
                 self.panes[i].wrap_prose(prose, stable);
                 self.panes[i].draw(look, &doc, *area, (focused, keys, marks), grid);
+                if replica.minor >= cellix_wire::source::SINCE && stable && !prose {
+                    self.source
+                        .draw_cards(grid, look, &doc, (i, &self.panes[i]), hover);
+                }
             }
             self.hits.push((
                 *area,
@@ -1728,6 +1748,7 @@ impl Window {
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.outline.visible = self.outline.drawn;
+        self.source.present();
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -1749,6 +1770,7 @@ impl Window {
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
         self.outline.visible = None;
+        self.source.unseen();
         self.todos.unseen();
         self.comments.unseen();
         self.asking.unseen();
@@ -2077,6 +2099,10 @@ impl Window {
             ) = self.bindings.command(cellix_wire::key_event(*key, *mods))
             && let Some(out) = self.open_quick(replica, command)
         {
+            return out;
+        }
+        if let Some(mut out) = self.source_input(replica, input, measure) {
+            out.extend(self.watch(replica));
             return out;
         }
         if let Some(mut out) = self.outline_input(replica, input) {
@@ -2808,6 +2834,19 @@ impl Window {
             }
             return Some(self.draft_command(command));
         }
+        if self.source.view.focused && question::asked(replica).is_none() {
+            let field = &mut self.source.view.message;
+            if matches!(command, Command::Cut | Command::Copy) {
+                let text = field.selected().map(str::to_owned);
+                if command == Command::Cut {
+                    field.delete_selection();
+                }
+                return Some(text.into_iter().map(Out::Clipboard).collect());
+            }
+            if field.run(command) {
+                return Some(Vec::new());
+            }
+        }
         // Direct commands can switch tabs just like a bound key. Subscribe
         // now so the next command can use the newly visible document.
         let mut out = self.key_command(replica, command)?;
@@ -2817,6 +2856,9 @@ impl Window {
 
     /// The text selected in the pane with the keys, where the window holds all of it.
     pub fn selected_text(&self, replica: &Replica) -> Option<String> {
+        if self.source.view.focused {
+            return self.source.view.message.selected().map(str::to_owned);
+        }
         let id = self.active()?;
         let doc = self.shown(replica, id)?;
         let pane = &self.panes[self.focus];

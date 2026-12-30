@@ -2916,7 +2916,8 @@ impl<K: Copy> View<K> {
                 ..style
             };
             let named = format!("{name}  {UNNAMEABLE}");
-            self.list_words(grid, (list.x + 2, y, f32::from(end)), &named, quiet);
+            // This row has no status letter. Give its space to the explanation.
+            self.list_words(grid, (list.x + 2, y, f32::from(right)), &named, quiet);
             return;
         }
         // Long paths give way from the left so the filename stays readable.

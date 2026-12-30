@@ -35,7 +35,6 @@ mod find;
 mod fold;
 mod folders;
 pub mod give;
-mod graph;
 mod guide;
 pub mod handoff;
 pub mod harness_discovery;

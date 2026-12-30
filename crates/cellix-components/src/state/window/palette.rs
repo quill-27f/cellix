@@ -146,6 +146,7 @@ pub struct Palette {
     pub(super) ports: bool,
     compass: bool,
     outline: bool,
+    source: bool,
     todos: bool,
     todo_picker: bool,
     pub(super) comments: bool,
@@ -218,6 +219,11 @@ impl Palette {
                     ))
                 || (self.compass && command == Command::ShowCompass)
                 || (self.outline && command == Command::ShowOutline)
+                || (self.source
+                    && matches!(
+                        command,
+                        Command::ShowSourceControl | Command::ShowHistory | Command::Commit
+                    ))
                 || (self.todos && command == Command::ShowTodos)
                 || (self.todo_picker && command == Command::OpenTodoList)
                 || (self.ports && command == Command::ShowPorts)
@@ -698,6 +704,7 @@ impl Window {
         self.palette.todo_picker = replica.minor >= cellix_wire::state::TODO_LINKS_SINCE;
         self.palette.compass = replica.compass.is_some();
         self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
+        self.palette.source = replica.minor >= cellix_wire::source::SINCE;
         self.palette.todos = replica.minor >= cellix_wire::state::TODOS_SINCE;
         self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
         self.palette.open();
@@ -924,12 +931,38 @@ impl Window {
         if command == Command::GoToLine {
             return self.key_command(replica, command);
         }
+        if command == Command::OpenDiff {
+            self.source.beside = false;
+        }
+        if command == Command::Commit && replica.minor >= cellix_wire::source::SINCE {
+            if self.review.id.is_some() {
+                let out = self.act_on(
+                    replica,
+                    cellix_wire::state::SHELL,
+                    cellix_wire::state::Action::AskCommit,
+                );
+                self.source.asking = Some(self.serial);
+                return Some(out);
+            }
+            if self.source.shown && !self.tree_hidden {
+                self.source.view.focused = true;
+                return Some(Vec::new());
+            }
+            let out = self.show_source(replica, false);
+            self.source.view.focused = true;
+            return Some(out);
+        }
+        if matches!(command, Command::ShowSourceControl | Command::ShowHistory)
+            && replica.minor >= cellix_wire::source::SINCE
+        {
+            return Some(self.show_source(replica, command == Command::ShowHistory));
+        }
         if command == Command::ToggleSidebar {
             self.project.panel.focus = None;
             self.project.target = None;
             self.tree_hidden = !self.tree_hidden;
             self.lay_out();
-            return Some(Vec::new());
+            return Some(self.watch_source(replica));
         }
         if matches!(
             command,

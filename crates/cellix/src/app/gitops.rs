@@ -125,15 +125,7 @@ impl App {
                     .into_iter()
                     .find(|s| s.hash == hash)
                     .map_or_else(String::new, |s| s.title().to_string());
-                self.put_question(Confirm {
-                    title: format!("Drop the stash \u{201c}{title}\u{201d}?"),
-                    detail: "Its changes will be gone.".to_string(),
-                    buttons: vec![
-                        ("Cancel", Choice::Cancel),
-                        ("Drop", Choice::Git(GitChoice::DropStash(hash))),
-                    ],
-                    selected: 0,
-                });
+                self.put_question(Self::drop_question(hash, &title));
                 return;
             }
         };
@@ -493,13 +485,29 @@ impl App {
             self.say("No merge or rebase is under way");
             return;
         };
+        self.put_question(Self::abort_question(&underway));
+    }
+
+    pub(super) fn drop_question(hash: String, title: &str) -> Confirm {
+        Confirm {
+            title: format!("Drop the stash \u{201c}{title}\u{201d}?"),
+            detail: "Its changes will be gone.".to_string(),
+            buttons: vec![
+                ("Cancel", Choice::Cancel),
+                ("Drop", Choice::Git(GitChoice::DropStash(hash))),
+            ],
+            selected: 0,
+        }
+    }
+
+    pub(super) fn abort_question(underway: &conflict::Underway) -> Confirm {
         let what = match underway.operation {
             Operation::Merge => "merge",
             Operation::Rebase => "rebase",
             Operation::CherryPick => "cherry-pick",
             Operation::Revert => "revert",
         };
-        self.put_question(Confirm {
+        Confirm {
             title: format!("Abandon the {what} of {}?", underway.incoming),
             detail: "Files go back to how they were before it, conflicts you settled too."
                 .to_string(),
@@ -508,7 +516,7 @@ impl App {
                 ("Abandon", Choice::Git(GitChoice::Abort(underway.operation))),
             ],
             selected: 0,
-        });
+        }
     }
 
     /// Commits a merge, or goes on with a rebase, cherry-pick or revert. Returns false when
@@ -677,14 +685,16 @@ mod tests {
     }
 
     fn click(app: &mut App, x: u16, y: u16) {
-        app.handle(Event::Mouse(MouseEvent {
-            kind: MouseKind::Left,
-            x,
-            y,
-            fine_x: x as f32,
-            fine_y: y as f32 + 0.5,
-            mods: Mods::default(),
-        }));
+        for kind in [MouseKind::Left, MouseKind::Up] {
+            app.handle(Event::Mouse(MouseEvent {
+                kind,
+                x,
+                y,
+                fine_x: x as f32,
+                fine_y: y as f32 + 0.5,
+                mods: Mods::default(),
+            }));
+        }
     }
 
     fn typed(app: &mut App, text: &str) {
@@ -750,7 +760,10 @@ mod tests {
 
     /// Where `text` first shows in the sidebar.
     fn find_in_sidebar(app: &App, text: &str) -> (u16, u16) {
-        let area = app.sidebar_area().unwrap();
+        let area = app
+            .route
+            .window(|w| w.layout().tree.unwrap())
+            .unwrap_or_else(|| app.sidebar_area().unwrap());
         let grid = screen(app);
         for y in area.y..area.bottom() {
             let row: String = (area.x..area.right())
@@ -812,8 +825,25 @@ mod tests {
         for chip in chips {
             assert!(light(chip) > light(band), "{chip:?} raised off {band:?}");
         }
+        let (ix, iy) = find(&grid, "[Incoming]");
+        let chip = grid.cell(ix, iy).style.bg;
+        assert_ne!(chip, band, "Incoming is legible on a filled chip");
+        app.handle(Event::Mouse(MouseEvent {
+            kind: MouseKind::Move,
+            x: ix + 2,
+            y: iy,
+            fine_x: f32::from(ix) + 2.5,
+            fine_y: f32::from(iy) + 0.5,
+            mods: Mods::default(),
+        }));
+        assert_ne!(
+            screen(&app).cell(ix, iy).style.bg,
+            chip,
+            "Incoming lights on hover"
+        );
         // Committing with the conflict left says why not.
-        app.finish_underway();
+        let (x, y) = find(&screen(&app), "Commit Merge");
+        click(&mut app, x, y);
         assert!(screen(&app).text().contains("still in conflict"));
         // Take theirs, as one step to undo.
         let (x, y) = find(&screen(&app), "[Incoming]");
@@ -833,7 +863,10 @@ mod tests {
         app.source_settled();
         settle_reads(&mut app);
         assert_eq!(app.source.settled, vec![PathBuf::from("queue.rs")]);
-        let area = app.sidebar_area().unwrap();
+        let area = app
+            .route
+            .window(|w| w.layout().tree.unwrap())
+            .unwrap_or_else(|| app.sidebar_area().unwrap());
         let (_, y) = find_in_sidebar(&app, "queue.rs");
         click(&mut app, area.right() - crate::source::STAGE_FROM_RIGHT, y);
         settle_reads(&mut app);
@@ -975,8 +1008,13 @@ mod tests {
             (grid.row_text(last)[..at].chars().count() as u16, last)
         };
         let _ = (x, y);
+        app.dialog_stood();
         click(&mut app, bx + 1, by);
-        assert!(cellix_review::conflict::underway(dir.path()).is_none());
+        assert!(
+            cellix_review::conflict::underway(dir.path()).is_none(),
+            "{}",
+            screen(&app).text()
+        );
         assert_eq!(
             fs::read_to_string(dir.path().join("queue.rs")).unwrap(),
             "fn push() {\n    mine();\n}\n"
@@ -991,7 +1029,10 @@ mod tests {
         let mut app = App::new(path.to_path_buf(), (150, 40));
         app.run(Command::ShowSourceControl);
         app.source_settled();
-        let area = app.sidebar_area().unwrap();
+        let area = app
+            .route
+            .window(|w| w.layout().tree.unwrap())
+            .unwrap_or_else(|| app.sidebar_area().unwrap());
         let title = find(&screen(&app), "SOURCE CONTROL").1;
         click(
             &mut app,
@@ -1021,9 +1062,18 @@ mod tests {
         click(&mut app, x, y);
         assert!(screen(&app).text().contains("stash: Halfway"));
         assert!(screen(&app).text().contains("halfway();"));
-        app.leave_review(super::Until::Page);
-        let (_, y) = find(&screen(&app), "Halfway");
+        if app.route.enabled() {
+            app.state_close_review();
+        } else {
+            app.leave_review(super::Until::Page);
+        }
+        let (_, y) = find_in_sidebar(&app, "Halfway");
         click(&mut app, area.right() - 9, y);
+        assert!(
+            cellix_review::stashes(path).is_empty(),
+            "{}",
+            screen(&app).text()
+        );
         assert_eq!(
             fs::read_to_string(path.join("queue.rs")).unwrap(),
             "fn push() {\n    halfway();\n}\n"
@@ -1136,7 +1186,7 @@ mod tests {
         assert!(text.contains("GRAPH"), "{text}");
         // Each message after its branch's chip, which shares the narrow sidebar's row.
         assert!(
-            text.contains("main Merge br") && text.contains("side Work on"),
+            text.contains("main  Merge br") && text.contains("side  Work on"),
             "{text}"
         );
         // The merge is a hollow dot, and the side branch has a lane of its own.
@@ -1159,7 +1209,7 @@ mod tests {
         let text = screen(&app).text();
         assert!(text.contains("sideways words"), "{text}");
         assert!(matches!(
-            app.review.as_ref().and_then(|r| r.fixed.as_ref()),
+            (if app.route.enabled(){app.view.state_review.as_ref()}else{app.review.as_ref()}).and_then(|r| r.fixed.as_ref()),
             Some(Fixed::Commit(c)) if c.summary == "Work on the side"
         ));
     }
@@ -1246,6 +1296,22 @@ mod tests {
         git(path, &["add", "."]);
         git(path, &["commit", "-qm", "Say what it is"]);
         dir
+    }
+
+    #[test]
+    fn history_gives_the_branch_a_cell_of_padding_on_each_side() {
+        let dir = branched();
+        let mut app = App::new(dir.path().to_path_buf(), (150, 40));
+        app.run(Command::ShowHistory);
+        settle_reads(&mut app);
+        let (x, y) = find_in_sidebar(&app, "Say");
+        let grid = screen(&app);
+        let row = grid.row_text(y);
+        assert!(row.contains("main  Say"), "{row}");
+        let washed = grid.cell(x - 6, y).style.bg;
+        assert_eq!(grid.cell(x - 7, y).style.bg, washed);
+        assert_eq!(grid.cell(x - 2, y).style.bg, washed);
+        assert_ne!(grid.cell(x - 1, y).style.bg, washed);
     }
 
     /// 0.11.0's release review (C3): a branch's name stood before its commit's message in
@@ -1398,7 +1464,11 @@ mod tests {
         // washed over the sidebar it was the band's own colour, and went (82).
         let (x, y) = find(&grid, "Say what");
         click(&mut app, x, y);
-        assert!(app.source.graph.is_open(0) || app.source.graph.is_open(1));
+        assert!(
+            app.route
+                .window(|w| w.source_graph().is_open(0) || w.source_graph().is_open(1))
+                .unwrap_or_else(|| app.source.graph.is_open(0) || app.source.graph.is_open(1))
+        );
         let grid = screen(&app);
         let on_row: Vec<(f32, Rgb)> = grid
             .paint
@@ -1422,20 +1492,22 @@ mod tests {
         let chip = crate::theme::mix(band, theme.accent, 0.16);
         assert_ne!(chip, band);
         assert!(on_row.iter().any(|p| p.1 == chip), "{band:?}: {on_row:?}");
-        // On cells, each name in its lane's colour, a space before the message.
+        // On cells each name has a washed space on both sides and
+        // a clear space between the chip and its message.
         let mut cells = App::new(dir.path().to_path_buf(), (120, 40));
         cells.run(Command::ShowHistory);
         settle_reads(&mut cells);
         cells.source.show_graph();
         let grid = screen(&cells);
-        let (x, y) = find(&grid, "main Say what");
-        let ground = grid.cell(x + 4, y).style.bg;
+        let (x, y) = find(&grid, "main  Say what");
+        let ground = grid.cell(x + 5, y).style.bg;
+        assert_eq!(grid.cell(x + 4, y).style.bg, grid.cell(x, y).style.bg);
         assert_eq!(grid.cell(x, y).style.fg, theme.accent);
         assert_eq!(
             grid.cell(x, y).style.bg,
             crate::theme::mix(ground, theme.accent, 0.16)
         );
-        find(&grid, "v1 Start the");
+        find(&grid, "v1  Start the");
     }
 
     #[test]

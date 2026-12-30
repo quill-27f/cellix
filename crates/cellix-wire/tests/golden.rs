@@ -286,6 +286,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_todo_links())
         .chain(golden_todo_give())
         .chain(golden_outline())
+        .chain(golden_source())
         .chain(golden_badge())
     {
         match msg {
@@ -2513,6 +2514,69 @@ fn golden_badge() -> impl Iterator<Item = Either> {
     .into_iter()
 }
 
+fn golden_source() -> Vec<Either> {
+    use cellix_wire::source::{Choice, Entry, List, MOST_ROWS, Press};
+    use cellix_wire::state::{Act, Action, Change, Delta, SHELL};
+    let act = |serial, target, action| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target,
+            revision: 4,
+            action,
+        }))
+    };
+    let list = List {
+        generation: 10,
+        revision: 4,
+        entries: vec![Entry {
+            path: "queue.rs".into(),
+            old: None,
+            index: ' ',
+            worktree: 'M',
+            carried: true,
+        }],
+        ..List::default()
+    };
+    vec![
+        act(
+            10,
+            SHELL,
+            Action::WatchSource {
+                rows: MOST_ROWS as u32,
+            },
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 8,
+            seq: 9,
+            through: 10,
+            changes: vec![Change::Source(Box::new(list))],
+        })),
+        act(11, SHELL, Action::Source(Press::Stage(0))),
+        act(
+            12,
+            35,
+            Action::Conflict {
+                start: 2,
+                choice: Choice::Both,
+            },
+        ),
+        act(
+            13,
+            SHELL,
+            Action::Source(Press::Commit("Settle the merge".into())),
+        ),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 9,
+            seq: 10,
+            through: 13,
+            changes: vec![Change::SourceCommitted(13)],
+        })),
+    ]
+}
+
 fn golden_outline() -> Vec<Either> {
     use cellix_wire::state::{Act, Action, Change, Delta, OutlineList, OutlineRow};
     let act = |serial, action| {
@@ -3272,6 +3336,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_todo_links())
         .chain(golden_todo_give())
         .chain(golden_outline())
+        .chain(golden_source())
         .chain(golden_badge())
         .chain(restart_refused())
     {

@@ -9,30 +9,7 @@ use std::process::Command;
 
 use crate::git::{Change, git, git_bytes, parse_name_status};
 
-/// One stash, newest first in the list.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Stash {
-    pub hash: String,
-    /// What git says it is: "WIP on main: 51ad7e0 Bound the queue", or the message given.
-    pub message: String,
-    pub time: i64,
-}
-
-impl Stash {
-    /// The message without git's "On main: " or "WIP on main: " in front.
-    pub fn title(&self) -> &str {
-        let message = self.message.as_str();
-        for lead in ["WIP on ", "On "] {
-            if let Some((_, rest)) = message
-                .strip_prefix(lead)
-                .and_then(|rest| rest.split_once(": "))
-            {
-                return rest;
-            }
-        }
-        message
-    }
-}
+pub use cellix_wire::source::Stash;
 
 fn run(root: &Path, args: &[&str]) -> Result<(), String> {
     let output = Command::new("git")

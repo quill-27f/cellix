@@ -624,7 +624,10 @@ mod tests {
         assert!(said.contains("staged for the next commit"), "{said}");
         assert!(said.contains("`git diff --cached`"), "{said}");
         assert!(said.contains("cellix suggest"), "{said}");
-        let told = app.message.borrow().clone();
+        let told = app
+            .route
+            .window(|w| w.said.clone().unwrap_or_default())
+            .unwrap_or_else(|| app.message.borrow().clone());
         assert!(
             told.contains("Gemini CLI is reviewing the staged changes"),
             "{told}"

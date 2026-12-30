@@ -29099,5 +29099,26 @@
     "title": "Maximize a short ACP pane and restore its size without answering a hidden request (#134)",
     "test": "a_state_acp_card_makes_room_and_restores_the_original_pane_without_answering",
     "passes": true
+  },
+  {
+    "id": "state-source-control",
+    "milestone": 17,
+    "title": "Source Control and History in a state window: a late press is checked against what it showed, and each window keeps its own message (#471)",
+    "test": "state_source_delayed_press_rechecks_contents_refreshes_and_preserves_both_drafts",
+    "passes": true
+  },
+  {
+    "id": "state-source-discard",
+    "milestone": 17,
+    "title": "Only the window that asked can answer a discard (#471)",
+    "test": "state_source_only_the_asking_window_can_answer_discard",
+    "passes": true
+  },
+  {
+    "id": "state-source-limits",
+    "milestone": 17,
+    "title": "With too many changes to list, only the complete staged set can be committed or unstaged (#471)",
+    "test": "an_oversized_list_can_unstage_and_commit_only_the_complete_index",
+    "passes": true
   }
 ]

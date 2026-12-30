@@ -299,6 +299,7 @@ impl Window {
         (self.todos.shown && !self.tree_hidden).then_some(&self.todos.view)
     }
     pub(super) fn show_todos(&mut self, replica: &Replica) -> Vec<Out> {
+        self.source.shown = false;
         self.side.focused = false;
         self.project.shown = false;
         self.project.panel.focus = None;

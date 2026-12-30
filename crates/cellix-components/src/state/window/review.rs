@@ -372,6 +372,8 @@ impl Window {
         self.hits.push((close, Hit::Close(id)));
         self.hits.push((tab, Hit::Tab(id)));
         self.review.area = area;
+        self.review.view.beside_panel =
+            self.source.beside && self.source.shown && layout.tree.is_some();
         let width = self.review.reflow(area, replica);
         self.review.painted = replica.diff(id).and_then(|d| {
             d.head
