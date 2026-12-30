@@ -5191,6 +5191,7 @@ fn desktop_compass_reuses_tracked_projects_management_and_timeline() {
 
 #[cfg(test)]
 mod standing;
+mod state;
 
 /// Compass's item says what needs the person as the bell does (#154): its icon in the amber
 /// with a dot on its corner and the count in the amber, not a grey icon, a dot of its own and

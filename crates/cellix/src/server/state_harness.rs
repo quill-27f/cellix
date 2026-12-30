@@ -991,7 +991,17 @@ impl Route {
                 self.out(out);
                 None
             }
-            Event::Mouse(mouse) => Some(crate::client::mouse_out(mouse, 1)),
+            Event::Mouse(mouse) => {
+                if mouse.kind == cellix_input::MouseKind::Left
+                    && let Some(tab) =
+                        crate::client::foot_layer(self.client.window.foot_at(mouse.x, mouse.y))
+                {
+                    self.opened = Some(crate::app::WorkspaceRequest::Above(tab));
+                    None
+                } else {
+                    Some(crate::client::mouse_out(mouse, 1))
+                }
+            }
             Event::Resize(cols, rows) => {
                 app.handle(Event::Resize(cols, rows));
                 let out = self.client.resize((cols, rows));

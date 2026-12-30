@@ -2428,15 +2428,12 @@ impl Remote {
         }
         let item = (self.state.get_mut().as_ref())
             .and_then(|state| state.window.foot_at(mouse.x, mouse.y));
-        match item {
-            Some(FootItem::Workspaces) => self
-                .requests
-                .push_back(WorkspaceRequest::Above(Tab::Workspaces)),
-            Some(FootItem::Bell) => self
-                .requests
-                .push_back(WorkspaceRequest::Above(Tab::Notifications)),
-            Some(FootItem::Quit) => self.run(Command::Quit),
-            _ => return false,
+        if let Some(tab) = foot_layer(item) {
+            self.requests.push_back(WorkspaceRequest::Above(tab));
+        } else if matches!(item, Some(FootItem::Quit)) {
+            self.run(Command::Quit);
+        } else {
+            return false;
         }
         self.changed = true;
         true
@@ -3648,6 +3645,16 @@ pub(crate) fn mods_out(mods: cellix_input::Mods) -> wire::Mods {
         alt: mods.alt,
         shift: mods.shift,
         cmd: false,
+    }
+}
+
+/// Which status row presses open a layer above the workspace.
+pub(crate) fn foot_layer(item: Option<state::window::FootItem>) -> Option<Tab> {
+    use state::window::FootItem;
+    match item? {
+        FootItem::Workspaces => Some(Tab::Workspaces),
+        FootItem::Bell => Some(Tab::Notifications),
+        _ => None,
     }
 }
 
