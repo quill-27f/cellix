@@ -305,7 +305,7 @@ EXPECT = {
     "81-context-hover": "AGENT CONTEXT",
     "81-context-open": "AGENT CONTEXT",
     "81-git-graph": "SOURCE CONTROL",
-    "82-git-commit-open": "SOURCE CONTROL",
+    "82-git-commit-open": "queue.rs",
     "83-git-timeline": "TIMELINE",
     "84-git-compare": "Compare the file",
     "85-git-compared": "COMPARED",
@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1009 if CELLS else 1033
+SCENES_IN_ALL = 1014 if CELLS else 1038
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1865,6 +1865,45 @@ def install_card(scratch):
     shoot("108-install-card-needs", [["wait", 1.0]], "Main.java", cwd=java, env=bare)
 
 
+def source_limit_scenes(scratch):
+    """The staged subset, the empty index and their status on both window widths."""
+    names = [(f"13-source-large-{kind}-{width}", kind, width)
+             for kind in ("empty", "staged") for width in (80, 120)]
+    only = os.environ.get("TOUR_ONLY")
+    merge = "13-source-large-merge"
+    if only and merge not in only.split(",") and not any(name in only.split(",") for name, _, _ in names):
+        return
+    root = f"{scratch}/many-changes"
+    os.makedirs(root)
+    with open(f"{root}/queue.rs", "w") as f:
+        f.write(CODE)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "queue.rs")
+    # Track an absent vendor tree. Every missing file is a real change, with
+    # no need to create thousands of files or read their contents per shot.
+    blob = subprocess.check_output(["git", "rev-parse", ":queue.rs"], cwd=root).strip()
+    entries = b"".join(b"100644 " + blob + f"\tvendor/{i}.rs\n".encode() for i in range(4097))
+    subprocess.run(["git", "update-index", "--index-info"], input=entries, cwd=root, check=True)
+    git(root, "commit", "-qm", "Import queue")
+    with open(f"{root}/queue.rs", "a") as f:
+        f.write("\n// Bound the queue.\n")
+    for name, kind, width in names:
+        if kind == "staged":
+            git(root, "add", "queue.rs")
+        shoot(name, [["wait", 1.0], ["click", *REVIEW], ["until", "Too many changes to list"]],
+              "queue.rs", size=f"{width}x32", cwd=root, env={"CELLIX_STATE": "on"},
+              expect="STAGED CHANGES" if kind == "staged" else "Too many changes")
+    if not only or merge in only.split(","):
+        git(root, "checkout", "-qb", "cleanup")
+        git(root, "commit", "-qm", "Bound the queue")
+        git(root, "checkout", "-q", "main")
+        git(root, "merge", "--no-ff", "--no-commit", "cleanup")
+        git(root, "add", "-u", "--", "vendor/")
+        shoot(merge, [["wait", 1.0], ["click", *REVIEW], ["until", "Commit Merge"]],
+              "queue.rs", size="120x32", cwd=root, env={"CELLIX_STATE": "on"},
+              expect="Review shows them.")
+
+
 def git_scenes(scratch):
     """Git past staging: a merge stopped on a conflict, stashes, the graph, a file's timeline
     and Compare With, in a project of its own with some history."""
@@ -1906,9 +1945,8 @@ def git_scenes(scratch):
     graph = [["wait", 1.0], *command("Show Git History"), ["wait", 3.0]]
     shoot("81-git-graph", graph, "README.md", size="120x40", cwd=root)
     # The newest commit's row, opened to its files.
-    # The newest commit's row, opened to its files: the graph's heading is the panel's top row.
-    # Its message shares the row with main's chip, so the screen's letters hold only "Bound t".
-    shoot("82-git-commit-open", [*graph, ["wait", 3.0], ["click", *ON("Bound")], ["wait", 2.0]], "README.md", size="120x40", cwd=root)
+    # The stash above it can also name "Bound the queue".
+    shoot("82-git-commit-open", [*graph, ["wait", 3.0], ["click", *ON("Bound", 1, 0, -1)], ["wait", 2.0]], "README.md", size="120x40", cwd=root)
     shoot("83-git-timeline", [["wait", 1.5]], "src/queue.rs", size="120x40", cwd=root)
     compare = [["wait", 1.0], ["keys", "\x1b[112;6u"], ["until", PALETTE_UP], ["keys", "Compare With"],
                ["until", "Compare With"], ["keys", "\r"], ["until", "Compare the file"]]
@@ -1923,7 +1961,7 @@ def git_scenes(scratch):
     shoot("87-git-conflict", [["wait", 0.8]], "src/queue.rs", size="120x40", cwd=root)
     shoot("88-git-conflict-hover", [["wait", 1.0], ["move", *ON("Incoming")], ["wait", 0.6]],
           "src/queue.rs", size="120x40", cwd=root)
-    shoot("89-git-stashes", [*source, ["wheel", *ON("STASHES"), 2], ["until", "Tidy the README"]], "src/queue.rs", size="120x40", cwd=root)
+    shoot("89-git-stashes", [*source, ["wheel", *ON("STASHES"), 2], ["until", "Tidy the README"]], "src/queue.rs", size="120x20", cwd=root)
 
 
 def transcript_lines(root, scale=1.0):
@@ -7378,6 +7416,7 @@ with scene_home.tour_root(binary) as made:
                 ["move", *PROBLEM_ROW], ["wait", 0.4]]
     shoot("109-problem-ask", problems, "docs/broken.tex", size="170x44", timeout=130)
     git_scenes(scratch)
+    source_limit_scenes(scratch)
     # Agent Context: a project with instructions that disagree and an import, a user's own
     # instructions and skill, and a session's transcript, all in the throwaway home.
     CONTEXT = (1, 8) if CELLS else (14, 0)  # the fifth view's icon

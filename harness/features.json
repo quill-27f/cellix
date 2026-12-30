@@ -29141,5 +29141,82 @@
     "title": "A state window's views take no more room than its tree would (#471)",
     "test": "a_state_drawer_is_no_wider_than_the_tree_would_be",
     "passes": true
+  },
+  {
+    "id": "scm-badge-closed",
+    "milestone": 17,
+    "title": "The Git icon counts changed files with Source Control closed (#471)",
+    "test": "state_source_badge_counts_files_with_the_panel_closed",
+    "passes": true
+  },
+  {
+    "id": "scm-scroll-end",
+    "milestone": 17,
+    "title": "Source Control stops scrolling at its last row (#471)",
+    "test": "source_history_stops_when_the_last_row_is_visible",
+    "passes": true
+  },
+  {
+    "id": "scm-cell-rows",
+    "milestone": 17,
+    "title": "Source Control's field and active rows fill whole cells (#471)",
+    "test": "source_cells_fill_the_whole_field_and_each_active_row",
+    "passes": true
+  },
+  {
+    "id": "scm-conflict-air",
+    "milestone": 17,
+    "title": "A conflict's choices leave air above and below on tall rows (#471)",
+    "test": "source_conflict_choices_leave_air_above_and_below_on_tall_rows",
+    "passes": true
+  },
+  {
+    "id": "scm-ref-labels",
+    "milestone": 17,
+    "title": "A short commit subject leaves room for its refs, and cells count the rest (#471)",
+    "test": "source_short_subject_leaves_room_for_refs_and_cells_count_the_rest",
+    "passes": true
+  },
+  {
+    "id": "scm-limit-advice",
+    "milestone": 17,
+    "title": "A narrow window keeps the count of too many changes whole and puts the advice in the panel (#471)",
+    "test": "source_limit_advice_moves_into_the_panel_on_narrow_windows",
+    "passes": true
+  },
+  {
+    "id": "scm-large-abort",
+    "milestone": 17,
+    "title": "A merge too large to list can be abandoned after a question (#471)",
+    "test": "large_merge_shows_conflicts_and_can_abort_after_confirmation",
+    "passes": true
+  },
+  {
+    "id": "scm-large-resolve",
+    "milestone": 17,
+    "title": "A merge too large to list can be resolved and finished, staging nothing unseen (#471)",
+    "test": "large_merge_can_mark_resolved_and_finish_without_staging_hidden_changes",
+    "passes": true
+  },
+  {
+    "id": "scm-large-finish",
+    "milestone": 17,
+    "title": "A merge with more staged files than fit finishes the index that was checked (#471)",
+    "test": "large_staged_merge_finishes_the_checked_index_without_a_partial_list",
+    "passes": true
+  },
+  {
+    "id": "scm-large-moved",
+    "milestone": 17,
+    "title": "A large staged merge refuses an index changed after it was listed (#471)",
+    "test": "large_staged_merge_refuses_an_index_changed_after_listing",
+    "passes": true
+  },
+  {
+    "id": "scm-large-rebase",
+    "milestone": 17,
+    "title": "A rebase too large to list continues with the listed resolution only (#471)",
+    "test": "large_rebase_continues_with_the_listed_resolution_only",
+    "passes": true
   }
 ]

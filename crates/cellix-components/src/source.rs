@@ -15,6 +15,8 @@ use crate::theme::Theme;
 use crate::threads::wrap_spans;
 use cellix_input::Command;
 
+/// Below this width the status holds the count and the panel carries the advice.
+pub(crate) const ADVICE_IN_PANEL_BELOW: u16 = 114;
 const SIDE: u16 = 2;
 /// Rows of the message box.
 const MESSAGE_ROWS: u16 = 3;
@@ -123,6 +125,8 @@ enum Line {
     Heading(Group, usize),
     Change(usize, Group),
     Clean,
+    Omitted(String),
+    Advice,
     StashHeading(usize),
     Stash(usize),
     GraphHeading,
@@ -138,6 +142,8 @@ const SPIN_ROOM: f32 = 1.6;
 pub struct Source {
     pub entries: Vec<Entry>,
     pub(crate) too_large: Option<usize>,
+    pub(crate) can_finish: bool,
+    staged_omitted: Option<usize>,
     /// The commit's message, with its caret or selection.
     pub message: TextBox,
     pub focused: bool,
@@ -158,7 +164,9 @@ pub struct Source {
     pub graph_folded: bool,
     /// Asked to show the graph before its commits were read: done once they are.
     pub graph_wanted: bool,
-    top: usize,
+    /// Last drawn viewport. Both frame and state draws take &self.
+    height: std::cell::Cell<u16>,
+    top: std::cell::Cell<usize>,
 }
 
 impl Source {
@@ -173,14 +181,14 @@ impl Source {
     }
 
     pub(crate) fn offset(&self) -> usize {
-        self.top
+        self.top.get()
     }
 
     /// Keep a file, stash or commit at the same place across a new read.
     /// This list has no automatic tail following.
     pub(crate) fn replace_list(&mut self, list: cellix_wire::source::List) {
         let before = self.lines();
-        let at = Self::pinned(&before) + self.top;
+        let at = Self::pinned(&before) + self.offset();
         let old = std::mem::take(self);
         *self = Self {
             entries: list.entries,
@@ -189,6 +197,8 @@ impl Source {
             settled: list.settled,
             underway: list.underway,
             stashes: list.stashes,
+            can_finish: list.can_finish,
+            staged_omitted: list.staged_omitted,
             graph: Graph::new(list.commits),
             busy: list.busy.as_deref().and_then(|b| {
                 ["Pushing…", "Pulling…", "Syncing…", "Publishing…"]
@@ -198,6 +208,7 @@ impl Source {
             stashes_folded: old.stashes_folded,
             graph_folded: old.graph_folded,
             graph_wanted: old.graph_wanted,
+            height: old.height.clone(),
             focused: old.focused,
             message: old.message,
             ..Self::default()
@@ -205,10 +216,10 @@ impl Source {
         self.graph.open = list.open;
         let now = self.lines();
         let pinned = Self::pinned(&now);
-        self.top = old.top.min(now.len().saturating_sub(pinned + 1));
+        self.scroll_to(&now, old.top.get());
         if self.graph_wanted {
             self.show_graph();
-        } else if old.top > 0
+        } else if old.top.get() > 0
             && let Some(anchor) = before.get(at)
         {
             let same = |line: &Line| match (anchor, line) {
@@ -228,7 +239,7 @@ impl Source {
                 _ => false,
             };
             if let Some(top) = now[pinned..].iter().position(same) {
-                self.top = top;
+                self.scroll_to(&now, top);
             }
         }
     }
@@ -256,10 +267,15 @@ impl Source {
         open.flat_map(|e| e.files(false)).collect()
     }
 
+    fn scroll_to(&self, lines: &[Line], top: usize) {
+        let pinned = Self::pinned(lines);
+        let visible = usize::from(self.height.get()).saturating_sub(pinned).max(1);
+        self.top
+            .set(top.min(lines.len().saturating_sub(pinned + visible)));
+    }
+
     pub fn scroll_by(&mut self, delta: isize) {
-        let lines = self.lines();
-        let max = lines.len().saturating_sub(Self::pinned(&lines) + 1);
-        self.top = self.top.saturating_add_signed(delta).min(max);
+        self.scroll_to(&self.lines(), self.offset().saturating_add_signed(delta));
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -286,7 +302,20 @@ impl Source {
             lines.extend(rows.map(|(index, _)| Line::Change(index, group)));
             lines.push(Line::Gap);
         };
-        if self.entries.is_empty() || self.too_large.is_some() {
+        if let Some(count) = self.staged_omitted {
+            let mut number = count.to_string();
+            for at in (1..number.len()).rev().skip(2).step_by(3) {
+                number.insert(at, ',');
+            }
+            let files = if count == 1 { "file" } else { "files" };
+            lines.extend([
+                Line::Omitted(format!("{number} {files} staged,")),
+                Line::Omitted("too many to list.".into()),
+                Line::Omitted("Review shows them.".into()),
+            ]);
+        } else if self.too_large.is_some() {
+            lines.extend([Line::Clean, Line::Advice]);
+        } else if self.entries.is_empty() {
             lines.extend([Line::Clean, Line::Gap]);
         }
         list(&mut lines, Group::Merge);
@@ -331,17 +360,22 @@ impl Source {
     /// The line shown at `row` of the panel, counting the pinned ones.
     fn line_at(&self, lines: &[Line], row: usize) -> usize {
         let pinned = Self::pinned(lines);
-        if row < pinned { row } else { row + self.top }
+        if row < pinned {
+            row
+        } else {
+            row + self.offset()
+        }
     }
 
-    /// Scrolls so the graph's heading is at the top, opening it.
+    /// Open the graph and bring its heading as near the top as the list allows.
     pub fn show_graph(&mut self) {
         self.graph_folded = false;
-        let at = self.lines().iter().position(|l| *l == Line::GraphHeading);
+        let lines = self.lines();
+        let at = lines.iter().position(|l| *l == Line::GraphHeading);
         self.graph_wanted = at.is_none();
         if let Some(at) = at {
             // Just under what stays put.
-            self.top = at.saturating_sub(Self::pinned(&self.lines()));
+            self.scroll_to(&lines, at.saturating_sub(Self::pinned(&lines)));
         }
     }
 
@@ -402,7 +436,7 @@ impl Source {
             Some(Operation::Revert) => return "Continue Revert",
             None => {}
         }
-        if self.staged().is_empty() && !self.entries.is_empty() {
+        if self.too_large.is_none() && self.staged().is_empty() && !self.entries.is_empty() {
             "Commit All"
         } else {
             "Commit"
@@ -534,12 +568,26 @@ impl Source {
         let right = area.right();
         let lines = self.lines();
         let pinned = Self::pinned(&lines);
-        let rest = lines.iter().skip(pinned + self.top);
+        // Resizing, folding or a fresh frame read may shorten the list.
+        self.height.set(area.h);
+        self.scroll_to(&lines, self.offset());
+        let rest = lines.iter().skip(pinned + self.offset());
         let shown = lines.iter().take(pinned).chain(rest);
         for (row, line) in shown.take(area.h as usize).enumerate() {
             let y = area.y + row as u16;
             let whole = Rect::new(area.x, y, area.w, 1);
             let hovered = hover.is_some_and(|h| whole.contains(h.0, h.1));
+            // The same band covers icons, labels and empty cells. Ref chips
+            // mix their own wash over this background.
+            let mut band = None;
+            let mut mark = |grid: &mut Grid, tone| {
+                if measure.in_cells() {
+                    band = Some(tone);
+                } else {
+                    let wash = crate::measures::band(whole, 0.0, 0.06, measure);
+                    grid.panel(wash, 14, Some(tone), None);
+                }
+            };
             match line {
                 Line::Title => {
                     // The title and the branch's picker as the Explorer has them: the mark,
@@ -591,8 +639,7 @@ impl Source {
                         } else {
                             theme.row_hover
                         };
-                        let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                        grid.panel(wash, 14, Some(tone), None);
+                        mark(grid, tone);
                         ground = tone;
                     }
                     let row = Rect::new(left, y, right.saturating_sub(left + SIDE), 1);
@@ -631,8 +678,7 @@ impl Source {
                         } else {
                             theme.row_hover
                         };
-                        let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                        grid.panel(wash, 14, Some(tone), None);
+                        mark(grid, tone);
                     }
                     let indent = left + self.graph.text_from(measure);
                     self.draw_file(
@@ -646,8 +692,7 @@ impl Source {
                 Line::Stash(index) => {
                     if let Some(stash) = self.stashes.get(*index) {
                         if hovered {
-                            let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                            grid.panel(wash, 14, Some(theme.row_hover), None);
+                            mark(grid, theme.row_hover);
                         }
                         self.draw_stash(grid, (area, y), stash, hover, (measure, theme));
                     }
@@ -657,8 +702,22 @@ impl Source {
                 Line::Buttons => {
                     self.draw_buttons(grid, (area, y), hover, measure, theme);
                 }
+                Line::Advice => {
+                    if grid.width() < ADVICE_IN_PANEL_BELOW {
+                        grid.label(left, y, "Use .gitignore or Git.", quiet, right);
+                    }
+                }
+                Line::Omitted(text) => {
+                    grid.label(left, y, text, quiet, right);
+                }
                 Line::Clean => {
                     let text = match self.too_large {
+                        Some(_) if self.entries.iter().any(Entry::is_conflicted) => {
+                            "Only conflicts shown"
+                        }
+                        Some(_) if self.can_finish && self.entries.is_empty() => {
+                            "No staged changes"
+                        }
                         Some(_) if self.entries.is_empty() => "Too many changes",
                         Some(_) => "Only staged files shown",
                         None => "No changes",
@@ -698,8 +757,7 @@ impl Source {
                         } else {
                             theme.row_hover
                         };
-                        let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                        grid.panel(wash, 14, Some(tone), None);
+                        mark(grid, tone);
                     }
                     let look = (measure, theme);
                     self.draw_change(grid, area, y, (entry, *group), hovered, look);
@@ -719,6 +777,15 @@ impl Source {
                         entry.path.to_str(),
                     );
                 }
+            }
+            if let Some(bg) = band {
+                grid.set_style(whole, |s| {
+                    if s.bg == theme.sidebar.bg {
+                        Style { bg, ..s }
+                    } else {
+                        s
+                    }
+                });
             }
         }
     }
@@ -753,6 +820,12 @@ impl Source {
             bg: theme.text.bg,
             ..theme.text
         };
+        if measure.in_cells() {
+            grid.fill(
+                Rect::new(left, y, width, MESSAGE_ROWS.min(area.bottom() - y)),
+                writing,
+            );
+        }
         if self.message.is_empty() {
             let quiet = Style {
                 fg: theme.gutter.fg,
@@ -942,7 +1015,11 @@ impl Source {
             let cells = crate::measures::button_cells(REVIEW, measure);
             grid.large_button(button.x, y, &cells, REVIEW, fill, label);
         }
-        let ready = !self.entries.is_empty();
+        let ready = if self.underway.is_some() && self.too_large.is_some() {
+            self.can_finish
+        } else {
+            !self.entries.is_empty() && !self.entries.iter().any(Entry::is_conflicted)
+        };
         let fill = if ready {
             theme.button
         } else {
@@ -1081,11 +1158,7 @@ impl Source {
             fg: theme.gutter.fg,
             ..theme.sidebar
         };
-        let cells = if measure.in_cells() {
-            "Abort".to_string()
-        } else {
-            crate::measures::button_cells("Abort", measure)
-        };
+        let cells = crate::measures::button_cells("Abort", measure);
         let abort = card.right().saturating_sub(cells.chars().count() as u16);
         let on_abort = hover.is_some_and(|h| h.1 == y && h.0 >= abort && h.0 < card.right());
         let verb = underway.operation.verb();
@@ -1260,13 +1333,7 @@ impl Source {
             );
             if !staged {
                 let discard = right.saturating_sub(DISCARD_FROM_RIGHT);
-                grid.label(
-                    discard,
-                    y,
-                    if measure.in_cells() { "U" } else { "↺" },
-                    theme.sidebar,
-                    discard + 2,
-                );
+                grid.label(discard, y, "↺", theme.sidebar, discard + 2);
             }
         }
     }

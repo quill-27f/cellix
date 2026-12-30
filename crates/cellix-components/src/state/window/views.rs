@@ -143,7 +143,9 @@ impl Window {
             } else {
                 theme.activity.fg
             };
-            let count = if command == Command::ShowTodos {
+            let count = if command == Command::ShowSourceControl {
+                usize::from(replica.shell.changed_files.min(99))
+            } else if command == Command::ShowTodos {
                 replica
                     .todos_doing
                     .map_or_else(|| self.todos.in_progress(), |n| n as usize)
@@ -171,11 +173,18 @@ impl Window {
                         None,
                     );
                 }
-                if count > 0 && area.w >= crate::tree::WIDTH {
+                if count > 0
+                    && (command == Command::ShowSourceControl || area.w >= crate::tree::WIDTH)
+                {
+                    let right = if command == Command::ShowSourceControl {
+                        3.2
+                    } else {
+                        3.3
+                    };
                     toolbar::badge(
                         grid,
                         look.measure,
-                        (left + 3.3, 0.02),
+                        (left + right, 0.02),
                         &count.to_string(),
                         (theme.activity.bg, theme.accent, theme.button_text),
                         f32::from(area.right()),

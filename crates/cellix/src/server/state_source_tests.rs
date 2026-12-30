@@ -38,6 +38,26 @@ fn mark(client: &mut StateClient, from_right: u16) {
 }
 
 #[test]
+fn state_source_badge_counts_files_with_the_panel_closed() {
+    let (dir, mut core, _) = repo(4, 2);
+    let mut a = StateClient::attach(&mut core, (88, 30));
+    settle_until(&mut core, &mut [&mut a], |cs| {
+        cs[0].state.replica.shell.changed_files == 1
+    });
+    assert_eq!(a.grid.cell(2, 6).symbol, "1");
+    assert!(!a.grid.text().contains("SOURCE CONTROL"));
+    let folder = dir.path().join("nested");
+    std::fs::create_dir(&folder).unwrap();
+    for i in 0..100 {
+        std::fs::write(folder.join(format!("{i}.txt")), "new").unwrap();
+    }
+    settle_until(&mut core, &mut [&mut a], |cs| {
+        cs[0].state.replica.shell.changed_files == 99
+    });
+    assert_eq!(a.grid.cell(2, 6).symbol, "+");
+}
+
+#[test]
 fn state_source_delayed_press_rechecks_contents_refreshes_and_preserves_both_drafts() {
     let (dir, mut core, _) = repo(4, 2);
     let mut a = StateClient::attach(&mut core, (88, 30));

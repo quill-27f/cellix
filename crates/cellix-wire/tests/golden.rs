@@ -525,6 +525,7 @@ fn golden_tree() -> Vec<Either> {
             changes: vec![
                 Change::Shell(Shell {
                     disabled_starters: Default::default(),
+                    changed_files: 0,
                     revision: 5,
                     tabs: vec![Tab {
                         id: 7,
@@ -3645,6 +3646,7 @@ struct OldShell {
 fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     use cellix_wire::state::{Shell, Tab};
     let new = Shell {
+        changed_files: 7,
         disabled_starters: Default::default(),
         revision: 2,
         tabs: vec![Tab {
@@ -3711,6 +3713,7 @@ fn a_shell_reads_across_1_13_and_1_16_both_ways() {
     assert_eq!(
         back,
         Shell {
+            changed_files: 0,
             tabs: vec![Tab {
                 remote: false,
                 incomplete: false,

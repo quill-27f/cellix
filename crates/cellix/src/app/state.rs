@@ -275,6 +275,7 @@ impl App {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             branch: self.branch.clone(),
+            changed_files: self.changed_count() as u16,
             programs: self.state_programs(),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.

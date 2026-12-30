@@ -105,8 +105,23 @@ impl Panel {
         }
     }
 }
+const ADVICE: &str = " Add a .gitignore or use Git.";
+
 fn too_many(n: usize) -> String {
-    format!("Too many changes to list ({n}). Add a .gitignore or use Git.")
+    format!("Too many changes to list ({n}).{ADVICE}")
+}
+
+impl Panel {
+    pub(super) fn status<'a>(&self, words: &'a str, width: u16) -> &'a str {
+        if self.shown
+            && self.view.too_large.is_some()
+            && width < crate::source::ADVICE_IN_PANEL_BELOW
+        {
+            words.strip_suffix(ADVICE).unwrap_or(words)
+        } else {
+            words
+        }
+    }
 }
 
 impl Window {
@@ -117,7 +132,9 @@ impl Window {
         if s.revision != before
             && let Some(list) = applied.source.as_deref()
         {
-            if let Some(n) = list.too_large {
+            if let Some(n) = list.too_large
+                && list.staged_omitted.is_none()
+            {
                 self.said = Some(too_many(n));
             } else if list.files_omitted {
                 self.said = Some("Too many files to list here".into());
@@ -382,8 +399,13 @@ impl Window {
         let press = match hit {
             Hit::Message | Hit::More => return vec![],
             Hit::Commit => {
+                if view.too_large.is_some() && view.entries.iter().any(|e| e.is_conflicted()) {
+                    self.said = Some("Settle all conflicts and Mark Resolved first".into());
+                    return vec![];
+                }
                 if let Some(n) = view.too_large
-                    && view.entries.is_empty()
+                    && !view.can_finish
+                    && (view.entries.is_empty() || view.underway.is_some())
                 {
                     self.said = Some(too_many(n));
                     return vec![];
@@ -743,6 +765,61 @@ mod tests {
     }
 
     #[test]
+    fn source_limit_advice_moves_into_the_panel_on_narrow_windows() {
+        for width in [80, 120] {
+            let (mut w, mut r, mut g) = panel(width);
+            r.shell.branch = Some("main".into());
+            let mut a = rows(w.source.generation, 2, &[]);
+            a.source.as_mut().unwrap().too_large = Some(4098);
+            w.take_source(&r, &a);
+            w.draw(&r, &mut g, &CellMeasure);
+            let status = g.row_text(w.layout().status.y);
+            assert!(
+                status.contains("Too many changes to list (4098)."),
+                "{status}"
+            );
+            if width == 80 {
+                assert!(
+                    !status.contains(". Ad") && g.text().contains("Use .gitignore or Git."),
+                    "{}",
+                    g.text()
+                );
+            } else {
+                assert!(status.contains("Add a .gitignore or use Git."), "{status}");
+            }
+        }
+    }
+
+    #[test]
+    fn source_cells_fill_the_whole_field_and_each_active_row() {
+        let (mut w, r, mut g) = panel(88);
+        let area = w.layout().tree.unwrap();
+        let theme = w.theme.on_frame();
+        for y in area.y + 2..area.y + 5 {
+            for x in area.x + 2..area.right() - 2 {
+                assert_eq!(g.cell(x, y).style.bg, theme.text.bg);
+            }
+        }
+        let y = (0..30)
+            .find(|&y| g.row_text(y).contains("first.txt"))
+            .unwrap();
+        w.source.view.entries[0].index = '?';
+        w.hover = Some((area.x + 4, y));
+        w.draw(&r, &mut g, &CellMeasure);
+        let row = g.row_text(y);
+        assert!(row.contains('↺') && row.contains('U'), "{row}");
+        for x in area.x..area.right() {
+            assert_eq!(g.cell(x, y).style.bg, theme.row_hover);
+        }
+        let view = &mut w.source.view;
+        view.shown = Some("last.txt".into());
+        view.draw(&mut g, area, None, (None, false), &CellMeasure, &theme);
+        for x in area.x..area.right() {
+            assert_eq!(g.cell(x, y + 1).style.bg, theme.row_active);
+        }
+    }
+
+    #[test]
     fn source_unwrapped_lists_draw_with_the_frame_component_at_40_and_88() {
         for width in [40, 88] {
             let (w, r, g) = panel(width);
@@ -801,10 +878,45 @@ mod tests {
     }
 
     #[test]
+    fn source_history_stops_when_the_last_row_is_visible() {
+        let (mut w, r, mut g) = panel(88);
+        let mut a = rows(w.source.generation, 2, &["first.txt", "last.txt"]);
+        let commits = &mut a.source.as_mut().unwrap().commits;
+        commits.push(cellix_wire::review::Commit {
+            summary: "First".into(),
+            ..Default::default()
+        });
+        w.take_source(&r, &a);
+        w.source.view.show_graph();
+        assert_eq!(w.source.view.offset(), 0);
+        w.draw(&r, &mut g, &CellMeasure);
+        assert!(g.text().contains("first.txt") && g.text().contains("First"));
+        let mut a = rows(w.source.generation, 3, &["first.txt", "last.txt"]);
+        // The graph heading and its rows fill exactly the space below
+        // eight pinned rows.
+        let count = usize::from(w.layout().tree.unwrap().h) - 9;
+        a.source.as_mut().unwrap().commits = vec![cellix_wire::review::Commit::default(); count];
+        w.take_source(&r, &a);
+        w.source.view.show_graph();
+        let top = w.source.view.offset();
+        assert_eq!(top, 4);
+        w.source.view.scroll_by(100);
+        assert_eq!(w.source.view.offset(), top);
+        w.source.take(&rows(w.source.generation, 4, &["first.txt"]));
+        assert_eq!(w.source.view.offset(), 0);
+    }
+
+    #[test]
     fn source_late_lists_never_fill_a_newer_revision_or_move_the_scroll_anchor() {
-        let (mut w, _, _) = panel(88);
+        let (mut w, mut r, mut g) = panel(88);
+        w.source.view.scroll_by(2);
+        assert_eq!(w.source.view.offset(), 0, "the list fits");
+        w.resize(&mut r, (88, 10));
+        let mut short = Grid::new(88, 10, Style::default());
+        w.draw(&r, &mut short, &CellMeasure);
         let s = &mut w.source;
         s.view.scroll_by(2);
+        assert_eq!(s.view.offset(), 2);
         s.take(&rows(
             s.generation,
             3,
@@ -821,6 +933,10 @@ mod tests {
             &["added", "first.txt", "last.txt", "later", "tail"],
         ));
         assert_eq!(s.view.offset(), 3);
+        w.resize(&mut r, (88, 30));
+        w.draw(&r, &mut g, &CellMeasure);
+        assert_eq!(w.source.view.offset(), 0);
+        assert!(g.text().contains("added"));
     }
 
     #[test]
@@ -882,6 +998,66 @@ mod tests {
                 .any(|o| matches!(o,Out::Clipboard(t) if t=="one\ntwo"))
         );
         assert!(!out.iter().any(|o|matches!(o,Out::Send(cellix_wire::ClientMsg::Act(a)) if matches!(a.action,Action::Source(_)))));
+    }
+
+    #[test]
+    fn source_large_merge_only_enables_finish_for_a_complete_index() {
+        use cellix_wire::source::{Operation, Underway};
+        let (mut w, r, mut g) = panel(120);
+        for can_finish in [false, true] {
+            let mut a = rows(w.source.generation, if can_finish { 3 } else { 2 }, &[]);
+            let list = a.source.as_mut().unwrap();
+            list.too_large = Some(5000);
+            list.underway = Some(Underway {
+                operation: Operation::Merge,
+                incoming: "feature".into(),
+            });
+            list.can_finish = can_finish;
+            assert!(list.cost().is_some());
+            w.take_source(&r, &a);
+            w.draw(&r, &mut g, &CellMeasure);
+            w.presented();
+            let text = g.text();
+            assert!(
+                text.contains("[Abort]") && text.contains("[Commit Merge]"),
+                "{text}"
+            );
+            assert_eq!(
+                w.source_press(Hit::Commit, None).len(),
+                usize::from(can_finish)
+            );
+        }
+    }
+
+    #[test]
+    fn source_large_staged_merge_explains_the_count_and_offers_review_and_commit() {
+        use cellix_wire::source::{Operation, Underway};
+        let (mut w, r, mut g) = panel(120);
+        let mut a = rows(w.source.generation, 2, &[]);
+        let list = a.source.as_mut().unwrap();
+        list.underway = Some(Underway {
+            operation: Operation::Merge,
+            incoming: "feature".into(),
+        });
+        list.too_large = Some(5211);
+        list.staged_omitted = Some(5210);
+        assert!(list.cost().is_none());
+        list.can_finish = true;
+        assert!(list.cost().is_some());
+        w.take_source(&r, &a);
+        w.draw(&r, &mut g, &CellMeasure);
+        w.presented();
+        let text = g.text();
+        for word in [
+            "5,210 files staged,",
+            "too many to list.",
+            "Review shows them.",
+            "[Review]",
+            "[Commit Merge]",
+        ] {
+            assert!(text.contains(word), "{word}: {text}");
+        }
+        assert_eq!(w.source_press(Hit::Commit, None).len(), 1);
     }
 
     #[test]

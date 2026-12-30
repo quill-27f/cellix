@@ -34343,10 +34343,14 @@ impl App {
         );
     }
 
-    /// How many files differ from HEAD, for the badge on the rail.
+    /// The badge stops at two digits. Stop counting there too, since the
+    /// shell checks this even when the sidebar is hidden.
     fn changed_count(&self) -> usize {
         let files = self.explorer.status.values();
-        files.filter(|status| **status != DIRECTORY_MARK).count()
+        files
+            .filter(|status| **status != DIRECTORY_MARK)
+            .take(99)
+            .count()
     }
 
     fn draw_activity(&self, grid: &mut Grid) {
@@ -65717,7 +65721,13 @@ def held():
 
     #[test]
     fn the_commit_box_stays_whole_while_source_controls_lists_scroll() {
-        let (_dir, mut app) = source_app();
+        let (dir, mut app) = source_app();
+        // The original two changes fit. Give the panel a list long enough
+        // to scroll without moving the message box.
+        for n in 0..40 {
+            fs::write(dir.path().join(format!("part-{n}.txt")), "new").unwrap();
+        }
+        app.source_settled();
         let hint = "Message (Enter";
         let grid = screen(&app);
         assert!(grid.text().contains(hint));

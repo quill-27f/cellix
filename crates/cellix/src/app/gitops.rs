@@ -538,6 +538,13 @@ impl App {
         if !self.stage_as_listed(&root) {
             return true;
         }
+        self.finish_checked(underway);
+        true
+    }
+
+    /// The caller has verified the operation, conflicts and index.
+    pub(super) fn finish_checked(&mut self, underway: conflict::Underway) {
+        let root = self.workspace.root().to_path_buf();
         let result = match underway.operation {
             Operation::Merge => {
                 let mut message = self.source.message.trim().to_string();
@@ -558,7 +565,6 @@ impl App {
             Err(why) => self.say(format!("Git refused: {why}")),
         }
         self.after_git_moved_files();
-        true
     }
 
     /// The panel's new rows: conflicts, the merge under way, stashes and its menu.
@@ -843,6 +849,12 @@ mod tests {
         );
         // Committing with the conflict left says why not.
         let (x, y) = find(&screen(&app), "Commit Merge");
+        assert_eq!(
+            screen(&app).cell(x, y).style.bg,
+            app.view
+                .theme
+                .quiet_button(app.view.theme.on_frame().sidebar.bg)
+        );
         click(&mut app, x, y);
         assert!(screen(&app).text().contains("still in conflict"));
         // Take theirs, as one step to undo.
@@ -872,6 +884,7 @@ mod tests {
         settle_reads(&mut app);
         assert!(app.source.conflicted().is_empty());
         let (x, y) = find(&screen(&app), "Commit Merge");
+        assert_eq!(screen(&app).cell(x, y).style.bg, app.view.theme.button);
         click(&mut app, x, y);
         assert!(cellix_review::conflict::underway(dir.path()).is_none());
         let log = cellix_review::log(dir.path(), 1, false);
@@ -879,6 +892,35 @@ mod tests {
         assert_eq!(
             fs::read_to_string(dir.path().join("queue.rs")).unwrap(),
             "fn push() {\n    theirs();\n}\n"
+        );
+    }
+
+    #[test]
+    fn source_conflict_choices_leave_air_above_and_below_on_tall_rows() {
+        let (_dir, mut app) = merging();
+        app.set_measure(std::rc::Rc::new(
+            cellix_render::FontMeasure::new(17, 56).with_type_row(36),
+        ));
+        let (x, y) = find_in_sidebar(&app, "queue.rs");
+        click(&mut app, x, y);
+        let grid = screen(&app);
+        let (header, y) = find(&grid, "Current · HEAD");
+        let choices = grid
+            .paint_on_row(y)
+            .filter_map(|p| match p {
+                Paint::Panel {
+                    bounds,
+                    radius: 22,
+                    fill: Some(_),
+                    ..
+                } if bounds.x >= i32::from(header) * cellix_render::UNIT => Some(bounds.h),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(choices.len(), 4, "{choices:?}");
+        assert!(
+            choices.iter().all(|h| *h < cellix_render::UNIT),
+            "{choices:?}"
         );
     }
 
@@ -989,7 +1031,7 @@ mod tests {
     #[test]
     fn a_merge_can_be_abandoned_from_the_panel() {
         let (dir, mut app) = merging();
-        let (x, y) = find(&screen(&app), "Abort");
+        let (x, y) = find(&screen(&app), "[Abort]");
         click(&mut app, x + 1, y);
         assert!(
             screen(&app)
@@ -1312,6 +1354,13 @@ mod tests {
         assert_eq!(grid.cell(x - 7, y).style.bg, washed);
         assert_eq!(grid.cell(x - 2, y).style.bg, washed);
         assert_ne!(grid.cell(x - 1, y).style.bg, washed);
+        click(&mut app, x, y);
+        let grid = screen(&app);
+        let (x, y) = find_in_sidebar(&app, "Say");
+        assert_eq!(
+            grid.cell(x, y).style.bg,
+            app.view.theme.on_frame().row_active
+        );
     }
 
     /// 0.11.0's release review (C3): a branch's name stood before its commit's message in

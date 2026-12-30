@@ -11386,3 +11386,11 @@ argument". An attach that was taken by a server that then went was said to have 
 - What takes a covered ACP card's standing had no test on the state route. It has one, seen to fail with the check removed: the press under a tip was then granted. The palette's half of it wasn't seen to fail by itself.
 - Pictures of nine scenes on both tiers, no new air marks. Two unrelated tests failed in a run while the machine's load was over 40, and passed alone after it.
 - Left of the state ACP tests: Agent Task and Undo Turn, two whose set-up covers the card as frames do, a dragged tab, Notifications' row, and the tick of a window not in front.
+
+## 2026-12-30 · Source Control on the state route after its review (#471)
+
+- Codex's seven commits from ui-expert's list and mine: the Git count with the panel closed, scrolling that ends at the last row, whole-cell rows and field, Discard and Abort told apart, air round a conflict's choices, and refs measured beside a short subject.
+- A merge or rebase larger than the window's list can be abandoned, resolved and finished. Finishing commits the index that was listed, checked again at the press, and never stages what wasn't shown. A real merge of 4,097 files did it, and one whose index had changed was refused.
+- 19 scenes on each tier, no new air marks.
+- ui-expert on the sidebar change before this: no fault of its own. The state rail's agents icon is the layers one, which on frames opens Agent Context; the robot comes with the splits. Older, still open: cells cut a search result with no ellipsis, a wide gap between a result's file and folder, and to-do marks that touch their words in cells.
+- Left: low contrast on tinted rows, the "Message (Enter)" hint chosen by columns, "Reading Source Control…" without its heading, and Review's two header rows (#472).

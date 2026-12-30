@@ -265,6 +265,7 @@ pub const MOST_MESSAGE: usize = 64 * 1024;
 
 /// Commit All requires a complete list. When only the staged changes fit,
 /// the window can still commit those, unstage them and open Review.
+/// Conflicts take precedence during a merge or rebase.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct List {
     pub generation: u64,
@@ -279,7 +280,14 @@ pub struct List {
     pub open: Option<(String, Vec<crate::review::Change>)>,
     pub files_omitted: bool,
     pub stashes_omitted: bool,
-    /// Total change count when the window receives only the staged entries.
+    /// In an oversized list the complete, conflict-free index can finish
+    /// the operation. An empty index can be a valid merge resolution.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_finish: bool,
+    /// Size of the checked index change set when even its rows do not fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged_omitted: Option<usize>,
+    /// Total change count when only conflicts or staged entries are sent.
     pub too_large: Option<usize>,
 }
 
@@ -298,14 +306,22 @@ impl List {
                 .any(|c| c.parents.len() > 64 || c.refs.len() > 256)
             || self.files_omitted && self.open.is_some()
             || self.stashes_omitted && !self.stashes.is_empty()
+            || self.staged_omitted.is_some_and(|n| {
+                !self.can_finish
+                    || n == 0
+                    || !self.entries.is_empty()
+                    || n > self.too_large.unwrap_or_default()
+            })
+            || self.can_finish
+                && (self.too_large.is_none()
+                    || self.underway.is_none()
+                    || self.entries.iter().any(Entry::is_conflicted))
             || self.too_large.is_some()
                 && (count != self.entries.len()
-                    || !self.settled.is_empty()
-                    || self.underway.is_some()
-                    || self
-                        .entries
-                        .iter()
-                        .any(|e| !e.is_staged() || e.is_unstaged()))
+                    || self.entries.iter().any(Entry::is_unstaged)
+                    || self.entries.iter().any(Entry::is_staged)
+                        && (!self.settled.is_empty()
+                            || self.entries.iter().any(Entry::is_conflicted)))
             || self
                 .open
                 .as_ref()

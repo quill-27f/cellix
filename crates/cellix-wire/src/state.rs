@@ -684,6 +684,9 @@ pub struct Shell {
     /// Disabled built-ins with direct palette actions (1.92). Never custom commands.
     #[serde(default, skip_serializing_if = "DisabledStarters::is_empty")]
     pub disabled_starters: DisabledStarters,
+    /// Changed files on the Git icon, even when Source Control is closed (1.107).
+    #[serde(default, skip_serializing_if = "is_zero16")]
+    pub changed_files: u16,
 }
 
 /// One name in a folder of the tree (1.16).

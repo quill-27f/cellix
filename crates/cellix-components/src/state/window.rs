@@ -1440,7 +1440,7 @@ impl Window {
                 // Leave the full reason and backup path in the Comments pane.
                 said.push(warning.reason.said().0);
             } else {
-                said.push(words.as_str());
+                said.push(self.source.status(words, w));
             }
         } else if let Some(pane) = self.panes.get(self.focus)
             && !pane.additional.is_empty()

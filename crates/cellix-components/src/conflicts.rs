@@ -187,7 +187,7 @@ pub fn draw(
                     (_, false) => (mix(behind, theme.text.bg, 45), theme.text.fg),
                     (_, true) => (mix(behind, theme.text.bg, 70), theme.text.fg),
                 };
-                grid.full_row_button(
+                grid.button(
                     x,
                     y,
                     &cells,

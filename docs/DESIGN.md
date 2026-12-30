@@ -7314,15 +7314,20 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - **Source Control and History on wire 1.107.** A window watches one complete
   list of changes. Stashes, History and expanded files use the space left
   within 4,096 rows and 384 KiB. If the changes alone exceed either limit,
-  the window shows a warning and can still open Review. Outside a conflict
-  or operation it also offers Commit and Unstage when every staged row fits.
+  the window shows a warning and can still open Review. It lists all
+  conflicts if they fit, or once clear, the complete staged set if it fits.
+  An operation can be abandoned after a recheck. Finishing from this view
+  requires the listed index, even when empty, and never stages unseen files.
+  If that index is too large to display, the operation shows the staged file
+  count and points to Review. Ordinary Commit still requires every staged row.
   Commit All always requires the complete list. Each press
   names a row in the revision presented. The server keeps Git's original
   paths and checks the target again. The window owns the commit message,
   scroll position and folds. Each confirmation belongs to the window that
   asked. Conflict cards use complete blocks of the document's held lines.
   A choice names the document revision and starting line and makes one undo
-  step. Earlier state windows still open Review from the Git icon.
+  step. The Git badge counts changed files up to 99 even with the panel
+  closed. Earlier state windows still open Review from the Git icon.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the
