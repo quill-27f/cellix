@@ -1772,10 +1772,14 @@ impl App {
         if let Some(page) = &mut self.compass_page {
             page.asking = None;
         }
-        match model::answer_all(&root, &ids, yes) {
+        self.answer_listed_notes(&root, &ids, yes);
+    }
+
+    pub(crate) fn answer_listed_notes(&mut self, root: &Path, ids: &[String], yes: bool) {
+        match model::answer_all(root, ids, yes) {
             Ok(done) => {
                 self.compass.answered_all(&done, yes);
-                self.pick_after_answer(&root, None);
+                self.pick_after_answer(root, None);
                 let n = done.len();
                 let notes = if n == 1 {
                     "1 note".to_string()

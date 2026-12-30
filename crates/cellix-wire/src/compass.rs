@@ -1422,6 +1422,16 @@ pub enum GiveTo {
 /// the window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum Press {
+    /// 1.107: confirm only the batch of notes shown to this window.
+    AskAll {
+        root: PathBuf,
+        yes: bool,
+    },
+    AnswerAll {
+        asked: u64,
+        confirm: bool,
+    },
+    CatchUpTab,
     /// 1.107: stop watching on leaving the Runs page.
     Chart(Option<RunWatch>),
     /// Track the window's workspace as a product, or as research.

@@ -33,6 +33,7 @@ pub struct CompassPart {
     /// What the frame route's sidebar keeps: whether Track tracks as research.
     pub side: Side,
     pub(super) sidebar: bool,
+    asked: Option<u64>,
     chart: Option<cellix_wire::compass::RunWatch>,
     reveal_chart: bool,
     side_hits: Vec<(Rect, Pressed)>,
@@ -62,6 +63,22 @@ impl CompassPart {
         self.hits.clear();
     }
     pub(super) fn received(&mut self, replica: &Replica) {
+        self.asked = None;
+        if let Some(page) = &mut self.page {
+            page.asking = None;
+            if page.review
+                && let Some(p) = page
+                    .project
+                    .as_deref()
+                    .and_then(|root| replica.compass.as_ref()?.project(root))
+            {
+                let pending = view::review_notes(p);
+                if !page.selected.is_some_and(|row| pending.contains(&row)) {
+                    page.selected = pending.first().copied();
+                }
+            }
+        }
+
         self.revision = if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE {
             replica.compass.as_ref().map_or(0, |c| c.revision)
         } else {
@@ -400,6 +417,7 @@ impl Window {
     /// showing the page till it's told: only this says that the page has gone here (1.49).
     pub(super) fn close_compass(&mut self, replica: &Replica) -> Vec<Out> {
         self.compass.shown = false;
+        self.compass.asked = None;
         self.compass.chart = None;
         if self.compass.page.take().is_none() {
             return Vec::new();
@@ -616,6 +634,33 @@ impl Window {
         }
         if matches!(hit, Pressed::Open(..) | Pressed::PreviewBrief) && self.compact() {
             self.sidebar_drawer = false;
+        }
+        if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE {
+            match hit {
+                Pressed::AskAll(yes) => {
+                    if let Some(page) = self.compass.page.as_mut().filter(|p| p.review)
+                        && let Some(root) = page.project.clone()
+                    {
+                        page.asking = Some(yes);
+                        let ask = act(self, Press::AskAll { root, yes });
+                        self.compass.asked = Some(self.serial);
+                        return vec![ask];
+                    }
+                    return Vec::new();
+                }
+                Pressed::AnswerAll(_) | Pressed::CancelAll => {
+                    if let Some(asked) = self.compass.asked.take()
+                        && let Some(page) = &mut self.compass.page
+                        && let Some(yes) = page.asking.take()
+                    {
+                        let confirm = hit == Pressed::AnswerAll(yes);
+                        return vec![act(self, Press::AnswerAll { asked, confirm })];
+                    }
+                    return Vec::new();
+                }
+                Pressed::CatchUpTab => return vec![act(self, Press::CatchUpTab)],
+                _ => {}
+            }
         }
         let was_open = self.compass.is_open();
         let here = here(compass);

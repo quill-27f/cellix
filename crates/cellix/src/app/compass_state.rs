@@ -160,6 +160,10 @@ impl App {
             } => Hit::Dismiss(root, id),
             Press::CatchUp(root) => Hit::CatchUp(root),
             Press::CatchUpLater(root) => Hit::CatchUpLater(root),
+            Press::AskAll { .. } | Press::AnswerAll { .. } => {
+                return Err("There is no question here".into());
+            }
+            Press::CatchUpTab => Hit::CatchUpTab,
             Press::CatchUpStop => Hit::CatchUpStop,
             Press::CatchUpSend => Hit::CatchUpSend,
             Press::Scout(root) => Hit::Scout(root),

@@ -1058,6 +1058,9 @@ impl Link {
     pub fn show_compass(&mut self, open: bool) {
         self.shows.compass = open;
         if !open {
+            self.compass.forget_question();
+        }
+        if !open {
             let _ = self.compass.chart(None);
         }
     }
@@ -2045,6 +2048,20 @@ impl Link {
             {
                 self.compass
                     .chart(watch)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Compass(cellix_wire::compass::Press::AskAll { root, yes })
+                if id == COMPASS && self.compass.sidebar && self.shows.compass =>
+            {
+                self.compass
+                    .ask_all(root, yes, act.serial)
+                    .map_err(|why| (Outcome::Rejected, why))
+            }
+            Action::Compass(cellix_wire::compass::Press::AnswerAll { asked, confirm })
+                if id == COMPASS && self.compass.sidebar && self.shows.compass =>
+            {
+                self.compass
+                    .answer_all(app, asked, confirm)
                     .map_err(|why| (Outcome::Rejected, why))
             }
             // 1.32's presses in Compass, from a window that reads it.

@@ -785,3 +785,125 @@ fn compass_charts_only_the_runs_watched_by_that_connection() {
         !held(clients[0]).unwrap().chart_too_large && held(clients[0]).unwrap().histories.is_empty()
     });
 }
+
+#[test]
+fn compass_answers_only_the_asking_windows_listed_notes_once() {
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    let catch_up = model::start_catch_up(&root, "Claude Code", "catch-up").unwrap();
+    let note = |title: &str| {
+        model::note(
+            &root,
+            NoteKind::Change,
+            NewNote {
+                title: title.into(),
+                by: "Claude Code".into(),
+                catch_up: Some(catch_up.clone()),
+                why: "It came up in review".into(),
+                ..NewNote::default()
+            },
+        )
+        .unwrap()
+    };
+    let first = note("First reviewed note");
+    let second = note("Second reviewed note");
+    model::end_catch_up(&root, &catch_up, model::CatchUpEnd::Finished, "").unwrap();
+    let mut a = StateClient::attach(&mut core, (160, 44));
+    let mut b = StateClient::attach(&mut core, (160, 44));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    press(&mut a, 100, Press::Track { research: false });
+    settle_until(&mut core, &mut [&mut a, &mut b], |clients| {
+        clients.iter().all(|c| {
+            held(c).is_some_and(|s| {
+                s.projects
+                    .iter()
+                    .any(|p| cellix_components::compass::view::review_notes(p).len() == 2)
+            })
+        })
+    });
+    for c in [&mut a, &mut b] {
+        c.send(&ClientMsg::Command(cellix_wire::WireCommand::ShowCompass(
+            true,
+        )));
+    }
+    press(
+        &mut a,
+        101,
+        Press::AskAll {
+            root: root.clone(),
+            yes: true,
+        },
+    );
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let yes = || Press::AnswerAll {
+        asked: 101,
+        confirm: true,
+    };
+    press(&mut b, 102, yes());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(
+        b.replies
+            .iter()
+            .any(|r| r.serial == 102 && r.outcome == Outcome::Rejected)
+    );
+    assert!(model::notes(&root).iter().all(|n| !n.confirmed));
+    let later = note("Added after the question");
+    press(&mut a, 103, yes());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let notes = model::notes(&root);
+    for id in [first, second] {
+        assert!(notes.iter().any(|n| n.id == id && n.confirmed));
+    }
+    assert!(notes.iter().any(|n| n.id == later && !n.confirmed));
+    press(&mut a, 104, yes());
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        a.replies
+            .iter()
+            .any(|r| r.serial == 104 && r.outcome != Outcome::Done)
+    );
+}
+
+#[test]
+fn compass_never_confirms_an_edited_note_from_its_previous_words() {
+    let (_dir, mut core) = repository();
+    let root = core.app().workspace.root().to_path_buf();
+    let id = model::note(
+        &root,
+        NoteKind::Change,
+        NewNote {
+            title: "Use the old policy".into(),
+            by: "Claude Code".into(),
+            ..NewNote::default()
+        },
+    )
+    .unwrap();
+    let mut client = StateClient::attach(&mut core, (160, 44));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, 100, Press::Track { research: false });
+    settle_until(&mut core, &mut [&mut client], |clients| {
+        held(clients[0]).is_some_and(|s| {
+            s.projects
+                .iter()
+                .any(|p| p.events.iter().any(|e| e.id == id))
+        })
+    });
+    model::edit(&root, &id, "Withdraw the old policy", "").unwrap();
+    press(
+        &mut client,
+        101,
+        Press::Answer {
+            root: root.clone(),
+            id,
+            yes: true,
+        },
+    );
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client
+            .replies
+            .iter()
+            .any(|r| r.serial == 101 && r.outcome == Outcome::Conflict)
+    );
+    assert!(!model::notes(&root)[0].confirmed);
+}

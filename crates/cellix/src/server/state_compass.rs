@@ -32,10 +32,20 @@ const LOOK: Duration = Duration::from_millis(250);
 /// A figure decoded for a cell, as its thread hands it back.
 type Decoded = ((u32, u32), PathBuf, Option<Figure>);
 
+/// Only the connection that requested the question can answer it,
+/// and only until a different reading has been sent.
+struct Question {
+    asked: u64,
+    root: PathBuf,
+    yes: bool,
+    ids: Vec<String>,
+}
+
 /// What a state window was sent of Compass.
 #[derive(Default)]
 pub(crate) struct CompassLink {
     pub(super) sidebar: bool,
+    question: Option<Question>,
     chart: Option<RunWatch>,
     samples: BTreeMap<String, ((u64, u32, u64), cellix_wire::compass::RunHistory)>,
     pub(super) owed: bool,
@@ -126,12 +136,7 @@ impl CompassLink {
         let tracked = |root: &Path| sent.tracked.iter().any(|t| t.folder == root);
         match press {
             Press::Answer { root, id, .. } => {
-                if !sent.projects.iter().any(|p| {
-                    &p.root == root && p.events.iter().any(|e| &e.id == id && !e.confirmed)
-                }) || !cellix_review::compass::notes(root)
-                    .iter()
-                    .any(|n| &n.id == id && !n.confirmed)
-                {
+                if !Self::still_waiting(sent, root, std::iter::once(id.as_str())) {
                     return false;
                 }
             }
@@ -244,6 +249,7 @@ impl CompassLink {
             }
             *budget -= cost;
         }
+        self.forget_question();
         self.revision = batch;
         self.sent = Some(shown.clone());
         Some(Box::new(shown))
@@ -326,6 +332,71 @@ impl CompassLink {
                 history: self.samples[folder].1.clone(),
             });
         }
+    }
+
+    fn still_waiting<'a>(
+        sent: &Shown,
+        root: &Path,
+        mut ids: impl Iterator<Item = &'a str>,
+    ) -> bool {
+        let Some(p) = sent.projects.iter().find(|p| p.root == root) else {
+            return false;
+        };
+        let now: BTreeMap<_, _> = cellix_review::compass::notes(root)
+            .into_iter()
+            .filter(|n| !n.confirmed)
+            .map(|n| (n.id.clone(), cellix_review::compass::note_event(n)))
+            .collect();
+        ids.all(|id| now.get(id).is_some_and(|n| p.events.contains(n)))
+    }
+
+    pub fn forget_question(&mut self) {
+        self.question = None;
+    }
+
+    pub fn ask_all(&mut self, root: PathBuf, yes: bool, asked: u64) -> Result<(), String> {
+        self.question = None;
+        let Some(p) = self
+            .sent
+            .as_ref()
+            .and_then(|s| s.projects.iter().find(|p| p.root == root))
+        else {
+            return Err("That project is no longer tracked".into());
+        };
+        let ids: Vec<_> = cellix_components::compass::view::review_notes(p)
+            .into_iter()
+            .map(|i| p.events[i].id.clone())
+            .collect();
+        if ids.is_empty() {
+            return Err("There are no notes left to review".into());
+        }
+        self.question = Some(Question {
+            root,
+            ids,
+            asked,
+            yes,
+        });
+        Ok(())
+    }
+
+    pub fn answer_all(&mut self, app: &mut App, asked: u64, confirm: bool) -> Result<(), String> {
+        let q = self
+            .question
+            .take()
+            .filter(|q| q.asked == asked)
+            .ok_or("That question is no longer open here")?;
+        if confirm {
+            self.pressed();
+            if !self
+                .sent
+                .as_ref()
+                .is_some_and(|s| Self::still_waiting(s, &q.root, q.ids.iter().map(String::as_str)))
+            {
+                return Err("The notes changed. Review them again".into());
+            }
+            app.answer_listed_notes(&q.root, &q.ids, q.yes);
+        }
+        Ok(())
     }
 
     /// A press was taken: what it changed goes in the next batch.
