@@ -2906,6 +2906,32 @@ fn state_machine_terminal_waits_for_the_presented_question_and_relayed_stop_resu
     assert!(screen(&terminal.spaces).text().contains("Still runs"));
 }
 
+/// A reading that comes while the button is held, and one before the server answers, leave the
+/// press alone: its row is still the one that was pressed.
+#[test]
+fn state_machine_terminal_keeps_a_press_that_a_new_reading_crossed() {
+    let mut terminal = Terminal::new(170);
+    terminal.open();
+    let at = in_list(&terminal.spaces, "Stop");
+    let reading = |spaces: &mut Workspaces| {
+        let client = spaces.space_mut().machine_client().unwrap();
+        client.machine.revision
+    };
+    let was = reading(&mut terminal.spaces);
+    mouse(&mut terminal.spaces, MouseKind::Left, at);
+    let start = std::time::Instant::now();
+    while reading(&mut terminal.spaces) == was {
+        assert!(start.elapsed() < LONG, "no other reading came");
+        terminal.until(|_| true);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    terminal.until(|_| true);
+    mouse(&mut terminal.spaces, MouseKind::Up, at);
+    terminal.until(|s| s.asked_on_machine());
+    assert!(screen(&terminal.spaces).text().contains("Keep Running"));
+    assert!(terminal.orders.try_recv().is_err(), "nothing ends unasked");
+}
+
 #[test]
 fn state_machine_scroll_follows_a_surviving_row_and_tracks_only_a_followed_tail() {
     let mut terminal = Terminal::new(88);

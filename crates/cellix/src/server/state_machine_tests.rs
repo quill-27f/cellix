@@ -313,8 +313,13 @@ fn state_machine_rechecks_the_offer_and_refuses_a_late_row_or_a_job_frames_canno
     );
     settle(&mut core, &mut [&mut a]);
     assert_eq!(a.replies.last().unwrap().outcome, Outcome::Rejected);
+    // A press outlives one reading that crossed it, never two.
+    let mut next = short();
+    next.workspaces[1].sessions[0].jobs[0].stops = false;
+    core.shared.machine.publish(Ok(next));
+    settle(&mut core, &mut [&mut a]);
     let new = a.state.machine.revision;
-    assert!(new > revision);
+    assert!(new > revision + 1);
     press(
         &mut a,
         Press::Go {
@@ -449,4 +454,114 @@ fn state_machine_late_readings_do_not_mix_and_a_bad_batch_copies_nothing() {
     assert!(!a.state.problems.is_empty());
     sample.reading = Err("x".repeat(cellix_wire::machine::MOST_BYTES));
     assert!(sample.cost().is_none());
+}
+
+/// A new reading comes by itself every little while, so on a slow link many a press crosses
+/// one. What was pressed is compared, not everything else on the page.
+#[test]
+fn state_machine_a_press_that_crosses_a_new_reading_still_finds_its_row() {
+    let (_dir, mut core) = two_files();
+    let got = reader(&mut core);
+    let mut a = StateClient::attach(&mut core, (88, 40));
+    settle(&mut core, &mut [&mut a]);
+    watch(&mut a, 1);
+    settle_until(&mut core, &mut [&mut a], |cs| {
+        cs[0].state.machine.revision != 0
+    });
+    // One more workspace, first: every row after it has moved. It's sent before the press comes.
+    let more = || {
+        let mut busy = short();
+        let mut first = busy.workspaces[1].clone();
+        first.folder = "/elsewhere".into();
+        first.sessions.truncate(1);
+        first.sessions[0].socket = "/elsewhere/a.sock".into();
+        first.sessions[0].jobs.clear();
+        busy.workspaces.insert(0, first);
+        busy
+    };
+    for sent in [true, false] {
+        let revision = a.state.machine.revision;
+        core.shared.machine.publish(Ok(more()));
+        if sent {
+            settle(&mut core, &mut [&mut a]);
+            assert_eq!(a.state.machine.revision, revision + 1);
+        }
+        press(&mut a, Press::Ask { revision, id: JOB });
+        settle(&mut core, &mut [&mut a]);
+        let Some(Notice::Asked { question, .. }) = a.state.machine.notice.take() else {
+            panic!("sent {sent}: {:?}", a.replies)
+        };
+        press(
+            &mut a,
+            Press::Answer {
+                question,
+                stop: false,
+            },
+        );
+        settle(&mut core, &mut [&mut a]);
+    }
+    // Back to the first reading's rows: the session is another row by then, and the same one.
+    let revision = a.state.machine.revision;
+    core.shared.machine.publish(Ok(short()));
+    settle(&mut core, &mut [&mut a]);
+    press(
+        &mut a,
+        Press::Go {
+            revision,
+            session: 1,
+        },
+    );
+    settle(&mut core, &mut [&mut a]);
+    assert!(
+        matches!(a.state.machine.notice.take(), Some(Notice::Go { revision: of, session: 1, .. }) if of == revision),
+        "{:?}",
+        a.replies
+    );
+    // The one that has gone is no other's row.
+    let refused = a.replies.len();
+    core.shared.machine.publish(Ok(more()));
+    settle(&mut core, &mut [&mut a]);
+    let revision = a.state.machine.revision;
+    core.shared.machine.publish(Ok(short()));
+    settle(&mut core, &mut [&mut a]);
+    press(
+        &mut a,
+        Press::Go {
+            revision,
+            session: 0,
+        },
+    );
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.machine.notice.is_none());
+    assert!(a.replies.len() > refused);
+    assert_eq!(a.replies.last().unwrap().outcome, Outcome::Rejected);
+    assert!(got.try_recv().is_err());
+}
+
+/// Stop names all it would end: with one more process in the job it's another offer, which
+/// the window hasn't shown.
+#[test]
+fn state_machine_refuses_a_stop_whose_job_changed_as_the_press_crossed_it() {
+    use cellix_wire::machine::Stop;
+    let (_dir, mut core) = two_files();
+    let got = reader(&mut core);
+    let mut a = StateClient::attach(&mut core, (88, 40));
+    settle(&mut core, &mut [&mut a]);
+    watch(&mut a, 1);
+    settle_until(&mut core, &mut [&mut a], |cs| {
+        cs[0].state.machine.revision != 0
+    });
+    let revision = a.state.machine.revision;
+    let mut next = short();
+    let Some(Stop::Ends(ends)) = &mut next.workspaces[1].sessions[0].jobs[0].stop else {
+        panic!("no offer to change")
+    };
+    ends.offer += 1;
+    core.shared.machine.publish(Ok(next));
+    settle(&mut core, &mut [&mut a]);
+    press(&mut a, Press::Ask { revision, id: JOB });
+    settle(&mut core, &mut [&mut a]);
+    assert!(a.state.machine.notice.is_none());
+    assert_eq!(a.replies.last().unwrap().outcome, Outcome::Rejected);
+    assert!(got.try_recv().is_err());
 }

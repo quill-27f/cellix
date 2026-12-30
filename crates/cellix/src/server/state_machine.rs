@@ -22,6 +22,8 @@ pub(super) struct Monitor {
     opening: u64,
     revision: u64,
     latest: Option<(Sample, usize)>,
+    /// The one before it, which a press can still name as it crosses the newest.
+    earlier: Option<Sample>,
     next_question: u64,
     #[cfg(test)]
     started: Option<fn(u32) -> Option<u64>>,
@@ -65,6 +67,7 @@ impl Monitor {
         self.owners = owners;
         if fresh {
             self.latest = None;
+            self.earlier = None;
             self.opening += 1;
             // Tests choose their own reader. Never create a live signal sender in one.
             #[cfg(not(test))]
@@ -106,18 +109,48 @@ impl Monitor {
             sample.reading = Err(TOO_BIG.into());
             sample.cost().expect("a short failure fits")
         });
-        self.latest = Some((sample, cost));
+        let last = self.latest.replace((sample, cost));
+        self.earlier = last.map(|(sample, _)| sample);
     }
 
+    /// The newest reading, where it could be read.
+    fn now(&self) -> Option<&Busy> {
+        self.latest.as_ref()?.0.reading.as_ref().ok()
+    }
+
+    /// The reading of that revision: the newest, or the one before it.
+    fn reading(&self, revision: u64) -> Option<&Busy> {
+        (self.latest.iter().map(|(sample, _)| sample))
+            .chain(&self.earlier)
+            .find(|sample| sample.revision == revision)?
+            .reading
+            .as_ref()
+            .ok()
+    }
+
+    /// What Stop would end of that job as things are now, where it still runs.
     fn offered(&self, id: ProcId) -> Option<Offer> {
-        let busy = self.latest.as_ref()?.0.reading.as_ref().ok()?;
+        Offer::of(self.now()?, id).filter(|_| self.same_process(id))
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Offer {
+    folder: PathBuf,
+    socket: PathBuf,
+    id: ProcId,
+    offer: u64,
+}
+
+impl Offer {
+    fn of(busy: &Busy, id: ProcId) -> Option<Self> {
         for w in &busy.workspaces {
             for held in &w.sessions {
                 if let Some(job) = held.jobs.iter().find(|job| job.id == id) {
                     let Some(Stop::Ends(ends)) = &job.stop else {
                         return None;
                     };
-                    return (job.stops && self.same_process(id)).then(|| Offer {
+                    return job.stops.then(|| Self {
                         folder: w.folder.clone(),
                         socket: held.socket.clone(),
                         id,
@@ -130,18 +163,12 @@ impl Monitor {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Offer {
-    folder: PathBuf,
-    socket: PathBuf,
-    id: ProcId,
-    offer: u64,
-}
-
 #[derive(Default)]
 pub(super) struct Subscription {
     generation: u64,
     sent: u64,
+    /// The reading sent before that one: a press made on it can cross the newest.
+    before: u64,
     owed: bool,
     question: Option<(u64, Offer)>,
     reply: Option<Notice>,
@@ -164,6 +191,7 @@ impl Subscription {
 
     pub(super) fn reset(&mut self) {
         self.sent = 0;
+        self.before = 0;
         self.reply = None;
         self.question = None;
         self.owed = self.generation != 0;
@@ -232,19 +260,27 @@ impl Subscription {
         *budget -= *cost;
         let mut sample = sample.clone();
         sample.generation = self.generation;
-        self.sent = sample.revision;
+        self.before = std::mem::replace(&mut self.sent, sample.revision);
         changes.push(Change::Machine(Box::new(sample)));
     }
 
-    fn current<'a>(&self, monitor: &'a Monitor, revision: u64) -> Result<&'a Busy, &'static str> {
-        if self.generation == 0 || revision == 0 || self.sent != revision || self.reply.is_some() {
+    /// The reading a press was made on and the newest, where this window can have pressed on
+    /// it: the last it was sent, or the one before, whose press crossed the last on its way.
+    /// What was pressed is then compared in both, not all there is on the page.
+    fn current<'a>(
+        &self,
+        monitor: &'a Monitor,
+        revision: u64,
+    ) -> Result<(&'a Busy, &'a Busy), &'static str> {
+        if self.generation == 0
+            || revision == 0
+            || ![self.sent, self.before].contains(&revision)
+            || self.reply.is_some()
+        {
             return Err(CHANGED);
         }
-        monitor
-            .latest
-            .as_ref()
-            .filter(|(sample, _)| sample.revision == revision)
-            .and_then(|(sample, _)| sample.reading.as_ref().ok())
+        (monitor.reading(revision))
+            .zip(monitor.now())
             .ok_or(CHANGED)
     }
 
@@ -266,12 +302,11 @@ impl Subscription {
                 self.reset();
             }
             Press::Go { revision, session } => {
-                let busy = self.current(monitor, revision)?;
-                busy.workspaces
-                    .iter()
-                    .flat_map(|w| &w.sessions)
-                    .nth(session as usize)
-                    .ok_or(CHANGED)?;
+                let (seen, now) = self.current(monitor, revision)?;
+                let pressed = sessions(seen).nth(session as usize).ok_or(CHANGED)?;
+                if !sessions(now).any(|here| here == pressed) {
+                    return Err(CHANGED);
+                }
                 self.reply = Some(Notice::Go {
                     generation,
                     revision,
@@ -279,8 +314,11 @@ impl Subscription {
                 });
             }
             Press::Ask { revision, id } => {
-                self.current(monitor, revision)?;
+                let (seen, _) = self.current(monitor, revision)?;
                 let offer = monitor.offered(id).ok_or(CHANGED)?;
+                if Offer::of(seen, id).as_ref() != Some(&offer) {
+                    return Err(CHANGED);
+                }
                 monitor.next_question += 1;
                 let question = monitor.next_question;
                 self.question = Some((question, offer));
@@ -337,4 +375,9 @@ impl Subscription {
         }
         Ok(())
     }
+}
+
+/// Each session of a reading, in the order its rows are in, by what tells it from any other.
+fn sessions(busy: &Busy) -> impl Iterator<Item = (&PathBuf, &PathBuf)> {
+    (busy.workspaces.iter()).flat_map(|w| w.sessions.iter().map(move |h| (&w.folder, &h.socket)))
 }

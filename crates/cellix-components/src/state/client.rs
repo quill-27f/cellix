@@ -56,7 +56,9 @@ impl Machine {
                     generation,
                     revision,
                     ..
-                } if generation == self.generation && revision == self.revision => {
+                } if generation == self.generation && revision <= self.revision => {
+                    // One to a press that a newer reading crossed still answers it: whoever
+                    // pressed knows which reading that was.
                     self.notice = Some(reply)
                 }
                 _ => {}
