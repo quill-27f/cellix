@@ -9,15 +9,19 @@ use unicode_width::UnicodeWidthStr;
 
 use cellix_render::{Bounds, Grid, Rect, RegionKind, Style, region};
 use cellix_wire::Key;
-use cellix_wire::state::{Lines, Match, ObjectId};
+use cellix_wire::state::{Edited, Lines, Match, ObjectId, Run, Token};
 
 use super::token_colour;
 use super::wrapped::{TAB, Wrapped};
 use crate::code_rows::width_of;
 use crate::diagnostics;
 use crate::look::Look;
+use crate::margin;
 use crate::state::replica::Doc;
 use crate::theme::Theme;
+
+/// Columns below which a pane keeps its margin small, as the frame route's editor does.
+const NARROW: u16 = 60;
 
 /// A place in a document, by line and column in chars.
 pub type Place = (u32, usize);
@@ -327,8 +331,11 @@ impl Pane {
         let Some(id) = self.doc else {
             return;
         };
-        let digits = doc.head.lines.max(1).to_string().len().max(3) as u16;
-        let gutter = digits + 2;
+        // As the frame route's: a column, the number, room for the mark of a changed line,
+        // and a column before the code; a narrow pane keeps less.
+        let (least, room) = if area.w < NARROW { (2, 0) } else { (4, 2) };
+        let digits = doc.head.lines.max(1).to_string().len().max(least) as u16;
+        let gutter = digits + 2 + room;
         self.text_left = area.x + gutter;
         // The last column is the scrollbar's track, as the frame route's editor keeps it, and
         // the code stops a column short of it, clear of its thumb and of the line or edge
@@ -371,6 +378,13 @@ impl Pane {
         };
         // The caret's line, while the pane has the keyboard, as the frame route marks it.
         let current = focused.then_some(view.caret.0);
+        // The brackets the caret touches, and where they're drawn.
+        let pair = if focused {
+            pair_at(doc, view.caret)
+        } else {
+            [None; 2]
+        };
+        let mut paired = Vec::new();
         let selection = view.anchor.filter(|a| *a != view.caret).map(|a| {
             if a < view.caret {
                 (a, view.caret)
@@ -426,15 +440,20 @@ impl Pane {
                 ..theme.gutter
             };
             if start == 0 {
-                // Keep one spare column on both sides when the line
-                // number fills the gutter, without moving the text.
-                let width = digits as usize;
-                let number = if doc.head.lines >= 100 {
-                    format!(" {:>width$} ", line + 1)
-                } else {
-                    format!("{:>width$}  ", line + 1)
-                };
+                let width = usize::from(digits) + 1;
+                let number = format!("{:>width$}", line + 1);
                 grid.put_str(area.x, y, &number, number_style, self.text_left);
+            }
+            // Beside each row of a wrapped line; what went above it, over its first alone.
+            let how = doc.edited(line).and_then(|how| match how {
+                Edited::Added => Some(margin::Edited::Added),
+                Edited::Modified => Some(margin::Edited::Modified),
+                Edited::DeletedAbove if start == 0 => Some(margin::Edited::DeletedAbove),
+                Edited::DeletedAbove | Edited::Unknown => None,
+            });
+            if let Some(how) = how {
+                let x = f32::from(self.text_left) - margin::BEFORE_CODE;
+                margin::draw(grid, look.measure, (x, y), how, (number_style, theme));
             }
             let hits = &mut self.hits[row as usize];
             hits.resize(usize::from(indent), start);
@@ -500,6 +519,12 @@ impl Pane {
                         while runs.next_if(|r| r.end <= at).is_some() {}
                         if let Some(run) = runs.peek().filter(|r| r.start <= at) {
                             s.fg = token_colour(theme, run.token);
+                        }
+                        if pair.contains(&Some((line, at))) && x < right {
+                            paired.push((x, y));
+                            if look.measure.in_cells() && s.bg == line_style.bg {
+                                s.bg = theme.bracket_match();
+                            }
                         }
                         if secondary == Some((here, here)) && focused && keys {
                             s.bg = theme.accent;
@@ -613,6 +638,14 @@ impl Pane {
                 }
             }
         }
+        if !look.measure.in_cells() {
+            // One rounded shape, clear of the row's edges, as on frames.
+            for (x, y) in paired {
+                let shape = Bounds::cells(f32::from(x), f32::from(y) + 0.11, 1.0, 0.78);
+                let tint = (theme.selection, 110);
+                grid.wash(shape, 10, tint, Some(theme.bracket_ring()));
+            }
+        }
         grid.tag_since(
             from,
             RegionKind::ScrollArea {
@@ -636,13 +669,19 @@ impl Pane {
         }
     }
 
+    /// The column its code starts at, as last drawn.
+    pub fn code_column(&self) -> u16 {
+        self.text_left
+    }
+
     pub(super) fn code_area(&self) -> (Rect, u16) {
         (self.area, self.text_left.saturating_sub(self.area.x))
     }
 
-    /// The place in the text at a cell of its area, as last drawn.
+    /// The place in the text at a cell of its area, as last drawn. Beside its line numbers
+    /// that's where the row starts, as on frames.
     pub fn place_at(&self, x: u16, y: u16) -> Option<Place> {
-        if !self.area.contains(x, y) || x < self.text_left || x >= self.text_right {
+        if !self.area.contains(x, y) || x >= self.text_right {
             return None;
         }
         let at = y - self.area.y;
@@ -652,7 +691,7 @@ impl Pane {
             |wrap| wrap.row(wrap.first(view) + u32::from(at)).line,
         );
         let hits = self.hits.get(at as usize)?;
-        let col = usize::from(x - self.text_left);
+        let col = usize::from(x.saturating_sub(self.text_left));
         Some((
             line,
             hits.get(col)
@@ -918,4 +957,51 @@ fn scrollbar(grid: &mut Grid, track: Rect, (lines, top): (u32, u32), theme: &The
         Bounds::inset(track, 0., 0.),
         region::key(("state scrollbar", id)),
     );
+}
+
+/// The bracket the caret touches, just after it or else just before it, and its partner, each
+/// by line and byte. A partner on a line whose colours haven't come isn't known.
+fn pair_at(doc: &Doc, (line, column): (u32, usize)) -> [Option<(u32, u32)>; 2] {
+    let bracket = |run: &Run| match run.token {
+        Token::Bracket(depth) => Some((run.start, depth)),
+        _ => None,
+    };
+    let Some((text, runs)) = doc.line(line).zip(doc.coloured(line)) else {
+        return [None; 2];
+    };
+    let byte = (text.char_indices().nth(column)).map_or(text.len(), |(at, _)| at) as u32;
+    let mut touched = runs.iter().filter_map(bracket);
+    let mut before = None;
+    let found = loop {
+        match touched.next() {
+            Some((at, depth)) if at == byte => break Some((at, depth)),
+            Some((at, depth)) if at + 1 == byte => before = Some((at, depth)),
+            Some((at, _)) if at < byte => {}
+            _ => break before,
+        }
+    };
+    let Some((at, depth)) = found else {
+        return [None; 2];
+    };
+    // Pairs nest, so the partner is the next bracket as deep, on the side it opens to.
+    let same = |run: &Run| bracket(run).filter(|b| b.1 == depth).map(|b| b.0);
+    let opens = matches!(text.as_bytes().get(at as usize), Some(b'(' | b'[' | b'{'));
+    let partner = if opens {
+        (line..doc.head.lines)
+            .map_while(|l| Some((l, doc.coloured(l)?)))
+            .find_map(|(l, runs)| {
+                let after = |b: &u32| l > line || *b > at;
+                runs.iter().filter_map(same).find(after).map(|b| (l, b))
+            })
+    } else {
+        (0..=line)
+            .rev()
+            .map_while(|l| Some((l, doc.coloured(l)?)))
+            .find_map(|(l, runs)| {
+                let earlier = |b: &u32| l < line || *b < at;
+                let mut runs = runs.iter().rev().filter_map(same);
+                runs.find(earlier).map(|b| (l, b))
+            })
+    };
+    [Some((line, at)), partner]
 }

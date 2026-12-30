@@ -817,6 +817,7 @@ mod tests {
             Token::Constant,
             Token::Attribute,
             Token::Heading,
+            Token::Stray,
             Token::Unknown,
         ];
         let bytes = |runs: Vec<Run>| {

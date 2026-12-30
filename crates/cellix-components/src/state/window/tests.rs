@@ -215,7 +215,7 @@ impl Fixture {
             .to_string()
     }
 
-    /// What the window shows on text row `n`, after the line numbers' five columns and
+    /// What the window shows on text row `n`, after its first pane's line numbers and
     /// before the scrollbar's track in the last.
     fn shown(&self, n: u16) -> String {
         let first = self.window.layout().panes.first().map_or(1, |area| area.y);
@@ -224,8 +224,9 @@ impl Fixture {
             .chars()
             .take(usize::from(self.grid.width()) - 1)
             .collect();
+        let code = (self.window.panes.first()).map_or(0, |pane| pane.code_column());
         row.chars()
-            .skip(5)
+            .skip(usize::from(code))
             .collect::<String>()
             .trim_end()
             .to_string()
@@ -487,7 +488,12 @@ fn panes_side_by_side_watch_both_documents() {
     let (left, right) = (layout.panes[0], layout.panes[1]);
     assert_eq!(left.right() + 1, right.x, "a column between");
     assert_eq!(right.right(), 120);
-    assert!(f.row(1).starts_with("  1  alpha"), "{}", f.row(1));
+    assert_eq!(
+        f.window.panes[0].code_column(),
+        4,
+        "a narrow pane's numbers"
+    );
+    assert!(f.row(1).starts_with("  1 alpha"), "{}", f.row(1));
     let right = layout.panes[1];
     f.press(right.x + 6, right.y);
     assert_eq!((f.window.focus, f.window.active()), (1, Some(B)));
@@ -2868,7 +2874,7 @@ fn a_panes_body_is_drawn_in_the_windows_theme() {
             bg: theme.line,
             ..theme.gutter
         };
-        assert_eq!(f.grid.cell(x - 3, y).style, number, "the line number");
+        assert_eq!(f.grid.cell(x - 4, y).style, number, "the line number");
         assert_eq!(
             f.grid.cell(w - 1, y).style.bg,
             theme.line,
@@ -3120,6 +3126,19 @@ fn a_state_programs_first_row_stands_clear_of_the_tabs_line() {
     assert_eq!(painted(&CellMeasure).0, None);
 }
 
+/// A press on a line's number takes the caret to where the line starts, as on frames.
+#[test]
+fn a_press_on_a_line_number_goes_to_where_its_line_starts() {
+    let mut f = fixture("alpha\nbeta\n");
+    f.press(1, 2);
+    assert_eq!(f.window.panes[0].view().caret, (1, 0));
+    let code = f.window.panes[0].code_column();
+    f.press(code + 3, 1);
+    assert_eq!(f.window.panes[0].view().caret, (0, 3));
+    f.press(code - 1, 1);
+    assert_eq!(f.window.panes[0].view().caret, (0, 0));
+}
+
 /// A file indented with tabs keeps its shape, a line stands down each level of indentation,
 /// and a press lands on the character under it.
 #[test]
@@ -3134,15 +3153,20 @@ fn a_state_file_keeps_its_indentation_and_shows_its_levels() {
     });
     f.batch(0, vec![Change::Shell(shell)]);
     f.draw();
-    let row = |f: &Fixture, y| f.grid.row_text(y).chars().skip(5).collect::<String>();
+    let code = f.window.panes[0].code_column();
+    let row = |f: &Fixture, y| {
+        (f.grid.row_text(y).chars())
+            .skip(usize::from(code))
+            .collect::<String>()
+    };
     assert!(row(&f, 1).starts_with("fn a() {"), "{}", f.grid.text());
     assert!(row(&f, 2).starts_with("│   if b {"), "{}", f.grid.text());
     assert!(row(&f, 3).starts_with("│   │   go();"), "{}", f.grid.text());
     assert!(!row(&f, 4).contains('│'), "a blank line has none");
     assert!(row(&f, 5).starts_with("│   ok"), "{}", f.grid.text());
-    f.press(5 + 8, 3);
+    f.press(code + 8, 3);
     assert_eq!(f.window.panes[0].view().caret, (2, 2));
-    f.press(5 + 5, 3);
+    f.press(code + 5, 3);
     assert_eq!(f.window.panes[0].view().caret, (2, 1), "in the second tab");
 }
 
@@ -4070,7 +4094,8 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
             }],
         );
     };
-    let bg = |f: &Fixture, line: u16, column: u16| f.grid.cell(5 + column, 1 + line).style.bg;
+    let code = |f: &Fixture| f.window.panes[0].code_column();
+    let bg = |f: &Fixture, line: u16, column: u16| f.grid.cell(code(f) + column, 1 + line).style.bg;
 
     // A server before 1.33 has no Find.
     f.key(Key::Char('f'), true);
@@ -4090,7 +4115,11 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
     // The bar has the keyboard, so the caret is in its field, and the caret's line in the
     // file stays marked, as on the frame route.
     assert_eq!(bg(&f, 1, 0), f.window.theme.line);
-    assert_ne!(f.grid.cursor, Some((5, 2)), "not at the file's caret");
+    assert_ne!(
+        f.grid.cursor,
+        Some((code(&f), 2)),
+        "not at the file's caret"
+    );
     let asked = f.acts().last().unwrap().serial;
     let bar = f.window.find_area().unwrap();
     assert_eq!(bar.y, 2, "over the pane's top right");
@@ -4123,9 +4152,10 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
             })
             .collect()
     };
+    let at = f32::from(code(&f));
     assert_eq!(
         rings(&mut f),
-        [cellix_render::Bounds::cells(5.0, 3.0, 2.0, 1.0)]
+        [cellix_render::Bounds::cells(at, 3.0, 2.0, 1.0)]
     );
     f.draw();
     assert!(f.grid.paint.iter().all(|p| !matches!(p,
@@ -4185,7 +4215,7 @@ fn find_asks_the_server_and_marks_and_goes_round_its_matches() {
 
     // A press in the text gives the file the keyboard, the bar staying.
     let sent = f.acts().len();
-    f.press(5, 4);
+    f.press(code(&f), 4);
     f.input(Input::Text("x".into()));
     assert!(f.window.finding.as_ref().is_some_and(|f| !f.focused));
     // It asks what completes the word too, at 1.33.
@@ -4611,7 +4641,8 @@ fn typing_a_word_asks_the_server_what_completes_it_and_tab_puts_the_picked_one_i
     assert!(f.window.suggest_area().is_none());
     answer(&mut f, asked, words.clone());
     let area = f.window.suggest_area().unwrap();
-    assert_eq!((area.x, area.y), (8, 4), "the caret is at (8, 2)");
+    let caret = f.window.panes[0].code_column() + 3;
+    assert_eq!((area.x, area.y), (caret, 4), "under the caret");
     let (first, second) = (f.row(area.y), f.row(area.y + 1));
     assert!(
         first.contains("counter") && first.contains("word"),
@@ -6118,7 +6149,7 @@ fn diagnostics_follow_characters_across_wide_glyphs_in_both_themes_and_tiers() {
                     .map(|x| (x, y))
             })
             .expect("wide glyph");
-        assert_eq!(f.grid.cell(x - 3, y).style.fg, theme.warning());
+        assert_eq!(f.grid.cell(x - 4, y).style.fg, theme.warning());
         for col in 0..10 {
             assert_eq!(
                 f.grid.cell(x + col, y).style.underline,

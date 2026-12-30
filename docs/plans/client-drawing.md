@@ -524,3 +524,50 @@ streamed reply during which an earlier tool completes. Then other surfaces join.
 8. An oversized watch and a malformed snapshot are refused within their budgets.
 9. An older peer gets frames at connect; two clients of different minors at once.
 10. Parity with the frame route on the App suite's state route, and a slow-link run.
+
+## 10. Documents as pages (decided 2026-12-31, for 0.42, to-do #486)
+
+Until this lands a state window opens Markdown, LaTeX, tables and notebooks as their source,
+and a PDF as an empty text file. Frames show the page.
+
+**The window lays the page out**, with the code frames use (`rendered.rs`), from the text it
+holds. The server sends what it alone can make: pictures, formulas, diagrams, and a paper's
+or a notebook's facts. Two reasons. Typing is already predicted in the window's own text, so
+a page laid out there changes at the keypress, where rows laid out by the server would wait
+a round trip for every wrap. And the terminal client already lays out comment cards this way
+(`card_page.rs`), so it has the code.
+
+| Server | Window | Shared code |
+| --- | --- | --- |
+| Text, revisions, undo, saves, decoding, typesetting, the paper's facts, kernels | Rows, wrapping, caret, selection, scrolling, the open formula | Layout, movement, the painter |
+
+- A page is laid out from its first line, because list numbers, footnotes and front matter
+  depend on what came before. The window asks for the text from line 0 to its view and a
+  margin past it. Up to 256 KiB is a page (a first guess, to be measured); past that it stays
+  source until blocks can be started from the middle.
+- A figure is asked for by its place in the text at a revision, never by a path. Decoding and
+  typesetting stay on the server: project files aren't trusted. A comment card with a formula
+  is typeset in the client today, and moves to the same lookup.
+- Places are kept as line and column. Layout counts characters and the wire counts bytes, so
+  one tested converter stands between them.
+- Someone else's edit moves the caret and the blocks it touches. The view stays on a source
+  line, so a figure that arrives late doesn't move the words being read.
+
+In order, each merged and verified alone:
+
+1. A page can be read: the painter comes out of `Editor`, `state/window/page.rs` draws with it.
+2. It can be edited: caret, selection, lists, checkboxes, table cells.
+3. Blocks are kept between edits, so a long page stays quick.
+4. Figures and formulas from the server.
+5. CSV and TSV.
+6. Images and PDF tabs. These share nothing with 1 to 3 and can go beside them.
+7. Long documents from the middle.
+8. Papers: numbers, citations and references. Until then `.tex` stays source, since a wrong
+   citation number is worse than none.
+9. Notebooks with their saved outputs, then running cells.
+10. Comments, Find, tracked changes and spelling on a page.
+11. Desktop. It links neither the layout nor the grammars, so it needs them in a light crate.
+    Desktop stays on frames until then: the route is chosen when it connects.
+
+To measure before step 3: how long a layout takes by a document's size. Over about 8 ms a
+keypress with step 3 in place would reopen this decision.

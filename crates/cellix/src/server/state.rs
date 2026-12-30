@@ -10,9 +10,9 @@ use std::time::Instant;
 use cellix_core::Buffer;
 use cellix_core::pattern::{Options, char_ranges};
 use cellix_wire::state::{
-    Act, Action, COMPASS, Change, Chunk, Delta, Head, Lines, Match, Object, ObjectId, Outcome,
-    ProblemMark, Refused, Reply, Run, SETTINGS, SETUP, SHELL, Shell, Snapshot, Start, Suggestion,
-    SuggestionKind, Token, VERSION, Watch, Words, break_ends,
+    Act, Action, COMPASS, Change, Chunk, Delta, Edited, EditedLines, Head, Lines, Match, Object,
+    ObjectId, Outcome, ProblemMark, Refused, Reply, Run, SETTINGS, SETUP, SHELL, Shell, Snapshot,
+    Start, Suggestion, SuggestionKind, Token, VERSION, Watch, Words, break_ends,
 };
 
 use super::state_comments::CommentsLink;
@@ -91,6 +91,8 @@ struct Watched {
     /// moved with the lines across a splice as its replica moves them.
     coloured: Option<(u64, BTreeMap<u32, u64>)>,
     diagnostics: Option<(u64, Vec<ProblemMark>)>,
+    /// The changed lines it holds, and the revision they're of (1.107).
+    edited: Option<(u64, Vec<EditedLines>)>,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
 }
@@ -170,6 +172,8 @@ pub(super) struct Link {
     /// Its client reads the workspace's problems in the shell (1.42).
     pub problems: bool,
     diagnostics: bool,
+    /// Its client marks changed lines and colours brackets (1.107).
+    margin: bool,
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
@@ -483,13 +487,13 @@ fn refuse(
 /// The colours of the lines a client watches that it wasn't sent at revision `now`: each
 /// line's runs of the highlighter's spans, by byte within the line, for the lines whose
 /// spans are known. A line with none is sent too, so a window lets go of colours its text no
-/// longer has.
+/// longer has. With `brackets`, each bracket is a run of its own among them.
 fn colours(
     app: &App,
     id: ObjectId,
     buffer: &Buffer,
     watched: &mut Watched,
-    now: u64,
+    (now, brackets): (u64, bool),
 ) -> Vec<(u32, Vec<Run>)> {
     let rope = buffer.rope();
     let total = rope.len_lines() as u32;
@@ -500,25 +504,99 @@ fn colours(
     let owed = |line: u32| (watched.need.iter()).any(|n| n.start <= line && line < n.end);
     let mut out = Vec::new();
     let mut spans = Vec::new();
+    let mut pairs = Vec::new();
+    let plain = brackets && app.state_plain(id);
     for range in &watched.interest {
         for line in range.start.min(total)..range.end.min(total) {
             spans.clear();
             // A window keeps colours only of lines it holds.
-            if owed(line) || !app.state_line_spans(id, line as usize, &mut spans) {
+            if owed(line) || !(app.state_line_spans(id, line as usize, &mut spans) || plain) {
                 continue;
             }
             let from = rope.line_to_byte(line as usize);
-            let runs = (spans.iter())
+            let mut runs: Vec<Run> = (spans.iter())
                 .map(|s| Run {
                     start: (s.start - from) as u32,
                     end: (s.end - from) as u32,
                     token: token(s.token),
                 })
                 .collect();
+            if brackets {
+                pairs.clear();
+                app.state_line_brackets(id, line as usize, &mut pairs);
+                runs = with_brackets(&runs, &pairs, from);
+            }
+            if plain && runs.is_empty() && !held.contains_key(&line) {
+                continue;
+            }
             let hash = hash_of(&runs);
             if held.insert(line, hash) != Some(hash) {
                 out.push((line, runs));
             }
+        }
+    }
+    out
+}
+
+/// A line's `runs` with each bracket of `pairs`, by its byte in the document, a run of its
+/// own, over whatever it stands in; the line starts at byte `from`.
+fn with_brackets(runs: &[Run], pairs: &[(usize, Option<usize>)], from: usize) -> Vec<Run> {
+    let mut brackets = (pairs.iter())
+        .map(|(at, depth)| {
+            let start = (at - from) as u32;
+            Run {
+                start,
+                end: start + 1,
+                token: depth.map_or(Token::Stray, |d| {
+                    Token::Bracket(d.min(usize::from(u16::MAX)) as u16)
+                }),
+            }
+        })
+        .peekable();
+    let mut out = Vec::with_capacity(runs.len() + pairs.len());
+    for run in runs {
+        let mut rest = *run;
+        while let Some(bracket) = brackets.next_if(|b| b.start < run.end) {
+            if rest.start < bracket.start {
+                out.push(Run {
+                    end: bracket.start,
+                    ..rest
+                });
+            }
+            rest.start = rest.start.max(bracket.end);
+            out.push(bracket);
+        }
+        if rest.start < rest.end {
+            out.push(rest);
+        }
+    }
+    out.extend(brackets);
+    out
+}
+
+/// The lines a client watches that differ from the last commit, those next to each other
+/// that differ in one way as one.
+fn edited_lines(app: &App, id: ObjectId, watched: &Watched) -> Vec<EditedLines> {
+    let lines: std::collections::BTreeSet<u32> = (watched.interest.iter())
+        .flat_map(|r| r.start.min(watched.lines)..r.end.min(watched.lines))
+        .collect();
+    let mut out: Vec<EditedLines> = Vec::new();
+    for line in lines {
+        let Some(change) = app.state_line_change(id, line as usize) else {
+            continue;
+        };
+        let how = match change {
+            cellix_review::LineChange::Added => Edited::Added,
+            cellix_review::LineChange::Modified => Edited::Modified,
+            cellix_review::LineChange::DeletedAbove => Edited::DeletedAbove,
+        };
+        match out.last_mut() {
+            Some(last) if last.how == how && last.first + last.lines == line => last.lines += 1,
+            _ => out.push(EditedLines {
+                first: line,
+                lines: 1,
+                how,
+            }),
         }
     }
     out
@@ -613,6 +691,7 @@ impl Link {
         new.bindings = minor >= cellix_wire::state::BINDINGS_MINOR;
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.diagnostics = minor >= cellix_wire::state::DIAGNOSTICS_MINOR;
+        new.margin = minor >= cellix_wire::state::MARGIN_SINCE;
         new.multiple = (minor >= cellix_wire::state::CARETS_SINCE).then(carets::Multiple::default);
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
@@ -693,6 +772,7 @@ impl Link {
             bindings: false,
             problems: false,
             diagnostics: false,
+            margin: false,
             step_problem: false,
             multiple: None,
             project: None,
@@ -795,6 +875,7 @@ impl Link {
                     lines: buffer.rope().len_lines() as u32,
                     coloured: None,
                     diagnostics: None,
+                    edited: None,
                     search: None,
                 },
             );
@@ -861,6 +942,7 @@ impl Link {
             watched.lines = buffer.rope().len_lines() as u32;
             watched.coloured = None;
             watched.diagnostics = None;
+            watched.edited = None;
             watched.need.clear();
             // A snapshot carries no matches: they go in the batch after it.
             if let Some(search) = &mut watched.search {
@@ -958,6 +1040,7 @@ impl Link {
             lines: 0,
             coloured: None,
             diagnostics: None,
+            edited: None,
             search: None,
         });
         if watch.generation < entry.generation {
@@ -1375,7 +1458,7 @@ impl Link {
             );
             // After the text, so they're of the revision the window holds by then.
             if self.colours {
-                let lines = colours(app, *id, buffer, watched, now);
+                let lines = colours(app, *id, buffer, watched, (now, self.margin));
                 if !lines.is_empty() {
                     changes.push(Change::Colours {
                         id: *id,
@@ -1399,6 +1482,22 @@ impl Link {
                         id: *id,
                         revision: now,
                         marks,
+                    });
+                }
+            }
+            // A commit changes them with no edit, so they're compared each time.
+            if self.margin {
+                let lines = edited_lines(app, *id, watched);
+                let changed = match &watched.edited {
+                    Some((revision, sent)) => *revision != now || *sent != lines,
+                    None => !lines.is_empty(),
+                };
+                if changed {
+                    watched.edited = (!lines.is_empty()).then(|| (now, lines.clone()));
+                    changes.push(Change::Edited {
+                        id: *id,
+                        revision: now,
+                        lines,
                     });
                 }
             }
