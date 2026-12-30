@@ -792,6 +792,9 @@ impl Link {
 
     /// The shell as this client reads it: no programs before 1.30.
     fn shell_of(&self, app: &App, mut shell: Shell) -> Shell {
+        if self.source.is_none() {
+            shell.changed_files = 0;
+        }
         if self.start_menu {
             shell.disabled_starters = app.disabled_starters();
         }

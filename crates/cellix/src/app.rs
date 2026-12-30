@@ -34359,10 +34359,14 @@ impl App {
         );
     }
 
-    /// How many files differ from HEAD, for the badge on the rail.
+    /// The badge stops at two digits. Stop counting there too, since the
+    /// shell checks this even when the sidebar is hidden.
     fn changed_count(&self) -> usize {
         let files = self.explorer.status.values();
-        files.filter(|status| **status != DIRECTORY_MARK).count()
+        files
+            .filter(|status| **status != DIRECTORY_MARK)
+            .take(99)
+            .count()
     }
 
     fn draw_activity(&self, grid: &mut Grid) {

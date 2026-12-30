@@ -7322,7 +7322,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   scroll position and folds. Each confirmation belongs to the window that
   asked. Conflict cards use complete blocks of the document's held lines.
   A choice names the document revision and starting line and makes one undo
-  step. Earlier state windows still open Review from the Git icon.
+  step. The Git badge counts changed files up to 99 even with the panel
+  closed. Earlier state windows still open Review from the Git icon.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the
