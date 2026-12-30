@@ -6,7 +6,7 @@ use cellix_core::{Rope, Selection, Selections};
 use cellix_input::{Command, Direction};
 use cellix_wire::state::Lines;
 
-use super::super::{Doc, DocView, Place};
+use super::super::{Doc, DocView, Place, typing};
 use crate::field::motion;
 
 const MOST_BYTES: usize = 4 << 20;
@@ -100,7 +100,13 @@ impl Trial {
         Ok(())
     }
 
-    fn run(&mut self, commands: &[Command], register: &str, eol: &str) -> Result<(), Edge> {
+    fn run(
+        &mut self,
+        commands: &[Command],
+        register: &str,
+        eol: &str,
+        pairs: bool,
+    ) -> Result<(), Edge> {
         use Command::*;
         for &command in commands {
             let s = self.selections.primary();
@@ -149,6 +155,23 @@ impl Trial {
                     }
                     self.replace(register)?;
                 }
+                // r runs Type after deleting, with the same automatic pairs
+                // and step over a closer as an ordinary keystroke.
+                Type(c) if pairs => {
+                    let after = self.rope.get_char(s.head);
+                    let before = s.head.checked_sub(1).and_then(|i| self.rope.get_char(i));
+                    if typing::CLOSING.contains(&c) && after == Some(c) {
+                        self.step(Direction::Right, false)?;
+                    } else if let Some(close) = typing::closing(c)
+                        && !after.is_some_and(cellix_core::is_word)
+                        && (c != close || !before.is_some_and(cellix_core::is_word))
+                    {
+                        self.replace(&format!("{c}{close}"))?;
+                        self.step(Direction::Left, false)?;
+                    } else {
+                        self.replace(&c.to_string())?;
+                    }
+                }
                 Type(c) => self.replace(&c.to_string())?,
                 Newline => {
                     // o and O only ever split at the end or column zero.
@@ -158,11 +181,7 @@ impl Trial {
                         .take_while(|c| matches!(c, ' ' | '\t'))
                         .collect();
                     let opens = s.head > 0 && matches!(self.rope.char(s.head - 1), '{' | '(' | '[');
-                    let extra = if opens {
-                        super::super::typing::INDENT
-                    } else {
-                        ""
-                    };
+                    let extra = if opens { typing::INDENT } else { "" };
                     self.replace(&format!("{eol}{indent}{extra}"))?;
                 }
                 _ => unreachable!("only built-in Vim editing commands"),
@@ -202,6 +221,7 @@ pub(super) fn plan(
     goal: Option<usize>,
     commands: &[Command],
     register: &str,
+    pairs: bool,
 ) -> Result<Plan, Need> {
     let head = view.caret;
     let anchor = view.anchor.unwrap_or(head);
@@ -241,7 +261,7 @@ pub(super) fn plan(
             first: lo == 0,
             last: hi == last,
         };
-        match trial.run(commands, register, doc.line_end()) {
+        match trial.run(commands, register, doc.line_end(), pairs) {
             Ok(()) => return Ok(trial.finish(lo, start, end)),
             Err(Edge::Before) => lo = lo.saturating_sub(span),
             Err(Edge::After(n)) => hi = last.min(hi.saturating_add(span.max(n as u32))),

@@ -4,7 +4,7 @@
 mod plan;
 
 use cellix_input::{Command, Direction, Vim, VimAction, VimMode};
-use cellix_wire::state::{Lines, ObjectId, VIM_SINCE};
+use cellix_wire::state::{Action, CaretStep, CaretsFrom, Lines, ObjectId, VIM_SINCE};
 use cellix_wire::{ClientMsg, Input, WireCommand, key_event};
 
 use super::{Out, Window};
@@ -258,6 +258,17 @@ impl Window {
                 line.saturating_add(2),
             )));
         };
+        // A tracked change is placed by the workspace, including the
+        // markup. Wait for its caret before starting the next motion.
+        if self.tracking(replica)
+            && self
+                .multiple
+                .as_ref()
+                .is_some_and(|m| m.serial > replica.through)
+        {
+            self.blocked = true;
+            return Ok(Vec::new());
+        }
         // gg, G and :number don't need the intervening text.
         let last = doc.head.lines.saturating_sub(1);
         let jump = match commands {
@@ -281,12 +292,43 @@ impl Window {
             self.panes[self.focus].show_caret();
             return Ok(Vec::new());
         }
-        let plan = plan::plan(&doc, view, self.vim.goal, commands, &self.vim.register)?;
+        let page = replica
+            .shell
+            .tabs
+            .iter()
+            .find(|t| t.id == id)
+            .is_some_and(|t| cellix_core::opens_as_page(std::path::Path::new(&t.path)));
+        let plan = plan::plan(
+            &doc,
+            view,
+            self.vim.goal,
+            commands,
+            &self.vim.register,
+            !page,
+        )?;
         let mut out = Vec::new();
-        if let Some(edit) = plan.edit {
-            out = self.edit(replica, false, |_, _, _| Some(edit));
-            if self.blocked {
-                return Ok(out);
+        if let Some((at, end, insert)) = plan.edit {
+            if self.tracking(replica) {
+                // Use the ordinary Track Changes path with the complete range.
+                // A raw edit would be refused, and could never be a suggestion.
+                let from = CaretsFrom::Selection {
+                    anchor: at,
+                    head: end,
+                };
+                out = self.act_on(
+                    replica,
+                    id,
+                    Action::Carets {
+                        from,
+                        step: CaretStep::Insert(insert),
+                    },
+                );
+                self.expect_carets(id);
+            } else {
+                out = self.edit(replica, false, |_, _, _| Some((at, end, insert)));
+                if self.blocked {
+                    return Ok(out);
+                }
             }
         }
         if let Some(text) = plan.copy {

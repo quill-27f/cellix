@@ -447,3 +447,39 @@ fn vim_large_counts_and_refused_lines_never_shorten_a_change() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(buffer_text(&core, "notes.txt").len(), original.len() - 1);
 }
+
+#[test]
+fn vim_deletes_in_a_tracked_document_are_suggestions() {
+    let (_dir, mut core) = core_with(&[("notes.md", "one two\n")]);
+    let mut a = StateClient::attach(&mut core, (130, 25));
+    vim(&mut a, true);
+    settle(&mut core, &mut [&mut a]);
+    let state = &mut a.state;
+    let out = state
+        .window
+        .command(
+            &mut state.replica,
+            cellix_input::Command::ToggleTracking,
+            &cellix_render::CellMeasure,
+        )
+        .unwrap();
+    a.out(out);
+    settle(&mut core, &mut [&mut a]);
+    a.typed("wdiw");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(a.copied.last().unwrap(), "two");
+    assert_eq!(buffer_text(&core, "notes.md"), "one {--two--}\n");
+    assert!(a.replies.is_empty(), "{:?}", a.replies);
+}
+
+#[test]
+fn vim_replace_honours_the_files_pairs_in_one_step() {
+    let (_dir, mut core, mut a) = opened("x y\n");
+    a.typed("r(");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "() y\n");
+    assert_eq!(caret(&a), (0, 0));
+    a.typed("u");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "x y\n");
+}
