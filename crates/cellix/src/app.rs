@@ -65403,11 +65403,48 @@ def held():
         (dir, app)
     }
 
+    // The state window owns its panel geometry, draft and status.
+    fn source_area(app: &App) -> Rect {
+        app.route
+            .window(|w| w.layout().tree.unwrap())
+            .unwrap_or_else(|| app.sidebar_area().unwrap())
+    }
+
+    fn source_draft(app: &App) -> (String, bool) {
+        app.route
+            .window(|w| {
+                let (text, focus) = w.source_message();
+                (text.to_owned(), focus)
+            })
+            .unwrap_or_else(|| (app.source.message.text().to_owned(), app.source.focused))
+    }
+
+    fn source_status(app: &App) -> String {
+        app.route
+            .window(|w| w.said.clone().unwrap_or_default())
+            .unwrap_or_else(|| app.message.borrow().to_string())
+    }
+
+    fn write_source_message(app: &mut App, text: &str) {
+        let area = source_area(app);
+        let _ = screen(app);
+        click(app, area.x + 4, area.y + 3);
+        typed(app, text);
+    }
+
+    fn shown_review(app: &App) -> &Review {
+        if app.route.enabled() {
+            app.view.state_review.as_ref().unwrap()
+        } else {
+            app.review.as_ref().unwrap()
+        }
+    }
+
     /// Clicks a mark on a file's row.
     fn press_on_row(app: &mut App, name: &str, from_right: u16) {
-        let area = app.sidebar_area().unwrap();
+        let area = source_area(app);
         let (_, y) = find(&screen(app), name);
-        app.handle(mouse(MouseKind::Left, area.right() - from_right, y));
+        click(app, area.right() - from_right, y);
     }
 
     fn staged_files(dir: &Path) -> String {
@@ -65656,7 +65693,7 @@ def held():
         let (_dir, app) = source_app();
         let grid = screen(&app);
         let changes = look(&grid, "CHANGES");
-        let side = app.sidebar_area().unwrap();
+        let side = source_area(&app);
         // One column in from the panel's title, wherever it is.
         let inset = |grid: &Grid, title: &str, heading: &str| {
             find(grid, heading).0 as i32 - find(grid, title).0 as i32
@@ -65678,7 +65715,9 @@ def held():
                 "{bounds:?}"
             );
         }
+        // The reference is Agent Context's frame. That panel has no state route yet.
         let (_dir, mut app, _project) = context_app();
+        app.route.set(false);
         let rail = app.activity_area();
         app.handle(mouse(MouseKind::Left, rail.x, app.rail_row(4, rail)));
         waits_for(&mut app, |app| app.context.loaded);
@@ -65701,7 +65740,7 @@ def held():
         let heading =
             |grid: &Grid| (0..grid.height()).find(|y| grid.row_text(*y).contains("CHANGES"));
         let before = heading(&grid).expect("the list's heading");
-        let side = app.sidebar_area().unwrap();
+        let side = source_area(&app);
         for _ in 0..3 {
             app.handle(mouse(MouseKind::ScrollDown, side.x + 4, side.y + 12));
         }
@@ -65754,7 +65793,7 @@ def held():
         let row: String = grid
             .row_text(y)
             .chars()
-            .take(usize::from(app.sidebar_area().unwrap().right()))
+            .take(usize::from(source_area(&app).right()))
             .collect();
         assert!(
             row.contains('…') && row.contains("figures") && row.trim_end().ends_with('U'),
@@ -65782,9 +65821,7 @@ def held():
     fn a_message_commits_what_is_staged() {
         let (dir, mut app) = source_app();
         press_on_row(&mut app, "kept.txt", crate::source::STAGE_FROM_RIGHT);
-        let area = app.sidebar_area().unwrap();
-        app.handle(mouse(MouseKind::Left, area.x + 4, area.y + 3));
-        typed(&mut app, "Change the words");
+        write_source_message(&mut app, "Change the words");
         enter(&mut app);
         let log = std::process::Command::new("git")
             .args([
@@ -65800,7 +65837,7 @@ def held():
             String::from_utf8_lossy(&log.stdout).trim(),
             "Change the words"
         );
-        assert!(app.source.message.is_empty());
+        assert!(source_draft(&app).0.is_empty());
         let text = screen(&app).text();
         assert!(
             text.contains("fresh.txt") && !text.contains("STAGED"),
@@ -65813,9 +65850,8 @@ def held():
     #[test]
     fn a_commit_message_is_written_as_any_text_box_is() {
         let (_dir, mut app) = source_app();
-        let area = app.sidebar_area().unwrap();
-        app.handle(mouse(MouseKind::Left, area.x + 4, area.y + 3));
-        assert!(app.source.focused);
+        write_source_message(&mut app, "");
+        assert!(source_draft(&app).1);
         let with = |app: &mut App, key: Key, mods: Mods| {
             app.handle(Event::Key(KeyEvent { key, mods }));
         };
@@ -65837,11 +65873,11 @@ def held():
         with(&mut app, Key::Backspace, alt);
         with(&mut app, Key::Char('w'), ctrl);
         typed(&mut app, "store");
-        assert_eq!(app.source.message, "Fix the store");
+        assert_eq!(source_draft(&app).0, "Fix the store");
         // Option+Left, and typing goes in where the caret is, which is drawn there.
         with(&mut app, Key::Left, alt);
         typed(&mut app, "whole ");
-        assert_eq!(app.source.message, "Fix the whole store");
+        assert_eq!(source_draft(&app).0, "Fix the whole store");
         let grid = screen(&app);
         let (x, y) = find(&grid, "Fix the whole store");
         assert_eq!(grid.cursor, Some((x + 14, y)), "before \"store\"");
@@ -65856,23 +65892,23 @@ def held():
         key(&mut app, Key::Backspace);
         with(&mut app, Key::Enter, shift);
         typed(&mut app, "Why");
-        assert_eq!(app.source.message, "fix the whole store\nWhy");
+        assert_eq!(source_draft(&app).0, "fix the whole store\nWhy");
         assert_eq!(screen(&app).cursor, Some((x + 3, y + 1)));
         // A press on a letter puts the caret there, on the row pressed.
         app.handle(mouse(MouseKind::Left, x + 4, y));
         typed(&mut app, "all ");
-        assert_eq!(app.source.message, "fix all the whole store\nWhy");
+        assert_eq!(source_draft(&app).0, "fix all the whole store\nWhy");
         app.handle(Event::Paste("so ".into()));
-        assert_eq!(app.source.message, "fix all so the whole store\nWhy");
+        assert_eq!(source_draft(&app).0, "fix all so the whole store\nWhy");
     }
 
     #[test]
     fn with_nothing_staged_commit_takes_everything() {
         let (_dir, mut app) = source_app();
         assert!(screen(&app).text().contains("Commit All"));
-        app.source.message = "All of it".into();
+        write_source_message(&mut app, "All of it");
         let (x, y) = find(&screen(&app), "Commit All");
-        app.handle(mouse(MouseKind::Left, x, y));
+        click(&mut app, x, y);
         assert!(screen(&app).text().contains("No changes"));
     }
 
@@ -65880,9 +65916,9 @@ def held():
     fn a_commit_with_no_message_asks_for_one() {
         let (_dir, mut app) = source_app();
         let (x, y) = find(&screen(&app), "Commit All");
-        app.handle(mouse(MouseKind::Left, x, y));
+        click(&mut app, x, y);
         assert!(screen(&app).text().contains("Write a message first"));
-        assert!(app.source.focused);
+        assert!(source_draft(&app).1);
     }
 
     /// Commit All stages what Source Control listed, each file as it was when listed: a file an
@@ -65891,10 +65927,10 @@ def held():
     #[test]
     fn commit_all_takes_each_file_as_listed_or_nothing() {
         let (dir, mut app) = source_app();
-        app.source.message = "All of it".into();
+        write_source_message(&mut app, "All of it");
         fs::write(dir.path().join("kept.txt"), "three\n").unwrap();
         let (x, y) = find(&screen(&app), "Commit All");
-        app.handle(mouse(MouseKind::Left, x, y));
+        click(&mut app, x, y);
         assert_eq!(commits(dir.path()), "1", "nothing is committed");
         assert_eq!(
             staged_files(dir.path()).trim(),
@@ -65906,9 +65942,9 @@ def held():
             text.contains("kept.txt changed since Source Control listed it"),
             "{text}"
         );
-        assert_eq!(app.source.message, "All of it", "the message is kept");
+        assert_eq!(source_draft(&app).0, "All of it", "the message is kept");
         let (x, y) = find(&screen(&app), "Commit All");
-        app.handle(mouse(MouseKind::Left, x, y));
+        click(&mut app, x, y);
         assert_eq!(commits(dir.path()), "2", "listed again, it goes");
     }
 
@@ -65919,9 +65955,7 @@ def held():
         let (dir, mut app) = source_app();
         press_on_row(&mut app, "kept.txt", crate::source::STAGE_FROM_RIGHT);
         assert_eq!(staged_files(dir.path()).trim(), "kept.txt");
-        let area = app.sidebar_area().unwrap();
-        app.handle(mouse(MouseKind::Left, area.x + 4, area.y + 3));
-        typed(&mut app, "Just kept");
+        write_source_message(&mut app, "Just kept");
         // An agent stages beside it, once the app's reads are done so none holds git's lock.
         waits_for(&mut app, |app| !app.source.is_reading());
         settle_disk(&mut app);
@@ -65933,7 +65967,30 @@ def held():
             text.contains("What's staged changed since Source Control listed it"),
             "{text}"
         );
-        assert_eq!(app.source.message, "Just kept");
+        assert_eq!(source_draft(&app).0, "Just kept");
+    }
+
+    #[test]
+    fn source_review_commit_checks_the_index_again_and_keeps_a_refused_draft() {
+        let (dir, mut app) = source_app();
+        press_on_row(&mut app, "kept.txt", crate::source::STAGE_FROM_RIGHT);
+        app.run(Command::OpenDiff);
+        settle_disk(&mut app);
+        let _ = screen(&app);
+        app.run(Command::Commit);
+        assert!(screen(&app).text().contains("Commit message"));
+        typed(&mut app, "Review the words");
+        git(dir.path(), &["add", "fresh.txt"]);
+        enter(&mut app);
+        assert_eq!(commits(dir.path()), "1");
+        let text = screen(&app).text();
+        assert!(text.contains("changed since Review showed it"), "{text}");
+        settle_disk(&mut app);
+        let _ = screen(&app);
+        app.run(Command::Commit);
+        assert!(screen(&app).text().contains("Review the words"));
+        enter(&mut app);
+        assert_eq!(commits(dir.path()), "2");
     }
 
     /// Mid-merge with conflicts git can't write what's staged: Review's Commit says why, as
@@ -65970,9 +66027,7 @@ def held():
         // That a merge is under way comes with the read off the main thread.
         waits_for(&mut app, |app| app.source.underway.is_some());
         let why = "Can't commit while kept.txt has conflicts: resolve them first";
-        let area = app.sidebar_area().unwrap();
-        app.handle(mouse(MouseKind::Left, area.x + 4, area.y + 3));
-        typed(&mut app, "Merge");
+        write_source_message(&mut app, "Merge");
         enter(&mut app);
         let text = screen(&app).text();
         assert!(
@@ -65983,7 +66038,8 @@ def held():
         settle_disk(&mut app);
         app.run(Command::Commit);
         assert!(
-            matches!(app.view.overlay, Overlay::None),
+            matches!(app.view.overlay, Overlay::None)
+                && !screen(&app).text().contains("Commit message"),
             "nothing asked: {}",
             screen(&app).text()
         );
@@ -66002,7 +66058,11 @@ def held():
         settle_disk(&mut app);
         app.run(Command::Commit);
         assert!(
-            matches!(app.view.overlay, Overlay::Prompt(_)),
+            if app.route.enabled() {
+                screen(&app).text().contains("Commit message")
+            } else {
+                matches!(app.view.overlay, Overlay::Prompt(_))
+            },
             "asked for a message: {}",
             screen(&app).text()
         );
@@ -66071,11 +66131,12 @@ def held():
             carried: false,
         };
         for entry in [lost('?', '?'), lost('M', ' '), lost('U', 'U')] {
+            app.source.version += 1;
             app.source.entries = vec![entry];
             app.source.settled = vec![PathBuf::from("lost\u{fffd}")];
             assert!(screen(&app).text().contains("lost\u{fffd}"));
             assert!(app.source.unstaged().is_empty() && app.source.unstageable().is_empty());
-            let area = app.sidebar_area().unwrap();
+            let area = source_area(&app);
             let (_, y) = find(&screen(&app), "lost\u{fffd}");
             for x in area.x + 1..area.right() - 1 {
                 let hit = app.source.hit(area, (x, y), &*app.view.measure);
@@ -66088,7 +66149,7 @@ def held():
                 app.say("");
                 press_on_row(&mut app, "lost\u{fffd}", from);
                 assert_eq!(
-                    &*app.message.borrow(),
+                    source_status(&app),
                     "Cellix can't handle this name; use git"
                 );
                 assert!(matches!(app.view.overlay, Overlay::None));
@@ -66126,7 +66187,7 @@ def held():
         fs::write(root.join("kept.txt/notes"), "mine\n").unwrap();
         let staged = git_says(root, &["ls-files", "-s"]);
         app.press_button("Discard");
-        let said = app.message.borrow().to_string();
+        let said = source_status(&app);
         assert!(
             said.starts_with("Discarded nothing: kept.txt is a folder now"),
             "{said}"
@@ -66140,7 +66201,7 @@ def held():
         let rows = |app: &App| app.source.unstaged().len();
         assert_eq!(rows(&app), 3, "the file gone, its folder's, and fresh.txt");
         press_on_row(&mut app, "kept.txt", crate::source::STAGE_FROM_RIGHT);
-        assert!(app.message.borrow().contains("use Stage All"));
+        assert!(source_status(&app).contains("use Stage All"));
         assert_eq!(git_says(root, &["ls-files", "-s"]), before);
         assert_eq!(notes(), "mine\n");
     }
@@ -66156,7 +66217,7 @@ def held():
         fs::write(root.join("fresh.txt"), "more\n").unwrap();
         let staged = git_says(root, &["ls-files", "-s"]);
         press_on_row(&mut app, "fresh.txt", crate::source::DISCARD_FROM_RIGHT);
-        let said = app.message.borrow().to_string();
+        let said = source_status(&app);
         assert_eq!(said, "fresh.txt changed since it was listed: look again");
         assert!(app.asking.is_none());
         assert_eq!(
@@ -66205,12 +66266,12 @@ def held():
         let text = screen(&app).text();
         assert!(text.contains("from my"), "{text}");
         press_on_row(&mut app, "new[1].txt", crate::source::DISCARD_FROM_RIGHT);
-        let said = app.message.borrow().to_string();
+        let said = source_status(&app);
         let how = "Stage and unstage this rename, then discard each file by itself";
         assert_eq!(said, how);
         assert!(app.asking.is_none());
-        app.source.message = "Rename it".into();
-        app.commit_message();
+        write_source_message(&mut app, "Rename it");
+        enter(&mut app);
         let args = ["show", "--format=%s", "--name-status", "-M", "HEAD"];
         let said = git_says(root, &args);
         assert_eq!(said, "Rename it\n\nR100\tmy old.txt\tnew[1].txt\n");
@@ -66240,13 +66301,21 @@ def held():
         fs::write(root.join(name), "mine\n").unwrap();
         app.run(Command::OpenDiff);
         settle_disk(&mut app);
-        let review = app.review.as_mut().unwrap();
+        waits_for(&mut app, |a| !shown_review(a).is_reading());
+        fn shown_mut(a: &mut App) -> &mut Review {
+            if a.route.enabled() {
+                a.view.state_review.as_mut().unwrap()
+            } else {
+                a.review.as_mut().unwrap()
+            }
+        }
+        let review = shown_mut(&mut app);
         assert_eq!(review.changes.len(), 1);
         let mut lost = review.changes[0].clone();
         lost.carried = false;
         review.changes.insert(0, lost);
         for beside in [1, 0] {
-            app.review.as_mut().unwrap().select(beside);
+            shown_mut(&mut app).select(beside);
             let text = screen(&app).text();
             assert_eq!(text.contains("mine"), beside == 1, "{text}");
             assert_eq!(text.contains("[Keep]"), beside == 1, "{text}");
@@ -66255,21 +66324,25 @@ def held():
             let whole = text.contains("Cellix can't handle this name; use git");
             assert_eq!(whole, beside == 0, "{text}");
             // Nor is the other file read for it.
-            let review = app.review.as_ref().unwrap();
+            let review = shown_review(&app);
             assert_eq!(review.diff.hunks.is_empty(), beside == 0);
         }
-        let review = app.review.as_mut().unwrap();
+        let review = shown_mut(&mut app);
         assert_eq!(review.absolute_path(), None);
         assert_eq!(
             review.accept(0),
             Err("Cellix can't handle this name; use git".into())
         );
-        app.reject(0, None);
+        if app.route.enabled() {
+            assert!(app.state_discard_hunk(0, "").is_err());
+        } else {
+            app.reject(0, None);
+        }
         assert_eq!(fs::read_to_string(root.join(name)).unwrap(), "mine\n");
         assert_eq!(staged_files(root), "");
         // Picked in Source Control, by name, it's the real one.
-        app.review.as_mut().unwrap().show_path(name.into());
-        assert!(!app.review.as_ref().unwrap().is_unnameable());
+        shown_mut(&mut app).show_path(name.into());
+        assert!(!shown_review(&app).is_unnameable());
         listed_again(&mut app);
         assert_eq!(app.source.unstaged(), [PathBuf::from(name)]);
         cellix_review::stage(root, &app.source.unstaged()).unwrap();
@@ -66280,16 +66353,16 @@ def held():
     fn a_click_on_a_file_shows_its_diff_beside_the_panel() {
         let (_dir, mut app) = source_app();
         let (x, y) = find(&screen(&app), "kept.txt");
-        app.handle(mouse(MouseKind::Left, x, y));
+        click(&mut app, x, y);
         let deadline = std::time::Instant::now() + BACKGROUND;
-        while app.review.as_ref().unwrap().is_reading() {
+        while shown_review(&app).is_reading() {
             assert!(std::time::Instant::now() < deadline);
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(app.sidebar_area().is_some(), "the panel stays");
+        assert!(source_area(&app).w > 0, "the panel stays");
         assert_eq!(
-            app.review.as_ref().unwrap().current_path(),
+            shown_review(&app).current_path(),
             Some(Path::new("kept.txt"))
         );
     }
@@ -66304,7 +66377,9 @@ def held():
         let branch = cellix_review::current_branch(dir.path()).unwrap();
         git(dir.path(), &["push", "-q", "-u", "origin", &branch]);
         git(dir.path(), &["commit", "-q", "--allow-empty", "-m", "more"]);
-        app.source.refresh(dir.path());
+        // A read started before creating the remote can have the earlier
+        // HEAD and a later ahead count. Push must see a fresh list.
+        app.source.reread(dir.path());
         let deadline = std::time::Instant::now() + BACKGROUND;
         while app.source.sync_label().as_deref() != Some("Push 1") {
             assert!(std::time::Instant::now() < deadline);
@@ -66312,7 +66387,8 @@ def held():
             app.source.refresh(dir.path());
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        app.sync_remote();
+        let (x, y) = find(&screen(&app), "Push 1");
+        click(&mut app, x, y);
         // The push has its own wait, not what the setup above left of it.
         let deadline = std::time::Instant::now() + BACKGROUND;
         while app.source.busy.is_some() {
@@ -66320,7 +66396,8 @@ def held():
             app.poll();
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        assert!(screen(&app).text().contains("Pushed"));
+        let text = screen(&app).text();
+        assert!(text.contains("Pushed"), "{text}\n{}", source_status(&app));
         assert_eq!(cellix_review::ahead_behind(dir.path()), Some((0, 0)));
     }
 
@@ -70145,10 +70222,16 @@ def held():
     fn hiding_the_panel_gives_a_diff_beside_it_its_own_list_back() {
         let (_dir, mut app) = source_app();
         let (x, y) = find(&screen(&app), "kept.txt");
-        app.handle(mouse(MouseKind::Left, x, y));
-        assert!(app.review.as_ref().unwrap().beside_panel);
+        click(&mut app, x, y);
+        let beside = |app: &App| {
+            let _ = screen(app);
+            app.route
+                .window(|w| w.review.view.beside_panel)
+                .unwrap_or_else(|| app.review.as_ref().unwrap().beside_panel)
+        };
+        assert!(beside(&app));
         app.handle(Event::Key(KeyEvent::ctrl('b')));
-        assert!(!app.review.as_ref().unwrap().beside_panel);
+        assert!(!beside(&app));
     }
 
     /// A data file open on its page.
