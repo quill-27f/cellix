@@ -179,6 +179,7 @@ impl Window {
     }
 
     pub(super) fn show_source(&mut self, replica: &Replica, history: bool) -> Vec<Out> {
+        self.compass.sidebar = false;
         self.tree_hidden = self.source.shown && !self.tree_hidden && !history;
         self.source.shown = true;
         self.project.shown = false;

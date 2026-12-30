@@ -70,6 +70,7 @@ pub enum LinkPick {
     /// Gives a recommendation of the project at `root`, by its id, to one Give's ▾ offered
     /// (1.40).
     Give {
+        revision: u64,
         root: std::path::PathBuf,
         preview: bool,
         id: String,
@@ -361,11 +362,16 @@ impl Window {
             }
             LinkPick::Submenu => Vec::new(),
             LinkPick::Give {
+                revision,
                 root,
                 preview,
                 id,
                 to,
             } => {
+                if revision != self.compass.revision {
+                    self.said = Some("Compass changed. Choose an agent again".into());
+                    return Vec::new();
+                }
                 use cellix_wire::compass::{BriefPress, Press};
                 let press = Press::Brief {
                     root,

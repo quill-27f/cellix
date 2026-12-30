@@ -705,6 +705,21 @@ pub(crate) fn handle(app: &mut App, event: Event) -> Option<Event> {
     through_window(app, event, |route, app, event| route.handle(app, event))
 }
 
+/// All projects chose a workspace, as a terminal client does.
+pub(crate) fn compass_project(app: &mut App, root: &std::path::Path) -> bool {
+    through_window(app, (), |route, app, ()| {
+        route.settle_acting(app);
+        let client = &mut route.client;
+        let out =
+            client
+                .window
+                .open_project_compass(&mut client.replica, root, app.measure().as_ref());
+        route.out(out);
+        route.settle_acting(app);
+    })
+    .is_none()
+}
+
 /// Paths from the window's clipboard keep their line endings. Go
 /// through the same paste target as Desktop, including its focus.
 pub(crate) fn paste_paths(app: &mut App, paths: Vec<String>) -> Option<Vec<String>> {

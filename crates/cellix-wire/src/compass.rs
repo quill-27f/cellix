@@ -12,6 +12,13 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
+/// The first terminal that draws the sidebar and identifies the Compass
+/// batch it acted on.
+pub const SIDEBAR_SINCE: u16 = 107;
+
+/// At most half a regular batch goes to this reading.
+pub const MOST_BYTES: usize = 4 << 20;
+
 /// What a project is: a product ships releases; a research project also has runs and a paper.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1277,6 +1284,9 @@ pub struct Preview {
 /// its views draw, but for figures' pixels.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Shown {
+    /// 1.107: this reading could not fit. No project controls are offered.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub too_large: bool,
     /// The tracked projects as read, in the order they're tracked.
     pub projects: Vec<Project>,
     /// What's tracked, whether read yet or not.
@@ -1491,4 +1501,27 @@ pub enum BriefAct {
     Restore,
     /// Run by the project's approved harness.
     Schedule,
+}
+
+impl Shown {
+    /// Count named MessagePack bytes without building a second copy, stopping
+    /// at the window's allowance. Leave room for the object and change tags.
+    pub fn cost(&self, limit: usize) -> Option<usize> {
+        struct Count(usize);
+        impl std::io::Write for Count {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 = self
+                    .0
+                    .checked_sub(bytes.len())
+                    .ok_or(std::io::ErrorKind::WriteZero)?;
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut left = Count(limit.checked_sub(64)?);
+        rmp_serde::encode::write_named(&mut left, self).ok()?;
+        Some(limit - left.0)
+    }
 }

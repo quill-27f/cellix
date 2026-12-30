@@ -41,6 +41,7 @@ impl Project {
 
 impl Window {
     pub(super) fn show_project(&mut self, replica: &Replica, replace: bool) -> Vec<Out> {
+        self.compass.sidebar = false;
         self.source.shown = false;
         if replica.minor < PROJECT_SEARCH_SINCE {
             self.said = Some("Update the server to search the project".into());

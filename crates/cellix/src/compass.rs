@@ -724,6 +724,7 @@ impl Compass {
             (&a.0.0, since(&a.0.1)).cmp(&(&b.0.0, since(&b.0.1)))
         });
         model::Shown {
+            too_large: false,
             projects: self.projects.clone(),
             tracked: self.tracking.tracked.clone(),
             folders: folders
@@ -760,6 +761,7 @@ impl Compass {
     /// What a state window holds of this Compass: what it's sent, and the figures' pixels.
     pub fn replica(&self, folders: &[&Path]) -> cellix_components::compass::Replica {
         cellix_components::compass::Replica {
+            revision: 0,
             shown: self.shown(folders),
             pictures: (self.pictures.iter())
                 .filter_map(|(path, figure)| {

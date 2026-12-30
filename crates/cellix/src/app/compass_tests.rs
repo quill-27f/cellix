@@ -248,6 +248,53 @@ fn tracked_window(size: (u16, u16)) -> (TempDir, Workspaces) {
     (dir, spaces)
 }
 
+/// The state window owns its sidebar. Track and untrack from what
+/// it paints, leaving the server's view free to show another panel.
+#[test]
+fn the_state_compass_sidebar_tracks_the_project_and_keeps_the_file_beside_it() {
+    let dir = project();
+    let mut app = App::new(dir.path().to_path_buf(), (160, 44));
+    app.route.set(true);
+    app.open(&dir.path().join("docs/PLAN.md")).unwrap();
+    app.run(Command::ShowCompass);
+    let grid = screen(&app);
+    let text = grid.text();
+    for word in [
+        "COMPASS",
+        "It's research",
+        "Track this workspace",
+        "## Scope",
+    ] {
+        assert!(text.contains(word), "{word} in {text}");
+    }
+    assert!(!foot(&grid).contains("Compass"));
+    click(&mut app, place(&grid, "Track this workspace", false));
+    let grid = until(&mut app, "tracked this project", |t| {
+        t.contains("THIS PROJECT")
+    });
+    for word in [
+        "Moving",
+        "Fix the sync retry loop.",
+        "Map",
+        "Plan then and now",
+        "RECENT",
+        "Use SQLite.",
+    ] {
+        assert!(grid.text().contains(word), "{word} in {}", grid.text());
+    }
+    assert!(foot(&grid).contains("Compass"));
+    assert!(!grid.text().contains("All projects"));
+    app.run(Command::CompassUntrack);
+    let grid = screen(&app);
+    assert!(
+        grid.text().contains("Track this workspace") && !foot(&grid).contains("Compass"),
+        "{}",
+        grid.text()
+    );
+    app.run(Command::ShowCompass);
+    assert!(!screen(&app).text().contains("Track this workspace"));
+}
+
 /// Not tracked, the sidebar's view says what Compass is and offers to track the workspace;
 /// a press tracks it, and once it's read the view shows the project, its status, where it
 /// stands and its parts, and the bar at the foot has Compass's item. Stopping tracking from
@@ -860,6 +907,44 @@ fn open_research(app: &mut App) -> Grid {
     let grid = screen(app);
     click(app, place(&grid, "runs done", true));
     screen(app)
+}
+
+#[test]
+fn the_state_research_page_scrolls_over_the_table_and_products_have_no_research_tab() {
+    let dir = research_project();
+    let mut app = App::new(dir.path().to_path_buf(), (170, 70));
+    app.route.set(true);
+    assert!(track_research(&mut app).text().contains("2 of 3 runs done"));
+    let grid = open_research(&mut app);
+    for label in ["Map", "Decisions", "Plan then and now", "Table 1 · Results"] {
+        assert!(grid.text().contains(label), "{}", grid.text());
+    }
+    app.handle(Event::Resize(170, 30));
+    let grid = screen(&app);
+    let (x, y) = place(&grid, "Table 1", false);
+    app.handle(Event::Mouse(MouseEvent {
+        kind: MouseKind::ScrollDown,
+        x,
+        y,
+        fine_x: f32::from(x) + 0.5,
+        fine_y: f32::from(y) + 0.5,
+        mods: Mods::default(),
+    }));
+    let next = screen(&app);
+    assert!(place(&next, "Table 1", false).1 < y, "{}", next.text());
+
+    let product = project();
+    let mut app = App::new(product.path().to_path_buf(), (170, 70));
+    app.route.set(true);
+    app.run(Command::CompassTrack);
+    let grid = until(&mut app, "read the product", |t| t.contains("THIS PROJECT"));
+    assert!(!grid.text().contains(" runs"));
+    click(&mut app, place(&grid, "Map", false));
+    let text = screen(&app).text();
+    assert!(
+        text.contains("Plan then and now") && !text.contains("Research"),
+        "{text}"
+    );
 }
 
 /// Only a research project has the Research view, as a tab on its page and a row under

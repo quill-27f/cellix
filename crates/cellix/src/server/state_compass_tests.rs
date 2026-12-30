@@ -36,7 +36,12 @@ fn press(client: &mut StateClient, serial: u64, press: Press) {
         epoch: client.state.replica.epoch,
         serial,
         target: COMPASS,
-        revision: 0,
+        revision: client
+            .state
+            .replica
+            .compass
+            .as_ref()
+            .map_or(0, |c| c.revision),
         action: Action::Compass(press),
     };
     client.send(&ClientMsg::Act(act));
@@ -648,4 +653,65 @@ fn a_state_window_is_sent_a_research_papers_figures_decoded_for_its_cell() {
         reply.correction.as_deref(),
         Some("That isn't a project Compass tracks here")
     );
+}
+
+#[test]
+fn compass_uses_the_batch_budget_and_retries_the_whole_reading() {
+    let (_dir, core) = repository();
+    let mut link =
+        super::state_compass::CompassLink::new(true, false, cellix_wire::Link::default());
+    link.sidebar = true;
+    let now = Instant::now();
+    let mut room = 1;
+    assert!(link.object(core.app(), now, 1, &mut room).is_none());
+    assert!(link.owed);
+    let mut room = state::BATCH_TEXT_MOST;
+    let Some(Change::Compass(shown)) = link.change(core.app(), now, 2, &mut room) else {
+        panic!("missing retry")
+    };
+    assert_eq!(
+        shown.cost(state::BATCH_TEXT_MOST).unwrap(),
+        state::BATCH_TEXT_MOST - room
+    );
+    assert!(!link.owed);
+    let mut huge = *shown;
+    huge.summary_agent = Some("x".repeat(state::BATCH_TEXT_MOST));
+    assert_eq!(huge.cost(state::BATCH_TEXT_MOST / 2), None);
+}
+
+#[test]
+fn compass_rechecks_a_press_even_before_the_next_read_and_keeps_older_presses() {
+    let (_dir, mut core) = repository();
+    let mut client = StateClient::attach(&mut core, (120, 40));
+    let mut old = StateClient::attach_at(
+        &mut core,
+        (120, 40),
+        cellix_wire::compass::SIDEBAR_SINCE - 1,
+    );
+    settle(&mut core, &mut [&mut client, &mut old]);
+    let root = core.app().workspace.root().to_path_buf();
+    // Both clients have the empty reading. A change to tracking is
+    // authoritative even before the next batch has crossed the pipe.
+    core.app_mut()
+        .state_compass_press(Press::Track { research: true })
+        .unwrap();
+    press(&mut client, 100, Press::Untrack(root.clone()));
+    settle(&mut core, &mut [&mut client, &mut old]);
+    assert!(
+        client
+            .replies
+            .iter()
+            .any(|r| r.serial == 100 && r.outcome == Outcome::Conflict)
+    );
+    assert_eq!(core.app().state_compass().tracked.len(), 1);
+    let act = Act {
+        epoch: old.state.replica.epoch,
+        serial: 101,
+        target: COMPASS,
+        revision: 0,
+        action: Action::Compass(Press::Untrack(root)),
+    };
+    old.send(&ClientMsg::Act(act));
+    settle(&mut core, &mut [&mut old, &mut client]);
+    assert!(core.app().state_compass().tracked.is_empty());
 }

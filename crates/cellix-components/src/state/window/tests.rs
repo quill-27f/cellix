@@ -6165,3 +6165,111 @@ fn machine_memory_tip_fits_the_measured_words_and_rounds_its_corners() {
         f.window.theme.popup
     );
 }
+
+#[test]
+fn compass_side_accepts_only_the_presented_reading_and_old_windows_keep_the_page() {
+    use cellix_input::Command;
+    use cellix_wire::compass::{Press, SIDEBAR_SINCE, Shown};
+    for minor in [SIDEBAR_SINCE - 1, SIDEBAR_SINCE] {
+        let mut f = fixture("open document");
+        f.replica.minor = minor;
+        f.window.foot.framed = true;
+        let out = f.window.resize(&mut f.replica, (160, 42));
+        f.take(out);
+        let mut shown = Shown {
+            folders: vec![("/work".into(), None)],
+            ..Shown::default()
+        };
+        f.batch(0, vec![Change::Compass(Box::new(shown.clone()))]);
+        let out = f
+            .window
+            .command(&mut f.replica, Command::ShowCompass, &CellMeasure)
+            .unwrap();
+        f.take(out);
+        f.draw();
+        if minor < SIDEBAR_SINCE {
+            assert!(f.window.compass.is_open() && !f.window.compass.sidebar);
+            assert!(
+                f.window
+                    .command(&mut f.replica, Command::CompassTrack, &CellMeasure)
+                    .is_none()
+            );
+            continue;
+        }
+        let (x, y) = (0..42)
+            .find_map(|y| at_words(&f, y, "Track this workspace").map(|x| (x, y)))
+            .unwrap();
+        shown.folders[0].0 = "/another".into();
+        f.batch(0, vec![Change::Compass(Box::new(shown))]);
+        let tracked = |f: &Fixture| {
+            f.sent
+                .iter()
+                .filter_map(|m| match m {
+                    ClientMsg::Act(a)
+                        if matches!(a.action, Action::Compass(Press::Track { .. })) =>
+                    {
+                        Some(a.revision)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        f.press(x, y);
+        assert!(tracked(&f).is_empty());
+        f.press(x, y);
+        assert_eq!(tracked(&f), [f.seq]);
+        f.batch(
+            0,
+            vec![Change::Compass(Box::new(Shown {
+                too_large: true,
+                ..Shown::default()
+            }))],
+        );
+        f.draw();
+        assert!(f.grid.text().contains("Too much Compass data"));
+        f.press(x, y);
+        assert_eq!(tracked(&f).len(), 1);
+    }
+}
+
+#[test]
+fn compass_side_accepts_only_one_bounded_reading_per_batch() {
+    use cellix_wire::compass::{MOST_BYTES, SIDEBAR_SINCE, Shown};
+    let mut f = fixture("open document");
+    f.replica.minor = SIDEBAR_SINCE;
+    let huge = Shown {
+        folders: vec![("a".repeat(MOST_BYTES).into(), None)],
+        ..Shown::default()
+    };
+    for rows in [vec![huge], vec![Shown::default(), Shown::default()]] {
+        assert!(
+            f.replica
+                .snapshot(Snapshot {
+                    epoch: 2,
+                    seq: 5,
+                    through: 0,
+                    objects: rows
+                        .iter()
+                        .cloned()
+                        .map(|s| Object::Compass(Box::new(s)))
+                        .collect()
+                })
+                .is_err()
+        );
+        assert!(
+            f.replica
+                .delta(Delta {
+                    epoch: 2,
+                    base: f.seq,
+                    seq: f.seq + 1,
+                    through: 0,
+                    changes: rows
+                        .into_iter()
+                        .map(|s| Change::Compass(Box::new(s)))
+                        .collect()
+                })
+                .is_err()
+        );
+        assert!(f.replica.compass.is_none());
+    }
+}

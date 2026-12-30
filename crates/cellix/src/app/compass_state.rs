@@ -14,6 +14,10 @@ use super::App;
 use crate::compass_view::{BriefAction, Hit};
 
 impl App {
+    pub(crate) fn state_catch_up(&mut self) {
+        self.catch_up_workspace();
+    }
+
     /// What a state window is sent of Compass: what it read and is doing, with the tracked
     /// project of this workspace's folder.
     pub(crate) fn state_compass(&self) -> model::Shown {

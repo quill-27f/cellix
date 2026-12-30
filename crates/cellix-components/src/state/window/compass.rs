@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use cellix_input::{Key as InputKey, KeyEvent};
+use cellix_input::{Command, Key as InputKey, KeyEvent};
 use cellix_render::{Bounds, Grid, Icon, Measure, Rect};
 use cellix_wire::compass::{Press, Since};
 use cellix_wire::state::{Action, COMPASS, REVIEW_SINCE};
@@ -20,6 +20,8 @@ use crate::compass::{Source, press};
 use crate::look::Look;
 use crate::tabs;
 
+const TOO_LARGE: &str = "Too much Compass data to show";
+
 /// Rows the wheel moves the page a step.
 const WHEEL_ROWS: u16 = 3;
 
@@ -30,6 +32,13 @@ pub struct CompassPart {
     pub page: Option<Page>,
     /// What the frame route's sidebar keeps: whether Track tracks as research.
     pub side: Side,
+    pub(super) sidebar: bool,
+    side_hits: Vec<(Rect, Pressed)>,
+    pub(super) revision: u64,
+    drawn: u64,
+    visible: u64,
+    visible_side: Vec<(Rect, Pressed)>,
+    visible_page: Vec<(Rect, Pressed)>,
     /// Where the page's controls were, as it was last drawn.
     hits: Vec<(Rect, Pressed)>,
     /// The page's area and how many rows it had, as it was last drawn.
@@ -45,6 +54,31 @@ pub struct CompassPart {
 }
 
 impl CompassPart {
+    pub(super) fn begin(&mut self) {
+        self.drawn = self.revision;
+        self.side_hits.clear();
+        self.hits.clear();
+    }
+    pub(super) fn received(&mut self, replica: &Replica) {
+        self.revision = if replica.minor >= cellix_wire::compass::SIDEBAR_SINCE {
+            replica.compass.as_ref().map_or(0, |c| c.revision)
+        } else {
+            0
+        };
+        if replica.compass.is_none() {
+            self.sidebar = false;
+        }
+    }
+    pub(super) fn present(&mut self) {
+        self.visible = self.drawn;
+        self.visible_side.clone_from(&self.side_hits);
+        self.visible_page.clone_from(&self.hits);
+    }
+    pub(super) fn unseen(&mut self) {
+        self.visible_side.clear();
+        self.visible_page.clear();
+    }
+
     pub fn is_open(&self) -> bool {
         self.page.is_some()
     }
@@ -80,10 +114,246 @@ fn within(rect: Rect, area: Rect) -> Option<Rect> {
 /// A press's message for the server's Compass.
 pub(super) fn act(window: &mut Window, press: Press) -> Out {
     window.serial += 1;
-    window.send(COMPASS, 0, Action::Compass(press))
+    window.send(COMPASS, window.compass.revision, Action::Compass(press))
+}
+
+pub(super) fn command(command: Command) -> bool {
+    matches!(
+        command,
+        Command::ShowCompass
+            | Command::CompassAllProjects
+            | Command::CompassTrack
+            | Command::CompassUntrack
+            | Command::CompassCatchUp
+            | Command::CompassAsk
+            | Command::CompassWhyFile
+    )
 }
 
 impl Window {
+    pub(super) fn terminal_compass(&self, replica: &Replica) -> bool {
+        self.foot.framed
+            && replica.compass.is_some()
+            && replica.minor >= cellix_wire::compass::SIDEBAR_SINCE
+    }
+
+    /// The project chosen above the workspaces opens in its own window.
+    pub fn open_project_compass(
+        &mut self,
+        replica: &mut Replica,
+        root: &std::path::Path,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        let Some(c) = replica.compass.as_ref() else {
+            return Vec::new();
+        };
+        let hit = if let Some(t) = c.tracked(root) {
+            Pressed::Open(t.folder.clone(), View::Brief, None)
+        } else if here(c) == root {
+            Pressed::PreviewBrief
+        } else {
+            self.said = Some("This project is no longer tracked".into());
+            return Vec::new();
+        };
+        let mut out = self.compass_sidebar(replica, false);
+        out.extend(self.compass_hit(replica, hit, measure));
+        out
+    }
+
+    pub(super) fn all_projects(&mut self, replica: &Replica) -> Vec<Out> {
+        self.act_on(
+            replica,
+            cellix_wire::state::SHELL,
+            Action::Command("compass_all_projects".into()),
+        )
+    }
+
+    fn compass_sidebar(&mut self, replica: &mut Replica, toggle: bool) -> Vec<Out> {
+        self.tree_hidden = toggle && self.compass.sidebar && !self.tree_hidden;
+        self.compass.sidebar = true;
+        self.source.shown = false;
+        self.outline.shown = false;
+        self.todos.shown = false;
+        self.project.shown = false;
+        self.project.panel.focus = None;
+        self.project.target = None;
+        self.side.focused = false;
+        self.lay_out();
+        let mut out = self.watch(replica);
+        if toggle
+            && !self.tree_hidden
+            && replica
+                .compass
+                .as_ref()
+                .is_some_and(|c| c.tracked(&here(c)).is_some() && !c.fresh())
+        {
+            out.push(act(self, Press::Refresh));
+        }
+        out
+    }
+
+    pub(super) fn compass_command(&mut self, replica: &mut Replica, command: Command) -> Vec<Out> {
+        let Some(c) = &replica.compass else {
+            return Vec::new();
+        };
+        let folder = here(c);
+        if c.shown.too_large
+            && !matches!(command, Command::ShowCompass | Command::CompassAllProjects)
+        {
+            self.said = Some(TOO_LARGE.into());
+            return Vec::new();
+        }
+        match command {
+            Command::ShowCompass => self.compass_sidebar(replica, true),
+            Command::CompassTrack => {
+                let mut out = self.compass_sidebar(replica, false);
+                out.push(act(self, Press::Track { research: false }));
+                out
+            }
+            Command::CompassUntrack => vec![act(self, Press::Untrack(folder))],
+            Command::CompassAllProjects => self.all_projects(replica),
+            Command::CompassCatchUp => {
+                let mut out = self.compass_sidebar(replica, false);
+                out.extend(self.act_on(
+                    replica,
+                    cellix_wire::state::SHELL,
+                    Action::Command("compass_catch_up".into()),
+                ));
+                out
+            }
+            Command::CompassAsk | Command::CompassWhyFile => {
+                let question = if command == Command::CompassWhyFile {
+                    let Some(tab) = replica
+                        .shell
+                        .tabs
+                        .iter()
+                        .find(|t| Some(t.id) == self.active() && !t.path.is_empty())
+                    else {
+                        self.said = Some("Open a file to ask why it's like this".into());
+                        return Vec::new();
+                    };
+                    let path = std::path::Path::new(&tab.path);
+                    Some(format!(
+                        "Why is {} like it is?",
+                        path.strip_prefix(&folder).unwrap_or(path).display()
+                    ))
+                } else {
+                    None
+                };
+                let Some(tracked) = c.tracked(&folder) else {
+                    self.said = Some("Track this workspace in Compass to ask about it".into());
+                    return Vec::new();
+                };
+                let mut out = Vec::new();
+                if !self.compass.page.as_ref().is_some_and(|p| {
+                    p.view == View::Brief && p.project.as_ref() == Some(&tracked.folder)
+                }) {
+                    if !self.compass.is_open() {
+                        self.compass.shown = true;
+                        out.push(Out::Send(ClientMsg::Command(WireCommand::ShowCompass(
+                            true,
+                        ))));
+                    }
+                    let opened = press::take(
+                        Pressed::Open(tracked.folder.clone(), View::Brief, None),
+                        (&folder, c),
+                        &mut self.compass.page,
+                        &mut self.compass.side,
+                    );
+                    self.lay_out();
+                    out.extend(opened.send.into_iter().map(|p| act(self, p)));
+                }
+                if let Some(question) = question {
+                    out.push(act(self, Press::Ask(question)));
+                } else if let Some(page) = &mut self.compass.page {
+                    page.top = 0;
+                    page.brief.typing = true;
+                }
+                out
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    pub(super) fn draw_compass_side(
+        &mut self,
+        grid: &mut Grid,
+        area: Rect,
+        replica: &Replica,
+        look: Look,
+    ) {
+        let Some(c) = &replica.compass else { return };
+        if c.shown.too_large {
+            grid.fill(area, look.theme.sidebar);
+            crate::sidebar::title(grid, area, "Compass", look.theme);
+            grid.put_str(
+                area.x + 1,
+                area.y + 2,
+                TOO_LARGE,
+                look.theme.sidebar,
+                area.right(),
+            );
+            return;
+        }
+        self.compass.side_hits = view::side(
+            Some(grid),
+            area,
+            (c, &here(c), &self.compass.side),
+            (self.hover, look.theme, look.measure),
+        );
+    }
+
+    fn compass_side_input(
+        &mut self,
+        replica: &Replica,
+        input: &Input,
+        measure: &dyn Measure,
+    ) -> Option<Vec<Out>> {
+        if !self.compass.sidebar || self.tree_hidden {
+            return None;
+        }
+        let Input::Mouse {
+            kind, x, y, steps, ..
+        } = input
+        else {
+            return None;
+        };
+        let area = self.layout().tree?;
+        let (x, y) = (x.max(0.0) as u16, y.max(0.0) as u16);
+        if !area.contains(x, y) {
+            return None;
+        }
+        let c = replica.compass.as_ref()?;
+        match kind {
+            MouseKind::ScrollDown | MouseKind::ScrollUp => {
+                let rows = view::side_rows(area, c, &here(c), measure, &self.theme.on_frame());
+                let most = rows.saturating_sub(area.h.saturating_sub(1));
+                let top = &mut self.compass.side.top;
+                let by = u16::from((*steps).max(1)) * WHEEL_ROWS;
+                *top = if *kind == MouseKind::ScrollDown {
+                    top.saturating_add(by).min(most)
+                } else {
+                    top.saturating_sub(by)
+                };
+                Some(Vec::new())
+            }
+            MouseKind::Left => {
+                let at = |hits: &[(Rect, Pressed)]| {
+                    hits.iter().rev().find(|(r, _)| r.contains(x, y)).cloned()
+                };
+                if let Some((rect, hit)) = at(&self.compass.visible_side)
+                    && self.compass.visible == self.compass.revision
+                    && at(&self.compass.side_hits).as_ref() == Some(&(rect, hit.clone()))
+                {
+                    self.pointer = (x as f32, y as f32);
+                    return Some(self.compass_hit(replica, hit, measure));
+                }
+                Some(Vec::new())
+            }
+            _ => None,
+        }
+    }
+
     /// Opens or closes the page as the server's view says it is, as Desktop's Show Compass
     /// leaves it: the client calls this when the summary it's sent changes. Nothing is sent.
     pub fn show_compass(&mut self, replica: &Replica, open: bool) {
@@ -205,6 +475,17 @@ impl Window {
             (self.hits).push((Rect::new(close, row.y, x + w - close, 1), Hit::CompassClose));
             (self.hits).push((Rect::new(x, row.y, w, 1), Hit::CompassTab));
         }
+        if compass.shown.too_large {
+            grid.fill(area, look.theme.text);
+            grid.put_str(
+                area.x + 1,
+                area.y + 1,
+                TOO_LARGE,
+                look.theme.text,
+                area.right(),
+            );
+            return true;
+        }
         let (spots, rows) = Self::lay_compass(
             Some(grid),
             area,
@@ -212,7 +493,10 @@ impl Window {
             page,
             look,
             self.hover,
-            self.compass.side.research,
+            (
+                self.compass.side.research,
+                self.compass_beside(compass, page),
+            ),
         );
         self.compass.area = area;
         self.compass.rows = rows;
@@ -226,6 +510,15 @@ impl Window {
         true
     }
 
+    fn compass_beside(&self, c: &crate::compass::Replica, page: &Page) -> bool {
+        self.compass.sidebar
+            && self.layout().tree.is_some()
+            && page
+                .project
+                .as_ref()
+                .is_some_and(|root| c.tracked(&here(c)).is_some_and(|t| &t.folder == root))
+    }
+
     /// Lays the page out in `area`, drawing it where there's a grid: All projects, or a
     /// project's page.
     fn lay_compass(
@@ -235,12 +528,12 @@ impl Window {
         page: &Page,
         look: Look,
         hover: Option<(u16, u16)>,
-        research: bool,
+        (research, beside): (bool, bool),
     ) -> (Vec<(Rect, Pressed)>, u16) {
         let here = here(compass);
         let theme = look.theme;
         if page.project.is_some() {
-            let state = (compass as &dyn Source, page, here.as_path(), false);
+            let state = (compass as &dyn Source, page, here.as_path(), beside);
             return view::page(grid, area, state, (hover, theme, look.measure));
         }
         let mut grid = grid;
@@ -272,12 +565,31 @@ impl Window {
         i: usize,
         measure: &dyn Measure,
     ) -> Vec<Out> {
-        let Some(compass) = replica.compass.as_ref() else {
-            return Vec::new();
-        };
         let Some((_, hit)) = self.compass.hits.get(i).cloned() else {
             return Vec::new();
         };
+        if self.compass.revision != 0
+            && (self.compass.visible != self.compass.revision
+                || self.compass.visible_page.get(i) != self.compass.hits.get(i))
+        {
+            return Vec::new();
+        }
+        self.compass_hit(replica, hit, measure)
+    }
+
+    fn compass_hit(&mut self, replica: &Replica, hit: Pressed, measure: &dyn Measure) -> Vec<Out> {
+        let Some(compass) = replica.compass.as_ref() else {
+            return Vec::new();
+        };
+        if matches!(hit, Pressed::All | Pressed::Back) && self.terminal_compass(replica) {
+            return self.all_projects(replica);
+        }
+        if !matches!(hit, Pressed::BriefQuestion | Pressed::BriefAsk)
+            && let Some(page) = &mut self.compass.page
+        {
+            page.brief.typing = false;
+        }
+        let was_open = self.compass.is_open();
         let here = here(compass);
         let then = press::take(
             hit,
@@ -289,6 +601,7 @@ impl Window {
             self.said = then.say;
         }
         if then.reveal {
+            self.lay_out();
             self.reveal_compass(compass, measure);
         }
         if let Some((root, preview, id)) = then.give_menu {
@@ -297,6 +610,13 @@ impl Window {
         }
         let mut out = Vec::new();
         let mut opens = false;
+        if !was_open && self.compass.is_open() {
+            self.compass.shown = true;
+            out.push(Out::Send(ClientMsg::Command(WireCommand::ShowCompass(
+                true,
+            ))));
+            self.lay_out();
+        }
         for press in then.send {
             if matches!(press, Press::Open { .. }) {
                 // A server before 1.38 can't open it here, or say which document it is.
@@ -343,6 +663,7 @@ impl Window {
         };
         let items =
             crate::give::recipient_items(givers, &self.theme, |giver| super::LinkPick::Give {
+                revision: self.compass.revision,
                 root: root.clone(),
                 preview,
                 id: id.clone(),
@@ -360,12 +681,19 @@ impl Window {
 
     /// Scrolls the page so what it opened is in view, as the frame route reveals it.
     fn reveal_compass(&mut self, compass: &crate::compass::Replica, measure: &dyn Measure) {
-        let area = self.compass.area;
+        let Some(area) = Self::compass_area(&self.layout()) else {
+            return;
+        };
+        let beside = self
+            .compass
+            .page
+            .as_ref()
+            .is_some_and(|p| self.compass_beside(compass, p));
         let Some(page) = &mut self.compass.page else {
             return;
         };
         let here = here(compass);
-        let state = (compass as &dyn Source, &*page, here.as_path(), false);
+        let state = (compass as &dyn Source, &*page, here.as_path(), beside);
         if let Some(rows) = view::opened(area, state, (&self.theme, measure)) {
             page.top = view::reveal(page.top, area.h, rows);
         }
@@ -385,6 +713,9 @@ impl Window {
         let (Some(page), Some(compass)) = (&self.compass.page, replica.compass.as_ref()) else {
             return Vec::new();
         };
+        if compass.shown.too_large {
+            return Vec::new();
+        }
         if let Some(root) = page.project.clone().filter(|_| page.view == View::Research) {
             let figures = (compass.project(&root))
                 .and_then(|p| p.research.as_ref())
@@ -412,7 +743,10 @@ impl Window {
 
     /// The wheel over the page, a step of rows, kept within it.
     pub(super) fn scroll_compass(&mut self, down: bool, steps: u8) {
-        let most = self.compass.rows.saturating_sub(self.compass.area.h);
+        let most = self
+            .compass
+            .rows
+            .saturating_sub(self.compass.area.h.saturating_sub(1));
         let Some(page) = &mut self.compass.page else {
             return;
         };
@@ -434,6 +768,9 @@ impl Window {
         input: &Input,
         measure: &dyn Measure,
     ) -> Option<Vec<Out>> {
+        if let Some(out) = self.compass_side_input(replica, input, measure) {
+            return Some(out);
+        }
         if let Input::Mouse {
             kind: MouseKind::Left,
             x,

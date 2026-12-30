@@ -34,6 +34,9 @@ type Decoded = ((u32, u32), PathBuf, Option<Figure>);
 /// What a state window was sent of Compass.
 #[derive(Default)]
 pub(crate) struct CompassLink {
+    pub(super) sidebar: bool,
+    pub(super) owed: bool,
+    revision: u64,
     on: bool,
     /// Whether the window takes `Press::Pictures` (1.40).
     pictures: bool,
@@ -98,29 +101,141 @@ impl CompassLink {
         self.on
     }
 
-    /// Compass, whole, for a snapshot.
-    pub fn object(&mut self, app: &App, now: Instant) -> Option<Object> {
-        if !self.on {
-            return None;
+    /// The batch names only this link's rows. Recheck the underlying
+    /// reading too: an agent may have changed it during the poll interval.
+    pub(super) fn current(
+        &self,
+        app: &App,
+        revision: u64,
+        press: &cellix_wire::compass::Press,
+    ) -> bool {
+        use cellix_wire::compass::Press;
+        let Some(sent) = &self.sent else { return false };
+        if revision != self.revision || sent.too_large {
+            return false;
         }
-        let shown = self.shown(app);
-        self.sent = Some(shown.clone());
-        self.looked = Some(now);
-        Some(Object::Compass(Box::new(shown)))
+        if matches!(
+            press,
+            Press::Refresh | Press::Looked(_) | Press::Pictures(_) | Press::Drift(..)
+        ) {
+            return true;
+        }
+        let tracked = |root: &Path| sent.tracked.iter().any(|t| t.folder == root);
+        match press {
+            Press::Answer { root, id, .. } => {
+                if !sent.projects.iter().any(|p| {
+                    &p.root == root && p.events.iter().any(|e| &e.id == id && !e.confirmed)
+                }) || !cellix_review::compass::notes(root)
+                    .iter()
+                    .any(|n| &n.id == id && !n.confirmed)
+                {
+                    return false;
+                }
+            }
+            Press::TrackFolder(root) if !sent.folders.iter().any(|(f, _)| f == root) => {
+                return false;
+            }
+            Press::Untrack(root)
+                if !tracked(root) && !sent.folders.iter().any(|(f, _)| f == root) =>
+            {
+                return false;
+            }
+            Press::SwitchKind(root)
+            | Press::CatchUp(root)
+            | Press::CatchUpLater(root)
+            | Press::Scout(root)
+                if !tracked(root) =>
+            {
+                return false;
+            }
+            // Give rechecks the workspace, recommendation and recipient
+            // itself and can name the exact reason for a refusal.
+            Press::Brief {
+                press: cellix_wire::compass::BriefPress::GiveTo(..),
+                ..
+            } => {}
+            Press::Brief { root, preview, .. }
+                if !tracked(root)
+                    && !(*preview && sent.preview.as_ref().is_some_and(|p| &p.folder == root)) =>
+            {
+                return false;
+            }
+            _ => {}
+        }
+        let now = app.state_compass();
+        sent.tracked == now.tracked
+            && sent.folders == now.folders
+            && sent.projects == now.projects
+            && sent.preview == now.preview
+            && sent.briefs == now.briefs
+            && sent.running == now.running
     }
 
-    /// Compass, whole, when it changed since it was last sent.
-    pub fn change(&mut self, app: &App, now: Instant) -> Option<Change> {
+    /// The snapshot always supersedes the last offer, including after a resync.
+    pub fn object(
+        &mut self,
+        app: &App,
+        now: Instant,
+        batch: u64,
+        budget: &mut usize,
+    ) -> Option<Object> {
+        self.sent = None;
+        self.looked = None;
+        self.offer(app, now, batch, budget).map(Object::Compass)
+    }
+
+    pub fn change(
+        &mut self,
+        app: &App,
+        now: Instant,
+        batch: u64,
+        budget: &mut usize,
+    ) -> Option<Change> {
+        self.offer(app, now, batch, budget).map(Change::Compass)
+    }
+
+    fn offer(
+        &mut self,
+        app: &App,
+        now: Instant,
+        batch: u64,
+        budget: &mut usize,
+    ) -> Option<Box<Shown>> {
         if !self.on || self.looked.is_some_and(|at| now.duration_since(at) < LOOK) {
             return None;
         }
+        self.owed = false;
         self.looked = Some(now);
-        let shown = self.shown(app);
+        let mut shown = self.shown(app);
         if self.sent.as_ref() == Some(&shown) {
             return None;
         }
+        if self.sidebar {
+            let cost = match shown
+                .cost(cellix_wire::compass::MOST_BYTES.min(super::state::BATCH_TEXT_MOST / 2))
+            {
+                Some(cost) => cost,
+                None => {
+                    shown = Shown {
+                        too_large: true,
+                        ..Shown::default()
+                    };
+                    if self.sent.as_ref() == Some(&shown) {
+                        return None;
+                    }
+                    256
+                }
+            };
+            if cost > *budget {
+                self.owed = true;
+                self.looked = None;
+                return None;
+            }
+            *budget -= cost;
+        }
+        self.revision = batch;
         self.sent = Some(shown.clone());
-        Some(Change::Compass(Box::new(shown)))
+        Some(Box::new(shown))
     }
 
     /// A press was taken: what it changed goes in the next batch.

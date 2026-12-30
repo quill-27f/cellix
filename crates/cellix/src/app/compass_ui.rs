@@ -349,6 +349,10 @@ impl App {
     /// A project pressed in All projects, in its own workspace: Compass in the sidebar, and
     /// the project's brief in front.
     pub(crate) fn open_project_compass(&mut self, root: PathBuf) {
+        #[cfg(test)]
+        if crate::server::state_harness::compass_project(self, &root) {
+            return;
+        }
         self.show_compass();
         if let Some(tracked) = self.compass.tracked(&root) {
             self.open_compass_project(tracked.folder.clone(), CompassView::Brief, None);

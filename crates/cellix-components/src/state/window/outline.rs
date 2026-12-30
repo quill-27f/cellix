@@ -79,6 +79,7 @@ impl Panel {
 
 impl Window {
     pub(super) fn show_outline(&mut self, replica: &Replica) -> Vec<Out> {
+        self.compass.sidebar = false;
         self.source.shown = false;
         self.side.focused = false;
         self.project.shown = false;

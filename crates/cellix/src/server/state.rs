@@ -655,6 +655,7 @@ impl Link {
             display,
         );
         new.settings = SettingsLink::new(minor >= SETTINGS_MINOR);
+        new.compass.sidebar = minor >= cellix_wire::compass::SIDEBAR_SINCE;
         new.comments = CommentsLink::new(minor, display);
         new.facts = minor >= cellix_wire::state::FACTS_MINOR;
         new.setup.on = minor >= cellix_wire::state::SETUP_SINCE;
@@ -901,7 +902,10 @@ impl Link {
         if let Some(badge) = &mut self.todo_badge {
             objects.push(Object::TodosDoing(badge.read(&app.todos)));
         }
-        objects.extend(self.compass.object(app, Instant::now()));
+        objects.extend(
+            self.compass
+                .object(app, Instant::now(), self.seq + 1, &mut budget),
+        );
         objects.extend(self.settings.object(app));
         objects.extend(self.setup.object(app));
         objects.extend(self.comments.object(app));
@@ -1201,6 +1205,7 @@ impl Link {
         // Lines past a batch's budget are still owed.
         let owed = self.watched.values().any(|w| !w.need.is_empty())
             || self.programs.owed()
+            || self.compass.owed
             || self.review.owed()
             || self.machine.as_ref().is_some_and(|m| m.owed())
             || self.source.as_ref().is_some_and(|s| s.owed())
@@ -1441,7 +1446,10 @@ impl Link {
         if let Some(count) = self.todo_badge.as_mut().and_then(|b| b.changed(&app.todos)) {
             changes.push(Change::TodosDoing(count));
         }
-        changes.extend(self.compass.change(app, Instant::now()));
+        changes.extend(
+            self.compass
+                .change(app, Instant::now(), self.seq + 1, &mut budget),
+        );
         changes.extend(self.comments.change(app));
         if let Some(patch) = self
             .todos
@@ -1763,6 +1771,33 @@ impl Link {
             {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }
+            Action::Command(command)
+                if command == "compass_catch_up"
+                    && self.compass.sidebar
+                    && id == SHELL
+                    && app.can_run(cellix_input::Command::CompassCatchUp) =>
+            {
+                app.state_catch_up();
+                self.compass.pressed();
+                Ok(())
+            }
+            Action::Command(command) if command == "compass_all_projects" => {
+                if self.compass.sidebar
+                    && id == SHELL
+                    && app.can_run(cellix_input::Command::CompassAllProjects)
+                    && self.opened_workspace.is_none()
+                {
+                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(
+                        cellix_wire::AboveTab::Projects,
+                    ));
+                    Ok(())
+                } else {
+                    Err((
+                        Outcome::Rejected,
+                        "All projects isn't available in this window".into(),
+                    ))
+                }
+            }
             Action::Command(command) if command == "show_machine" => {
                 if self.machine.is_some()
                     && id == SHELL
@@ -1988,6 +2023,17 @@ impl Link {
                     }
                     result.map_err(|why| (Outcome::Rejected, why))
                 }
+            }
+            Action::Compass(ref press)
+                if id == COMPASS
+                    && self.compass.sidebar
+                    && !self.compass.current(app, act.revision, press) =>
+            {
+                self.compass.pressed();
+                Err((
+                    Outcome::Conflict,
+                    "Compass changed. Look again before acting".into(),
+                ))
             }
             // 1.32's presses in Compass, from a window that reads it.
             // 1.38's Open from Compass: what it opened goes to this window.

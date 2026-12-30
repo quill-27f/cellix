@@ -89,6 +89,8 @@ pub trait Source {
 /// with their size in cells, by path, as they come.
 #[derive(Clone, Debug, Default)]
 pub struct Replica {
+    /// Batch in which these rows came.
+    pub revision: u64,
     pub shown: Shown,
     pub pictures: HashMap<PathBuf, (Bitmap, f32, f32)>,
 }

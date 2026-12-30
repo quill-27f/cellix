@@ -155,6 +155,7 @@ pub struct Palette {
     pub(super) plan: bool,
     pub(super) ports: bool,
     compass: bool,
+    compass_side: bool,
     outline: bool,
     machine: bool,
     source: bool,
@@ -229,6 +230,7 @@ impl Palette {
                         Command::RunTask | Command::RunBuildTask | Command::RerunLastTask
                     ))
                 || (self.compass && command == Command::ShowCompass)
+                || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
                 || (self.machine && command == Command::ShowMachine)
                 || (self.source
@@ -715,6 +717,7 @@ impl Window {
         self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
         self.palette.todo_picker = replica.minor >= cellix_wire::state::TODO_LINKS_SINCE;
         self.palette.compass = replica.compass.is_some();
+        self.palette.compass_side = self.terminal_compass(replica);
         self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
         self.palette.machine =
             self.foot.framed && replica.minor >= cellix_wire::state::MACHINE_SINCE;
@@ -1116,6 +1119,9 @@ impl Window {
         if command == Command::ShowComments && replica.minor >= cellix_wire::comments::SINCE {
             self.toggle_comments(replica);
             return Some(self.watch_comment_pictures(replica));
+        }
+        if self.terminal_compass(replica) && super::compass::command(command) {
+            return Some(self.compass_command(replica, command));
         }
         if command == Command::ShowCompass && replica.compass.is_some() {
             // Show is idempotent. Only the status button toggles the page.

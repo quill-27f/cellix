@@ -144,7 +144,7 @@ impl Window {
         if above {
             grid.hairline(Bounds::cells(0., 1., f32::from(area.w), 0.), theme.border);
         }
-        let current = if self.compass.is_open() {
+        let current = if self.compass.sidebar || self.compass.is_open() {
             Command::ShowCompass
         } else if self.source.shown {
             Command::ShowSourceControl
@@ -282,8 +282,13 @@ impl Window {
             return Vec::new();
         }
         if command == Command::ToggleSidebar
-            && (self.source.shown || self.outline.shown || self.todos.shown || self.project.shown)
+            && (self.compass.sidebar
+                || self.source.shown
+                || self.outline.shown
+                || self.todos.shown
+                || self.project.shown)
         {
+            self.compass.sidebar = false;
             self.source.shown = false;
             self.outline.shown = false;
             self.todos.shown = false;

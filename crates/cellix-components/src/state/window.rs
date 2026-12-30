@@ -647,9 +647,10 @@ impl Window {
     fn tree_width(&self) -> u16 {
         let w = self.size.0;
         let rail = self.rail_width();
-        let drawer = ((self.todos.shown || self.outline.shown || self.source.shown)
-            && !self.tree_hidden)
-            || self.project.focused();
+        let drawer =
+            ((self.todos.shown || self.outline.shown || self.source.shown || self.compass.sidebar)
+                && !self.tree_hidden)
+                || self.project.focused();
         if drawer && self.over().is_none() {
             // As wide as the tree would be, but whole where it's a drawer over the file.
             let width = if self.compact() {
@@ -917,6 +918,7 @@ impl Window {
         out.extend(self.continue_setup(replica));
         out.extend(self.finish_launch(replica, applied));
         if applied.compass {
+            self.compass.received(replica);
             if replica.compass.is_none() {
                 self.compass.page = None;
             }
@@ -974,6 +976,7 @@ impl Window {
             && !self.project.shown
             && !self.todos.shown
             && !self.outline.shown
+            && !self.compass.sidebar
             && !self.source.shown
         {
             self.tree.forget_gone(replica);
@@ -1264,6 +1267,7 @@ impl Window {
         self.source.drawn = None;
         self.source.new_cards.clear();
         self.todos.drawn.clear();
+        self.compass.begin();
         if let Some(area) = layout.tree {
             // The sidebar sits on the window frame. Keep the editor and
             // any page beside it on their own sheet.
@@ -1276,6 +1280,8 @@ impl Window {
             let painted = grid.paint.len();
             if self.source.shown {
                 self.draw_source(grid, area, replica, look);
+            } else if self.compass.sidebar {
+                self.draw_compass_side(grid, area, replica, look);
             } else if self.outline.shown {
                 let line = self.panes.get(self.focus).map(|p| p.view().caret.0);
                 self.outline.draw(grid, area, line, hover, measure, &theme);
@@ -1828,6 +1834,7 @@ impl Window {
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.outline.visible = self.outline.drawn;
         self.source.present();
+        self.compass.present();
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -1849,6 +1856,7 @@ impl Window {
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
         self.outline.visible = None;
+        self.compass.unseen();
         self.source.unseen();
         self.todos.unseen();
         self.comments.unseen();

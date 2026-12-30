@@ -1006,6 +1006,19 @@ impl Space {
         match self {
             Self::Local(app) => app.as_person(|app| app.open_project_compass(root)),
             Self::Remote(remote) => {
+                if remote.drawing_state()
+                    && remote.server_minor() >= cellix_wire::compass::SIDEBAR_SINCE
+                    && let Some(state) = remote.state.get_mut().as_mut()
+                {
+                    let out = state.window.open_project_compass(
+                        &mut state.replica,
+                        &root,
+                        remote.measure.as_ref(),
+                    );
+                    remote.state_out(out);
+                    remote.changed = true;
+                    return;
+                }
                 remote.command(WireCommand::OpenProjectCompass(root.display().to_string()));
             }
         }
