@@ -684,10 +684,16 @@ pub struct Shell {
     /// Disabled built-ins with direct palette actions (1.92). Never custom commands.
     #[serde(default, skip_serializing_if = "DisabledStarters::is_empty")]
     pub disabled_starters: DisabledStarters,
+    /// The memory sign's tip, while this server's gauge says memory is short (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory_tip: Option<String>,
     /// Changed files on the Git icon, even when Source Control is closed (1.107).
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub changed_files: u16,
 }
+
+/// Machine in a terminal window.
+pub const MACHINE_SINCE: u16 = 107;
 
 /// One name in a folder of the tree (1.16).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1023,6 +1029,9 @@ pub enum Change {
     Comments(Box<crate::comments::Changed>),
     Source(Box<crate::source::List>),
     SourceCommitted(u64),
+    /// The latest whole reading, and private replies to Machine presses (1.107).
+    Machine(Box<crate::machine::Sample>),
+    MachineReply(crate::machine::Notice),
     CommitPrompt(u64),
     #[serde(untagged)]
     Unknown(rmpv::Value),
@@ -1300,6 +1309,7 @@ pub enum Action {
         rows: u32,
     },
     Source(crate::source::Press),
+    Machine(crate::machine::Press),
     AskCommit,
     ReviewCommit {
         offer: u64,

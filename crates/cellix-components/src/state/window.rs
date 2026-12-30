@@ -1567,6 +1567,13 @@ impl Window {
         {
             self.side.zoom_tip(grid, look, area.tabs);
         }
+        if !floats
+            && self.menu.is_none()
+            && !self.palette.is_open()
+            && question::asked(replica).is_none()
+        {
+            self.memory_tip(grid, look, replica);
+        }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
         self.starter_menu(measure, !floats);

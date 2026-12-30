@@ -390,6 +390,21 @@ impl Space {
         }
     }
 
+    /// The verdict belongs on the asking window's own status row.
+    pub(crate) fn say_machine(&self, text: impl Into<String>) {
+        if let Self::Remote(remote) = self
+            && let Some(client) = remote
+                .state
+                .borrow_mut()
+                .as_mut()
+                .filter(|c| c.started() && c.replica.minor >= wire::state::MACHINE_SINCE)
+        {
+            client.window.said = Some(text.into());
+        } else {
+            self.say(text);
+        }
+    }
+
     // What a Space is asked to do in a window of this process, a key, press or paste on it or
     // on the layer above, is the person's own act: in a local workspace it's marked so here
     // (`App::as_person`), as the server marks a window's command.
@@ -849,6 +864,50 @@ impl Space {
         match self {
             Self::Local(app) => app.status_full_room(),
             Self::Remote(remote) => remote.status_items().map_or(0, |items| items.full),
+        }
+    }
+
+    pub(crate) fn state_sign(&self) -> Option<(u16, u16)> {
+        let Self::Remote(remote) = self else {
+            return None;
+        };
+        remote.state.borrow().as_ref()?.window.foot_spots().sign
+    }
+
+    /// The terminal alone draws the layer. State servers from 1.107 own
+    /// its reader, older servers leave the local Watch to the window.
+    pub(crate) fn machine_client(&mut self) -> Option<&mut state::Client> {
+        let Self::Remote(remote) = self else {
+            return None;
+        };
+        remote
+            .state
+            .get_mut()
+            .as_mut()
+            .filter(|c| c.started() && c.replica.minor >= wire::state::MACHINE_SINCE)
+    }
+
+    pub(crate) fn watch_machine(&mut self, opening: u64) {
+        let Some(client) = self.machine_client() else {
+            return;
+        };
+        let out = client.watch_machine(opening);
+        if let Self::Remote(remote) = self {
+            remote.state_out(out);
+        }
+    }
+
+    pub(crate) fn machine_press(&mut self, press: wire::machine::Press) {
+        let Some(client) = self.machine_client() else {
+            return;
+        };
+        let out = client.window.act_on(
+            &client.replica,
+            wire::state::SHELL,
+            wire::state::Action::Machine(press),
+        );
+        if let Self::Remote(remote) = self {
+            remote.state_out(out);
         }
     }
 
@@ -2046,6 +2105,16 @@ impl Remote {
         if self.notice.is_some() {
             // The workspace tile can still close this view while it waits.
             self.quit |= command == Command::Quit;
+            return;
+        }
+        if command == Command::ShowMachine
+            && let Some(state) = self.state.get_mut().as_mut().filter(|s| s.started())
+            && let Some(out) =
+                state
+                    .window
+                    .command(&mut state.replica, command, self.measure.as_ref())
+        {
+            self.state_out(out);
             return;
         }
         let wire = match command {
@@ -3604,7 +3673,7 @@ fn tab_in(tab: wire::AboveTab) -> Option<Tab> {
 }
 
 /// What a server asks of the window, as the window's own request.
-fn request_in(ask: wire::WorkspaceAsk) -> Option<WorkspaceRequest> {
+pub(crate) fn request_in(ask: wire::WorkspaceAsk) -> Option<WorkspaceRequest> {
     use wire::WorkspaceAsk as Ask;
     Some(match ask {
         Ask::Open(root) => WorkspaceRequest::Open(root.into()),

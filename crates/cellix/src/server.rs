@@ -37,6 +37,7 @@ mod serve;
 mod state;
 mod state_comments;
 mod state_compass;
+mod state_machine;
 mod state_program;
 mod state_review;
 mod state_settings;
@@ -698,6 +699,16 @@ impl Core {
         self.grid_draws
     }
 
+    /// Only a test supplies a made-up process table and its clock.
+    #[cfg(test)]
+    pub(crate) fn feed_machine(
+        &mut self,
+        watch: crate::machine::Watch,
+        started: fn(u32) -> Option<u64>,
+    ) {
+        self.shared.machine.feed(watch, started);
+    }
+
     /// Clients on the state route.
     pub fn state_clients(&self) -> usize {
         self.clients.iter().filter(|c| c.state.is_some()).count()
@@ -832,6 +843,18 @@ impl Core {
                     .app
                     .with_view(client.view, |app| link.poll_comment_delivery(app));
                 delivering |= link.comments.delivering();
+            }
+        }
+        // One non-blocking read for every terminal watching Machine. The
+        // reply to a stop stays on its own link, even after the layer closes.
+        let watchers = self.clients.iter().filter_map(|client| {
+            let link = client.state.as_ref()?;
+            Some((link.key, link.machine.as_ref()?.watching()?))
+        });
+        let reading = self.shared.machine.poll(watchers, now);
+        for client in &mut self.clients {
+            if let Some(machine) = client.state.as_mut().and_then(|link| link.machine.as_mut()) {
+                client.stale |= machine.poll_stop() || (reading && machine.watching().is_some());
             }
         }
         // What a look at the folders state clients watch found, as soon as it has.
@@ -1673,6 +1696,9 @@ impl Core {
             self.links += 1;
             let mut new =
                 state::Link::for_minor(self.links, self.links, hello.minor, hello.display.link);
+            if !matches!(hello.client, ClientKind::Terminal | ClientKind::Test) {
+                new.machine = None;
+            }
             let rows = hello.display.rows;
             let shared = &mut self.shared;
             let first = self.app.with_view(view, |app| new.first(app, shared, rows));
@@ -3666,6 +3692,8 @@ mod state_explorer_tests;
 pub(crate) mod state_harness;
 #[cfg(test)]
 mod state_hidden_tests;
+#[cfg(test)]
+mod state_machine_tests;
 #[cfg(test)]
 mod state_outline_tests;
 #[cfg(test)]

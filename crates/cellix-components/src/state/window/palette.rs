@@ -146,6 +146,7 @@ pub struct Palette {
     pub(super) ports: bool,
     compass: bool,
     outline: bool,
+    machine: bool,
     source: bool,
     todos: bool,
     todo_picker: bool,
@@ -219,6 +220,7 @@ impl Palette {
                     ))
                 || (self.compass && command == Command::ShowCompass)
                 || (self.outline && command == Command::ShowOutline)
+                || (self.machine && command == Command::ShowMachine)
                 || (self.source
                     && matches!(
                         command,
@@ -704,6 +706,8 @@ impl Window {
         self.palette.todo_picker = replica.minor >= cellix_wire::state::TODO_LINKS_SINCE;
         self.palette.compass = replica.compass.is_some();
         self.palette.outline = replica.minor >= cellix_wire::state::OUTLINE_SINCE;
+        self.palette.machine =
+            self.foot.framed && replica.minor >= cellix_wire::state::MACHINE_SINCE;
         self.palette.source = replica.minor >= cellix_wire::source::SINCE;
         self.palette.todos = replica.minor >= cellix_wire::state::TODOS_SINCE;
         self.palette.ports = replica.minor >= cellix_wire::state::PORTS_SINCE;
@@ -930,6 +934,12 @@ impl Window {
         }
         if command == Command::GoToLine {
             return self.key_command(replica, command);
+        }
+        if command == Command::ShowMachine
+            && self.foot.framed
+            && replica.minor >= cellix_wire::state::MACHINE_SINCE
+        {
+            return Some(self.show_machine(replica));
         }
         if command == Command::OpenDiff {
             self.source.beside = false;

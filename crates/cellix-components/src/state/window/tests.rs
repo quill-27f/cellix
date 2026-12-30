@@ -5383,6 +5383,7 @@ fn spot_of(f: &Fixture, item: FootItem) -> u16 {
     let spot = match item {
         FootItem::Branch => spots.branch,
         FootItem::Problems => spots.problems,
+        FootItem::Machine => spots.sign,
         FootItem::Workspaces => spots.workspaces,
         FootItem::Compass => spots.compass,
         FootItem::Bell => spots.bell,

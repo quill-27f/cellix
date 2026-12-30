@@ -12,6 +12,9 @@ use super::{Kept, Out, Problem, Replica, Window};
 
 #[derive(Debug, Default)]
 pub struct Client {
+    /// The terminal owns the layer above its workspaces. Keep only the newest
+    /// complete reading and the private replies it has yet to take.
+    pub machine: Machine,
     pub replica: Replica,
     pub window: Window,
     /// What was wrong with batches that came, oldest first, for tests and logs.
@@ -22,7 +25,70 @@ pub struct Client {
     markdown: Option<&'static dyn crate::markdown::Markdown>,
 }
 
+#[derive(Debug, Default)]
+pub struct Machine {
+    pub generation: u64,
+    pub revision: u64,
+    pub sample: Option<Box<cellix_wire::machine::Sample>>,
+    pub notice: Option<cellix_wire::machine::Notice>,
+    pub stopped: Option<cellix_wire::machine::Notice>,
+}
+
+impl Machine {
+    fn take(&mut self, applied: super::replica::Applied) {
+        use cellix_wire::machine::Notice;
+        if let Some(sample) = applied.machine
+            && sample.generation == self.generation
+            && sample.revision > self.revision
+        {
+            self.revision = sample.revision;
+            self.sample = Some(sample);
+        }
+        if let Some(reply) = applied.machine_reply {
+            match reply {
+                Notice::Stopped { .. } => self.stopped = Some(reply),
+                Notice::Go {
+                    generation,
+                    revision,
+                    ..
+                }
+                | Notice::Asked {
+                    generation,
+                    revision,
+                    ..
+                } if generation == self.generation && revision == self.revision => {
+                    self.notice = Some(reply)
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
 impl Client {
+    /// Each opening owns one whole reading. Forget the prior generation
+    /// immediately, including a private answer that has yet to be drawn.
+    pub fn watch_machine(&mut self, opening: u64) -> Vec<Out> {
+        use cellix_wire::machine::{MOST_ROWS, Press};
+        use cellix_wire::state::{Action, MACHINE_SINCE, SHELL};
+        let old = self.machine.generation;
+        if old == opening || self.replica.minor < MACHINE_SINCE {
+            return Vec::new();
+        }
+        self.machine.generation = opening;
+        self.machine.revision = 0;
+        self.machine.sample = None;
+        self.machine.notice = None;
+        let (generation, rows) = if opening == 0 {
+            (old, 0)
+        } else {
+            (opening, MOST_ROWS as u32)
+        };
+        let press = Press::Watch { generation, rows };
+        self.window
+            .act_on(&self.replica, SHELL, Action::Machine(press))
+    }
+
     /// Use the host’s Markdown layout on every connection. A client without a
     /// page renderer keeps the complete original words, including the markup.
     pub fn with_card_markdown(mut self, markdown: &'static dyn crate::markdown::Markdown) -> Self {
@@ -91,6 +157,7 @@ impl Client {
                 let kept = self.kept();
                 self.carried = None;
                 let size = self.window.size;
+                self.machine = Machine::default();
                 self.replica = Replica::new(&start);
                 self.window = match kept {
                     Some(kept) => Window::resumed(size, start.epoch, kept),
@@ -102,6 +169,9 @@ impl Client {
                 let seq = snapshot.seq;
                 match self.replica.snapshot(snapshot) {
                     Ok(applied) => {
+                        self.machine.revision = 0;
+                        self.machine.sample = None;
+                        self.machine.notice = None;
                         out = self.window.applied(&mut self.replica, &applied);
                         out.push(Out::Send(ClientMsg::Applied { seq }));
                     }
@@ -117,6 +187,7 @@ impl Client {
                 Ok(Some(applied)) => {
                     let seq = applied.seq;
                     out = self.window.applied(&mut self.replica, &applied);
+                    self.machine.take(applied);
                     out.push(Out::Send(ClientMsg::Applied { seq }));
                 }
                 Ok(None) => {}

@@ -44,8 +44,10 @@ const BESIDE_ROOM: u16 = 12 + MEMORY_COL + CPU_COL + ACT_COL;
 const LEAST_NAME: u16 = 10;
 
 /// Where the page's list stands, among the page's rows.
-#[derive(Clone, Copy, Default)]
+#[derive(Default)]
 pub(super) struct Listed {
+    /// Each logical row's top, including the space for reasons under earlier rows.
+    pub tops: Vec<u16>,
     /// The row it starts on.
     pub from: Option<u16>,
     /// The picked row's first row and the one after its last, its reason with it.
@@ -127,9 +129,7 @@ pub(super) fn draw(
         ink.words((x, r), model::INCOMPLETE, (quiet, false, NOTE), right);
     }
     r += 1;
-    let (rows, picked) = list(ink, (x, r, right), page, busy, narrow);
-    let from = Some(r);
-    (rows, Listed { from, picked })
+    list(ink, (x, r, right), page, busy, narrow)
 }
 
 fn headline(ink: &mut Ink, (x, r, right): (u16, u16, u16), busy: &Busy, narrow: bool) -> u16 {
@@ -710,7 +710,7 @@ fn list(
     page: &Page,
     busy: &Busy,
     narrow: bool,
-) -> (u16, Option<(u16, u16)>) {
+) -> (u16, Listed) {
     let theme = ink.theme;
     let quiet = theme.secondary_words();
     // Narrow, the figures stand closer, so a job's name and age keep their room.
@@ -748,10 +748,16 @@ fn list(
     if show_cpu {
         ink.words_right((cpu_at, r), "CPU", (quiet, NOTE));
     }
+    let mut listed = Listed {
+        from: Some(r),
+        ..Default::default()
+    };
     let mut r = r + 1;
-    let mut picked = None;
     for line in page.lines() {
         let top = r;
+        if ink.grid.is_none() {
+            listed.tops.push(top);
+        }
         let step = if narrow { 2 } else { 3 };
         let at = x + line.depth * step;
         let on = ink.spot(
@@ -894,10 +900,10 @@ fn list(
             r = reason(ink, (at + 3, r, right), (rows, &words), &line.key);
         }
         if chosen {
-            picked = Some((top, r));
+            listed.picked = Some((top, r));
         }
     }
-    (r, picked)
+    (r, listed)
 }
 
 /// Why the job above has no Stop, in the `rows` from row `r` down, under its name; gives the

@@ -1,6 +1,6 @@
 //! The machine's totals, for the sign in the bottom bar (#381): read by the App, which draws the
-//! bar in its server or in its own process. It never reads a process: the page does, in the
-//! window that shows it.
+//! bar in its server or in its own process. This gauge never reads a process.
+//! The Machine page's Watch reads them only while a window looks.
 
 use std::time::Instant;
 

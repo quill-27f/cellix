@@ -37934,6 +37934,7 @@ impl App {
         use std::hash::{Hash, Hasher};
         let mut mark = std::collections::hash_map::DefaultHasher::new();
         self.message.borrow().hash(&mut mark);
+        self.memory_short.hash(&mut mark);
         for item in &self.inbox.items {
             item.key.hash(&mut mark);
         }
