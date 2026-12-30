@@ -382,8 +382,13 @@ impl Window {
         let press = match hit {
             Hit::Message | Hit::More => return vec![],
             Hit::Commit => {
+                if view.too_large.is_some() && view.entries.iter().any(|e| e.is_conflicted()) {
+                    self.said = Some("Settle all conflicts and Mark Resolved first".into());
+                    return vec![];
+                }
                 if let Some(n) = view.too_large
-                    && view.entries.is_empty()
+                    && !view.can_finish
+                    && (view.entries.is_empty() || view.underway.is_some())
                 {
                     self.said = Some(too_many(n));
                     return vec![];
@@ -950,6 +955,35 @@ mod tests {
                 .any(|o| matches!(o,Out::Clipboard(t) if t=="one\ntwo"))
         );
         assert!(!out.iter().any(|o|matches!(o,Out::Send(cellix_wire::ClientMsg::Act(a)) if matches!(a.action,Action::Source(_)))));
+    }
+
+    #[test]
+    fn source_large_merge_only_enables_finish_for_a_complete_index() {
+        use cellix_wire::source::{Operation, Underway};
+        let (mut w, r, mut g) = panel(120);
+        for can_finish in [false, true] {
+            let mut a = rows(w.source.generation, if can_finish { 3 } else { 2 }, &[]);
+            let list = a.source.as_mut().unwrap();
+            list.too_large = Some(5000);
+            list.underway = Some(Underway {
+                operation: Operation::Merge,
+                incoming: "feature".into(),
+            });
+            list.can_finish = can_finish;
+            assert!(list.cost().is_some());
+            w.take_source(&r, &a);
+            w.draw(&r, &mut g, &CellMeasure);
+            w.presented();
+            let text = g.text();
+            assert!(
+                text.contains("[Abort]") && text.contains("[Commit Merge]"),
+                "{text}"
+            );
+            assert_eq!(
+                w.source_press(Hit::Commit, None).len(),
+                usize::from(can_finish)
+            );
+        }
     }
 
     #[test]

@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1009 if CELLS else 1033
+SCENES_IN_ALL = 1013 if CELLS else 1037
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1863,6 +1863,35 @@ def install_card(scratch):
         f.write("class Main {\n    public static void main(String[] args) {}\n}\n")
     git(java, "init", "-q", "-b", "main")
     shoot("108-install-card-needs", [["wait", 1.0]], "Main.java", cwd=java, env=bare)
+
+
+def source_limit_scenes(scratch):
+    """The staged subset, the empty index and their status on both window widths."""
+    names = [(f"13-source-large-{kind}-{width}", kind, width)
+             for kind in ("empty", "staged") for width in (80, 120)]
+    only = os.environ.get("TOUR_ONLY")
+    if only and not any(name in only.split(",") for name, _, _ in names):
+        return
+    root = f"{scratch}/many-changes"
+    os.makedirs(root)
+    with open(f"{root}/queue.rs", "w") as f:
+        f.write(CODE)
+    git(root, "init", "-q", "-b", "main")
+    git(root, "add", "queue.rs")
+    # Track an absent vendor tree. Every missing file is a real change, with
+    # no need to create thousands of files or read their contents per shot.
+    blob = subprocess.check_output(["git", "rev-parse", ":queue.rs"], cwd=root).strip()
+    entries = b"".join(b"100644 " + blob + f"\tvendor/{i}.rs\n".encode() for i in range(4097))
+    subprocess.run(["git", "update-index", "--index-info"], input=entries, cwd=root, check=True)
+    git(root, "commit", "-qm", "Import queue")
+    with open(f"{root}/queue.rs", "a") as f:
+        f.write("\n// Bound the queue.\n")
+    for name, kind, width in names:
+        if kind == "staged":
+            git(root, "add", "queue.rs")
+        shoot(name, [["wait", 1.0], ["click", *REVIEW], ["until", "Too many changes to list"]],
+              "queue.rs", size=f"{width}x32", cwd=root, env={"CELLIX_STATE": "on"},
+              expect="STAGED CHANGES" if kind == "staged" else "Too many changes")
 
 
 def git_scenes(scratch):
@@ -7377,6 +7406,7 @@ with scene_home.tour_root(binary) as made:
                 ["move", *PROBLEM_ROW], ["wait", 0.4]]
     shoot("109-problem-ask", problems, "docs/broken.tex", size="170x44", timeout=130)
     git_scenes(scratch)
+    source_limit_scenes(scratch)
     # Agent Context: a project with instructions that disagree and an import, a user's own
     # instructions and skill, and a session's transcript, all in the throwaway home.
     CONTEXT = (1, 8) if CELLS else (14, 0)  # the fifth view's icon

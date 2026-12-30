@@ -138,6 +138,7 @@ const SPIN_ROOM: f32 = 1.6;
 pub struct Source {
     pub entries: Vec<Entry>,
     pub(crate) too_large: Option<usize>,
+    pub(crate) can_finish: bool,
     /// The commit's message, with its caret or selection.
     pub message: TextBox,
     pub focused: bool,
@@ -191,6 +192,7 @@ impl Source {
             settled: list.settled,
             underway: list.underway,
             stashes: list.stashes,
+            can_finish: list.can_finish,
             graph: Graph::new(list.commits),
             busy: list.busy.as_deref().and_then(|b| {
                 ["Pushing…", "Pulling…", "Syncing…", "Publishing…"]
@@ -415,7 +417,7 @@ impl Source {
             Some(Operation::Revert) => return "Continue Revert",
             None => {}
         }
-        if self.staged().is_empty() && !self.entries.is_empty() {
+        if self.too_large.is_none() && self.staged().is_empty() && !self.entries.is_empty() {
             "Commit All"
         } else {
             "Commit"
@@ -683,6 +685,12 @@ impl Source {
                 }
                 Line::Clean => {
                     let text = match self.too_large {
+                        Some(_) if self.entries.iter().any(Entry::is_conflicted) => {
+                            "Only conflicts shown"
+                        }
+                        Some(_) if self.can_finish && self.entries.is_empty() => {
+                            "No staged changes"
+                        }
                         Some(_) if self.entries.is_empty() => "Too many changes",
                         Some(_) => "Only staged files shown",
                         None => "No changes",
@@ -980,7 +988,11 @@ impl Source {
             let cells = crate::measures::button_cells(REVIEW, measure);
             grid.large_button(button.x, y, &cells, REVIEW, fill, label);
         }
-        let ready = !self.entries.is_empty();
+        let ready = if self.underway.is_some() && self.too_large.is_some() {
+            self.can_finish
+        } else {
+            !self.entries.is_empty() && !self.entries.iter().any(Entry::is_conflicted)
+        };
         let fill = if ready {
             theme.button
         } else {

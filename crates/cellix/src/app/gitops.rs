@@ -538,6 +538,13 @@ impl App {
         if !self.stage_as_listed(&root) {
             return true;
         }
+        self.finish_checked(underway);
+        true
+    }
+
+    /// The caller has verified the operation, conflicts and index.
+    pub(super) fn finish_checked(&mut self, underway: conflict::Underway) {
+        let root = self.workspace.root().to_path_buf();
         let result = match underway.operation {
             Operation::Merge => {
                 let mut message = self.source.message.trim().to_string();
@@ -558,7 +565,6 @@ impl App {
             Err(why) => self.say(format!("Git refused: {why}")),
         }
         self.after_git_moved_files();
-        true
     }
 
     /// The panel's new rows: conflicts, the merge under way, stashes and its menu.
@@ -843,6 +849,12 @@ mod tests {
         );
         // Committing with the conflict left says why not.
         let (x, y) = find(&screen(&app), "Commit Merge");
+        assert_eq!(
+            screen(&app).cell(x, y).style.bg,
+            app.view
+                .theme
+                .quiet_button(app.view.theme.on_frame().sidebar.bg)
+        );
         click(&mut app, x, y);
         assert!(screen(&app).text().contains("still in conflict"));
         // Take theirs, as one step to undo.
@@ -872,6 +884,7 @@ mod tests {
         settle_reads(&mut app);
         assert!(app.source.conflicted().is_empty());
         let (x, y) = find(&screen(&app), "Commit Merge");
+        assert_eq!(screen(&app).cell(x, y).style.bg, app.view.theme.button);
         click(&mut app, x, y);
         assert!(cellix_review::conflict::underway(dir.path()).is_none());
         let log = cellix_review::log(dir.path(), 1, false);

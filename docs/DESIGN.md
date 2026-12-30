@@ -7314,8 +7314,10 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - **Source Control and History on wire 1.107.** A window watches one complete
   list of changes. Stashes, History and expanded files use the space left
   within 4,096 rows and 384 KiB. If the changes alone exceed either limit,
-  the window shows a warning and can still open Review. Outside a conflict
-  or operation it also offers Commit and Unstage when every staged row fits.
+  the window shows a warning and can still open Review. It lists all
+  conflicts if they fit, or once clear, the complete staged set if it fits.
+  An operation can be abandoned after a recheck. Finishing from this view
+  requires the listed index, even when empty, and never stages unseen files.
   Commit All always requires the complete list. Each press
   names a row in the revision presented. The server keeps Git's original
   paths and checks the target again. The window owns the commit message,

@@ -16,13 +16,73 @@ pub(crate) struct Subscription {
     open: Option<(String, Vec<cellix_review::Change>)>,
     owed: bool,
     last: Option<std::time::Instant>,
-    /// Original Git row for each displayed entry when only the index fits.
-    staged: Option<Vec<usize>>,
+    limited: Option<Limited>,
     commits: usize,
     stashes_omitted: bool,
     syncing: bool,
     offer: Option<CommitOffer>,
     question: Option<(u64, Decision)>,
+}
+
+#[derive(Debug)]
+struct Limited {
+    /// Each displayed entry's original Git row, all conflicts or all staged.
+    rows: Vec<usize>,
+    conflicts: bool,
+    can_abort: bool,
+    can_finish: bool,
+}
+
+impl Limited {
+    fn offer(s: &crate::source::Source, list: &mut List) -> Self {
+        list.too_large = Some(s.entries.len());
+        list.underway = s.underway.clone();
+        let conflicts = s.entries.iter().any(|e| e.is_conflicted());
+        let mut rows = Vec::new();
+        for (i, entry) in s
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, e)| {
+                if conflicts {
+                    e.is_conflicted()
+                } else {
+                    e.is_staged()
+                }
+            })
+            .take(MOST_ROWS + 1)
+        {
+            rows.push(i);
+            let mut shown = entry.clone();
+            if !conflicts {
+                shown.worktree = ' ';
+            }
+            list.entries.push(shown);
+        }
+        if conflicts && s.settled.len() <= MOST_ROWS {
+            list.settled = s.settled.clone();
+        }
+        display_entries(list);
+        list.can_finish = !conflicts
+            && list.underway.is_some()
+            && s.listed.as_ref().is_some_and(|l| l.staged.is_ok());
+        if list.cost().is_none() {
+            // Never send part of the index or part of the conflict list.
+            list.entries.clear();
+            list.settled.clear();
+            rows.clear();
+            list.can_finish = false;
+            if list.cost().is_none() {
+                list.underway = None;
+            }
+        }
+        Self {
+            rows,
+            conflicts,
+            can_abort: list.underway.is_some(),
+            can_finish: list.can_finish,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -195,7 +255,7 @@ impl Subscription {
             ..List::default()
         };
         let mut list = blank();
-        let mut staged = None;
+        let mut limited = None;
         if s.entries.len() <= MOST_ROWS {
             list.entries = s.entries.clone();
             list.settled = s.settled.clone();
@@ -205,33 +265,8 @@ impl Subscription {
             display_entries(&mut list);
         }
         if s.entries.len() > MOST_ROWS || list.cost().is_none() {
-            list = List {
-                too_large: Some(s.entries.len()),
-                ..blank()
-            };
-            let mut rows = Vec::new();
-            // Never offer part of the index, or continue an operation from
-            // a view that may be missing its conflicts.
-            if s.underway.is_none() && !s.entries.iter().any(|e| e.is_conflicted()) {
-                for (i, entry) in s
-                    .entries
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, e)| e.is_staged())
-                    .take(MOST_ROWS + 1)
-                {
-                    rows.push(i);
-                    let mut e = entry.clone();
-                    e.worktree = ' ';
-                    list.entries.push(e);
-                }
-                display_entries(&mut list);
-                if list.cost().is_none() {
-                    list.entries.clear();
-                    rows.clear();
-                }
-            }
-            staged = Some(rows);
+            list = blank();
+            limited = Some(Limited::offer(s, &mut list));
         } else {
             // Optional rows can never take the change list away. Keep the
             // original commits for Git and clamp only the displayed graph.
@@ -289,7 +324,7 @@ impl Subscription {
         if list.open.is_none() {
             self.open = None;
         }
-        self.staged = staged;
+        self.limited = limited;
         self.commits = list.commits.len();
         self.stashes_omitted = list.stashes_omitted;
         Some(Change::Source(Box::new(list)))
@@ -357,15 +392,23 @@ impl Subscription {
             self.sent = None;
             return Err(MOVED.into());
         }
-        if let Some(rows) = &self.staged {
+        if let Some(limit) = &self.limited {
             match press {
                 Press::Review => {
                     app.state_close_review();
                     app.state_open_review();
                     return Ok(None);
                 }
-                Press::Commit(_) | Press::Unstage(_) | Press::UnstageAll | Press::Open(_)
-                    if !rows.is_empty() => {}
+                Press::Abort if limit.can_abort => {}
+                Press::Open(_) if !limit.rows.is_empty() => {}
+                Press::Resolve(_) if limit.conflicts && !limit.rows.is_empty() => {}
+                Press::Commit(_) if app.source.underway.is_some() => {
+                    if !limit.can_finish {
+                        return Err(MOVED.into());
+                    }
+                }
+                Press::Commit(_) | Press::Unstage(_) | Press::UnstageAll
+                    if !limit.conflicts && !limit.rows.is_empty() => {}
                 _ => return Err(MOVED.into()),
             }
         }
@@ -398,17 +441,17 @@ impl Subscription {
         let root = app.workspace.root().to_path_buf();
         let s = &app.source;
         let entry = |n: u32| {
-            let i = match &self.staged {
-                Some(rows) => *rows.get(n as usize).ok_or(MOVED)?,
+            let i = match &self.limited {
+                Some(limit) => *limit.rows.get(n as usize).ok_or(MOVED)?,
                 None => n as usize,
             };
             s.entries.get(i).filter(|e| e.carried).cloned().ok_or(MOVED)
         };
 
         let check = || -> Result<(), String> {
-            let current = if self.staged.is_some() {
+            let current = if self.limited.as_ref().is_some_and(|l| !l.conflicts) {
                 s.same_head(&root)
-                    && cellix_review::conflict::underway(&root).is_none()
+                    && cellix_review::conflict::underway(&root) == s.underway
                     && s.listed
                         .as_ref()
                         .and_then(|l| l.staged.as_ref().ok())
@@ -489,12 +532,20 @@ impl Subscription {
                 {
                     return Err(MOVED.into());
                 }
-                // The normal commit path checks the listed tree and each
-                // unstaged object, including Git's result after staging.
+                // A merge can end with an unchanged index. Never run the
+                // normal Commit All fallback on a partial working tree.
+                let finish = self.limited.as_ref().and(s.underway.clone());
+                if finish.is_some() {
+                    check()?;
+                }
                 let has_text = !message.is_empty();
                 let draft = std::mem::replace(&mut app.source.message, message.into());
                 let focused = app.source.focused;
-                app.commit_message();
+                if let Some(underway) = finish {
+                    app.finish_checked(underway);
+                } else {
+                    app.commit_message();
+                }
                 let clear = has_text && app.source.message.is_empty();
                 app.source.message = draft;
                 app.source.focused = focused;
@@ -672,6 +723,129 @@ mod source_limits {
         };
         assert!(list.cost().is_some());
         list
+    }
+
+    // A real merge with a missing vendor tree. The entries are tracked in
+    // both parents but never have to be written out to the file system.
+    fn large_merge() -> (tempfile::TempDir, App, Subscription) {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        let branch = cellix_review::current_branch(root).unwrap();
+        let blob = git_says(root, &["rev-parse", ":kept.txt"]);
+        let mut update = Command::new("git")
+            .current_dir(root)
+            .args(["update-index", "--index-info"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut input = update.stdin.take().unwrap();
+        for n in 0..MOST_ROWS + 1 {
+            writeln!(input, "100644 {}\tvendor/{n}.txt", blob.trim()).unwrap();
+        }
+        drop(input);
+        assert!(update.wait().unwrap().success());
+        git(root, &["commit", "-qm", "Import"]);
+        git(root, &["checkout", "-qb", "feature"]);
+        git(root, &["commit", "-qm", "Theirs", "--", "kept.txt"]);
+        git(root, &["checkout", "-q", &branch]);
+        std::fs::write(root.join("kept.txt"), "mine\n").unwrap();
+        git(root, &["commit", "-qm", "Mine", "--", "kept.txt"]);
+        git_says(root, &["merge", "feature"]);
+        read_source(&mut app);
+        assert!(app.source.underway.is_some());
+        assert!(app.source.entries.len() > MOST_ROWS);
+        let sub = watching(&mut app);
+        (dir, app, sub)
+    }
+
+    fn read_source(app: &mut App) {
+        app.source.reread(app.workspace.root());
+        let start = std::time::Instant::now();
+        while app.source.is_reading() {
+            assert!(start.elapsed().as_secs() < 30);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            app.source.poll();
+        }
+    }
+
+    #[test]
+    fn large_merge_shows_conflicts_and_can_abort_after_confirmation() {
+        let (dir, mut app, mut sub) = large_merge();
+        let list = offered(&mut sub, &app);
+        assert!(list.too_large.is_some() && !list.can_finish);
+        assert_eq!(list.entries.len(), 1);
+        assert!(list.entries[0].is_conflicted());
+        assert_eq!(list.underway.unwrap().incoming, "feature");
+        assert!(
+            sub.press(&mut app, list.revision, Press::Commit("hidden".into()), 1)
+                .is_err()
+        );
+        assert!(matches!(
+            sub.press(&mut app, list.revision, Press::Abort, 2),
+            Ok(Some(Change::Question(_)))
+        ));
+        sub.answer(&mut app, 1, 2000, &mut Vec::new()).unwrap();
+        assert!(cellix_review::conflict::underway(dir.path()).is_none());
+    }
+
+    #[test]
+    fn large_merge_can_mark_resolved_and_finish_without_staging_hidden_changes() {
+        let (dir, mut app, mut sub) = large_merge();
+        let root = dir.path();
+        std::fs::write(root.join("kept.txt"), "mine\n").unwrap();
+        read_source(&mut app);
+        let list = offered(&mut sub, &app);
+        assert_eq!(list.settled, [PathBuf::from("kept.txt")]);
+        sub.press(&mut app, list.revision, Press::Resolve(0), 1)
+            .unwrap();
+        read_source(&mut app);
+        let list = offered(&mut sub, &app);
+        assert!(list.can_finish && list.entries.is_empty());
+        git(root, &["add", "fresh.txt"]);
+        assert!(
+            sub.press(&mut app, list.revision, Press::Commit("stale".into()), 2)
+                .is_err()
+        );
+        assert!(cellix_review::conflict::underway(root).is_some());
+        git(root, &["restore", "--staged", "fresh.txt"]);
+        read_source(&mut app);
+        let list = offered(&mut sub, &app);
+        sub.press(&mut app, list.revision, Press::Commit("resolved".into()), 3)
+            .unwrap();
+        assert!(cellix_review::log(root, 1, false)[0].is_merge());
+        assert!(git_says(root, &["diff", "--name-only", "HEAD^", "HEAD"]).is_empty());
+        assert!(git_says(root, &["ls-files", "fresh.txt"]).is_empty());
+    }
+
+    #[test]
+    fn large_rebase_continues_with_the_listed_resolution_only() {
+        let (dir, mut app) = source_app();
+        let root = dir.path();
+        let branch = cellix_review::current_branch(root).unwrap();
+        git(root, &["checkout", "-qb", "feature"]);
+        git(root, &["commit", "-qm", "Theirs", "--", "kept.txt"]);
+        git(root, &["checkout", "-q", &branch]);
+        std::fs::write(root.join("kept.txt"), "mine\n").unwrap();
+        git(root, &["commit", "-qm", "Mine", "--", "kept.txt"]);
+        git_says(root, &["rebase", "feature"]);
+        std::fs::write(root.join("kept.txt"), "resolved\n").unwrap();
+        git(root, &["add", "kept.txt"]);
+        read_source(&mut app);
+        overflow(&mut app);
+        let mut sub = watching(&mut app);
+        let list = offered(&mut sub, &app);
+        assert_eq!(
+            list.underway.unwrap().operation,
+            cellix_wire::source::Operation::Rebase
+        );
+        assert!(list.can_finish && list.entries.len() == 1);
+        sub.press(&mut app, list.revision, Press::Commit(String::new()), 1)
+            .unwrap();
+        assert!(cellix_review::conflict::underway(root).is_none());
+        assert_eq!(git_says(root, &["show", "HEAD:kept.txt"]), "resolved\n");
+        assert!(git_says(root, &["ls-files", "fresh.txt"]).is_empty());
     }
 
     #[test]
