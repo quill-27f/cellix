@@ -6,33 +6,7 @@ use std::process::Command;
 
 use crate::git::{git, git_bytes, path_of, path_said};
 
-/// One conflict in a file. Lines count from 0 and name the marker lines themselves.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Conflict {
-    /// The `<<<<<<<` line.
-    pub start: usize,
-    /// The `|||||||` line of a diff3 conflict, which opens the common ancestor's version.
-    pub base: Option<usize>,
-    /// The `=======` line.
-    pub middle: usize,
-    /// The `>>>>>>>` line.
-    pub end: usize,
-    /// What git wrote after the markers: `HEAD`, a branch, or a commit and its subject.
-    pub current: String,
-    pub incoming: String,
-}
-
-impl Conflict {
-    /// Lines of the version that was checked out.
-    pub fn current_lines(&self) -> std::ops::Range<usize> {
-        self.start + 1..self.base.unwrap_or(self.middle)
-    }
-
-    /// Lines of the version coming in.
-    pub fn incoming_lines(&self) -> std::ops::Range<usize> {
-        self.middle + 1..self.end
-    }
-}
+pub use cellix_wire::source::{Conflict, conflicts};
 
 /// Which side of a conflict to keep.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,51 +15,6 @@ pub enum Resolution {
     Incoming,
     /// Current, then incoming.
     Both,
-}
-
-fn marker<'a>(line: &'a str, mark: &str) -> Option<&'a str> {
-    let rest = line.strip_prefix(mark)?;
-    let rest = rest.trim_end_matches(['\n', '\r']);
-    // Seven marks and then the end of the line or a space: eight `<` is text, not a marker.
-    match rest.chars().next() {
-        None => Some(""),
-        Some(' ') => Some(rest[1..].trim()),
-        Some(_) => None,
-    }
-}
-
-/// Every whole conflict in a text, in order. A block missing its end isn't one.
-pub fn conflicts(text: &str) -> Vec<Conflict> {
-    let mut found = Vec::new();
-    let mut open: Option<Conflict> = None;
-    for (index, line) in text.split_inclusive('\n').enumerate() {
-        if let Some(label) = marker(line, "<<<<<<<") {
-            open = Some(Conflict {
-                start: index,
-                base: None,
-                middle: usize::MAX,
-                end: usize::MAX,
-                current: label.to_string(),
-                incoming: String::new(),
-            });
-            continue;
-        }
-        let Some(conflict) = open.as_mut() else {
-            continue;
-        };
-        if conflict.middle == usize::MAX {
-            if conflict.base.is_none() && marker(line, "|||||||").is_some() {
-                conflict.base = Some(index);
-            } else if marker(line, "=======").is_some_and(str::is_empty) {
-                conflict.middle = index;
-            }
-        } else if let Some(label) = marker(line, ">>>>>>>") {
-            conflict.end = index;
-            conflict.incoming = label.to_string();
-            found.extend(open.take());
-        }
-    }
-    found
 }
 
 pub fn has_conflicts(text: &str) -> bool {

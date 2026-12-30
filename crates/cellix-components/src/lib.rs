@@ -7,6 +7,7 @@ pub mod cdp;
 pub mod code_rows;
 pub mod commands;
 pub mod compass;
+pub mod conflicts;
 pub mod console;
 pub mod diagnostics;
 pub mod dialog;
