@@ -29372,5 +29372,26 @@
     "title": "A program's first row in a state window stands clear of the tabs' line (#134)",
     "test": "a_state_programs_first_row_stands_clear_of_the_tabs_line",
     "passes": true
+  },
+  {
+    "id": "state-path-row",
+    "milestone": 17,
+    "title": "A state window says where a file is under its tab (#134)",
+    "test": "a_state_file_says_where_it_is_under_its_tab",
+    "passes": true
+  },
+  {
+    "id": "state-indentation",
+    "milestone": 17,
+    "title": "A state window keeps a file's tab stops and shows its levels of indentation (#134)",
+    "test": "a_state_file_keeps_its_indentation_and_shows_its_levels",
+    "passes": true
+  },
+  {
+    "id": "start-menu-own-row",
+    "milestone": 17,
+    "title": "A pick from the + menu is refused only when its own row changed",
+    "test": "a_pick_from_the_start_menu_minds_only_its_own_row",
+    "passes": true
   }
 ]

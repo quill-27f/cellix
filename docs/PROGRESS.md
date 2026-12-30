@@ -11422,3 +11422,13 @@ argument". An attach that was taken by a server that then went was said to have 
 - **CI's audit misses Neovim.** Its five tests return early where `nvim` isn't installed, so they counted as passed. Neither Neovim's keys nor the built-in Vim's reach a state window: `dd` types two letters. Both are needed before state is the default.
 - Not on the state route yet, seen side by side with frames: breadcrumbs, indent guides, coloured brackets, bars on changed lines, Timeline, the icons at the top right, the sidebar's button, and dragging a tab. The text an agent points at is shown by its line and isn't selected.
 - Next: those editor parts, Vim and Neovim, then tab dragging with saved layouts. Codex has Compass.
+
+## 2026-12-30 · A file's path and indentation on the state route, and the + menu (#134)
+
+- A state window shows the file's path under its tab, and a line down each level of indentation.
+- **A tab character took one column**, so Go files and Makefiles had no shape. It goes to its file's next stop now. The audit hadn't shown it. Moving up or down past tabs still keeps the character's number, not the column seen.
+- **The + menu refused an agent in the first moments of a folder that isn't a repository**: "The list changed". Git's first look dims New Worktree, and the server compared the whole list. Only the row picked counts now. `state_start_menu_launches_once_for_its_window_and_holds_early_keys` had failed now and then for this, not for a busy machine: it's as it was, and passed in three whole runs of the server's tests.
+- Eight state scenes retaken, no air marks.
+- Six of Desktop's state tests looked for the file on the second row, where its path is now: they look on the third, and the pointer's finds the tab by its cut name. Nothing they check changed.
+- The design review found nothing to hold this up. Older, to settle before state is the default: cells show `>`, `.` and `x` for `›`, `•` and `×` where frames keep them, there's no minimap, and the code starts a column or more away from the frame's.
+- Next: the sidebar's button on the file tabs once Codex's Compass brings it, then Comments, Terminal and Agents at the top right. Browser and Layouts join them when they work there.

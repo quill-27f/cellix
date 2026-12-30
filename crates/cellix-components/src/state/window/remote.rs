@@ -30,6 +30,9 @@ impl Part {
     }
 }
 
+/// The fewest rows a window has for the file's path to have one, as on frames.
+const PATH_ROWS: u16 = 16;
+
 impl Window {
     pub(super) fn ask_remote(&mut self, replica: &Replica) {
         if replica.minor < cellix_wire::remote::SINCE {
@@ -120,8 +123,32 @@ impl Window {
         self.remote.tabs.iter().find(|t| t.id == id)
     }
 
+    /// The rows between the tabs and the file: a remote doc's strip, or the file's path
+    /// where there's room for it, as on frames.
     pub(super) fn strip_row(&self) -> u16 {
-        u16::from(self.size.1 >= 5 && self.remote_tab().is_some())
+        let remote = self.size.1 >= 5 && self.remote_tab().is_some();
+        let path = self.size.1 >= PATH_ROWS
+            && !self.compact()
+            && self.over().is_none()
+            && self.file().is_some();
+        u16::from(remote || path)
+    }
+
+    /// Where the file in front is, on the row under the tabs, unless it's a remote doc, whose
+    /// row says where it's from.
+    pub(super) fn draw_path(&self, replica: &Replica, grid: &mut Grid, tabs: Rect) {
+        if self.strip_row() == 0 || self.remote_tab().is_some() {
+            return;
+        }
+        let style = self.theme.breadcrumb;
+        grid.fill(Rect::new(tabs.x, 1, tabs.w, 1), style);
+        let path = (self.file())
+            .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
+            .map(|t| t.path.replace('/', " › "));
+        if let Some(path) = path.filter(|p| !p.is_empty()) {
+            let x = f32::from(tabs.x) + 1.5;
+            grid.label_at(x, tabs.x + 2, 1, &path, style, tabs.right(), 90);
+        }
     }
 
     pub(super) fn draw_remote(&self, grid: &mut Grid, tabs: Rect, measure: &dyn Measure) {
