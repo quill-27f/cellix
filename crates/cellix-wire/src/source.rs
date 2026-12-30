@@ -284,6 +284,9 @@ pub struct List {
     /// the operation. An empty index can be a valid merge resolution.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub can_finish: bool,
+    /// Size of the checked index change set when even its rows do not fit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged_omitted: Option<usize>,
     /// Total change count when only conflicts or staged entries are sent.
     pub too_large: Option<usize>,
 }
@@ -303,6 +306,12 @@ impl List {
                 .any(|c| c.parents.len() > 64 || c.refs.len() > 256)
             || self.files_omitted && self.open.is_some()
             || self.stashes_omitted && !self.stashes.is_empty()
+            || self.staged_omitted.is_some_and(|n| {
+                !self.can_finish
+                    || n == 0
+                    || !self.entries.is_empty()
+                    || n > self.too_large.unwrap_or_default()
+            })
             || self.can_finish
                 && (self.too_large.is_none()
                     || self.underway.is_none()

@@ -7318,6 +7318,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   conflicts if they fit, or once clear, the complete staged set if it fits.
   An operation can be abandoned after a recheck. Finishing from this view
   requires the listed index, even when empty, and never stages unseen files.
+  If that index is too large to display, the operation shows the staged file
+  count and points to Review. Ordinary Commit still requires every staged row.
   Commit All always requires the complete list. Each press
   names a row in the revision presented. The server keeps Git's original
   paths and checks the target again. The window owns the commit message,

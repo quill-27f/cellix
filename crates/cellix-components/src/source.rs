@@ -15,6 +15,8 @@ use crate::theme::Theme;
 use crate::threads::wrap_spans;
 use cellix_input::Command;
 
+/// Below this width the status holds the count and the panel carries the advice.
+pub(crate) const ADVICE_IN_PANEL_BELOW: u16 = 114;
 const SIDE: u16 = 2;
 /// Rows of the message box.
 const MESSAGE_ROWS: u16 = 3;
@@ -123,6 +125,8 @@ enum Line {
     Heading(Group, usize),
     Change(usize, Group),
     Clean,
+    Omitted(String),
+    Advice,
     StashHeading(usize),
     Stash(usize),
     GraphHeading,
@@ -139,6 +143,7 @@ pub struct Source {
     pub entries: Vec<Entry>,
     pub(crate) too_large: Option<usize>,
     pub(crate) can_finish: bool,
+    staged_omitted: Option<usize>,
     /// The commit's message, with its caret or selection.
     pub message: TextBox,
     pub focused: bool,
@@ -193,6 +198,7 @@ impl Source {
             underway: list.underway,
             stashes: list.stashes,
             can_finish: list.can_finish,
+            staged_omitted: list.staged_omitted,
             graph: Graph::new(list.commits),
             busy: list.busy.as_deref().and_then(|b| {
                 ["Pushing…", "Pulling…", "Syncing…", "Publishing…"]
@@ -296,7 +302,20 @@ impl Source {
             lines.extend(rows.map(|(index, _)| Line::Change(index, group)));
             lines.push(Line::Gap);
         };
-        if self.entries.is_empty() || self.too_large.is_some() {
+        if let Some(count) = self.staged_omitted {
+            let mut number = count.to_string();
+            for at in (1..number.len()).rev().skip(2).step_by(3) {
+                number.insert(at, ',');
+            }
+            let files = if count == 1 { "file" } else { "files" };
+            lines.extend([
+                Line::Omitted(format!("{number} {files} staged,")),
+                Line::Omitted("too many to list.".into()),
+                Line::Omitted("Review shows them.".into()),
+            ]);
+        } else if self.too_large.is_some() {
+            lines.extend([Line::Clean, Line::Advice]);
+        } else if self.entries.is_empty() {
             lines.extend([Line::Clean, Line::Gap]);
         }
         list(&mut lines, Group::Merge);
@@ -682,6 +701,14 @@ impl Source {
                 Line::Message(_) | Line::Gap => {}
                 Line::Buttons => {
                     self.draw_buttons(grid, (area, y), hover, measure, theme);
+                }
+                Line::Advice => {
+                    if grid.width() < ADVICE_IN_PANEL_BELOW {
+                        grid.label(left, y, "Use .gitignore or Git.", quiet, right);
+                    }
+                }
+                Line::Omitted(text) => {
+                    grid.label(left, y, text, quiet, right);
                 }
                 Line::Clean => {
                     let text = match self.too_large {

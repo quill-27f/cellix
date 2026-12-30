@@ -325,7 +325,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1013 if CELLS else 1037
+SCENES_IN_ALL = 1014 if CELLS else 1038
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1870,7 +1870,8 @@ def source_limit_scenes(scratch):
     names = [(f"13-source-large-{kind}-{width}", kind, width)
              for kind in ("empty", "staged") for width in (80, 120)]
     only = os.environ.get("TOUR_ONLY")
-    if only and not any(name in only.split(",") for name, _, _ in names):
+    merge = "13-source-large-merge"
+    if only and merge not in only.split(",") and not any(name in only.split(",") for name, _, _ in names):
         return
     root = f"{scratch}/many-changes"
     os.makedirs(root)
@@ -1892,6 +1893,15 @@ def source_limit_scenes(scratch):
         shoot(name, [["wait", 1.0], ["click", *REVIEW], ["until", "Too many changes to list"]],
               "queue.rs", size=f"{width}x32", cwd=root, env={"CELLIX_STATE": "on"},
               expect="STAGED CHANGES" if kind == "staged" else "Too many changes")
+    if not only or merge in only.split(","):
+        git(root, "checkout", "-qb", "cleanup")
+        git(root, "commit", "-qm", "Bound the queue")
+        git(root, "checkout", "-q", "main")
+        git(root, "merge", "--no-ff", "--no-commit", "cleanup")
+        git(root, "add", "-u", "--", "vendor/")
+        shoot(merge, [["wait", 1.0], ["click", *REVIEW], ["until", "Commit Merge"]],
+              "queue.rs", size="120x32", cwd=root, env={"CELLIX_STATE": "on"},
+              expect="Review shows them.")
 
 
 def git_scenes(scratch):

@@ -105,8 +105,23 @@ impl Panel {
         }
     }
 }
+const ADVICE: &str = " Add a .gitignore or use Git.";
+
 fn too_many(n: usize) -> String {
-    format!("Too many changes to list ({n}). Add a .gitignore or use Git.")
+    format!("Too many changes to list ({n}).{ADVICE}")
+}
+
+impl Panel {
+    pub(super) fn status<'a>(&self, words: &'a str, width: u16) -> &'a str {
+        if self.shown
+            && self.view.too_large.is_some()
+            && width < crate::source::ADVICE_IN_PANEL_BELOW
+        {
+            words.strip_suffix(ADVICE).unwrap_or(words)
+        } else {
+            words
+        }
+    }
 }
 
 impl Window {
@@ -117,7 +132,9 @@ impl Window {
         if s.revision != before
             && let Some(list) = applied.source.as_deref()
         {
-            if let Some(n) = list.too_large {
+            if let Some(n) = list.too_large
+                && list.staged_omitted.is_none()
+            {
                 self.said = Some(too_many(n));
             } else if list.files_omitted {
                 self.said = Some("Too many files to list here".into());
@@ -748,6 +765,32 @@ mod tests {
     }
 
     #[test]
+    fn source_limit_advice_moves_into_the_panel_on_narrow_windows() {
+        for width in [80, 120] {
+            let (mut w, mut r, mut g) = panel(width);
+            r.shell.branch = Some("main".into());
+            let mut a = rows(w.source.generation, 2, &[]);
+            a.source.as_mut().unwrap().too_large = Some(4098);
+            w.take_source(&r, &a);
+            w.draw(&r, &mut g, &CellMeasure);
+            let status = g.row_text(w.layout().status.y);
+            assert!(
+                status.contains("Too many changes to list (4098)."),
+                "{status}"
+            );
+            if width == 80 {
+                assert!(
+                    !status.contains(". Ad") && g.text().contains("Use .gitignore or Git."),
+                    "{}",
+                    g.text()
+                );
+            } else {
+                assert!(status.contains("Add a .gitignore or use Git."), "{status}");
+            }
+        }
+    }
+
+    #[test]
     fn source_cells_fill_the_whole_field_and_each_active_row() {
         let (mut w, r, mut g) = panel(88);
         let area = w.layout().tree.unwrap();
@@ -984,6 +1027,37 @@ mod tests {
                 usize::from(can_finish)
             );
         }
+    }
+
+    #[test]
+    fn source_large_staged_merge_explains_the_count_and_offers_review_and_commit() {
+        use cellix_wire::source::{Operation, Underway};
+        let (mut w, r, mut g) = panel(120);
+        let mut a = rows(w.source.generation, 2, &[]);
+        let list = a.source.as_mut().unwrap();
+        list.underway = Some(Underway {
+            operation: Operation::Merge,
+            incoming: "feature".into(),
+        });
+        list.too_large = Some(5211);
+        list.staged_omitted = Some(5210);
+        assert!(list.cost().is_none());
+        list.can_finish = true;
+        assert!(list.cost().is_some());
+        w.take_source(&r, &a);
+        w.draw(&r, &mut g, &CellMeasure);
+        w.presented();
+        let text = g.text();
+        for word in [
+            "5,210 files staged,",
+            "too many to list.",
+            "Review shows them.",
+            "[Review]",
+            "[Commit Merge]",
+        ] {
+            assert!(text.contains(word), "{word}: {text}");
+        }
+        assert_eq!(w.source_press(Hit::Commit, None).len(), 1);
     }
 
     #[test]

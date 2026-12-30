@@ -71,9 +71,15 @@ impl Limited {
             list.entries.clear();
             list.settled.clear();
             rows.clear();
-            list.can_finish = false;
+            // The operation finishes against the listed index, even if it
+            // has more rows than the window can show. No row action survives.
+            if list.can_finish {
+                list.staged_omitted = Some(s.entries.iter().filter(|e| e.is_staged()).count());
+            }
             if list.cost().is_none() {
                 list.underway = None;
+                list.can_finish = false;
+                list.staged_omitted = None;
             }
         }
         Self {
@@ -817,6 +823,63 @@ mod source_limits {
         assert!(cellix_review::log(root, 1, false)[0].is_merge());
         assert!(git_says(root, &["diff", "--name-only", "HEAD^", "HEAD"]).is_empty());
         assert!(git_says(root, &["ls-files", "fresh.txt"]).is_empty());
+    }
+
+    fn merge_with_large_index() -> (tempfile::TempDir, App, Subscription, Box<List>) {
+        let (dir, mut app, mut sub) = large_merge();
+        let root = dir.path();
+        // Keep our version and remove the entire vendor tree in the merge.
+        git(root, &["checkout", "--ours", "--", "kept.txt"]);
+        git(root, &["add", "kept.txt"]);
+        git(root, &["add", "-u", "--", "vendor/"]);
+        read_source(&mut app);
+        let list = offered(&mut sub, &app);
+        assert!(list.can_finish && list.entries.is_empty());
+        assert_eq!(list.staged_omitted, Some(MOST_ROWS + 1));
+        assert!(
+            sub.press(&mut app, list.revision, Press::UnstageAll, 1)
+                .is_err()
+        );
+        (dir, app, sub, list)
+    }
+
+    #[test]
+    fn large_staged_merge_finishes_the_checked_index_without_a_partial_list() {
+        let (dir, mut app, mut sub, list) = merge_with_large_index();
+        sub.press(
+            &mut app,
+            list.revision,
+            Press::Commit("Drop vendor".into()),
+            2,
+        )
+        .unwrap();
+        let root = dir.path();
+        assert!(cellix_review::log(root, 1, false)[0].is_merge());
+        assert_eq!(
+            git_says(root, &["diff", "--name-only", "HEAD^", "HEAD"])
+                .lines()
+                .count(),
+            MOST_ROWS + 1
+        );
+        assert_eq!(
+            git_says(root, &["ls-tree", "--name-only", "HEAD"]),
+            "kept.txt\n"
+        );
+    }
+
+    #[test]
+    fn large_staged_merge_refuses_an_index_changed_after_listing() {
+        let (dir, mut app, mut sub, list) = merge_with_large_index();
+        let root = dir.path();
+        let head = cellix_review::head(root);
+        git(root, &["add", "fresh.txt"]);
+        assert!(
+            sub.press(&mut app, list.revision, Press::Commit("stale".into()), 2)
+                .is_err()
+        );
+        assert_eq!(cellix_review::head(root), head);
+        assert!(cellix_review::conflict::underway(root).is_some());
+        assert_eq!(cellix_review::staged_count(root), MOST_ROWS + 2);
     }
 
     #[test]
