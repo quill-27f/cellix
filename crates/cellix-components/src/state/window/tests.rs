@@ -1451,6 +1451,57 @@ fn an_answer_says_how_long_the_question_had_stood_on_the_screen() {
     assert_eq!(n(&mut f), [Action::Answer(1)]);
 }
 
+/// Waiting in the event queue doesn't turn an early answer into a deliberate one.
+#[test]
+fn the_answer_is_timed_at_input_even_when_the_question_has_stood_longer_since() {
+    use cellix_wire::state::{Button, Question};
+    use std::time::{Duration, Instant};
+    let mut f = with_tree();
+    f.replica.minor = 35;
+    f.batch(
+        1,
+        vec![Change::Question(Question {
+            id: 50,
+            title: "Save changes to a.txt?".into(),
+            detail: "Your changes are lost if you don't save them.".into(),
+            buttons: ["Save", "Don't Save", "Cancel"]
+                .map(|label| Button {
+                    label: label.into(),
+                    destructive: label == "Don't Save",
+                    waits: label == "Don't Save",
+                })
+                .to_vec(),
+            default: Some(0),
+            cancel: Some(2),
+        })],
+    );
+    let shown = Instant::now() - Duration::from_secs(5);
+    f.draw_only();
+    f.window.presented_at(shown);
+    let mut answer = |at| {
+        f.sent.clear();
+        let out = f
+            .window
+            .input_at(&mut f.replica, &Input::Text("n".into()), &CellMeasure, at);
+        f.take(out);
+        f.acts()
+            .iter()
+            .map(|a| a.action.clone())
+            .collect::<Vec<_>>()
+    };
+    let one = Duration::from_millis(1);
+    let wait = super::QUESTION_WAIT;
+    assert!(answer(shown - one).is_empty());
+    assert!(answer(shown + wait - one).is_empty());
+    assert_eq!(
+        answer(shown + wait + one),
+        [Action::AnswerSeen {
+            index: 1,
+            ms: (wait + one).as_millis() as u32,
+        }]
+    );
+}
+
 /// A button that can't be taken back (`Button::waits`), pressed before its question has
 /// stood 300 ms on the screen, isn't sent: it's drawn dimmed until then, and the window says
 /// when to draw it again, as a frame window's dialog does. Save goes at once (#149).

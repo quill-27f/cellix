@@ -2721,10 +2721,10 @@ impl Window {
             // Read now: how long the question had stood, for a server that times it (1.35).
             Some((id, index)) if replica.minor >= ANSWER_SEEN_MINOR => {
                 // One that can't be taken back, too soon: dimmed, and not sent.
-                if self.asking.too_soon(replica, index) {
+                let ms = self.asking.stood(self.input_at);
+                if self.asking.too_soon(replica, index, ms) {
                     return Vec::new();
                 }
-                let ms = self.asking.stood();
                 let index = index as u32;
                 self.act_on(replica, id, Action::AnswerSeen { index, ms })
             }

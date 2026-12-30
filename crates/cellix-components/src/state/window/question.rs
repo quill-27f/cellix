@@ -160,11 +160,11 @@ impl Asking {
 
     /// Whether button `index` of the question up waits and came before the question had
     /// stood `WAIT`: then it's not sent, and is drawn dimmed until it has.
-    pub fn too_soon(&mut self, replica: &Replica, index: usize) -> bool {
+    pub fn too_soon(&mut self, replica: &Replica, index: usize, ms: u32) -> bool {
         let waits = asked(replica)
             .and_then(|q| q.buttons.get(index))
             .is_some_and(|b| b.waits);
-        let soon = waits && Duration::from_millis(u64::from(self.stood())) < WAIT;
+        let soon = waits && Duration::from_millis(u64::from(ms)) < WAIT;
         if soon {
             self.refused = Some(index);
         }
@@ -178,9 +178,9 @@ impl Asking {
     }
 
     /// How long the question has stood on the screen, read now, in ms.
-    pub fn stood(&self) -> u32 {
+    pub fn stood(&self, now: Instant) -> u32 {
         (self.since).map_or(0, |since| {
-            u32::try_from(since.elapsed().as_millis()).unwrap_or(u32::MAX)
+            u32::try_from(now.saturating_duration_since(since).as_millis()).unwrap_or(u32::MAX)
         })
     }
 
