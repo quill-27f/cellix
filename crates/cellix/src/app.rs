@@ -38953,7 +38953,7 @@ fn reference_slot_at(
 }
 
 #[cfg(test)]
-mod acp_tests;
+pub(crate) mod acp_tests;
 #[cfg(test)]
 mod agent_branch_tests;
 #[cfg(test)]

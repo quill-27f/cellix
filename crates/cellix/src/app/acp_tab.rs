@@ -29,14 +29,8 @@ pub(super) const ALWAYS_ALLOW: &str = "Always Allow";
 pub(super) const ALWAYS_DENY: &str = "Always Deny";
 pub(super) const STOP: &str = "Stop";
 pub(super) const START_AGAIN: &str = "Start Again";
-/// Lets a prompt go that waits for its turn's checkpoint.
-pub(super) const SEND_WITHOUT: &str = "Send Without It";
-/// What the status line says of such a prompt, the longest that fits.
-const SAVING: [&str; 3] = [
-    "Saving a checkpoint before it's sent",
-    "Saving a checkpoint",
-    "Saving\u{2026}",
-];
+use cellix_components::acp::SAVING;
+pub(super) use cellix_components::acp::SEND_WITHOUT;
 
 /// Where a tab's news goes under, among every agent's: its own, apart from any hook's.
 pub(crate) fn session_id(session: &Session) -> String {
@@ -1448,12 +1442,7 @@ impl App {
         for mut part in parts {
             // Beside two buttons in a narrow pane, shorter words before cut ones.
             if part == SAVING[0] {
-                let fits = |words: &&&str| {
-                    let wide = self.view.measure.width(words, Font::default());
-                    wide.max(words.chars().count() as f32) <= room
-                };
-                let short = SAVING.iter().find(fits).unwrap_or(&SAVING[2]);
-                part = short.to_string();
+                part = cellix_components::acp::saving(room, &*self.view.measure).into();
             }
             let longer = if words.is_empty() {
                 part
@@ -3439,11 +3428,18 @@ impl acp::Tab {
             controls: None,
             permission: None,
             edits: Vec::new(),
+            send_without: None,
         }
     }
 }
 
 impl acp::Tab {
+    pub(crate) fn checkpoint_offer(&self) -> Option<u64> {
+        acp_status_buttons(self)
+            .contains(&SEND_WITHOUT)
+            .then_some(self.acp.hold.as_ref()?.id)
+    }
+
     pub(crate) fn controls(&self, restarts: usize) -> cellix_wire::state::program::Controls {
         let sign_in = match &self.acp.session.phase {
             Phase::SignIn(ways) => ways
@@ -3570,6 +3566,23 @@ impl App {
             return Err(MOVED.into());
         }
         match press {
+            AcpPress::SendWithout { hold, ms } => {
+                if self.state_question().is_some()
+                    || chat.send_without != Some(hold)
+                    || tab.checkpoint_offer() != Some(hold)
+                {
+                    return Err(MOVED.into());
+                }
+                let visible = self.view.draws.borrow().seen_since(since.ok_or(MOVED)?);
+                if !crate::rows_shown::stood(visible, self.state_clock(), self.dialog_arm)
+                    || std::time::Duration::from_millis(ms.into()) < self.dialog_arm
+                {
+                    return Err("Wait for Send Without It to appear".into());
+                }
+                let tab = self.dock.sessions[index].acp.as_mut().ok_or(MOVED)?;
+                tab.acp.send_without();
+                tab.acp.flush();
+            }
             AcpPress::Review { edit, keep, ms } => {
                 if self.state_question().is_some()
                     || !chat

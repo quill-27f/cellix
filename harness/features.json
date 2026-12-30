@@ -29071,5 +29071,12 @@
     "title": "Read an ACP command one row at a time without crediting unpresented scrolls (#134)",
     "test": "a_state_acp_card_in_a_short_pane_counts_only_presented_command_rows",
     "passes": true
+  },
+  {
+    "id": "state-acp-send-without",
+    "milestone": 17,
+    "title": "Only the state window’s current held prompt can be sent without a checkpoint (#134)",
+    "test": "a_state_acp_checkpoint_offer_only_releases_the_prompt_it_named",
+    "passes": true
   }
 ]

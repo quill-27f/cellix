@@ -1064,7 +1064,7 @@ fn an_acp_permission_opens_from_notifications_and_is_answered_on_its_card() {
 /// number in `.git/hung` and waits for `.git/go`, a minute at most, so a test that fails
 /// leaves nothing. Only a checkpoint's own index hangs, not the editor's other gits.
 #[cfg(unix)]
-fn hang_checkpoints(root: &Path) {
+pub(crate) fn hang_checkpoints(root: &Path) {
     let filter = "case \"$GIT_INDEX_FILE\" in *cellix-index*) echo $$ > .git/hung; n=0; \
         while [ ! -f .git/go ] && [ $n -lt 1200 ]; do sleep 0.05; n=$((n+1)); done;; esac; cat";
     let set = std::process::Command::new("git")

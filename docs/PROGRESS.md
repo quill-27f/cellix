@@ -11340,3 +11340,9 @@ argument". An attach that was taken by a server that then went was said to have 
 - App tests now pass view size changes to the state client, read its real scrollbar and hold its presentation during the moving-button test. The long-claim test used a whole-word search to find four letters inside a longer run. It now finds the substring at any wrap. No assertion on permission or file contents was removed.
 - Part 4 passed Windows compilation and verification (4,121 features). Here 110 of 122 state ACP tests passed, up from 99. A new server test skips presentations in a one-row well. Reviewed both tiers including a resize after the agent opens, as a 12-row terminal clips the agent menu. Three spacing marks are button fills. Run Windows and verification here. Keep #470 open for overlays, commands and remaining gaps.
 - UI review found the top of a short request covered the program underline. Inset its paint without losing a command row and say what remains to read. The four retakes and air checks passed. Repeat Windows compilation and verification on this revision.
+
+## 2026-12-30 · Release only the prompt that waited for its checkpoint (#470, part 6)
+
+- Wire 1.105 offers Send Without It for a specific held prompt. The button stands clear of Stop. A changed offer, unseen button, earlier peer or old press cannot send a later prompt. Share the short status wording with the frame route.
+- Six focused tests, the wire sample and Clippy passed. The two-prompt test exercises an old window and stale offer. The tour now gives each checkpoint scene a fresh sample repository so Git cannot reuse a previous index. Retook both tiers after correcting text cut off beside Stop. Both spacing marks are Stop’s own fill.
+- Windows compilation and verification passed on the final part 5 tree (4,122 features). Run both here. Next are dragging files into an ACP conversation and the remaining command and overlay gaps. Keep #470 open and state opt-in.

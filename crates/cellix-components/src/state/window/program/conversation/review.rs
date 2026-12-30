@@ -1,5 +1,5 @@
-//! A scratch draw can move the same buttons to a different edit.
-//! Only accept a press where that edit actually stood on screen.
+//! A scratch draw can move the same buttons to a different edit or prompt.
+//! Only accept a press where that choice actually stood on screen.
 use crate::{look::Look, state::window::QUESTION_WAIT};
 use cellix_render::{Grid, Rect, Style};
 use cellix_wire::state::{Action, program::AcpPress};
@@ -9,8 +9,13 @@ use std::time::Instant;
 struct Button {
     place: Rect,
     generation: u64,
-    edit: u64,
-    keep: bool,
+    choice: Choice,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Choice {
+    Edit { edit: u64, keep: bool },
+    SendWithout(u64),
 }
 
 #[derive(Debug, Default)]
@@ -72,8 +77,7 @@ impl Review {
             let button = Button {
                 place,
                 generation,
-                edit,
-                keep,
+                choice: Choice::Edit { edit, keep },
             };
             buttons.push(button);
             x += width + 1;
@@ -88,6 +92,19 @@ impl Review {
                 super::cells(button.place, grid).cloned().collect(),
             ));
         }
+    }
+
+    pub(super) fn offer(&mut self, grid: &mut Grid, place: Rect, generation: u64, hold: u64) {
+        let button = Button {
+            place,
+            generation,
+            choice: Choice::SendWithout(hold),
+        };
+        self.pending.push((
+            button,
+            grid.mark_paint(),
+            super::cells(place, grid).cloned().collect(),
+        ));
     }
 
     pub(in crate::state::window) fn finish(&mut self, grid: &Grid, covered: bool) {
@@ -133,16 +150,16 @@ impl Review {
         {
             let elapsed = now.saturating_duration_since(*since);
             if elapsed >= QUESTION_WAIT {
+                let ms = elapsed.as_millis().min(u128::from(u32::MAX)) as u32;
                 return Some(Ok(Action::Acp {
                     generation: button.generation,
-                    press: AcpPress::Review {
-                        edit: button.edit,
-                        keep: button.keep,
-                        ms: elapsed.as_millis().min(u128::from(u32::MAX)) as u32,
+                    press: match button.choice {
+                        Choice::Edit { edit, keep } => AcpPress::Review { edit, keep, ms },
+                        Choice::SendWithout(hold) => AcpPress::SendWithout { hold, ms },
                     },
                 }));
             }
         }
-        Some(Err("Read the edit before choosing"))
+        Some(Err("Wait for the button to appear before choosing"))
     }
 }

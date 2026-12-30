@@ -1860,3 +1860,82 @@ fn a_state_acp_card_in_a_short_pane_counts_only_presented_command_rows() {
     });
     assert_eq!(core.grid_draws(), 0);
 }
+
+#[test]
+#[cfg_attr(not(unix), ignore = "the stand-in agent runs under python3")]
+fn a_state_acp_checkpoint_offer_only_releases_the_prompt_it_named() {
+    #[cfg(unix)]
+    {
+        use super::state_review_tests::git;
+        let (dir, mut core, mut client, id) = acp_window(false);
+        let root = dir.path();
+        git(root, &["init", "-q"]);
+        git(root, &["add", "notes.txt", "other.txt"]);
+        git(
+            root,
+            &[
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.com",
+                "commit",
+                "-qm",
+                "notes",
+            ],
+        );
+        crate::app::acp_tests::hang_checkpoints(root);
+        let mut old = StateClient::attach_at(
+            &mut core,
+            (150, 42),
+            cellix_wire::state::ACP_CHECKPOINT_SINCE - 1,
+        );
+        let offer = |c: &StateClient| {
+            c.state
+                .replica
+                .program(id)
+                .unwrap()
+                .head
+                .conversation
+                .as_ref()
+                .unwrap()
+                .send_without
+        };
+        press_word(&mut client, "Message Fake ACP");
+        let wait =
+            |core: &mut Core, client: &mut StateClient, old: &mut StateClient, text: &str| {
+                client.typed(text);
+                client.key(cellix_wire::Key::Enter, false);
+                settle_until(core, &mut [client, old], |c| {
+                    c[0].grid.text().contains("Send Without It")
+                });
+                assert!(offer(old).is_none());
+                offer(client).unwrap()
+            };
+        let first = wait(&mut core, &mut client, &mut old, "one");
+        client.key(cellix_wire::Key::Esc, false);
+        settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+            offer(c[0]).is_none()
+        });
+        let next = wait(&mut core, &mut client, &mut old, "two");
+        assert_ne!(first, next);
+        for (window, hold) in [(&mut old, next), (&mut client, first)] {
+            acp_press(
+                window,
+                id,
+                0,
+                program::AcpPress::SendWithout { hold, ms: 5000 },
+            );
+            settle(&mut core, &mut [window]);
+        }
+        settle(&mut core, &mut [&mut client, &mut old]);
+        assert_eq!(offer(&client), Some(next));
+        assert!(!client.grid.text().contains("Looking at it."));
+        press_word(&mut client, "Send Without It");
+        settle_until(&mut core, &mut [&mut client], |c| {
+            c[0].grid.text().contains("Done.")
+        });
+        assert!(client.grid.text().contains("This turn has no checkpoint"));
+        assert!(offer(&client).is_none());
+        assert_eq!(core.grid_draws(), 0);
+    }
+}

@@ -2363,10 +2363,26 @@ def acp_scenes(scratch):
     ]
     # Exercise the same fake calls on the client-drawn conversation.
     state_env = {**env, "CELLIX_STATE": "on"}
+    # Only the checkpoint's private index pauses. Keep ordinary status
+    # and diff commands responsive and leave the sample repository alone.
+    attributes = Path(scratch, "checkpoint-attributes")
+    attributes.write_text("src/queue.rs filter=checkpointwait\n")
+    delayed = {**state_env, "GIT_CONFIG_COUNT": "2",
+               "GIT_CONFIG_KEY_0": "core.attributesFile", "GIT_CONFIG_VALUE_0": str(attributes),
+               "GIT_CONFIG_KEY_1": "filter.checkpointwait.clean",
+               "GIT_CONFIG_VALUE_1": 'case "$GIT_INDEX_FILE" in *cellix-index*) sleep 16;; esac; cat'}
+    offered = [*state_start, ["keys", "What does the README say?\r"],
+               ["until", "Send Without It"], ["wait", 0.6]]
     state_edit = [*state_start, ["keys", "please edit it\r"], ["until", "Always Allow"], ["wait", 1.2]]
     review = [*state_edit, ["click", *ON("Allow", 1, 0, -1)], ["until", "Discard"],
               ["until", "Done."], ["wait", 0.6]]
     scenes += [
+        ("254-state-acp-checkpoint", offered, {"env": delayed, "size": "200x40"}),
+        ("254-state-acp-checkpoint-narrow", offered,
+         {"env": delayed, "size": "96x32", "background": "eff1f5"}),
+        ("254-state-acp-checkpoint-sent", [*offered, ["click", ["Send Without It"]],
+                                           ["until", "Done."], ["until", "has no checkpoint"]],
+         {"env": delayed, "size": "160x40"}),
         ("254-state-acp-short", [*state_start, ["keys", "please edit it\r"], ["until", "step 01"],
                                  ["wait", 1.2]], {"env": state_env, "size": "100x17",
                                  "plan": command_plan("Run the setup script", setup)}),
@@ -2402,9 +2418,17 @@ def acp_scenes(scratch):
         shown = dict(extra.get("env", env))
         if "plan" in extra:
             shown["FAKE_ACP_PLAN"] = json.dumps(extra["plan"])
+        # A previous checkpoint can reuse the same index and skip the
+        # filter altogether. Exercise each stall in a fresh sample project.
+        cwd = None
+        if name.startswith("254-state-acp-checkpoint"):
+            if os.environ.get("TOUR_ONLY") and name not in os.environ["TOUR_ONLY"].split(","):
+                continue
+            cwd = os.path.join(scratch, name, "queue")
+            project(cwd)
         try:
             shoot(name, steps, CODE_FILE, size=extra.get("size", "150x44"),
-                  env=shown, background=extra.get("background", DARK))
+                  env=shown, background=extra.get("background", DARK), cwd=cwd)
         finally:
             if original is not None and page.read_bytes() != original:
                 page.write_bytes(original)

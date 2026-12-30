@@ -230,6 +230,27 @@ pub fn scroll_bar(
 
 pub const CARD_READY: &str = "Nothing was done: Allow wasn't lit yet. Press it again";
 
+/// Lets a prompt go that waits for its turn's checkpoint.
+pub const SEND_WITHOUT: &str = "Send Without It";
+/// What the status line says of such a prompt, the longest that fits.
+pub const SAVING: [&str; 3] = [
+    "Saving a checkpoint before it's sent",
+    "Saving a checkpoint",
+    "Saving\u{2026}",
+];
+
+pub fn saving(room: f32, measure: &dyn cellix_render::Measure) -> &'static str {
+    SAVING
+        .into_iter()
+        .find(|s| {
+            measure
+                .width(s, cellix_render::Font::default())
+                .max(s.chars().count() as f32)
+                <= room
+        })
+        .unwrap_or(SAVING[2])
+}
+
 pub const CARD_CHANGED: &str = "Nothing was done: the question changed just before the press";
 
 pub const CARD_JUST_CAME: &str =

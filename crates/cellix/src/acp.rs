@@ -1238,6 +1238,7 @@ pub enum Held {
 /// Whether the prompt goes is decided here and nowhere else, as it's sent, with nothing that
 /// waits on the disk in between: until then it can be taken back (codex-review on #397).
 pub struct Hold {
+    pub id: u64,
     told: Receiver<Told>,
     git: cellix_review::Stop,
     /// How the project's prompts stood before the checkpoint began.
@@ -1260,7 +1261,9 @@ impl Hold {
     ) -> (crate::wake::Sender<Told>, cellix_review::Stop, Self) {
         let (tell, told) = crate::wake::channel();
         let git = cellix_review::Stop::default();
+        static HOLDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let hold = Self {
+            id: HOLDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             told,
             git: git.clone(),
             began,

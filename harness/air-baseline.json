@@ -3493,6 +3493,12 @@
     "'[Open in Codex]' left of a line": 7,
     "'[Open in Codex]' right of a line": 5
   },
+  "cells-254-state-acp-checkpoint": {
+    "'[Stop]' above a line": 6
+  },
+  "cells-254-state-acp-checkpoint-narrow": {
+    "'[Stop]' above a line": 6
+  },
   "cells-254-state-acp-command": {
     "'[Deny] [Always Allow] [Allow]' above a line": 6,
     "'[Stop]' above a line": 6

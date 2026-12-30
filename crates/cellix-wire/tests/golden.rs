@@ -648,6 +648,7 @@ fn golden_program() -> Vec<Either> {
                 attached: vec!["notes.txt".into()],
                 sign_in: Vec::new(),
             }),
+            send_without: Some(13),
             edits: vec![cellix_wire::state::program::Edit {
                 id: 8,
                 entry: 0,
@@ -2892,6 +2893,16 @@ fn golden_starters() -> Vec<Either> {
                     keep: false,
                     ms: 410,
                 },
+            },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 7,
+            target: 57,
+            revision: 0,
+            action: Action::Acp {
+                generation: 1,
+                press: cellix_wire::state::program::AcpPress::SendWithout { hold: 13, ms: 420 },
             },
         })),
         act(4, StartPress::List),

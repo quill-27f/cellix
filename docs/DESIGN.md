@@ -7293,6 +7293,11 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   The server checks its own clock and the watched, still undecided write again.
   Discard uses the same checks for unsaved buffers and subsequent disk changes
   as a frame window. Earlier clients receive no edit controls.
+- **ACP checkpoint waits on wire 1.105.** After a checkpoint stalls the
+  server offers to send that one prompt without it. The offer replaces the
+  attachment controls while Stop stays in place. The server verifies the
+  watched offer, elapsed time and live prompt before giving up its checkpoint.
+  Earlier windows can still stop the prompt.
 - **Wire 1.31: colours.** A document's code is coloured by the server's highlighter, the
   frame route's: after a batch's text of a document, a `Colours` change gives lines the
   window watches and holds their runs (`Run`: bytes of the line and a `Token`), at the

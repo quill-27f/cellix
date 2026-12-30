@@ -171,6 +171,9 @@ pub struct Conversation {
     pub permission: Option<Box<Permission>>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub edits: Vec<Edit>,
+    /// A specific prompt that can now be sent without its checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_without: Option<u64>,
 }
 
 /// A write Cellix actually made. The server alone keeps the original file.
@@ -246,6 +249,10 @@ pub enum AcpPress {
         path: String,
     },
     Remove(String),
+    SendWithout {
+        hold: u64,
+        ms: u32,
+    },
     Review {
         edit: u64,
         keep: bool,

@@ -172,7 +172,11 @@ impl Talk {
         let mut words = String::new();
         for hint in &chat.status {
             let candidate = if words.is_empty() {
-                hint.clone()
+                if hint == crate::acp::SAVING[0] {
+                    crate::acp::saving(f32::from(end - at), measure).into()
+                } else {
+                    hint.clone()
+                }
             } else {
                 format!("{words} · {hint}")
             };
@@ -509,6 +513,36 @@ impl Talk {
             return 0;
         }
         let y = field.y - 2;
+        // Put the offer on the attachment row. Stop and the typing field
+        // stay where they were when the checkpoint began.
+        if let Some(hold) = chat.send_without {
+            let label = crate::acp::SEND_WITHOUT;
+            let cells = crate::measures::button_cells(label, measure);
+            let width = cells.chars().count() as u16;
+            if width <= field.w {
+                let x = field.right() - width;
+                let bg = theme.quiet_button(theme.sidebar.bg);
+                grid.button(
+                    x,
+                    y,
+                    &cells,
+                    label,
+                    bg,
+                    Style {
+                        bg,
+                        fg: theme.text.fg,
+                        ..theme.sidebar
+                    },
+                );
+                self.review.borrow_mut().offer(
+                    grid,
+                    Rect::new(x, y, width, 1),
+                    controls.generation,
+                    hold,
+                );
+                return 2;
+            }
+        }
         let mut x = field.x;
         let mut button = |label: &str, action: Control| {
             let cells = crate::measures::button_cells(label, measure);

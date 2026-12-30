@@ -120,6 +120,7 @@ pub const ACP_CONVERSATION_SINCE: u16 = 101;
 pub const ACP_CONTROLS_SINCE: u16 = 102;
 pub const ACP_PERMISSION_SINCE: u16 = 103;
 pub const ACP_EDITS_SINCE: u16 = 104;
+pub const ACP_CHECKPOINT_SINCE: u16 = 105;
 
 /// Lines count from zero. For included files the server retains both
 /// the path and the line, so a client only chooses from offered headings.
