@@ -224,7 +224,7 @@ pub fn draw_commit(
         f32::from(right) - measure.width(&age, small) - 1.0
     };
     let start = f32::from(row.x + graph.text_from(measure));
-    let chips = ref_chips(&commit.refs, (start, stop), measure);
+    let chips = ref_chips(&commit.refs, &commit.summary, (start, stop), measure);
     let colour = lane_colour(lanes.lane, theme);
     let mut x = start;
     for (name, at, wide) in &chips {
@@ -283,13 +283,14 @@ fn ref_gap(measure: &dyn Measure) -> f32 {
 
 /// The chips before a commit's message, as the name each shows, the column it starts at and
 /// how many it takes, laid from `from` toward `end`, where the message has to end. They take
-/// what the message leaves past `MESSAGE_ROOM`, and at least half of it, so in a narrow
+/// what the message leaves up to `MESSAGE_ROOM`, and at least half of it, so in a narrow
 /// sidebar both are cut rather than the names dropped. A name too long for its room is cut in
 /// its middle, so both ends of "agent/queue-bound" show; one that can't keep three letters
 /// isn't shown, nor any after it. On cells a chip is its name on the wash, a space before what
 /// follows.
 pub fn ref_chips(
     refs: &[String],
+    summary: &str,
     (from, end): (f32, f32),
     measure: &dyn Measure,
 ) -> Vec<(String, f32, f32)> {
@@ -297,7 +298,8 @@ pub fn ref_chips(
     let gap = ref_gap(measure);
     let font = ref_font();
     let room = (end - from).max(0.0);
-    let budget = (room - MESSAGE_ROOM as f32).max(room / 2.0);
+    let message = measure.width(summary, cellix_render::Font::default());
+    let budget = (room - message.min(MESSAGE_ROOM as f32)).max(room / 2.0);
     let mut chips = Vec::new();
     let mut at = from;
     for name in refs {
@@ -312,6 +314,21 @@ pub fn ref_chips(
         let chip = wide - crate::measures::words_run_on(measure) + pad * 2.0;
         chips.push((shown, at, chip));
         at += chip + gap;
+    }
+    if measure.in_cells() && chips.len() < refs.len() {
+        // Count any displaced chip too. Keep the separator on each side.
+        loop {
+            let more = format!("+{}", refs.len() - chips.len());
+            let wide = more.len() as f32;
+            if at + wide + gap <= from + budget {
+                chips.push((more, at, wide));
+                break;
+            }
+            let Some((_, start, _)) = chips.pop() else {
+                break;
+            };
+            at = start;
+        }
     }
     chips
 }
@@ -353,4 +370,28 @@ fn draw_ref(
     // and 13 after.
     let middle = x + (wide + crate::measures::words_run_on(measure)) / 2.0;
     grid.button_label(middle, f32::from(y), name, colour, REF_SIZE);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cellix_render::CellMeasure;
+
+    #[test]
+    fn source_short_subject_leaves_room_for_refs_and_cells_count_the_rest() {
+        let refs = ["queue-bound".into(), "very-long-tag".into()];
+        let chips = ref_chips(&refs, "Fix", (0., 20.), &CellMeasure);
+        assert_eq!(
+            chips,
+            [("queue-bound".into(), 0., 11.), ("+1".into(), 13., 2.)]
+        );
+        let chips = ref_chips(
+            &refs[..1],
+            "A long message about a queue",
+            (0., 20.),
+            &CellMeasure,
+        );
+        assert!(chips[0].0.contains('…'));
+        assert!(chips[0].2 + ref_gap(&CellMeasure) <= 10.);
+    }
 }
