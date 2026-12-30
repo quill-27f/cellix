@@ -104,7 +104,8 @@ pub enum Hit {
     Track,
     AdoptHarness(PathBuf),
     ManageHarness(PathBuf),
-    PreviewBrief,
+    /// Read only, even when the workspace has to open first.
+    PreviewBrief(PathBuf),
     /// The sidebar's "It's research" box.
     Research,
     /// Track this workspace as research, from the page.
@@ -1264,7 +1265,7 @@ fn side_body(pen: &mut Pen, area: Rect, (compass, root, state): (&dyn Source, &P
             pen,
             (x, r, right),
             ("Preview project brief", ""),
-            Hit::PreviewBrief,
+            Hit::PreviewBrief(root.to_path_buf()),
         );
         r += 2;
         if !compass.tracked_folders().is_empty() {
@@ -2219,7 +2220,7 @@ fn all_projects(pen: &mut Pen, compass: &dyn Source, page: &Page, around: &Aroun
             (x, r + 1),
             "Preview project brief",
             false,
-            Hit::PreviewBrief,
+            Hit::PreviewBrief(around.here.to_path_buf()),
         );
         r += 3;
     }
@@ -2315,7 +2316,7 @@ fn untracked(pen: &mut Pen, (x, r, right): (u16, u16, u16), around: &Around) -> 
     let mut r = r;
     for folder in around.untracked {
         let said = format!("{} isn't tracked.", folder_name(folder));
-        let open = Hit::Open(folder.clone(), View::Brief, None);
+        let open = Hit::PreviewBrief(folder.clone());
         let buttons = pen.button_width("Open brief") + pen.button_width("Track it") + 2;
         let wrap = right.saturating_sub(x) < buttons + 18;
         let text_right = if wrap {

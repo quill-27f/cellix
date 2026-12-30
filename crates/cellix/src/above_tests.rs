@@ -44,10 +44,71 @@ fn window(roots: &[PathBuf]) -> Workspaces {
 
 fn screen(spaces: &Workspaces) -> Grid {
     let (width, height) = spaces.size();
-    let mut grid = Grid::new(width, height, spaces.app().background());
+    let mut grid = Grid::new(width, height, spaces.space().background());
     spaces.draw(&mut grid);
     spaces.written();
     grid
+}
+
+/// The untracked row and its button offer a preview. A remote window must
+/// distinguish both from a tracked project lost before its reading arrived.
+#[test]
+fn the_state_window_opens_an_untracked_brief_by_its_name_and_its_button() {
+    use crate::client::{OFFER_STATE, Remote, Space};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    fs::write(
+        root.join("PLAN.md"),
+        "# Plan\n\n## Objective\nReconcile two ledgers.\n",
+    )
+    .unwrap();
+    let start: Starter = Box::new(|root, size| {
+        let app = App::new(root, size);
+        let core = Rc::new(RefCell::new(crate::server::Core::new(app, None)));
+        let display = cellix_wire::Display {
+            cols: size.0,
+            rows: size.1,
+            ..Default::default()
+        };
+        OFFER_STATE.with(|offer| offer.set(true));
+        let remote = Remote::in_process(core, &display);
+        OFFER_STATE.with(|offer| offer.set(false));
+        Workspace {
+            space: Space::Remote(Box::new(remote.unwrap())),
+            server: None,
+        }
+    });
+    let mut spaces = Workspaces::new((160, 44), "dev-box".into(), start);
+    spaces.open(root.clone());
+    let name = root.file_name().unwrap().to_str().unwrap();
+    for target in ["Open brief", &format!("{name} isn't tracked.")] {
+        spaces.above(Tab::Projects);
+        press_on(&mut spaces, target);
+        assert!(spaces.layer.is_none());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            spaces.poll();
+            let text = screen(&spaces).text();
+            assert!(!text.contains("no longer tracked"), "{text}");
+            if text.contains("Read-only workspace preview")
+                && text.contains("Reconcile two ledgers.")
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "{text}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(spaces.space().compass().tracked(&root).is_none());
+        key(&mut spaces, Key::Esc);
+        assert!(
+            !screen(&spaces)
+                .text()
+                .contains("Read-only workspace preview")
+        );
+    }
 }
 
 /// Where `text` starts: its column and row, the first row that has it.

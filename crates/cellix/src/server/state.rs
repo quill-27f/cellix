@@ -1142,8 +1142,6 @@ impl Link {
         self.shows.compass = open;
         if !open {
             self.compass.forget_question();
-        }
-        if !open {
             let _ = self.compass.chart(None);
         }
     }
