@@ -7339,7 +7339,9 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   reading, up to 4,096 rows and 384 KiB, or a reason it cannot be shown.
   The window owns the chart, order, folds, scroll and question. A press
   names a session or job in the reading the terminal presented. Only the
-  asking connection may answer. The server checks the job's owner, process
+  asking connection may answer. A press that crossed one new reading on its
+  way counts: the server compares the row pressed, in both, not the whole
+  page. A press two readings old is refused. The server checks the job's owner, process
   number, start time and original offer again before the usual Stop checks.
   A stop already confirmed reports to that window even after it leaves the
   page. Older clients keep their reader.
@@ -7393,6 +7395,12 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   the file in front). The line between them drags. Below the compact width (70 columns) the
   pane takes the whole window while it has the keyboard, and gives it back when it hasn't.
   A question over the window comes first: it takes keys and presses before the pane.
+- **The top right.** Comments and Terminal stand at the end of the files' tab row, or on the
+  side pane's before its own button while it's open; the tabs end before them, and they go
+  where a tab would have no room. The sidebar's button stands before the files' tabs. What
+  each does is said by one tip (`tip`), a row high, 8 px clear of the lines round it.
+- **A path too long for its row** gives up folders in its middle, on both routes: the first
+  folder, "…", as many of the last as fit, then the file's name.
 - **The editor pane's marks.** As the frame route's editor draws them: the caret's line, while
   the pane has the keyboard, on the theme's current-line ground across the whole pane, under
   the scrollbar too, with its number emphasised; and, for a file longer than the pane, a

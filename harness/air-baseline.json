@@ -208,6 +208,9 @@
   "108-state-review-undo-light": {
     "'7 Process first item' right of a line": 2
   },
+  "108-state-sidebar-away-light": {
+    "'1' right of a line": 3
+  },
   "108-state-suggest": {
     "'limit' below a line": 6,
     "'word' above a line": 0,

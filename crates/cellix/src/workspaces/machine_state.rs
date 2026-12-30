@@ -30,6 +30,11 @@ pub(super) struct LayerState {
     shown: RefCell<RowsShown<Picture>>,
     down: Option<Down>,
     request: Option<(Picture, Press)>,
+    /// The tab a Go to Tab waits to open, as its row named it when it was pressed.
+    going: Option<(PathBuf, PathBuf)>,
+    /// The button being used was let go of after a newer reading than the one it was pressed
+    /// on, and still stands there: that reading can be used before it's been presented.
+    held: bool,
     question: Option<u64>,
     pending: Option<(PathBuf, u64, u64, Instant, Stopped)>,
 }
@@ -183,7 +188,14 @@ impl Workspaces {
         let Some(down) = self.machine_state.down.take() else {
             return false;
         };
-        if self.presented_machine() == Some(down.picture)
+        // A reading that came while the button was held leaves these two alone: each names what
+        // it's for, and the server compares that alone.
+        let named = matches!(down.hit, LayerHit::GoTo(..) | LayerHit::AskStop(_));
+        let as_it_stood = self.picture().is_some_and(|now| {
+            let revision = down.picture.revision;
+            Picture { revision, ..now } == down.picture
+        });
+        if (self.presented_machine() == Some(down.picture) || named && as_it_stood)
             && down.at == (mouse.x, mouse.y)
             && self
                 .lay_out_layer(None)
@@ -193,13 +205,15 @@ impl Workspaces {
                 .find(|(rect, _)| rect.contains(mouse.x, mouse.y))
                 .is_some_and(|(_, hit)| *hit == down.hit)
         {
+            self.machine_state.held = named;
             self.use_layer_hit(down.hit);
+            self.machine_state.held = false;
         }
         true
     }
 
-    /// Keep a press's row through the round trip. A new reading, a new
-    /// opening or a different layout makes an old press useless.
+    /// Keep what a press was for through the round trip. A new opening makes it useless; a new
+    /// reading doesn't, where the server finds the same row in it.
     pub(super) fn request_machine_hit(&mut self, hit: &LayerHit) -> bool {
         if !self.machine_state.attached() {
             return false;
@@ -223,6 +237,7 @@ impl Workspaces {
                 else {
                     return true;
                 };
+                self.machine_state.going = Some((folder.clone(), socket.clone()));
                 Press::Go {
                     revision,
                     session: index as u32,
@@ -230,7 +245,11 @@ impl Workspaces {
             }
             _ => return false,
         };
-        if let Some(picture) = self.presented_machine() {
+        let picture = match self.machine_state.held {
+            true => self.picture(),
+            false => self.presented_machine(),
+        };
+        if let Some(picture) = picture {
             self.machine_state.request = Some((picture, press.clone()));
             self.space_mut().machine_press(press);
         }
@@ -333,6 +352,7 @@ impl Workspaces {
             self.machine_state.revision = 0;
             self.machine_state.down = None;
             self.machine_state.request = None;
+            self.machine_state.going = None;
             self.machine_state.question = None;
             self.machine_state.layout += 1;
             self.stop_shown.unseen();
@@ -364,7 +384,7 @@ impl Workspaces {
         }
         if let Some(response) = response
             && let Some((picture, press)) = self.machine_state.request.take()
-            && self.presented_machine() == Some(picture)
+            && (self.picture()).is_some_and(|now| now.opening == picture.opening)
         {
             match (press, response) {
                 (
@@ -392,21 +412,7 @@ impl Workspaces {
                         revision, session, ..
                     },
                 ) if revision == picture.revision && session == wanted => {
-                    let target = self
-                        .layer
-                        .as_ref()
-                        .and_then(|l| l.machine_page.busy())
-                        .and_then(|busy| {
-                            busy.workspaces
-                                .iter()
-                                .flat_map(|w| {
-                                    w.sessions
-                                        .iter()
-                                        .map(move |h| (w.folder.clone(), h.socket.clone()))
-                                })
-                                .nth(session as usize)
-                        });
-                    if let Some((folder, socket)) = target {
+                    if let Some((folder, socket)) = self.machine_state.going.take() {
                         self.go_to_machine_tab(folder, socket);
                         changed = true;
                     }

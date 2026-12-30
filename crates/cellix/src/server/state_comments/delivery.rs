@@ -42,11 +42,18 @@ impl CommentsLink {
         }
         let shown = self.held.as_ref().ok_or(stale)?;
         let shell = shell.ok_or(stale)?;
-        let mark = app.state_threads_mark();
-        if self.set != app.state_threads_set()
-            || self.mark != Some(mark)
-            || shown.revision != revision
-        {
+        // One comment goes by its own words, as the window showed them when it was pressed:
+        // another's change, sent since or not yet, is no reason to turn it down. What sends
+        // them all goes by them all.
+        let same = match what {
+            SendWhat::One => shown.card(thread).is_some_and(|card| {
+                revision <= shown.revision
+                    && (self.since.get(&thread)).is_some_and(|since| *since <= revision)
+                    && app.state_current_comment(&card.thread).is_ok()
+            }),
+            _ => self.mark == Some(app.state_threads_mark()) && shown.revision == revision,
+        };
+        if self.set != app.state_threads_set() || !same {
             return Err(stale.into());
         }
         let path = match what {

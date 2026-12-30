@@ -682,10 +682,91 @@ pub fn elide_in(text: &str, room: f32, font: Font, measure: &dyn Measure) -> Str
     String::new()
 }
 
+/// The same, ended after a whole word where an earlier one is there to end on, as a message
+/// is: a single long word is cut inside.
+pub fn elide_words(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
+    let cut = elide_in(text, room, font, measure);
+    let Some(kept) = cut.strip_suffix('…').filter(|_| cut != text) else {
+        return cut;
+    };
+    let inside = (text[kept.len()..].chars().next()).is_some_and(|c| !c.is_whitespace());
+    match kept.rsplit_once(char::is_whitespace) {
+        Some((whole, _)) if inside => format!("{}…", whole.trim_end()),
+        _ => cut,
+    }
+}
+
+/// Where a file is, its folders and then its name, on the row under the tabs that starts at
+/// `area.x` and ends a column before `right`. Too long for it, folders in the middle give
+/// way to "…", the name's nearest kept longest: the name is what tells two files apart.
+pub fn path_words(path: &str, area: Rect, right: u16, measure: &dyn Measure) -> String {
+    const STEP: &str = " › ";
+    let font = Font {
+        size: PATH_TEXT,
+        ..Font::default()
+    };
+    let room = f32::from(right.saturating_sub(area.x + 3));
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    let fits = |words: &String| measure.width(words, font) <= room;
+    let whole = parts.join(STEP);
+    let Some((name, folders)) = parts.split_last().filter(|_| !fits(&whole)) else {
+        return whole;
+    };
+    // The first folder, then as many of the last as fit.
+    let from_first = (2..=folders.len()).map(|kept| {
+        let rest = parts[kept..].join(STEP);
+        format!("{}{STEP}…{STEP}{rest}", folders[0])
+    });
+    let name_alone = (!folders.is_empty()).then(|| format!("…{STEP}{name}"));
+    (from_first.chain(name_alone))
+        .find(fits)
+        .unwrap_or_else(|| elide_in(name, room, font, measure))
+}
+
+/// The size of the path under the tabs, in percent of the interface's.
+pub const PATH_TEXT: u8 = 90;
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cellix_render::{CellMeasure, FontMeasure};
+
+    #[test]
+    fn a_long_path_gives_up_folders_before_its_name() {
+        let at = |path: &str, width: u16| {
+            path_words(path, Rect::new(4, 1, 0, 1), 4 + width, &CellMeasure)
+        };
+        let path = "one/two/three/four/name.rs";
+        assert_eq!(at(path, 60), "one › two › three › four › name.rs");
+        assert_eq!(at(path, 36), "one › … › three › four › name.rs");
+        assert_eq!(at(path, 30), "one › … › four › name.rs");
+        assert_eq!(at(path, 22), "one › … › name.rs");
+        assert_eq!(at(path, 16), "… › name.rs");
+        assert_eq!(at(path, 10), "name.rs", "just the name");
+        assert_eq!(at(path, 9), "name.…");
+        assert_eq!(at("folder/name.rs", 15), "… › name.rs", "one folder");
+        assert_eq!(at("name.rs", 40), "name.rs");
+        assert_eq!(at("", 40), "");
+        assert_eq!(at(path, 2), "", "no room");
+        for width in 0..60 {
+            let words = at(path, width);
+            assert!(
+                words.chars().count() + 3 <= usize::from(width.max(3)),
+                "{words}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_message_is_cut_after_a_whole_word() {
+        let cut = |text, room| elide_words(text, room, Font::default(), &CellMeasure);
+        assert_eq!(cut("Saved the file", 14.0), "Saved the file");
+        assert_eq!(cut("Saved the file", 12.0), "Saved the…");
+        assert_eq!(cut("Saved the file", 10.0), "Saved the…", "at a word's end");
+        assert_eq!(cut("Unbelievable", 6.0), "Unbel…", "one long word");
+        assert_eq!(cut("Ends so…", 8.0), "Ends so…", "its own dots");
+        assert_eq!(cut("Saved the file", 0.0), "");
+    }
 
     #[test]
     fn desktop_type_icons_and_button_padding_follow_the_same_zoom() {

@@ -96,57 +96,17 @@ impl Window {
 
     pub(super) fn sidebar_tip(&self, grid: &mut Grid, look: Look) {
         let Some((x, y)) = self.hover else { return };
-        if self.hit(x, y) != Some(Hit::View(SIDEBAR_BUTTON)) || y + 3 >= grid.height() {
+        let Some((cell, Hit::View(SIDEBAR_BUTTON))) = self.hit_cell(x, y) else {
             return;
-        }
+        };
         let text = if self.layout().tree.is_some() {
             "Hide Sidebar"
         } else {
             "Show Sidebar"
         };
-        let font = cellix_render::Font {
-            size: 92,
-            ..Default::default()
-        };
-        let width = (look.measure.width(text, font).ceil() as u16) + 2;
-        if width + 2 > grid.width() {
-            return;
-        }
-        let left = x
-            .saturating_sub(width / 2)
-            .clamp(1, grid.width() - width - 1);
-        let area = Rect::new(left, y + 2, width, 1);
-        let cells = look.measure.in_cells();
-        let style = Style {
-            fg: look.theme.text.fg,
-            bg: look.theme.popup_ground(cells),
-            ..look.theme.bar
-        };
-        grid.clear_paint_in(area);
-        if cells {
-            grid.fill(area, style);
-        } else {
-            grid.panel(
-                Bounds::cells(
-                    f32::from(left),
-                    f32::from(area.y) - 0.1,
-                    f32::from(width),
-                    1.2,
-                ),
-                22,
-                Some(style.bg),
-                Some(look.theme.popup_border),
-            );
-        }
-        grid.label_at(
-            f32::from(left) + 1.,
-            left + 1,
-            area.y,
-            text,
-            style,
-            area.right() - 1,
-            font.size,
-        );
+        let middle = f32::from(cell.x) + f32::from(cell.w) / 2.0;
+        let all = (0, grid.width());
+        crate::tip::draw(grid, look, text, (middle, y + 1), all);
     }
 
     /// The pointer on the row of air under the views is on the heading, which is painted part

@@ -12,6 +12,7 @@ mod chrome;
 mod clicks;
 mod comments;
 mod compass;
+mod corner;
 mod definition;
 mod finding;
 mod foot;
@@ -145,6 +146,8 @@ pub enum Hit {
     Program(ObjectId),
     StartProgram,
     MaximizeSide,
+    /// One of the icons at the top right, by its place there.
+    Corner(usize),
     Ports,
     PortsClose,
     Comments,
@@ -1348,12 +1351,18 @@ impl Window {
         }
         if !page {
             self.draw_remote(grid, layout.tabs, measure);
-            self.draw_path(replica, grid, layout.tabs);
+            self.draw_path(replica, grid, layout.tabs, measure);
+            chrome::Chrome::draw_tab_row(look, layout.tabs, grid);
+            let mut strip = self.file_strip(replica, measure);
+            // Desktop has the button in its own bar.
+            if self.foot.framed {
+                strip = self.draw_sidebar_button(grid, look, strip);
+            }
             (self.chrome).draw_tabs(
                 look,
                 replica,
                 active,
-                layout.tabs,
+                (layout.tabs, strip),
                 hover,
                 grid,
                 &mut self.hits,
@@ -1425,7 +1434,15 @@ impl Window {
             // The + stays lit for its menu, including while the pointer is over a row.
             let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
             let from = grid.painted_so_far();
-            (self.side).draw_chrome(look, replica, area, strip_hover, grid, &mut self.hits);
+            let kept = self.corner_room(replica, area.tabs.right(), measure);
+            (self.side).draw_chrome(
+                look,
+                replica,
+                (area, kept),
+                strip_hover,
+                grid,
+                &mut self.hits,
+            );
             if self.side.shows_ports() {
                 self.draw_ports(
                     replica,
@@ -1472,6 +1489,7 @@ impl Window {
                 }
             }
         }
+        self.draw_corner(grid, look, replica);
         self.draw_plan(
             replica,
             grid,
@@ -1644,9 +1662,9 @@ impl Window {
             && let Some((x, y)) = hover
             && let Some(area) = layout.side
             && area.tabs.contains(x, y)
-            && self.hit(x, y) == Some(Hit::MaximizeSide)
+            && let Some((button, Hit::MaximizeSide)) = self.hit_cell(x, y)
         {
-            self.side.zoom_tip(grid, look, area.tabs);
+            self.side.zoom_tip(grid, look, area.tabs, button);
         }
         if !floats
             && self.menu.is_none()
@@ -1655,6 +1673,7 @@ impl Window {
         {
             self.sidebar_tip(grid, look);
             self.memory_tip(grid, look, replica);
+            self.corner_tip(grid, look);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -1824,6 +1843,13 @@ impl Window {
             }
             None => Pointer::Default,
         }
+    }
+
+    /// The button at a cell and where it stands, as the last draw laid it out.
+    fn hit_cell(&self, x: u16, y: u16) -> Option<(Rect, Hit)> {
+        (self.hits.iter())
+            .find(|(cell, _)| cell.contains(x, y))
+            .copied()
     }
 
     /// What a press at a cell acts on, as the last draw laid it out.
@@ -2192,6 +2218,19 @@ impl Window {
             && replica.minor >= cellix_wire::state::STARTERS_SINCE
         {
             return self.ask_starters(replica);
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(Hit::Corner(index)) = self.hit(*x as u16, *y as u16)
+        {
+            let mut out = self.press_corner(replica, index);
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
         }
         if let Input::Mouse {
             kind: MouseKind::Left,
@@ -3130,6 +3169,7 @@ impl Window {
                     Hit::View(_)
                     | Hit::Program(_)
                     | Hit::MaximizeSide
+                    | Hit::Corner(_)
                     | Hit::StartProgram
                     | Hit::Ports
                     | Hit::PortsClose
@@ -3328,6 +3368,10 @@ impl Window {
 
     /// Puts a file in front: at once where a tab has it, or once the server has opened it.
     fn open(&mut self, replica: &Replica, path: String) -> Vec<Out> {
+        // A drawer over the file would cover what it just opened.
+        if std::mem::take(&mut self.sidebar_drawer) {
+            self.lay_out();
+        }
         if let Some(tab) = replica.shell.tabs.iter().find(|t| t.path == path) {
             self.pick(Some(tab.id));
             return Vec::new();

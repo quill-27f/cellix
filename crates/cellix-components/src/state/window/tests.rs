@@ -3014,6 +3014,13 @@ fn a_state_message_too_long_for_its_row_goes_first_and_ends_in_dots() {
     let status = f.row(y);
     assert!(status.contains("Still runs: cargo"), "{status}");
     assert!(status.contains('…') && !status.contains("Ln 1"), "{status}");
+    let kept = status.split_once('…').unwrap().0;
+    let last = kept.split_whitespace().last().unwrap();
+    let message = "Still runs: cargo test, paper-mill. 1 asked to end: 1 still runs.";
+    assert!(
+        message.split_whitespace().any(|word| word == last),
+        "cut at a word: {status}"
+    );
 }
 
 #[test]
@@ -3137,6 +3144,69 @@ fn a_state_file_keeps_its_indentation_and_shows_its_levels() {
     assert_eq!(f.window.panes[0].view().caret, (2, 2));
     f.press(5 + 5, 3);
     assert_eq!(f.window.panes[0].view().caret, (2, 1), "in the second tab");
+}
+
+/// Comments and the terminal are in reach at the window's top right, over the files' tabs or
+/// on the side pane's row before its own button, and neither row's tabs run under them.
+#[test]
+fn a_state_windows_top_right_opens_its_comments_and_terminal() {
+    let mut f = with_program();
+    let out = f.window.resize(&mut f.replica, (120, 30));
+    f.take(out);
+    f.draw();
+    let at = |f: &Fixture, i| {
+        let found = f.window.hits.iter().find(|(_, hit)| *hit == Hit::Corner(i));
+        found
+            .unwrap_or_else(|| panic!("no {i}: {}", f.grid.text()))
+            .0
+    };
+    let clear = |f: &Fixture| {
+        let tabs = |hit: &Hit| {
+            matches!(
+                hit,
+                Hit::Tab(_) | Hit::Close(_) | Hit::Program(_) | Hit::StartProgram
+            )
+        };
+        let end = (f.window.hits.iter())
+            .filter(|(cell, hit)| tabs(hit) && cell.x < at(f, 0).x + 20)
+            .map(|(cell, _)| cell.right())
+            .max();
+        assert!(end.is_none_or(|end| end <= at(f, 0).x), "{}", f.grid.text());
+    };
+    let shown = |f: &Fixture| (f.window.hits.iter()).any(|(_, hit)| matches!(hit, Hit::Corner(_)));
+    assert!(!shown(&f), "a server with no comments to show");
+    f.replica.minor = cellix_wire::comments::SINCE;
+    f.draw();
+    let side = f.window.layout().side.expect("the side pane");
+    assert!(at(&f, 0).x > side.tabs.x && at(&f, 1).right() < side.tabs.right());
+    clear(&f);
+    // The terminal's, with the pane put away: they stand at the end of the files' tabs.
+    f.window.side.put_away();
+    f.draw();
+    assert!(f.window.layout().side.is_none());
+    assert_eq!(at(&f, 1).right(), 119, "{}", f.grid.text());
+    clear(&f);
+    f.sent.clear();
+    let cell = at(&f, 1);
+    f.press(cell.x + 1, 0);
+    let sent = (f.sent.iter())
+        .any(|m| matches!(m, ClientMsg::Act(act) if act.action == Action::Command("toggle_terminal".into())));
+    assert!(sent, "{:?}", f.sent);
+    let cell = at(&f, 0);
+    f.press(cell.x + 1, 0);
+    assert!(
+        f.window.side.shows(side::Panel::Comments),
+        "{}",
+        f.grid.text()
+    );
+    let cell = at(&f, 0);
+    f.press(cell.x + 1, 0);
+    assert!(!f.window.side.shows(side::Panel::Comments), "pressed again");
+    // No room beside a tab: none, rather than one over it.
+    let out = f.window.resize(&mut f.replica, (24, 30));
+    f.take(out);
+    f.draw();
+    assert!(!shown(&f), "{}", f.grid.text());
 }
 
 /// The file's path stands under its tab where there's room, as on frames, and a page of the
@@ -6323,6 +6393,94 @@ fn compass_side_accepts_only_one_bounded_reading_per_batch() {
         );
         assert!(f.replica.compass.is_none());
     }
+}
+
+/// The sidebar's button stands on the files' row too: before the tabs with the sidebar away,
+/// and what it does is said in a tip clear of the lines round it.
+#[test]
+fn a_files_tabs_have_the_sidebars_button_before_them_while_its_away() {
+    use cellix_render::{FontMeasure, Paint, RegionKind, UNIT};
+    let pixels = FontMeasure::new(17, 50).with_type_row(36);
+    for measure in [&pixels as &dyn Measure, &CellMeasure] {
+        let mut f = fixture("open document");
+        f.window.foot.framed = true;
+        f.replica.kinds.push("Folder".into());
+        f.window.tree_on = true;
+        let out = f.window.resize(&mut f.replica, (120, 40));
+        f.take(out);
+        f.grid = Grid::new(120, 40, Style::default());
+        let draw = |f: &mut Fixture| f.window.draw(&f.replica, &mut f.grid, measure);
+        draw(&mut f);
+        let first = |f: &Fixture| {
+            let tab = f.window.hits.iter().find(|(_, h)| matches!(h, Hit::Tab(_)));
+            tab.expect("a tab").0.x
+        };
+        assert!(f.window.layout().tree.is_some());
+        assert_eq!(first(&f), f.window.layout().tabs.x, "beside the sidebar");
+        let command = cellix_input::Command::ToggleSidebar;
+        f.window.run_command(&mut f.replica, command);
+        draw(&mut f);
+        assert!(f.window.layout().tree.is_none());
+        let row = f.window.layout().tabs;
+        assert_eq!(first(&f), row.x + 3, "room for the button");
+        f.window.hover = Some((row.x + 1, row.y));
+        draw(&mut f);
+        assert!(
+            f.grid.row_text(1).contains("Show Sidebar"),
+            "{}",
+            f.grid.text()
+        );
+        if !measure.in_cells() {
+            let tip = (f.grid.regions().iter())
+                .find(|r| matches!(r.kind, RegionKind::Tooltip))
+                .expect("the tip's box")
+                .bounds;
+            // 50 px a row and 17 a column: 8 px and the line's own from each.
+            assert!((tip.y - UNIT) * 50 >= 9 * UNIT, "{tip:?}");
+            assert!(tip.x * 17 >= 9 * UNIT, "{tip:?}");
+            // Into the next row by no more than its air over its words, 7 px of its 50.
+            assert!(
+                (tip.y + tip.h - 2 * UNIT) * 50 <= 7 * UNIT,
+                "over the next row's words: {tip:?}"
+            );
+            let words = f.grid.paint.iter().find_map(|p| match p {
+                Paint::Text { x, text, .. } if text == "Show Sidebar" => Some(*x),
+                _ => None,
+            });
+            assert!(words.is_some_and(|x| x > tip.x), "{tip:?}");
+        }
+        let out = f.window.input(
+            &mut f.replica,
+            &Input::Mouse {
+                kind: MouseKind::Left,
+                x: f32::from(row.x) + 1.5,
+                y: 0.5,
+                steps: 1,
+                mods: Mods::default(),
+            },
+            measure,
+        );
+        f.take(out);
+        assert!(f.window.layout().tree.is_some(), "one press brings it back");
+    }
+}
+
+/// In a narrow window the sidebar is a drawer over the file: opening a file puts it away.
+#[test]
+fn a_file_opened_from_the_drawer_of_a_narrow_window_puts_it_away() {
+    let mut f = fixture("open document");
+    f.window.foot.framed = true;
+    f.replica.kinds.push("Folder".into());
+    f.window.tree_on = true;
+    let out = f.window.resize(&mut f.replica, (60, 30));
+    f.take(out);
+    assert!(f.window.layout().tree.is_none(), "no room beside the file");
+    f.window.sidebar_drawer = true;
+    f.window.lay_out();
+    assert!(f.window.layout().tree.is_some());
+    let path = f.replica.shell.tabs[0].path.clone();
+    f.window.open(&f.replica, path);
+    assert!(f.window.layout().tree.is_none());
 }
 
 #[test]

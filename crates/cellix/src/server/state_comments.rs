@@ -64,6 +64,8 @@ pub(crate) struct CommentsLink {
     mark: Option<u64>,
     /// Each thread's revision and a hash of its body, as last sent.
     bodies: HashMap<u32, (u64, u64)>,
+    /// The revision of the whole list each thread last changed in, as this window was sent it.
+    since: HashMap<u32, u64>,
     /// The last revision given to a thread.
     counted: u64,
     /// The object's revision: every change sent bumps it.
@@ -555,6 +557,7 @@ impl CommentsLink {
         if self.set != set {
             self.set = set;
             self.bodies.clear();
+            self.since.clear();
         }
         let mut bodies = HashMap::with_capacity(shown.threads.len());
         for card in &mut shown.threads {
@@ -582,8 +585,13 @@ impl CommentsLink {
                     card.post_from = Some(old.post_from.unwrap_or(old.revision));
                 }
             }
+            if self.bodies.get(&id) != Some(&(card.revision, hash)) {
+                // The list this goes in is the next one sent.
+                self.since.insert(id, self.revision + 1);
+            }
             bodies.insert(id, (card.revision, hash));
         }
+        self.since.retain(|id, _| bodies.contains_key(id));
         self.bodies = bodies;
     }
 }

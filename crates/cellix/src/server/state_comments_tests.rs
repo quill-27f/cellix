@@ -911,6 +911,61 @@ fn changed_comments_are_never_sent_by_a_stale_state_button() {
     );
 }
 
+/// Sending one comment goes by that comment: another that changed as the press was on its way,
+/// sent to the window already or not, doesn't turn it down. Its own change does.
+#[test]
+fn one_comment_is_sent_whatever_happened_to_another() {
+    use cellix_wire::comments::{Destination, Press, SendWhat};
+    use cellix_wire::state::{Act, Action, COMMENTS, Outcome};
+    for (changed, sent) in [(1, true), (1, false), (0, true), (0, false)] {
+        let (dir, mut core) = in_view();
+        core.app_mut()
+            .start_stand_in("Codex", "printf READY; exec cat > heard.txt");
+        let mut a = comments_window(&mut core);
+        let program = &a.state.replica.shell.programs[0];
+        let to = Destination::Program {
+            id: program.id,
+            serial: program.serial,
+            name: program.name.clone(),
+        };
+        let first = held(&a)[0].id;
+        // As the card's button sends it, by the list the window shows.
+        let act = cellix_wire::ClientMsg::Act(Act {
+            epoch: a.state.replica.epoch,
+            serial: 1_000,
+            target: COMMENTS,
+            revision: a.state.replica.comments.as_ref().unwrap().revision,
+            action: Action::Comment {
+                thread: first,
+                press: Press::Deliver {
+                    to,
+                    what: SendWhat::One,
+                },
+            },
+        });
+        core.app_mut().threads_for_test()[changed].text = "New words not seen".into();
+        if sent {
+            settle_change(&mut core, &mut a);
+            assert_eq!(held(&a)[changed].text, "New words not seen");
+        }
+        a.send(&act);
+        settle(&mut core, &mut [&mut a]);
+        let case = format!("changed {changed}, sent {sent}: {:?}", a.replies);
+        let refused = a.replies.iter().any(|r| r.outcome == Outcome::Conflict);
+        assert_eq!(refused, changed == 0, "{case}");
+        assert_eq!(held(&a)[0].waiting(), changed == 0, "{case}");
+        assert!(held(&a)[1].waiting(), "{case}");
+        if changed == 1 {
+            settle_until(&mut core, &mut [&mut a], |_| {
+                received(&dir, "heard.txt").contains("Say which one.")
+            });
+        }
+        let heard = received(&dir, "heard.txt");
+        assert_eq!(heard.matches("Say which one.").count(), changed, "{case}");
+        assert!(!heard.contains("New words"), "{case}");
+    }
+}
+
 #[test]
 fn starting_an_agent_from_a_state_card_delivers_only_after_its_own_program_is_ready() {
     let (dir, mut core) = in_view();

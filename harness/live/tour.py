@@ -7254,6 +7254,48 @@ with scene_home.tour_root(binary) as made:
                     env = {**in_shell(cache), **({"CELLIX_STATE": "on"} if route == "state" else {})}
                     shoot(f"108-{route}-{what}" + ("-light" if light else ""), steps, CODE_FILE,
                           size=size, env=env, **({"background": "eff1f5"} if light else {}))
+    # Comments and the terminal at the top right: over the files' tabs, on the side pane's row
+    # with the terminal showing and then with Comments, and where the strip has words on cells.
+    terminal = [*settled, ["keys", CTRL("j")], ["until", "⤢"], ["wait", 1.0]]
+    comments = [*terminal, ["click", *ON("⤢", -6)], ["wait", 1.0]]
+    hover = [*terminal, ["move", *ON("⤢", -6)], ["wait", 1.0]]
+    # The sidebar's button on the files' row: with the sidebar put away, and its tip; and what
+    # it brings back in a window too narrow for one beside the file.
+    away = [*settled, ["keys", CTRL("b")], ["wait", 0.6], ["move", *ON("queue.rs", -4)], ["wait", 1.0]]
+    drawer = [*settled, ["click", *ON("queue.rs", -4)], ["wait", 1.0]]
+    for light in (False, True):
+        for what, steps, size in (("corner", settled, "150x44"), ("corner-88", settled, "88x30"),
+                                  ("corner-terminal", terminal, "150x44"),
+                                  ("corner-terminal-wide", terminal, "170x44"),
+                                  ("corner-comments", comments, "150x44"),
+                                  ("corner-terminal-88", terminal, "88x30"),
+                                  ("corner-hover", hover, "150x44"),
+                                  ("sidebar-away", away, "88x30"),
+                                  ("sidebar-drawer", drawer, "60x30"),
+                                  ("corner-maximized", full_pane, "150x44")):
+            with tempfile.TemporaryDirectory(prefix="cx") as cache:
+                shoot(f"108-state-{what}" + ("-light" if light else ""), steps, CODE_FILE, size=size,
+                      env={**in_shell(cache), "CELLIX_STATE": "on"},
+                      **({"background": "eff1f5"} if light else {}))
+        # More files than the strip holds, which stop short of them.
+        many = ["README.md", "docs/PLAN.md", "Cargo.toml", ".gitignore"]
+        with tempfile.TemporaryDirectory(prefix="cx") as cache:
+            shoot("108-state-corner-crowded" + ("-light" if light else ""), settled, *many, CODE_FILE,
+                  size="88x30", env={**in_shell(cache), "CELLIX_STATE": "on"},
+                  **({"background": "eff1f5"} if light else {}))
+    # A path longer than its row, on both routes.
+    for route in ("state", "frame"):
+        with tempfile.TemporaryDirectory(prefix="cx") as scratch:
+            cache = os.path.realpath(scratch)
+            where = os.path.join(cache, "queue")
+            deep = os.path.join(where, "services", "scheduling", "internal", "persistence", "migrations",
+                                "retention", "policies")
+            os.makedirs(deep)
+            file = os.path.join(deep, "bounded_queue_retention.rs")
+            with open(file, "w") as f:
+                f.write("//! VecDeque\n")
+            shoot(f"108-{route}-path-long", settled, file, size="92x24", cwd=where,
+                  env={**in_shell(cache), **({"CELLIX_STATE": "on"} if route == "state" else {})})
     # File details (#195). Select the first heading before the body, on both routes.
     for route in ("state", "frame"):
         for heading in (False, True):
