@@ -792,7 +792,8 @@ impl Route {
                 ClientMsg::Watch(watch) => self.link.watch(watch),
                 ClientMsg::Applied { seq } => self.link.applied(seq),
                 ClientMsg::Resync(_) => self.link.resync(),
-                ClientMsg::Act(_) | ClientMsg::Command(WireCommand::RequestQuit) => {
+                ClientMsg::Act(_)
+                | ClientMsg::Command(WireCommand::RequestQuit | WireCommand::ShowCompass(_)) => {
                     self.acts.push(msg)
                 }
                 _ => {}
@@ -847,7 +848,15 @@ impl Route {
                     }
                     // One attached terminal, the last-window branch of Core::command_bidden.
                     ClientMsg::Command(WireCommand::RequestQuit) => app.run(Command::Quit),
-                    _ => unreachable!("only actions and Quit are queued"),
+                    ClientMsg::Command(WireCommand::ShowCompass(open)) => {
+                        // A terminal opens its own page. Desktop also
+                        // hears about the page through the view summary.
+                        if !app.view.desktop {
+                            self.link.show_compass(open);
+                        }
+                        app.set_compass_visible(open);
+                    }
+                    _ => unreachable!("only actions, Compass and Quit are queued"),
                 }
             }
             if !moved && !acted {
@@ -1007,6 +1016,27 @@ mod route_tests {
         let mut grid = Grid::new(app.size().0, app.size().1, app.background());
         app.draw(&mut grid);
         text_of(&grid)
+    }
+
+    #[test]
+    fn the_app_route_delivers_both_compass_visibility_commands() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::new(dunce::canonicalize(dir.path()).unwrap(), (120, 40));
+        app.use_desktop("dark".into());
+        app.route.set(true);
+        assert!(!app.summary().compass);
+        app.run(Command::ShowCompass);
+        let text = screen(&app);
+        assert!(
+            text.contains("All projects") && app.summary().compass,
+            "{text}"
+        );
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Esc)));
+        let text = screen(&app);
+        assert!(
+            !text.contains("All projects") && !app.summary().compass,
+            "{text}"
+        );
     }
 
     /// Search owns ordinary keys, but the terminal client handles Quit
