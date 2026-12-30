@@ -483,3 +483,38 @@ fn vim_replace_honours_the_files_pairs_in_one_step() {
     settle(&mut core, &mut [&mut a]);
     assert_eq!(buffer_text(&core, "notes.txt"), "x y\n");
 }
+
+#[test]
+fn vim_counted_vertical_motion_needs_only_the_landing_line() {
+    let original = format!("head\n{}x\ntail\n", "gap\n".repeat(900));
+    let (_dir, mut core, mut a) = opened(&original);
+    a.typed("3l901j");
+    assert_eq!(caret(&a).0, 901);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(caret(&a), (901, 1));
+    let id = a.state.window.active().unwrap();
+    assert!(a.state.replica.doc(id).unwrap().line(450).is_none());
+    a.typed("j");
+    assert_eq!(caret(&a), (902, 3));
+    a.typed("901k");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(caret(&a), (1, 3));
+}
+
+#[test]
+fn vim_a_long_change_stays_visible_until_the_link_confirms_it() {
+    let original = format!("{}tail\n", "abc\n".repeat(600));
+    let (_dir, mut core, mut a) = opened(&original);
+    a.typed("600ccX");
+    // Deliver the missing lines. The change the window sends when it
+    // receives them won't reach the workspace until the next turn.
+    core.step(Instant::now());
+    a.take();
+    assert_eq!(buffer_text(&core, "notes.txt"), original);
+    assert!(text_of(&a.grid).contains("Xtail"), "{}", text_of(&a.grid));
+    a.typed("Y");
+    assert!(text_of(&a.grid).contains("XYtail"));
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "XYtail\n");
+    assert_eq!(caret(&a), (0, 2));
+}

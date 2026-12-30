@@ -1045,6 +1045,11 @@ impl Window {
         {
             wants.push((lines, lines));
         }
+        if let Some((id, lines, _)) = self.vim.pin
+            && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == id)
+        {
+            wants.push((lines, lines));
+        }
         if let Some((id, lines)) = self.vim.need
             && let Some((_, wants)) = shown.iter_mut().find(|(d, _)| *d == id)
         {

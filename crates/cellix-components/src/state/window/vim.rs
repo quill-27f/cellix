@@ -18,6 +18,9 @@ pub(super) struct Part {
     goal: Option<usize>,
     mark: Option<super::prediction::Mark>,
     pub need: Option<(ObjectId, Lines)>,
+    // An optimistic replacement still needs its removed bytes until the
+    // splice arrives. Don't evict them as soon as the wait ends.
+    pub pin: Option<(ObjectId, Lines, u64)>,
     // Undo and redo act on a particular revision. Don't send the next one,
     // or interpret later keys, until we have the result.
     history: Option<(u64, Command, usize)>,
@@ -70,6 +73,12 @@ impl Window {
     pub(super) fn vim_applied(&mut self, replica: &Replica, applied: &super::Applied) {
         let mut mark = self.vim.mark.take();
         self.prediction.applied(replica, applied, mark.as_mut());
+        if let Some((id, _, serial)) = self.vim.pin
+            && (serial <= replica.through || applied.dropped.contains(&id))
+        {
+            self.vim.pin = None;
+            self.watched.remove(&id);
+        }
         if let Some((id, _)) = self.vim.need
             && (applied.snapshot || applied.splices.iter().any(|s| s.id == id && s.by == 0))
         {
@@ -200,8 +209,12 @@ impl Window {
         if self.blocked {
             return Some(out);
         }
-        if self.vim.need.take().is_some() {
-            self.watched.remove(&id);
+        if let Some((_, lines)) = self.vim.need.take() {
+            if self.prediction.is_empty() {
+                self.watched.remove(&id);
+            } else {
+                self.vim.pin = Some((id, lines, self.serial));
+            }
         }
         self.vim.keys = Some(next);
         Some(out)
@@ -271,6 +284,28 @@ impl Window {
         }
         // gg, G and :number don't need the intervening text.
         let last = doc.head.lines.saturating_sub(1);
+        // j and k only need the destination line. In a long file the column
+        // is clamped there when the line arrives, as for G.
+        if let [
+            Command::Move(direction @ (Direction::Up | Direction::Down), extend),
+            ..,
+        ] = commands
+            && commands.iter().all(|c| *c == commands[0])
+        {
+            let count = commands.len() as u32;
+            let col = *self.vim.goal.get_or_insert(view.caret.1);
+            let line = view.caret.0;
+            let to = match direction {
+                Direction::Up if count > line => (0, 0),
+                Direction::Up => (line - count, col),
+                _ if count > last - line => (last, usize::MAX),
+                _ => (line + count, col),
+            };
+            let pane = &mut self.panes[self.focus];
+            pane.place(to, *extend);
+            pane.show_caret();
+            return Ok(Vec::new());
+        }
         let jump = match commands {
             [Command::Move(Direction::Top, false), ..] => {
                 let line = (commands.len() - 1) as u32;

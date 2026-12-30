@@ -233,6 +233,19 @@ pub(super) fn plan(
         if span as usize > MOST_LINES || hi > last {
             return Err(Need::TooLarge);
         }
+        // A count of lines doesn't bound the amount of text between them.
+        // On a large file ask for a missing endpoint first, then the interior
+        // only if the byte distance really fits this command.
+        if doc.head.bytes > MOST_BYTES as u64 {
+            for endpoint in [lo, hi] {
+                if doc.line(endpoint).is_none() {
+                    return Err(Need::Lines(Lines::new(
+                        endpoint.saturating_sub(1),
+                        endpoint + 1,
+                    )));
+                }
+            }
+        }
         let missing = || Need::Lines(Lines::new(lo.saturating_sub(1), hi + 1));
         let start = doc.line_start(lo).ok_or_else(missing)?;
         let end = doc.line_start(hi).ok_or_else(missing)?
