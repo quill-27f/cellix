@@ -7311,6 +7311,19 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
   and otherwise asks for a taller window. Pressing the hint may enlarge
   the pane but can never answer. A tip covering a request stops its read
   timer just like any other overlay.
+- **Panes side by side.** A state window splits its own editor: the panes, which
+  has the keyboard, and what's maximized are the window's, and nothing of them goes
+  over the wire. A window with no room for two shows the one with the keyboard and
+  keeps the other. A maximized file or side pane gives the window back when what was
+  asked for stands behind it, and the status row says what it hides, as on frames.
+  Dragging a tab, to reorder or to split, isn't on the state route yet.
+- **A file an agent opens (wire 1.107).** The server names the file and its line to
+  each state window once, and the window brings it to the front: from behind a page
+  or a maximized pane, with the keyboard left where it was. A plan isn't brought. It waits
+  behind Review Plan. What an agent points at in the file is shown by its line and
+  isn't selected yet.
+- **The status row's message.** A message goes before the caret's place and the
+  file's facts, and ends in "…" where it still has no room, as on frames.
 - **Machine on wire 1.107.** The state window opens the same layer as a
   frame from its command or the memory sign. Its server shares a reader
   among the terminals watching Machine. Each window gets the latest complete
@@ -7568,8 +7581,8 @@ The plan is `docs/plans/client-drawing.md`. What has taken effect, step by step:
 - The server counts the grids it draws (`Core::grid_draws`); with only state clients attached
   it stays where it was. Old peers and clients that don't offer state get frames as before.
 - Not yet on the state route: everything but the tabs, the text of plain documents and its
-  colours, and the side pane — splits, Review and every other surface,
-  and Desktop, which still takes frames. Undo after a
+  colours, and the side pane, when this list was written; the notes above
+  say what came since. Undo after a
   state edit undoes one edit at a time, where the frame route groups typing.
 
 ## Milestones

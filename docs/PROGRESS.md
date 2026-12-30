@@ -11410,3 +11410,15 @@ argument". An attach that was taken by a server that then went was said to have 
 - The memory sign fills the room it takes, stays amber under the pointer, and its tip is as wide as its words. These are the frames' own drawing too.
 - 28 scenes on each tier, no new air marks and none accepted. The pixel pictures were taken just before a last change to cells alone.
 - Still open from the review: grey figures on job blocks in the light theme (2.8:1), the Stop dialog's missing edge in light cells, and "dev-box" one cell from the next word.
+
+## 2026-12-30 · Splits, maximizing and what an agent opens, on the state route (#134)
+
+- Split Pane, Focus Next Pane, Maximize Pane and a second press on a tab work in a state window. The status row says what's hidden, and that a narrow window has no room to split.
+- `cellix open` brings its file to the front of each state window (`Change::Brought`, wire 1.107), from behind a page or a maximized pane, with the keyboard left with the agent. A plan isn't brought, by design.
+- The design review found the restore button's chip on the pane's edge, and the views' columns gone on cells while something was maximized. Ctrl+B or the Explorer icon would then have put the sidebar away for good. All fixed. A program's cursor also stood on the tabs' line; the frames' inset is shared now.
+- `panes_side_by_side_watch_both_documents` draws at 120 columns, not 40: at 40 a frame shows one pane, and a state window does now too.
+- 24 paired scenes on each tier. The state ones have no air marks; the marks accepted are the frames' own.
+- The whole App suite on the state route, before these last fixes and without Machine: 2,306 passed, 1,469 failed (2,254 and 1,505 at 0.41.9). About 230 read a frame's internals and can't pass there.
+- **CI's audit misses Neovim.** Its five tests return early where `nvim` isn't installed, so they counted as passed. Neither Neovim's keys nor the built-in Vim's reach a state window: `dd` types two letters. Both are needed before state is the default.
+- Not on the state route yet, seen side by side with frames: breadcrumbs, indent guides, coloured brackets, bars on changed lines, Timeline, the icons at the top right, the sidebar's button, and dragging a tab. The text an agent points at is shown by its line and isn't selected.
+- Next: those editor parts, Vim and Neovim, then tab dragging with saved layouts. Codex has Compass.

@@ -1044,6 +1044,41 @@ mod route_tests {
         }
     }
 
+    /// What an agent opens with `cellix open` comes to the front of a state window, in the pane
+    /// with the keys and from behind a page, as on frames. What the window opens itself stays
+    /// its own.
+    #[test]
+    fn a_file_an_agent_opens_comes_to_the_front_of_a_state_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(root.join("plan.txt"), "first step\n").unwrap();
+        let mut app = App::new(root.clone(), (120, 30));
+        app.route.set(true);
+        app.open(&root.join("notes.txt")).unwrap();
+        assert!(screen(&app).contains("1  one"));
+        app.run(Command::SplitPane);
+        app.run(Command::OpenSettings);
+        assert!(!screen(&app).contains("1  one"));
+        let (opened, answer) = std::sync::mpsc::channel();
+        let path = root.join("plan.txt");
+        app.serve(cellix_agent::Request::Open { path, opened });
+        assert_eq!(answer.try_recv().unwrap(), "Opened plan.txt");
+        let shown = screen(&app);
+        assert!(
+            shown.contains("1  one") && shown.contains("1  first step"),
+            "{shown}"
+        );
+        // The person goes back to the other tab, and nothing sent later takes them from it.
+        let plan = app.route.window(|w| w.active());
+        app.run(Command::NextTab);
+        let front = app.route.window(|w| w.active());
+        assert_ne!(front, plan);
+        let _ = screen(&app);
+        app.handle(Event::Key(KeyEvent::plain(cellix_input::Key::Down)));
+        assert_eq!(app.route.window(|w| w.active()), front);
+    }
+
     /// `harness/x test-state` runs the App suite with every App on the state route. This is
     /// what makes that mean something: on the route an App test's screen is what a state
     /// client's window drew from the server's batches, not the App's own frame, and its keys

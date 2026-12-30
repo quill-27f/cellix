@@ -125,7 +125,8 @@ pub const MAJOR: u16 = 1;
 /// 1.104 adds inline review of actual ACP writes.
 /// 1.105 offers to release a specific ACP prompt waiting for a checkpoint.
 /// 1.106 lets an Explorer drop name a file in an agent draft.
-/// 1.107 lets a state window watch and act on Source Control and History.
+/// 1.107 lets a state window watch and act on Source Control and History, and shows it a
+/// file an agent opened.
 pub const MINOR: u16 = 107;
 pub const ATTACH_PICTURES_SINCE: u16 = 70;
 pub const STORE_PASTE_SINCE: u16 = 48;

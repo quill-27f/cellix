@@ -1835,12 +1835,8 @@ fn the_agents_icon_signals_a_waiting_question_without_covering_its_antenna() {
         send(&mut app, "edit notes");
         let cells = until_shown(&mut app, "Always Allow");
         let attention = app.view.theme.attention;
-        // A state window's icon for the agents stands in its views, over or beside the tree.
-        let agents = if app.route.enabled() {
-            Icon::Layers
-        } else {
-            Icon::Agents
-        };
+        // A state window's stands in its views, over or beside the tree.
+        let agents = Icon::Agents;
         if app.route.enabled() {
             let lit = (0..cells.height()).filter(|&y| cells.cell(1, y).style.fg == attention);
             assert_eq!(lit.count(), 1, "one view asks: {}", cells.text());

@@ -51,6 +51,11 @@ impl App {
         self.views.current
     }
 
+    /// The last file opened in this view from outside its window (`View::brought`).
+    pub(crate) fn state_brought(&self) -> (u64, ObjectId, Option<u32>) {
+        self.view.brought
+    }
+
     /// Has the App act for `view` as the state window `behalf`, or as a window it draws itself
     /// where that's None. Gives what it stood for before, to put back.
     pub(crate) fn stand_for(&mut self, view: ViewId, behalf: Option<Behalf>) -> Option<Behalf> {

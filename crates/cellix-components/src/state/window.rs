@@ -23,6 +23,7 @@ mod outline;
 mod over;
 mod palette;
 mod pane;
+mod panes;
 mod paste;
 mod plan;
 mod ports;
@@ -208,6 +209,8 @@ pub struct Window {
     pub programs: Vec<ProgramPart>,
     /// The pane with the keyboard.
     pub focus: usize,
+    /// The editor in front has the window, until restored (`panes.rs`).
+    editor_maximized: bool,
     pub prediction: Prediction,
     /// What was last asked for of each document.
     watched: HashMap<ObjectId, Vec<Lines>>,
@@ -242,6 +245,8 @@ pub struct Window {
     /// and the line, counting from one, to put the caret on: put in front once the shell
     /// lists it (1.33).
     going: Option<(ObjectId, Option<u32>)>,
+    /// What's `going` was opened by an agent: the keyboard stays where it is (1.107).
+    brought: bool,
     /// Ctrl or Cmd was held at the last move, so a press opens what the output names there.
     pub opens_links: bool,
     /// The workspace's question, over everything while it's asked.
@@ -381,6 +386,7 @@ impl Window {
             panes: vec![Pane::default()],
             programs: Vec::new(),
             focus: 0,
+            editor_maximized: false,
             prediction: Prediction::default(),
             watched: HashMap::new(),
             hits: Vec::new(),
@@ -400,6 +406,7 @@ impl Window {
             opening: None,
             launching: None,
             going: None,
+            brought: false,
             opens_links: false,
             asking: Asking::default(),
             side: Side::default(),
@@ -676,10 +683,19 @@ impl Window {
     pub fn layout(&self) -> Layout {
         let (w, h) = self.size;
         let full = self.side.maximized && self.side.open && self.side.focused;
-        let left = if full { 0 } else { self.tree_width() };
+        let alone = self.editor_maximized && !full;
+        let sidebar = if full || alone { 0 } else { self.tree_width() };
+        // The views' own columns stay with the sidebar away, as on frames, to bring it back.
+        let left = if sidebar > 0 {
+            sidebar
+        } else {
+            self.rail_alone(full)
+        };
         // The side pane takes its room off the right first; the editor has what's left.
         let compact = full || self.compact();
-        let side = self.side.area(self.size, left, compact);
+        let side = (!alone)
+            .then(|| self.side.area(self.size, left, compact))
+            .flatten();
         let right = side.map_or(w, |s| s.divider.x);
         let width = right.saturating_sub(left);
         let strip = self.strip_row();
@@ -689,16 +705,9 @@ impl Window {
             width,
             h.saturating_sub(2 + strip + self.plan_rows(width)),
         );
-        let n = self.panes.len().max(1) as u16;
-        let panes = (0..n)
-            .map(|i| {
-                let x = body.w * i / n;
-                let right = body.w * (i + 1) / n;
-                Rect::new(body.x + x, body.y, right - x, body.h)
-            })
-            .collect();
+        let panes = self.pane_areas(body);
         Layout {
-            tree: (left > 0).then(|| self.sidebar_body(left, h.saturating_sub(1))),
+            tree: (sidebar > 0).then(|| self.sidebar_body(sidebar, h.saturating_sub(1))),
             tabs: Rect::new(left, 0, right.saturating_sub(left), 1),
             panes,
             status: Rect::new(0, h.saturating_sub(1), w, 1),
@@ -738,6 +747,17 @@ impl Window {
 
     /// Takes in what a batch changed, and says what to ask for.
     pub fn applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        // The tabs as they were went with the batch: only the file in front counts here.
+        let before = self.active();
+        let out = self.take_applied(replica, applied);
+        if self.side.maximized && self.active() != before && self.active().is_some() {
+            self.side.maximized = false;
+            self.lay_out();
+        }
+        out
+    }
+
+    fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
         self.prediction.applied(replica, applied);
         if let Some(writing) = self.comments.writing.as_mut() {
             let detached = writing.detached();
@@ -751,6 +771,7 @@ impl Window {
         if applied.shell {
             self.plan.take(replica.shell.plan.as_ref(), replica.minor);
             let open: Vec<ObjectId> = replica.shell.tabs.iter().map(|t| t.id).collect();
+            self.close_panes(&open);
             for (i, pane) in self.panes.iter_mut().enumerate() {
                 pane.keep(&open);
                 if i != self.focus && pane.doc.is_some_and(|id| !open.contains(&id)) {
@@ -794,8 +815,9 @@ impl Window {
                 }
             }
         }
-        if let Some(opened) = applied.opened {
+        if let Some(opened) = applied.opened.or(applied.brought) {
             self.going = Some(opened);
+            self.brought = applied.opened.is_none();
         }
         if applied.settings {
             self.take_settings(replica);
@@ -870,6 +892,16 @@ impl Window {
         }
         self.clamp(replica);
         let mut out: Vec<Out> = self.copied(replica).into_iter().collect();
+        if applied.brought.is_some() {
+            // Out from behind a page, as on frames. The server settles whether Review goes: a
+            // proposal an agent waits on stays.
+            out.extend(match self.over() {
+                Some(Over::Compass) => self.close_compass(replica),
+                Some(Over::Setup) => self.close_setup(replica),
+                Some(Over::Settings) => self.close_settings(replica),
+                Some(Over::Review) | None => Vec::new(),
+            });
+        }
         // What a program copied after this window's key or press (1.30).
         out.extend((applied.copies.iter()).map(|(_, text)| Out::Clipboard(text.clone())));
         if applied.shell {
@@ -1263,6 +1295,14 @@ impl Window {
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
             }
+        } else if layout.tabs.x > 0 {
+            let theme = theme.on_frame();
+            let look = Look {
+                theme: &theme,
+                measure,
+            };
+            let beside = Rect::new(layout.tabs.x, 0, 0, layout.status.y);
+            self.draw_views(grid, look, replica, beside);
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
         let over = self.over();
@@ -1300,6 +1340,11 @@ impl Window {
             );
         }
         for (i, area) in layout.panes.iter().enumerate() {
+            // Behind the one that has the window.
+            if area.w == 0 {
+                self.panes[i].set_area(*area);
+                continue;
+            }
             if page {
                 self.panes[i].set_area(*area);
                 continue;
@@ -1355,6 +1400,7 @@ impl Window {
         if let Some(area) = layout.side {
             // The + stays lit for its menu, including while the pointer is over a row.
             let strip_hover = self.menu.as_ref().map_or(hover, |menu| menu.from);
+            let from = grid.painted_so_far();
             (self.side).draw_chrome(look, replica, area, strip_hover, grid, &mut self.hits);
             if self.side.shows_ports() {
                 self.draw_ports(
@@ -1376,6 +1422,11 @@ impl Window {
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
                 part.draw(look, replica, area.body, self.side.focused, grid);
+                // Under the tabs' line, which was drawn first here.
+                if (replica.program(part.id)).is_some_and(|p| p.head.conversation.is_none()) {
+                    let ground = theme.sidebar.bg;
+                    crate::measures::inset_program(grid, area.body, from, ground, measure);
+                }
                 if part.permission_well().is_none_or(|r| r.h == 0)
                     && let Some(chat) = replica
                         .program(part.id)
@@ -1482,6 +1533,12 @@ impl Window {
             self.draw_inspection(replica, grid, measure);
             said.clear();
             details.clear();
+        }
+        if said.is_empty()
+            && !inspecting
+            && let Some(hidden) = self.hidden_said(replica)
+        {
+            said = hidden;
         }
         let cramped = cramped.filter(|_| !inspecting);
         if let Some((words, _)) = cramped {
@@ -1908,6 +1965,19 @@ impl Window {
 
     /// Take a press at the time supplied by the same clock as presented_at.
     pub fn input_at(
+        &mut self,
+        replica: &mut Replica,
+        input: &Input,
+        measure: &dyn Measure,
+        now: std::time::Instant,
+    ) -> Vec<Out> {
+        let before = self.in_view(replica);
+        let out = self.input_within(replica, input, measure, now);
+        self.keep_in_view(&before, replica);
+        out
+    }
+
+    fn input_within(
         &mut self,
         replica: &mut Replica,
         input: &Input,
@@ -2868,7 +2938,9 @@ impl Window {
         }
         // Direct commands can switch tabs just like a bound key. Subscribe
         // now so the next command can use the newly visible document.
+        let before = self.in_view(replica);
         let mut out = self.key_command(replica, command)?;
+        self.keep_in_view(&before, replica);
         out.extend(self.watch(replica));
         Some(out)
     }
@@ -2982,6 +3054,9 @@ impl Window {
             MouseKind::Left => match self.hit(at.0, at.1) {
                 Some(Hit::Tab(id)) => {
                     self.pick(Some(id));
+                    if self.count_press(at) == 2 {
+                        self.maximize_editor();
+                    }
                     Vec::new()
                 }
                 Some(Hit::Close(id)) => self.act_on(replica, id, Action::Close),
@@ -3297,7 +3372,12 @@ impl Window {
         }
         self.going = None;
         self.opening = None;
-        self.side.focused = false;
+        if std::mem::take(&mut self.brought) {
+            // It comes out from behind the pane given the window.
+            self.side.maximized = false;
+        } else {
+            self.side.focused = false;
+        }
         self.set_active(Some(id));
         let Some(line) = line else {
             return;

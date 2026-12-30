@@ -59,6 +59,9 @@ pub struct View {
     /// Why this window's last Stop was let go, for its quit's answer to say
     /// (`QuitState::refused`): of its own last request, never another's.
     pub(super) stop_refused: Option<String>,
+    /// The last file opened here other than by a state window's own act: how many there have
+    /// been, the document and the line pointed at, for that window to show.
+    pub(super) brought: (u64, cellix_wire::state::ObjectId, Option<u32>),
     // The display.
     appearance: Appearance,
     keyboard: Keyboard,
@@ -388,6 +391,7 @@ impl View {
     pub(super) fn new(size: (u16, u16), theme: Theme) -> View {
         View {
             stop_refused: None,
+            brought: (0, 0, None),
             size,
             measure: Rc::new(CellMeasure),
             theme,

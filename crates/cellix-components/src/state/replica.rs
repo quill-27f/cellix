@@ -641,6 +641,8 @@ pub struct Applied {
     /// The document this window's `OpenFrom` opened, and the line to put its caret on
     /// (1.33).
     pub opened: Option<(ObjectId, Option<u32>)>,
+    /// A file an agent or another program opened, to show without the keyboard (1.107).
+    pub brought: Option<(ObjectId, Option<u32>)>,
     /// A launched program, only for the action whose serial is named.
     pub launched: Option<(ObjectId, u64)>,
     /// Documents whose Find matches came (1.33).
@@ -1272,6 +1274,7 @@ impl Replica {
                     applied.definition = Some((serial, result))
                 }
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
+                Change::Brought { id, line } => applied.brought = Some((id, line)),
                 Change::Launched { id, serial } => {
                     applied.opened = Some((id, None));
                     applied.launched = Some((id, serial));

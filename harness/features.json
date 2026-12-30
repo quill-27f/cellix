@@ -29323,5 +29323,54 @@
     "title": "Machine's chart names what it draws where there are no pictures (#471)",
     "test": "the_cell_chart_keeps_the_folded_jobs_and_the_last_workspace_named",
     "passes": true
+  },
+  {
+    "id": "state-split",
+    "milestone": 17,
+    "title": "A state window splits its editor side by side, and says where there's no room to (#134)",
+    "test": "a_state_split_stands_beside_the_file_and_goes_with_its_own",
+    "passes": true
+  },
+  {
+    "id": "state-maximize",
+    "milestone": 17,
+    "title": "A file or the side pane given a state window gives it back for what opens behind it, and says what's hidden (#134)",
+    "test": "a_state_editor_given_the_window_gives_it_back_for_what_opens_behind",
+    "passes": true
+  },
+  {
+    "id": "state-maximize-sidebar",
+    "milestone": 17,
+    "title": "A state window's views stay beside what's maximized and bring the sidebar back (#134)",
+    "test": "a_state_sidebar_comes_back_by_its_view_from_behind_what_is_maximized",
+    "passes": true
+  },
+  {
+    "id": "state-agent-opens",
+    "milestone": 17,
+    "title": "A file an agent opens comes to the front of a state window (#134)",
+    "test": "a_file_an_agent_opens_comes_to_the_front_of_a_state_window",
+    "passes": true
+  },
+  {
+    "id": "state-agent-opens-keys",
+    "milestone": 17,
+    "title": "A file an agent opens leaves the keyboard with the agent (#134)",
+    "test": "a_state_file_an_agent_opens_leaves_the_keyboard_with_the_agent",
+    "passes": true
+  },
+  {
+    "id": "state-status-message",
+    "milestone": 17,
+    "title": "A state window's message goes before the caret's place and says where it was cut (#134)",
+    "test": "a_state_message_too_long_for_its_row_goes_first_and_ends_in_dots",
+    "passes": true
+  },
+  {
+    "id": "state-program-inset",
+    "milestone": 17,
+    "title": "A program's first row in a state window stands clear of the tabs' line (#134)",
+    "test": "a_state_programs_first_row_stands_clear_of_the_tabs_line",
+    "passes": true
   }
 ]

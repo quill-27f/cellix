@@ -167,6 +167,12 @@ impl Side {
         }
     }
 
+    /// Whether it's open, and the program or page in front.
+    pub(super) fn in_front(&self) -> (bool, Option<ObjectId>, Option<Panel>) {
+        let panel = self.panel.filter(|_| self.active.is_none());
+        (self.open, self.active, panel)
+    }
+
     /// Brings it with the keyboard, for a program on its way.
     pub fn bring(&mut self) {
         self.listed = true;
@@ -310,11 +316,10 @@ impl Side {
         let front = self.front(programs);
         let plus = replica.minor >= cellix_wire::state::STARTERS_SINCE && tabs_area.w >= 7;
         let mut slots = tabs_area;
-        if tabs_area.w >= 11
-            && (self.maximized || programs.iter().any(|t| Some(t.id) == self.active && t.acp))
-        {
+        if tabs_area.w >= 11 {
             use cellix_render::Icon;
-            slots.w -= 3;
+            // A column clear of the pane's edge, which its chip would touch.
+            slots.w -= 4;
             let button = Rect::new(slots.right(), slots.y, 3, 1);
             let lit = hover.is_some_and(|(x, y)| button.contains(x, y));
             let (icon, bg) = if self.maximized {
