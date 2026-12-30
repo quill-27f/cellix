@@ -743,6 +743,35 @@ mod tests {
     }
 
     #[test]
+    fn source_cells_fill_the_whole_field_and_each_active_row() {
+        let (mut w, r, mut g) = panel(88);
+        let area = w.layout().tree.unwrap();
+        let theme = w.theme.on_frame();
+        for y in area.y + 2..area.y + 5 {
+            for x in area.x + 2..area.right() - 2 {
+                assert_eq!(g.cell(x, y).style.bg, theme.text.bg);
+            }
+        }
+        let y = (0..30)
+            .find(|&y| g.row_text(y).contains("first.txt"))
+            .unwrap();
+        w.source.view.entries[0].index = '?';
+        w.hover = Some((area.x + 4, y));
+        w.draw(&r, &mut g, &CellMeasure);
+        let row = g.row_text(y);
+        assert!(row.contains('↺') && row.contains('U'), "{row}");
+        for x in area.x..area.right() {
+            assert_eq!(g.cell(x, y).style.bg, theme.row_hover);
+        }
+        let view = &mut w.source.view;
+        view.shown = Some("last.txt".into());
+        view.draw(&mut g, area, None, (None, false), &CellMeasure, &theme);
+        for x in area.x..area.right() {
+            assert_eq!(g.cell(x, y + 1).style.bg, theme.row_active);
+        }
+    }
+
+    #[test]
     fn source_unwrapped_lists_draw_with_the_frame_component_at_40_and_88() {
         for width in [40, 88] {
             let (w, r, g) = panel(width);

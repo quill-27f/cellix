@@ -556,6 +556,17 @@ impl Source {
             let y = area.y + row as u16;
             let whole = Rect::new(area.x, y, area.w, 1);
             let hovered = hover.is_some_and(|h| whole.contains(h.0, h.1));
+            // The same band covers icons, labels and empty cells. Ref chips
+            // mix their own wash over this background.
+            let mut band = None;
+            let mut mark = |grid: &mut Grid, tone| {
+                if measure.in_cells() {
+                    band = Some(tone);
+                } else {
+                    let wash = crate::measures::band(whole, 0.0, 0.06, measure);
+                    grid.panel(wash, 14, Some(tone), None);
+                }
+            };
             match line {
                 Line::Title => {
                     // The title and the branch's picker as the Explorer has them: the mark,
@@ -607,8 +618,7 @@ impl Source {
                         } else {
                             theme.row_hover
                         };
-                        let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                        grid.panel(wash, 14, Some(tone), None);
+                        mark(grid, tone);
                         ground = tone;
                     }
                     let row = Rect::new(left, y, right.saturating_sub(left + SIDE), 1);
@@ -647,8 +657,7 @@ impl Source {
                         } else {
                             theme.row_hover
                         };
-                        let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                        grid.panel(wash, 14, Some(tone), None);
+                        mark(grid, tone);
                     }
                     let indent = left + self.graph.text_from(measure);
                     self.draw_file(
@@ -662,8 +671,7 @@ impl Source {
                 Line::Stash(index) => {
                     if let Some(stash) = self.stashes.get(*index) {
                         if hovered {
-                            let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                            grid.panel(wash, 14, Some(theme.row_hover), None);
+                            mark(grid, theme.row_hover);
                         }
                         self.draw_stash(grid, (area, y), stash, hover, (measure, theme));
                     }
@@ -714,8 +722,7 @@ impl Source {
                         } else {
                             theme.row_hover
                         };
-                        let wash = crate::measures::band(whole, 0.0, 0.06, measure);
-                        grid.panel(wash, 14, Some(tone), None);
+                        mark(grid, tone);
                     }
                     let look = (measure, theme);
                     self.draw_change(grid, area, y, (entry, *group), hovered, look);
@@ -735,6 +742,15 @@ impl Source {
                         entry.path.to_str(),
                     );
                 }
+            }
+            if let Some(bg) = band {
+                grid.set_style(whole, |s| {
+                    if s.bg == theme.sidebar.bg {
+                        Style { bg, ..s }
+                    } else {
+                        s
+                    }
+                });
             }
         }
     }
@@ -769,6 +785,12 @@ impl Source {
             bg: theme.text.bg,
             ..theme.text
         };
+        if measure.in_cells() {
+            grid.fill(
+                Rect::new(left, y, width, MESSAGE_ROWS.min(area.bottom() - y)),
+                writing,
+            );
+        }
         if self.message.is_empty() {
             let quiet = Style {
                 fg: theme.gutter.fg,
@@ -1097,11 +1119,7 @@ impl Source {
             fg: theme.gutter.fg,
             ..theme.sidebar
         };
-        let cells = if measure.in_cells() {
-            "Abort".to_string()
-        } else {
-            crate::measures::button_cells("Abort", measure)
-        };
+        let cells = crate::measures::button_cells("Abort", measure);
         let abort = card.right().saturating_sub(cells.chars().count() as u16);
         let on_abort = hover.is_some_and(|h| h.1 == y && h.0 >= abort && h.0 < card.right());
         let verb = underway.operation.verb();
@@ -1276,13 +1294,7 @@ impl Source {
             );
             if !staged {
                 let discard = right.saturating_sub(DISCARD_FROM_RIGHT);
-                grid.label(
-                    discard,
-                    y,
-                    if measure.in_cells() { "U" } else { "↺" },
-                    theme.sidebar,
-                    discard + 2,
-                );
+                grid.label(discard, y, "↺", theme.sidebar, discard + 2);
             }
         }
     }

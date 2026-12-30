@@ -329,8 +329,7 @@ fn draw_ref(
     measure: &dyn Measure,
 ) {
     let cells = measure.in_cells();
-    let under = if cells { behind.bg } else { ground };
-    let wash = crate::theme::mix(under, colour, REF_WASH);
+    let wash = crate::theme::mix(ground, colour, REF_WASH);
     let style = Style {
         fg: colour,
         // In paint the row keeps its own ground and only the chip is washed.

@@ -989,7 +989,7 @@ mod tests {
     #[test]
     fn a_merge_can_be_abandoned_from_the_panel() {
         let (dir, mut app) = merging();
-        let (x, y) = find(&screen(&app), "Abort");
+        let (x, y) = find(&screen(&app), "[Abort]");
         click(&mut app, x + 1, y);
         assert!(
             screen(&app)
@@ -1312,6 +1312,13 @@ mod tests {
         assert_eq!(grid.cell(x - 7, y).style.bg, washed);
         assert_eq!(grid.cell(x - 2, y).style.bg, washed);
         assert_ne!(grid.cell(x - 1, y).style.bg, washed);
+        click(&mut app, x, y);
+        let grid = screen(&app);
+        let (x, y) = find_in_sidebar(&app, "Say");
+        assert_eq!(
+            grid.cell(x, y).style.bg,
+            app.view.theme.on_frame().row_active
+        );
     }
 
     /// 0.11.0's release review (C3): a branch's name stood before its commit's message in
