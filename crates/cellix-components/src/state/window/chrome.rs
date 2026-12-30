@@ -221,7 +221,7 @@ impl Chrome {
             }
             let x = f32::from(from) - if marked { 0.4 } else { 0.0 };
             let room = f32::from(end) - x;
-            let said = crate::measures::elide_in(said, room, STATUS_FONT, look.measure);
+            let said = crate::measures::elide_words(said, room, STATUS_FONT, look.measure);
             grid.label_at(x, from, y, &said, ink, end, size);
         }
     }

@@ -2963,6 +2963,13 @@ fn a_state_message_too_long_for_its_row_goes_first_and_ends_in_dots() {
     let status = f.row(y);
     assert!(status.contains("Still runs: cargo"), "{status}");
     assert!(status.contains('…') && !status.contains("Ln 1"), "{status}");
+    let kept = status.split_once('…').unwrap().0;
+    let last = kept.split_whitespace().last().unwrap();
+    let message = "Still runs: cargo test, paper-mill. 1 asked to end: 1 still runs.";
+    assert!(
+        message.split_whitespace().any(|word| word == last),
+        "cut at a word: {status}"
+    );
 }
 
 #[test]

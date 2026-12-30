@@ -682,10 +682,35 @@ pub fn elide_in(text: &str, room: f32, font: Font, measure: &dyn Measure) -> Str
     String::new()
 }
 
+/// The same, ended after a whole word where an earlier one is there to end on, as a message
+/// is: a single long word is cut inside.
+pub fn elide_words(text: &str, room: f32, font: Font, measure: &dyn Measure) -> String {
+    let cut = elide_in(text, room, font, measure);
+    let Some(kept) = cut.strip_suffix('…').filter(|_| cut != text) else {
+        return cut;
+    };
+    let inside = (text[kept.len()..].chars().next()).is_some_and(|c| !c.is_whitespace());
+    match kept.rsplit_once(char::is_whitespace) {
+        Some((whole, _)) if inside => format!("{}…", whole.trim_end()),
+        _ => cut,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use cellix_render::{CellMeasure, FontMeasure};
+
+    #[test]
+    fn a_message_is_cut_after_a_whole_word() {
+        let cut = |text, room| elide_words(text, room, Font::default(), &CellMeasure);
+        assert_eq!(cut("Saved the file", 14.0), "Saved the file");
+        assert_eq!(cut("Saved the file", 12.0), "Saved the…");
+        assert_eq!(cut("Saved the file", 10.0), "Saved the…", "at a word's end");
+        assert_eq!(cut("Unbelievable", 6.0), "Unbel…", "one long word");
+        assert_eq!(cut("Ends so…", 8.0), "Ends so…", "its own dots");
+        assert_eq!(cut("Saved the file", 0.0), "");
+    }
 
     #[test]
     fn desktop_type_icons_and_button_padding_follow_the_same_zoom() {
