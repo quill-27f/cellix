@@ -65737,7 +65737,13 @@ def held():
 
     #[test]
     fn the_commit_box_stays_whole_while_source_controls_lists_scroll() {
-        let (_dir, mut app) = source_app();
+        let (dir, mut app) = source_app();
+        // The original two changes fit. Give the panel a list long enough
+        // to scroll without moving the message box.
+        for n in 0..40 {
+            fs::write(dir.path().join(format!("part-{n}.txt")), "new").unwrap();
+        }
+        app.source_settled();
         let hint = "Message (Enter";
         let grid = screen(&app);
         assert!(grid.text().contains(hint));

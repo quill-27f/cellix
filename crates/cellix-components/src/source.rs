@@ -158,7 +158,9 @@ pub struct Source {
     pub graph_folded: bool,
     /// Asked to show the graph before its commits were read: done once they are.
     pub graph_wanted: bool,
-    top: usize,
+    /// Last drawn viewport. Both frame and state draws take &self.
+    height: std::cell::Cell<u16>,
+    top: std::cell::Cell<usize>,
 }
 
 impl Source {
@@ -173,14 +175,14 @@ impl Source {
     }
 
     pub(crate) fn offset(&self) -> usize {
-        self.top
+        self.top.get()
     }
 
     /// Keep a file, stash or commit at the same place across a new read.
     /// This list has no automatic tail following.
     pub(crate) fn replace_list(&mut self, list: cellix_wire::source::List) {
         let before = self.lines();
-        let at = Self::pinned(&before) + self.top;
+        let at = Self::pinned(&before) + self.offset();
         let old = std::mem::take(self);
         *self = Self {
             entries: list.entries,
@@ -198,6 +200,7 @@ impl Source {
             stashes_folded: old.stashes_folded,
             graph_folded: old.graph_folded,
             graph_wanted: old.graph_wanted,
+            height: old.height.clone(),
             focused: old.focused,
             message: old.message,
             ..Self::default()
@@ -205,10 +208,10 @@ impl Source {
         self.graph.open = list.open;
         let now = self.lines();
         let pinned = Self::pinned(&now);
-        self.top = old.top.min(now.len().saturating_sub(pinned + 1));
+        self.scroll_to(&now, old.top.get());
         if self.graph_wanted {
             self.show_graph();
-        } else if old.top > 0
+        } else if old.top.get() > 0
             && let Some(anchor) = before.get(at)
         {
             let same = |line: &Line| match (anchor, line) {
@@ -228,7 +231,7 @@ impl Source {
                 _ => false,
             };
             if let Some(top) = now[pinned..].iter().position(same) {
-                self.top = top;
+                self.scroll_to(&now, top);
             }
         }
     }
@@ -256,10 +259,15 @@ impl Source {
         open.flat_map(|e| e.files(false)).collect()
     }
 
+    fn scroll_to(&self, lines: &[Line], top: usize) {
+        let pinned = Self::pinned(lines);
+        let visible = usize::from(self.height.get()).saturating_sub(pinned).max(1);
+        self.top
+            .set(top.min(lines.len().saturating_sub(pinned + visible)));
+    }
+
     pub fn scroll_by(&mut self, delta: isize) {
-        let lines = self.lines();
-        let max = lines.len().saturating_sub(Self::pinned(&lines) + 1);
-        self.top = self.top.saturating_add_signed(delta).min(max);
+        self.scroll_to(&self.lines(), self.offset().saturating_add_signed(delta));
     }
 
     fn lines(&self) -> Vec<Line> {
@@ -331,17 +339,22 @@ impl Source {
     /// The line shown at `row` of the panel, counting the pinned ones.
     fn line_at(&self, lines: &[Line], row: usize) -> usize {
         let pinned = Self::pinned(lines);
-        if row < pinned { row } else { row + self.top }
+        if row < pinned {
+            row
+        } else {
+            row + self.offset()
+        }
     }
 
-    /// Scrolls so the graph's heading is at the top, opening it.
+    /// Open the graph and bring its heading as near the top as the list allows.
     pub fn show_graph(&mut self) {
         self.graph_folded = false;
-        let at = self.lines().iter().position(|l| *l == Line::GraphHeading);
+        let lines = self.lines();
+        let at = lines.iter().position(|l| *l == Line::GraphHeading);
         self.graph_wanted = at.is_none();
         if let Some(at) = at {
             // Just under what stays put.
-            self.top = at.saturating_sub(Self::pinned(&self.lines()));
+            self.scroll_to(&lines, at.saturating_sub(Self::pinned(&lines)));
         }
     }
 
@@ -534,7 +547,10 @@ impl Source {
         let right = area.right();
         let lines = self.lines();
         let pinned = Self::pinned(&lines);
-        let rest = lines.iter().skip(pinned + self.top);
+        // Resizing, folding or a fresh frame read may shorten the list.
+        self.height.set(area.h);
+        self.scroll_to(&lines, self.offset());
+        let rest = lines.iter().skip(pinned + self.offset());
         let shown = lines.iter().take(pinned).chain(rest);
         for (row, line) in shown.take(area.h as usize).enumerate() {
             let y = area.y + row as u16;

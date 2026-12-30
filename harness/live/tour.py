@@ -305,7 +305,7 @@ EXPECT = {
     "81-context-hover": "AGENT CONTEXT",
     "81-context-open": "AGENT CONTEXT",
     "81-git-graph": "SOURCE CONTROL",
-    "82-git-commit-open": "SOURCE CONTROL",
+    "82-git-commit-open": "queue.rs",
     "83-git-timeline": "TIMELINE",
     "84-git-compare": "Compare the file",
     "85-git-compared": "COMPARED",
@@ -1906,9 +1906,8 @@ def git_scenes(scratch):
     graph = [["wait", 1.0], *command("Show Git History"), ["wait", 3.0]]
     shoot("81-git-graph", graph, "README.md", size="120x40", cwd=root)
     # The newest commit's row, opened to its files.
-    # The newest commit's row, opened to its files: the graph's heading is the panel's top row.
-    # Its message shares the row with main's chip, so the screen's letters hold only "Bound t".
-    shoot("82-git-commit-open", [*graph, ["wait", 3.0], ["click", *ON("Bound")], ["wait", 2.0]], "README.md", size="120x40", cwd=root)
+    # The stash above it can also name "Bound the queue".
+    shoot("82-git-commit-open", [*graph, ["wait", 3.0], ["click", *ON("Bound", 1, 0, -1)], ["wait", 2.0]], "README.md", size="120x40", cwd=root)
     shoot("83-git-timeline", [["wait", 1.5]], "src/queue.rs", size="120x40", cwd=root)
     compare = [["wait", 1.0], ["keys", "\x1b[112;6u"], ["until", PALETTE_UP], ["keys", "Compare With"],
                ["until", "Compare With"], ["keys", "\r"], ["until", "Compare the file"]]
@@ -1923,7 +1922,7 @@ def git_scenes(scratch):
     shoot("87-git-conflict", [["wait", 0.8]], "src/queue.rs", size="120x40", cwd=root)
     shoot("88-git-conflict-hover", [["wait", 1.0], ["move", *ON("Incoming")], ["wait", 0.6]],
           "src/queue.rs", size="120x40", cwd=root)
-    shoot("89-git-stashes", [*source, ["wheel", *ON("STASHES"), 2], ["until", "Tidy the README"]], "src/queue.rs", size="120x40", cwd=root)
+    shoot("89-git-stashes", [*source, ["wheel", *ON("STASHES"), 2], ["until", "Tidy the README"]], "src/queue.rs", size="120x20", cwd=root)
 
 
 def transcript_lines(root, scale=1.0):

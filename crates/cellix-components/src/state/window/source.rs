@@ -801,10 +801,45 @@ mod tests {
     }
 
     #[test]
+    fn source_history_stops_when_the_last_row_is_visible() {
+        let (mut w, r, mut g) = panel(88);
+        let mut a = rows(w.source.generation, 2, &["first.txt", "last.txt"]);
+        let commits = &mut a.source.as_mut().unwrap().commits;
+        commits.push(cellix_wire::review::Commit {
+            summary: "First".into(),
+            ..Default::default()
+        });
+        w.take_source(&r, &a);
+        w.source.view.show_graph();
+        assert_eq!(w.source.view.offset(), 0);
+        w.draw(&r, &mut g, &CellMeasure);
+        assert!(g.text().contains("first.txt") && g.text().contains("First"));
+        let mut a = rows(w.source.generation, 3, &["first.txt", "last.txt"]);
+        // The graph heading and its rows fill exactly the space below
+        // eight pinned rows.
+        let count = usize::from(w.layout().tree.unwrap().h) - 9;
+        a.source.as_mut().unwrap().commits = vec![cellix_wire::review::Commit::default(); count];
+        w.take_source(&r, &a);
+        w.source.view.show_graph();
+        let top = w.source.view.offset();
+        assert_eq!(top, 4);
+        w.source.view.scroll_by(100);
+        assert_eq!(w.source.view.offset(), top);
+        w.source.take(&rows(w.source.generation, 4, &["first.txt"]));
+        assert_eq!(w.source.view.offset(), 0);
+    }
+
+    #[test]
     fn source_late_lists_never_fill_a_newer_revision_or_move_the_scroll_anchor() {
-        let (mut w, _, _) = panel(88);
+        let (mut w, mut r, mut g) = panel(88);
+        w.source.view.scroll_by(2);
+        assert_eq!(w.source.view.offset(), 0, "the list fits");
+        w.resize(&mut r, (88, 10));
+        let mut short = Grid::new(88, 10, Style::default());
+        w.draw(&r, &mut short, &CellMeasure);
         let s = &mut w.source;
         s.view.scroll_by(2);
+        assert_eq!(s.view.offset(), 2);
         s.take(&rows(
             s.generation,
             3,
@@ -821,6 +856,10 @@ mod tests {
             &["added", "first.txt", "last.txt", "later", "tail"],
         ));
         assert_eq!(s.view.offset(), 3);
+        w.resize(&mut r, (88, 30));
+        w.draw(&r, &mut g, &CellMeasure);
+        assert_eq!(w.source.view.offset(), 0);
+        assert!(g.text().contains("added"));
     }
 
     #[test]
