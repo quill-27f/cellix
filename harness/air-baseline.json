@@ -2287,6 +2287,18 @@
     "'•' left of a line": 0,
     "ink at 608x1216 right of a line": 3
   },
+  "76-state-notebook": {
+    "'•' right of a line": 0
+  },
+  "76-state-notebook-dark": {
+    "'•' right of a line": 0
+  },
+  "76-state-notebook-narrow": {
+    "'•' right of a line": 0
+  },
+  "76-state-notebook-narrow-menu": {
+    "'▸ papers' left of a line": 0
+  },
   "77-paper-top": {
     "'D o' right of a line": 3,
     "'m passed uneried o ypewritr,andafoonoe Foonots eeptherpace nd how o hepage)siswher ts' above a line": 1,
@@ -4774,6 +4786,12 @@
   "cells-74-state-outline-narrow": {
     "'Everything a page can do' above a line": 5,
     "'writing.md ×' above a line": 5
+  },
+  "cells-76-notebook-narrow-menu": {
+    "'cell and save: the ou' left of a line": 4
+  },
+  "cells-76-state-notebook-narrow-menu": {
+    "'cell and save: the ou' left of a line": 4
   },
   "cells-77-paper-top": {
     "'\\]' above a line": 6,

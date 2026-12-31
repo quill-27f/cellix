@@ -5,6 +5,7 @@
 
 use cellix_input::{Command, Format};
 use cellix_render::{Bounds, Grid, Measure, Rect};
+use cellix_wire::notebook::Kernel;
 use cellix_wire::{Input, Key, MouseKind};
 
 use super::go_to_line::Prompt;
@@ -86,6 +87,20 @@ impl Window {
         Some((toolbar::page_switch(self.layout().tabs, name)?, name))
     }
 
+    /// The kernel of the notebook in use.
+    fn kernel<'a>(&self, replica: &'a Replica) -> Option<&'a Kernel> {
+        let doc = replica.doc(self.page_in_use(replica)?)?;
+        Some(&doc.notebook.as_ref()?.kernel)
+    }
+
+    /// Which bar the page in use has.
+    fn tools_bar(&self, replica: &Replica) -> Bar {
+        self.kernel(replica).map_or(Bar::Page, |kernel| {
+            let width = self.page_measure(|m| toolbar::kernel_words_width(&kernel.name, m));
+            Bar::Notebook(width)
+        })
+    }
+
     pub(super) fn draw_page_tools(&self, replica: &Replica, grid: &mut Grid, row: Rect) {
         let theme = &self.theme;
         let Some(page) = self.page_shown() else {
@@ -99,7 +114,12 @@ impl Window {
         }
         let (paragraph, active) = page.formats();
         let state = (paragraph, &active[..], self.tracking(replica));
-        toolbar::draw(grid, row, state, Bar::Page, self.hover, theme);
+        let bar = self.tools_bar(replica);
+        toolbar::draw(grid, row, state, bar, self.hover, theme);
+        if let Some(kernel) = self.kernel(replica) {
+            let words = toolbar::kernel_said(&kernel.name, &kernel.doing);
+            toolbar::draw_kernel_words(grid, row, bar, &words, theme);
+        }
     }
 
     /// The picker open under the bar.
@@ -170,7 +190,7 @@ impl Window {
             return None;
         }
         self.side.focused = false;
-        let button = toolbar::hit(row, x, Bar::Page)?;
+        let button = toolbar::hit(row, x, self.tools_bar(replica))?;
         Some(self.page_tool(replica, button.tool, button.x, measure))
     }
 
@@ -218,6 +238,17 @@ impl Window {
                 return self.page_format(replica, format).unwrap_or_default();
             }
             Tool::Comment => return self.add_comment(replica),
+            Tool::AddCode => return self.page_insert(replica, Insert::Cell { code: true }),
+            Tool::AddText => return self.page_insert(replica, Insert::Cell { code: false }),
+            Tool::RunCell | Tool::RunAll | Tool::Interrupt | Tool::Restart => {
+                let command = match tool {
+                    Tool::RunCell => Command::RunCell,
+                    Tool::RunAll => Command::RunAllCells,
+                    Tool::Interrupt => Command::InterruptKernel,
+                    _ => Command::RestartKernel,
+                };
+                return (self.notebook_command(replica, command, false)).unwrap_or_default();
+            }
             Tool::Track => {
                 let on = self.tracking(replica);
                 return super::carets::track_command(Command::ToggleTracking, on)
@@ -257,8 +288,21 @@ impl Window {
             }
             Tool::More => {
                 let row = self.page_tools_row(replica).unwrap_or_default();
-                let left = toolbar::overflow(row, Bar::Page).into_iter();
-                (2, left.map(|(name, tool)| pick(name, tool)).collect())
+                let bar = self.tools_bar(replica);
+                let left = toolbar::overflow(row, bar).into_iter();
+                let mut items: Vec<Item<LinkPick>> =
+                    left.map(|(name, tool)| pick(name, tool)).collect();
+                // The words with no room on the bar lead its menu.
+                if let Some(kernel) = self.kernel(replica)
+                    && !toolbar::kernel_words_fit(row, bar)
+                {
+                    if let Some(first) = items.first_mut() {
+                        first.rule = true;
+                    }
+                    let words = toolbar::kernel_said(&kernel.name, &kernel.doing);
+                    items.insert(0, Item::words_only(words));
+                }
+                (2, items)
             }
             Tool::Image => {
                 let items = vec![

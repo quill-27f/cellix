@@ -14,7 +14,7 @@ use cellix_doc::changes::Syntax;
 use cellix_doc::diagram::{Kind, Raster};
 use cellix_doc::figure::image_line;
 use cellix_doc::latex::Project;
-use cellix_doc::notebook::{self, Notebook, Output};
+use cellix_doc::notebook::{self, Output, Shown};
 use cellix_lang::{Registry, Token};
 use cellix_render::{Bitmap, Font, INTERFACE_SIZE, Measure, Pixels};
 
@@ -641,7 +641,7 @@ pub struct Extras<'a> {
     /// Footnotes in the order they're first met.
     pub footnotes: RefCell<Vec<String>>,
     /// The notebook this page is, for what its cells printed.
-    pub notebook: Option<&'a Notebook>,
+    pub notebook: Option<&'a dyn notebook::Cells>,
     /// Columns past the page's width that a table or a block of code may take: what the pane
     /// has beside a page kept to its reading width. A table wider than the text is set as
     /// wide as this allows before its cells wrap, and the editor widens the page around it.
@@ -2413,18 +2413,16 @@ fn code_rows(
 
 /// What a notebook's cell printed and drew, under it.
 fn cell_outputs(
-    outputs: &[Output],
+    outputs: &[Shown],
     (line, at): (usize, usize),
     width: f32,
     context: &Context,
     rows: &mut Vec<Row>,
 ) {
-    /// Lines of printed text shown before the rest is left out.
-    const MOST: usize = 40;
     if !outputs.is_empty() {
         rows.push(spacer(line, at));
     }
-    for output in outputs {
+    for Shown { output, more } in outputs {
         match output {
             Output::Text(text) | Output::Error(text) => {
                 let tone = if matches!(output, Output::Error(_)) {
@@ -2432,8 +2430,7 @@ fn cell_outputs(
                 } else {
                     Tone::Dim
                 };
-                let lines: Vec<&str> = text.lines().collect();
-                for shown in lines.iter().take(MOST) {
+                for shown in text.lines() {
                     let mut row = note_row(shown, line, at, context);
                     for g in &mut row.glyphs {
                         g.tone = tone;
@@ -2447,8 +2444,8 @@ fn cell_outputs(
                     }
                     rows.push(row);
                 }
-                if lines.len() > MOST {
-                    let more = crate::lines_word(lines.len() - MOST).replacen(' ', " more ", 1);
+                if *more > 0 {
+                    let more = crate::lines_word(*more).replacen(' ', " more ", 1);
                     rows.push(note_row(&more, line, at, context));
                 }
             }
@@ -2802,7 +2799,7 @@ fn lay_out_text(
             if let (Some(book), Some(number)) = (extras.notebook, cell.take()) {
                 let last = close.min(lines.len() - 1);
                 let end = lines[last].0 + lines[last].1.chars().count();
-                let outputs = book.outputs_for(number, !context.measure.in_cells());
+                let outputs = book.shown(number, !context.measure.in_cells());
                 cell_outputs(&outputs, (close.min(last), end), width, &context, &mut rows);
                 if book.is_running(number) {
                     rows.push(note_row("Running…", close.min(last), end, &context));

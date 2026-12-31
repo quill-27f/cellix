@@ -300,6 +300,9 @@ EXPECT = {
     # The page's heading, "A training run", as the screen's letters begin it.
     "76-notebook": "A tra",
     "76-notebook-narrow": "A tra",
+    "76-state-notebook": "A tra",
+    "76-state-notebook-dark": "A tra",
+    "76-state-notebook-narrow": "A tra",
     "81-context": "AGENT CONTEXT",
     "81-context-codex": "What Codex would",
     "81-context-hover": "AGENT CONTEXT",
@@ -325,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1337 if CELLS else 1361
+SCENES_IN_ALL = 1341 if CELLS else 1365
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -7067,6 +7070,18 @@ with scene_home.tour_root(binary) as made:
     shoot("76-notebook-narrow", [], os.path.join(samples, "notebook.ipynb"), **narrow)
     shoot("76-notebook-narrow-menu", [["click", *ON("…", 0)], ["wait", 0.5]],
           os.path.join(samples, "notebook.ipynb"), expect="python3, not", **narrow)
+    # The same page, laid out by a window that holds only its words and what its cells printed.
+    on_state = {"env": {"CELLIX_STATE": "on"}}
+    # The tree's git marks come a moment after the page.
+    marks = [["wait", 1.0]]
+    for name, keys, extra in [
+        ("76-state-notebook", marks, light),
+        ("76-state-notebook-dark", marks, {}),
+        ("76-state-notebook-narrow", marks, narrow),
+        ("76-state-notebook-narrow-menu", [["click", *ON("…", 0)], ["wait", 0.5]],
+         {**narrow, "expect": "python3, not"}),
+    ]:
+        shoot(name, keys, os.path.join(samples, "notebook.ipynb"), **on_state, **extra)
     shoot("77-paper-top", [["wait", 1.0]], PAPER, **light)
     paper_sections = [
         ("math", "\\subsection{Equations}"),

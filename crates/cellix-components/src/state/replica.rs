@@ -4,12 +4,16 @@
 //! then does it replace what the window draws from.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
+use cellix_wire::notebook::{Cell, Cells};
 use cellix_wire::state::{
     Change, Chunk, Delta, Edited, Folder, Head, Lines, Match, Object, ObjectId, ProblemMark,
     Question, Run, Shell, Snapshot, Start, Suggestion, Token, Watch, break_ends, ends_with_break,
     without_break,
 };
+
+use crate::document::Notebook;
 
 mod folders;
 mod pages;
@@ -117,6 +121,8 @@ pub struct Doc {
     edited: BTreeMap<u32, Edited>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
+    /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
+    pub notebook: Option<Rc<Notebook>>,
 }
 
 /// What Find found in a document at a revision, or why a regular expression found nothing.
@@ -140,7 +146,30 @@ impl Doc {
             diagnostics: Vec::new(),
             edited: BTreeMap::new(),
             searched: None,
+            notebook: None,
         }
+    }
+
+    /// Takes what the server said of a notebook's cells. None where it names only what
+    /// changed and nothing is held for it to change.
+    fn take_cells(&mut self, told: Cells) -> Option<()> {
+        let mut held = match (told.whole, &self.notebook) {
+            (true, _) => Notebook::default(),
+            (false, Some(held)) => (**held).clone(),
+            (false, None) => return None,
+        };
+        for (number, cell) in told.cells {
+            if cell == Cell::default() {
+                held.cells.remove(&number);
+            } else {
+                held.cells.insert(number, cell);
+            }
+        }
+        if let Some(kernel) = told.kernel {
+            held.kernel = kernel;
+        }
+        self.notebook = Some(Rc::new(held));
+        Some(())
     }
 
     /// Diagnostic positions on this logical line, sorted by character column.
@@ -939,6 +968,15 @@ impl Replica {
                     programs.push((id, prog));
                 }
                 Object::TodosDoing(n) => todos_doing = Some(n),
+                Object::Notebook(told) => {
+                    let id = told.id;
+                    let doc = docs.iter_mut().find(|(held, _)| *held == id);
+                    doc.and_then(|(_, doc)| doc.take_cells(told))
+                        .ok_or_else(|| Problem::Resync {
+                            ids: vec![id],
+                            why: "Cells of a notebook that isn't here".into(),
+                        })?;
+                }
                 Object::Compass(shown) => {
                     if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
                         && (compass.is_some()
@@ -1443,6 +1481,17 @@ impl Replica {
                     }
                 }
                 Change::TodosDoing(n) => todos_doing = Some(n),
+                Change::Notebook(told) => {
+                    let id = told.id;
+                    // One let go since is passed over, as its lines are.
+                    if let Some(doc) = staged(&mut work, &self.docs, id) {
+                        doc.take_cells(told)
+                            .ok_or_else(|| bad(id, "notebook cells not held"))?;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
                 Change::Compass(shown) => {
                     if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
                         && (compass.is_some()

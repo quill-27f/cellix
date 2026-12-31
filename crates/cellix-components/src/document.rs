@@ -6,14 +6,24 @@
 //! Places are bytes of the text, as on the wire. A window counts lines and characters and the
 //! page's layout characters alone, and they don't break lines at the same characters.
 
+use std::collections::BTreeMap;
 use std::fmt::Debug;
 use std::rc::Rc;
 
 use cellix_input::{Command, Format};
 use cellix_render::{Grid, Measure, Rect};
+use cellix_wire::notebook::{Cell, Kernel};
 
 use crate::margin::Edited;
 use crate::theme::Theme;
+
+/// What a window holds of a notebook beside its words.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Notebook {
+    /// Those of its cells with something under them, by their numbers.
+    pub cells: BTreeMap<u32, Cell>,
+    pub kernel: Kernel,
+}
 
 /// One change to the text: from, to, and what stands there instead.
 pub type Edit = (u64, u64, String);
@@ -29,6 +39,8 @@ pub enum Insert {
     Diagram(usize),
     /// By its path from the document.
     Image(String),
+    /// A notebook's cell, of code or of words, after the one the caret is in.
+    Cell { code: bool },
 }
 
 /// Opens documents as pages.
@@ -47,6 +59,15 @@ pub trait Document: Debug {
     fn set_measure(&mut self, measure: &Rc<dyn Measure>);
     /// The text as the window has it, its own unanswered edits in it, and the selection.
     fn set(&mut self, text: &str, anchor: u64, head: u64);
+    /// What stands under a notebook's cells. None for any other file, and one the server can't
+    /// read as a notebook.
+    fn set_notebook(&mut self, notebook: Option<&Rc<Notebook>>);
+    /// The line of the code cell the caret is in, and its code (`cellix_wire::notebook::digest`).
+    fn cell(&self) -> Option<(u32, u64)>;
+    /// The code of every cell, where there's any.
+    fn all_cells(&self) -> Option<u64>;
+    /// Moves to the next code cell.
+    fn next_cell(&mut self, area: Rect);
     /// Where the selection starts and where its caret is.
     fn selection(&self) -> (u64, u64);
     /// Where Find found its words. The one it's on is the selection too.

@@ -38,6 +38,8 @@ mod state;
 mod state_comments;
 mod state_compass;
 mod state_machine;
+mod state_notebook;
+pub(crate) use state_notebook::Book;
 mod state_preview;
 mod state_program;
 mod state_review;

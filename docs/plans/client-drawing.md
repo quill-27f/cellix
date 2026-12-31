@@ -569,7 +569,9 @@ In order, each merged and verified alone:
 7. Long documents from the middle.
 8. Papers: numbers, citations and references. Until then `.tex` stays source, since a wrong
    citation number is worse than none.
-9. Notebooks with their saved outputs, then running cells.
+9. Notebooks with their saved outputs, then running cells. The server sends what stands under each
+   cell (`cellix_wire::notebook`) in the batch of the text that numbered the cells, so no result
+   lands under another cell. Pictures are the kernel's words for them until step 4.
 10. Comments, Find, tracked changes and spelling on a page.
 11. Desktop. It links neither the layout nor the grammars, so it needs them in a light crate.
     Desktop stays on frames until then: the route is chosen when it connects.

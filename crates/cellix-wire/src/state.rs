@@ -855,6 +855,8 @@ pub enum Object {
     /// Project comments (1.64).
     Comments(Box<crate::comments::Shown>),
     TodosDoing(u32),
+    /// What the cells of a watched notebook printed (1.107).
+    Notebook(crate::notebook::Cells),
     Preview {
         head: Box<crate::preview::Head>,
         fills: Vec<crate::preview::Fill>,
@@ -1031,6 +1033,8 @@ pub enum Change {
     TodoLinks(Vec<(u32, crate::review::todos::CommentLink)>),
     TodoGiven(u64, String),
     TodosDoing(u32),
+    /// The cells of a watched notebook that changed (1.107).
+    Notebook(crate::notebook::Cells),
     Outline(OutlineList),
     Reviewers(Reviewers),
     Worktree(WorktreeInfo),
@@ -1383,6 +1387,8 @@ pub enum Action {
         start: u32,
         choice: crate::source::Choice,
     },
+    /// On a notebook's document (1.107).
+    Cells(crate::notebook::Press),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
