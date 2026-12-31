@@ -14,6 +14,9 @@ use serde::de::DeserializeOwned;
 pub mod agent;
 pub mod agents_list;
 pub mod ask;
+/// The first window whose server opens Notifications and Workspaces for it, as Machine (1.107).
+pub const LAYER_SINCE: u16 = 107;
+
 pub mod branches;
 pub mod browser;
 pub mod comments;

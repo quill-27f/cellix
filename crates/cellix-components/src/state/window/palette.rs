@@ -198,6 +198,8 @@ pub struct Palette {
     framed: bool,
     recent: bool,
     branches: bool,
+    /// The bar's own pages open over the workspaces: Desktop has them in its window.
+    layer: bool,
     walking: bool,
     preview: Option<quick::Origin>,
     pub(super) loading: Option<(cellix_wire::state::ObjectId, super::Place)>,
@@ -315,6 +317,7 @@ impl Palette {
                 || (self.compass_side && super::compass::command(command))
                 || (self.outline && command == Command::ShowOutline)
                 || (self.machine && command == Command::ShowMachine)
+                || (self.layer && matches!(command, Command::ShowInbox | Command::ShowWorkspaces))
                 || (self.source
                     && matches!(
                         command,
@@ -832,6 +835,7 @@ impl Window {
 
     pub(super) fn open_commands(&mut self, replica: &Replica) {
         self.palette.recent = replica.minor >= RECENT_SINCE;
+        self.palette.layer = self.foot.framed && replica.minor >= cellix_wire::LAYER_SINCE;
         self.palette.branches = replica.minor >= cellix_wire::branches::SINCE;
         self.palette.framed = self.foot.framed;
         self.palette.start = replica.minor >= cellix_wire::start_page::SINCE;
@@ -1135,6 +1139,14 @@ impl Window {
             && replica.minor >= cellix_wire::state::MACHINE_SINCE
         {
             return Some(self.show_machine(replica));
+        }
+        if matches!(command, Command::ShowInbox | Command::ShowWorkspaces)
+            && self.foot.framed
+            && replica.minor >= cellix_wire::LAYER_SINCE
+        {
+            let name = crate::commands::id_of(command).unwrap_or_default();
+            let action = Action::Command(name.into());
+            return Some(self.act_on(replica, SHELL, action));
         }
         if command == Command::OpenDiff {
             self.source.beside = false;

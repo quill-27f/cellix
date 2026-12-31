@@ -133,3 +133,28 @@ fn on_branches() -> (tempfile::TempDir, Core) {
     app.handle(cellix_input::Event::Tick);
     (dir, Core::new(app, None))
 }
+
+/// Notifications and Workspaces open over the workspaces from the palette, as Machine does.
+#[test]
+fn a_state_window_opens_notifications_and_workspaces_from_the_palette() {
+    use cellix_wire::{AboveTab, WorkspaceAsk};
+    let (_dir, mut core) = two_files();
+    let mut a = StateClient::attach(&mut core, (150, 44));
+    settle(&mut core, &mut [&mut a]);
+    a.state.window.foot.framed = true;
+    for (words, tab) in [
+        ("Show Notifications", AboveTab::Notifications),
+        ("Show Workspaces", AboveTab::Workspaces),
+    ] {
+        a.said.clear();
+        a.key(Key::Char('p'), true);
+        a.typed(&format!(">{words}"));
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a]);
+        let asked = a.said.iter().find_map(|m| match m {
+            ServerMsg::Workspace(WorkspaceAsk::Above(tab)) => Some(*tab),
+            _ => None,
+        });
+        assert_eq!(asked, Some(tab), "{words}");
+    }
+}

@@ -12192,3 +12192,8 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
   written on it asks the agent.
 - Still different: on frames a project command that ends with problems also puts the Problems tab in the pane, behind the
   one in front. A state window has the count at the foot alone.
+
+## 2027-01-01: Notifications and Workspaces from a state window's palette (#518)
+
+- View: Show Notifications and Show Workspaces open their pages over the workspaces from a state window, as Show Machine
+  does. Desktop has them in its own window, so its palette doesn't list them.

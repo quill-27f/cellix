@@ -30536,6 +30536,13 @@
     "passes": true
   },
   {
+    "id": "state-layer-commands",
+    "milestone": 17,
+    "title": "Show Notifications and Show Workspaces open their pages from a state window's palette (#134, #518)",
+    "test": "a_state_window_opens_notifications_and_workspaces_from_the_palette",
+    "passes": true
+  },
+  {
     "id": "state-panel-button",
     "milestone": 17,
     "title": "A button at a narrow state window's top right hides the pane under the file and shows it (#134, #502)",

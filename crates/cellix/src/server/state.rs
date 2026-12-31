@@ -2259,20 +2259,30 @@ impl Link {
                     ))
                 }
             }
-            Action::Command(command) if command == "show_machine" => {
-                if self.machine.is_some()
+            Action::Command(command)
+                if matches!(
+                    command.as_str(),
+                    "show_machine" | "show_inbox" | "show_workspaces"
+                ) =>
+            {
+                use cellix_input::Command;
+                use cellix_wire::AboveTab;
+                let (does, tab, name) = match command.as_str() {
+                    "show_machine" => (Command::ShowMachine, AboveTab::Machine, "Machine"),
+                    "show_inbox" => (Command::ShowInbox, AboveTab::Notifications, "Notifications"),
+                    _ => (Command::ShowWorkspaces, AboveTab::Workspaces, "Workspaces"),
+                };
+                if (does != Command::ShowMachine || self.machine.is_some())
                     && id == SHELL
-                    && app.can_run(cellix_input::Command::ShowMachine)
+                    && app.can_run(does)
                     && self.opened_workspace.is_none()
                 {
-                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(
-                        cellix_wire::AboveTab::Machine,
-                    ));
+                    self.opened_workspace = Some(cellix_wire::WorkspaceAsk::Above(tab));
                     Ok(())
                 } else {
                     Err((
                         Outcome::Rejected,
-                        "Machine isn't available in this window".into(),
+                        format!("{name} isn't available in this window"),
                     ))
                 }
             }
