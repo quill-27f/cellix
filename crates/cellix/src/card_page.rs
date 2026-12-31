@@ -17,8 +17,9 @@ use crate::theme::Theme;
 
 use std::rc::Rc;
 
+#[cfg(test)]
+use cellix_components::markdown::link_span;
 use cellix_components::markdown::{self, Markdown, PageRow};
-pub use cellix_components::markdown::{char_spans, link_span};
 
 thread_local! {
     /// The languages a fenced block of code is coloured by, compiled the first time one is.

@@ -76,6 +76,7 @@ pub(crate) struct StateClient {
     /// The replies that came, as sent.
     pub(crate) replies: Vec<cellix_wire::state::Reply>,
     pub(crate) outlines: Vec<cellix_wire::state::OutlineList>,
+    pub(crate) answers: Vec<cellix_wire::ask::Answer>,
     pub(crate) todo_patches: Vec<cellix_wire::review::todos::Patch>,
     pub(crate) recent_lists: Vec<cellix_wire::state::RecentList>,
     pub(crate) quick_lists: Vec<cellix_wire::state::QuickList>,
@@ -184,6 +185,7 @@ impl StateClient {
             program_lines: 0,
             replies: Vec::new(),
             outlines: Vec::new(),
+            answers: Vec::new(),
             todo_patches: Vec::new(),
             recent_lists: Vec::new(),
             quick_lists: Vec::new(),
@@ -239,6 +241,9 @@ impl StateClient {
                     })
                     .sum::<usize>();
                 for change in &delta.changes {
+                    if let cellix_wire::state::Change::Ask(answer) = change {
+                        self.answers.push(answer.clone());
+                    }
                     if let cellix_wire::state::Change::Outline(list) = change {
                         self.outlines.push(list.clone());
                     }
@@ -892,6 +897,7 @@ impl Route {
     fn settle_acting(&mut self, app: &mut App) {
         for _ in 0..TURNS {
             self.link.request_outline(app);
+            self.link.ask.poll(app);
             let moved = self.turn(app);
             // Expose the workspace request delivered to this window to App tests.
             if let Some(request) = self.opened.take() {

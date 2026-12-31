@@ -928,7 +928,7 @@ fn a_decimal_in_a_page_table_does_not_offer_to_open_a_file() {
     }
 }
 
-fn select_for_bar(a: &mut StateClient, word: &str) {
+pub(super) fn select_for_bar(a: &mut StateClient, word: &str) {
     for kind in [MouseKind::Left, MouseKind::Up] {
         page_mouse(a, word, kind, Default::default());
     }
@@ -979,7 +979,7 @@ alpha	0.25
         select_for_bar(&mut a, "alpha");
         let text = a.grid.text();
         assert!(
-            text.contains("Comment (Alt+C)") && !text.contains("Ask ("),
+            text.contains("Comment (Alt+C)") && text.contains("Ask (Alt+A)"),
             "{name} {text}"
         );
         assert!(!b.grid.text().contains("Comment (Alt+C)"));

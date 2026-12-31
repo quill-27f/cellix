@@ -3452,8 +3452,11 @@ def ask_scenes(scratch):
     if CELLS:
         field = cell_field
     asked = [*field, ["keys", "What does it do here?\r"]]
-    done = [*asked, ["until", "Make a Comment"], ["wait", 0.6]]
-    md_done = [*field, ["keys", "Why not divide by the sum?\r"], ["until", "Make a Comment"],
+    # A complete answer on the state route has Follow Up before it can
+    # become a comment. Keep the Make a Comment check on frames.
+    answered = "Follow Up" if os.environ.get("CELLIX_STATE") == "on" else "Make a Comment"
+    done = [*asked, ["until", answered], ["wait", 0.6]]
+    md_done = [*field, ["keys", "Why not divide by the sum?\r"], ["until", answered],
                ["wait", 0.6]]
     # On cells the word's letters are the page's own, where the pixels' cells hold others, and
     # Ask is its key, Alt+A.

@@ -47,69 +47,7 @@ editor. Answer only this question, briefly and for the reader: a few sentences, 
 if it needs one. Don't change, create or delete any file, and don't run anything that would. \
 Review comments on the document aren't your task: ignore any you come across.";
 
-/// The command lines that can answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Cli {
-    Claude,
-    Codex,
-    Gemini,
-}
-
-impl Cli {
-    /// In the order they're tried where nothing else says.
-    pub const ALL: [Cli; 3] = [Cli::Claude, Cli::Codex, Cli::Gemini];
-
-    pub fn program(self) -> &'static str {
-        match self {
-            Cli::Claude => "claude",
-            Cli::Codex => "codex",
-            Cli::Gemini => "gemini",
-        }
-    }
-
-    /// As Cellix names it elsewhere.
-    pub fn name(self) -> &'static str {
-        match self {
-            Cli::Claude => "Claude Code",
-            Cli::Codex => "Codex",
-            Cli::Gemini => "Gemini CLI",
-        }
-    }
-
-    /// The `ask_agent` setting's words for it.
-    pub fn from_setting(word: &str) -> Option<Cli> {
-        match word.trim().to_lowercase().as_str() {
-            "claude" | "claude-code" | "claude code" => Some(Cli::Claude),
-            "codex" => Some(Cli::Codex),
-            "gemini" | "gemini-cli" | "gemini cli" => Some(Cli::Gemini),
-            _ => None,
-        }
-    }
-
-    /// The kind of an agent's tab, by the name Cellix gives agents ("Claude Code", "Gemini").
-    pub fn from_agent(name: &str) -> Option<Cli> {
-        match name {
-            "Claude Code" => Some(Cli::Claude),
-            "Codex" => Some(Cli::Codex),
-            "Gemini" | "Gemini CLI" => Some(Cli::Gemini),
-            _ => None,
-        }
-    }
-
-    /// Whether a conversation of its own can be copied to ask in, leaving the original as it
-    /// was. Claude Code's `--fork-session`.
-    pub fn copies(self) -> bool {
-        self == Cli::Claude
-    }
-
-    /// Whether the agent can be given a picture to look at. Claude Code's Read tool reads an
-    /// image file; Codex and Gemini CLI are given words only, so a PDF region goes to them as
-    /// the page's words, or not at all on a scan.
-    pub fn accepts_images(self) -> bool {
-        self == Cli::Claude
-    }
-}
+pub use cellix_wire::ask::Cli;
 
 /// Which command line answers: the one the `ask_agent` setting names; else the kind of agent
 /// in the side pane, where that's installed; else the first installed of Claude Code, Codex
@@ -1041,11 +979,7 @@ pub fn pdf_prompt(
 
 /// The quick questions under the field, and what each asks. Enter with nothing typed asks the
 /// first.
-pub const QUICK: [(&str, &str); 3] = [
-    ("Explain", "Explain this, as it's meant here."),
-    ("Define", "Define this term, as it's used here."),
-    ("Simplify", "Say this more simply."),
-];
+pub use cellix_wire::ask::QUICK;
 
 #[cfg(test)]
 mod tests {

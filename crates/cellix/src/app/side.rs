@@ -13,32 +13,7 @@
 use super::*;
 use crate::ask::{self, Cli, News};
 
-/// The most columns of words the card has: wider than a comment's glance card, which shows a
-/// few rows of a comment, since an answer can run to a paragraph or two.
-const WIDE: u16 = 56;
-/// The fewest columns of words, under which there's no card.
-const NARROWEST: u16 = 24;
-/// Columns from the card's edge to its words, as every card's.
-const INSET: u16 = 2;
-/// The most rows of answer shown at once; past it the wheel scrolls them.
-const ANSWER_ROWS: usize = 14;
-/// What the buttons say.
-pub(super) const ASK: &str = "Ask";
-pub(super) const COPY: &str = "Copy";
-pub(super) const FOLLOW_UP: &str = "Follow Up";
-pub(super) const MAKE_COMMENT: &str = "Make a Comment";
-pub(super) const DISMISS: &str = "Dismiss";
-pub(super) const TRY_AGAIN: &str = "Try Again";
-pub(super) const SET_UP: &str = "Open Integrations";
-pub(super) const CANCEL: &str = "Cancel";
-/// Keeps the question and its answer in the document's own Notes entry.
-pub(super) const KEEP: &str = "Keep in Notes";
-/// The choice that asks in a copy of the working agent's conversation.
-pub(super) const WITH_AGENT: &str = "With the agent's conversation";
-/// The button that shows exactly what Ask will send before it sends it.
-pub(super) const PREVIEW: &str = "Preview";
-pub(super) const BACK: &str = "Back";
-
+pub(super) use cellix_components::ask::*;
 /// What a question is about.
 #[derive(Clone, Debug)]
 pub(super) enum About {
@@ -73,22 +48,12 @@ pub(super) enum About {
     },
 }
 
-/// Where the card is in its life.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Phase {
-    /// The field, waiting for a question.
-    Asking,
-    /// Asked; the answer is coming.
-    Waiting,
-    Answered,
-    /// No answer, and why, in words.
-    Failed(String),
-    /// Nothing installed to ask: the one the setting names, or none.
-    Missing(Option<Cli>),
-}
-
 /// The side question under way.
 pub(super) struct Side {
+    // A weak entry in the App releases this file even when a window goes away.
+    pub claim: Option<std::sync::Arc<()>>,
+    pub separate: bool,
+    pub sign_in: bool,
     pub about: About,
     /// The words selected, on one line.
     pub quote: String,
@@ -121,139 +86,6 @@ pub(super) struct Side {
     pub fresh: Option<ask::Question>,
     /// The document's version this question sent, kept with its conversation.
     pub version: u64,
-}
-
-/// How many lines of a long question Ask's field shows; past them it keeps the caret's in view.
-const FIELD_ROWS: usize = 5;
-
-/// What the card holds, row by row between its edges.
-#[derive(Clone, Debug, PartialEq)]
-enum Row {
-    /// The question, or what the card asks for, bold; at its end, quietly, who answers.
-    Head(String, String),
-    /// A line of a field: its words, or its hint while empty, the caret's place in them, what's
-    /// selected of them, and where the line starts in the field's text. A field longer than its
-    /// box is several, each a line of its words wrapped as a comment's are, under one box.
-    Field(String, bool, Option<usize>, Option<(usize, usize)>, usize),
-    /// The choice of the agent's conversation, and whether it's chosen.
-    Choice(bool),
-    /// A row of what's wrong, or of what Ask will send.
-    Words(String),
-    /// A row of the answer, laid out as a page lays out its Markdown (`card_page`): a table
-    /// in its columns, a heading, a list, code. It's a row of the answer as written, its marks
-    /// and all, where `Words` showed the marks of a table as rows of pipes.
-    Page(Box<crate::rendered::Row>),
-    /// What it's doing, quietly, while nothing's come.
-    Doing(String),
-    /// The pages the question was sent, and the pages the answer cites among them — what a
-    /// claim rests on. A supplied page alone is context, not evidence.
-    Evidence { sent: Vec<usize>, cited: Vec<usize> },
-    /// The page a local answer is about, where no agent saw anything: a real place, and
-    /// nothing said to have been sent.
-    Here(Vec<usize>),
-    /// Pages the answer names that were never sent with the question: references the card
-    /// can't back with the material the answer was given.
-    Unsupported(Vec<usize>),
-}
-
-/// Why a page stands under an answer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Why {
-    /// Sent with the question: the context the answer had.
-    Sent,
-    /// Cited by the answer among what was sent: evidence for a claim.
-    Cited,
-    /// The page a local answer is about.
-    Here,
-}
-
-/// The card as it stands.
-pub(super) struct Card {
-    pub area: Rect,
-    rows: Vec<Row>,
-    more_above: bool,
-    more_below: bool,
-    /// The buttons, each as (label, cells, column), on their rows.
-    buttons: Vec<Vec<(&'static str, String, u16)>>,
-    /// The pages shown under an answer, where each is drawn and why it's there.
-    evidence: Vec<(usize, Rect, Why)>,
-    /// Which button on the last row is the one to press, filled.
-    filled: Option<&'static str>,
-}
-
-impl Card {
-    /// The pages shown under an answer, as drawn: each with where a press opens it and why.
-    #[cfg(test)]
-    pub(super) fn evidence(&self) -> &[(usize, Rect, Why)] {
-        &self.evidence
-    }
-
-    /// Which button is the card's primary one, for a test: the filled one wherever it
-    /// stands.
-    #[cfg(test)]
-    pub(super) fn filled(&self) -> Option<&'static str> {
-        self.filled
-    }
-
-    /// The row of the card's first button row.
-    fn button_row(&self) -> u16 {
-        self.area
-            .bottom()
-            .saturating_sub(1 + self.buttons.len() as u16)
-    }
-}
-
-/// The answer's words as they're laid out on the card: what a place in a row of it counts from.
-fn answer_words(side: &Side) -> &str {
-    side.answer.trim()
-}
-
-/// The web addresses in an answer, as the letters they take of its words: a link's words and
-/// a bare address both show as a link, and a press on either opens it.
-fn answer_links(words: &str) -> Vec<(usize, usize)> {
-    crate::card_page::char_spans(words, &threads::web_spans(words))
-}
-
-/// The pages an answer cites as "p. 3" or "page 3", in the order it names them, once each.
-fn cited_pages(answer: &str) -> Vec<usize> {
-    let mut pages: Vec<usize> = Vec::new();
-    let words: Vec<&str> = answer.split_whitespace().collect();
-    let mut take = |token: &str| {
-        let digits = token.trim_matches(|c: char| !c.is_ascii_digit());
-        if let Ok(page) = digits.parse::<usize>()
-            && page > 0
-            && !pages.contains(&page)
-        {
-            pages.push(page);
-        }
-    };
-    for pair in words.windows(2) {
-        let word = pair[0].to_ascii_lowercase();
-        if matches!(word.as_str(), "p." | "p" | "page" | "(p.") {
-            take(pair[1]);
-        }
-    }
-    for word in &words {
-        let lower = word.to_ascii_lowercase();
-        if let Some(rest) = lower
-            .strip_prefix("p.")
-            .or_else(|| lower.strip_prefix("(p."))
-            && !rest.is_empty()
-        {
-            take(rest);
-        }
-    }
-    pages
-}
-
-/// What a page under an answer says: the supplied context, the answer's evidence for a claim
-/// among what was sent, or the place a local answer is about.
-fn evidence_label(page: usize, why: Why) -> String {
-    match why {
-        Why::Sent => format!("Sent p. {page}"),
-        Why::Cited => format!("Cited p. {page}"),
-        Why::Here => format!("On p. {page}"),
-    }
 }
 
 impl App {
@@ -461,6 +293,11 @@ impl App {
     }
 
     fn open_side(&mut self, about: About, quote: String) {
+        self.side = Some(self.side_for(about, quote));
+        self.view.glance = None;
+    }
+
+    pub(super) fn side_for(&self, about: About, quote: String) -> Side {
         let (phase, cli) = match self.side_cli() {
             Ok(cli) => (Phase::Asking, Some(cli)),
             Err(missing) => (Phase::Missing(missing), None),
@@ -469,7 +306,10 @@ impl App {
             .filter(|cli| cli.copies())
             .and_then(|_| self.copyable_session());
         let field = (phase == Phase::Asking).then(TextBox::default);
-        self.side = Some(Side {
+        Side {
+            claim: None,
+            separate: false,
+            sign_in: false,
             about,
             quote,
             field,
@@ -488,8 +328,7 @@ impl App {
             crop: None,
             fresh: None,
             version: 0,
-        });
-        self.view.glance = None;
+        }
     }
 
     /// Asks the card's question: what was typed, or a quick one by its label.
@@ -497,9 +336,14 @@ impl App {
         // A region an agent can see is cropped from the rendered page before the question
         // goes, so the prompt carries the picture's path.
         self.ensure_crop(false);
-        let Some(side) = self.side.as_ref() else {
-            return;
-        };
+        if let Some(mut side) = self.side.take() {
+            self.start_answer(&mut side, typed, false);
+            self.side = Some(side);
+        }
+    }
+
+    pub(super) fn start_answer(&mut self, side: &mut Side, typed: &str, state: bool) {
+        side.sign_in = false;
         let follow = side.phase != Phase::Asking;
         let quick = ask::QUICK.iter().find(|(label, _)| *label == typed);
         let (label, question) = match quick {
@@ -515,7 +359,7 @@ impl App {
         let scanned = matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty())
             && side.crop.is_none();
         if scanned {
-            if let Some(side) = self.side.as_mut() {
+            {
                 side.asked = label;
                 side.answer = "This page is a picture with no text layer, so there are no words \
                                to ask about. What's noted on the page is kept where it was \
@@ -534,6 +378,14 @@ impl App {
         let Some(cli) = side.cli else {
             return;
         };
+        if let About::Page { file, .. } = &side.about {
+            let (claim, busy) = self.side_runs.claim(file, state);
+            side.claim = Some(claim);
+            if busy {
+                side.separate = true;
+                side.session = None;
+            }
+        }
         let root = self.workspace.root().to_path_buf();
         let (prompt, resume, fork, version) = if follow {
             // On the same card: the conversation it's in, whatever the document did since.
@@ -545,15 +397,15 @@ impl App {
                     side.version,
                 ),
                 None => {
-                    let (prompt, version) = self.side_first(&question, false);
+                    let (prompt, version) = self.side_first(side, &question, false);
                     (prompt, None, false, version)
                 }
             }
         } else if side.copy && side.main.is_some() {
-            let (prompt, version) = self.side_first(&question, true);
+            let (prompt, version) = self.side_first(side, &question, true);
             (prompt, side.main.clone(), true, version)
         } else {
-            self.side_question(cli, &question)
+            self.side_question(side, cli, &question)
         };
         let question = ask::Question {
             cli,
@@ -566,12 +418,12 @@ impl App {
         // once afresh, with the whole document.
         let fresh =
             (question.resume.is_some() && !question.fork && !follow).then(|| ask::Question {
-                prompt: self.side_first(&question_words, false).0,
+                prompt: self.side_first(side, &question_words, false).0,
                 resume: None,
                 ..question.clone()
             });
         let running = self.side_start(&question);
-        if let Some(side) = self.side.as_mut() {
+        {
             side.asked = label;
             side.prompt = question.prompt.clone();
             side.answer.clear();
@@ -669,10 +521,7 @@ impl App {
     }
 
     /// The first thing a conversation about this is told, and the document's version in it.
-    fn side_first(&self, question: &str, copy: bool) -> (String, u64) {
-        let Some(side) = self.side.as_ref() else {
-            return (String::new(), 0);
-        };
+    fn side_first(&self, side: &Side, question: &str, copy: bool) -> (String, u64) {
         match &side.about {
             About::Page {
                 editor,
@@ -715,21 +564,26 @@ impl App {
     /// What a new question on the card's words is told, and the document's version: in the
     /// document's own side conversation where there is one with this command line, the
     /// document again only where it changed since (layer 3).
-    fn side_question(&self, cli: Cli, question: &str) -> (String, Option<String>, bool, u64) {
-        let Some(side) = self.side.as_ref() else {
-            return (String::new(), None, false, 0);
-        };
+    fn side_question(
+        &self,
+        side: &Side,
+        cli: Cli,
+        question: &str,
+    ) -> (String, Option<String>, bool, u64) {
         let About::Page {
             editor,
             range,
             file,
         } = &side.about
         else {
-            let (prompt, version) = self.side_first(question, false);
+            let (prompt, version) = self.side_first(side, question, false);
             return (prompt, None, false, version);
         };
-        let kept = self.side_kept.get(file).filter(|kept| kept.cli == cli);
-        let (prompt, version) = self.side_first(question, false);
+        let kept = self
+            .side_kept
+            .get(file)
+            .filter(|kept| !side.separate && kept.cli == cli);
+        let (prompt, version) = self.side_first(side, question, false);
         let Some(kept) = kept else {
             return (prompt, None, false, version);
         };
@@ -766,23 +620,47 @@ impl App {
 
     /// Takes in what the command line said since. True when the card changed.
     pub(super) fn poll_side(&mut self) -> bool {
-        let Some(side) = self.side.as_mut() else {
+        if !self.side.as_ref().is_some_and(|s| s.running.is_some()) {
             return false;
-        };
+        }
+        let mut side = self.side.take().unwrap();
+        let changed = self.poll_answer(&mut side, false);
+        self.side = Some(side);
+        changed
+    }
+
+    pub(super) fn poll_answer(&mut self, side: &mut Side, state: bool) -> bool {
         let Some(running) = side.running.as_ref() else {
             return false;
         };
-        let news: Vec<News> = running.news.try_iter().collect();
-        if news.is_empty() {
+        let mut news = running.news.try_iter().peekable();
+        if news.peek().is_none() {
             return false;
         }
         let mut keep = None;
         let mut again = None;
+        let news: Vec<_> = news.take(256).collect();
         for item in news {
+            if state {
+                use cellix_wire::ask::ANSWER;
+                let exceeds = match &item {
+                    News::Text(t) => side.answer.len().saturating_add(t.len()) > ANSWER,
+                    News::Said(t) | News::Done(t) => t.len() > ANSWER,
+                    _ => false,
+                };
+                if exceeds {
+                    side.phase = Phase::Failed(
+                        "The answer is longer than 256 KiB. Ask a narrower question".into(),
+                    );
+                    side.running = None;
+                    break;
+                }
+            }
             match item {
                 News::Session(id) => {
                     side.session = Some(id.clone());
                     if !side.copy
+                        && !side.separate
                         && let (About::Page { file, .. }, Some(cli)) = (&side.about, side.cli)
                     {
                         keep = Some((file.clone(), cli, id, side.version));
@@ -817,6 +695,7 @@ impl App {
                         again = Some(fresh);
                     } else {
                         let cli = side.cli.unwrap_or(Cli::Claude);
+                        side.sign_in = matches!(failure, ask::Failure::NotSignedIn);
                         side.phase = Phase::Failed(failure.words(cli));
                     }
                     side.running = None;
@@ -837,15 +716,18 @@ impl App {
         }
         if let Some(fresh) = again {
             // Its conversation is gone: forgotten, and the question asked afresh.
-            if let Some(About::Page { file, .. }) = self.side.as_ref().map(|s| s.about.clone()) {
-                self.side_kept.remove(&file);
+            if let About::Page { file, .. } = &side.about {
+                self.side_kept.remove(file);
             }
             let running = self.side_start(&fresh);
-            if let Some(side) = self.side.as_mut() {
+            {
                 side.prompt = fresh.prompt.clone();
                 side.session = None;
                 side.running = Some(running);
             }
+        }
+        if side.running.is_none() {
+            side.claim = None;
         }
         true
     }
@@ -868,61 +750,8 @@ impl App {
     pub(super) fn side_field_place(&self, mouse: MouseEvent, clamp: bool) -> Option<usize> {
         let card = self.side_card()?;
         self.side.as_ref()?.field.as_ref()?;
-        let area = card.area;
-        // The field's lines, each with its row, its words and where they start.
-        let lines: Vec<(u16, &str, usize)> = card
-            .rows
-            .iter()
-            .enumerate()
-            .filter_map(|(n, r)| match r {
-                Row::Field(words, hint, _, _, start) => {
-                    let words = if *hint { "" } else { words.as_str() };
-                    Some((area.y + 1 + n as u16, words, *start))
-                }
-                _ => None,
-            })
-            .collect();
-        let (top, bottom) = (lines.first()?.0, lines.last()?.0);
-        let x = area.x + INSET;
-        let right = area.right().saturating_sub(INSET);
-        let on = (top..=bottom).contains(&mouse.y) && mouse.x + 1 >= x && mouse.x < right;
-        if !clamp && !on {
-            return None;
-        }
-        let row = mouse.y.clamp(top, bottom);
-        let (_, text, line_start) = *lines.iter().find(|(y, _, _)| *y == row)?;
-        let lead = self.card_lead(area);
-        let inset = measures::columns(Self::card_room(), &*self.view.measure);
-        let start = match inset {
-            Some(inset) => {
-                let left = f32::from(area.x) + lead + inset;
-                let pad = measures::columns(COMMAND_PADDING, &*self.view.measure);
-                left + pad.unwrap_or(0.0)
-            }
-            None => f32::from(x),
-        };
-        let mut edge = if self.view.measure.in_cells() {
-            start.floor()
-        } else {
-            start
-        };
-        let advances = self.view.measure.advances(text, Font::default());
-        let mut letters = 0;
-        for advance in advances.iter() {
-            if mouse.fine_x < edge + advance / 2.0 {
-                break;
-            }
-            edge += advance;
-            letters += 1;
-        }
-        // Past a wrapped line's last letter is the next line's start, which is the same place.
-        Some(
-            line_start
-                + text
-                    .char_indices()
-                    .nth(letters)
-                    .map_or(text.len(), |(at, _)| at),
-        )
+
+        self.ask_surface().field_place(&card, mouse.at(), clamp)
     }
 
     /// Keys while the card is up: a field's when one is open, Esc anyway. True when taken.
@@ -1012,65 +841,20 @@ impl App {
     }
 
     fn side_press(&mut self, card: &Card, mouse: MouseEvent) {
-        let at = mouse.at();
-        // A page the answer cites, which opens in the reader behind the card.
-        if let Some((page, _, _)) = card
-            .evidence
-            .iter()
-            .find(|(_, rect, _)| rect.contains(mouse.x, mouse.y))
-        {
-            self.open_pdf_page(*page);
+        use cellix_components::ask::Hit as Press;
+        let Some(side) = self.side.as_ref() else {
             return;
-        }
-        let pressed = card.buttons.iter().enumerate().find_map(|(n, row)| {
-            let y = card.button_row() + n as u16;
-            row.iter().find_map(|(label, cells, x)| {
-                let width = cells.chars().count() as u16;
-                on_large_button((*x, y), width, at).then_some(*label)
-            })
-        });
-        if let Some(label) = pressed {
-            self.side_button(label);
-            return;
-        }
-        // The choice of the agent's conversation, anywhere on its row.
-        let top = card.area.y + 1;
-        let row = mouse.y.checked_sub(top).map(usize::from);
-        // A link in the answer, which opens as a page's does.
-        if let Some(Row::Page(laid)) = row.and_then(|r| card.rows.get(r))
-            && let Some(side) = self.side.as_ref()
-        {
-            let words = answer_words(side);
-            let links = answer_links(words);
-            let x = mouse.fine_x - f32::from(card.area.x + INSET);
-            let at = crate::card_page::glyph_at(laid, x).and_then(|g| g.at);
-            let address = at.and_then(|at| {
-                let link = links
-                    .iter()
-                    .find(|(s, e)| *s <= at && at < *e)
-                    .or_else(|| {
-                        let spans = threads::web_spans(words);
-                        let (s, e) = crate::card_page::link_span(words, at, &spans)?;
-                        let found = crate::card_page::char_spans(words, &[(s, e)]);
-                        links.iter().find(|span| Some(*span) == found.first())
-                    })?;
-                Some(
-                    words
-                        .chars()
-                        .skip(link.0)
-                        .take(link.1 - link.0)
-                        .collect::<String>(),
-                )
-            });
-            if let Some(address) = address {
-                self.open_linked(super::links::Linked::Web(address));
-                return;
+        };
+        match card.hit(&self.ask_surface(), mouse.at(), &side.answer) {
+            Some(Press::Page(page)) => self.open_pdf_page(page),
+            Some(Press::Button(label)) => self.side_button(label),
+            Some(Press::Choice) => {
+                if let Some(side) = self.side.as_mut() {
+                    side.copy = !side.copy
+                }
             }
-        }
-        if let Some(Row::Choice(_)) = row.and_then(|r| card.rows.get(r))
-            && let Some(side) = self.side.as_mut()
-        {
-            side.copy = !side.copy;
+            Some(Press::Link(address)) => self.open_linked(super::links::Linked::Web(address)),
+            _ => {}
         }
     }
 
@@ -1343,201 +1127,11 @@ impl App {
                 (area, area.y + 1, area.y + 1, column)
             }
         };
-        let room = area.w.saturating_sub(2 + INSET * 2);
-        let words = WIDE.min(room);
-        if words < NARROWEST {
-            return None;
-        }
-        let wide = words + INSET * 2;
-        let width = f32::from(words);
-        let mut rows = self.side_rows(side, width);
-        let buttons = self.side_labels(side);
-        // The buttons on as few rows as they fit on, each row ending at the card's right.
-        let mut lines: Vec<Vec<&'static str>> = vec![Vec::new()];
-        let mut used = 0;
-        for label in buttons {
-            let cells = measures::button_cells(label, &*self.view.measure)
-                .chars()
-                .count() as u16;
-            // Showing what'll be sent and sending it stand clear of the quick questions by
-            // a wider gap, not a row of their own: a row grew the card into the words below
-            // a long question.
-            let gap = if label == PREVIEW && used > 0 {
-                BUTTON_GAP * 3
-            } else if used == 0 {
-                0
-            } else {
-                BUTTON_GAP
-            };
-            let more = if used == 0 { cells } else { cells + gap };
-            if used > 0 && used + more > words {
-                lines.push(Vec::new());
-                used = 0;
-            }
-            used += if used == 0 { cells } else { cells + gap };
-            if let Some(line) = lines.last_mut() {
-                line.push(label);
-            }
-        }
-        // Edges, rows, a gap where a row has no room, and the buttons.
-        let fixed = 2 + self.card_gap() + lines.len() as u16;
-        let wanted = rows.len() as u16 + fixed;
-        let under = area.bottom().saturating_sub(last + 1);
-        let over = first.saturating_sub(area.y);
-        let (top, tall) = if wanted <= under {
-            (last + 1, wanted)
-        } else if wanted <= over {
-            (first - wanted, wanted)
-        } else if under >= over {
-            (last + 1, under)
-        } else {
-            (area.y, over)
-        };
-        if tall < fixed + 1 {
-            return None;
-        }
-        // Too tall for the room: the answer's rows scroll, the head and the field stay.
-        let fits = usize::from(tall - fixed);
-        let mut more_above = false;
-        let mut more_below = false;
-        if rows.len() > fits {
-            let head = rows
-                .iter()
-                .take_while(|r| matches!(r, Row::Head(..)))
-                .count();
-            let tail = rows
-                .iter()
-                .rev()
-                .take_while(|r| matches!(r, Row::Field(..)))
-                .count();
-            let body = rows.len() - head - tail;
-            let shown = fits.saturating_sub(head + tail).max(1);
-            let skip = side.top.min(body.saturating_sub(shown));
-            more_above = skip > 0;
-            more_below = skip + shown < body;
-            let mut kept: Vec<Row> = rows[..head].to_vec();
-            kept.extend(
-                rows[head + skip..head + skip + shown.min(body)]
-                    .iter()
-                    .cloned(),
-            );
-            kept.extend(rows[rows.len() - tail..].iter().cloned());
-            rows = kept;
-        }
-        let tall = rows.len() as u16 + fixed;
-        let left = if matches!(side.about, About::Pdf { .. }) {
-            // Over the reader, the card keeps a column of ground from either side of the pane.
-            area.x + area.w.saturating_sub(wide + 1) / 2
-        } else {
-            (starts - f32::from(INSET)).round().max(0.0) as u16
-        };
-        let left = left
-            .min(area.right().saturating_sub(wide + 1))
-            .max(area.x + 1);
-        let card_area = Rect::new(left, top, wide, tall);
-        let first_buttons = card_area.bottom().saturating_sub(1 + lines.len() as u16);
-        let placed = lines
-            .iter()
-            .enumerate()
-            .map(|(n, labels)| {
-                let row = Rect::new(card_area.x, first_buttons + n as u16, card_area.w, 1);
-                let cells = self.card_buttons_right(row, labels);
-                labels
-                    .iter()
-                    .zip(cells)
-                    .map(|(label, (cells, x))| (*label, cells, x))
-                    .collect()
-            })
-            .collect();
-        let filled = match side.phase {
-            Phase::Asking => Some(ASK),
-            _ if side.field.is_some() => Some(ASK),
-            Phase::Missing(_) => Some(SET_UP),
-            // Keeping a document's answer is what the card is for.
-            Phase::Answered if matches!(&side.about, About::Pdf { .. }) => Some(KEEP),
-            _ => None,
-        };
-        // Where the sent and cited pages are drawn, and what a press on each opens.
-        let evidence = rows
-            .iter()
-            .enumerate()
-            .find_map(|(n, row)| match row {
-                Row::Evidence { sent, cited } => Some((
-                    n as u16,
-                    sent.iter()
-                        .map(|page| (*page, Why::Sent))
-                        .chain(cited.iter().map(|page| (*page, Why::Cited)))
-                        .collect::<Vec<_>>(),
-                )),
-                Row::Here(pages) => Some((
-                    n as u16,
-                    pages.iter().map(|page| (*page, Why::Here)).collect(),
-                )),
-                _ => None,
-            })
-            .map(|(n, pages)| {
-                let y = card_area.y + 1 + n;
-                let mut x = card_area.x + INSET;
-                let mut placed = Vec::new();
-                for (page, why) in pages {
-                    let label = evidence_label(page, why);
-                    // Its letters' room at the least, so no reference loses its number.
-                    let wide = (self.view.measure.width(&label, Font::default()).ceil() as u16)
-                        .max(label.chars().count() as u16)
-                        .max(1);
-                    if x + wide > card_area.right().saturating_sub(INSET) {
-                        break;
-                    }
-                    placed.push((page, Rect::new(x, y, wide, 1), why));
-                    x += wide + 1;
-                }
-                placed
-            })
-            .unwrap_or_default();
-        Some(Card {
-            area: card_area,
-            rows,
-            more_above,
-            more_below,
-            buttons: placed,
-            evidence,
-            filled,
-        })
-    }
 
-    /// The card's buttons, in order, the one to press last.
-    fn side_labels(&self, side: &Side) -> Vec<&'static str> {
-        if side.preview {
-            return vec![BACK, ASK];
-        }
-        let quick = ask::QUICK.iter().map(|(label, _)| *label);
-        match &side.phase {
-            Phase::Asking => quick.chain([PREVIEW, ASK]).collect(),
-            _ if side.field.is_some() => vec![CANCEL, ASK],
-            Phase::Waiting => vec![DISMISS],
-            Phase::Answered => {
-                // Cellix answered here only when no agent was run: a scan answered from its
-                // picture still has the agent that saw it.
-                let local = side.cli.is_none()
-                    && matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
-                let mut labels = vec![COPY];
-                // A local answer has no conversation to follow up in.
-                if !local {
-                    labels.push(FOLLOW_UP);
-                }
-                labels.push(MAKE_COMMENT);
-                // A question about a document can be kept in its own Notes, outside it.
-                if matches!(&side.about, About::Pdf { .. }) {
-                    labels.push(KEEP);
-                }
-                labels.push(DISMISS);
-                labels
-            }
-            Phase::Failed(_) => vec![DISMISS, TRY_AGAIN],
-            Phase::Missing(_) => vec![DISMISS, SET_UP],
-        }
+        let preview = |width| self.preview_rows(side, width);
+        self.ask_surface()
+            .layout(&side.model(&preview), (area, first, last, starts))
     }
-
     /// What the question will send, exactly: the file, page, quote and the whole material
     /// the prompt carries, read from the same `About` the prompt is built from. Shown before
     /// anything is sent; the arrows scroll it.
@@ -1627,182 +1221,6 @@ impl App {
         rows
     }
 
-    /// A field's rows: its words wrapped to its box, as a comment's are in theirs, at most
-    /// `FIELD_ROWS` of them, the ones round the caret when there are more. Its words went on
-    /// one row, past the box's right edge, where they couldn't be seen.
-    fn field_rows(&self, field: &TextBox, hint: &str, width: f32) -> Vec<Row> {
-        if field.is_empty() {
-            return vec![Row::Field(hint.to_string(), true, Some(0), None, 0)];
-        }
-        let text = field.text();
-        // Inside the box: its padding each side where there are pictures, and room at the
-        // right for the caret and Vim's mode.
-        let pad = measures::columns(COMMAND_PADDING, &*self.view.measure).unwrap_or(0.0);
-        let mode = field.mode_word().map_or(0.0, |word| {
-            self.view.measure.width(word, Font::default()) + 1.0
-        });
-        let inside = (width - pad * 2.0 - mode - 1.0).max(4.0);
-        let spans = crate::threads::wrap_spans(text, inside, &*self.view.measure);
-        let (caret, selected) = (field.caret(), field.selection());
-        // At one line's end and the next one's start, it's at the start of the next.
-        let on = spans
-            .iter()
-            .rposition(|(start, end)| *start <= caret && caret <= *end)
-            .unwrap_or(0);
-        let first = on
-            .saturating_sub(FIELD_ROWS - 1)
-            .min(spans.len().saturating_sub(FIELD_ROWS));
-        spans
-            .iter()
-            .enumerate()
-            .skip(first)
-            .take(FIELD_ROWS)
-            .map(|(index, &(start, end))| {
-                let at = (index == on).then(|| caret - start);
-                let in_line = selected
-                    .map(|(a, b)| (a.clamp(start, end) - start, b.clamp(start, end) - start))
-                    .filter(|(a, b)| a < b);
-                Row::Field(text[start..end].to_string(), false, at, in_line, start)
-            })
-            .collect()
-    }
-
-    /// What the card says, row by row, its words set to `width` columns.
-    fn side_rows(&self, side: &Side, width: f32) -> Vec<Row> {
-        let measure = &*self.view.measure;
-        let local = side.cli.is_none()
-            && matches!(&side.about, About::Pdf { text, .. } if text.trim().is_empty());
-        let who = if local && matches!(side.phase, Phase::Answered) {
-            // Cellix answered here; no agent saw the question.
-            "Cellix".to_string()
-        } else {
-            side.cli.map_or("", Cli::name).to_string()
-        };
-        let shown_quote = {
-            let words: Vec<&str> = side.quote.split_whitespace().collect();
-            let mut shown = words.iter().take(6).copied().collect::<Vec<_>>().join(" ");
-            if words.len() > 6 {
-                shown.push('…');
-            }
-            shown
-        };
-        if side.preview {
-            return self.preview_rows(side, width);
-        }
-        let mut rows = Vec::new();
-        // A PDF's question names the file and page it is about, which may not be the tab in
-        // front: the document's Notes can stand there while the page is read.
-        if let About::Pdf { file, page, .. } = &side.about {
-            rows.push(Row::Doing(format!("on {file}, page {page}")));
-        }
-        match &side.phase {
-            Phase::Asking => {
-                rows.push(Row::Head(format!("Ask {who}"), String::new()));
-                let field = side.field.clone().unwrap_or_default();
-                let hint = format!("Ask about ‘{shown_quote}’…");
-                rows.extend(self.field_rows(&field, &hint, width));
-                if side.main.is_some() {
-                    rows.push(Row::Choice(side.copy));
-                }
-            }
-            Phase::Missing(named) => {
-                rows.push(Row::Head("Ask needs an agent".to_string(), String::new()));
-                let why = match named {
-                    Some(cli) => format!(
-                        "The Default agent is {}, which isn't installed here. Install it, or \
-                         pick another in Settings › Integrations.",
-                        cli.name()
-                    ),
-                    None => "Ask runs Claude Code, Codex or Gemini CLI once in the background, \
-                             and none of them is installed here."
-                        .to_string(),
-                };
-                for line in threads::wrap(&why, width, measure) {
-                    rows.push(Row::Words(line));
-                }
-            }
-            phase => {
-                let both = format!("{} {who}", side.asked);
-                if measure.in_cells() && measure.width(&both, Font::default()) > width {
-                    // The question and the agent can each fit but collide on one line.
-                    rows.push(Row::Head(side.asked.clone(), String::new()));
-                    rows.push(Row::Head(String::new(), who));
-                } else {
-                    rows.push(Row::Head(side.asked.clone(), who));
-                }
-                let body = match phase {
-                    Phase::Failed(why) => why.clone(),
-                    _ => side.answer.clone(),
-                };
-                if body.trim().is_empty() {
-                    let doing = if side.doing.is_empty() {
-                        "Thinking…".to_string()
-                    } else {
-                        format!("{}…", side.doing)
-                    };
-                    rows.push(Row::Doing(doing));
-                } else if matches!(phase, Phase::Failed(_)) {
-                    let lines = threads::wrap(body.trim(), width, measure);
-                    let most = lines.len().min(ANSWER_ROWS.max(1));
-                    let skip = side.top.min(lines.len().saturating_sub(most));
-                    for line in lines.into_iter().skip(skip).take(most) {
-                        rows.push(Row::Words(line));
-                    }
-                } else {
-                    // The answer as a page shows Markdown, at the card's width.
-                    let laid = crate::card_page::lay_out(answer_words(side), width, 100, measure);
-                    let most = laid.len().min(ANSWER_ROWS.max(1));
-                    let skip = side.top.min(laid.len().saturating_sub(most));
-                    for row in laid.into_iter().skip(skip).take(most) {
-                        rows.push(Row::Page(Box::new(row)));
-                    }
-                    // A table's or code's box ending the answer keeps a row of air over the
-                    // buttons, as its words would: its foot stood 12 px over them. On cells
-                    // there's no box, and the card's own gap is the air.
-                    if let Some(Row::Page(last)) = rows.last()
-                        && (last.table.is_some() || last.shaded)
-                        && !measure.in_cells()
-                    {
-                        rows.push(Row::Doing(String::new()));
-                    }
-                }
-                // What the question was sent, and what the answer cites among it. A page the
-                // answer names that wasn't sent is said to be just that, not shown as
-                // evidence; a supplied page is context even when nothing is cited.
-                if matches!(phase, Phase::Answered)
-                    && let About::Pdf { page, .. } = &side.about
-                    && local
-                {
-                    // Nothing was sent to anyone: the page here is a place, not evidence.
-                    rows.push(Row::Here(vec![*page]));
-                } else if matches!(phase, Phase::Answered)
-                    && let About::Pdf { page, .. } = &side.about
-                {
-                    let sent = vec![*page];
-                    let named = cited_pages(&side.answer);
-                    let cited: Vec<usize> = named
-                        .iter()
-                        .copied()
-                        .filter(|named| sent.contains(named))
-                        .collect();
-                    let unsupported: Vec<usize> = named
-                        .iter()
-                        .copied()
-                        .filter(|named| !sent.contains(named))
-                        .collect();
-                    rows.push(Row::Evidence { sent, cited });
-                    if !unsupported.is_empty() {
-                        rows.push(Row::Unsupported(unsupported));
-                    }
-                }
-                if let Some(field) = &side.field {
-                    rows.extend(self.field_rows(field, "Ask a follow-up…", width));
-                }
-            }
-        }
-        rows
-    }
-
     /// The card, over the page and under any menu.
     pub(super) fn draw_side(&self, grid: &mut Grid) {
         let Some(card) = self.side_card() else {
@@ -1811,294 +1229,51 @@ impl App {
         let Some(side) = self.side.as_ref() else {
             return;
         };
-        let theme = &self.view.theme;
-        let area = card.area;
-        // Words last, whatever's over its buttons: its panel and words stand the same as the
-        // field gives way to the answer, where a field's card stood 7 px higher.
-        let last = measures::DialogLast::Words;
-        // Into its first column as a corner card's is (`card_lead`), so its words, two columns
-        // into its cells, are 24 px in from its line, as its field and its buttons are.
-        let lead = self.card_lead(area);
-        self.draw_card_led(grid, area, (lead, last, 0.0));
-        // What stands inside it, its field and a chip, `card_room` from its line, where there
-        // are pictures: a column into its cells, its field stood 20 px from it (q1-ask-field).
-        let inset = measures::columns(Self::card_room(), &*self.view.measure);
-        let inside = inset.map(|inset| {
-            let left = f32::from(area.x) + lead + inset;
-            (left, f32::from(area.right()) - inset - left)
-        });
-        let words_from = grid.painted_so_far();
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
+
+        let preview = |width| self.preview_rows(side, width);
+        self.ask_surface().draw(grid, &card, &side.model(&preview));
+    }
+    pub(super) fn ask_surface(&self) -> Surface<'_> {
+        Surface {
+            theme: &self.view.theme,
+            measure: &*self.view.measure,
+            markdown: &crate::card_page::Pages,
+            pointer: self.view.hover.map(|_| self.view.pointer),
+            sheets: Some(self),
+        }
+    }
+}
+impl Sheets for App {
+    fn over_pane(&self, area: Rect) -> bool {
+        self.dock_area() == Some(self.card_sheet(area))
+    }
+    fn edges(&self, grid: &mut Grid) {
+        self.draw_sheets(grid);
+        self.draw_sheet_edges(grid);
+    }
+}
+impl Side {
+    fn model<'a>(&'a self, preview: &'a dyn Fn(f32) -> Vec<Row>) -> Model<'a> {
+        let pdf = match &self.about {
+            About::Pdf {
+                file, page, text, ..
+            } => Some((file.as_str(), *page, text.trim().is_empty())),
+            _ => None,
         };
-        let strong = Style { bold: true, ..base };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let x = area.x + INSET;
-        let right = area.right().saturating_sub(INSET);
-        let mut caret = None;
-        // What the answer's words stand on, as a page's: a table's box and lines, code's ground.
-        let paged: Vec<(&crate::rendered::Row, f32)> = (card.rows.iter().enumerate())
-            .filter_map(|(n, row)| match row {
-                Row::Page(laid) => Some((&**laid, f32::from(area.y + 1 + n as u16))),
-                _ => None,
-            })
-            .collect();
-        let look = (&*self.view.measure, theme);
-        let place = (f32::from(x), f32::from(right), theme.popup);
-        crate::card_page::draw_blocks(grid, &paged, place, look);
-        let words = answer_words(side);
-        let links = answer_links(words);
-        let linked = |g: &crate::rendered::Glyph| {
-            g.tone == crate::rendered::Tone::Link
-                || g.at
-                    .is_some_and(|at| links.iter().any(|(s, e)| *s <= at && at < *e))
-        };
-        if self.view.measure.in_cells() {
-            let at = area.right().saturating_sub(2);
-            if card.more_above {
-                grid.put_str(at, area.y, "^", strong, area.right());
-            }
-            if card.more_below {
-                grid.put_str(at, area.bottom() - 1, "v", strong, area.right());
-            }
-        }
-        for (n, row) in card.rows.iter().enumerate() {
-            let y = area.y + 1 + n as u16;
-            match row {
-                Row::Page(laid) => {
-                    let place = crate::card_page::Look {
-                        x: f32::from(x),
-                        y,
-                        right: f32::from(right),
-                        ground: theme.popup,
-                        words: theme.text.fg,
-                        selected: None,
-                        linked: &linked,
-                    };
-                    crate::card_page::draw_row(grid, laid, &place, look);
-                }
-                Row::Head(text, who) => {
-                    let running = side.running.is_some();
-                    let who_wide = if who.is_empty() {
-                        0
-                    } else {
-                        let font = Font::default();
-                        let wide = self.view.measure.width(who, font).ceil() as u16;
-                        wide + if running { 3 } else { 1 }
-                    };
-                    let end = right.saturating_sub(who_wide);
-                    grid.label(x, y, text, strong, end);
-                    if !who.is_empty() {
-                        // Where its field and its buttons end, where there are pictures: two
-                        // columns in, it ended 37 px inside the card's line where they end 25
-                        // in (the release review of 0.12.0, q4-ask-follow-up).
-                        let ends = inside.map_or(f32::from(right), |(left, wide)| left + wide);
-                        grid.label_right_at(ends, right, y, who, dim, 100);
-                        if running {
-                            let font = Font::default();
-                            let at = ends - self.view.measure.width(who, font) - 2.0;
-                            grid.spinner(at, y, measures::WAIT_SPIN, theme.accent, base);
-                        }
-                    }
-                }
-                Row::Field(text, hint, at, selected, _) => {
-                    // The field's lines stand under one box, drawn with its first.
-                    let first = n == 0 || !matches!(card.rows[n - 1], Row::Field(..));
-                    let lines = card.rows[n..]
-                        .iter()
-                        .take_while(|r| matches!(r, Row::Field(..)))
-                        .count() as u16;
-                    let last_line =
-                        n + 1 == card.rows.len() || !matches!(card.rows[n + 1], Row::Field(..));
-                    let wide_box = area.w.saturating_sub(INSET * 2 - 2);
-                    let boxed = Rect::new(x - 1, y, wide_box, 1);
-                    let well = Style {
-                        fg: theme.text.fg,
-                        bg: theme.popup_input(),
-                        ..base
-                    };
-                    grid.fill(boxed, well);
-                    // What's typed `COMMAND_PADDING` into it, as in a card's box for a command.
-                    let start = match inside {
-                        Some((left, wide)) => {
-                            if first {
-                                let air = cellix_render::FIELD_AIR;
-                                let all = Rect::new(x - 1, y, wide_box, lines);
-                                let ground = Bounds::inset(all, 0.0, 0.0);
-                                grid.panel(ground, 0, Some(theme.popup), None);
-                                // A wrapped line uses the full row. Match that
-                                // height so the last descender clears the edge.
-                                let edge = if lines > 1 { 0.0 } else { air };
-                                let tall = f32::from(lines) - edge * 2.0;
-                                let bounds = Bounds::cells(left, f32::from(y) + edge, wide, tall);
-                                let (fill, line) = (theme.popup_input(), theme.focus);
-                                grid.panel(bounds, 22, Some(fill), Some(line));
-                            }
-                            let pad = measures::columns(COMMAND_PADDING, &*self.view.measure);
-                            left + pad.unwrap_or(0.0)
-                        }
-                        None => {
-                            if first {
-                                let all = Rect::new(x - 1, y, wide_box, lines);
-                                grid.field(all, theme.popup, theme.popup_input(), theme.focus);
-                            }
-                            f32::from(x)
-                        }
-                    };
-                    let style = if *hint {
-                        Style {
-                            fg: theme.popup_dim,
-                            ..well
-                        }
-                    } else {
-                        well
-                    };
-                    let cell = start.floor() as u16;
-                    // What's selected, as the file shows its selection.
-                    let mark = |grid: &mut Grid, drawn| {
-                        if let Some(range) = *selected {
-                            let pair = (&*self.view.measure, theme);
-                            let place = (start, cell, y);
-                            let ground = theme.popup_input();
-                            crate::palette::box_selection(
-                                grid,
-                                place,
-                                text,
-                                range,
-                                (100, right, crate::palette::BOX_SELECTION_INSET),
-                                ground,
-                                pair,
-                                drawn,
-                            );
-                        }
-                    };
-                    mark(grid, false);
-                    grid.label_at(start, cell, y, text, style, right, 100);
-                    mark(grid, true);
-                    // Vim's mode at the field's right, on its last line, as the status bar
-                    // says the file's.
-                    if let Some(word) = side
-                        .field
-                        .as_ref()
-                        .and_then(TextBox::mode_word)
-                        .filter(|_| last_line)
-                    {
-                        let quiet = Style {
-                            fg: theme.popup_dim,
-                            ..well
-                        };
-                        let ends = inside.map_or(f32::from(right), |(left, wide)| left + wide);
-                        grid.label_right_at(ends - 1.0, right, y, word, quiet, 80);
-                    }
-                    if let Some(at) = at {
-                        let before = if *hint {
-                            ""
-                        } else {
-                            &text[..(*at).min(text.len())]
-                        };
-                        let wide = self.view.measure.width(before, Font::default());
-                        // Just before the hint, which starts where what's typed will, and just
-                        // after the letter it follows, as the palette's field has it.
-                        let past = if before.is_empty() { -0.15 } else { 0.05 };
-                        caret = Some((start + wide + past, y));
-                    }
-                }
-                Row::Choice(on) => {
-                    // A chip, as a kind's is: outlined and quiet, in the accent's colours
-                    // once chosen.
-                    let font = Font::default();
-                    let wide = self.view.measure.width(WITH_AGENT, font);
-                    // On the field's edge, where there are pictures.
-                    let start = inside.map_or(f32::from(x) - 0.2, |(left, _)| left);
-                    let bounds = Bounds::cells(start, f32::from(y) + 0.12, wide + 1.4, 0.76);
-                    if *on {
-                        grid.panel(bounds, 34, Some(theme.tint), Some(theme.accent));
-                    } else {
-                        grid.panel(bounds, 34, None, Some(theme.popup_border));
-                    }
-                    let style = if *on { base } else { dim };
-                    let at = start + 0.7;
-                    grid.label_at(at, at.floor() as u16, y, WITH_AGENT, style, right, 100);
-                }
-                Row::Words(text) => {
-                    let style = if matches!(side.phase, Phase::Failed(_) | Phase::Missing(_)) {
-                        dim
-                    } else {
-                        base
-                    };
-                    grid.label(x, y, text, style, right);
-                }
-                Row::Doing(text) => {
-                    grid.label(x, y, text, dim, right);
-                }
-                Row::Evidence { .. } | Row::Here(_) => {}
-                Row::Unsupported(pages) => {
-                    let cites = pages
-                        .iter()
-                        .map(|page| format!("p. {page}"))
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    let said = format!("Cites {cites} — not in the page sent");
-                    let quiet = Style {
-                        fg: theme.warning(),
-                        ..base
-                    };
-                    grid.label(x, y, &said, quiet, right);
-                }
-            }
-        }
-        // What was sent, quietly, and what the answer cites of it, in the accent: each a
-        // press away from its page.
-        for (page, rect, why) in &card.evidence {
-            let style = Style {
-                fg: if *why == Why::Sent {
-                    theme.popup_dim
-                } else {
-                    theme.accent
-                },
-                underline: true,
-                ..base
-            };
-            let label = evidence_label(*page, *why);
-            grid.label(rect.x, rect.y, &label, style, rect.right());
-            if let Some(Paint::Text { underline, .. }) = grid.paint.last_mut() {
-                *underline = true;
-            }
-        }
-        let lift = self.card_lift(last, 0.0);
-        grid.lift_since(words_from, lift);
-        if let Some((cx, cy)) = caret {
-            grid.set_caret(cx, cy, 0.62);
-            // The caret takes the colour of the cell it's in, which before a hint is the hint's:
-            // it's the words' colour, as in every box (the ui-expert's review of q1-ask-field).
-            if !self.view.measure.in_cells() {
-                let cell = Rect::new(cx.max(0.0) as u16, cy, 1, 1);
-                grid.set_style(cell, |style| Style {
-                    fg: theme.text.fg,
-                    ..style
-                });
-            }
-            // Raised with the words it's among.
-            if let Some(caret) = &mut grid.caret {
-                caret.y -= cellix_render::units(lift);
-            }
-        }
-        for (n, row) in card.buttons.iter().enumerate() {
-            let y = card.button_row() + n as u16;
-            let labels: Vec<&str> = row.iter().map(|(label, ..)| *label).collect();
-            let placed: Vec<(String, u16)> = row
-                .iter()
-                .map(|(_, cells, x)| (cells.clone(), *x))
-                .collect();
-            let filled = card
-                .filled
-                .and_then(|label| labels.iter().position(|l| *l == label));
-            self.draw_card_buttons(grid, (y, 0.0), &placed, (&labels, filled));
+        Model {
+            phase: &self.phase,
+            quote: &self.quote,
+            asked: &self.asked,
+            cli: self.cli,
+            field: self.field.as_ref(),
+            answer: &self.answer,
+            doing: &self.doing,
+            top: self.top,
+            choice: self.main.as_ref().map(|_| self.copy),
+            pdf,
+            preview: self.preview.then_some(preview),
+            state: false,
+            sign_in: false,
         }
     }
 }

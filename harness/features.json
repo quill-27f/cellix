@@ -30415,5 +30415,75 @@
     "title": "Comment fills every cell of its button in a light theme (#504)",
     "test": "the_state_selection_bar_fills_the_whole_comment_button_in_light_cells",
     "passes": true
+  },
+  {
+    "id": "state-ask-card",
+    "milestone": 17,
+    "title": "Ask answers and follows up in the same window on either route (#504)",
+    "test": "ask_on_selected_words_answers_and_follows_up_in_the_same_window",
+    "passes": true
+  },
+  {
+    "id": "state-ask-host",
+    "milestone": 17,
+    "title": "Ask uses the selected words on the host for text, pages and sheets and Copy gets the answer (#504)",
+    "test": "state_ask_reads_the_host_quote_and_copies_the_private_answer_on_each_surface",
+    "passes": true
+  },
+  {
+    "id": "state-ask-private",
+    "milestone": 17,
+    "title": "An edit leaves the answer streaming to the asking connection alone (#504)",
+    "test": "a_state_ask_stream_survives_an_edit_but_its_turn_is_private",
+    "passes": true
+  },
+  {
+    "id": "state-ask-revision",
+    "milestone": 17,
+    "title": "Refusing a new question on changed words keeps its draft (#504)",
+    "test": "state_ask_refuses_a_changed_revision_without_losing_the_typed_question",
+    "passes": true
+  },
+  {
+    "id": "state-ask-resume",
+    "milestone": 17,
+    "title": "Ask resumes a saved session once and keeps concurrent runs separate (#504)",
+    "test": "state_ask_resumes_the_file_and_keeps_parallel_runs_out_of_its_session",
+    "passes": true
+  },
+  {
+    "id": "state-ask-frame",
+    "milestone": 17,
+    "title": "A state window leaves a frame’s running conversation alone (#504)",
+    "test": "a_state_ask_never_resumes_a_conversation_a_frame_is_using",
+    "passes": true
+  },
+  {
+    "id": "state-ask-stop",
+    "milestone": 17,
+    "title": "Stop, dismissal and disconnect release slots for other questions (#504)",
+    "test": "state_ask_stop_dismiss_and_disconnect_release_the_four_host_slots",
+    "passes": true
+  },
+  {
+    "id": "state-ask-limits",
+    "milestone": 17,
+    "title": "A slow reader gets bounded pieces and an oversized question or answer gets an explanation (#504)",
+    "test": "state_ask_caps_the_question_and_answer_and_chunks_a_slow_readers_text",
+    "passes": true
+  },
+  {
+    "id": "state-ask-retry",
+    "milestone": 17,
+    "title": "Ask offers sign-in help and retries a forgotten conversation once (#504)",
+    "test": "state_ask_handles_sign_in_and_a_forgotten_session",
+    "passes": true
+  },
+  {
+    "id": "state-ask-older",
+    "milestone": 17,
+    "title": "An older link keeps its selection controls without Ask (#504)",
+    "test": "state_ask_is_absent_before_107",
+    "passes": true
   }
 ]

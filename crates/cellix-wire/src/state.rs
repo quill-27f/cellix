@@ -1101,6 +1101,7 @@ pub enum Change {
     PreviewRows(crate::preview::Fill),
     PreviewBitmap(crate::preview::Bitmap),
     Figures(crate::figures::Shown),
+    Ask(crate::ask::Answer),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1404,6 +1405,10 @@ pub enum Action {
     Mention {
         from: u64,
         to: u64,
+    },
+    Ask(crate::ask::Ask),
+    CancelAsk {
+        turn: u64,
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),

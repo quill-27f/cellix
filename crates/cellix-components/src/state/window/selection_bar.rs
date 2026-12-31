@@ -29,6 +29,7 @@ pub(super) struct Part {
     visible: Option<Offer>,
     pub dragging: bool,
     pub comment_label: Option<String>,
+    pub ask_label: Option<String>,
     pub lit: Option<(u32, ObjectId, (Place, Place))>,
 }
 
@@ -49,7 +50,8 @@ impl Window {
         let file = self.file()?;
         let pane = &self.panes[self.focus];
         let selection = pane.selection()?;
-        if self.selection_bar.dragging
+        if self.ask.is_some()
+            || self.selection_bar.dragging
             || !pane.additional.is_empty()
             || self.comments.writing.is_some()
             || self.side.focused
@@ -103,7 +105,15 @@ impl Window {
         });
         let labels = Labels {
             comment: comment.clone(),
-            ask: None,
+            ask: (replica.minor >= cellix_wire::ask::SINCE).then(|| {
+                self.selection_bar
+                    .ask_label
+                    .get_or_insert_with(|| {
+                        let keys = crate::keys::shortcuts(&self.palette.keybindings);
+                        selection::label(&keys, "Ask", Command::AskAgent)
+                    })
+                    .clone()
+            }),
         };
         let bar = if self.on_page(self.focus) {
             self.selection_on_page(target.revision, labels)
@@ -131,14 +141,16 @@ impl Window {
         y: f32,
     ) -> Option<Vec<Out>> {
         let shown = self.selection_bar.visible.as_ref()?;
-        if shown.bar.hit(x, y)? != Command::AddComment {
-            return None;
-        }
+        let command = shown.bar.hit(x, y)?;
         if Some(shown.target) != self.selection_target(replica) {
             self.said = Some("The selection changed. Select the words again".into());
             return Some(Vec::new());
         }
-        Some(self.add_comment(replica))
+        Some(if command == Command::AskAgent {
+            self.open_ask(replica)
+        } else {
+            self.add_comment(replica)
+        })
     }
 }
 
@@ -147,7 +159,7 @@ impl Window {
 #[derive(Debug, Default)]
 pub(super) struct CodeRow {
     letters: Option<(u16, u16)>,
-    selected: Option<(u16, u16)>,
+    pub(super) selected: Option<(u16, u16)>,
 }
 
 impl CodeRow {

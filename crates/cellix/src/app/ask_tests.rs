@@ -27,7 +27,7 @@ const NOTE: &str =
 
 /// What Claude Code prints, recorded from a real run and cut to what matters: its session,
 /// a message streamed in two pieces, and its result.
-const CLAUDE: &[&str] = &[
+pub(crate) const CLAUDE: &[&str] = &[
     r#"{"type":"system","subtype":"init","session_id":"side-1","cwd":"/p"}"#,
     r#"{"type":"stream_event","event":{"type":"message_start"}}"#,
     r#"{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"In-context"}}}"#,
@@ -51,7 +51,7 @@ fn page() -> (TempDir, App) {
 /// A stand-in for `program`: it writes its arguments, one a line, its input and whether it
 /// was told it's a side question beside itself, then prints `lines`. At a line "WAIT" it waits
 /// for a file named `go` before printing the rest, so a test can see what came before.
-fn stand_in(dir: &Path, program: &str, lines: &[&str]) {
+pub(crate) fn stand_in(dir: &Path, program: &str, lines: &[&str]) {
     let bin = dir.join("bin");
     let out = bin.join(format!("{program}.out"));
     fs::write(&out, lines.join("\n") + "\n").unwrap();
@@ -78,14 +78,14 @@ fn stand_in(dir: &Path, program: &str, lines: &[&str]) {
 }
 
 /// What the stand-in for `program` was given on its `run`th run: its arguments and its input.
-fn given(dir: &Path, program: &str, run: usize) -> (Vec<String>, String) {
+pub(crate) fn given(dir: &Path, program: &str, run: usize) -> (Vec<String>, String) {
     let base = dir.join("bin").join(program);
     let args = fs::read_to_string(format!("{}.args.{run}", base.display())).unwrap_or_default();
     let prompt = fs::read_to_string(format!("{}.prompt.{run}", base.display())).unwrap_or_default();
     (args.lines().map(str::to_string).collect(), prompt)
 }
 
-fn runs(dir: &Path, program: &str) -> usize {
+pub(crate) fn runs(dir: &Path, program: &str) -> usize {
     let base = dir.join("bin").join(program);
     fs::read_to_string(format!("{}.runs", base.display()))
         .ok()
@@ -1734,4 +1734,28 @@ fn a_wrapped_question_is_spaced_as_the_cards_words_are() {
             "the field's lines {apart} rows apart: {lines:?}"
         );
     }
+}
+
+/// Selection, draft, quick question and follow-up through what a person sees,
+/// with no dependency on either route's card storage.
+#[test]
+fn ask_on_selected_words_answers_and_follows_up_in_the_same_window() {
+    let (dir, mut app) = page();
+    stand_in(dir.path(), "claude", CLAUDE);
+    fs::write(dir.path().join("go"), "").unwrap();
+    select_word(&mut app, "ICL");
+    press(&mut app, "Ask (Alt");
+    assert!(screen(&app).text().contains("Explain"));
+    press(&mut app, "Simplify");
+    let grid = shows(&mut app, "Follow Up");
+    assert!(grid.text().contains("In-context"));
+    assert!(given(dir.path(), "claude", 1).1.contains("⟦ICL⟧"));
+    press(&mut app, "Follow Up");
+    typed(&mut app, "In one line?");
+    key(&mut app, Key::Enter);
+    shows(&mut app, "Follow Up");
+    let (args, words) = given(dir.path(), "claude", 2);
+    assert!(args.contains(&"--resume".to_string()) && words.contains("In one line?"));
+    press(&mut app, "Dismiss");
+    assert!(!screen(&app).text().contains("Follow Up"));
 }

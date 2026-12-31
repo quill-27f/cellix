@@ -208,6 +208,7 @@ pub struct Palette {
     todo_picker: bool,
     pub(super) comments: bool,
     pub(super) add_comment: bool,
+    ask: bool,
     pub(super) remote: bool,
     pub(super) delivery: bool,
     pub(super) review_with: bool,
@@ -296,6 +297,7 @@ impl Palette {
                 || (self.comments && command == Command::ShowComments)
                 || (self.remote && command == Command::ReviewRemoteDoc)
                 || (self.add_comment && command == Command::AddComment)
+                || (self.ask && command == Command::AskAgent)
                 || (self.worktree && command == Command::NewWorktree)
                 || (self.review_with && command == Command::ReviewWith)
                 || (self.delivery && matches!(command, Command::CheckReview | Command::SendToAgent))
@@ -779,6 +781,7 @@ impl Window {
         self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
         self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
         self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
+        self.palette.ask = replica.minor >= cellix_wire::ask::SINCE;
         self.palette.worktree = replica.minor >= cellix_wire::state::WORKTREE_SINCE;
         self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
@@ -1198,6 +1201,9 @@ impl Window {
         if command == Command::ReviewRemoteDoc {
             self.ask_remote(replica);
             return Some(Vec::new());
+        }
+        if command == Command::AskAgent && replica.minor >= cellix_wire::ask::SINCE {
+            return Some(self.open_ask(replica));
         }
         if command == Command::AddComment {
             return Some(self.add_comment(replica));

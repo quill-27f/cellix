@@ -7,6 +7,7 @@
 //! A surface of its own (a tree, a dialog, the palette) is another part beside these: it
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
+mod ask;
 mod carets;
 mod chrome;
 mod clicks;
@@ -236,6 +237,7 @@ pub struct Window {
     vim: vim::Part,
     page: page::Part,
     selection_bar: selection_bar::Part,
+    ask: Option<Box<ask::Question>>,
     /// What was last asked for of each document.
     watched: HashMap<ObjectId, Vec<Lines>>,
     /// Where each press lands, from the last draw.
@@ -420,6 +422,7 @@ impl Window {
             vim: vim::Part::default(),
             page: page::Part::default(),
             selection_bar: selection_bar::Part::default(),
+            ask: None,
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
@@ -808,6 +811,7 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        self.take_answers(replica, applied);
         if applied.snapshot {
             self.selection_bar = Default::default();
         }
@@ -859,6 +863,7 @@ impl Window {
                 self.bindings = crate::keys::Bindings::new(&set);
                 self.palette.keybindings = set;
                 self.selection_bar.comment_label = None;
+                self.selection_bar.ask_label = None;
             }
             self.side.take_programs(
                 &replica.shell.programs,
@@ -1197,6 +1202,7 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        self.ask_reply(reply);
         if self
             .file_drop
             .as_ref()
@@ -1358,6 +1364,9 @@ impl Window {
         self.page.drawn.clear();
         self.page.painting.clear();
         self.selection_bar.drawn = None;
+        if let Some(q) = self.ask.as_mut() {
+            q.drawn = None;
+        }
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();
@@ -1796,6 +1805,15 @@ impl Window {
                 },
             );
         }
+        if !floats && !page {
+            self.draw_ask(
+                grid,
+                Look {
+                    theme: &popup_theme,
+                    measure,
+                },
+            );
+        }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
             self.draw_find(look, grid);
@@ -2082,6 +2100,9 @@ impl Window {
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.page.visible.clone_from(&self.page.painting);
         self.selection_bar.present();
+        if let Some(q) = self.ask.as_mut() {
+            q.present();
+        }
         self.page.menu_seen = self.menu.is_some();
         self.outline.visible = self.outline.drawn;
         self.source.present();
@@ -2107,6 +2128,9 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        if let Some(q) = self.ask.as_mut() {
+            q.visible = None;
+        }
         self.page.visible.clear();
         self.selection_bar = Default::default();
         self.page.menu_seen = false;
@@ -2174,6 +2198,9 @@ impl Window {
         }
         self.comments.undo_keys = false;
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
+        if self.ask_paste(text) {
+            return Vec::new();
+        }
         if self.comments.writing.is_some() && self.palette.is_open() {
             self.palette.paste(line);
             return Vec::new();
@@ -2590,6 +2617,9 @@ impl Window {
                 self.file_drop = Some((self.serial, words));
                 return out;
             }
+        }
+        if let Some(out) = self.ask_input(replica, input, measure) {
+            return out;
         }
         if let Input::Mouse {
             kind: MouseKind::Left,
@@ -3202,6 +3232,7 @@ impl Window {
                 | Command::CloseTab
                 | Command::Copy
                 | Command::AddComment
+                | Command::AskAgent
                 | Command::GoToLine
                 | Command::NextProblem
                 | Command::PreviousProblem

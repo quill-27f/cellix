@@ -12022,3 +12022,13 @@ On cells the light theme now uses the same tinted fill as the frame bar, includi
 Air still flags the page, away from the bar. In 75-selection-page both routes have 7 px under Example on cells and, on pixels, 2 px beside Second and two 0 px marks in the inline styles. Frames also have a mark on the other side of Second, four along the minimap in that scene, one each at the right in 75-selection-code, 73-selection-bar and s1-page-shift-select, and the same Example mark in cells-s1-page-shift-select. No marks accepted.
 
 The unchanged data_takes_comments_the_same_way passed on state and frames. All 581 tests matching state_ in the cellix library and 41 more focused checks passed. The full suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88). Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.
+
+## 2026-12-31 · Ask beside selected words (#504, A)
+
+Both routes draw and hit one Ask card. Wire 1.107 adds private turns, including Stop. The host checks a new selection, runs the same read-only side question as frames, and keeps the conversation in asks.json. Windows working on the same document never borrow a running conversation. Editing while a question runs leaves it and its follow-ups alone. A slow reader catches up in bounded pieces. The design and limits are in DESIGN.md.
+
+Ask now stands beside Comment. The state selection test that expected Comment alone now checks both buttons, with its no-Ask case on 1.106 in state_ask_is_absent_before_107. The tour waits for Follow Up on state until Make a Comment lands. Still to come are that button, Preview and asking in a copy of the working conversation. Terminal output and PDF questions, including Keep in Notes on PDFs, remain on #504.
+
+The shared Ask App test passed on both routes with a fake CLI. All 700 Cellix library checks selected by state_ and the focused Ask and selection filters passed. The full component (479), document (134) and wire (88) suites and five-crate Clippy passed. Full verification belongs to the merge.
+
+Reviewed 15 paired scenes per tier in target/tour-ask-{frame,state}-{cells,pixels}. Pixel air is clear on state. Frames have the known 1 px beside the minimap in 75-selection-code. On cells both routes flag the same 4 px by the formula beside the card in the light q1, q3 and q6 scenes. In narrow q6 frames flag 7 px after Dismiss. State currently has one fewer button there and flags the 6 px below Copy and Follow Up. It also flags the same 6 px below Stop in q2, the descender in a single cell as on Copy. No marks accepted.
