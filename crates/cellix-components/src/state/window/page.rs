@@ -314,6 +314,19 @@ impl Window {
         true
     }
 
+    /// A page can still be showing the previous revision while lines are in flight.
+    pub(super) fn selection_on_page(
+        &self,
+        revision: u64,
+        labels: crate::selection::Labels,
+    ) -> Option<crate::selection::Bar> {
+        let open = self.page.open.get(&(self.focus, self.file()?))?;
+        if open.doc.head.revision != revision || open.at != places(&self.panes[self.focus].view()) {
+            return None;
+        }
+        open.page.selection_bar(open.area, labels)
+    }
+
     /// The page in the pane in use, as it was last laid out.
     pub(super) fn page_shown(&self) -> Option<&dyn Document> {
         let open = self.page.open.get(&(self.focus, self.file()?))?;
@@ -503,14 +516,10 @@ impl Window {
     }
 
     /// The place in the source at a spot of pane `i`, where it shows a page.
-    pub(super) fn page_place(&self, i: usize, (x, y): (u16, u16)) -> Option<Place> {
+    pub(super) fn page_place(&self, i: usize, (x, y): (f32, u16)) -> Option<Place> {
         let open = self.page.open.get(&(i, self.panes[i].doc?))?;
-        // The pointer's own spot, where it's in this cell: a page's letters aren't cells.
-        let fine = if self.pointer.0.max(0.0) as u16 == x {
-            self.pointer.0.max(0.0)
-        } else {
-            f32::from(x)
-        };
+        // Cells name one character. Measured letters can share a column.
+        let fine = self.page_measure(|m| if m.in_cells() { x.floor() } else { x });
         open.doc
             .position_of(open.page.place_at(open.area, (fine, y)))
     }

@@ -99,34 +99,7 @@ pub struct Marks {
     pub problems: Vec<(usize, usize, u64)>,
 }
 
-/// Something drawn about a row of the screen, for what would stand beside it: from and to
-/// across, in columns, and its top and foot in rows from the top of the row it was asked
-/// about, which a big heading's words, a box's edge or a picture can reach past.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Ink {
-    pub across: (f32, f32),
-    pub down: (f32, f32),
-}
-
-impl Ink {
-    /// The same, measured from a row `rows` further up.
-    pub fn lower(self, rows: f32) -> Self {
-        Self {
-            down: (self.down.0 + rows, self.down.1 + rows),
-            ..self
-        }
-    }
-}
-
-/// How far a line of words reaches up from its middle and down from it, in the size of its
-/// letters: their tallest letters' tops and their tails, with about a pixel to spare. Capitals
-/// start 9 px over the middle of a line of 36, an "l" a pixel higher, and tails end 13 px under
-/// it (`measures::CAPS`, `TAILS`); at 0.45 and 0.6, 11 and 15 px, a title's tails were
-/// reckoned 4 px past its ink, and the buttons under it stood 9 px over the selection they're
-/// for, not 12 (50-comment-glance-open). Both are taken in alike, so a bar in the middle of a
-/// gap stays in the middle of its pixels.
-pub const ASCENT: f32 = 0.40;
-pub const DESCENT: f32 = 0.55;
+pub use cellix_components::selection::{ASCENT, DESCENT, Ink};
 
 /// A page's rows, its figures, and where its formulas and images are.
 type LaidOut = (
@@ -7169,11 +7142,33 @@ impl Editor {
     /// How far words of `size` percent reach over and under the middle of their line, in rows:
     /// on cells, the whole of their row.
     fn reach(&self, size: u8) -> (f32, f32) {
-        if self.measure.in_cells() {
-            return (0.5, 0.5);
-        }
-        let letters = INTERFACE_SIZE * f32::from(size) / 100.0 / self.measure.row_air().max(1.0);
-        (ASCENT * letters, DESCENT * letters)
+        cellix_components::selection::reach(self.measure.as_ref(), size)
+    }
+
+    /// Both frame and state pages use the same laid-out rows.
+    pub fn selection_bar(
+        &self,
+        area: Rect,
+        labels: cellix_components::selection::Labels,
+    ) -> Option<cellix_components::selection::Bar> {
+        use cellix_components::selection::{Layout, Rows};
+        let primary = self.selections.primary();
+        let (start, end) = (primary.start(), primary.end());
+        Layout(self.measure.as_ref()).place(
+            labels,
+            Rows {
+                area,
+                column: self
+                    .text_end_at(area, start)
+                    .min(area.right().saturating_sub(1)),
+                text: self.text_bounds(area),
+                first: self.cell_of(area, start),
+                last: self.cell_of(area, end.saturating_sub(1).max(start)),
+                start: self.text_start(area),
+                inks: &|y| self.row_inks(area, y),
+                label: &|y| self.row_is_label(area, y),
+            },
+        )
     }
 
     /// The rows of the screen this text is drawn in, in the editor's `full` area.

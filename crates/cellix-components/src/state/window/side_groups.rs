@@ -11,12 +11,14 @@ use cellix_wire::{MouseKind, Pointer};
 
 use super::side::{Side, SideArea};
 use super::{Hit, LinkPick, Out, Window};
+use crate::agents_page::{self, Header};
 use crate::groups::{self, Group, GroupTab};
 use crate::look::Look;
 use crate::menu::{Item, Menu};
 use crate::program_tabs::TabMark;
 use crate::splits::{self, BUILTINS, Cut, Listed, Splits};
 use crate::state::replica::Replica;
+use crate::tab_drag;
 
 /// What a window has asked the server about the person's layouts, and what it last had of them.
 #[derive(Clone, Debug, Default)]
@@ -53,6 +55,12 @@ fn keys(programs: &[ProgramTab]) -> Vec<String> {
     programs.iter().map(|p| key(p.id)).collect()
 }
 
+/// Whether `area` is the Agents layout's: its panes stand under the header, and the side
+/// pane's start at the window's top.
+fn agents(area: SideArea) -> bool {
+    area.divider.y > 0
+}
+
 impl Side {
     /// Whether the programs are in front, not a view: groups hold programs alone.
     pub(super) fn on_programs(&self) -> bool {
@@ -76,18 +84,41 @@ impl Side {
         if self.splits.cuts.is_empty() || !self.on_programs() || whole.w < 12 || whole.h < 4 {
             return Vec::new();
         }
+        // Given the window back, the Agents layout is one strip until it's chosen again.
+        if self.splits.agents_view && !agents(area) {
+            return Vec::new();
+        }
         if self.splits.zoom {
             return vec![(self.focus_group(), whole)];
         }
-        let (cells, _) = self.splits.rectangles(whole, false);
+        let (cells, _) = self.splits.rectangles(whole, self.stacked(area));
         if cells.len() != self.splits.cuts.len() + 1 {
             return Vec::new();
         }
         cells.into_iter().enumerate().collect()
     }
 
+    fn stacked(&self, area: SideArea) -> bool {
+        agents(area) && agents_page::stacked(&self.splits, Self::whole(area))
+    }
+
+    /// Deals the programs out to the groups of a layout just chosen. A helper goes behind the
+    /// last of the others, and never takes a pane that would be empty.
+    fn deal(splits: &mut Splits, programs: &[ProgramTab]) {
+        let (helpers, own): (Vec<_>, Vec<_>) = programs.iter().partition(|p| p.helper);
+        splits.deal(&own.iter().map(|p| key(p.id)).collect::<Vec<_>>());
+        let last = own.last().map_or(0, |p| splits.group(&key(p.id)));
+        (splits.tabs).extend(helpers.iter().map(|p| (key(p.id), last)));
+    }
+
     /// Where group `r`'s program is: under its strip, clear of the line at its left.
     fn program_rect(&self, area: SideArea, r: Rect) -> Rect {
+        if agents(area) {
+            let air = agents_page::air(self.sheet.map(|(col, _)| col));
+            if let Some(inner) = agents_page::program(r, air) {
+                return inner;
+            }
+        }
         let beside = r.x == area.divider.x && r.w > 1;
         let left = match self.sheet.filter(|_| beside) {
             Some((col, line)) => crate::side_pane::sheet_air(r.w, col, line),
@@ -254,7 +285,7 @@ impl Window {
             let place = groups::Place {
                 pane: whole,
                 all: &all,
-                sheets: false,
+                sheets: agents(area),
                 zoomed: self.side.splits.zoom,
             };
             groups::draw(grid, look, &group, place, hover);
@@ -279,6 +310,172 @@ impl Window {
                 self.hits.push((under, Hit::StartIn(g)));
             }
         }
+    }
+
+    /// Whether the Agents layout has the window: its panes and a header, right of the list the
+    /// layer round the window draws.
+    pub fn agents_layout(&self) -> bool {
+        self.side.splits.agents_view
+            && self.side.maximized
+            && self.side.open
+            && self.side.on_programs()
+            && self.over().is_none()
+            && self.foot.framed
+            && self.size.1 >= agents_page::ROWS_LEAST
+    }
+
+    pub fn agents_rail(&self) -> u16 {
+        agents_page::rail(self.size.0, agents_page::RAIL)
+    }
+
+    /// Whether the agent the list calls `session` has the keyboard's pane.
+    pub fn agent_in_front(&self, replica: &Replica, session: &str) -> bool {
+        (replica.shell.programs.iter())
+            .find(|p| Some(p.id) == self.side.active)
+            .is_some_and(|p| p.session.as_deref() == Some(session))
+    }
+
+    /// Where the Agents layout's panes stand.
+    pub(super) fn agents_area(&self) -> SideArea {
+        let whole = agents_page::panes(self.size, self.agents_rail());
+        SideArea {
+            divider: Rect::new(whole.x, whole.y, 0, whole.h),
+            tabs: Rect::new(whole.x, whole.y, whole.w, 1),
+            body: Rect::new(whole.x, whole.y + 1, whole.w, whole.h.saturating_sub(1)),
+        }
+    }
+
+    fn with_agents_header<T>(&self, replica: &Replica, run: impl FnOnce(Header) -> T) -> T {
+        let shell = &replica.shell;
+        let live = shell.programs.iter().filter(|p| !p.exited);
+        let (helpers, own): (Vec<_>, Vec<_>) = live.partition(|p| p.helper);
+        let file = (shell.tabs.iter()).find(|t| Some(t.id) == self.active());
+        run(Header {
+            width: self.size.0,
+            rail: self.agents_rail(),
+            own_rail: false,
+            reserved: agents_page::RAIL,
+            root: &shell.root,
+            sessions: own.len(),
+            helpers: helpers.len(),
+            file: file.map(|t| (t.label.as_str(), t.dirty)),
+            changes: shell.changed_files.into(),
+        })
+    }
+
+    pub(super) fn draw_agents_header(&mut self, look: Look, replica: &Replica, grid: &mut Grid) {
+        let hover = self.hover;
+        let buttons = self.with_agents_header(replica, |header| {
+            header.draw(grid, look, hover);
+            header.buttons(look.measure)
+        });
+        let hits = buttons.into_iter();
+        (self.hits).extend(hits.map(|(cell, press)| (cell, Hit::AgentsHeader(press))));
+    }
+
+    /// The header's ways out: the layouts' menu, or the file, its tree or its changes, with the
+    /// agents beside it.
+    pub(super) fn press_agents_header(
+        &mut self,
+        replica: &mut Replica,
+        press: agents_page::Press,
+        measure: &dyn Measure,
+    ) -> Vec<Out> {
+        use agents_page::Press;
+        if press == Press::Layouts {
+            self.side.layouts.menu = true;
+            return Vec::new();
+        }
+        let mut out = self.choose_layout(replica, 1);
+        self.side.focused = false;
+        self.lay_out();
+        match press {
+            Press::Changes if !self.source.shown => {
+                let shown = self.command(replica, Command::ShowSourceControl, measure);
+                out.extend(shown.unwrap_or_default());
+            }
+            Press::Files => self.show_files(),
+            _ => {}
+        }
+        out
+    }
+
+    /// The groups a dragged tab can go to: the whole pane where it isn't cut yet.
+    fn drop_groups(&self) -> Vec<(usize, Rect)> {
+        let Some(area) = self.layout().side else {
+            return Vec::new();
+        };
+        let groups = self.side.group_rects(area);
+        if groups.is_empty() {
+            return vec![(0, Side::whole(area))];
+        }
+        groups
+    }
+
+    fn held_landing(&self) -> Option<(usize, Option<bool>)> {
+        let (id, held) = self.side.held.as_ref().filter(|(_, h)| h.moving)?;
+        let splits = &self.side.splits;
+        let own = splits.group(&key(*id));
+        tab_drag::landing(&self.drop_groups(), held.at, own, splits.cuts.len())
+    }
+
+    /// Follows a held tab, and lands it when it's let go. False where none is held.
+    pub(super) fn drag_held(&mut self, replica: &Replica, kind: MouseKind, x: f32, y: f32) -> bool {
+        let Some((id, held)) = &mut self.side.held else {
+            return false;
+        };
+        let id = *id;
+        match kind {
+            MouseKind::Drag => {
+                held.follow((x.max(0.0) as u16, y.max(0.0) as u16), x.max(0.0));
+            }
+            MouseKind::Up => {
+                if held.moving {
+                    held.follow((x.max(0.0) as u16, y.max(0.0) as u16), x.max(0.0));
+                }
+                let landing = self.held_landing();
+                self.side.held = None;
+                let keys = keys(&replica.shell.programs);
+                if let Some((g, side)) = landing
+                    && keys.contains(&key(id))
+                {
+                    let mut splits = self.side.splits.now(&keys, Some(&key(id)));
+                    if splits.place(&key(id), g, side, &keys) {
+                        self.side.splits = splits;
+                        self.side.active = Some(id);
+                        self.side.focused = true;
+                    }
+                }
+            }
+            // The button came up unseen, outside the window.
+            _ => {
+                self.side.held = None;
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Lets go of a held tab where it was. Whether one was being dragged.
+    pub(super) fn let_go_of_tab(&mut self) -> bool {
+        self.side.held.take().is_some_and(|(_, held)| held.moving)
+    }
+
+    /// Where a dragged tab would land, and the tab under the pointer.
+    pub(super) fn draw_held_tab(&self, look: Look, replica: &Replica, grid: &mut Grid) {
+        let Some((id, held)) = self.side.held.as_ref().filter(|(_, h)| h.moving) else {
+            return;
+        };
+        let Some(program) = replica.shell.programs.iter().find(|p| p.id == *id) else {
+            return;
+        };
+        if let Some((g, side)) = self.held_landing()
+            && let Some((_, r)) = self.drop_groups().into_iter().find(|(at, _)| *at == g)
+        {
+            tab_drag::draw_landing(grid, look, r, side);
+        }
+        let icon = crate::icons::program_icon(&program.name, program.shell, program.browser);
+        tab_drag::draw_held(grid, look, held, (icon, &program.label), self.size);
     }
 
     /// A press on what starts, closes or lists programs in the pane's strips. None for any other.
@@ -364,7 +561,10 @@ impl Window {
         if groups.len() < 2 || groups.iter().any(|(_, r)| r.contains(at.0, at.1)) {
             return None;
         }
-        let (_, lines) = self.side.splits.rectangles(Side::whole(area), false);
+        let (_, lines) = self
+            .side
+            .splits
+            .rectangles(Side::whole(area), self.side.stacked(area));
         lines.iter().rposition(|r| r.contains(at.0, at.1))
     }
 
@@ -379,7 +579,10 @@ impl Window {
                 let Some(area) = self.layout().side else {
                     return true;
                 };
-                let (_, lines) = self.side.splits.rectangles(Side::whole(area), false);
+                let (_, lines) = self
+                    .side
+                    .splits
+                    .rectangles(Side::whole(area), self.side.stacked(area));
                 let cut = self.side.splits.cuts.get_mut(i);
                 if let (Some(r), Some(cut)) = (lines.get(i), cut) {
                     let (to, span) = if cut.right {
@@ -480,7 +683,7 @@ impl Window {
     }
 
     /// The layouts this window can show, built in and the person's own. The agents' own page
-    /// isn't here yet.
+    /// has its list drawn beside the window, which nothing does in Desktop yet.
     pub(super) fn layouts<'a>(&self, replica: &'a Replica) -> impl Iterator<Item = Listed> + 'a {
         let own = replica.shell.layouts.saved.iter().enumerate();
         let own = own.map(|(at, saved)| Listed {
@@ -490,7 +693,9 @@ impl Window {
             agents: saved.agents,
             detail: splits::sessions(saved.starts.len()),
         });
-        (splits::builtins().chain(own)).filter(|l| !l.agents && splits::sound(&l.cuts))
+        let framed = self.foot.framed;
+        (splits::builtins().chain(own))
+            .filter(move |l| (framed || !l.agents) && splits::sound(&l.cuts))
     }
 
     fn choose_layout(&mut self, replica: &Replica, i: usize) -> Vec<Out> {
@@ -501,13 +706,14 @@ impl Window {
         let mut splits = Splits {
             layout: i,
             cuts: chosen.cuts,
+            agents_view: chosen.agents,
             ..Default::default()
         };
-        splits.deal(&keys(&replica.shell.programs));
+        Side::deal(&mut splits, &replica.shell.programs);
         self.side.splits = splits;
         self.side.show_programs(&replica.shell.programs);
         self.sidebar_drawer = false;
-        self.side.maximized = false;
+        self.side.maximized = chosen.agents;
         self.editor_maximized = false;
         let saved = i.checked_sub(BUILTINS.len());
         let Some(saved) = saved.and_then(|at| replica.shell.layouts.saved.get(at)) else {
@@ -583,7 +789,7 @@ impl Window {
                 .map(|c| (small(c.parent), c.right, c.percent))
                 .collect(),
             width: self.side.width,
-            agents: false,
+            agents: splits.agents_view,
             groups: (replica.shell.programs.iter())
                 .map(|p| (p.id, small(splits.group(&key(p.id)))))
                 .collect(),
@@ -642,11 +848,13 @@ impl Window {
         let mut splits = Splits {
             layout: i,
             cuts: chosen.cuts,
+            agents_view: chosen.agents,
             ..Default::default()
         };
-        splits.deal(&keys(&replica.shell.programs));
+        Side::deal(&mut splits, &replica.shell.programs);
         self.side.splits = splits;
         self.side.open = true;
+        self.side.maximized = chosen.agents;
         let own = i.checked_sub(BUILTINS.len());
         if let Some(saved) = own.and_then(|at| replica.shell.layouts.saved.get(at)) {
             self.side.width = saved.width;

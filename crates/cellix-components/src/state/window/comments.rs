@@ -529,6 +529,16 @@ impl Window {
         self.menu = Some(menu);
     }
 
+    /// A private answer becomes public only on Make a Comment. The
+    /// new list may still be on its way when the host returns the id.
+    pub(super) fn reveal_answer_comment(&mut self, id: u32) {
+        self.side.show(Panel::Comments, self.compact());
+        self.comments.kind = None;
+        self.comments.words = None;
+        self.comments.lit = Some(id);
+        self.comments.discussion = Some(id);
+    }
+
     /// Resolve a task link against a comment this window actually holds.
     /// A file named only by the task log is never opened.
     pub(super) fn open_discussion(
@@ -639,6 +649,7 @@ impl Window {
             };
             pane.place(place(start), false);
             pane.place(place(end), true);
+            self.selection_bar.lit = Some((id, file, (place(start), place(end))));
             pane.show_caret();
         }
     }

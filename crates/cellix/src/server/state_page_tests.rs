@@ -927,3 +927,199 @@ fn a_decimal_in_a_page_table_does_not_offer_to_open_a_file() {
         );
     }
 }
+
+pub(super) fn select_for_bar(a: &mut StateClient, word: &str) {
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        page_mouse(a, word, kind, Default::default());
+    }
+    for _ in word.chars() {
+        a.input(Input::Key {
+            key: Key::Right,
+            mods: Mods {
+                shift: true,
+                ..Default::default()
+            },
+            repeat: false,
+        });
+    }
+}
+
+#[test]
+fn the_state_selection_bar_comments_on_source_pages_and_sheets() {
+    for (name, source) in [
+        (
+            "main.rs",
+            "fn alpha() {}
+",
+        ),
+        (
+            "words.md",
+            "# Test
+
+About alpha here.
+",
+        ),
+        (
+            "runs.csv",
+            "model,loss
+alpha,0.25
+",
+        ),
+        (
+            "runs.tsv",
+            "model	loss
+alpha	0.25
+",
+        ),
+    ] {
+        let (_dir, mut core) = core_with(&[(name, source)]);
+        let mut a = StateClient::attach(&mut core, (130, 42));
+        let mut b = StateClient::attach(&mut core, (130, 42));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        select_for_bar(&mut a, "alpha");
+        let text = a.grid.text();
+        assert!(
+            text.contains("Comment (Alt+C)") && text.contains("Ask (Alt+A)"),
+            "{name} {text}"
+        );
+        assert!(!b.grid.text().contains("Comment (Alt+C)"));
+        press_word(&mut a, "Comment (Alt+C)");
+        settle(&mut core, &mut [&mut a, &mut b]);
+        assert!(!a.grid.text().contains("Comment (Alt+C)"));
+        a.typed("Odd value");
+        assert!(!b.grid.text().contains("Odd value"));
+        a.key(Key::Enter, false);
+        settle(&mut core, &mut [&mut a, &mut b]);
+        let threads = core.app_mut().threads_for_test();
+        assert_eq!(threads.len(), 1, "{name} {}", a.grid.text());
+        assert_eq!(threads[0].quote, "alpha");
+        assert_eq!(threads[0].file, name);
+        assert_eq!(buffer_text(&core, name), source);
+    }
+}
+
+#[test]
+fn the_state_selection_bar_refuses_an_unseen_selection_or_revision() {
+    for edit in [false, true] {
+        let (_dir, mut core, mut a) = opened("About alpha here.", (130, 42));
+        let mut b = StateClient::attach(&mut core, (130, 42));
+        settle(&mut core, &mut [&mut a, &mut b]);
+        select_for_bar(&mut a, "alpha");
+        let (x, y) = (0..a.grid.height())
+            .find_map(|y| {
+                let row = a.grid.row_text(y);
+                row.find("Comment (Alt+C)")
+                    .map(|i| (row[..i].chars().count(), y))
+            })
+            .unwrap();
+        a.hold_picture = true;
+        if edit {
+            // Even the same quote at the same offsets in a new revision is stale.
+            b.key(Key::End, false);
+            b.typed("!");
+            settle(&mut core, &mut [&mut a, &mut b]);
+            assert_eq!(buffer_text(&core, "README.md"), "About alpha here.!");
+        } else {
+            a.input(Input::Key {
+                key: Key::Right,
+                mods: Mods {
+                    shift: true,
+                    ..Default::default()
+                },
+                repeat: false,
+            });
+        }
+        a.input(Input::Mouse {
+            kind: MouseKind::Left,
+            x: x as f32 + 0.5,
+            y: y as f32 + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+        let text = a.grid.text();
+        assert!(
+            text.contains("selection changed") && !text.contains("Enter sends"),
+            "{text}"
+        );
+        assert!(core.app_mut().threads_for_test().is_empty());
+    }
+}
+
+#[test]
+fn the_state_selection_bar_quotes_the_exact_ends_of_a_pixel_drag() {
+    use cellix_components::document::Documents;
+    let text = "| Score | Count |\n|---|---|\n| 123456789 | 456 |\n";
+    let (_dir, mut core) = core_with(&[("README.md", text)]);
+    let mut a = StateClient::attach(&mut core, (150, 44));
+    a.measure = std::rc::Rc::new(cellix_render::FontMeasure::new(19, 56));
+    settle(&mut core, &mut [&mut a]);
+    let area = a.state.window.layout().panes[0];
+    // Find two points on this row where using just the column would
+    // change the quote. The editor measures the type on this machine.
+    let mut page = crate::held_page::HeldPages
+        .open("README.md", a.measure.clone())
+        .unwrap();
+    page.set(text, 0, 0);
+    let at = text.find("123456789").unwrap() as u64;
+    let (y, ends) = (area.y..area.bottom())
+        .find_map(|y| {
+            let ends: Vec<_> = (area.x..area.right())
+                .filter_map(|x| {
+                    let x = f32::from(x);
+                    let before = page.place_at(area, (x, y));
+                    let after = page.place_at(area, (x + 0.95, y));
+                    (before < after && (at + 1..at + 9).contains(&after))
+                        .then_some((x + 0.95, after))
+                })
+                .collect();
+            (ends.len() >= 3).then_some((y, ends))
+        })
+        .expect("a row of measured numbers");
+    let (left, from) = ends[0];
+    let (right, to) = *ends.last().unwrap();
+    for (kind, x) in [
+        (MouseKind::Move, left.floor()),
+        (MouseKind::Left, left),
+        (MouseKind::Drag, right),
+        (MouseKind::Up, right),
+    ] {
+        a.input(Input::Mouse {
+            kind,
+            x,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Mods::default(),
+        });
+    }
+    let quote = &text[from as usize..to as usize];
+    assert_eq!(
+        a.state.window.selected_text(&a.state.replica).as_deref(),
+        Some(quote)
+    );
+    press_word(&mut a, "Comment (Alt+C)");
+    a.typed("Which digits?");
+    a.key(Key::Enter, false);
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(core.app_mut().threads_for_test()[0].quote, quote);
+}
+
+#[test]
+fn the_state_selection_bar_fills_the_whole_comment_button_in_light_cells() {
+    let (_dir, _core, mut a) = opened("About alpha here.", (130, 42));
+    let light = crate::theme::Theme::named(Some("light"));
+    a.state.window.theme = light;
+    select_for_bar(&mut a, "alpha");
+    let label = "Comment (Alt+C)";
+    let (x, y) = (0..a.grid.height())
+        .find_map(|y| {
+            let row = a.grid.row_text(y);
+            row.find(label)
+                .map(|i| (row[..i].chars().count() as u16, y))
+        })
+        .expect("Comment over the selected words");
+    let fill = light.popup_ground(true);
+    assert_ne!(fill, light.text.bg);
+    for column in x - 1..=x + label.len() as u16 {
+        assert_eq!(a.grid.cell(column, y).style.bg, fill, "column {column}");
+    }
+}

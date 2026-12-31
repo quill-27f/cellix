@@ -610,6 +610,12 @@ pub struct ProgramTab {
     pub mark: Option<Mark>,
     /// A conversation over the Agent Client Protocol, with no terminal.
     pub acp: bool,
+    /// Started by another agent and never brought to a tab of its own (1.107).
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub helper: bool,
+    /// Its agent, as the list of agents names it (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
 }
 
 /// The plan an agent is waiting on. The file travels as an ordinary document.
@@ -1101,6 +1107,7 @@ pub enum Change {
     PreviewRows(crate::preview::Fill),
     PreviewBitmap(crate::preview::Bitmap),
     Figures(crate::figures::Shown),
+    Ask(crate::ask::Answer),
     #[serde(untagged)]
     Unknown(rmpv::Value),
 }
@@ -1404,6 +1411,10 @@ pub enum Action {
     Mention {
         from: u64,
         to: u64,
+    },
+    Ask(crate::ask::Ask),
+    CancelAsk {
+        turn: u64,
     },
     #[serde(untagged)]
     Unknown(rmpv::Value),

@@ -7,6 +7,7 @@
 //! A surface of its own (a tree, a dialog, the palette) is another part beside these: it
 //! takes an area from `layout`, draws there, adds its hits, and says what it watches.
 
+mod ask;
 mod carets;
 mod chrome;
 mod clicks;
@@ -41,6 +42,7 @@ mod review;
 mod review_discard;
 mod review_read;
 mod scrollbar;
+mod selection_bar;
 mod settings;
 mod setup;
 mod side;
@@ -137,6 +139,7 @@ pub fn token_colour(theme: &Theme, token: Token) -> Rgb {
 /// What a press at a place acts on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Hit {
+    AgentsHeader(crate::agents_page::Press),
     View(usize),
     Setup,
     Tab(ObjectId),
@@ -234,6 +237,8 @@ pub struct Window {
     pub prediction: Prediction,
     vim: vim::Part,
     page: page::Part,
+    selection_bar: selection_bar::Part,
+    ask: Option<Box<ask::Question>>,
     /// What was last asked for of each document.
     watched: HashMap<ObjectId, Vec<Lines>>,
     /// Where each press lands, from the last draw.
@@ -417,6 +422,8 @@ impl Window {
             prediction: Prediction::default(),
             vim: vim::Part::default(),
             page: page::Part::default(),
+            selection_bar: selection_bar::Part::default(),
+            ask: None,
             watched: HashMap::new(),
             hits: Vec::new(),
             said: None,
@@ -721,6 +728,17 @@ impl Window {
     /// the rest, the status row at the foot, and the panes side by side between them.
     pub fn layout(&self) -> Layout {
         let (w, h) = self.size;
+        if self.agents_layout() {
+            let side = self.agents_area();
+            let none = Rect::new(side.tabs.x, 0, 0, 1);
+            return Layout {
+                tree: None,
+                tabs: none,
+                panes: vec![none; self.panes.len()],
+                status: Rect::new(0, h.saturating_sub(1), w, 1),
+                side: Some(self.side.grouped(side)),
+            };
+        }
         let full = self.side.maximized && self.side.open && self.side.focused;
         let alone = self.editor_maximized && !full;
         let sidebar = if full || alone { 0 } else { self.tree_width() };
@@ -805,6 +823,10 @@ impl Window {
     }
 
     fn take_applied(&mut self, replica: &mut Replica, applied: &Applied) -> Vec<Out> {
+        self.take_answers(replica, applied);
+        if applied.snapshot {
+            self.selection_bar = Default::default();
+        }
         if question::asked(replica).is_some() {
             self.page.confirm = None;
         }
@@ -852,6 +874,8 @@ impl Window {
                     .collect();
                 self.bindings = crate::keys::Bindings::new(&set);
                 self.palette.keybindings = set;
+                self.selection_bar.comment_label = None;
+                self.selection_bar.ask_label = None;
             }
             self.side.take_programs(
                 &replica.shell.programs,
@@ -1190,6 +1214,7 @@ impl Window {
 
     /// An answer the delta didn't carry: a refused edit stops prediction and says why.
     pub fn reply(&mut self, replica: &Replica, reply: &Reply) {
+        self.ask_reply(reply);
         if self
             .file_drop
             .as_ref()
@@ -1350,6 +1375,10 @@ impl Window {
     ) {
         self.page.drawn.clear();
         self.page.painting.clear();
+        self.selection_bar.drawn = None;
+        if let Some(q) = self.ask.as_mut() {
+            q.drawn = None;
+        }
         if self.drawn_cell != measure.cell_pixels() {
             self.drawn_cell = measure.cell_pixels();
             self.cancel_file_drag();
@@ -1381,6 +1410,7 @@ impl Window {
             self.lay_out();
         }
         let layout = self.layout();
+        let agents = self.agents_layout();
         let active = self.active();
         let hover = self.hover;
         self.todos.offer(replica, &theme);
@@ -1422,7 +1452,7 @@ impl Window {
             if area.y > 1 {
                 crate::tree::raise_heading(grid, painted, area);
             }
-        } else if layout.tabs.x > 0 {
+        } else if layout.tabs.x > 0 && !agents {
             let theme = theme.on_frame();
             let look = Look {
                 theme: &theme,
@@ -1433,7 +1463,11 @@ impl Window {
         }
         // The page that stands where the files do, alone on the tab row (`Window::over`).
         let over = self.over();
-        let page = over.is_some();
+        let page = over.is_some() || agents;
+        if agents {
+            grid.fill(Rect::new(0, 0, w, h), theme.activity);
+            self.draw_agents_header(look, replica, grid);
+        }
         match over {
             Some(Over::Setup) => self.draw_setup(look, replica, layout.tabs, grid),
             Some(Over::Settings) => _ = self.draw_settings(look, replica, layout.tabs, grid),
@@ -1627,7 +1661,7 @@ impl Window {
         );
         // Where there are pictures the file and the side pane are sheets on the frame, as the
         // frame route draws them: their edges after what's on them, before what floats over.
-        if !measure.in_cells() {
+        if !measure.in_cells() && !agents {
             sheet_edges(&theme, &layout, w, grid);
         }
         // As the frame route's status row: what's said at the left, where the caret is at the
@@ -1774,6 +1808,29 @@ impl Window {
             );
             return;
         }
+        let mut popup_theme = theme;
+        if measure.in_cells() {
+            popup_theme.popup = theme.popup_ground(true);
+        }
+        if !floats && !page {
+            self.draw_selection_bar(
+                replica,
+                grid,
+                Look {
+                    theme: &popup_theme,
+                    measure,
+                },
+            );
+        }
+        if !floats && !page {
+            self.draw_ask(
+                grid,
+                Look {
+                    theme: &popup_theme,
+                    measure,
+                },
+            );
+        }
         // Over the file, as the frame route's, and pressed before what's under it.
         if let Some(area) = self.find_area() {
             self.draw_find(look, grid);
@@ -1798,6 +1855,9 @@ impl Window {
             && area.contains(hover.0, hover.1)
         {
             self.todos.draw_tip(grid, area, hover, measure, &theme);
+        }
+        if !floats && question::asked(replica).is_none() {
+            self.draw_held_tab(look, replica, grid);
         }
         if !floats
             && self.menu.is_none()
@@ -1828,10 +1888,6 @@ impl Window {
         self.todos.deletion_drawn = self.deleting_todo();
         self.draw_linked_todo(grid, measure);
         // A link's menu, over everything but the palette and the question, as on frames.
-        let mut popup_theme = theme;
-        if measure.in_cells() {
-            popup_theme.popup = theme.popup_ground(true);
-        }
         let picking = self.page_picker.is_some() && self.page_tools_row(replica).is_some();
         // The keys are the menu's, so no caret shows through it, as on frames.
         if self.menu.is_some() || picking {
@@ -1940,6 +1996,9 @@ impl Window {
             return pointer;
         }
         let over = |r: Rect| r.contains(x, y);
+        if self.selection_bar.points(x, self.pointer.1) {
+            return Pointer::Pointer;
+        }
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
         if self.opens_links && self.link_at_page(self.pointer.0, y).is_some() {
             return Pointer::Pointer;
@@ -2022,11 +2081,23 @@ impl Window {
 
     /// What a press at a cell acts on, as the last draw laid it out.
     pub fn hit(&self, x: u16, y: u16) -> Option<Hit> {
+        let fine = if self.pointer.0 as u16 == x {
+            self.pointer.0.max(0.0)
+        } else {
+            f32::from(x)
+        };
+        self.hit_at(fine, y)
+    }
+
+    /// A press or drag has its own point within the cell, even when there
+    /// was no preceding move or it was over a different part of the letter.
+    fn hit_at(&self, fine: f32, y: u16) -> Option<Hit> {
+        let x = fine as u16;
         let (_, hit) = self.hits.iter().find(|(r, _)| r.contains(x, y))?;
         Some(match *hit {
             Hit::Text { pane, .. } => {
                 let (line, column) = if self.on_page(pane) {
-                    self.page_place(pane, (x, y))?
+                    self.page_place(pane, (fine, y))?
                 } else {
                     self.panes[pane].place_at(x, y)?
                 };
@@ -2045,6 +2116,10 @@ impl Window {
     /// What was last drawn went on the person's screen at `now` (`presented`).
     pub fn presented_at(&mut self, now: std::time::Instant) {
         self.page.visible.clone_from(&self.page.painting);
+        self.selection_bar.present();
+        if let Some(q) = self.ask.as_mut() {
+            q.present();
+        }
         self.page.menu_seen = self.menu.is_some();
         self.outline.visible = self.outline.drawn;
         self.source.present();
@@ -2070,7 +2145,11 @@ impl Window {
     /// The screen shows none of this window now, behind another or covered: a question in
     /// it waits to be presented again.
     pub fn unseen(&mut self) {
+        if let Some(q) = self.ask.as_mut() {
+            q.visible = None;
+        }
         self.page.visible.clear();
+        self.selection_bar = Default::default();
         self.page.menu_seen = false;
         self.readers.unseen();
         self.outline.visible = None;
@@ -2136,6 +2215,9 @@ impl Window {
         }
         self.comments.undo_keys = false;
         let line = text.split(['\r', '\n']).next().unwrap_or_default();
+        if self.ask_paste(text) {
+            return Vec::new();
+        }
         if self.comments.writing.is_some() && self.palette.is_open() {
             self.palette.paste(line);
             return Vec::new();
@@ -2220,6 +2302,13 @@ impl Window {
         now: std::time::Instant,
     ) -> Vec<Out> {
         self.input_at = now;
+        if let Input::Mouse {
+            kind: MouseKind::Left | MouseKind::Up,
+            ..
+        } = input
+        {
+            self.selection_bar.dragging = false;
+        }
         let raised = self.on_sidebar_heading(input);
         let input = raised.as_ref().unwrap_or(input);
         let file_drag = self.file_drag.take();
@@ -2546,6 +2635,22 @@ impl Window {
                 return out;
             }
         }
+        if let Some(out) = self.ask_input(replica, input, measure) {
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+            && let Some(mut out) = self.press_selection_bar(replica, *x as u16, *y)
+        {
+            self.lay_out();
+            self.clamp(replica);
+            out.extend(self.watch(replica));
+            return out;
+        }
         // The side pane's, after the question's and the palette's, before the editor's.
         if let Some(mut out) = self.side_input(replica, input, measure) {
             self.lay_out();
@@ -2775,6 +2880,13 @@ impl Window {
         {
             return self.key_command(replica, cellix_input::Command::CommandPalette);
         }
+        match input {
+            Input::Mouse { kind, x, y, .. } if self.drag_held(replica, *kind, *x, *y) => {
+                return Some(Vec::new());
+            }
+            Input::Key { key: Key::Esc, .. } if self.let_go_of_tab() => return Some(Vec::new()),
+            _ => {}
+        }
         let area = self.layout().side;
         if self.side.has(side::Panel::Comments)
             && !self.side.dragging
@@ -2858,10 +2970,14 @@ impl Window {
                         Some(Hit::ZoomSplit) => {
                             self.group_command(replica, cellix_input::Command::ZoomSplit)
                         }
+                        Some(Hit::AgentsHeader(press)) => {
+                            Some(self.press_agents_header(replica, press, measure))
+                        }
                         Some(Hit::Program(id)) => {
                             self.side.remember(&replica.shell.programs);
                             self.side.active = Some(id);
                             self.side.focused = true;
+                            self.side.held = Some((id, crate::tab_drag::Held::new(at)));
                             Some(Vec::new())
                         }
                         _ if over_body => {
@@ -3136,6 +3252,7 @@ impl Window {
                 | Command::CloseTab
                 | Command::Copy
                 | Command::AddComment
+                | Command::AskAgent
                 | Command::GoToLine
                 | Command::NextProblem
                 | Command::PreviousProblem
@@ -3430,7 +3547,7 @@ impl Window {
                 self.scrolling = None;
                 Vec::new()
             }
-            MouseKind::Left => match self.hit(at.0, at.1) {
+            MouseKind::Left => match self.hit_at(x, at.1) {
                 Some(Hit::Tab(id)) => {
                     self.pick(Some(id));
                     if self.count_press(at) == 2 {
@@ -3484,6 +3601,7 @@ impl Window {
                     | Hit::CloseProgram(_)
                     | Hit::StartIn(_)
                     | Hit::ZoomSplit
+                    | Hit::AgentsHeader(_)
                     | Hit::MoreTabs(_)
                     | Hit::Ports
                     | Hit::PortsClose
@@ -3500,10 +3618,11 @@ impl Window {
                 | None => Vec::new(),
             },
             MouseKind::Drag => {
-                if let Some(Hit::Text { pane, line, column }) = self.hit(at.0, at.1)
+                if let Some(Hit::Text { pane, line, column }) = self.hit_at(x, at.1)
                     && pane == self.focus
                 {
                     self.panes[pane].place((line, column), true);
+                    self.selection_bar.dragging = true;
                 }
                 Vec::new()
             }
@@ -3661,7 +3780,8 @@ impl Window {
     }
 
     fn cancel_file_drag(&mut self) {
-        if self.file_drag.take().is_some_and(|drag| drag.moved) {
+        let tab = self.let_go_of_tab();
+        if self.file_drag.take().is_some_and(|drag| drag.moved) || tab {
             self.said = Some("The window changed size: drag it again".into());
         }
     }

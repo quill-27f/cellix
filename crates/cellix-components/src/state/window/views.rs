@@ -362,18 +362,24 @@ impl Window {
                 || self.todos.shown
                 || self.project.shown)
         {
-            self.compass.sidebar = false;
-            self.source.shown = false;
-            self.outline.shown = false;
-            self.todos.shown = false;
-            self.project.shown = false;
-            self.project.panel.focus = None;
-            self.project.target = None;
+            self.show_files();
             self.side.focused = false;
-            self.tree_hidden = false;
             return Vec::new();
         }
         self.command(replica, command, measure).unwrap_or_default()
+    }
+
+    /// The tree in the sidebar, in place of the view there.
+    pub(super) fn show_files(&mut self) {
+        self.compass.sidebar = false;
+        self.source.shown = false;
+        self.outline.shown = false;
+        self.todos.shown = false;
+        self.project.shown = false;
+        self.project.panel.focus = None;
+        self.project.target = None;
+        self.tree_hidden = false;
+        self.sidebar_drawer = self.needs_drawer();
     }
 }
 

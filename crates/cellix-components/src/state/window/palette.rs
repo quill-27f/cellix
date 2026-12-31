@@ -193,6 +193,8 @@ pub struct Palette {
     pub settings: bool,
     pub setup: bool,
     wrap: bool,
+    /// Whether this window can show the Agents layout (`Window::layouts`).
+    agents_page: bool,
     /// The person's own layouts it lists, each with its number.
     pub(super) layouts: Vec<(String, usize)>,
     /// Whether the server sends Review's diff pages (1.49), so Review Changes is offered.
@@ -208,6 +210,7 @@ pub struct Palette {
     todo_picker: bool,
     pub(super) comments: bool,
     pub(super) add_comment: bool,
+    ask: bool,
     pub(super) remote: bool,
     pub(super) delivery: bool,
     pub(super) review_with: bool,
@@ -260,8 +263,11 @@ impl Palette {
             if on_layout(command) && !self.wrap {
                 return false;
             }
-            // The agents' own page isn't here yet, and an older server keeps no layouts.
-            if command == Command::Layout(2) || (command == Command::SaveLayout && !self.wrap) {
+            if command == Command::Layout(2) && !self.agents_page {
+                return false;
+            }
+            // An older server keeps no layouts.
+            if command == Command::SaveLayout && !self.wrap {
                 return false;
             }
             offered(command, self.settings, self.review, self.setup)
@@ -296,6 +302,7 @@ impl Palette {
                 || (self.comments && command == Command::ShowComments)
                 || (self.remote && command == Command::ReviewRemoteDoc)
                 || (self.add_comment && command == Command::AddComment)
+                || (self.ask && command == Command::AskAgent)
                 || (self.worktree && command == Command::NewWorktree)
                 || (self.review_with && command == Command::ReviewWith)
                 || (self.delivery && matches!(command, Command::CheckReview | Command::SendToAgent))
@@ -766,6 +773,7 @@ impl Window {
         self.palette.settings = replica.minor >= SETTINGS_MINOR;
         self.palette.setup = replica.minor >= cellix_wire::state::SETUP_SINCE;
         self.palette.wrap = replica.minor >= cellix_wire::state::WRAP_SINCE;
+        self.palette.agents_page = self.layouts(replica).any(|l| l.agents);
         self.palette.layouts = (self.layouts(replica))
             .filter(|l| l.index >= crate::splits::BUILTINS.len())
             .map(|l| (format!("Layout: {}", l.name), l.index))
@@ -779,6 +787,7 @@ impl Window {
         self.palette.comments = replica.minor >= cellix_wire::comments::SINCE;
         self.palette.remote = replica.minor >= cellix_wire::remote::SINCE;
         self.palette.add_comment = replica.minor >= cellix_wire::comments::ADD_SINCE;
+        self.palette.ask = replica.minor >= cellix_wire::ask::SINCE;
         self.palette.worktree = replica.minor >= cellix_wire::state::WORKTREE_SINCE;
         self.palette.review_with = replica.minor >= cellix_wire::state::REVIEW_WITH_SINCE;
         self.palette.delivery = replica.minor >= cellix_wire::comments::SEND_SINCE;
@@ -1198,6 +1207,9 @@ impl Window {
         if command == Command::ReviewRemoteDoc {
             self.ask_remote(replica);
             return Some(Vec::new());
+        }
+        if command == Command::AskAgent && replica.minor >= cellix_wire::ask::SINCE {
+            return Some(self.open_ask(replica));
         }
         if command == Command::AddComment {
             return Some(self.add_comment(replica));

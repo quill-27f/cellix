@@ -2385,3 +2385,195 @@ fn a_state_window_manages_its_layouts_and_an_older_one_gets_none() {
     let text = older.grid.text();
     assert!(text.contains("Update the server to save layouts"), "{text}");
 }
+
+/// A program's tab dragged to the foot of the pane opens a split there, back on the other
+/// group's strip joins it, and Esc or a release where it was leaves everything as it stood.
+#[test]
+fn a_state_window_drags_a_programs_tab_into_a_split_and_back() {
+    let (_dir, mut core) = two_files();
+    for name in ["Upper", "Lower"] {
+        core.app_mut()
+            .start_stand_in(name, &format!("echo {name} ready; cat"));
+    }
+    let mut client = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut client]);
+    let mouse = |client: &mut StateClient, kind, (x, y): (u16, u16)| {
+        client.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.5,
+            y: f32::from(y) + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    };
+    let tab = |client: &StateClient, name: &str| {
+        let programs = &client.state.replica.shell.programs;
+        let id = programs.iter().find(|p| p.label == name).unwrap().id;
+        let hit = cellix_components::state::window::Hit::Program(id);
+        (0..40u16)
+            .flat_map(|y| (0..150u16).map(move |x| (x, y)))
+            .find(|(x, y)| client.state.window.hit(*x, *y) == Some(hit))
+            .unwrap_or_else(|| panic!("no tab {name}: {}", client.grid.text()))
+    };
+    let both = |client: &StateClient| {
+        let text = client.grid.text();
+        text.contains("Upper ready") && text.contains("Lower ready")
+    };
+
+    // Let go of with Esc: nothing moves, and the release after it does nothing.
+    let from = tab(&client, "Lower");
+    let foot = (125, 37);
+    mouse(&mut client, MouseKind::Left, from);
+    mouse(&mut client, MouseKind::Drag, foot);
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Split Down"),
+        "{}",
+        client.grid.text()
+    );
+    client.key(Key::Esc, false);
+    mouse(&mut client, MouseKind::Up, foot);
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.grid.text().contains("Split Down"));
+    assert!(!both(&client), "{}", client.grid.text());
+
+    // Dropped at the foot it has the lower half.
+    mouse(&mut client, MouseKind::Left, from);
+    mouse(&mut client, MouseKind::Drag, foot);
+    mouse(&mut client, MouseKind::Up, foot);
+    settle_until(&mut core, &mut [&mut client], |c| both(c[0]));
+    let (upper, lower) = (tab(&client, "Upper"), tab(&client, "Lower"));
+    assert!(lower.1 > upper.1 + 10, "{}", client.grid.text());
+
+    // On the other's strip it joins it, and its own group closes.
+    mouse(&mut client, MouseKind::Left, lower);
+    mouse(&mut client, MouseKind::Drag, (upper.0 + 1, upper.1));
+    settle(&mut core, &mut [&mut client]);
+    assert!(
+        client.grid.text().contains("Move to Split"),
+        "{}",
+        client.grid.text()
+    );
+    mouse(&mut client, MouseKind::Up, (upper.0 + 1, upper.1));
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(tab(&client, "Lower").1, tab(&client, "Upper").1);
+    assert!(!both(&client), "{}", client.grid.text());
+    assert_eq!(core.app().state_shell().programs.len(), 2);
+}
+
+/// The Agents layout has the window but for its list's columns: the agents in a grid under a
+/// header that counts them, a helper behind in a strip. The header goes back to the file with
+/// the agents beside it, and a saved layout keeps that it was this one.
+#[test]
+fn a_state_window_lays_its_agents_out_under_their_own_header() {
+    use cellix_components::agents_page::Press;
+    use cellix_components::state::window::Hit;
+    use cellix_input::Command;
+    let (_dir, mut core) = two_files();
+    for name in ["First", "Second", "Helper"] {
+        core.app_mut()
+            .start_stand_in(name, &format!("echo {name} ready; cat"));
+    }
+    core.app_mut().dock_for_test().sessions[2].tabbed = false;
+    core.app_mut().dock_for_test().sessions[1].agent_session = Some("second-session".into());
+    // An agent is in the list once its hooks have said what it's doing.
+    core.app_mut()
+        .serve(cellix_agent::Request::Agent(cellix_agent::AgentEvent {
+            session: "second-session".into(),
+            agent: "Claude Code".into(),
+            state: cellix_agent::AgentState::Working,
+            detail: String::new(),
+            folder: String::new(),
+            pid: None,
+            transcript: String::new(),
+            name: String::new(),
+            prompt: String::new(),
+            by: None,
+        }));
+    let mut client = StateClient::attach(&mut core, (150, 40));
+    settle(&mut core, &mut [&mut client]);
+    client.state.window.foot.framed = true;
+    let place = |client: &StateClient, word: &str| {
+        let text = client.grid.text();
+        let (y, line) = (text.lines().enumerate())
+            .find(|(_, line)| line.contains(word))
+            .unwrap_or_else(|| panic!("no {word}: {text}"));
+        (line.split(word).next().unwrap().chars().count(), y)
+    };
+    let press = |client: &mut StateClient, press: Press| {
+        let at =
+            (0..150u16).find(|x| client.state.window.hit(*x, 0) == Some(Hit::AgentsHeader(press)));
+        let x = at.unwrap_or_else(|| panic!("no {press:?}: {}", client.grid.text()));
+        client.input(Input::Mouse {
+            kind: MouseKind::Left,
+            x: f32::from(x) + 0.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    };
+
+    run(&mut client, Command::CommandPalette);
+    client.input(Input::Text("Layout: Agents".into()));
+    client.key(Key::Enter, false);
+    settle_until(&mut core, &mut [&mut client], |c| {
+        let text = c[0].grid.text();
+        text.contains("First ready") && text.contains("Second ready")
+    });
+    assert!(client.state.window.agents_layout());
+    let rail = usize::from(client.state.window.agents_rail());
+    let text = client.grid.text();
+    assert!(text.contains("2 sessions · 1 helper"), "{text}");
+    assert!(!text.contains("Helper ready"), "{text}");
+    assert_eq!(text.matches("Start session").count(), 2, "{text}");
+    assert!(!text.contains("hidden while"), "{text}");
+    let (first, second) = (
+        place(&client, "First ready"),
+        place(&client, "Second ready"),
+    );
+    assert!(first.0 > rail && second.0 > first.0 + 40, "{text}");
+    assert_eq!(first.1, second.1, "{text}");
+    let blank = |line: &str| line.chars().take(rail).all(|c| c == ' ');
+    let above_foot = text.lines().take(38);
+    assert!(
+        above_foot.into_iter().all(blank),
+        "the list's columns: {text}"
+    );
+
+    // The list is told which agent has the keyboard, as its pane is pressed.
+    client.input(Input::Mouse {
+        kind: MouseKind::Left,
+        x: second.0 as f32 + 0.5,
+        y: second.1 as f32 + 0.5,
+        steps: 1,
+        mods: Default::default(),
+    });
+    let state = &client.state;
+    assert!(
+        state
+            .window
+            .agent_in_front(&state.replica, "second-session")
+    );
+
+    // Back to the file, with the agents beside it.
+    press(&mut client, Press::File);
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.state.window.agents_layout());
+    let text = client.grid.text();
+    assert!(
+        text.contains("First ready") && !text.contains("2 sessions"),
+        "{text}"
+    );
+
+    // Its menu is the header's too, and one with no room for a header stays as it was.
+    run(&mut client, Command::Layout(2));
+    settle(&mut core, &mut [&mut client]);
+    press(&mut client, Press::Layouts);
+    settle(&mut core, &mut [&mut client]);
+    assert!(client.grid.text().contains("the grid, as herdr"));
+    client.key(Key::Esc, false);
+    run(&mut client, Command::MaximizePane);
+    settle(&mut core, &mut [&mut client]);
+    assert!(!client.state.window.agents_layout());
+    assert!(!client.grid.text().contains("2 sessions"));
+}

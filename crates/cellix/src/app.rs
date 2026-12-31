@@ -2,8 +2,10 @@ mod presence;
 pub(crate) mod tasks;
 mod workflow;
 
+use cellix_components::selection::{CHIP_SIDE, SELECTION_CHIP, Serves};
 use cellix_components::support::{Client as UiClient, Feature, Support};
-use cellix_components::{dialog, layout_form, tabs};
+use cellix_components::tab_drag::{self, DROP_WASH};
+use cellix_components::{dialog, layout_form, selection, tabs};
 use cellix_wire::files::Open;
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
@@ -124,7 +126,9 @@ mod side;
 pub(crate) mod source_state;
 pub(crate) mod start;
 mod state;
+mod state_ask;
 pub(crate) use state::{Behalf, Over};
+pub(crate) use state_ask::StateAsk;
 pub(crate) mod state_surfaces;
 mod status_end;
 mod stopping;
@@ -183,26 +187,9 @@ const ASK_WIDTH: u16 = 6;
 /// What the two buttons by a suggestion on a page say, Review's words for the same thing.
 const REJECT: &str = "Reject";
 const ACCEPT: &str = "Accept";
-/// How the buttons by a selection on a page are drawn: lifted this far off the words they
-/// stand over, and this much of a row tall.
-const SELECTION_CHIP: (f32, f32) = (0.2, 0.96);
 /// How far Reject and Accept lean toward the suggestion they stand by, in rows.
 const CHANGE_CHIP_LEAN: f32 = 0.08;
 
-/// Which side of a bar what it's for is on: under it, as a selection's first line is under
-/// the buttons over it, or over it, as its last is over the buttons under it; or neither, where
-/// the bar stands past the rest of the block the line is in, a paragraph's other rows or a
-/// label over it, which it isn't for.
-#[derive(Clone, Copy)]
-enum Serves {
-    Under,
-    Over,
-    Between,
-}
-
-/// How far into its first column a button by a selection starts, so the gap from the one
-/// beside it is a quarter of a column.
-const CHIP_SIDE: f32 = 0.24;
 /// Rows kept over a suggestion Next goes up to: its chips' row and one of what's before it.
 const CHANGE_CONTEXT: usize = 2;
 /// The list an empty window shows, its width, the rows above it, and the height it needs.
@@ -411,22 +398,8 @@ const COMMAND_PADDING: f32 = 12.0;
 /// line it read as part of the views.
 const SIDEBAR_AIR: u16 = 1;
 pub(crate) const SIDEBAR_RAISE: f32 = cellix_components::tree::HEADING_RAISE;
-const CARD_TOP: f32 = 0.4;
-const CARD_BOTTOM: f32 = 0.1;
-/// The same on a row with room. A title's capitals stand 15 px into their row and a button
-/// 5 px short of its row's end, so the panel takes less of its first row than of its last
-/// and the two have the same air to its edge, about 22 px in a row of 50.
-const CARD_EDGE: (f32, f32) = (0.86, 0.67);
-/// As a percentage of a row, about 9 pixels.
-const CARD_RADIUS: u8 = 26;
-/// How far into its first column a card over the side pane starts, where there are pictures.
-/// The pane's sheet starts half way into the pane's first column, so a card a column in from
-/// the pane stood 6 px from the sheet's edge at its left and 15 at its right; half a column
-/// further in, it's a column from the edge on both sides. That column's left half is the
-/// pane's sheet, whatever stood there.
-pub(super) const PANE_CARD_LEAD: f32 = 0.5;
-/// Pixels a card's line and the blended pixel inside it take at its top and its foot.
-const CARD_LINE_INK: f32 = 2.0;
+pub(super) use cellix_components::ask::PANE_CARD_LEAD;
+use cellix_components::ask::{CARD_LINE_INK, CARD_RADIUS};
 /// Columns at the end of the pane's title that close it.
 const PANE_CLOSE_REACH: u16 = 3;
 /// A tooltip's height in rows, and the size of its text.
@@ -869,18 +842,11 @@ enum Landing {
 #[derive(Clone, Copy, Debug)]
 struct TabDrag {
     what: Dragged,
-    from: (u16, u16),
-    at: (u16, u16),
-    fine_x: f32,
-    moving: bool,
+    held: tab_drag::Held,
 }
 
-/// Columns a press on a tab moves before it's a drag.
-const DRAG_START: u16 = 2;
 /// The narrowest a pane may be split to.
 const LEAST_PANE: u16 = 20;
-/// The wash where something would land: the accent at about 14%.
-const DROP_WASH: u8 = 36;
 
 /// What the tooltip on the pane's maximize button says.
 const MAXIMIZE_TIP: &str = "Maximize or double-click the tab";
@@ -2850,6 +2816,7 @@ pub struct App {
     side_path: Option<std::ffi::OsString>,
     /// Each document's side conversation, kept with Cellix's own state for the project.
     side_kept: crate::ask::Conversations,
+    side_runs: state_ask::Runs,
     /// How long an answer may take.
     side_limit: std::time::Duration,
     /// Remote docs: those read, and the agent's reads and posts under way.
@@ -3121,6 +3088,7 @@ impl App {
             side: None,
             side_path: None,
             side_kept,
+            side_runs: Default::default(),
             side_limit: crate::ask::TIME_LIMIT,
             remote: remote::Remotes::default(),
             checks: checks::Checks::default(),
@@ -9792,129 +9760,10 @@ impl App {
 
     /// Where the buttons by a selection stand.
     fn selection_bar(&self) -> Option<(Rect, Rect)> {
-        self.selection_bar_at()
-            .map(|(comment, ask, _)| (comment, ask))
+        self.selection_bar_at().map(|bar| (bar.comment, bar.ask))
     }
 
-    /// The bar's height on these rows and the air it keeps, in rows and columns: `LINE_AIR`
-    /// where there are pixels, none on cells, where a row is the least anything moves.
-    fn bar_room(&self) -> (f32, (f32, f32)) {
-        let Some((wide, row)) = self
-            .view
-            .measure
-            .cell_pixels()
-            .filter(|_| !self.view.measure.in_cells())
-        else {
-            return (1.0, (0.0, 0.0));
-        };
-        let (wide, row) = (wide.max(1) as f32, row.max(1) as f32);
-        let line = row / self.view.measure.row_air().max(1.0);
-        let (_, tall) = cellix_render::stood(0, cellix_render::units(SELECTION_CHIP.1), row, line);
-        let air = measures::LINE_AIR;
-        (tall / row, (air / wide, air / row))
-    }
-
-    /// `SELECTION_BAR_AIR` in rows, where there are pixels; none on cells.
-    fn bar_air(&self) -> f32 {
-        (self.view.measure.cell_pixels())
-            .filter(|_| !self.view.measure.in_cells())
-            .map_or(0.0, |(_, row)| {
-                measures::SELECTION_BAR_AIR / row.max(1) as f32
-            })
-    }
-
-    /// Where a bar across `span` (columns) stands in its row, given what's drawn about that
-    /// row (`inks`, measured from its top): its top, in rows from the row's top, keeping
-    /// `LINE_AIR` from every word, line and selection it would stand over or under. None where
-    /// something is in its way. A bar for what `serves` it, on one side, stands
-    /// `SELECTION_BAR_AIR` from that, or in the middle of the gap where that would leave less
-    /// than `LINE_AIR` on the other side, reaching into the row by its own if it must
-    /// (`on_selection_bar` takes a click where it's painted). Any other stands as near its
-    /// row's middle as the air allows, leaning no further from it than `SELECTION_CHIP.0`.
-    fn bar_top(
-        &self,
-        inks: &[editor::Ink],
-        span: (f32, f32),
-        serves: Option<Serves>,
-    ) -> Option<f32> {
-        let (tall, (air_x, air_y)) = self.bar_room();
-        let middle = (1.0 - tall) / 2.0;
-        let (lean, near) = (SELECTION_CHIP.0, |ink: &&editor::Ink| {
-            ink.across.0 < span.1 + air_x && ink.across.1 > span.0 - air_x
-        });
-        // The nearest ink over the bar's place and under it.
-        let far = 1.0 + lean + air_y;
-        let (mut above, mut below) = (middle - far, middle + far + tall);
-        for ink in inks.iter().filter(near) {
-            // Something across the row's middle is in the bar's way.
-            if ink.down.0 < 0.5 && ink.down.1 > 0.5 {
-                return None;
-            }
-            if ink.down.1 <= 0.5 {
-                above = above.max(ink.down.1);
-            } else {
-                below = below.min(ink.down.0);
-            }
-        }
-        let (over, under) = (above + air_y, below - air_y - tall);
-        if over > under + 0.001 {
-            return None;
-        }
-        let top = match serves.filter(|_| air_y > 0.0) {
-            None => ((over + under) / 2.0).clamp(middle - lean, middle + lean),
-            Some(side) => {
-                // `SELECTION_BAR_AIR` from what it serves wherever that keeps `LINE_AIR` from
-                // what's on its other side; only where it doesn't, in the gap's middle. In the
-                // middle of any gap too small for 12 px both sides, it stood 9 px over its
-                // selection with 13 under a heading (50-comment-glance-open).
-                let centred = (above + below - tall) / 2.0;
-                let air = self.bar_air();
-                let wanted = match side {
-                    Serves::Under if below - air - tall >= over => below - air - tall,
-                    Serves::Over if above + air <= under => above + air,
-                    _ => centred,
-                };
-                // Some of it on its own row, whatever's asked.
-                wanted.clamp(0.2 - tall, 0.8)
-            }
-        };
-        Some(top.clamp(over, under.max(over)))
-    }
-
-    /// What's drawn about screen row `y` of an editor and the two rows either side of it, all
-    /// measured from row `y`'s top.
-    fn inks_near(&self, editor: &Editor, area: Rect, y: u16) -> Vec<editor::Ink> {
-        let mut all = editor.row_inks(area, y);
-        for near in [-2i32, -1, 1, 2] {
-            let Ok(row) = u16::try_from(i32::from(y) + near) else {
-                continue;
-            };
-            let inks = editor.row_inks(area, row);
-            all.extend(inks.into_iter().map(|ink| ink.lower(near as f32)));
-        }
-        // The text's own edges are lines too: the bar under the toolbar, the status bar.
-        let text = editor.text_bounds(area);
-        let edge = |at: f32| editor::Ink {
-            across: (f32::MIN, f32::MAX),
-            down: (at, at),
-        };
-        all.push(edge(f32::from(text.y) - f32::from(y)));
-        all.push(edge(f32::from(text.bottom()) - f32::from(y)));
-        all
-    }
-
-    /// Where the buttons by a selection on a page or in code stand, and how far they're lifted
-    /// in their row: one rule, as the final review of 0.11.0 asked (s1-*, 73, 108). They stand
-    /// in a row of their own over the first selected line, clear by `LINE_AIR` of words, lines
-    /// and the selection; over a block, a table or front matter or the paragraph the line is
-    /// in, that's above it. With no such row over it in view, its start scrolled out of view
-    /// or nothing but blocks over it, the same under the last selected line; failing both,
-    /// beside the end of that line, and then over it. Until then they stood on the row over
-    /// the first line whatever was there, lifted toward words over it, or under the last when
-    /// the first was out of view, on a table's lines or over their own selection. Where a label
-    /// of something else stands over the first line, a paper's "Abstract", they stand right
-    /// under the last line, or beside its end, before anywhere past what's in the way.
-    fn selection_bar_at(&self) -> Option<(Rect, Rect, (f32, f32))> {
+    fn selection_bar_at(&self) -> Option<selection::Bar> {
         let idle = self.nothing_over() && self.view.drag != Drag::Text;
         let plain = self.review.is_none() && self.settings_page.is_none();
         if !idle || !plain || self.dock.draft.is_some() || self.side_field_open() {
@@ -9938,153 +9787,22 @@ impl App {
             return None;
         }
         let (comment, ask) = self.selection_labels();
-        let (comment, ask) = (self.chip_width(&comment), self.chip_width(&ask));
-        let width = comment + ask;
-        // Within the text's column, as the words they're about are, or a widened table's.
-        let column = (editor.text_end_at(area, start)).min(area.right().saturating_sub(1));
-        let place = |x: f32| (x as u16).min(column.saturating_sub(width)).max(area.x);
-        let text = editor.text_bounds(area);
-        let first = editor.cell_of(area, start);
-        let last = editor.cell_of(area, end.saturating_sub(1).max(start));
-        // Their left edge at the selection's start, or the text column's with that out of
-        // view: at the caret's column they stood 123 px into the text (s1-page-drag-scroll).
-        // Painted from there, not from its cell, where they stood 4 to 9 px off it.
-        let wanted = first.map_or(f32::from(editor.text_start(area)), |(x, _)| x);
-        let left = place(wanted);
-        let along = if left == wanted as u16 {
-            wanted - f32::from(left) - CHIP_SIDE
-        } else {
-            0.0
-        };
-        let fits = |x: u16, y: u16, serves: Option<Serves>| {
-            let span = (f32::from(x), f32::from(x + width));
-            Some((
-                x,
-                y,
-                self.bar_top(&self.inks_near(editor, area, y), span, serves)?,
-            ))
-        };
-        // Past the rest of the block the line is in to the gap after it, and no further:
-        // past that gap, what stands there is something else (s1-page-shift-select-scrolled
-        // had them under the table after the selection's paragraph, 11 px over the next).
-        let span = (f32::from(left), f32::from(left + width));
-        let words_across = |row: u16| {
-            (editor.row_inks(area, row).iter()).any(|ink| {
-                ink.down.0 < 0.5
-                    && ink.down.1 > 0.5
-                    && ink.across.0 < span.1
-                    && ink.across.1 > span.0
-            })
-        };
-        // Past the rest of the block, they're for neither what's over them nor what's under,
-        // and stand in the middle of the gap: 12 px over what's past it, they read as its own.
-        // Next to it, `strict`, they stand in a gap right by its line or not at all.
-        let in_the_gap = |rows: &mut dyn Iterator<Item = u16>, serves: Serves, strict: bool| {
-            let (mut gap, mut past) = (false, false);
-            for row in rows {
-                if words_across(row) {
-                    if gap || strict {
-                        return None;
-                    }
-                    past = true;
-                    continue;
-                }
-                gap = true;
-                let serves = if past { Serves::Between } else { serves };
-                if let Some(found) = fits(left, row, Some(serves)) {
-                    return Some(found);
-                }
-            }
-            None
-        };
-        let over = || {
-            let (_, y) = first?;
-            in_the_gap(&mut (text.y..y).rev(), Serves::Under, false)
-        };
-        let under = || {
-            let (_, y) = last?;
-            in_the_gap(&mut (y + 1..text.bottom()), Serves::Over, false)
-        };
-        let right_under = || {
-            let (_, y) = last?;
-            in_the_gap(&mut (y + 1..text.bottom()), Serves::Over, true)
-        };
-        // Words of something else between the first line and the gap over it, a paper's
-        // "Abstract" over its first line: there they read as that's, 54 px from what they're
-        // for (0.12.0's release review, finding 10, s1-paper-shift-select).
-        let something_else_over = || {
-            let Some((_, y)) = first else {
-                return false;
-            };
-            ((text.y..y).rev())
-                .take_while(|row| words_across(*row))
-                .any(|row| editor.row_is_label(area, row))
-        };
-        // After the end of the last line's words, or of the block it's in.
-        let beside = || {
-            let (x, y) = last?;
-            let (_, (air, _)) = self.bar_room();
-            let inks = editor.row_inks(area, y);
-            let across = inks
-                .iter()
-                .filter(|ink| ink.down.0 < 1.0 && ink.down.1 > 0.0);
-            let end = across.map(|ink| ink.across.1).fold(x, f32::max);
-            let x = (end + air).ceil() as u16 + 1;
-            (x + width <= column).then(|| fits(x, y, None)).flatten()
-        };
-        // With the first line out of view and no room by the last, over the last, which
-        // keeps them by what's selected.
-        let over_last = || {
-            let (_, y) = last?;
-            in_the_gap(&mut (text.y..y).rev(), Serves::Under, false)
-        };
-        let (tall, _) = self.bar_room();
-        let lift = |top: f32| (1.0 - tall) / 2.0 - top;
-        let found = if something_else_over() {
-            // Under the last line, 12 px from it, as on a page with the page's end under it;
-            // with words right under that too, beside its end; and only then past what's in
-            // the way.
-            (right_under())
-                .or_else(beside)
-                .or_else(under)
-                .or_else(over)
-                .or_else(over_last)
-        } else {
-            over().or_else(under).or_else(beside).or_else(over_last)
-        };
-        let (x, y, lift) = match found {
-            Some((x, y, top)) => (x, y, lift(top)),
-            // Nowhere clear in view: over the first line in view, as before.
-            None => {
-                let (x, y) = first.or(last)?;
-                (place(x), y.saturating_sub(1).max(text.y), SELECTION_CHIP.0)
-            }
-        };
-        let along = if x == left { along } else { 0.0 };
-        Some((
-            Rect::new(x, y, comment, 1),
-            Rect::new(x + comment, y, ask, 1),
-            (lift, along),
-        ))
+        editor.selection_bar(
+            area,
+            selection::Labels {
+                comment,
+                ask: Some(ask),
+            },
+        )
     }
 
     /// What the two buttons by a file's selection say: what each does and, in brackets, the
     /// keys that do the same, as they're set now.
     fn selection_labels(&self) -> (String, String) {
         let keys = self.shortcuts();
-        let named = |name: &str, command: Command| {
-            let key = keys
-                .iter()
-                .find(|shortcut| shortcut.command == command)
-                .and_then(|shortcut| shortcut.keys.first());
-            match key {
-                Some(key) => format!("{name} ({key})"),
-                None => name.to_string(),
-            }
-        };
         (
-            named("Comment", Command::AddComment),
-            named(side::ASK, Command::AskAgent),
+            selection::label(&keys, "Comment", Command::AddComment),
+            selection::label(&keys, side::ASK, Command::AskAgent),
         )
     }
 
@@ -10130,7 +9848,10 @@ impl App {
                 (x, (y + 1).min(area.bottom().saturating_sub(1)))
             }
         };
-        let (reject, accept) = (self.chip_width(REJECT), self.chip_width(ACCEPT));
+        let (reject, accept) = (
+            self.chip_layout().chip_width(REJECT),
+            self.chip_layout().chip_width(ACCEPT),
+        );
         // Within the page's reading column, as the words they're about are, or a widened
         // table's.
         let end = (editor.text_end_at(area, change.start)).min(area.right().saturating_sub(1));
@@ -10210,18 +9931,6 @@ impl App {
             1 => format!("{done}. 1 suggestion left"),
             n => format!("{done}. {n} suggestions left"),
         });
-    }
-
-    /// The columns a button by a selection takes for its words: a column either side where
-    /// every letter is a cell, and the room every button has where they're measured.
-    fn chip_width(&self, label: &str) -> u16 {
-        if self.view.measure.in_cells() {
-            return label.chars().count() as u16 + 2;
-        }
-        let wide = self.view.measure.width(label, Font::default()) + measures::BUTTON_ROOM * 2.0;
-        // Its letters' room, and the column its edge takes, at the least, so no chip drops
-        // its last letter from the screen's text; the paint itself has the whole label.
-        (wide.ceil() as u16).max(label.chars().count() as u16 + 1)
     }
 
     /// The same buttons by what's selected in a terminal tab, where they cover none of its
@@ -10325,7 +10034,12 @@ impl App {
         };
         let lifted = |(x, row): (u16, u16)| {
             let span = (f32::from(x), f32::from(x) + width_cells);
-            Some((x, row, self.bar_top(&inks_near(row), span, serves(row))?))
+            Some((
+                x,
+                row,
+                self.chip_layout()
+                    .bar_top(&inks_near(row), span, serves(row))?,
+            ))
         };
         let above = from.1.checked_sub(1);
         let below = Some(to.1 + 1).filter(|row| *row < screen.h);
@@ -10334,7 +10048,7 @@ impl App {
             .flatten()
             .filter_map(|row| Some((clear(row)?, row)))
             .collect();
-        let (tall, _) = self.bar_room();
+        let (tall, _) = self.chip_layout().bar_room();
         let (x, row, lift) = match candidates.iter().copied().find_map(lifted) {
             Some((x, row, top)) => (x, row, (1.0 - tall) / 2.0 - top),
             None => {
@@ -10344,7 +10058,7 @@ impl App {
                     .unwrap_or((wanted, above.or(below).unwrap_or(to.1)));
                 // Over output with no room anywhere, still 12 px from the selection: in its
                 // row's middle it stood 6 px over it (108-terminal-ask).
-                let air = self.bar_air();
+                let air = self.chip_layout().bar_air();
                 let top = match serves(row) {
                     Some(Serves::Under) if air > 0.0 => 1.0 - air - tall,
                     Some(Serves::Over) if air > 0.0 => air,
@@ -10579,80 +10293,22 @@ impl App {
         lift: (f32, f32),
         (main, floating): (bool, bool),
     ) {
-        self.draw_chip_along(grid, chip, name, lift, (main, floating), 0.0);
+        self.chips()
+            .draw_chip_along(grid, chip, name, lift, (main, floating), 0.0);
     }
 
-    /// The same, painted `along` columns from where its cells put it.
-    fn draw_chip_along(
-        &self,
-        grid: &mut Grid,
-        chip: Rect,
-        name: &str,
-        (lift, height): (f32, f32),
-        (main, floating): (bool, bool),
-        along: f32,
-    ) {
-        const SIDE: f32 = CHIP_SIDE;
-        let theme = &self.view.theme;
-        let on_it = self.view.hover.is_some_and(|h| chip.contains(h.0, h.1));
-        let words = if main {
-            theme.button_text
-        } else {
-            theme.text.fg
-        };
-        // Painted, the cells under the label keep the ground they had, so a chip shorter
-        // than its row doesn't show a strip of its colour above or below it.
-        let inside = chip.x + 1 < grid.width() && chip.y < grid.height();
-        let ground = if inside {
-            grid.cell(chip.x + 1, chip.y).style.bg
-        } else {
-            theme.popup
-        };
-        let rest = if main { theme.button } else { theme.popup };
-        let fill = match (on_it, main) {
-            (false, _) => rest,
-            (true, true) => theme.quiet_button(theme.button),
-            (true, false) => theme.popup_hover,
-        };
-        let style = Style {
-            fg: words,
-            bold: self.view.measure.in_cells() && on_it,
-            painted: !self.view.measure.in_cells(),
-            bg: if self.view.measure.in_cells() {
-                fill
-            } else {
-                ground
+    fn chips(&self) -> selection::Chips<'_> {
+        selection::Chips {
+            look: cellix_components::look::Look {
+                theme: &self.view.theme,
+                measure: self.view.measure.as_ref(),
             },
-            ..theme.bar
-        };
-        if self.view.measure.in_cells() {
-            grid.fill(chip, style);
-        } else {
-            let edge = if main { fill } else { theme.popup_border };
-            let bounds = Bounds::cells(
-                chip.x as f32 + SIDE + along,
-                chip.y as f32 + (1.0 - height) / 2.0 - lift,
-                chip.w as f32 - SIDE * 2.0,
-                height,
-            );
-            if floating {
-                grid.popup(bounds, 20, fill, edge);
-            } else {
-                grid.panel(bounds, 20, Some(fill), Some(edge));
-            }
-            let font = Font::default();
-            let width = self.view.measure.width(name, font);
-            let x = chip.x as f32 + (chip.w as f32 - width) / 2.0 + along;
-            // Its ink in the chip's middle, as a button's words are, so the tail of "Agent"
-            // keeps off its edge and "Comment" doesn't stand high: at 0.04 of a row over the
-            // middle its capitals were 9 px under the chip's top and its baseline 12 over its
-            // foot.
-            let top = chip.y as f32 - lift;
-            let painted = grid.painted_so_far();
-            grid.text_run((x, top), chip.right() as f32, name, (words, false), font);
-            grid.centre_span_since(painted);
+            hover: self.view.hover,
         }
-        grid.put_str(chip.x + 1, chip.y, name, style, chip.right());
+    }
+
+    fn chip_layout(&self) -> selection::Layout<'_> {
+        selection::Layout(self.view.measure.as_ref())
     }
 
     /// Which view a PDF action is about: the document tab in front when it is a PDF, else
@@ -10803,7 +10459,8 @@ impl App {
         let page = picked.page.saturating_sub(1);
         let (x, y, width, height) = view.page_rect(page, screen_area)?;
         let (comment, ask) = self.pdf_labels();
-        let width_cells = self.chip_width(&comment) + self.chip_width(&ask);
+        let width_cells =
+            self.chip_layout().chip_width(&comment) + self.chip_layout().chip_width(&ask);
         let top = y + picked.bounds[1].clamp(0.0, 1.0) * height;
         let foot = y + picked.bounds[3].clamp(0.0, 1.0) * height;
         let start = x + picked.bounds[0].clamp(0.0, 1.0) * width;
@@ -10838,7 +10495,10 @@ impl App {
             .copied()
             .find(|(left, row, _)| view.row_clear(page, screen_area, *row, *left, width_cells))
             .unwrap_or((under, row_of(foot + 1.0), 0.0));
-        let (comment_wide, ask_wide) = (self.chip_width(&comment), self.chip_width(&ask));
+        let (comment_wide, ask_wide) = (
+            self.chip_layout().chip_width(&comment),
+            self.chip_layout().chip_width(&ask),
+        );
         Some((
             Rect::new(left, row, comment_wide, 1),
             Rect::new(left + comment_wide, row, ask_wide, 1),
@@ -11136,15 +10796,13 @@ impl App {
         if let Some((comment, ask, (lift, along))) = self.output_bar_at() {
             let lift = (lift, SELECTION_CHIP.1);
             let quiet = (false, false);
-            self.draw_chip_along(grid, comment, "Comment", lift, quiet, along);
-            self.draw_chip_along(grid, ask, side::ASK, lift, quiet, along);
+            self.chips()
+                .draw_chip_along(grid, comment, "Comment", lift, quiet, along);
+            self.chips()
+                .draw_chip_along(grid, ask, side::ASK, lift, quiet, along);
         }
-        if let Some((comment, ask, (lift, along))) = self.selection_bar_at() {
-            let (comment_says, ask_says) = self.selection_labels();
-            let lift = (lift, SELECTION_CHIP.1);
-            let quiet = (false, false);
-            self.draw_chip_along(grid, comment, &comment_says, lift, quiet, along);
-            self.draw_chip_along(grid, ask, &ask_says, lift, quiet, along);
+        if let Some(bar) = self.selection_bar_at() {
+            bar.draw(grid, self.chips());
         } else if let Some((chip, _)) = self.picture_comment() {
             self.draw_chip(grid, chip, "Comment");
         } else if let Some((_, reject, accept, (first, _))) = self.change_chips() {
@@ -11152,25 +10810,6 @@ impl App {
             self.draw_chip_as(grid, reject, REJECT, lift, (false, false));
             self.draw_chip_as(grid, accept, ACCEPT, lift, (true, false));
         }
-    }
-
-    /// Which of the buttons by a selection is at a place, as they're painted: across their
-    /// columns and within their height, lifted as they're drawn, `fine_y` saying where in a
-    /// row. Lifted, they reach into the row by theirs. A terminal that says only the row says
-    /// its middle, and there their own row takes the click wherever they stand in it. True
-    /// for Ask Agent.
-    fn on_selection_bar(&self, x: u16, fine_y: f32) -> Option<bool> {
-        let (comment, ask, (lift, _)) = self.selection_bar_at()?;
-        let (tall, _) = self.bar_room();
-        let middle = f32::from(comment.y) + 0.5 - lift;
-        let only_row = fine_y.fract() == 0.5 && fine_y.floor() == f32::from(comment.y);
-        if (fine_y - middle).abs() > tall / 2.0 && !only_row {
-            return None;
-        }
-        let across = |chip: Rect| x >= chip.x && x < chip.right();
-        across(comment)
-            .then_some(false)
-            .or_else(|| across(ask).then_some(true))
     }
 
     /// Takes a click on those buttons.
@@ -11220,9 +10859,9 @@ impl App {
             }
             return true;
         }
-        if self.selection_bar().is_some() {
-            if let Some(ask) = self.on_selection_bar(x, fine_y) {
-                if ask {
+        if let Some(bar) = self.selection_bar_at() {
+            if let Some(button) = bar.hit(x, fine_y) {
+                if button == Command::AskAgent {
                     self.ask_about_selection();
                 } else {
                     self.prompt_comment_at_cursor(false);
@@ -18054,40 +17693,11 @@ impl App {
     /// had theirs from the words' left edge with the answer first, the asking card the other
     /// way round (0.11.0's polish review).
     fn card_buttons_right(&self, area: Rect, labels: &[&str]) -> Vec<(String, u16)> {
-        let placed = self.card_buttons(0, labels);
-        let end = placed
-            .last()
-            .map_or(0, |(cells, x)| x + cells.chars().count() as u16);
-        let start = area.right().saturating_sub(2 + end).max(area.x + 2);
-        placed
-            .into_iter()
-            .map(|(cells, x)| (cells, x + start))
-            .collect()
+        self.ask_surface().card_buttons_right(area, labels)
     }
 
     fn linger_button_row(&self) -> u16 {
         self.linger_area().bottom().saturating_sub(2)
-    }
-
-    /// A card's buttons as (cells, x), from `x` along, each padded alike, which only a
-    /// measured width gives proportional text. Showing what'll be sent stands clear of the
-    /// quick questions by a wider gap, as the wrapping that fits them on a row counts.
-    fn card_buttons(&self, mut x: u16, labels: &[&str]) -> Vec<(String, u16)> {
-        labels
-            .iter()
-            .enumerate()
-            .map(|(i, label)| {
-                let cells = measures::button_cells(label, &*self.view.measure);
-                let at = x;
-                let gap = match labels.get(i + 1) {
-                    None => 0,
-                    Some(next) if *next == side::PREVIEW => BUTTON_GAP * 3,
-                    Some(_) => BUTTON_GAP,
-                };
-                x += cells.chars().count() as u16 + gap;
-                (cells, at)
-            })
-            .collect()
     }
 
     /// A card's panel, raised and rounded. It starts and ends inside its first and last rows,
@@ -18106,11 +17716,7 @@ impl App {
     /// is then 16 px from the pane's lines, and over the file its words stood 32 px in where
     /// over the pane they stood 24 (the release review of next). Nothing on cells.
     fn card_lead(&self, _area: Rect) -> f32 {
-        if self.view.measure.in_cells() {
-            0.0
-        } else {
-            PANE_CARD_LEAD
-        }
+        self.ask_surface().card_lead(_area)
     }
 
     /// How far right of their cells a card's buttons are painted, in columns, so the last ends
@@ -18119,8 +17725,7 @@ impl App {
     /// review of next), and from `CARD_INSET` alone they kept 22 px of ground where the words
     /// kept 24. Nothing on cells, where the words and the buttons are both two columns in.
     fn card_button_nudge(&self) -> f32 {
-        measures::columns(Self::card_room(), &*self.view.measure)
-            .map_or(0.0, |inset| (2.0 - inset).max(0.0))
+        self.ask_surface().card_button_nudge()
     }
 
     /// The pixels from a card's edge to what stands inside it, on every side: `CARD_INSET` of
@@ -18203,75 +17808,8 @@ impl App {
         area: Rect,
         (lead, last, drop): (f32, measures::DialogLast, f32),
     ) {
-        let theme = &self.view.theme;
-        let plain = self.view.measure.in_cells();
-        let lead = if plain { 0.0 } else { lead };
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let under = grid.painted_so_far();
-        let right = area.right().min(grid.width());
-        for y in area.y..area.bottom().min(grid.height()) {
-            let edge = y == area.y || y + 1 == area.bottom();
-            if plain || !edge {
-                grid.fill(Rect::new(area.x, y, area.w, 1), base);
-                if lead > 0.0 {
-                    // The sheet it's on, the pane's or the file's, whatever stood in that
-                    // column: a terminal's cursor there showed half of itself beside the card.
-                    let over_pane = self.dock_area() == Some(self.card_sheet(area));
-                    let sheet = if over_pane {
-                        theme.sidebar.bg
-                    } else {
-                        theme.text.bg
-                    };
-                    grid.fill(Rect::new(area.x, y, 1, 1), Style { bg: sheet, ..base });
-                    let left = Bounds::cells(f32::from(area.x), f32::from(y), lead, 1.0);
-                    grid.panel(left, 0, Some(sheet), None);
-                }
-                continue;
-            }
-            // Behind its rounded ends, the colour of whatever each cell stands on: a card in
-            // the corner can lie over the file, the side pane and the line between them. It's
-            // painted too, a stretch of one colour at a time, over any words painted there:
-            // a page's or a pane's would otherwise show their tops over the card.
-            let mut x = area.x;
-            while x < right {
-                let under = grid.cell(x, y).style.bg;
-                let mut end = x + 1;
-                while end < right && grid.cell(end, y).style.bg == under {
-                    end += 1;
-                }
-                grid.fill(Rect::new(x, y, end - x, 1), Style { bg: under, ..base });
-                let ground = Bounds::cells(f32::from(x), f32::from(y), f32::from(end - x), 1.0);
-                grid.panel(ground, 0, Some(under), None);
-                x = end;
-            }
-        }
-        // That ground lies over the sheets' edges, and the frame's column between them, on
-        // the two rows the card covers only part of. They're drawn again there, under it:
-        // a card across both sheets left a notch in them over and under itself.
-        if !plain {
-            for y in [area.y, area.bottom().saturating_sub(1)] {
-                let from = grid.painted_so_far();
-                self.draw_sheets(grid);
-                self.draw_sheet_edges(grid);
-                grid.keep_to_rows(from, y, y + 1);
-            }
-            // Its panel covers only part of those two rows and of its first column, and a
-            // picture under it shows whole past its line: an equation under the Ask card's
-            // foot lost 29 px of its first line (the release review of 0.12.0, q4).
-            grid.pictures_again_in(under, area);
-        }
-        let (top, foot) = self.card_ends(last, lead);
-        let bounds = Bounds::cells(
-            f32::from(area.x) + lead,
-            f32::from(area.y) + top + drop,
-            f32::from(area.w) - lead,
-            f32::from(area.h) - top - foot,
-        );
-        grid.popup(bounds, CARD_RADIUS, theme.popup, theme.popup_border);
+        self.ask_surface()
+            .draw_card_led(grid, area, (lead, last, drop));
     }
 
     /// How far into its first row a card's panel starts and how far short of its last row's
@@ -18281,36 +17819,14 @@ impl App {
     /// Moved to the nearest whole pixel where the cell's size is known, so the lines along its
     /// top and bottom are as sharp as its sides'.
     fn card_ends(&self, last: measures::DialogLast, lead: f32) -> (f32, f32) {
-        let parts = measures::card_parts(last, self.card_side(lead), self.view.measure.as_ref());
-        let (top, bottom) = match parts {
-            Some((_, top, bottom)) => (top, bottom),
-            None if measures::roomy(self.view.measure.as_ref()) => CARD_EDGE,
-            None => (CARD_TOP, CARD_BOTTOM),
-        };
-        match self.view.measure.cell_pixels() {
-            Some((_, tall)) if tall > 0 => {
-                let tall = tall as f32;
-                ((top * tall).round() / tall, (bottom * tall).round() / tall)
-            }
-            _ => (top, bottom),
-        }
-    }
-
-    /// The pixels a card keeps over its title's capitals and under its buttons, as measured
-    /// in from its line: `CARD_INSET`, and the line and the blended pixel inside it, which take
-    /// 2 px of what the panel's edge is placed by. From the words' 25.5 px at its side, the
-    /// stopped and logout cards measured 22 and 23, and from two columns the install card over
-    /// the file 29 (the release review of next).
-    fn card_side(&self, _lead: f32) -> f32 {
-        Self::card_room()
+        self.ask_surface().card_ends(last, lead)
     }
 
     /// How far a card's words are raised in their rows, so `last` stands `DIALOG_GAP` over its
     /// buttons where a row has room (`measures::card_parts`); nothing on the terminal's line,
     /// where an empty row parts them. The words and a command's box move together with it.
     fn card_lift(&self, last: measures::DialogLast, lead: f32) -> f32 {
-        let parts = measures::card_parts(last, self.card_side(lead), self.view.measure.as_ref());
-        parts.map_or(0.0, |(lift, ..)| lift)
+        self.ask_surface().card_lift(last, lead)
     }
 
     /// The rows a card leaves empty between its words and its buttons: one on the terminal's
@@ -18342,47 +17858,13 @@ impl App {
         (labels, filled): (&[&str], Option<usize>),
         waiting: &[usize],
     ) {
-        let theme = &self.view.theme;
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        // Painted right of their cells, so the last ends as far from the card's right edge as
-        // its words start from its left.
-        let nudge = self.card_button_nudge();
-        let from = grid.painted_so_far();
-        for (i, (cells, x)) in placed.iter().enumerate() {
-            // The answer, filled wherever it stands in its row: a card's purpose isn't always
-            // its rightmost button.
-            let wait = waiting.contains(&i);
-            let first = filled == Some(i) && !wait;
-            let width = cells.chars().count() as u16;
-            let (px, py) = self.view.pointer;
-            let at = (px - nudge, py - drop);
-            let hovered = !wait && self.view.hover.is_some() && on_large_button((*x, y), width, at);
-            // A quiet button stands a step further off what's behind it when pointed at, as
-            // every one that isn't the main one does.
-            let quiet = theme.quiet_button(theme.popup);
-            let fill = match (first, hovered) {
-                (true, _) => theme.button,
-                (false, true) => theme.quiet_button(quiet),
-                (false, false) => quiet,
-            };
-            let style = Style {
-                fg: if first {
-                    theme.button_text
-                } else if wait {
-                    theme.popup_dim
-                } else {
-                    theme.text.fg
-                },
-                bg: fill,
-                ..base
-            };
-            grid.large_button(*x, y, cells, labels[i], fill, style);
-        }
-        grid.nudge_since(from, nudge);
+        self.ask_surface().draw_card_buttons_waiting(
+            grid,
+            (y, drop),
+            placed,
+            (labels, filled),
+            waiting,
+        );
     }
 
     fn draw_linger(&self, grid: &mut Grid) {
@@ -20671,7 +20153,11 @@ impl App {
     /// let go of here, and said; an edge stays where it was brought. A selection stands as it
     /// is, without scrolling on, and its release ends it.
     pub(crate) fn let_go_of_drags(&mut self) {
-        let tab = self.view.tab_drag.take().is_some_and(|drag| drag.moving);
+        let tab = self
+            .view
+            .tab_drag
+            .take()
+            .is_some_and(|drag| drag.held.moving);
         let file = self.view.file_drag.take().is_some_and(|drag| drag.moved);
         let pages = self.cancel_drag();
         self.view.autoscroll = None;
@@ -20699,7 +20185,12 @@ impl App {
     /// Lets go of a press in the Preview, putting the pages back where they were. Returns
     /// whether there was one.
     fn cancel_drag(&mut self) -> bool {
-        if self.view.tab_drag.take().is_some_and(|drag| drag.moving) {
+        if self
+            .view
+            .tab_drag
+            .take()
+            .is_some_and(|drag| drag.held.moving)
+        {
             return true;
         }
         let bar = matches!(self.view.drag, Drag::PreviewBar(_));
@@ -33288,13 +32779,8 @@ impl App {
     }
 
     fn press_tab(&mut self, what: Dragged, x: u16, y: u16) {
-        self.view.tab_drag = Some(TabDrag {
-            what,
-            from: (x, y),
-            at: (x, y),
-            fine_x: f32::from(x),
-            moving: false,
-        });
+        let held = tab_drag::Held::new((x, y));
+        self.view.tab_drag = Some(TabDrag { what, held });
     }
 
     /// Follows a tab being dragged, and lands it when it's let go.
@@ -33302,12 +32788,10 @@ impl App {
         let Some(mut drag) = self.view.tab_drag.take() else {
             return;
         };
-        drag.at = (mouse.x, mouse.y);
-        drag.fine_x = mouse.fine_x;
-        drag.moving |= mouse.x.abs_diff(drag.from.0) >= DRAG_START || mouse.y != drag.from.1;
+        drag.held.follow((mouse.x, mouse.y), mouse.fine_x);
         if mouse.kind == MouseKind::Drag {
             self.view.tab_drag = Some(drag);
-        } else if drag.moving {
+        } else if drag.held.moving {
             let landing = self.landing(&drag);
             self.land(drag.what, landing);
         }
@@ -33328,7 +32812,7 @@ impl App {
 
     /// Where a dragged tab would land if it were let go now.
     fn landing(&self, drag: &TabDrag) -> Landing {
-        let (x, y) = drag.at;
+        let (x, y) = drag.held.at;
         let main = self.main_area();
         match drag.what {
             Dragged::Editor(editor) => {
@@ -33470,7 +32954,7 @@ impl App {
 
     /// Where a dragged tab would land, and the tab under the pointer.
     fn draw_tab_drag(&self, grid: &mut Grid) {
-        let Some(drag) = self.view.tab_drag.filter(|d| d.moving) else {
+        let Some(drag) = self.view.tab_drag.filter(|d| d.held.moving) else {
             return;
         };
         let theme = &self.view.theme;
@@ -33530,7 +33014,7 @@ impl App {
             Landing::PaneTabs(_) => {
                 if let Some(area) = self.dock_area() {
                     let views = matches!(drag.what, Dragged::View(_));
-                    let (_, x) = self.dock.slot(self.title_of(area), drag.at.0, views);
+                    let (_, x) = self.dock.slot(self.title_of(area), drag.held.at.0, views);
                     self.insertion_bar(grid, f32::from(x), area.y);
                 }
             }
@@ -33583,34 +33067,11 @@ impl App {
                 (icon, session.map(Session::label).unwrap_or_default())
             }
         };
-        let font = Font::default();
-        let wide = self.view.measure.width(&name, font) + 4.5;
-        // Below and right of the pointer, so what it's aiming at stays in sight.
-        let left = (drag.fine_x + 0.7).min(f32::from(self.view.size.0) - wide - 0.5);
-        let top = f32::from(drag.at.1) + 1.0;
-        let top = top.min(f32::from(self.view.size.1) - 2.4);
-        if self.view.measure.in_cells() {
-            let style = theme.tab_active;
-            let label = format!(" {name} ");
-            grid.put_str(
-                left as u16,
-                top.round() as u16,
-                &label,
-                style,
-                self.view.size.0,
-            );
-            return;
-        }
-        let bounds = Bounds::cells(left, top, wide, 1.0);
-        grid.popup(bounds, 26, theme.tint, theme.popup_border);
-        let icon_bounds = Bounds::cells(left + 0.8, top + 0.13, 2.0, 0.74);
-        grid.paint.push(cellix_render::Paint::Icon {
-            bounds: icon_bounds,
-            icon,
-            color: theme.text.fg,
-        });
-        let colour = (theme.text.fg, false);
-        grid.text_run((left + 3.0, top), left + wide, &name, colour, font);
+        let look = cellix_components::look::Look {
+            theme,
+            measure: &*self.view.measure,
+        };
+        tab_drag::draw_held(grid, look, &drag.held, (icon, &name), self.view.size);
     }
 
     /// The thin accent bar between tabs where a dragged one would go.
@@ -36422,7 +35883,7 @@ impl App {
         let landing = self
             .view
             .tab_drag
-            .filter(|d| d.moving)
+            .filter(|d| d.held.moving)
             .map(|d| self.landing_said(&d));
         self.view.status_browser.set(None);
         // Why an answer was refused comes before what the browser says.
@@ -38671,7 +38132,7 @@ mod agent_tab_tests;
 #[cfg(test)]
 mod agents_list_tests;
 #[cfg(test)]
-mod ask_tests;
+pub(crate) mod ask_tests;
 #[cfg(test)]
 mod attend_tests;
 #[cfg(test)]

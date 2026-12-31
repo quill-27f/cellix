@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1352 if CELLS else 1376
+SCENES_IN_ALL = 1363 if CELLS else 1387
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -1684,7 +1684,7 @@ pub struct Full;
                                       ["until", "Check the name"], ["until", "before eight"]], "148x44", DARK),
         ("50-state-delete", deleting, "148x44", DARK),
         ("50-state-delete-compact", [*cards, ["click", *ON("What time")], ["until", "Resolve"],
-                                      ["click", *ON("Resolve", 32)], ["until", "Delete"],
+                                      ["click", *(ON("⋯", 0) if CELLS else ON("Resolve", 32))], ["until", "Delete"],
                                       ["click", *ON("Delete")], ["until", "Delete comment #1?"]], "64x34", DARK),
         ("50-state-delete-light", deleting, "148x44", "eff1f5"),
         ("50-state-delete-cancel", [*deleting, ["keys", "\r"], ["gone", "Delete comment #1?"], ["until", "What time"]], "148x44", DARK),
@@ -3466,6 +3466,8 @@ def ask_scenes(scratch):
     long = [*field, ["keys", long_question], ["wait", 0.6]]
     scenes = [
         ("q1-ask-field", field, tools, {}),
+        ("q1-ask-preview", [*field, ["click", *ON("Preview")], ["until", "What Ask will send"],
+                            ["wait", 0.4]], tools, {}),
         ("q1-ask-field-long", long, tools, {}),
         ("q1-ask-field-light", field, tools, {"background": "eff1f5"}),
         ("q2-ask-streaming", [*asked, ["until", "Softmax turns"], ["wait", 0.8]], slow, {}),
@@ -3636,17 +3638,17 @@ def remote_scenes(scratch):
         ("r1-state-remote-page-light", read_it, "ok", None),
         ("r1-state-remote-narrow", [["until", "Sync"], ["wait", 0.6]], "ok", {"is": "draft"}),
         ("r1-state-remote-compact", [["until", "Queue service"], ["wait", 0.6]], "ok", {"is": "draft"}),
-        ("r1-state-remote-menu", [*read_it, ["click", *ON("…", 0)], ["until", "Read Through Another"], ["wait", 0.6]], "ok", None),
+        ("r1-state-remote-menu", [*read_it, ["click", *ON("⋯" if CELLS else "…", 0)], ["until", "Read Through Another"], ["wait", 0.6]], "ok", None),
         ("r1-state-remote-sync", [*read_it, ["click", *ON("Sync")], ["until", "Synced:"]], "ok", None),
         ("r1-remote-closed", [*comments, ["keys", "\x17"], ["until", "unsent comment"],
                               ["until", "Open a file to add a comment."], ["wait", 0.4]], "ok", {"is": "draft"}),
         ("r1-state-remote-closed", [*comments, ["keys", "\x17"], ["until", "unsent comment"], ["wait", 0.4]], "ok", {"is": "draft"}),
         ("r1-state-remote-confirm", [*comments, ["click", *ON("Post All Drafts")],
                                       ["until", "Post 1 comment"], ["wait", 0.6]], "ok", {"is": "draft"}),
-        ("r1-state-remote-end", [*read_it, ["click", *ON("…", 0)], ["until", "End Review"],
+        ("r1-state-remote-end", [*read_it, ["click", *ON("⋯" if CELLS else "…", 0)], ["until", "End Review"],
                                   ["click", *ON("End Review")], ["until", "End this review?"], ["wait", 0.6]],
                                  "ok", None),
-        ("r1-state-remote-end-drafts", [*comments, ["click", *ON("…", 0)], ["until", "End Review"],
+        ("r1-state-remote-end-drafts", [*comments, ["click", *ON("⋯" if CELLS else "…", 0)], ["until", "End Review"],
                                         ["click", *ON("End Review")], ["until", "End this review?"], ["wait", 0.6]],
                                        "ok", {"is": "draft"}),
         ("r1-state-remote-draft", comments, "ok", {"is": "draft"}),
@@ -7082,6 +7084,12 @@ with scene_home.tour_root(binary) as made:
     ]:
         shoot(name, source, WRITING, expect="Show Page", **extra)
     shoot("75-data", [], os.path.join(samples, "data.csv"), **light)
+    # The same action by a code word, a paragraph and a number in a sheet.
+    for kind, file, word in (("code", CODE_FILE, "Self {"), ("page", WRITING, "Second"),
+                             ("sheet", os.path.join(samples, "data.csv"), "94.8")):
+        shoot("75-selection-" + kind, [["until", word], ["double", *ON(word, 1)],
+                                      ["until", "Comment (Alt+C)"]], file,
+              expect="Comment (Alt+C)", **light)
     shoot("75-data-menu", [["until", "94.8"], ["right", *ON("94.8")],
                            ["until", "Delete Row"]], os.path.join(samples, "data.csv"),
           expect="Insert Row Below", **light)
@@ -7224,6 +7232,8 @@ with scene_home.tour_root(binary) as made:
     layout_scene("246-state-layout-code", pair, size="180x48", state=True)
     layout_scene("248-state-layout-light", pair, size="180x48", background="eff1f5", state=True)
     layout_scene("249-state-layout-narrow", pair, size="88x34", state=True)
+    layout_scene("245-state-layout-drop", [*two_shells, ["press", ["Terminal"]], ["hold", 130, 35],
+                                           ["until", "Split Down"], ["wait", 0.4]], size="160x44", state=True)
     layout_scene("247-state-layout-menu", [*pair, ["click", ["View", 1] if CELLS else ["▥", 0]],
                                            ["until", "LAYOUTS"]], size="160x44", state=True)
     layout_scene("251-state-layout-save", [*pair, *command("Save Current Layout"), ["keys", "Review day"],
@@ -7233,6 +7243,13 @@ with scene_home.tour_root(binary) as made:
                                     ["until", "WORKSPACES"], ["until", "Changes"],
                                     ["move", ["▥", 0]], ["wait", 0.4]],
               CODE_FILE, size="190x44", env=in_shell(cache), expect="queue.")
+    grid = [*two_shells, *command("Layout: Agents"), ["until", "WORKSPACES"], ["until", "main ●"],
+            ["wait", 0.6]]
+    for name, extra in (("256-layout-agents", {"size": "180x48"}),
+                        ("256-layout-agents-light", {"size": "180x48", "background": "eff1f5"}),
+                        ("256-layout-agents-narrow", {"size": "96x40"})):
+        for state in (False, True):
+            layout_scene(name.replace("256-", "256-state-") if state else name, grid, state=state, **extra)
     for name, light in (("255-layout-empty-pane", {}), ("255-layout-empty-pane-light", {"background": "eff1f5"})):
         with tempfile.TemporaryDirectory(prefix="cx") as cache:
             shoot(name, [*two_shells, *command("Layout: Agents"),

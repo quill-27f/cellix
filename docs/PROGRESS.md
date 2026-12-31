@@ -11998,3 +11998,62 @@ Nine scenes per tier and route were reviewed, including a press that must show t
 ## 2026-12-31 · A stale Add Comment on a page (#486)
 
 After the target changed, the page menu refused Add Comment but said the page had changed. It now gives the file menu’s exact words about the selection. Other page actions keep their message. The unchanged the_state_file_menu_keeps_a_selection_and_rejects_a_changed_target and both focused page menu checks passed.
+
+## 2026-12-31 · A program's tab is dragged into a split in a window drawn from data (#134)
+
+- Its tab at the foot or the right of a group cuts a new one there, and on another group joins it. Esc, a
+  release where it was, or a window that changes size leaves everything as it stood.
+- When a press is a drag, where it lands and how both are drawn is one piece of code for both routes
+  (`tab_drag`). Pictures of the two match in pixels, and in cells.
+- Left: frames also name the landing at the foot of the window; moving a tab along one strip, and the files'
+  tabs, aren't dragged in a state window yet.
+- Cell scenes of a remote review's and a small card's menu pressed "…" or a set distance from a word. On cells
+  the button is "⋯", and they press that.
+## 2026-12-31 · Comment beside selected words (#504)
+
+Both routes place, draw and hit the buttons in cellix-components. Frames keep Comment and Ask. State offers Comment alone, using the existing draft and submission path. Ask still needs a private question and answer on the wire, recorded on #504. No wire or baseline changes.
+
+The window checks the presented pane, document, revision and byte range again on press. Source uses the painted rows, including tabs and wrapping. Held pages and sheets use the frame editor’s layout. Four StateClient tests cover code, Markdown, CSV, TSV, private drafts and a redraw still waiting for its turn on screen.
+
+A paired picture of a Markdown table showed the bar 17 px to the left of the frame’s. Both cells looked selected, but the start and end of the quote were a character early. The window had used the last hover or the left edge of the column. A press and a drag now use their own points within a column on a measured page.
+
+On cells the light theme now uses the same tinted fill as the frame bar, including both margins. Reviewed 20 pictures on both tiers. The Comment button matches the frame in all four paired scenes. On pixels the whole Markdown page in 75-selection-page is 114 px farther right on state, which has no minimap.
+
+Air still flags the page, away from the bar. In 75-selection-page both routes have 7 px under Example on cells and, on pixels, 2 px beside Second and two 0 px marks in the inline styles. Frames also have a mark on the other side of Second, four along the minimap in that scene, one each at the right in 75-selection-code, 73-selection-bar and s1-page-shift-select, and the same Example mark in cells-s1-page-shift-select. No marks accepted.
+
+The unchanged data_takes_comments_the_same_way passed on state and frames. All 581 tests matching state_ in the cellix library and 41 more focused checks passed. The full suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88). Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.
+
+## 2026-12-31 · The Agents layout in a window drawn from data (#134)
+
+- The agents stand in a grid under their own header, right of the list the Workspaces layer draws. Both routes
+  draw and press the header by one piece of code (`agents_page`), which also has the panes' place, their air
+  and when they stack.
+- A window's own layout says whether the list shows, how wide it is and which agent is in front, not its
+  server's facts, which are a frame's.
+- 1.107 says which programs are helpers and which agent each is: a helper is counted in the header and stands
+  behind the last agent's tab, never in a pane of its own.
+- It's in the layout button's menu and the palette, and a saved layout keeps that it was this one.
+- The dot beside a workspace's branch uses the window's own count of changed files: the server's list is only
+  read for Source Control. Six pairs of pictures match but for the foot's file facts, left with the rest of the foot.
+- Left: Desktop has nothing to draw the list beside a state window, so the layout isn't offered there.
+## 2026-12-31 · Ask beside selected words (#504, A)
+
+Both routes draw and hit one Ask card. Wire 1.107 adds private turns, including Stop. The host checks a new selection, runs the same read-only side question as frames, and keeps the conversation in asks.json. Windows working on the same document never borrow a running conversation. Editing while a question runs leaves it and its follow-ups alone. A slow reader catches up in bounded pieces. The design and limits are in DESIGN.md.
+
+Ask now stands beside Comment. The state selection test that expected Comment alone now checks both buttons, with its no-Ask case on 1.106 in state_ask_is_absent_before_107. The tour waits for Follow Up on state until Make a Comment lands. Still to come are that button, Preview and asking in a copy of the working conversation. Terminal output and PDF questions, including Keep in Notes on PDFs, remain on #504.
+
+The shared Ask App test passed on both routes with a fake CLI. All 700 Cellix library checks selected by state_ and the focused Ask and selection filters passed. The full component (479), document (134) and wire (88) suites and five-crate Clippy passed. Full verification belongs to the merge.
+
+Reviewed 15 paired scenes per tier in target/tour-ask-{frame,state}-{cells,pixels}. Pixel air is clear on state. Frames have the known 1 px beside the minimap in 75-selection-code. On cells both routes flag the same 4 px by the formula beside the card in the light q1, q3 and q6 scenes. In narrow q6 frames flag 7 px after Dismiss. State currently has one fewer button there and flags the 6 px below Copy and Follow Up. It also flags the same 6 px below Stop in q2, the descender in a single cell as on Copy. No marks accepted.
+
+## 2026-12-31 · Preview, ask in a copy and Make a Comment (#504, B)
+
+Preview uses the same rows on both routes and works before the host answers. The host offers a copy by request number, holds the session id itself, and checks the working conversation again before forking. Follow Up uses the copy. A CLI that finishes without naming a session would have made the next question mark the old range in new text. If that first prompt would need rebuilding on changed text the window now keeps the words and says the selection changed. A follow-up in an available session still works after an edit.
+
+Make a Comment names a completed turn on this link. The host checks the original file and revision, records its own question and reply through the frame code and consumes the turn. Only that window opens Comments. The 1.107 golden includes the offer, fork request and comment exchange. Keep in Notes belongs to PDF Ask, still outstanding along with terminal output.
+
+The drag test in A checked a substring, so insertion beside the old words could pass. B handles dragging across the field and the test checks the end of the question too. The new copy test first selected the same word twice in quick succession, extending a double-click selection. Its preliminary check now uses a different word and the exact quote is still required.
+
+Both shared App checks passed on state and frames. All 42 focused tests and all 705 Cellix library tests selected by state_ and the Ask and selection filters passed. The full component (479), document (134) and wire (88) suites and five-crate Clippy passed. Only fake CLIs ran. Full verification belongs to the merge.
+
+Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both routes again wait for Make a Comment in the tour. Added q1-ask-preview. On pixels both routes flag the same two 1 px marks at the selected word and 0 px at the partly covered formula under Preview. Frames also flag the 1 px at the minimap in 75-selection-code. On cells both routes flag the same three 4 px light-theme formula edges in q1, q3 and q6, 7 px after Dismiss in narrow q6, and the 4 and 2 px formula edges beside Preview. Frames add 7 px under the selected line in Preview. State adds the 6 px descender below Stop at 1951,593 to 1957,593 in q2-ask-streaming. No baseline changes.

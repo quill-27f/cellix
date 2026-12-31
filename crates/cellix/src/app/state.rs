@@ -412,8 +412,11 @@ impl App {
     fn state_programs(&self) -> Vec<ProgramTab> {
         let sessions = &self.dock.sessions;
         let names = crate::dock::names_of(sessions);
-        (sessions.iter().zip(names))
-            .map(|(session, (label, whole))| ProgramTab {
+        let mut agents: HashMap<usize, String> = (self.agent_rows().into_iter())
+            .filter_map(|row| Some((self.agent_tab(&row.session)?, row.session)))
+            .collect();
+        (sessions.iter().zip(names).enumerate())
+            .map(|(at, (session, (label, whole)))| ProgramTab {
                 id: session.object,
                 label,
                 whole,
@@ -434,6 +437,8 @@ impl App {
                     crate::dock::TabMark::Failed => Mark::Failed,
                 }),
                 acp: session.acp.is_some(),
+                helper: !session.tabbed,
+                session: agents.remove(&at),
             })
             .collect()
     }

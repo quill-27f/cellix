@@ -673,6 +673,7 @@ pub type QuickPick = (u64, ObjectId, Option<(u32, u32)>);
 /// What a batch changed, for the window to redraw and to watch again.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Applied {
+    pub answers: Vec<cellix_wire::ask::Answer>,
     pub figures: Option<cellix_wire::figures::Shown>,
     pub seq: u64,
     /// It was a snapshot: every page in it starts again.
@@ -1402,6 +1403,7 @@ impl Replica {
                 Change::Definition { serial, result } => {
                     applied.definition = Some((serial, result))
                 }
+                Change::Ask(answer) => applied.answers.push(answer),
                 Change::Opened { id, line } => applied.opened = Some((id, line)),
                 Change::Brought { id, line } => applied.brought = Some((id, line)),
                 Change::Launched { id, serial } => {

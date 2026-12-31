@@ -818,14 +818,21 @@ impl Space {
     pub fn agents_rail(&self) -> u16 {
         match self {
             Self::Local(app) => app.agents_rail(),
-            Self::Remote(remote) => remote.facts.agents_rail,
+            Self::Remote(remote) => remote
+                .of_state(|state| state.window.agents_rail())
+                .unwrap_or(remote.facts.agents_rail),
         }
     }
 
     pub fn agents_layout(&self) -> bool {
         match self {
             Self::Local(app) => app.agents_layout(),
-            Self::Remote(remote) => remote.notice.is_none() && remote.facts.agents_layout,
+            Self::Remote(remote) => {
+                remote.notice.is_none()
+                    && remote
+                        .of_state(|state| state.window.agents_layout())
+                        .unwrap_or(remote.facts.agents_layout)
+            }
         }
     }
 
@@ -839,7 +846,9 @@ impl Space {
     pub fn layout_session_active(&self, id: &str) -> bool {
         match self {
             Self::Local(app) => app.layout_session_active(id),
-            Self::Remote(remote) => remote.facts.layout_session.as_deref() == Some(id),
+            Self::Remote(remote) => remote
+                .of_state(|state| state.window.agent_in_front(&state.replica, id))
+                .unwrap_or_else(|| remote.facts.layout_session.as_deref() == Some(id)),
         }
     }
 
@@ -849,7 +858,11 @@ impl Space {
             Self::Local(app) => app.layout_branch(),
             Self::Remote(remote) => (
                 remote.summary.branch.as_deref().unwrap_or_default(),
-                remote.summary.changes,
+                // The summary's is what Source Control last read; a state window has the count
+                // its header shows.
+                remote
+                    .of_state(|state| state.replica.shell.changed_files > 0)
+                    .unwrap_or(remote.summary.changes),
             ),
         }
     }
@@ -1960,6 +1973,13 @@ impl Remote {
                 let _ = self.conn.send(&msg);
             }
         }
+    }
+
+    /// What the window drawn from data says of itself, where that's what is drawn: its
+    /// server's facts are a frame's.
+    fn of_state<T>(&self, ask: impl FnOnce(&state::Client) -> T) -> Option<T> {
+        let state = self.state.borrow();
+        state.as_ref().filter(|s| s.started()).map(ask)
     }
 
     /// Whether the window draws from the workspace's data.
