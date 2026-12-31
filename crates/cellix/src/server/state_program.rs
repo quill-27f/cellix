@@ -75,6 +75,7 @@ fn program_head(app: &App, session: &crate::dock::Session, minor: u16) -> Head {
     let mut head = session.program_head();
     if minor >= cellix_wire::state::REVIVE_SINCE {
         head.stopped = app.stopped_words(session).map(Box::new);
+        head.asking = app.asking_words(session);
     }
     if minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
         && let Some(tab) = &session.acp

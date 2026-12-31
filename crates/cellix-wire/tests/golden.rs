@@ -707,6 +707,7 @@ fn golden_program() -> Vec<Either> {
             buttons: vec!["Resume".into(), "Close".into()],
             asks: true,
         })),
+        asking: Some("Codex is asking: Which port?".into()),
     };
     let line = |at, text: &str| Line {
         at,

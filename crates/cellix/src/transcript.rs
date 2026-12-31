@@ -23,8 +23,7 @@ const SHOWN_LINES: usize = 12;
 /// What an agent's window is taken to be when its log doesn't say.
 const WINDOW: u64 = 200_000;
 /// From here the tab warns that the agent will soon compact, and from `FULL` that it's about to.
-pub const WARN: u8 = 80;
-pub const FULL: u8 = 95;
+pub use cellix_components::pane_tabs::{CONTEXT_FULL as FULL, CONTEXT_WARN as WARN};
 /// How much of a long prompt or input a step's one line keeps.
 const SUMMARY: usize = 80;
 

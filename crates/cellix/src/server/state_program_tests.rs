@@ -1861,7 +1861,7 @@ fn a_state_acp_card_covered_by_a_tip_or_the_palette_grants_nothing_until_seen_ag
         point(&mut client, (x, tabs.y));
         settle(&mut core, &mut [&mut client]);
         seen += &format!("\n--- {h} rows, card {rows:?}\n{}", client.grid.text());
-        row_of(&client, "Maximize pane").is_some_and(|tip| rows.contains(&tip))
+        row_of(&client, "Maximize or").is_some_and(|tip| rows.contains(&tip))
     });
     assert!(
         found.is_some(),
@@ -2273,7 +2273,7 @@ fn a_state_window_saves_a_layout_and_another_opens_it_with_its_sessions() {
     settle(&mut core, &mut [&mut first, &mut second]);
 
     // From the button at the top right.
-    let button = cellix_components::state::window::Hit::Corner(3);
+    let button = cellix_components::state::window::Hit::Corner(4);
     let x = (0..170u16)
         .find(|x| first.state.window.hit(*x, 0) == Some(button))
         .expect("the layout button");
@@ -2630,34 +2630,99 @@ fn press_on(core: &mut Core, client: &mut StateClient, words: &str) {
     settle(core, &mut [client]);
 }
 
-/// Presses the tab of `id`, turning the strip until it's in view.
-#[cfg(unix)]
+/// Presses the tab of `id`, which is in the row however narrow the pane is.
 fn go_to(core: &mut Core, client: &mut StateClient, id: cellix_wire::state::ObjectId) {
-    let tab = Some(cellix_components::state::window::Hit::Program(id));
     client.state.window.side.open = true;
     settle(core, &mut [client]);
-    for _ in 0..8 {
-        let side = client.state.window.layout().side.expect("the side pane");
-        let cell = (side.tabs.x..side.tabs.right()).find(|x| client.state.window.hit(*x, 0) == tab);
-        for kind in match cell {
-            Some(_) => vec![MouseKind::Left, MouseKind::Up],
-            None => vec![MouseKind::ScrollDown],
-        } {
-            client.input(Input::Mouse {
-                kind,
-                x: f32::from(cell.unwrap_or(side.tabs.x + 2)) + 1.5,
-                y: 0.5,
-                steps: 1,
-                mods: Default::default(),
-            });
-        }
-        settle(core, &mut [client]);
-        client.draw();
-        if cell.is_some() {
-            return;
-        }
+    client.draw();
+    let tab = cellix_components::state::window::Hit::Program(id);
+    press_at(core, client, tab);
+}
+
+/// Presses the first place on the window's top row that acts as `hit`.
+fn press_at(core: &mut Core, client: &mut StateClient, hit: cellix_components::state::window::Hit) {
+    let x = (0..client.grid.width())
+        .find(|x| client.state.window.hit(*x, 0) == Some(hit))
+        .unwrap_or_else(|| panic!("no {hit:?}:\n{}", client.grid.text()));
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            x: f32::from(x) + 0.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
     }
-    panic!("never in view:\n{}", client.grid.text());
+    settle(core, &mut [client]);
+    client.draw();
+}
+
+/// The side pane's row is the frame's, column for column, at every width: its tabs cut short
+/// together, the + and Maximize after them, the icons and the button that hides the pane.
+#[test]
+fn the_side_panes_row_is_the_same_on_frames_and_on_state() {
+    let (_dir, mut core) = two_files();
+    for name in [
+        "Terminal",
+        "Claude Code",
+        "Gemini CLI",
+        "Codex",
+        "Server log",
+    ] {
+        core.app_mut().start_stand_in(name, "echo ready; cat");
+    }
+    let front = core.app().state_shell().programs[4].id;
+    for width in [100u16, 124, 150, 170, 220, 300] {
+        let mut frame = FrameClient::attach(&mut core, (width, 40));
+        frame.settle(&mut core);
+        let mut state = StateClient::attach(&mut core, (width, 40));
+        settle(&mut core, &mut [&mut state]);
+        go_to(&mut core, &mut state, front);
+        frame.settle(&mut core);
+        let row = |grid: &Grid| -> String {
+            (0..width)
+                .map(|x| grid.cell(x, 0).symbol.as_str().to_string())
+                .collect()
+        };
+        let from = usize::from(state.state.window.layout().side.expect("a pane").tabs.x);
+        let said = |grid: &Grid| row(grid).chars().skip(from).collect::<String>();
+        assert_eq!(
+            said(&state.grid),
+            said(frame.mirror.grid()),
+            "{width} columns"
+        );
+    }
+}
+
+/// The button at the far end hides the side pane and brings it back, as its command does,
+/// and a double press on a tab maximizes it.
+#[test]
+fn a_state_windows_side_pane_hides_and_comes_back() {
+    use cellix_components::state::window::Hit;
+    let (_dir, mut core) = two_files();
+    core.app_mut()
+        .start_stand_in("Terminal", "echo running on; cat");
+    let id = core.app().state_shell().programs[0].id;
+    let mut a = StateClient::attach(&mut core, (170, 44));
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains("running on")
+    });
+    a.draw();
+    press_at(&mut core, &mut a, Hit::SideToggle);
+    assert!(!a.state.window.side.open);
+    assert!(!a.grid.text().contains("running on"), "{}", a.grid.text());
+    press_at(&mut core, &mut a, Hit::SideToggle);
+    assert!(a.grid.text().contains("running on"), "{}", a.grid.text());
+    run(&mut a, cellix_input::Command::TogglePanel);
+    assert!(!a.state.window.side.open);
+    run(&mut a, cellix_input::Command::TogglePanel);
+    assert!(a.state.window.side.open && !a.state.window.side.maximized);
+    settle(&mut core, &mut [&mut a]);
+    a.draw();
+    for _ in 0..2 {
+        press_at(&mut core, &mut a, Hit::Program(id));
+    }
+    assert!(a.state.window.side.maximized);
 }
 
 /// What stopped without finishing has the card that brings it back, as on frames: what starts
@@ -2689,10 +2754,10 @@ fn a_state_window_brings_back_what_stopped() {
         .map(|p| p.id)
         .collect();
     assert_eq!(ids.len(), 3);
-    let mut a = StateClient::attach(&mut core, (300, 44));
-    let mut b = StateClient::attach(&mut core, (300, 44));
+    let mut a = StateClient::attach(&mut core, (170, 44));
+    let mut b = StateClient::attach(&mut core, (170, 44));
     let mut old =
-        StateClient::attach_at(&mut core, (300, 44), cellix_wire::state::REVIVE_SINCE - 1);
+        StateClient::attach_at(&mut core, (170, 44), cellix_wire::state::REVIVE_SINCE - 1);
     settle(&mut core, &mut [&mut a, &mut b, &mut old]);
     for window in [&mut a, &mut b, &mut old] {
         go_to(&mut core, window, ids[1]);
@@ -2780,4 +2845,50 @@ fn a_state_windows_browser_opens_and_says_why_it_cant() {
     }
     let browsers = core.app().state_shell().programs;
     assert_eq!(browsers.iter().filter(|p| p.browser).count(), 1);
+}
+
+/// While an agent asks, the line over its first row says what, as on frames, in a window that
+/// watches it, and goes once it's answered. One that has ended says so at its pane's foot.
+#[test]
+fn a_state_window_says_what_an_agent_asks_and_that_one_ended() {
+    use cellix_agent::AgentState;
+    let (_dir, mut core) = two_files();
+    core.app_mut().tab_for("Claude Code", "s1");
+    let said = |core: &mut Core, state| {
+        core.app_mut()
+            .serve(cellix_agent::Request::Agent(cellix_agent::AgentEvent {
+                session: "s1".into(),
+                agent: "Claude Code".into(),
+                state,
+                detail: "Claude Code asks to run cargo publish".into(),
+                folder: "/w".into(),
+                pid: None,
+                transcript: String::new(),
+                name: String::new(),
+                prompt: String::new(),
+                by: None,
+            }));
+    };
+    let mut a = StateClient::attach(&mut core, (200, 44));
+    let mut old =
+        StateClient::attach_at(&mut core, (200, 44), cellix_wire::state::REVIVE_SINCE - 1);
+    settle(&mut core, &mut [&mut a, &mut old]);
+    let asks = "Claude Code is asking to run cargo publish";
+    assert!(!a.grid.text().contains(asks));
+    said(&mut core, AgentState::NeedsYou);
+    settle_until(&mut core, &mut [&mut a, &mut old], |c| {
+        c[0].grid.row_text(1).contains(asks)
+    });
+    assert!(!old.grid.text().contains(asks), "{}", old.grid.text());
+    said(&mut core, AgentState::Working);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        !c[0].grid.text().contains(asks)
+    });
+
+    core.app_mut().start_stand_in("Server log", "echo done");
+    let id = core.app().state_shell().programs[1].id;
+    go_to(&mut core, &mut a, id);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        (c[0].grid.text()).contains("Server log has ended. Close this tab, or press + for another.")
+    });
 }

@@ -102,6 +102,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | SelectAll
                 | NextTab
                 | PreviousTab
+                | TogglePanel
                 | ToggleComment
                 | DuplicateLine
                 | ToggleWordWrap
@@ -262,6 +263,10 @@ impl Palette {
             }
             if on_layout(command) && !self.wrap {
                 return false;
+            }
+            // The browser opens from here on the servers that bring back what stopped.
+            if command == Command::ShowBrowser {
+                return self.wrap;
             }
             if command == Command::Layout(2) && !self.agents_page {
                 return false;
@@ -1235,6 +1240,9 @@ impl Window {
         if command == Command::ShowBrowser {
             return self.show_browser(replica);
         }
+        if command == Command::TogglePanel {
+            return Some(self.toggle_side(replica));
+        }
         if command == Command::ShowTodos && replica.minor >= cellix_wire::state::TODOS_SINCE {
             return Some(self.show_todos(replica));
         }
@@ -1316,7 +1324,7 @@ mod tests {
         {
             let itself = matches!(
                 command,
-                FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab
+                FindInFile | ReplaceInFile | SelectAll | NextTab | PreviousTab | TogglePanel
             ) || on_panes(*command)
                 || on_notebook(*command);
             let runs = runs(*command);

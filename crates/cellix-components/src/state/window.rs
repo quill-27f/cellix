@@ -165,6 +165,10 @@ pub enum Hit {
     /// What lists the tabs a group's strip has no room for.
     MoreTabs(usize),
     MaximizeSide,
+    /// The button at the far end that hides the side pane, or shows it where it's hidden.
+    SideToggle,
+    /// The chevron on the tab in front, which lists those its strip has no room for.
+    PickTab,
     /// One of the icons at the top right, by its place there.
     Corner(usize),
     Ports,
@@ -1640,6 +1644,7 @@ impl Window {
                 {
                     let ground = theme.sidebar.bg;
                     crate::measures::inset_program(grid, area.body, from, ground, measure);
+                    self.draw_pane_lines(look, replica, (area, part.id), grid);
                 }
                 if part.permission_well().is_none_or(|r| r.h == 0)
                     && let Some(chat) = replica
@@ -1898,6 +1903,7 @@ impl Window {
             self.sidebar_tip(grid, look);
             self.memory_tip(grid, look, replica);
             self.corner_tip(grid, look);
+            self.side_tab_tip(grid, look, replica);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -2547,6 +2553,24 @@ impl Window {
             y,
             ..
         } = input
+            && let Some(hit @ (Hit::SideToggle | Hit::PickTab)) = self.hit(*x as u16, *y as u16)
+        {
+            let mut out = if hit == Hit::PickTab {
+                self.list_side_tabs(replica, *x as u16, measure);
+                Vec::new()
+            } else {
+                self.toggle_side(replica)
+            };
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
             && let Some(Hit::View(index)) = self.hit(*x as u16, *y as u16)
         {
             let mut out = self.press_view(replica, index, measure);
@@ -2994,6 +3018,10 @@ impl Window {
                             Some(self.press_agents_header(replica, press, measure))
                         }
                         Some(Hit::Program(id)) => {
+                            // A second press soon after maximizes the pane, or restores it.
+                            if self.count_press(at) == 2 && self.side.active == Some(id) {
+                                self.side.maximized = !self.side.maximized;
+                            }
                             self.side.remember(&replica.shell.programs);
                             self.side.active = Some(id);
                             self.side.focused = true;
@@ -3009,10 +3037,10 @@ impl Window {
                             None
                         }
                     },
+                    // Every tab stands in the row, so there's nothing to turn.
                     MouseKind::ScrollDown | MouseKind::ScrollUp
                         if area.tabs.contains(at.0, at.1) =>
                     {
-                        self.side.turn(replica, *kind == MouseKind::ScrollDown);
                         Some(Vec::new())
                     }
                     MouseKind::Move => None,
@@ -3292,6 +3320,9 @@ impl Window {
         }
         if command == Command::ShowBrowser {
             return self.show_browser(replica);
+        }
+        if command == Command::TogglePanel {
+            return Some(self.toggle_side(replica));
         }
         Some(match command {
             Command::ToggleSidebar | Command::ListAgents => {
@@ -3622,6 +3653,8 @@ impl Window {
                     Hit::View(_)
                     | Hit::Program(_)
                     | Hit::MaximizeSide
+                    | Hit::SideToggle
+                    | Hit::PickTab
                     | Hit::Corner(_)
                     | Hit::StartProgram
                     | Hit::CloseProgram(_)

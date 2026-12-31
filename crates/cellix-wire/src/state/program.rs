@@ -153,6 +153,9 @@ pub struct Head {
     /// (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<Box<Stopped>>,
+    /// What its agent is asking the person, as the line over its first row says it (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub asking: Option<String>,
 }
 
 /// The card over a program that stopped: why, and its buttons, the first the answer. A press

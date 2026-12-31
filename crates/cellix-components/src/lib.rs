@@ -36,6 +36,8 @@ pub mod outline;
 pub mod page;
 pub mod page_menu;
 pub mod palette;
+pub mod pane_lines;
+pub mod pane_tabs;
 pub mod panels;
 pub mod ports;
 pub mod preview;

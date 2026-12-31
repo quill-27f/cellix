@@ -17999,6 +17999,13 @@ impl App {
         self.stopped_choices(self.dock.session()?)
     }
 
+    /// What `session` is asking the person, as the line over its first row says it.
+    pub(crate) fn asking_words(&self, session: &Session) -> Option<String> {
+        let serial = session.serial();
+        let index = (self.dock.sessions.iter()).position(|s| s.serial() == serial)?;
+        self.asking_line(index)
+    }
+
     /// The same for any session here, in the words every window shows.
     pub(crate) fn stopped_words(&self, session: &Session) -> Option<StoppedOffer> {
         let (title, detail, buttons) = self.stopped_choices(session)?;
@@ -20708,76 +20715,17 @@ impl App {
         Some(crate::agents::asking_line(&session.name, ""))
     }
 
-    /// The line at the top of an asking agent's pane, over the program's first row as the
-    /// Find bar is: its dot and what it asks, on the attention colour's wash, so the pane says
-    /// the agent waits and on what, not only a dot on its tab (to-do 64).
+    /// The line at the top of an asking agent's pane (`pane_lines::asking`).
     fn draw_asking_line(
         &self,
         grid: &mut Grid,
         (area, screen): (Rect, Rect),
-        (line, session_mark): (&str, crate::dock::TabMark),
+        asks: (&str, crate::dock::TabMark),
     ) {
-        if screen.h < 3 || screen.w < 12 {
-            return;
-        }
-        let theme = &self.view.theme;
-        let ground = crate::theme::mix(theme.sidebar.bg, theme.attention, 0.22);
-        // Beside the file, where the program keeps its air from the sheet's line, the wash
-        // runs from that line, as it does to the pane's end on the right.
-        let (from, left) = if !self.agents_layout() && self.sheet_air(area) > 1 {
-            (area.x + 1, f32::from(area.x) + SHEET_EDGE)
-        } else {
-            (screen.x, f32::from(screen.x))
-        };
-        let row = Rect::new(from, screen.y, screen.right() - from, 1);
-        let style = Style {
-            fg: theme.text.fg,
-            bg: ground,
-            bold: false,
-            ..theme.text
-        };
-        grid.fill(row, style);
-        let mut drop = 0.0;
-        if !self.view.measure.in_cells() {
-            let right = f32::from(screen.right());
-            // The wash starts as far under the tab row's line as the program's own first row
-            // does (`inset_program`), so it isn't flush with the line: 8 px of air, as every
-            // other thing under a line has.
-            let air = self.program_inset();
-            drop = air / 2.0;
-            let band = Bounds::cells(left, f32::from(screen.y) + air, right - left, 1.0 - air);
-            grid.panel(band, 0, Some(ground), None);
-            // The cells of the row are the wash's colour to the row's top, where the band
-            // starts under the line: that strip is the pane's ground, or its first cell, which
-            // the program's own inset doesn't reach beside a sheet, stood as a 19 by 8 px notch
-            // of the wash (the ui-expert's review of 0.39, m1-agent-tab-asking).
-            if air > 0.0 {
-                let strip = Bounds::cells(
-                    f32::from(from),
-                    f32::from(screen.y),
-                    right - f32::from(from),
-                    air,
-                );
-                grid.exact_fill(strip, theme.sidebar.bg);
-            }
-        }
-        // Its words and their dot stand in the middle of the wash, not of the row: 7 px under
-        // its top and 18 over its foot, they read as hung from it.
-        let words = grid.painted_so_far();
-        let x = screen.x + 1;
-        let mark = (f32::from(x), x);
-        crate::dock::draw_mark_in(grid, (mark, screen.y), session_mark, style, theme);
-        let at = x + 2;
-        grid.label_at(
-            f32::from(at),
-            at,
-            screen.y,
-            line,
-            style,
-            screen.right().saturating_sub(1),
-            100,
-        );
-        grid.lift_since(words, -drop);
+        let beside = !self.agents_layout() && self.sheet_air(area) > 1;
+        let sheet = beside.then(|| (area.x + 1, f32::from(area.x) + SHEET_EDGE));
+        let look = (&self.view.theme, &*self.view.measure);
+        cellix_components::pane_lines::asking(grid, (screen, sheet), asks, look);
     }
 
     /// The side pane's program, its first row's top kept clear of the tabs' line
@@ -20785,11 +20733,6 @@ impl App {
     fn inset_program(&self, grid: &mut Grid, screen: Rect, from: usize) {
         let ground = self.view.theme.sidebar.bg;
         measures::inset_program(grid, screen, from, ground, &*self.view.measure);
-    }
-
-    /// How much of the side pane's first row is its own ground (`measures::program_inset`).
-    fn program_inset(&self) -> f32 {
-        measures::program_inset(&*self.view.measure)
     }
 
     /// The comments on a plan and any edits to it, as an answer the agent can act on.
@@ -71579,7 +71522,10 @@ def held():
             app.dock_under() && app.dock.session().is_some(),
             "a program under the file"
         );
-        assert!(app.program_inset() > 0.0, "a row with room to give");
+        assert!(
+            measures::program_inset(&*app.view.measure) > 0.0,
+            "a row with room to give"
+        );
         let pane = app.dock_area().unwrap();
         let rule = app.pane_rule(pane);
         let grid = screen(&app);
