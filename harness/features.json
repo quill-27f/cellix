@@ -29701,5 +29701,75 @@
     "title": "Scroll past the current match and use F3 to uncover the next one (#134)",
     "test": "find_lets_the_wheel_and_thumb_pass_the_match_until_f3",
     "passes": true
+  },
+  {
+    "id": "state-page",
+    "milestone": 17,
+    "title": "A Markdown file is its page in a state window, as frames draw it (#486)",
+    "test": "a_state_window_shows_a_readme_as_the_page_frames_show",
+    "passes": true
+  },
+  {
+    "id": "state-page-typing",
+    "milestone": 17,
+    "title": "A letter typed on a page shows before the server answers (#486)",
+    "test": "a_letter_on_a_state_page_shows_before_the_server_answers",
+    "passes": true
+  },
+  {
+    "id": "state-page-lists",
+    "milestone": 17,
+    "title": "A page's list goes on, ends and numbers itself in a state window (#486)",
+    "test": "a_state_pages_list_goes_on_ends_and_numbers_itself_as_on_frames",
+    "passes": true
+  },
+  {
+    "id": "state-page-scroll",
+    "milestone": 17,
+    "title": "The wheel scrolls a state window's page and leaves its caret (#486)",
+    "test": "the_wheel_scrolls_a_state_page_and_leaves_its_caret",
+    "passes": true
+  },
+  {
+    "id": "state-page-measure",
+    "milestone": 17,
+    "title": "A new size of letters leaves a page where it was scrolled to (#486)",
+    "test": "a_new_size_of_letters_leaves_a_state_page_where_it_was_scrolled_to",
+    "passes": true
+  },
+  {
+    "id": "state-caret-carried",
+    "milestone": 17,
+    "title": "A caret and a selection stay on their words when another window puts lines in above (#134)",
+    "test": "another_windows_lines_move_a_state_windows_caret_and_selection_with_their_words",
+    "passes": true
+  },
+  {
+    "id": "state-page-comment",
+    "milestone": 17,
+    "title": "A comment on a page's words quotes them, and a page shows its source and comes back (#486)",
+    "test": "a_comment_on_a_state_pages_words_quotes_them_as_they_read",
+    "passes": true
+  },
+  {
+    "id": "state-page-pointer",
+    "milestone": 17,
+    "title": "A page's scrollbar and a drag over its words work as on frames (#486)",
+    "test": "a_state_pages_scrollbar_and_a_drag_over_its_words_work_as_on_frames",
+    "passes": true
+  },
+  {
+    "id": "state-typing-loading",
+    "milestone": 17,
+    "title": "Letters typed while a file is still being read stay in order (#134)",
+    "test": "typing_as_a_file_finishes_loading_keeps_its_letters_in_order",
+    "passes": true
+  },
+  {
+    "id": "state-page-changed",
+    "milestone": 17,
+    "title": "A page marks the paragraphs changed since the last commit (#486)",
+    "test": "a_state_page_marks_the_paragraphs_changed_since_the_last_commit",
+    "passes": true
   }
 ]

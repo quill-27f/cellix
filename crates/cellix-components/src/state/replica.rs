@@ -161,6 +161,10 @@ impl Doc {
     }
 
     /// How a line differs from the last commit.
+    pub fn edited_lines(&self) -> impl Iterator<Item = (u32, Edited)> + '_ {
+        self.edited.iter().map(|(line, how)| (*line, *how))
+    }
+
     pub fn edited(&self, line: u32) -> Option<Edited> {
         self.edited.get(&line).copied()
     }
@@ -639,6 +643,8 @@ pub struct Applied {
     pub questions: bool,
     /// Chunks were let go, so their lines are to be asked for again.
     pub dropped: Vec<ObjectId>,
+    /// Documents sent again whole, in place of the edits that led there.
+    pub afresh: Vec<ObjectId>,
     /// Programs whose head or lines came or changed (1.30).
     pub programs: Vec<ObjectId>,
     /// Text programs asked this window to copy (OSC 52), in order (1.30).
@@ -1168,6 +1174,7 @@ impl Replica {
                     let mut doc = Doc::new(head);
                     doc.generation = self.generations.get(&id).copied().unwrap_or(0);
                     work.insert(id, doc);
+                    applied.afresh.push(id);
                     if !applied.dropped.contains(&id) {
                         applied.dropped.push(id);
                     }

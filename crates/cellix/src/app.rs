@@ -12093,6 +12093,14 @@ impl App {
         }
     }
 
+    /// The rest of the file in front, read just now.
+    #[cfg(test)]
+    pub(crate) fn finish_loading_for_test(&mut self, rest: &str) {
+        if let Some(editor) = self.editor_mut() {
+            editor.buffer.read_tail_for_test(rest);
+        }
+    }
+
     /// What Stop and Quit ends, by name: every program in the side pane still running,
     /// agents and jobs, under a host or the pane's own (Codex on #107, 12).
     /// And what was started here and has no tab yet, or doesn't answer (`Ledger::left`): the same

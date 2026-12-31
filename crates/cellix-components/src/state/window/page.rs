@@ -9,10 +9,11 @@ use std::rc::Rc;
 use cellix_input::{Command, Direction};
 use cellix_render::{Grid, Measure, Rect};
 use cellix_wire::Key;
-use cellix_wire::state::{Lines, ObjectId};
+use cellix_wire::state::{Edited, Lines, ObjectId};
 
 use super::{Doc, Out, Place, Window};
 use crate::document::{Document, Documents};
+use crate::margin;
 use crate::state::replica::Replica;
 use crate::theme::Theme;
 
@@ -99,7 +100,11 @@ impl Window {
         (grid, theme): (&mut Grid, &Theme),
     ) -> bool {
         if !self.as_page(replica, id) {
-            self.page.open.remove(&(i, id));
+            // To its source, with the caret in view.
+            if self.page.open.remove(&(i, id)).is_some() {
+                self.panes[i].set_area(area);
+                self.panes[i].show_caret();
+            }
             return false;
         }
         self.panes[i].set_area(area);
@@ -117,8 +122,21 @@ impl Window {
             })
             .collect();
         let open = self.page.open.get_mut(&(i, id)).expect("laid out");
+        // By the text laid out: with lines on their way it's the one before.
+        let changed: Vec<(u64, margin::Edited)> = (open.doc.edited_lines())
+            .filter_map(|(line, how)| {
+                let how = match how {
+                    Edited::Added => margin::Edited::Added,
+                    Edited::Modified => margin::Edited::Modified,
+                    Edited::DeletedAbove => margin::Edited::DeletedAbove,
+                    Edited::Unknown => return None,
+                };
+                Some((open.doc.byte_at(line, 0)?, how))
+            })
+            .collect();
         open.area = area;
         open.page.mark(&found);
+        open.page.changed(&changed);
         open.page.draw(grid, area, theme, focused && keys);
         if focused && keys {
             grid.cursor = open.page.caret_cell(area).map(|(x, y)| (x as u16, y));

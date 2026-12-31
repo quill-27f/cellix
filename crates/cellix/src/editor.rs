@@ -874,6 +874,11 @@ impl Editor {
         self.changes.borrow_mut().0 = u64::MAX;
     }
 
+    /// The changed lines of the text as it is, for a page that has no committed copy to compare.
+    pub(crate) fn hold_line_changes(&mut self, lines: HashMap<usize, LineChange>) {
+        self.changes = RefCell::new((self.buffer.revision(), lines));
+    }
+
     fn line_changes(&self) -> std::cell::Ref<'_, (u64, HashMap<usize, LineChange>)> {
         let revision = self.buffer.revision();
         if self.changes.borrow().0 != revision {

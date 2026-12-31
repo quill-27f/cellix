@@ -1909,6 +1909,11 @@ impl Link {
             Action::Command(command) if command == "toggle_word_wrap" && !self.wrap => {
                 Err((Outcome::Rejected, "This window cannot wrap lines".into()))
             }
+            // It would change what every window shows, and this one couldn't show it.
+            Action::Command(command) if command == "markdown_preview" && !self.wrap => Err((
+                Outcome::Rejected,
+                "This window shows only the source".into(),
+            )),
             // 1.49's Review, for a window that reads its page.
             Action::Command(command)
                 if !self.review.on()

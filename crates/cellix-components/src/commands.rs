@@ -596,6 +596,7 @@ pub fn runs(command: Command) -> Runs {
         | ToggleComment
         | DuplicateLine
         | ToggleWordWrap
+        | MarkdownPreview
         | MoveLineUp
         | FormatDocument
         | AcceptChange
@@ -641,7 +642,6 @@ pub fn runs(command: Command) -> Runs {
         | AskAgent
         | BlameLine
         | ReplaceInProject
-        | MarkdownPreview
         | OpenInBrowser
         | FocusAgent
         | BuildPdf

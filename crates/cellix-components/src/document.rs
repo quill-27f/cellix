@@ -12,6 +12,7 @@ use std::rc::Rc;
 use cellix_input::Command;
 use cellix_render::{Grid, Measure, Rect};
 
+use crate::margin::Edited;
 use crate::theme::Theme;
 
 /// One change to the text: from, to, and what stands there instead.
@@ -37,6 +38,9 @@ pub trait Document: Debug {
     fn selection(&self) -> (u64, u64);
     /// Where Find found its words. The one it's on is the selection too.
     fn mark(&mut self, found: &[(u64, u64)]);
+    /// The lines that differ from the last commit, each by where it starts. They're of the text
+    /// last `set`.
+    fn changed(&mut self, lines: &[(u64, Edited)]);
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool);
     /// The place in the text at a spot of the screen.
     fn place_at(&self, area: Rect, spot: (f32, u16)) -> u64;

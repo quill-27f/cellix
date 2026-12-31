@@ -45,8 +45,10 @@ impl Mark {
     }
 
     fn shift(&mut self, at: u64, remove: u64, insert: u64) {
+        // What's put in at a selection's end isn't in it, as what's put in at its start isn't.
+        let end = (self.anchor.filter(|a| *a != self.at)).map(|a| a.max(self.at));
         for p in std::iter::once(&mut self.at).chain(&mut self.anchor) {
-            let put_in = remove == 0 && !self.refused;
+            let put_in = remove == 0 && !self.refused && end != Some(*p);
             if *p >= at + remove && (*p > at || put_in) {
                 *p = *p - remove + insert;
             } else if *p > at {
@@ -118,8 +120,10 @@ impl Prediction {
             }
         }
         // The server sends the batch through a refused serial before its
-        // explanation. An edit still waiting then wasn't in the batch.
-        for m in marks.iter_mut().filter(|m| m.keys && !applied.snapshot) {
+        // explanation. An edit still waiting then wasn't in the batch, unless the
+        // document was sent afresh, as one still loading is: its new text has the edit.
+        let whole = |id| applied.snapshot || applied.afresh.contains(&id);
+        for m in marks.iter_mut().filter(|m| m.keys && !whole(m.id)) {
             let mut late = self.pending.iter().filter(|p| p.serial <= replica.through);
             if let Some(p) = late.find(|p| p.id == m.id) {
                 m.refuse(p.at);
@@ -171,7 +175,7 @@ mod tests {
             let mut mark = Mark {
                 pane: 0,
                 keys: true,
-                id: ObjectId(1),
+                id: 1,
                 at: from,
                 anchor: None,
                 refused: false,
@@ -187,5 +191,19 @@ mod tests {
         assert_eq!(moved(0, (0, 8, 9)), 0);
         assert_eq!(moved(5, (0, 8, 9)), 5);
         assert_eq!(moved(5, (0, 8, 2)), 2);
+        for at in [(2, Some(5)), (5, Some(2))] {
+            let mut mark = Mark {
+                pane: 0,
+                keys: true,
+                id: 1,
+                at: at.0,
+                anchor: at.1,
+                refused: false,
+            };
+            mark.shift(5, 0, 4);
+            assert_eq!((mark.at, mark.anchor), at, "put in after a selection");
+            mark.shift(2, 0, 1);
+            assert_eq!((mark.at, mark.anchor), (at.0 + 1, at.1.map(|a| a + 1)));
+        }
     }
 }

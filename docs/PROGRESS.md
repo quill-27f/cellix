@@ -11563,4 +11563,41 @@ The bar stays at the top and the match is visible. Air reports four marks
 per tier. On cells these touch the Insert bracket, the two narrow changed
 line marks and the Find field. In pixels they touch the Visual selection,
 the two ends of the current match and the Find field. No baseline changes.
-- `a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable` expected Home to scroll a long line of Markdown back to its start. Its source wraps now, so the start and the end are both in view, and Home goes to where the caret's row starts. The test checks that, and that a letter typed there lands there.
+
+## 2026-12-31 · A Markdown file is its page in a state window (#486)
+
+A window lays a Markdown file out as its page, with the frames' own editor over the text it
+holds, up to 256 KiB. A key shows at once and goes to the server as the one change it made.
+Lists, the wheel, the scrollbar, Find, a drag, comments on a selection, and Toggle Markdown
+Source work as on frames, and a bar marks each paragraph changed since the last commit.
+The file isn't read by the window: pictures and diagrams are still their source.
+
+Every pane's caret and selection now stay on their words when someone else changes the text
+above. Before, only a Vim window with an edit on its way did that, so another window's new line
+left a caret on other words. What's put in at a selection's end isn't in the selection.
+
+A file still being read is sent again whole when its rest arrives, with any letter just typed
+in it. The window took the missing confirmation for a refusal and put the caret back before
+that letter, so quick typing in a large file came out of order. Only Vim windows did so before
+this change. `Applied::afresh` now names the files sent whole, and those refuse nothing.
+
+Tests changed, since a `.md` file is no longer its source here:
+
+- Six in `state_comments_tests.rs` move by lines or count held lines, so they show the source
+  first, with the command a person uses. `a_comment_on_a_state_pages_words_quotes_them_as_they_read`
+  covers a comment made on a page.
+- `state_word_counts_include_selections_outside_the_window_cache` uses a file too long for a page.
+- The harness's client kept no measure from draw to draw, which no client does. It keeps one now.
+- `a_state_window_pastes_paths_files_and_pictures_into_its_own_document` had the code's column
+  written in, and moved with the margin. It asks the pane.
+
+A letter on a page takes 0.6 ms at 4 KiB, 2.1 at 16, 8.1 at 64, 16.7 at 128 and 31 at 256, the
+median of 20 in an optimised build (`held_page_times`). The whole page is laid out each time, by
+the editor frames use too, so the limit stays at 256 KiB until only the block typed in is.
+
+Pictures: ten scenes, `03-{state,frame}-page*`, on both tiers. Inside the page the two routes
+have the same pixels. The air check marks the same places on both, and none was accepted.
+
+Not done: Track Changes and Vim's keys show the source; comment cards aren't beside a page;
+checkboxes and links aren't pressed; figures; CSV, papers and notebooks. A file written on disk
+by an agent still replaces the whole text, so a caret keeps its place and not its words (#489).

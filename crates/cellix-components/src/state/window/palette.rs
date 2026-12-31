@@ -46,6 +46,11 @@ pub(super) fn on_panes(command: Command) -> bool {
     )
 }
 
+/// How a file is laid out in the window, which an older server doesn't say (1.107).
+fn on_layout(command: Command) -> bool {
+    matches!(command, Command::ToggleWordWrap | Command::MarkdownPreview)
+}
+
 /// The commands a state window lists.
 fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool {
     use Command::*;
@@ -69,6 +74,7 @@ fn offered(command: Command, settings: bool, review: bool, setup: bool) -> bool 
                 | ToggleComment
                 | DuplicateLine
                 | ToggleWordWrap
+                | MarkdownPreview
                 | MoveLineUp
                 | FormatDocument
                 | AcceptChange
@@ -214,7 +220,7 @@ impl Palette {
             if crate::agents::disabled(command, self.disabled_starters) {
                 return false;
             }
-            if command == Command::ToggleWordWrap && !self.wrap {
+            if on_layout(command) && !self.wrap {
                 return false;
             }
             offered(command, self.settings, self.review, self.setup)
@@ -1154,7 +1160,7 @@ impl Window {
         {
             return Some(self.plan_command(replica, command == Command::ApprovePlan));
         }
-        if command == Command::ToggleWordWrap && replica.minor < cellix_wire::state::WRAP_SINCE {
+        if on_layout(command) && replica.minor < cellix_wire::state::WRAP_SINCE {
             return None;
         }
         let review = replica.minor >= REVIEW_SINCE;

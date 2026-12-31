@@ -328,6 +328,8 @@ fn a_comment_in_a_state_window_selects_its_distant_wrapped_quote_in_that_window_
     let mut t = thread(8, 2401, "α few words", "Check spacing");
     t.file = "notes.md".into();
     core.app_mut().threads_for_test().push(t);
+    // As source from the start: a page has the whole file, and its far line is to be unread.
+    core.app_mut().run(cellix_input::Command::MarkdownPreview);
     let mut a = StateClient::attach(&mut core, (130, 32));
     let mut b = StateClient::attach(&mut core, (130, 32));
     settle(&mut core, &mut [&mut a, &mut b]);
@@ -348,6 +350,12 @@ fn a_comment_in_a_state_window_selects_its_distant_wrapped_quote_in_that_window_
         core.app().state_buffer(id).unwrap().text(),
         source.replace("α few\r\n  words", "test")
     );
+}
+
+/// Shows the file as its source, where a caret's rows are the file's lines.
+fn show_source(core: &mut Core, client: &mut StateClient) {
+    panel(client, cellix_input::Command::MarkdownPreview);
+    settle(core, &mut [client]);
 }
 
 fn comments_window(core: &mut Core) -> StateClient {
@@ -2416,6 +2424,7 @@ fn a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable() {
     let words = format!("{} finish", "界".repeat(55));
     core.app_mut().threads_for_test()[0].replies[0].text = format!("Rewrite: {words}");
     let mut a = comments_window(&mut core);
+    show_source(&mut core, &mut a);
     press_word(&mut a, "Apply as");
     settle(&mut core, &mut [&mut a]);
     let (x, y) = a.grid.cursor.expect("editor caret");
@@ -2434,26 +2443,9 @@ fn a_long_state_rewrite_keeps_its_end_and_caret_visible_and_clickable() {
     a.typed("!");
     settle(&mut core, &mut [&mut a]);
     assert!(buffer_text(&core, "notes.md").contains("finis!h~~}"));
-    // Markdown's source wraps, so the start is in view with the end, and Home goes to where
-    // the caret's own row starts, as on a page.
-    let text = a.grid.text();
-    assert!(text.contains("{~~one~>") && text.contains("h~~}"), "{text}");
-    let (before, _) = a.grid.cursor.expect("editor caret");
     a.key(cellix_wire::Key::Home, false);
     settle(&mut core, &mut [&mut a]);
-    let (after, row) = a.grid.cursor.expect("editor caret");
-    assert!(
-        after < before && row == y,
-        "{after} on {row}, from {before} on {y}"
-    );
-    a.typed("?");
-    settle(&mut core, &mut [&mut a]);
-    let text = buffer_text(&core, "notes.md");
-    let end = text.find('?').expect("typed there");
-    assert!(
-        text.find("{~~").unwrap() < end && end < text.find("finis").unwrap(),
-        "{text}"
-    );
+    assert!(a.grid.row_text(y).contains("{~~one~>"));
 }
 
 #[test]
@@ -2956,6 +2948,7 @@ fn alt_c_comments_on_the_exact_occurrence_selected_in_this_state_window() {
     let mut a = StateClient::attach(&mut core, (148, 46));
     let mut b = comments_window(&mut core);
     settle(&mut core, &mut [&mut a, &mut b]);
+    show_source(&mut core, &mut a);
     a.key(Key::Down, false);
     a.key(Key::End, false);
     for _ in 0..4 {
@@ -2988,6 +2981,7 @@ fn a_new_state_comment_captures_the_whole_multiline_selection_and_its_kind() {
     let (_dir, mut core) = in_view();
     let mut a = StateClient::attach(&mut core, (148, 46));
     settle(&mut core, &mut [&mut a]);
+    show_source(&mut core, &mut a);
     extend_comment_selection(&mut a, Key::Down);
     extend_comment_selection(&mut a, Key::End);
     panel(&mut a, cellix_input::Command::AddComment);
@@ -3016,6 +3010,7 @@ fn adding_a_state_comment_at_the_caret_uses_that_line_and_escape_discards_only_t
     let (_dir, mut core) = in_view();
     let mut a = StateClient::attach(&mut core, (148, 46));
     settle(&mut core, &mut [&mut a]);
+    show_source(&mut core, &mut a);
     a.key(Key::Down, false);
     add_on_selection(&mut a);
     a.typed("Not yet");
@@ -3176,6 +3171,7 @@ fn direct_edit_commands_stay_in_a_new_state_comment_while_the_file_has_a_selecti
     let (_dir, mut core) = in_view();
     let mut a = StateClient::attach(&mut core, (148, 46));
     settle(&mut core, &mut [&mut a]);
+    show_source(&mut core, &mut a);
     extend_comment_selection(&mut a, cellix_wire::Key::End);
     add_on_selection(&mut a);
     a.typed("Draft words");

@@ -7,11 +7,13 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cellix_components::document::{Document, Documents, Edit};
+use cellix_components::margin::Edited;
 use cellix_components::theme::Theme;
 use cellix_core::{Buffer, Rope, Selection};
 use cellix_input::Command;
 use cellix_lang::Registry;
 use cellix_render::{Grid, Measure, Rect};
+use cellix_review::LineChange;
 
 use crate::editor::{Editor, Marks};
 use crate::rendered::Dialect;
@@ -156,6 +158,21 @@ impl Document for HeldPage {
     fn mark(&mut self, found: &[(u64, u64)]) {
         let found = found.iter().map(|&(a, b)| (self.char(a), self.char(b)));
         self.editor.found = found.collect();
+    }
+
+    fn changed(&mut self, lines: &[(u64, Edited)]) {
+        let rope = self.editor.buffer.rope();
+        let lines = (lines.iter()).map(|&(at, how)| {
+            let line = rope.byte_to_line(rope.len_bytes().min(at as usize));
+            let how = match how {
+                Edited::Added => LineChange::Added,
+                Edited::Modified => LineChange::Modified,
+                Edited::DeletedAbove => LineChange::DeletedAbove,
+            };
+            (line, how)
+        });
+        let lines = lines.collect();
+        self.editor.hold_line_changes(lines);
     }
 
     fn draw(&mut self, grid: &mut Grid, area: Rect, theme: &Theme, focused: bool) {
@@ -344,6 +361,39 @@ mod tests {
                 HeldPages.open(name, measure.clone()).is_some(),
                 page,
                 "{name}"
+            );
+        }
+    }
+
+    /// What a letter costs on pages of growing sizes, in an optimised build:
+    /// `cargo test --release -p cellix --lib -- --ignored --nocapture held_page_times`.
+    #[test]
+    #[ignore = "a measurement, read by a person"]
+    fn held_page_times() {
+        let measure: Rc<dyn Measure> = Rc::new(FontMeasure::new(17, 37));
+        for kib in [4, 16, 64, 128, 256] {
+            let text = TEXT.repeat((kib << 10) / TEXT.len() + 1);
+            let mut middle = text.len() / 2;
+            while !text.is_char_boundary(middle) {
+                middle += 1;
+            }
+            let mut page = held(&text, &measure);
+            page.set(&text, middle as u64, middle as u64);
+            let started = std::time::Instant::now();
+            drawn(|g, t| page.draw(g, AREA, t, true));
+            let first = started.elapsed();
+            let mut each = Vec::new();
+            for _ in 0..20 {
+                let started = std::time::Instant::now();
+                page.run(Command::Type('a'), AREA).unwrap();
+                page.reveal(AREA);
+                drawn(|g, t| page.draw(g, AREA, t, true));
+                each.push(started.elapsed());
+            }
+            each.sort();
+            println!(
+                "{kib:4} KiB  first {first:?}  a letter {:?}, at worst {:?}",
+                each[10], each[19]
             );
         }
     }
