@@ -434,6 +434,43 @@ export CELLIX_GUARD_HELD=$held
         log = open(os.path.join(self.root, ".git", "cellix-guard", "guard.log")).read()
         self.assertIn(f"pruned {len(replaced)} stale incremental sessions and artifacts", log)
 
+    def test_low_disk_prunes_a_crates_older_units_in_build_beside_a_newer_one(self):
+        # Cargo keeps each unit in build/<crate>/<hash>. The guard looked at build/<crate>, which
+        # every build touches, so 98 GB of replaced units stayed (2026-12-31).
+        debug = os.path.join(self.root, "target", "debug")
+        os.makedirs(os.path.join(debug, "incremental"), exist_ok=True)
+        open(os.path.join(debug, ".cargo-lock"), "w").close()
+        old, new = time.time() - 13 * 3600, time.time() - 600
+
+        def unit(crate, name, written, read=None):
+            path = os.path.join(debug, "build", crate, name)
+            os.makedirs(os.path.join(path, "out"))
+            made = os.path.join(path, "out", "lib.rmeta")
+            open(made, "w").close()
+            os.utime(made, (read or written, written))
+            for folder in (os.path.dirname(made), path):
+                os.utime(folder, (written, written))
+            return path
+
+        replaced = unit("cellix", "a" * 16, old)
+        kept = [unit("cellix", "b" * 16, new),
+                # Written long ago and read by a build since.
+                unit("cellix", "c" * 16, old, read=new),
+                # No hash, so it isn't a unit.
+                unit("cellix", "not-a-hash-name!", old),
+                # The only build of its crate is the one cargo uses, however old.
+                unit("syn", "d" * 16, old)]
+        outside = tempfile.TemporaryDirectory()
+        self.addCleanup(outside.cleanup)
+        os.makedirs(os.path.join(outside.name, "e" * 16))
+        os.symlink(outside.name, os.path.join(debug, "build", "linked"))
+        kept.append(os.path.join(outside.name, "e" * 16))
+        self.start("job", 2, 0, CELLIX_GUARD_PRUNE_GB="100000")
+        self.until_started("job")
+        self.assertFalse(os.path.exists(replaced))
+        for p in kept:
+            self.assertTrue(os.path.exists(p), f"{p} went")
+
     def test_every_job_keeps_only_the_newest_build_of_each_example(self):
         # Every tour built the console example again, and one worktree kept 865 builds of it,
         # 3.8 GB, on 2026-12-23 (#140): examples go at every job, not only on a low disk.

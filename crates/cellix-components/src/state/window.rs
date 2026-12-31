@@ -1746,7 +1746,9 @@ impl Window {
         if self.menu.is_some() || picking {
             (grid.caret, grid.cursor) = (None, None);
         }
-        if let Some(menu) = &self.menu {
+        if let Some(menu) = &mut self.menu {
+            let screen = Rect::new(0, 0, w, h);
+            menu.settle_over(grid, &popup_theme, measure, screen);
             menu.draw(grid, menu.pointer, &popup_theme);
         }
         if picking {
