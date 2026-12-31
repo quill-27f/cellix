@@ -660,8 +660,59 @@ fn a_chunk_over_part_of_what_is_held_keeps_the_rest() {
     }
 }
 
+/// An edit within a line keeps the line's colours on its words until the server's come, by bytes
+/// and not by letters: the line went plain at each key and coloured again a moment later.
+#[test]
+fn a_lines_colours_move_with_its_words_as_it_is_typed_in() {
+    use cellix_wire::state::{Run, Token};
+    let mut replica = holding("é let ab = \"x\"; // no\n");
+    let run = |start, end, token| Run { start, end, token };
+    let first = vec![
+        run(3, 6, Token::Keyword),
+        run(7, 9, Token::Function),
+        run(12, 15, Token::String),
+        run(17, 22, Token::Comment),
+    ];
+    let lines = vec![(0, first)];
+    let colours = Change::Colours {
+        id: DOC,
+        revision: 1,
+        lines,
+    };
+    replica.delta(delta(1, vec![colours])).unwrap();
+    let now = |replica: &Replica| {
+        let doc = replica.doc(DOC).unwrap();
+        let text = doc.line(0).unwrap().to_string();
+        let runs = doc.colours(0).iter();
+        runs.map(|r| text[r.start as usize..r.end as usize].to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(now(&replica), ["let", "ab", "\"x\"", "// no"]);
+    let mut seq = 1;
+    let mut edit = |replica: &mut Replica, at, remove, insert: &str| {
+        seq += 1;
+        let change = splice(seq - 1, at, remove, 2, insert);
+        replica.delta(delta(seq, vec![change])).unwrap();
+    };
+    // On to a name, inside a string, before a keyword and on to it, and on to a comment.
+    edit(&mut replica, 9, 0, "c");
+    assert_eq!(now(&replica), ["let", "abc", "\"x\"", "// no"]);
+    edit(&mut replica, 14, 0, "é");
+    assert_eq!(now(&replica), ["let", "abc", "\"éx\"", "// no"]);
+    edit(&mut replica, 3, 0, " ");
+    assert_eq!(now(&replica), ["let", "abc", "\"éx\"", "// no"]);
+    edit(&mut replica, 7, 0, "s");
+    assert_eq!(now(&replica), ["let", "abc", "\"éx\"", "// no"]);
+    let end = replica.doc(DOC).unwrap().head.bytes - 1;
+    edit(&mut replica, end, 0, "w");
+    assert_eq!(now(&replica), ["let", "abc", "\"éx\"", "// now"]);
+    // The name taken away whole takes its colour with it.
+    edit(&mut replica, 9, 3, "");
+    assert_eq!(now(&replica), ["let", "\"éx\"", "// now"]);
+}
+
 /// A document's colours come by line at a revision, and stay with their lines across an
-/// edit: the lines it touched lose theirs until new ones come, those after it move with it,
+/// edit: the lines a new line's end touched lose theirs until new ones come, those after it move with it,
 /// and colours of a revision the document has moved past aren't taken.
 #[test]
 fn colours_stay_with_their_lines_across_an_edit() {

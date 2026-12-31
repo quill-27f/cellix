@@ -103,7 +103,7 @@ fn path(window: &Window, replica: &Replica) -> Option<String> {
 }
 
 fn panel(area: SideArea) -> Rect {
-    Rect::new(area.tabs.x, area.body.y, area.tabs.w, area.body.h)
+    area.panel()
 }
 
 impl Part {
@@ -1273,7 +1273,10 @@ impl Window {
                         _ => {}
                     }
                 }
-                if !self.side.shows(Panel::Comments) || !panel(area).contains(col, row) {
+                if !self.side.shows(Panel::Comments)
+                    || area.divider.contains(col, row)
+                    || !panel(area).contains(col, row)
+                {
                     return None;
                 }
                 match kind {

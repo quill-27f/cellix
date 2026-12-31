@@ -38,6 +38,8 @@ mod state;
 mod state_comments;
 mod state_compass;
 mod state_machine;
+mod state_notebook;
+pub(crate) use state_notebook::Book;
 mod state_preview;
 mod state_program;
 mod state_review;
@@ -1669,6 +1671,9 @@ impl Core {
             app.view.arriving = true;
             app.view.draws_previews =
                 state::offered(&hello) && hello.minor >= cellix_wire::preview::SINCE;
+            if app.view.draws_previews {
+                app.state_initial_image();
+            }
             app.view.draws_setup =
                 state::offered(&hello) && hello.minor >= cellix_wire::state::SETUP_SINCE;
             app.view.direct_desktop = hello.client == ClientKind::Desktop;

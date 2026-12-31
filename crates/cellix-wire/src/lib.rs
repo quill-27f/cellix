@@ -23,6 +23,7 @@ mod history;
 pub mod ledger;
 pub mod machine;
 mod msg;
+pub mod notebook;
 pub mod page;
 pub mod ports;
 pub mod preview;

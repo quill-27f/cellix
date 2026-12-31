@@ -11820,3 +11820,73 @@ tests passed. The seven shared App checks passed on state too. Clippy
 passed on five crates. The three Desktop tests passed on the earlier
 9be58bcf2 tip and are queued again. Images in the side pane follow
 this PDF-only series.
+
+## 2026-12-31 · What the state route had lost since 0.41.9 (#501)
+
+- Thirteen App tests that passed on the state route at 0.41.9 failed in the audit of 31 December. Five are Neovim's, a known gap. Of the other eight, two were faults in the window, and they're fixed:
+  - A page's source had no Show Page button. It's back, drawn and placed by the code frames use (`toolbar::page_switch`), and it stands over a page too narrow for its tools too.
+  - A line went plain as a letter was typed in it and got its colours back when the server had read it. Its colours now move with its words, by bytes, until the server's come. The server tells a window of a line that has none left, which it kept before where no highlighter reads the file.
+- Four were the tests: the paper's word count came a turn after the screen was taken; a dragged file's second press found the file's new tab rather than its row; the wheel's test read the source's place, not the page's; and the browser socket's test shared its folder's lock with every other test's window, so on a busy run its only try could lose. It has a folder of its own now. It failed once more there and showed a fault of the product's, on both routes: a program being started has the folder's lock too until it runs, so a window closing just then left its socket behind for the next window to clear. The lock is now let go of explicitly (`the_sockets_folder_is_free_once_let_go_of_whoever_else_has_it_open`).
+- Two are gaps that were there: comment cards beside a page (`a_cards_edit_and_delete_are_quiet_in_both_themes`), and several selections on one (`ctrl_d_gathers_the_same_word_and_typing_replaces_them_all`).
+- Another test race, met in the full run: `pty_terminal_browser_refuses_and_cancels_agent_requests` started a read behind the press that gives agents the browser back, so a read that came late wasn't refused. It waits for the refusal now.
+- Pictured beside the frame's (`74-page-source`, `74-state-page-source`, `-dark`): the same on cells, and a pixel lower in pixels. The air baseline takes the button's 2 to 3 px over the current line, which frames have, and the 4 px over a terminal's strip on cells in `108-terminal-state`, the frame's own.
+- Unverified: typing over a real SSH link.
+## 2026-12-31 · Notebooks open as their page on the state route (#486)
+
+- A state window shows a notebook as frames do: its cells, what they printed, their counts and Running…. The words were already the document's; what's under the cells comes in wire 1.107 beside them, only the cells that changed. Printed text is cut to the 40 lines a page shows, a line to 4 KiB and a notebook to 512 KiB, and what's left out is said.
+- The page is laid out from `notebook::Cells`, which the notebook itself and what a window was told both answer, so both routes draw it with the same code.
+- 48 page and notebook tests pass, among them one that compares the page with frames cell by cell at two widths and one that runs a cell on the server.
+- Unverified: pictures of it on the pixel tier, and over a real SSH link. A drawn output shows the kernel's words or [Image]. Next: running cells from the window, its toolbar and menu.
+
+## 2026-12-31 · Notebook cells run from a state window (#486)
+
+- Shift+Enter runs the cell and goes on, Ctrl+Enter stays, and a notebook has its own bar: run, run all, interrupt, restart, add a cell of code or words, and the kernel's words, from one place for both routes. Clear All Outputs is in the palette.
+- A press carries a digest of the code the window showed. The server runs that code, in the line named or the one other place it's in, and refuses a cell that changed first. An added cell shows before the server answers, and gets its number as it first runs.
+- 226 tests pass over notebooks, kernels, pages and the bar. Four are new.
+- Missing: pictures a cell drew, and a page's own right-click menu, which no page has in a state window. Unverified: over a real SSH link.
+- The whole App suite on the state route, with PDF tabs and without notebooks: 2,660 passed, 1,274 failed (2,254 and 1,505 at 0.41.9). 244 pass that didn't, and 13 fail that passed (#501).
+- Looked at since, on both tiers, in light, dark and narrow with its menu, beside today's renderer's pictures: the page, its tools, the kernel's words, cells, outputs and menu are the same, but for the figure. The ui-expert found nothing wrong in them. The tree's git marks come a moment after the page, so the scenes wait for them. The air marks accepted are ones today's renderer has in the same places. Not pictured: a cell running or selected, and long outputs.
+## 2026-12-31 · Count the divider inside the side pane on both routes (#134)
+
+Frames and state now share the opening width, drag limits and air at
+the left of a program. The first state watch uses the display's column
+and rule size. Switching tabs leaves the divider in place. At 150×44,
+a real program gave x=95 on pixels and 97 on cells, PTY 52×42 on both.
+At 128×36 the columns were 83 and 85, PTY 42×34. Maximized at 150×44
+the PTY was 147×42 on pixels and 145×42 with the views rail on cells.
+
+Two component tests asserted blank columns that frames don't leave
+on cells. In a_window_shows_its_side_panes_program_beside_the_editor,
+at 120 without the tree, the divider is at 65 and the PTY fills 66–119.
+In the_side_panes_line_is_dragged_and_a_question_comes_first, dropping
+at 80 leaves 81–119 (39 columns, formerly 37). A separate check puts
+words next to the file scrollbar and out to the last printable cell.
+Kept the old state split at 70–83, where frames can stack the pane.
+The unchanged ACP permission test caught the pane disappearing there.
+
+169 host and 150 component tests passed, including the frame and state
+PTY comparison. Two Desktop checks, formatting and Clippy passed.
+Three App checks passed on state. Six scenes before and after on each
+tier. Comments keeps its own inset within the full panel, and the five
+marks from wrapping early are gone. No new pixel marks. Air on cells
+flags 108-terminal-state at (2553,75)–(2555,84), 4 px by the last
+letter of the first command. The surrounding 180×30 pixels match the
+known 108-terminal-ask frame mark byte for byte. Baseline untouched.
+Next are images in this same pane.
+
+## 2026-12-31 · Open images beside the file in state windows (#486)
+
+Each window has its own Preview tab for PNG, JPEG, GIF and WebP. It
+keeps the file open and shares the PDF reader's server worker and
+bitmap budget. Cells get the name and dimensions without pixels.
+Closing checks both the presented tab and the image still open on
+the server. Zoom, pan, replacement and removal run through the
+real client. Preview uses the last column of the sheet as on frames.
+
+171 host, 16 component and 2 wire tests passed, plus Clippy on five
+crates. Four cell scenes passed air. Six pixel scenes completed.
+The chart crops for 90–94 match frames byte for byte, including zoom,
+pan and maximize. Of 28 pixel marks, 25 match the frame marks exactly.
+The other three are the Markdown alt text “Loss by step” at
+(757,504)–(806,511) in 90, 91 and 92. Figures in the page remain with
+the page work. No baseline changes. Full verify belongs to the merge.

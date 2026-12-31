@@ -4,12 +4,16 @@
 //! then does it replace what the window draws from.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
+use cellix_wire::notebook::{Cell, Cells};
 use cellix_wire::state::{
     Change, Chunk, Delta, Edited, Folder, Head, Lines, Match, Object, ObjectId, ProblemMark,
-    Question, Run, Shell, Snapshot, Start, Suggestion, Watch, break_ends, ends_with_break,
+    Question, Run, Shell, Snapshot, Start, Suggestion, Token, Watch, break_ends, ends_with_break,
     without_break,
 };
+
+use crate::document::Notebook;
 
 mod folders;
 mod pages;
@@ -117,6 +121,8 @@ pub struct Doc {
     edited: BTreeMap<u32, Edited>,
     /// Where Find found its words, as the server last said (1.33).
     pub searched: Option<Searched>,
+    /// A notebook's kernel, and what its cells printed (1.107). None for any other file.
+    pub notebook: Option<Rc<Notebook>>,
 }
 
 /// What Find found in a document at a revision, or why a regular expression found nothing.
@@ -140,7 +146,30 @@ impl Doc {
             diagnostics: Vec::new(),
             edited: BTreeMap::new(),
             searched: None,
+            notebook: None,
         }
+    }
+
+    /// Takes what the server said of a notebook's cells. None where it names only what
+    /// changed and nothing is held for it to change.
+    fn take_cells(&mut self, told: Cells) -> Option<()> {
+        let mut held = match (told.whole, &self.notebook) {
+            (true, _) => Notebook::default(),
+            (false, Some(held)) => (**held).clone(),
+            (false, None) => return None,
+        };
+        for (number, cell) in told.cells {
+            if cell == Cell::default() {
+                held.cells.remove(&number);
+            } else {
+                held.cells.insert(number, cell);
+            }
+        }
+        if let Some(kernel) = told.kernel {
+            held.kernel = kernel;
+        }
+        self.notebook = Some(Rc::new(held));
+        Some(())
     }
 
     /// Diagnostic positions on this logical line, sorted by character column.
@@ -211,10 +240,11 @@ impl Doc {
     }
 
     /// Keeps colours with their lines across a splice at byte `at` that makes the document
-    /// `lines` lines long: those of the lines it touched go until new ones come, and those
-    /// after it move by the lines it added or took away. Where the splice's line isn't held,
-    /// each held line is wholly before it or after it, by bytes, as its chunk is, and those of
-    /// a chunk it partly covers go with the chunk.
+    /// `lines` lines long: those of the lines it touched go until new ones come, but of an edit
+    /// within one line they move with its words (`runs_past`), and those after it move by the
+    /// lines it added or took away. Where the splice's line isn't held, each held line is wholly
+    /// before it or after it, by bytes, as its chunk is, and those of a chunk it partly covers
+    /// go with the chunk.
     fn move_colours(&mut self, at: u64, remove: u64, lines: u32, insert: &str) {
         let moved = i64::from(lines.max(1)) - i64::from(self.head.lines);
         let Some((first, _)) = self.position_of(at) else {
@@ -240,10 +270,18 @@ impl Doc {
         let added = break_ends(insert).count() as i64;
         let removed = (added - moved).max(0) as u32;
         let mut kept = std::mem::take(&mut self.colours);
+        // The server's come after it has read the line again, and it blinked plain till then.
+        let own = (added == 0 && removed == 0).then(|| kept.remove(&first));
         let after = kept.split_off(&(first + removed + 1));
         kept.retain(|line, _| *line < first);
         for (line, runs) in after {
             kept.insert((i64::from(line) + moved) as u32, runs);
+        }
+        if let Some(runs) = own.flatten()
+            && let Some(start) = self.line_start(first)
+        {
+            let within = (at - start) as u32;
+            kept.insert(first, runs_past(runs, within, remove as u32, insert));
         }
         self.colours = kept;
     }
@@ -930,6 +968,15 @@ impl Replica {
                     programs.push((id, prog));
                 }
                 Object::TodosDoing(n) => todos_doing = Some(n),
+                Object::Notebook(told) => {
+                    let id = told.id;
+                    let doc = docs.iter_mut().find(|(held, _)| *held == id);
+                    doc.and_then(|(_, doc)| doc.take_cells(told))
+                        .ok_or_else(|| Problem::Resync {
+                            ids: vec![id],
+                            why: "Cells of a notebook that isn't here".into(),
+                        })?;
+                }
                 Object::Compass(shown) => {
                     if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
                         && (compass.is_some()
@@ -1434,6 +1481,17 @@ impl Replica {
                     }
                 }
                 Change::TodosDoing(n) => todos_doing = Some(n),
+                Change::Notebook(told) => {
+                    let id = told.id;
+                    // One let go since is passed over, as its lines are.
+                    if let Some(doc) = staged(&mut work, &self.docs, id) {
+                        doc.take_cells(told)
+                            .ok_or_else(|| bad(id, "notebook cells not held"))?;
+                        if !applied.docs.contains(&id) {
+                            applied.docs.push(id);
+                        }
+                    }
+                }
                 Change::Compass(shown) => {
                     if self.minor >= cellix_wire::compass::SIDEBAR_SINCE
                         && (compass.is_some()
@@ -1561,6 +1619,35 @@ fn upsert(questions: &mut Vec<Question>, question: Question) {
         Some(held) => *held = question,
         None => questions.push(question),
     }
+}
+
+/// A line's colours past an edit within it, at byte `at` of it. What's typed inside a word is
+/// that word's colour, and so is what's typed on to the end of a comment or a name. On to a
+/// keyword, a string or a bracket it's something new.
+fn runs_past(runs: Vec<Run>, at: u32, remove: u32, insert: &str) -> Vec<Run> {
+    let gone = |place: u32| match place {
+        p if p <= at => p,
+        p if p >= at + remove => p - remove,
+        _ => at,
+    };
+    let typed = insert.len() as u32;
+    let word = insert.chars().all(|c| c.is_alphanumeric() || c == '_');
+    let past = runs.into_iter().filter_map(|run| {
+        let (start, end) = (gone(run.start), gone(run.end));
+        let on = match run.token {
+            Token::Comment => true,
+            Token::Keyword | Token::String | Token::Bracket(_) | Token::Stray => false,
+            _ => word,
+        };
+        let grows = end > at || (end == at && start < at && on);
+        let run = Run {
+            start: if start >= at { start + typed } else { start },
+            end: if grows { end + typed } else { end },
+            ..run
+        };
+        (start < end).then_some(run)
+    });
+    past.collect()
 }
 
 /// A document's working copy within a batch: the held one, copied once.

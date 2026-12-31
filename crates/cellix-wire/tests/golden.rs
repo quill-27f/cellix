@@ -303,6 +303,7 @@ fn golden_bytes() -> Vec<u8> {
         .chain(golden_margin())
         .chain(golden_vim())
         .chain(golden_preview())
+        .chain(golden_notebook())
         .chain(golden_badge())
     {
         match msg {
@@ -2743,6 +2744,67 @@ fn golden_preview() -> Vec<Either> {
     ]
 }
 
+fn golden_notebook() -> Vec<Either> {
+    use cellix_wire::notebook::{Cell, Cells, Doing, Kernel, Kind, Output, Press};
+    use cellix_wire::state::{Act, Action, Change, Delta};
+    let ran = Cell {
+        count: Some(41),
+        running: false,
+        outputs: vec![
+            Output {
+                kind: Kind::Text,
+                text: "epoch one".into(),
+                more: 60,
+            },
+            Output {
+                kind: Kind::Error,
+                text: "Boom".into(),
+                more: 0,
+            },
+        ],
+    };
+    let waits = Cell {
+        running: true,
+        ..Cell::default()
+    };
+    let told = |whole, cells| {
+        Change::Notebook(Cells {
+            id: 33,
+            whole,
+            cells,
+            kernel: whole.then(|| Kernel {
+                name: "python3".into(),
+                language: "python".into(),
+                doing: Doing::Running(2),
+            }),
+        })
+    };
+    let press = |serial, press| {
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial,
+            target: 33,
+            revision: 4,
+            action: Action::Cells(press),
+        }))
+    };
+    let run = Press::Run { line: 7, code: 99 };
+    vec![
+        press(30, run),
+        press(31, Press::Interrupt),
+        Either::Server(ServerMsg::Delta(Delta {
+            epoch: 3,
+            base: 22,
+            seq: 23,
+            through: 9,
+            changes: vec![
+                told(true, vec![(1, ran), (2, waits)]),
+                told(false, vec![(2, Cell::default())]),
+            ],
+        })),
+    ]
+}
+
 fn golden_vim() -> Vec<Either> {
     use cellix_wire::state::{Change, Delta, Shell};
     vec![Either::Server(ServerMsg::Delta(Delta {
@@ -3586,6 +3648,7 @@ fn the_state_conversation_reads_back_as_it_was_written() {
         .chain(golden_margin())
         .chain(golden_vim())
         .chain(golden_preview())
+        .chain(golden_notebook())
         .chain(golden_badge())
         .chain(restart_refused())
     {

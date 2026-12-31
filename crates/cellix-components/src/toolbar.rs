@@ -3,8 +3,10 @@
 //! agent keeps the same tools.
 
 use cellix_input::Format;
-use cellix_render::{Bounds, Font, Grid, Icon, Paint, Rect, Rgb, Style, units};
+use cellix_render::{Bounds, Font, Grid, Icon, Measure, Paint, Rect, Rgb, Style, units};
+use cellix_wire::notebook::Doing;
 
+use crate::measures;
 use crate::theme::Theme;
 
 /// Size of the count over a view button.
@@ -47,6 +49,11 @@ const WIDTH: u16 = 3;
 const GAP: u16 = 1;
 /// How wide the paragraph style's button is.
 const STYLES_WIDTH: u16 = 12;
+/// The size of the words about a notebook's kernel, on its bar.
+pub const KERNEL_WORDS_SIZE: u8 = 90;
+/// The most characters of a kernel's name they show, and of cells they count.
+const KERNEL_NAME: usize = 24;
+const KERNEL_CELLS: usize = 99;
 /// Icons are drawn at this share of a row.
 const ICON_SIZE: f32 = cellix_render::GLYPH;
 const MARK_SIZE: u8 = 100;
@@ -265,6 +272,124 @@ pub fn kernel_words_fit(row: Rect, bar: Bar) -> bool {
     ];
     let wanted: usize = parts.into_iter().chain(all).map(usize::from).sum();
     wanted <= usize::from(row.w)
+}
+
+/// Where the button between a page and its source stands, at the end of the row under the tabs
+/// in `main`.
+pub fn page_switch(main: Rect, name: &str) -> Option<Rect> {
+    let width = name.chars().count() as u16 + 2;
+    let x = main.right().checked_sub(width + 1)?;
+    Some(Rect::new(x, 1, width, 1))
+}
+
+/// How far that button is lowered in its row, and where its foot stands, in rows from its row's
+/// top, where rows have room to lower it in. The line's own pixels and then the air the side
+/// has, which is a column less the side's line.
+pub fn page_switch_stands(measure: &dyn Measure) -> Option<(f32, f32)> {
+    let roomy = measures::roomy(measure) && !measure.in_cells();
+    let (wide, tall) = measure.cell_pixels().filter(|_| roomy)?;
+    let tall = tall as f32;
+    let line = tall / measure.row_air().max(1.0);
+    let (top, foot) = cellix_render::row_button_in_row(tall, line);
+    let unit = units(1.0) as f32;
+    let drop = (((wide as f32 - top) / tall * unit).ceil() / unit).max(0.0);
+    Some((drop, foot / tall + drop))
+}
+
+/// That button, called `name`: quiet, and lighter when pointed at, as every one that isn't the
+/// main one.
+pub fn draw_page_switch(
+    grid: &mut Grid,
+    (cell, name): (Rect, &str),
+    hover: Option<(u16, u16)>,
+    (theme, measure): (&Theme, &dyn Measure),
+) {
+    let behind = grid.cell(cell.x, cell.y).style.bg;
+    let quiet = theme.quiet_button(behind);
+    let fill = if hover.is_some_and(|h| cell.contains(h.0, h.1)) {
+        theme.quiet_button(quiet)
+    } else {
+        quiet
+    };
+    let cells = format!("{name:^width$}", width = cell.w as usize);
+    // Painted, the cells keep their ground and the chip alone is filled.
+    let label = Style {
+        fg: theme.text.fg,
+        bg: if measure.in_cells() { fill } else { behind },
+        ..theme.breadcrumb
+    };
+    // Shorter than the row's control where a row has room: as tall as one, it stood 4 px under
+    // the tab line over it. Lowered to stand as far under that line as its end is from the
+    // sheet's side, a column from it: in its row's middle it was 7 px under the line and 16
+    // from the side.
+    let from = grid.painted_so_far();
+    grid.row_button((cell.x, cell.y), &cells, name, fill, label);
+    if let Some((drop, _)) = page_switch_stands(measure).filter(|(drop, _)| *drop > 0.0) {
+        grid.lift_since(from, -drop);
+    }
+}
+
+/// A kernel's name, cut where it's long.
+pub fn kernel_name(name: &str) -> String {
+    let mut shown: String = name.chars().take(KERNEL_NAME).collect();
+    if name.chars().nth(KERNEL_NAME).is_some() {
+        shown.pop();
+        shown.push('…');
+    }
+    shown
+}
+
+/// What the kernel called `name` is doing with `runs` cells. A long name is cut, and more than
+/// `KERNEL_CELLS` cells are said to be so, since the bar keeps room for these words at their
+/// longest (`kernel_words_width`).
+pub fn kernel_words(name: &str, started: bool, runs: usize) -> String {
+    let shown = kernel_name(name);
+    match runs {
+        0 if started => format!("{shown}, idle"),
+        0 => format!("{shown}, not started"),
+        1 => format!("{shown}, running"),
+        many if many > KERNEL_CELLS => format!("{shown}, running {KERNEL_CELLS}+ cells"),
+        many => format!("{shown}, running {many} cells"),
+    }
+}
+
+/// The cells those words take at their longest, as letters in cells and as they're painted.
+pub fn kernel_words_width(name: &str, measure: &dyn Measure) -> u16 {
+    let font = Font {
+        size: KERNEL_WORDS_SIZE,
+        ..Font::default()
+    };
+    let widest = [(true, 0), (false, 0), (true, 1), (true, KERNEL_CELLS + 1)]
+        .map(|(started, runs)| kernel_words(name, started, runs))
+        .iter()
+        .map(|words| measure.width(words, font).max(words.chars().count() as f32))
+        .fold(0.0, f32::max);
+    widest.ceil() as u16
+}
+
+/// What a kernel is said to be doing, on the bar and in its menu.
+pub fn kernel_said(name: &str, doing: &Doing) -> String {
+    match doing {
+        Doing::NotStarted => kernel_words(name, false, 0),
+        Doing::Idle => kernel_words(name, true, 0),
+        Doing::Running(runs) => kernel_words(name, true, *runs as usize),
+        Doing::Stopping => format!("{}, stopping", kernel_name(name)),
+        Doing::MayRun => format!("{}, may still run", kernel_name(name)),
+        Doing::Unknown => kernel_name(name),
+    }
+}
+
+/// Those words, right-aligned on the bar in `row`, where there's room for them.
+pub fn draw_kernel_words(grid: &mut Grid, row: Rect, bar: Bar, words: &str, theme: &Theme) {
+    if !kernel_words_fit(row, bar) {
+        return;
+    }
+    let quiet = Style {
+        fg: theme.status.fg,
+        ..theme.breadcrumb
+    };
+    let right = row.right().saturating_sub(KERNEL_WORDS_END);
+    grid.label_right(right, row.y, words, quiet, KERNEL_WORDS_SIZE);
 }
 
 /// The buttons that fit in `row`, styles first and Export at the far end.

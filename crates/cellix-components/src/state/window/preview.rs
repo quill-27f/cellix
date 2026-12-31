@@ -1,6 +1,6 @@
-//! A PDF in a file pane. Layout, scrolling, zoom and selection are the
+//! A PDF in a file pane or an image in the side pane. Layout, scrolling, zoom and selection are the
 //! window's. Only the visible page numbers and picture width are watched.
-use super::{Out, Replica, Window, merged};
+use super::{Out, Replica, Window, merged, side::Panel};
 use crate::preview::{CaretMove, Hit, Preview, SIDEWAYS};
 use cellix_render::{Grid, Rect};
 use cellix_wire::{
@@ -11,11 +11,14 @@ use cellix_wire::{
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord)]
-struct Place(usize, ObjectId);
+struct Place(Option<usize>, ObjectId);
 
 #[derive(Default, Debug)]
 pub(super) struct Readers {
     open: BTreeMap<Place, Reader>,
+    image: Option<ObjectId>,
+    /// The pane can change behind the picture still on the screen.
+    tab: Vec<(Rect, super::Hit)>,
     watches: BTreeMap<ObjectId, Wanted>,
     drag: Option<(Place, u64, Drag)>,
     pub cell: Option<(u32, u32)>,
@@ -196,6 +199,7 @@ impl Reader {
 impl Window {
     pub(super) fn watch_previews(&mut self, replica: &mut Replica) -> Vec<Out> {
         if self.readers.open.is_empty()
+            && self.readers.image.is_none()
             && !replica.shell.tabs.iter().any(|tab| tab.preview.is_some())
         {
             return vec![];
@@ -216,7 +220,7 @@ impl Window {
                 if area.w == 0 || area.h == 0 {
                     continue;
                 }
-                let place = Place(i, id);
+                let place = Place(Some(i), id);
                 visible.push(place);
                 let reader = self
                     .readers
@@ -227,14 +231,40 @@ impl Window {
                 reader.sync(replica, id, kind, next.entry(id).or_default());
             }
         }
+        if let Some(side) = replica.shell.preview.as_ref()
+            && self.visible_image() == Some(side.id)
+            && let Some(area) = self.layout().side.map(|s| s.screen())
+            && area.w > 0
+            && area.h > 0
+        {
+            let place = Place(None, side.id);
+            visible.push(place);
+            let reader = self
+                .readers
+                .open
+                .entry(place)
+                .or_insert_with(|| Reader::new(side.label.clone(), side.kind));
+            reader.fit(area, self.readers.cell);
+            reader.sync(
+                replica,
+                side.id,
+                side.kind,
+                next.entry(side.id).or_default(),
+            );
+        }
         self.readers.open.retain(|place, reader| {
-            if place.0 >= self.panes.len()
-                || !replica
-                    .shell
-                    .tabs
-                    .iter()
-                    .any(|t| t.id == place.1 && t.preview.is_some())
-            {
+            let keep = match place.0 {
+                Some(i) => {
+                    i < self.panes.len()
+                        && replica
+                            .shell
+                            .tabs
+                            .iter()
+                            .any(|t| t.id == place.1 && t.preview.is_some())
+                }
+                None => self.readers.image == Some(place.1),
+            };
+            if !keep {
                 return false;
             }
             if !visible.contains(place) && reader.revision != 0 {
@@ -302,9 +332,9 @@ impl Window {
         out
     }
 
-    pub(super) fn draw_preview(
+    pub(super) fn draw_preview_at(
         &mut self,
-        index: usize,
+        index: Option<usize>,
         id: ObjectId,
         grid: &mut Grid,
         area: Rect,
@@ -319,7 +349,13 @@ impl Window {
 }
 
 impl Readers {
-    pub fn present(&mut self) {
+    pub fn present(&mut self, hits: &[(Rect, super::Hit)]) {
+        self.tab.clear();
+        if self.image.is_some() {
+            self.tab.extend(hits.iter().copied().filter(|(_, hit)| {
+                matches!(hit, super::Hit::Preview(_) | super::Hit::PreviewClose(_))
+            }));
+        }
         for reader in self.open.values_mut() {
             reader.presented = reader.drawn.take();
         }
@@ -327,8 +363,117 @@ impl Readers {
 }
 
 impl Window {
+    pub(super) fn take_image(&mut self, replica: &Replica) {
+        let next = replica.shell.preview.as_ref().map(|side| side.id);
+        if self.readers.image == next {
+            return;
+        }
+        if let Some(old) = self.readers.image {
+            self.side
+                .close(Panel::Preview(old), &replica.shell.programs);
+        }
+        self.readers.image = next;
+        if let Some(id) = next {
+            self.open_image(replica, id);
+        }
+    }
+
+    pub(super) fn open_image(&mut self, replica: &Replica, id: ObjectId) -> bool {
+        if replica
+            .shell
+            .preview
+            .as_ref()
+            .is_none_or(|side| side.id != id)
+        {
+            return false;
+        }
+        self.side.show(Panel::Preview(id), self.compact());
+        true
+    }
+
+    pub(super) fn visible_image(&self) -> Option<ObjectId> {
+        self.readers
+            .image
+            .filter(|&id| self.side.shows(Panel::Preview(id)))
+    }
+
+    pub(super) fn image_input(&mut self, replica: &mut Replica, input: &Input) -> Option<Vec<Out>> {
+        let id = self.readers.image?;
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+        {
+            let point = (*x as u16, *y as u16);
+            let now = self.hit(point.0, point.1);
+            let shown = self
+                .readers
+                .tab
+                .iter()
+                .find(|(area, _)| area.contains(point.0, point.1))
+                .map(|(_, hit)| *hit);
+            if (shown.is_some()
+                || matches!(
+                    now,
+                    Some(super::Hit::Preview(_) | super::Hit::PreviewClose(_))
+                ))
+                && shown != now
+            {
+                self.said = Some("The preview changed. Press again.".into());
+                return Some(vec![]);
+            }
+            match now {
+                Some(super::Hit::Preview(shown)) if shown == id => {
+                    self.open_image(replica, id);
+                    return Some(vec![]);
+                }
+                Some(super::Hit::PreviewClose(shown)) if shown == id => {
+                    return Some(self.act_on(replica, id, cellix_wire::state::Action::Close));
+                }
+                _ => {}
+            }
+        }
+        if self.visible_image() != Some(id) {
+            return None;
+        }
+        let place = Place(None, id);
+        match input {
+            Input::Mouse { kind, x, y, .. } => {
+                if matches!(kind, MouseKind::Up | MouseKind::Drag) {
+                    if !self.readers.drag.is_some_and(|(p, _, _)| p == place) {
+                        return None;
+                    }
+                } else if !self.layout().side?.screen().contains(*x as u16, *y as u16) {
+                    return None;
+                }
+                self.preview_input(replica, input).then(Vec::new)
+            }
+            Input::Key { key, mods, .. } if self.side.focused => {
+                if *key == Key::Esc {
+                    self.side.focused = false;
+                } else if !mods.ctrl
+                    && !mods.cmd
+                    && !mods.alt
+                    && matches!(
+                        key,
+                        Key::Up | Key::Down | Key::Left | Key::Right | Key::Home | Key::End
+                    )
+                    && let Some(reader) = self.readers.open.get_mut(&place)
+                {
+                    reader.key(*key, *mods, replica, id, &mut self.said);
+                } else {
+                    return None;
+                }
+                Some(vec![])
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn preview_tab(&self, id: ObjectId) -> bool {
-        self.readers.open.contains_key(&Place(self.focus, id))
+        self.readers.open.contains_key(&Place(Some(self.focus), id))
     }
 
     pub(super) fn preview_prompt(&self) -> Option<&'static str> {
@@ -359,7 +504,7 @@ impl Window {
 
     fn focused_preview(&self) -> Option<Place> {
         let id = self.file()?;
-        (self.preview_tab(id) && !self.side.focused).then_some(Place(self.focus, id))
+        (self.preview_tab(id) && !self.side.focused).then_some(Place(Some(self.focus), id))
     }
 
     pub(super) fn preview_command(
@@ -442,7 +587,7 @@ impl Window {
                 steps,
                 mods,
             } => {
-                if self.over().is_some() || *kind == MouseKind::Move {
+                if *kind == MouseKind::Move {
                     return false;
                 }
                 let (x, y) = (*x, *y as u16);
@@ -469,18 +614,21 @@ impl Window {
                     }
                     return true;
                 }
-                let Some(i) = self
-                    .layout()
-                    .panes
-                    .iter()
-                    .position(|p| p.contains(x as u16, y))
-                else {
+                let layout = self.layout();
+                let place = if let Some(id) = self.visible_image()
+                    && layout
+                        .side
+                        .is_some_and(|s| s.screen().contains(x as u16, y))
+                {
+                    Place(None, id)
+                } else if self.over().is_none()
+                    && let Some(i) = layout.panes.iter().position(|p| p.contains(x as u16, y))
+                    && let Some(id) = self.panes[i].doc
+                {
+                    Place(Some(i), id)
+                } else {
                     return false;
                 };
-                let Some(id) = self.panes[i].doc else {
-                    return false;
-                };
-                let place = Place(i, id);
                 let Some(reader) = self.readers.open.get_mut(&place) else {
                     return false;
                 };
@@ -507,8 +655,12 @@ impl Window {
                         }
                     }
                     MouseKind::Left => {
-                        self.focus = i;
-                        self.side.focused = false;
+                        if let Some(i) = place.0 {
+                            self.focus = i;
+                            self.side.focused = false;
+                        } else {
+                            self.side.focused = true;
+                        }
                         self.readers.drag = None;
                         if reader.presented != Some(reader.picture()) {
                             self.said = Some("The preview changed. Press again.".into());
@@ -655,6 +807,7 @@ impl Reader {
 
 impl Readers {
     pub fn unseen(&mut self) {
+        self.tab.clear();
         self.drag = None;
         for reader in self.open.values_mut() {
             reader.drawn = None;

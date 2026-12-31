@@ -15,6 +15,65 @@ pub enum Output {
     Image(Vec<u8>),
 }
 
+/// What a page shows of one output: its words cut to `MOST_LINES`, and how many lines are left out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shown {
+    pub output: Output,
+    pub more: usize,
+}
+
+/// Lines of printed text shown before the rest is left out.
+pub const MOST_LINES: usize = 40;
+
+/// What stands under a notebook's cells, for the page that shows them: the notebook itself, or
+/// what a window was sent of one.
+pub trait Cells: std::fmt::Debug {
+    /// What a new cell is written in.
+    fn language(&self) -> &str;
+    /// The number a cell last ran as.
+    fn count(&self, cell: usize) -> Option<u64>;
+    fn is_running(&self, cell: usize) -> bool;
+    /// What it printed, with the kernel's words for a picture where `pictures` can't be shown.
+    fn shown(&self, cell: usize, pictures: bool) -> Vec<Shown>;
+}
+
+impl Cells for Notebook {
+    fn language(&self) -> &str {
+        &self.language
+    }
+
+    fn count(&self, cell: usize) -> Option<u64> {
+        self.count(cell)
+    }
+
+    fn is_running(&self, cell: usize) -> bool {
+        self.is_running(cell)
+    }
+
+    fn shown(&self, cell: usize, pictures: bool) -> Vec<Shown> {
+        let cut = |output| {
+            let (Output::Text(text) | Output::Error(text)) = &output else {
+                return Shown { output, more: 0 };
+            };
+            let all = text.lines().count();
+            if all <= MOST_LINES {
+                return Shown { output, more: 0 };
+            }
+            let kept: Vec<&str> = text.lines().take(MOST_LINES).collect();
+            let kept = kept.join("\n");
+            Shown {
+                output: match output {
+                    Output::Error(_) => Output::Error(kept),
+                    _ => Output::Text(kept),
+                },
+                more: all - MOST_LINES,
+            }
+        };
+        let outputs = self.outputs_for(cell, pictures);
+        outputs.into_iter().map(cut).collect()
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Notebook {
     json: Value,
@@ -735,6 +794,15 @@ impl Notebook {
             .flatten()
             .filter_map(|value| output_of(value, pictures))
             .collect()
+    }
+
+    /// How many cells it has.
+    pub fn len(&self) -> usize {
+        self.cells().len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 
     /// The number a cell last ran as.

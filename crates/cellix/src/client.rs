@@ -2014,10 +2014,11 @@ impl Remote {
         let snapshot = matches!(msg, ServerMsg::Snapshot(_));
         let problems = state.problems.len();
         if snapshot {
-            state.window.preview_cell(
+            state.window.display_cell(
                 self.measure
                     .cell_pixels()
                     .filter(|_| !self.measure.in_cells()),
+                self.measure.row_air(),
             );
         }
         let out = state.take(msg);
@@ -2953,6 +2954,7 @@ impl Remote {
                 state.resize_display(
                     (display.cols, display.rows),
                     display.cell.map(|(w, h)| (w.into(), h.into())),
+                    display.rows_tall,
                 )
             })
             .unwrap_or_default();

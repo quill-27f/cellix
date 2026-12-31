@@ -167,6 +167,7 @@ impl Client {
                 self.carried = None;
                 let size = self.window.size;
                 let cell = self.window.picture_cell();
+                let sheet = self.window.side.sheet;
                 self.machine = Machine::default();
                 self.replica = Replica::new(&start);
                 self.window = match kept {
@@ -174,6 +175,8 @@ impl Client {
                     None => Window::new(size, start.epoch),
                 };
                 self.window.preview_cell(cell);
+                self.window.side.sheet = sheet;
+                self.window.views_above = sheet.is_some();
                 self.window.set_comment_markdown(self.markdown);
             }
             ServerMsg::Snapshot(snapshot) => {
@@ -268,8 +271,13 @@ impl Client {
 
     /// Give the window its cell before the first snapshot and whenever
     /// density changes. A page may need new pixels with no change in rows.
-    pub fn resize_display(&mut self, size: (u16, u16), cell: Option<(u32, u32)>) -> Vec<Out> {
-        if self.window.preview_cell(cell) && self.started() {
+    pub fn resize_display(
+        &mut self,
+        size: (u16, u16),
+        cell: Option<(u32, u32)>,
+        rows_tall: f32,
+    ) -> Vec<Out> {
+        if self.window.display_cell(cell, rows_tall) && self.started() {
             return self.window.resize(&mut self.replica, size);
         }
         self.resize(size)

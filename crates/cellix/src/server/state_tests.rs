@@ -845,6 +845,36 @@ fn an_edit_sends_only_the_colours_that_changed() {
     assert_eq!(client.colour_lines, before, "plain text has no colours");
 }
 
+/// A window keeps a line's colours through an edit in it till it's told of others, so it's told
+/// of a line that has none any more, in a file that no highlighter reads too.
+#[test]
+fn a_line_left_without_colours_by_an_edit_is_told_so() {
+    use cellix_wire::state::Token;
+    let (_dir, mut core) = core_with(&[("notes.txt", "(a)\n(b\n")]);
+    let mut client = StateClient::attach(&mut core, (60, 12));
+    settle(&mut core, &mut [&mut client]);
+    let id = client.state.window.active().unwrap();
+    let runs = |client: &StateClient, line| {
+        let doc = client.state.replica.doc(id).unwrap();
+        (doc.colours(line).iter())
+            .map(|r| (r.start, r.token))
+            .collect::<Vec<_>>()
+    };
+    let deep = Token::Bracket;
+    assert_eq!(runs(&client, 0), [(0, deep(0)), (2, deep(0))]);
+    assert_eq!(runs(&client, 1), [(0, Token::Stray)]);
+    // The first one taken away leaves the other with no partner.
+    client.key(Key::Delete, false);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(runs(&client, 0), [(1, Token::Stray)]);
+    client.key(Key::End, false);
+    client.key(Key::Backspace, false);
+    settle(&mut core, &mut [&mut client]);
+    assert_eq!(buffer_text(&core, "notes.txt"), "a\n(b\n");
+    assert_eq!(runs(&client, 0), []);
+    assert!(client.state.problems.is_empty());
+}
+
 /// Brackets are coloured by how deep they are, one in a string not at all and a stray one as
 /// a fault, and the pair the caret touches is marked. A letter typed inside them sends the
 /// colours of its own line alone. A window from before 1.107 is sent none.

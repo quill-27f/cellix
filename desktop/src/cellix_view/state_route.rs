@@ -99,7 +99,8 @@ impl CellixView {
         // As a frame: never one from a new link before its welcome.
         let minor = self.welcome.as_ref().map(|w| w.minor)?;
         let size = self.window_size();
-        let cell = self.display().cell.map(|(w, h)| (w.into(), h.into()));
+        let display = self.display();
+        let cell = display.cell.map(|(w, h)| (w.into(), h.into()));
         let route = &mut self.route;
         let client = route.client.get_or_insert_with(|| {
             let kept = (route.kept.take())
@@ -111,7 +112,7 @@ impl CellixView {
         let start = matches!(msg, ServerMsg::StateStart(_));
         let problems = client.problems.len();
         if snapshot {
-            client.window.preview_cell(cell);
+            client.window.display_cell(cell, display.rows_tall);
         }
         let out = client.take(msg);
         // A new window, which opens Compass's page where the server's view has it open.
@@ -286,9 +287,10 @@ impl CellixView {
     /// The window's new size, and the lines it now wants.
     pub(super) fn state_resize(&mut self) {
         let size = self.window_size();
-        let cell = self.display().cell.map(|(w, h)| (w.into(), h.into()));
+        let display = self.display();
+        let cell = display.cell.map(|(w, h)| (w.into(), h.into()));
         if let Some(client) = &mut self.route.client {
-            let out = client.resize_display(size, cell);
+            let out = client.resize_display(size, cell, display.rows_tall);
             self.route.dirty = true;
             self.state_out(out);
         }

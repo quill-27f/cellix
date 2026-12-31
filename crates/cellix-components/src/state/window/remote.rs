@@ -154,6 +154,9 @@ impl Window {
             self.draw_page_tools(replica, grid, row);
             return;
         }
+        let switch = self.page_switch(replica);
+        // Up to the button that shows the page, where there is one.
+        let right = switch.map_or(tabs.right(), |(button, _)| button.x);
         let page = self.page_in_use(replica).is_some();
         let path = (self.file().filter(|_| !page))
             .and_then(|id| replica.shell.tabs.iter().find(|t| t.id == id))
@@ -167,11 +170,15 @@ impl Window {
                 } else {
                     &t.path
                 };
-                path_words(path, tabs, tabs.right(), measure)
+                path_words(path, tabs, right, measure)
             });
         if let Some(path) = path.filter(|p| !p.is_empty()) {
             let x = f32::from(tabs.x) + 1.5;
-            grid.label_at(x, tabs.x + 2, 1, &path, style, tabs.right(), PATH_TEXT);
+            grid.label_at(x, tabs.x + 2, 1, &path, style, right, PATH_TEXT);
+        }
+        if let Some(button) = switch {
+            let look = (&self.theme, measure);
+            crate::toolbar::draw_page_switch(grid, button, self.hover, look);
         }
     }
 

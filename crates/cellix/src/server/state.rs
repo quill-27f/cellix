@@ -17,6 +17,7 @@ use cellix_wire::state::{
 
 use super::state_comments::CommentsLink;
 use super::state_compass::CompassLink;
+use super::state_notebook;
 use super::state_program::ProgramLink;
 use super::state_review::ReviewLink;
 use super::state_settings::SettingsLink;
@@ -98,6 +99,8 @@ struct Watched {
     edited: Option<(u64, Vec<EditedLines>)>,
     /// What the client looks for in it (1.33).
     search: Option<Searching>,
+    /// What it holds of a notebook's cells (1.107).
+    cells: Option<state_notebook::Told>,
 }
 
 impl Watched {
@@ -181,6 +184,8 @@ pub(super) struct Link {
     diagnostics: bool,
     /// Its client marks changed lines and colours brackets (1.107).
     margin: bool,
+    /// Its client lays out a notebook's page with what the cells printed (1.107).
+    notebooks: bool,
     step_problem: bool,
     multiple: Option<carets::Multiple>,
     project: Option<project::Search>,
@@ -643,18 +648,27 @@ pub(super) fn hash_of(runs: &impl std::hash::Hash) -> u64 {
     hasher.finish()
 }
 
+/// Stands for the hash of colours a window has that may not be the line's: it's told again,
+/// even that there are none.
+const UNSURE: u64 = 0;
+
 /// Moves the colours a window holds across a splice at byte `at`, at line `first`, that
 /// takes a document of `before` lines to `after`, inserting `insert`, as its replica moves
-/// them: those of the lines it touched go, those after it move.
+/// them: those of the lines it touched go, those after it move. Of an edit within one line the
+/// window keeps what it had there till it's told, so it's told even if that's nothing.
 fn move_colours(held: &mut BTreeMap<u32, u64>, first: u32, before: u32, after: u32, insert: &str) {
     let added = break_ends(insert).count() as i64;
     let moved = i64::from(after.max(1)) - i64::from(before.max(1));
     let removed = (added - moved).max(0) as u32;
     let mut kept = std::mem::take(held);
+    let own = added == 0 && removed == 0 && kept.contains_key(&first);
     let rest = kept.split_off(&(first + removed + 1));
     kept.retain(|line, _| *line < first);
     for (line, hash) in rest {
         kept.insert((i64::from(line) + moved) as u32, hash);
+    }
+    if own {
+        kept.insert(first, UNSURE);
     }
     *held = kept;
 }
@@ -702,6 +716,7 @@ impl Link {
         new.problems = minor >= cellix_wire::state::PROBLEMS_MINOR;
         new.diagnostics = minor >= cellix_wire::state::DIAGNOSTICS_MINOR;
         new.margin = minor >= cellix_wire::state::MARGIN_SINCE;
+        new.notebooks = minor >= cellix_wire::notebook::SINCE;
         new.multiple = (minor >= cellix_wire::state::CARETS_SINCE).then(carets::Multiple::default);
         if let Some(m) = &mut new.multiple {
             m.tracking = minor >= cellix_wire::state::TRACKING_SINCE;
@@ -789,6 +804,7 @@ impl Link {
             problems: false,
             diagnostics: false,
             margin: false,
+            notebooks: false,
             step_problem: false,
             multiple: None,
             project: None,
@@ -899,6 +915,7 @@ impl Link {
                     diagnostics: None,
                     edited: None,
                     search: None,
+                    cells: None,
                 },
             );
         }
@@ -1003,6 +1020,11 @@ impl Link {
                 generation: watched.generation,
                 chunks: sent,
             });
+            watched.cells = None;
+            if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks) {
+                let cells = state_notebook::whole(*id, &book, &mut watched.cells);
+                objects.push(Object::Notebook(cells));
+            }
         }
         for id in gone {
             self.watched.remove(&id);
@@ -1084,6 +1106,7 @@ impl Link {
             diagnostics: None,
             edited: None,
             search: None,
+            cells: None,
         });
         if watch.generation < entry.generation {
             return;
@@ -1448,7 +1471,13 @@ impl Link {
                                 );
                                 Some((now, colours))
                             }
-                            _ => None,
+                            (Some(_), _) => {
+                                let lines = watched.interest.iter().flat_map(|r| r.start..r.end);
+                                let last = rope.len_lines() as u32;
+                                let lines = lines.filter(|line| *line < last);
+                                Some((now, lines.map(|line| (line, UNSURE)).collect()))
+                            }
+                            (None, _) => None,
                         };
                         let mut from = held;
                         for s in splices {
@@ -1480,6 +1509,13 @@ impl Link {
                 });
                 watched.need = watched.interest.clone();
                 watched.coloured = None;
+                watched.cells = None;
+            }
+            // With the edit that numbered them, so none lands under another cell.
+            if let Some(book) = app.state_notebook(*id).filter(|_| self.notebooks)
+                && let Some(cells) = state_notebook::changed(*id, &book, &mut watched.cells)
+            {
+                changes.push(Change::Notebook(cells));
             }
             watched.revision = Some(now);
             watched.lines = buffer.rope().len_lines() as u32;
@@ -1914,6 +1950,24 @@ impl Link {
             Action::Setup(press) if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, Some(*press))
             }
+            Action::Close
+                if self.preview.is_some()
+                    && self
+                        .shell
+                        .as_ref()
+                        .and_then(|s| s.preview.as_ref())
+                        .is_some_and(|shown| shown.id == id) =>
+            {
+                if app.state_image_id() == Some(id) {
+                    app.view.state_image = None;
+                    Ok(())
+                } else {
+                    Err((
+                        Outcome::Conflict,
+                        "The preview changed. Check it before closing.".into(),
+                    ))
+                }
+            }
             Action::Close if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, None)
             }
@@ -1954,7 +2008,13 @@ impl Link {
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Open(name) => app
                 .state_open(&name)
-                .map(|_| ())
+                .map(|id| {
+                    if self.preview.is_some() && app.state_image_id() == Some(id) {
+                        self.programs
+                            .pending
+                            .push(Change::Opened { id, line: None });
+                    }
+                })
                 .map_err(|why| (Outcome::Rejected, why)),
             // 1.16's actions, from a window that reads 1.16's kinds alone.
             Action::Command(_)
@@ -2025,6 +2085,9 @@ impl Link {
                     ))
                 }
             }
+            Action::Cells(press) if self.notebooks => app
+                .state_cells(id, press)
+                .map_err(|why| (Outcome::Rejected, why)),
             Action::Command(command) => app
                 .state_command(id, &command, act.revision)
                 .map_err(|why| (Outcome::Rejected, why)),
@@ -2719,6 +2782,7 @@ impl Link {
             | Action::ReviewWith(_)
             | Action::Review(_)
             | Action::Replace { .. }
+            | Action::Cells(_)
             | Action::Unknown(_) => {
                 Err((Outcome::Rejected, "Not something this server does".into()))
             }

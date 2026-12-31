@@ -58,15 +58,9 @@ pub struct Numbering {
     pub base: u32,
 }
 
-/// Columns the file beside the pane keeps, and the pane's own least, at the width it opens.
-pub(crate) const MIN_MAIN: u16 = 44;
-pub(crate) const MIN_WIDTH: u16 = 40;
-/// Columns each side keeps however far the line between them is dragged. Less than what the
-/// pane opens with: in a window of 90 columns, as inside Claude Code, those two leave the
-/// line 6 columns to move in, which is no resize at all.
-const DRAGGED_LEAST: u16 = 24;
-/// Share of the room right of the sidebar, in percent.
-const SHARE: u16 = 46;
+#[cfg(test)]
+use cellix_components::side_pane::DRAGGED_LEAST;
+pub(crate) use cellix_components::side_pane::{MIN_MAIN, MIN_WIDTH};
 /// Lines a wheel notch moves through scrollback.
 const WHEEL_LINES: i32 = 3;
 /// How long after the person's last key, paste or press in a session what its program copies
@@ -3716,13 +3710,10 @@ const VIEW_ORDER: [Front; 6] = [
 impl Dock {
     /// How wide the pane is in a window `room` columns wide past the sidebar.
     pub fn width_in(&self, room: u16) -> u16 {
-        if !self.open || room < MIN_MAIN + MIN_WIDTH {
-            return if self.open { room } else { 0 };
-        }
-        match self.width {
-            // Dragged there: both sides keep enough to be read, and no more is asked.
-            Some(dragged) => dragged.clamp(DRAGGED_LEAST, room - DRAGGED_LEAST),
-            None => (room * SHARE / 100).clamp(MIN_WIDTH, room - MIN_MAIN),
+        if self.open {
+            cellix_components::side_pane::width(room, self.width).unwrap_or(room)
+        } else {
+            0
         }
     }
 

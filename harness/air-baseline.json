@@ -2275,6 +2275,17 @@
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' above a line": 0,
     "'lanwordsboldiaicboth tuckoutinline ode,hghigted HO ad E=m c.A nktoExampeopensi hesie' below a line": 0
   },
+  "74-page-source": {
+    "'---' right of a line": 3,
+    "'7' right of a line": 5,
+    "'Show Page' above a line": 2
+  },
+  "74-state-page-source": {
+    "'Show Page' above a line": 3
+  },
+  "74-state-page-source-dark": {
+    "'Show Page' above a line": 3
+  },
   "76-notebook": {
     "'•' right of a line": 0,
     "ink at 1280x1184 right of a line": 3
@@ -2286,6 +2297,18 @@
   "76-notebook-narrow-menu": {
     "'•' left of a line": 0,
     "ink at 608x1216 right of a line": 3
+  },
+  "76-state-notebook": {
+    "'•' right of a line": 0
+  },
+  "76-state-notebook-dark": {
+    "'•' right of a line": 0
+  },
+  "76-state-notebook-narrow": {
+    "'•' right of a line": 0
+  },
+  "76-state-notebook-narrow-menu": {
+    "'▸ papers' left of a line": 0
   },
   "77-paper-top": {
     "'D o' right of a line": 3,
@@ -2753,6 +2776,9 @@
   },
   "cells-108-terminal-running": {
     "'$ sleep 60' right of a line": 2
+  },
+  "cells-108-terminal-state": {
+    "'$ printf 'test refuses_once_full ... FAILED\\n\\nthrea' left of a line": 4
   },
   "cells-11-find-drag": {
     "'› push_back(item)' above a line": 6
@@ -4774,6 +4800,12 @@
   "cells-74-state-outline-narrow": {
     "'Everything a page can do' above a line": 5,
     "'writing.md ×' above a line": 5
+  },
+  "cells-76-notebook-narrow-menu": {
+    "'cell and save: the ou' left of a line": 4
+  },
+  "cells-76-state-notebook-narrow-menu": {
+    "'cell and save: the ou' left of a line": 4
   },
   "cells-77-paper-top": {
     "'\\]' above a line": 6,

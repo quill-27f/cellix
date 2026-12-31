@@ -30065,5 +30065,131 @@
     "title": "Ctrl+L keeps its prompt and destination in a text file (#495)",
     "test": "go_to_line_keeps_its_label_and_destination_on_a_text_file",
     "passes": true
+  },
+  {
+    "id": "state-page-switch",
+    "milestone": 17,
+    "title": "A page's source has the button that shows the page again (#501)",
+    "test": "a_state_pages_source_has_the_button_that_shows_the_page",
+    "passes": true
+  },
+  {
+    "id": "state-typed-colours",
+    "milestone": 17,
+    "title": "A line keeps its colours on its words as it is typed in, until the server's come (#501)",
+    "test": "a_lines_colours_move_with_its_words_as_it_is_typed_in",
+    "passes": true
+  },
+  {
+    "id": "state-colours-gone",
+    "milestone": 17,
+    "title": "A line an edit leaves with no colours is told so (#501)",
+    "test": "a_line_left_without_colours_by_an_edit_is_told_so",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-page",
+    "milestone": 17,
+    "title": "A notebook opens as its page in a state window, with what its cells printed, as on frames (#486)",
+    "test": "a_state_window_shows_a_notebook_and_what_it_printed_as_frames_do",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-changes",
+    "milestone": 17,
+    "title": "A window is sent only the notebook cells whose results changed (#486)",
+    "test": "a_notebooks_cells_go_whole_once_and_then_as_they_change",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-flood",
+    "milestone": 17,
+    "title": "A notebook that printed too much says what is left out (#486)",
+    "test": "a_notebook_that_printed_too_much_says_what_is_left_out",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-run",
+    "milestone": 17,
+    "title": "A state window runs a notebook's cells by key and from its bar (#486)",
+    "test": "a_state_window_runs_a_notebooks_cells_by_key_and_from_its_bar",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-run-seen",
+    "milestone": 17,
+    "title": "A cell changed before the press to run it came isn't run (#486)",
+    "test": "a_cell_changed_before_the_press_came_isnt_run",
+    "passes": true
+  },
+  {
+    "id": "state-notebook-add",
+    "milestone": 17,
+    "title": "A cell added in a state window shows at once and runs (#486)",
+    "test": "a_cell_added_in_a_state_window_shows_at_once_and_runs",
+    "passes": true
+  },
+  {
+    "id": "state-side-split",
+    "milestone": 17,
+    "title": "A file and a side pane share the frame divider and PTY size, including after maximizing and restoring (#134)",
+    "test": "the_side_split_and_program_size_match_frames",
+    "passes": true
+  },
+  {
+    "id": "state-side-switch",
+    "milestone": 17,
+    "title": "Switching between a program, Ports and Comments leaves the divider in place (#134)",
+    "test": "the_side_divider_stays_with_the_program_ports_and_comments",
+    "passes": true
+  },
+  {
+    "id": "state-side-cell-edge",
+    "milestone": 17,
+    "title": "The editor scrollbar and the window edge leave every terminal column readable on cells (#134)",
+    "test": "a_cell_program_keeps_its_words_clear_of_the_file_scrollbar_and_window_edge",
+    "passes": true
+  },
+  {
+    "id": "state-side-narrow",
+    "milestone": 17,
+    "title": "A state window keeps its narrow side pane at 70 to 83 columns (#134)",
+    "test": "the_side_pane_keeps_its_narrow_split_until_windows_can_stack_it",
+    "passes": true
+  },
+  {
+    "id": "state-side-crowded",
+    "milestone": 17,
+    "title": "The views bring back the tree when the program needs its columns (#134)",
+    "test": "the_side_pane_keeps_the_views_and_the_tree_can_open_in_a_crowded_window",
+    "passes": true
+  },
+  {
+    "id": "state-preview-side-image",
+    "milestone": 17,
+    "title": "PNG, JPEG, GIF and WebP open beside the file and only the pictured Preview can close (#486)",
+    "test": "state_images_open_beside_the_file_and_binaries_say_what_they_are",
+    "passes": true
+  },
+  {
+    "id": "state-preview-image-zoom",
+    "milestone": 17,
+    "title": "An image opened at startup zooms and pans and follows changes on disk (#486)",
+    "test": "the_state_image_opened_at_start_pans_zooms_and_follows_the_file_on_disk",
+    "passes": true
+  },
+  {
+    "id": "state-preview-image-place",
+    "milestone": 17,
+    "title": "Preview keeps the program's divider and centers the image on the whole sheet (#486)",
+    "test": "the_preview_and_program_share_the_divider_and_the_picture_uses_the_whole_sheet",
+    "passes": true
+  },
+  {
+    "id": "browser-socket-lock",
+    "milestone": 17,
+    "title": "A window closing while a program starts takes its browser socket away (#501)",
+    "test": "the_sockets_folder_is_free_once_let_go_of_whoever_else_has_it_open",
+    "passes": true
   }
 ]

@@ -323,6 +323,38 @@ fn a_comment_on_a_state_pages_words_quotes_them_as_they_read() {
     );
 }
 
+/// A page's source has the button that shows the page again at the end of the row under the tabs,
+/// as on frames, where a page has its tools. A file with no page has none, and nor does a window
+/// too narrow for that row.
+#[test]
+fn a_state_pages_source_has_the_button_that_shows_the_page() {
+    let files = [("README.md", README), ("main.rs", "fn main() {}\n")];
+    let (_dir, mut core) = core_with(&files);
+    let mut a = StateClient::attach(&mut core, (120, 30));
+    let mut small = StateClient::attach(&mut core, (46, 30));
+    settle(&mut core, &mut [&mut a, &mut small]);
+    a.press_tab("README.md");
+    small.press_tab("README.md");
+    settle(&mut core, &mut [&mut a, &mut small]);
+    let source = |a: &StateClient| text_of(&a.grid).contains("**bounded**");
+    assert!(!a.grid.row_text(1).contains("Show "));
+    command(&mut a, cellix_input::Command::MarkdownPreview);
+    settle(&mut core, &mut [&mut a, &mut small]);
+    assert!(source(&a) && source(&small), "{}", text_of(&small.grid));
+    assert!(!text_of(&small.grid).contains("Show Page"));
+    let row = a.grid.row_text(1);
+    assert!(
+        row.contains("README.md") && row.contains("Show Page"),
+        "{row}"
+    );
+    press_word(&mut a, "Show Page");
+    settle(&mut core, &mut [&mut a, &mut small]);
+    assert!(!source(&a), "{}", text_of(&a.grid));
+    a.press_tab("main.rs");
+    settle(&mut core, &mut [&mut a, &mut small]);
+    assert!(!a.grid.row_text(1).contains("Show "));
+}
+
 /// How a file is laid out is every window's, so one from before pages, which would show its
 /// source either way, can't change it for the others.
 #[test]
