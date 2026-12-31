@@ -158,6 +158,8 @@ pub enum Hit {
     PortsClose,
     Comments,
     CommentsClose,
+    Preview(ObjectId),
+    PreviewClose(ObjectId),
     /// The line between the editor and the side pane, dragged to size it.
     SideLine,
     /// Compass's button at the status row's right end.
@@ -249,7 +251,7 @@ pub struct Window {
     pub tree_on: bool,
     tree_hidden: bool,
     sidebar_drawer: bool,
-    views_above: bool,
+    pub(super) views_above: bool,
     /// A file the tree asked to open, by the serial of that act and its path: put in front
     /// once the shell lists it.
     opening: Option<(u64, String)>,
@@ -666,10 +668,14 @@ impl Window {
             ) && self.size.0 < crate::tree::PAGE_COMPACT_WIDTH)
     }
 
+    fn needs_drawer(&self) -> bool {
+        self.compact() || self.side.crowded(self.size.0)
+    }
+
     /// The tree's columns: a quarter of the window within the sidebar's bounds, as a frame
     /// window's, and none in a window too narrow for one beside the file.
     fn tree_width(&self) -> u16 {
-        if self.sidebar_drawer && self.compact() && !self.tree_hidden {
+        if self.sidebar_drawer && self.needs_drawer() && !self.tree_hidden {
             return crate::tree::WIDTH.min(self.size.0.saturating_sub(1));
         }
         let w = self.size.0;
@@ -696,14 +702,10 @@ impl Window {
             }
             return width + rail;
         }
-        if !self.tree_on || self.tree_hidden || self.compact() {
+        if !self.tree_on || self.tree_hidden || self.needs_drawer() {
             return 0;
         }
-        let width = (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH);
-        (width..=width + rail)
-            .rev()
-            .find(|&left| self.side.fits_beside_tree(w.saturating_sub(left)))
-            .unwrap_or(0)
+        (w / 4).clamp(crate::tree::LEAST_WIDTH, crate::tree::WIDTH) + rail
     }
 
     /// The parts' areas: the tree at the left above the status row, the tab row on top of
@@ -766,7 +768,7 @@ impl Window {
         self.size = size;
         // The sidebar beside a wide page is no longer an open drawer.
         // Narrowing the window again must wait for another press.
-        if !self.compact() {
+        if !self.needs_drawer() {
             self.sidebar_drawer = false;
         }
         self.lay_out();
@@ -842,6 +844,7 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            self.take_image(replica);
             let programs = &replica.shell.programs;
             self.programs
                 .retain(|p| programs.iter().any(|t| t.id == p.id));
@@ -1329,7 +1332,12 @@ impl Window {
         // The terminal's padding at the right is the frame's, as on the frame route.
         grid.edge = Some(theme.activity.bg);
         self.hits.clear();
-        if self.views_above == measure.in_cells() {
+        let sheet = measure
+            .cell_pixels()
+            .filter(|_| !measure.in_cells())
+            .map(|(col, _)| (col, crate::measures::line_pixels(measure)));
+        if self.views_above == measure.in_cells() || self.side.sheet != sheet {
+            self.side.sheet = sheet;
             self.views_above = !measure.in_cells();
             self.lay_out();
         }
@@ -1449,7 +1457,7 @@ impl Window {
                 }
                 continue;
             };
-            if self.draw_preview(i, id, grid, *area) {
+            if self.draw_preview_at(Some(i), id, grid, *area) {
                 continue;
             }
             if let Some(doc) = self.shown(replica, id) {
@@ -1526,6 +1534,8 @@ impl Window {
                     measure,
                     !floats && self.plan.feedback.is_none(),
                 );
+            } else if let Some(id) = self.visible_image() {
+                self.draw_preview_at(None, id, grid, area.screen());
             } else if let Some(part) =
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
@@ -1555,6 +1565,15 @@ impl Window {
                     cramped = Some((crate::acp::cramped_words(command, !helps), helps));
                 }
             }
+            // Cards fill their whole panel, including the divider's ground.
+            grid.fill(
+                area.divider,
+                if measure.in_cells() {
+                    theme.tab
+                } else {
+                    theme.activity
+                },
+            );
         }
         self.draw_corner(grid, look, replica);
         self.draw_plan(
@@ -1966,7 +1985,7 @@ impl Window {
         self.outline.visible = self.outline.drawn;
         self.source.present();
         self.compass.present();
-        self.readers.present();
+        self.readers.present(&self.hits);
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -2606,7 +2625,9 @@ impl Window {
         {
             if self.side.active.is_none()
                 && self.side.focused
-                && (self.side.shows_ports() || self.side.shows(side::Panel::Comments))
+                && (self.side.shows_ports()
+                    || self.side.shows(side::Panel::Comments)
+                    || self.visible_image().is_some())
             {
                 self.side.put_away();
                 return Some(Vec::new());
@@ -2660,6 +2681,11 @@ impl Window {
         {
             return Some(out);
         }
+        if !self.side.dragging
+            && let Some(out) = self.image_input(replica, input)
+        {
+            return Some(out);
+        }
         match input {
             Input::Key { .. } | Input::Text(_) if self.side.focused => {
                 // No typed input falls through to the document while a
@@ -2676,7 +2702,7 @@ impl Window {
                 if self.side.dragging {
                     match kind {
                         MouseKind::Drag => {
-                            let left = self.tree_width();
+                            let left = self.layout().tabs.x;
                             self.side.drag(at.0, self.size.0, left);
                         }
                         MouseKind::Up => self.side.dragging = false,
@@ -3319,6 +3345,8 @@ impl Window {
                     | Hit::PortsClose
                     | Hit::Comments
                     | Hit::CommentsClose
+                    | Hit::Preview(_)
+                    | Hit::PreviewClose(_)
                     | Hit::SideLine
                     | Hit::Find
                     | Hit::Suggest
@@ -3565,6 +3593,11 @@ impl Window {
         let Some((id, line)) = self.going else {
             return;
         };
+        if self.open_image(replica, id) {
+            self.going = None;
+            self.opening = None;
+            return;
+        }
         if let Some(program) = replica.shell.programs.iter().find(|p| p.id == id) {
             self.going = None;
             self.opening = None;

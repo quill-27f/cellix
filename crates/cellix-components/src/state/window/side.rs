@@ -13,6 +13,7 @@ use super::corner::PILL;
 pub(super) enum Panel {
     Ports,
     Comments,
+    Preview(ObjectId),
 }
 
 impl Panel {
@@ -21,6 +22,12 @@ impl Panel {
         match self {
             Self::Ports => ("Ports", Icon::Ports, Hit::Ports, Hit::PortsClose),
             Self::Comments => ("Comments", Icon::Comment, Hit::Comments, Hit::CommentsClose),
+            Self::Preview(id) => (
+                "Preview",
+                Icon::Picture,
+                Hit::Preview(id),
+                Hit::PreviewClose(id),
+            ),
         }
     }
 }
@@ -28,18 +35,7 @@ use crate::look::Look;
 use crate::state::replica::Replica;
 use crate::tabs;
 
-/// Columns between the side pane's program's text and what stands at each side of it: its
-/// line, and the window's edge.
-const INSET: u16 = 1;
-/// Share of the room right of the tree the pane opens with, in percent, as the frame route's
-/// (`dock.rs`' `SHARE`).
-const SHARE: u16 = 46;
-/// The pane's least columns at the width it opens, and the editor's beside it (`MIN_WIDTH`,
-/// `MIN_MAIN`).
-const LEAST: u16 = 40;
-const LEAST_EDITOR: u16 = 44;
-/// Columns each side keeps however far the line between them is dragged (`DRAGGED_LEAST`).
-const DRAGGED_LEAST: u16 = 24;
+use crate::side_pane;
 
 /// Where the side pane stands: the line at its left, its strip of tabs, and its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,9 +45,35 @@ pub struct SideArea {
     pub body: Rect,
 }
 
+impl SideArea {
+    /// Cards measure from the pane edge and supply their own air.
+    pub(super) fn panel(self) -> Rect {
+        let x = if self.tabs.right() < side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
+            self.tabs.x
+        } else {
+            self.divider.x
+        };
+        Rect::new(x, self.body.y, self.tabs.right() - x, self.body.h)
+    }
+
+    /// The frame's dock_screen. Only the PTY leaves out the last
+    /// column on pixels. Lists and pictures supply their own inset.
+    pub(super) fn screen(self) -> Rect {
+        if self.tabs.right() < side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
+            return self.body;
+        }
+        Rect {
+            w: self.tabs.right().saturating_sub(self.body.x),
+            ..self.body
+        }
+    }
+}
+
 /// The window's own side pane: nothing of it goes over the wire.
 #[derive(Debug, Default)]
 pub struct Side {
+    /// Device pixels per column and rule. On cells the divider is the only inset.
+    pub(in crate::state) sheet: Option<(u32, f32)>,
     /// Shown: opened when the shell first lists a program, then as the person chooses.
     pub open: bool,
     /// The shell has listed a program, which opened it once.
@@ -79,12 +101,26 @@ fn chip_at(button: Rect) -> f32 {
     f32::from(button.x) + (f32::from(button.w) - PILL) / 2.0
 }
 
+impl super::Window {
+    /// Set the tier before the first watch. Waiting for the first draw
+    /// would send a cell terminal's PTY size to a pixel window.
+    pub fn display_cell(&mut self, cell: Option<(u32, u32)>, rows_tall: f32) -> bool {
+        let changed = self.preview_cell(cell);
+        let sheet = self
+            .picture_cell()
+            .map(|(col, row)| (col, crate::measures::rule_pixels(row, rows_tall)));
+        let changed = changed || self.side.sheet != sheet;
+        self.views_above = sheet.is_some();
+        self.side.sheet = sheet;
+        changed
+    }
+}
+
 impl Side {
-    /// The tree yields before squeezing a side tab out of the window.
-    pub(super) fn fits_beside_tree(&self, room: u16) -> bool {
-        !self.open
-            || (self.active.is_none() && self.panels.is_empty())
-            || room >= LEAST_EDITOR + 1 + LEAST
+    pub(super) fn crowded(&self, width: u16) -> bool {
+        self.open
+            && (self.active.is_some() || !self.panels.is_empty())
+            && width < side_pane::CROWDED_WIDTH
     }
 
     pub fn shows_ports(&self) -> bool {
@@ -207,39 +243,62 @@ impl Side {
         self.open_area(size, left, compact)
     }
 
+    // Where frames stack the pane, keep the state window's narrow split
+    // and both of its one-column insets until it can stack too (#134).
+    // Width still counts the divider, including when dragged across a resize.
+    fn narrow_width(room: u16, asked: Option<u16>) -> Option<u16> {
+        let least = side_pane::DRAGGED_LEAST + 1;
+        let width = match asked {
+            Some(w) => w
+                .max(least)
+                .min(room.saturating_sub(side_pane::DRAGGED_LEAST)),
+            None => room.saturating_sub(side_pane::MIN_MAIN),
+        };
+        (width >= least).then_some(width)
+    }
+
+    fn width(room: u16, asked: Option<u16>) -> Option<u16> {
+        side_pane::width(room, asked).or_else(|| Self::narrow_width(room, asked))
+    }
+
     /// The pane as it will be when a new program opens.
     pub(super) fn open_area(&self, size: (u16, u16), left: u16, compact: bool) -> Option<SideArea> {
         let (w, h) = size;
         let room = w.saturating_sub(left);
         let rows = h.saturating_sub(1);
-        let (x, width) = if compact {
-            (left, room)
+        let width = if compact {
+            room
         } else {
-            let width = match self.width {
-                Some(width) => width.min(room.saturating_sub(DRAGGED_LEAST + 1)),
-                None => (room * SHARE / 100)
-                    .max(LEAST)
-                    .min(room.saturating_sub(LEAST_EDITOR + 1)),
-            };
-            if width < DRAGGED_LEAST {
-                return None;
-            }
-            (w - width, width)
+            Self::width(room, self.width)?
         };
-        let divider = if compact {
-            Rect::new(x, 0, 0, rows)
-        } else {
-            Rect::new(x - 1, 0, 1, rows)
-        };
-        // The program's text stands a column off the line, level with its tab's icon, and a
-        // column off the window's edge, as the frame route's pane holds it inside its sheet.
+        let x = w - width;
+        let divider = Rect::new(x, 0, u16::from(!compact), rows);
+        if room < side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
+            let tabs = Rect::new(divider.right(), 0, width - divider.w, 1);
+            return Some(SideArea {
+                divider,
+                tabs,
+                body: Rect::new(
+                    tabs.x.saturating_add(1),
+                    1,
+                    tabs.w.saturating_sub(2),
+                    rows.saturating_sub(1),
+                ),
+            });
+        }
+        let gap = divider.w;
+        let left = self
+            .sheet
+            .map_or(1, |(col, line)| side_pane::sheet_air(width, col, line))
+            .min(width);
+        let right = u16::from(self.sheet.is_some());
         Some(SideArea {
             divider,
-            tabs: Rect::new(x, 0, width, 1),
+            tabs: Rect::new(x + gap, 0, width - gap, 1),
             body: Rect::new(
-                x + INSET,
+                x + left,
                 1,
-                width.saturating_sub(2 * INSET),
+                width.saturating_sub(left + right),
                 rows.saturating_sub(1),
             ),
         })
@@ -249,8 +308,9 @@ impl Side {
     /// columns of tree: each side keeps its least.
     pub fn drag(&mut self, x: u16, w: u16, left: u16) {
         let room = w.saturating_sub(left);
-        let width = w.saturating_sub(x + 1);
-        self.width = Some(width.clamp(DRAGGED_LEAST, room.saturating_sub(DRAGGED_LEAST + 1)));
+        if let Some(width) = Self::width(room, Some(w.saturating_sub(x))) {
+            self.width = Some(width);
+        }
     }
 
     /// Draws the line at its left, and its strip of tabs, as every window draws a strip
@@ -274,11 +334,9 @@ impl Side {
             let middle = f32::from(area.divider.x) + 0.5;
             let rows = f32::from(area.divider.h);
             if pictures {
-                grid.fill(area.divider, theme.activity);
                 let own = Bounds::cells(middle, 0.0, 0.5, rows);
                 grid.panel(own, 0, Some(theme.sidebar.bg), None);
             } else {
-                grid.fill(area.divider, theme.tab);
                 grid.hairline(Bounds::cells(middle, 0.0, 0.0, rows), theme.border);
             }
             hits.push((area.divider, Hit::SideLine));
@@ -322,6 +380,12 @@ impl Side {
         let front = self.front(programs);
         let plus = replica.minor >= cellix_wire::state::STARTERS_SINCE && tabs_area.w >= 7;
         let mut slots = tabs_area;
+        // Maximized, the strip reaches the rail. Its first tab still
+        // stands one column in from the edge of the sheet.
+        if area.divider.w == 0 && slots.w >= side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
+            slots.x += 1;
+            slots.w -= 1;
+        }
         if tabs_area.w >= 11 {
             use cellix_render::Icon;
             // A column clear of the pane's edge, which its chip would touch.
@@ -357,7 +421,7 @@ impl Side {
             crate::icons::draw_icon(grid, (icon, cellix_render::GLYPH), button, fg, ground);
             hits.push((button, Hit::MaximizeSide));
             // Those at the window's top right stand before it, their room counted from the end.
-            slots.w = slots.w.min(tabs_area.w.saturating_sub(kept));
+            slots.w = slots.w.saturating_sub(kept.saturating_sub(4));
         }
         if plus {
             slots.w -= 3;

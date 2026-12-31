@@ -62,7 +62,7 @@ impl Window {
         clear: bool,
     ) {
         let theme = &self.theme;
-        let pane = Rect::new(area.tabs.x, area.body.y, area.tabs.w, area.body.h);
+        let pane = area.panel();
         grid.fill(pane, theme.sidebar);
         self.ports.places.clear();
         let Some(rows) = replica.shell.ports.as_deref() else {
@@ -79,7 +79,7 @@ impl Window {
         let screen = Rect::new(
             area.body.x,
             area.body.y + air,
-            area.body.w,
+            area.screen().w,
             area.body.h - air,
         );
         self.ports.last = crate::ports::last(rows, screen.h);
@@ -158,7 +158,7 @@ impl Window {
                         _ => {}
                     }
                 }
-                if !self.side.shows_ports() || !area.body.contains(x, y) {
+                if !self.side.shows_ports() || !area.screen().contains(x, y) {
                     return None;
                 }
                 match kind {

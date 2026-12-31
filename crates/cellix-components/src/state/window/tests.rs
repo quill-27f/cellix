@@ -3060,6 +3060,128 @@ fn a_state_split_stands_beside_the_file_and_goes_with_its_own() {
     assert!(status.contains("Not enough room to split"), "{status}");
 }
 
+#[test]
+fn the_side_pane_keeps_its_narrow_split_until_windows_can_stack_it() {
+    let mut f = with_program();
+    f.window.tree_on = true;
+    for w in 70..84 {
+        let out = f.window.resize(&mut f.replica, (w, 20));
+        f.take(out);
+        let side = f.window.layout().side.unwrap();
+        let rail = if w < 73 { 0 } else { 4 };
+        assert_eq!(side.divider.x, rail + 44);
+        assert_eq!(side.tabs.x, rail + 45);
+        assert_eq!(side.body, Rect::new(rail + 46, 1, w - rail - 47, 18));
+    }
+}
+
+#[test]
+fn the_side_pane_keeps_the_views_and_the_tree_can_open_in_a_crowded_window() {
+    let mut f = with_program();
+    f.replica.kinds.push("Folder".into());
+    f.window.tree_on = true;
+    let out = f.window.resize(&mut f.replica, (119, 30));
+    f.take(out);
+    let layout = f.window.layout();
+    assert!(layout.tree.is_none());
+    assert_eq!(layout.tabs.x, 4);
+    assert_eq!(layout.side.unwrap().divider.x, 67);
+    run(&mut f, cellix_input::Command::ToggleSidebar);
+    assert!(f.window.layout().tree.is_some());
+    run(&mut f, cellix_input::Command::ToggleSidebar);
+    assert_eq!(f.window.layout(), layout);
+}
+
+#[test]
+fn the_side_divider_stays_with_the_program_ports_and_comments() {
+    use cellix_input::Command;
+    let mut f = with_program();
+    f.replica.minor = cellix_wire::MINOR;
+    let area = f.window.layout().side.unwrap();
+    for command in [Command::ShowComments, Command::ShowPorts] {
+        run(&mut f, command);
+        assert!(f.window.side.active.is_none());
+        assert_eq!(f.window.layout().side, Some(area));
+        assert_eq!(area.panel(), Rect::new(65, 1, 55, 10));
+        assert_eq!(area.screen(), Rect::new(66, 1, 54, 10));
+        f.press(area.divider.x, 5);
+        assert!(f.window.side.dragging);
+        f.input(Input::Mouse {
+            kind: MouseKind::Up,
+            x: area.divider.x as f32 + 0.5,
+            y: 5.5,
+            steps: 1,
+            mods: Mods::default(),
+        });
+        assert!(!f.window.side.dragging);
+    }
+    let tab = f
+        .window
+        .hits
+        .iter()
+        .find(|(_, hit)| *hit == Hit::Program(PROGRAM))
+        .unwrap()
+        .0;
+    f.press(tab.x + 1, tab.y);
+    assert_eq!(f.window.side.active, Some(PROGRAM));
+    assert_eq!(f.window.layout().side, Some(area));
+}
+
+#[test]
+fn a_cell_program_keeps_its_words_clear_of_the_file_scrollbar_and_window_edge() {
+    use cellix_wire::state::program::{Head, Line, Row, Span};
+    let mut f = with_program();
+    let area = f.window.layout().side.unwrap();
+    let track = f.window.panes[0].track().unwrap();
+    assert_eq!(track.right(), area.divider.x);
+    let generation = f
+        .sent
+        .iter()
+        .rev()
+        .find_map(|m| match m {
+            ClientMsg::Watch(w) if w.id == PROGRAM => Some(w.generation),
+            _ => None,
+        })
+        .unwrap();
+    let line = |at, text| Line {
+        at,
+        row: Row {
+            spans: vec![Span {
+                text,
+                ..Span::default()
+            }],
+        },
+    };
+    f.batch(
+        0,
+        vec![
+            Change::Program {
+                id: PROGRAM,
+                head: Head {
+                    columns: 54,
+                    rows: 10,
+                    epoch: 1,
+                    ..Head::default()
+                },
+            },
+            Change::Lines {
+                id: PROGRAM,
+                generation,
+                lines: vec![
+                    line(0, format!("left{:>49}", "right")),
+                    line(1, format!("{:>54}", "end")),
+                ],
+            },
+        ],
+    );
+    assert_eq!(f.grid.cell(area.divider.x, 1).symbol.as_str(), " ");
+    assert_eq!(f.grid.cell(66, 1).symbol.as_str(), "l");
+    assert_eq!(f.grid.cell(118, 1).symbol.as_str(), "t");
+    assert_eq!(f.grid.cell(119, 1).symbol.as_str(), " ");
+    // A program that uses its very last column can still write it.
+    assert_eq!(f.grid.cell(119, 2).symbol.as_str(), "d");
+}
+
 /// A second press on a tab gives the editor the window, and what opens behind it gives the
 /// window back.
 #[test]
@@ -3308,10 +3430,10 @@ fn a_window_shows_its_side_panes_program_beside_the_editor() {
     let side = layout.side.expect("the side pane shows");
     assert_eq!(side.tabs.right(), 120);
     assert!(side.body.w >= 40, "{side:?}");
-    // A column clear at each side: of its line, and of the window's edge, where on pictures
-    // the pane's sheet draws its own.
-    assert_eq!(side.body.x, side.divider.right() + 1);
-    assert_eq!(side.body.right(), side.tabs.right() - 1, "{side:?}");
+    // With no sidebar, 55 of 120 columns belong to the pane including its
+    // divider. On cells the PTY uses all 54 beyond it, through column 119.
+    assert_eq!(side.divider.x, 65);
+    assert_eq!((side.body.x, side.body.right(), side.body.w), (66, 120, 54));
     assert_eq!(layout.tabs.right(), side.divider.x);
     assert!(layout.panes.iter().all(|p| p.right() <= side.divider.x));
     assert_eq!(layout.status.w, 120, "the status row runs under both");
@@ -3574,15 +3696,15 @@ fn the_side_panes_line_is_dragged_and_a_question_comes_first() {
     drag(&mut f, MouseKind::Up, 80);
     let dragged = f.window.layout().side.unwrap();
     assert_eq!(dragged.divider.x, 80);
-    // 39 columns past the line, the first and the last left blank around the program's text.
+    // As on frames the divider takes the first of 40 columns. The PTY has the other 39.
     assert_eq!(
         (dragged.tabs.w, dragged.body.x, dragged.body.w),
-        (39, 82, 37)
+        (39, 81, 39)
     );
     assert!(f.acts().iter().any(|a| a.target == PROGRAM
         && a.action
             == Action::Resize {
-                columns: 37,
+                columns: 39,
                 rows: dragged.body.h
             }));
     drag(&mut f, MouseKind::Left, 80);

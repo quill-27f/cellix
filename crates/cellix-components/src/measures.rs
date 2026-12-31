@@ -213,7 +213,11 @@ pub fn line_pixels(measure: &dyn Measure) -> f32 {
     let Some((_, row)) = measure.cell_pixels() else {
         return 1.0;
     };
-    let line = row as f32 / measure.row_air().max(1.0);
+    rule_pixels(row, measure.row_air())
+}
+
+pub(crate) fn rule_pixels(row: u32, rows_tall: f32) -> f32 {
+    let line = row as f32 / rows_tall.max(1.0);
     (line / 24.0).ceil().max(1.0)
 }
 

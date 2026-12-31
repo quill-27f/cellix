@@ -172,7 +172,7 @@ impl Window {
         self.side.maximized = false;
         if command == Command::ToggleSidebar {
             self.tree_hidden = false;
-            self.sidebar_drawer = self.compact();
+            self.sidebar_drawer = self.needs_drawer();
         }
         self.lay_out();
         (there && (!hidden || command == Command::ToggleSidebar)).then(Vec::new)

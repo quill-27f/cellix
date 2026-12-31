@@ -11845,3 +11845,47 @@ this PDF-only series.
 - Missing: pictures a cell drew, and a page's own right-click menu, which no page has in a state window. Unverified: over a real SSH link.
 - The whole App suite on the state route, with PDF tabs and without notebooks: 2,660 passed, 1,274 failed (2,254 and 1,505 at 0.41.9). 244 pass that didn't, and 13 fail that passed (#501).
 - Looked at since, on both tiers, in light, dark and narrow with its menu, beside today's renderer's pictures: the page, its tools, the kernel's words, cells, outputs and menu are the same, but for the figure. The ui-expert found nothing wrong in them. The tree's git marks come a moment after the page, so the scenes wait for them. The air marks accepted are ones today's renderer has in the same places. Not pictured: a cell running or selected, and long outputs.
+## 2026-12-31 · Count the divider inside the side pane on both routes (#134)
+
+Frames and state now share the opening width, drag limits and air at
+the left of a program. The first state watch uses the display's column
+and rule size. Switching tabs leaves the divider in place. At 150×44,
+a real program gave x=95 on pixels and 97 on cells, PTY 52×42 on both.
+At 128×36 the columns were 83 and 85, PTY 42×34. Maximized at 150×44
+the PTY was 147×42 on pixels and 145×42 with the views rail on cells.
+
+Two component tests asserted blank columns that frames don't leave
+on cells. In a_window_shows_its_side_panes_program_beside_the_editor,
+at 120 without the tree, the divider is at 65 and the PTY fills 66–119.
+In the_side_panes_line_is_dragged_and_a_question_comes_first, dropping
+at 80 leaves 81–119 (39 columns, formerly 37). A separate check puts
+words next to the file scrollbar and out to the last printable cell.
+Kept the old state split at 70–83, where frames can stack the pane.
+The unchanged ACP permission test caught the pane disappearing there.
+
+169 host and 150 component tests passed, including the frame and state
+PTY comparison. Two Desktop checks, formatting and Clippy passed.
+Three App checks passed on state. Six scenes before and after on each
+tier. Comments keeps its own inset within the full panel, and the five
+marks from wrapping early are gone. No new pixel marks. Air on cells
+flags 108-terminal-state at (2553,75)–(2555,84), 4 px by the last
+letter of the first command. The surrounding 180×30 pixels match the
+known 108-terminal-ask frame mark byte for byte. Baseline untouched.
+Next are images in this same pane.
+
+## 2026-12-31 · Open images beside the file in state windows (#486)
+
+Each window has its own Preview tab for PNG, JPEG, GIF and WebP. It
+keeps the file open and shares the PDF reader's server worker and
+bitmap budget. Cells get the name and dimensions without pixels.
+Closing checks both the presented tab and the image still open on
+the server. Zoom, pan, replacement and removal run through the
+real client. Preview uses the last column of the sheet as on frames.
+
+171 host, 16 component and 2 wire tests passed, plus Clippy on five
+crates. Four cell scenes passed air. Six pixel scenes completed.
+The chart crops for 90–94 match frames byte for byte, including zoom,
+pan and maximize. Of 28 pixel marks, 25 match the frame marks exactly.
+The other three are the Markdown alt text “Loss by step” at
+(757,504)–(806,511) in 90, 91 and 92. Figures in the page remain with
+the page work. No baseline changes. Full verify belongs to the merge.

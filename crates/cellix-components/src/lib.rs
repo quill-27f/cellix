@@ -42,6 +42,7 @@ pub mod servers;
 pub mod settings;
 pub mod settings_page;
 pub mod setup_page;
+pub mod side_pane;
 pub mod sidebar;
 pub mod source;
 pub mod state;
