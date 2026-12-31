@@ -159,7 +159,7 @@ impl StateClient {
         client
             .state
             .window
-            .preview_cell(cell.map(|(w, h)| (w.into(), h.into())));
+            .display_cell(cell.map(|(w, h)| (w.into(), h.into())), 1.0);
         client
     }
 
@@ -653,6 +653,7 @@ pub(crate) fn draw(app: &App, grid: &mut Grid) -> bool {
         app.measure()
             .cell_pixels()
             .filter(|_| !app.measure().in_cells()),
+        app.measure().row_air(),
     );
     route.out(out);
     route.settle(app);
@@ -851,10 +852,11 @@ impl Route {
             } else if let ServerMsg::ForgetBitmaps(ids) = msg {
                 self.pictures.forget(&ids);
             } else if Client::wants(&msg) {
-                self.client.window.preview_cell(
+                self.client.window.display_cell(
                     app.measure()
                         .cell_pixels()
                         .filter(|_| !app.measure().in_cells()),
+                    app.measure().row_air(),
                 );
                 let out = self.client.take(msg);
                 self.out(out);

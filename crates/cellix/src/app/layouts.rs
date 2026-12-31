@@ -366,9 +366,7 @@ impl App {
         if measure.in_cells() || self.dock_under() || !at_sheet_edge {
             return 1;
         }
-        let line = measures::line_pixels(measure);
-        let air = ((f32::from(PROGRAM_AIR) + line) / col as f32 + SHEET_EDGE).ceil() as u16;
-        if r.w > 2 * air + 2 { air.max(1) } else { 1 }
+        cellix_components::side_pane::sheet_air(r.w, col, measures::line_pixels(measure))
     }
     /// Rows past a pane's last that its sheet takes: what the line between it and the pane
     /// under it has beyond one column's width in pixels, so the gap is the same down as across.
@@ -1277,7 +1275,7 @@ const RAIL_LEAST: u16 = 26;
 pub(crate) const PANE_LEAST: u16 = 40;
 /// Pixels of air between a pane's border and its program, at either side: a column of the
 /// tour's 17 px terminal, which the side pane's terminal has.
-const PROGRAM_AIR: u16 = 16;
+const PROGRAM_AIR: u16 = cellix_components::side_pane::PROGRAM_AIR;
 
 enum HeaderAction {
     Layouts,

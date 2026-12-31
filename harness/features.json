@@ -30065,5 +30065,40 @@
     "title": "Ctrl+L keeps its prompt and destination in a text file (#495)",
     "test": "go_to_line_keeps_its_label_and_destination_on_a_text_file",
     "passes": true
+  },
+  {
+    "id": "state-side-split",
+    "milestone": 17,
+    "title": "A file and a side pane share the frame divider and PTY size, including after maximizing and restoring (#134)",
+    "test": "the_side_split_and_program_size_match_frames",
+    "passes": true
+  },
+  {
+    "id": "state-side-switch",
+    "milestone": 17,
+    "title": "Switching between a program, Ports and Comments leaves the divider in place (#134)",
+    "test": "the_side_divider_stays_with_the_program_ports_and_comments",
+    "passes": true
+  },
+  {
+    "id": "state-side-cell-edge",
+    "milestone": 17,
+    "title": "The editor scrollbar and the window edge leave every terminal column readable on cells (#134)",
+    "test": "a_cell_program_keeps_its_words_clear_of_the_file_scrollbar_and_window_edge",
+    "passes": true
+  },
+  {
+    "id": "state-side-narrow",
+    "milestone": 17,
+    "title": "A state window keeps its narrow side pane at 70 to 83 columns (#134)",
+    "test": "the_side_pane_keeps_its_narrow_split_until_windows_can_stack_it",
+    "passes": true
+  },
+  {
+    "id": "state-side-crowded",
+    "milestone": 17,
+    "title": "The views bring back the tree when the program needs its columns (#134)",
+    "test": "the_side_pane_keeps_the_views_and_the_tree_can_open_in_a_crowded_window",
+    "passes": true
   }
 ]

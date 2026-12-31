@@ -1965,3 +1965,81 @@ fn a_menu_over_a_full_screen_of_text_opens_at_its_usual_place() {
         assert_eq!(place.x, x, "its left edge is on the press: {place:?}");
     }
 }
+
+/// A program opened on frames keeps its PTY when the same sized state
+/// window takes the keyboard, beside a file and maximized.
+#[test]
+fn the_side_split_and_program_size_match_frames() {
+    use crate::server::{
+        Core,
+        state_harness::{StateClient, settle},
+    };
+    for size in [(150, 44), (128, 36)] {
+        for cell in [None, Some((19u16, 56u16))] {
+            let (dir, mut app) = project(size);
+            let measure: Rc<dyn cellix_render::Measure> = match cell {
+                None => Rc::new(CellMeasure),
+                Some((w, h)) => Rc::new(FontMeasure::new(w.into(), h.into()).with_type_row(40)),
+            };
+            app.set_measure(measure.clone());
+            app.open(&dir.path().join("alpha.txt")).unwrap();
+            app.start_stand_in("Stand-in", "echo ready; cat");
+            let id = app.state_shell().programs[0].id;
+            let reference = |app: &mut App| {
+                app.fit_dock();
+                let pane = app.dock_area().unwrap();
+                let pty = app.state_session(id).unwrap().size();
+                assert_eq!(Some(pty), app.session_size());
+                (pane.x, app.dock_screen().unwrap().x, pty)
+            };
+            let beside = reference(&mut app);
+            let x = match (size.0, cell.is_some()) {
+                (150, false) => 97,
+                (150, true) => 95,
+                (_, false) => 85,
+                (_, true) => 83,
+            };
+            assert_eq!(beside.0, x);
+            assert_eq!(beside.2, if size.0 == 150 { (52, 42) } else { (42, 34) });
+            app.toggle_maximized(Maximized::Pane);
+            let full = reference(&mut app);
+            app.toggle_maximized(Maximized::Pane);
+            assert_eq!(reference(&mut app), beside);
+            let mut core = Core::new(app, None);
+            let mut c = StateClient::attach_with_cell(&mut core, size, cellix_wire::MINOR, cell);
+            c.measure = measure.clone();
+            settle(&mut core, &mut [&mut c]);
+            for (maximized, expected) in [(false, beside), (true, full), (false, beside)] {
+                if c.state.window.side.maximized != maximized {
+                    let out = c
+                        .state
+                        .window
+                        .command(&mut c.state.replica, Command::MaximizePane, &*measure)
+                        .unwrap();
+                    c.out(out);
+                    settle(&mut core, &mut [&mut c]);
+                }
+                let area = c.state.window.layout().side.unwrap();
+                assert_eq!(area.divider.w, u16::from(!maximized));
+                assert_eq!(
+                    (area.divider.x, area.body.x, (area.body.w, area.body.h)),
+                    expected,
+                    "{size:?} {cell:?} {maximized}"
+                );
+                for kind in [cellix_wire::MouseKind::Left, cellix_wire::MouseKind::Up] {
+                    c.input(cellix_wire::Input::Mouse {
+                        kind,
+                        x: f32::from(area.body.x) + 0.5,
+                        y: 2.5,
+                        steps: 1,
+                        mods: Default::default(),
+                    });
+                }
+                c.typed("x");
+                settle(&mut core, &mut [&mut c]);
+                assert!(c.state.window.side.focused);
+                assert_eq!(core.app().state_session(id).unwrap().size(), expected.2);
+            }
+        }
+    }
+}

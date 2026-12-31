@@ -346,7 +346,7 @@ const PLAN_RUN_ON: &str = "Approve on…";
 const SHEET_RADIUS: u8 = 28;
 const SHEET_GAP: u16 = 1;
 /// How far into that column a sheet's own edge is, where there are pictures to draw it.
-const SHEET_EDGE: f32 = 0.5;
+const SHEET_EDGE: f32 = cellix_components::side_pane::SHEET_EDGE;
 /// Columns the status bar's item for what Cellix waits on takes besides its words: the
 /// spinner, the gap after it and the gap after the words.
 const WAIT_ROOM: u16 = 4;
@@ -455,7 +455,7 @@ const RAIL_NAMES: [&str; 7] = [
 ];
 /// Below this width, opening the side pane puts the sidebar away, and a view opened there
 /// comes as a drawer over the file.
-const CROWDED_WIDTH: u16 = 120;
+const CROWDED_WIDTH: u16 = cellix_components::side_pane::CROWDED_WIDTH;
 const SIDEBAR_WIDTH: u16 = cellix_components::tree::WIDTH;
 /// The narrowest sidebar whose views' row ends with the button that hides it: every view's
 /// icon and the button, with a column clear at each end. A drawer narrower than this, between

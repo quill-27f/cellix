@@ -1024,7 +1024,7 @@ impl Window {
             // A compact window starts with no tree even when it was
             // never explicitly hidden. Show it on the very first press.
             self.tree_hidden = self.layout().tree.is_some();
-            self.sidebar_drawer = self.compact() && !self.tree_hidden;
+            self.sidebar_drawer = self.needs_drawer() && !self.tree_hidden;
             self.lay_out();
             return Some(self.watch_source(replica));
         }

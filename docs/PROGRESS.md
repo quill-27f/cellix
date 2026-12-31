@@ -11820,3 +11820,31 @@ tests passed. The seven shared App checks passed on state too. Clippy
 passed on five crates. The three Desktop tests passed on the earlier
 9be58bcf2 tip and are queued again. Images in the side pane follow
 this PDF-only series.
+
+## 2026-12-31 · Count the divider inside the side pane on both routes (#134)
+
+Frames and state now share the opening width, drag limits and air at
+the left of a program. The first state watch uses the display's column
+and rule size. Switching tabs leaves the divider in place. At 150×44,
+a real program gave x=95 on pixels and 97 on cells, PTY 52×42 on both.
+At 128×36 the columns were 83 and 85, PTY 42×34. Maximized at 150×44
+the PTY was 147×42 on pixels and 145×42 with the views rail on cells.
+
+Two component tests asserted blank columns that frames don't leave
+on cells. In a_window_shows_its_side_panes_program_beside_the_editor,
+at 120 without the tree, the divider is at 65 and the PTY fills 66–119.
+In the_side_panes_line_is_dragged_and_a_question_comes_first, dropping
+at 80 leaves 81–119 (39 columns, formerly 37). A separate check puts
+words next to the file scrollbar and out to the last printable cell.
+Kept the old state split at 70–83, where frames can stack the pane.
+The unchanged ACP permission test caught the pane disappearing there.
+
+169 host and 150 component tests passed, including the frame and state
+PTY comparison. Two Desktop checks, formatting and Clippy passed.
+Three App checks passed on state. Six scenes before and after on each
+tier. Comments keeps its own inset within the full panel, and the five
+marks from wrapping early are gone. No new pixel marks. Air on cells
+flags 108-terminal-state at (2553,75)–(2555,84), 4 px by the last
+letter of the first command. The surrounding 180×30 pixels match the
+known 108-terminal-ask frame mark byte for byte. Baseline untouched.
+Next are images in this same pane.
