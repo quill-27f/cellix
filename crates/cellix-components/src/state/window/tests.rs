@@ -3324,13 +3324,13 @@ fn a_state_windows_top_right_opens_its_comments_and_terminal() {
     f.replica.minor = cellix_wire::comments::SINCE;
     f.draw();
     let side = f.window.layout().side.expect("the side pane");
-    assert!(at(&f, 0).x > side.tabs.x && at(&f, 2).right() < side.tabs.right());
+    assert!(at(&f, 0).x > side.tabs.x && at(&f, 3).right() < side.tabs.right());
     clear(&f);
     // With the pane put away they stand at the end of the files' tabs.
     f.window.side.put_away();
     f.draw();
     assert!(f.window.layout().side.is_none());
-    assert_eq!(at(&f, 2).right(), 119, "{}", f.grid.text());
+    assert_eq!(at(&f, 3).right(), 119, "{}", f.grid.text());
     clear(&f);
     f.sent.clear();
     let cell = at(&f, 1);

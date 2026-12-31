@@ -315,11 +315,6 @@ const CONFIRM_WIDTH: u16 = dialog::WIDTH;
 /// What a question about a marked record says in a window too small to show where it may run.
 const TOO_SMALL_TO_SAY: &str =
     "This window is too small to show where it may run whole: make it larger to answer here.";
-/// Rows of the card on a session that stopped without finishing, besides its detail: an
-/// edge, the title, a gap, the buttons and an edge.
-const STOPPED_CARD_ROWS: u16 = 5;
-/// At most this many lines of detail.
-const STOPPED_DETAIL_LINES: usize = 3;
 /// Wide enough for the count of comments and three buttons, each as its words need.
 const PLAN_BAR_WIDTH: u16 = 62;
 const PLAN_APPROVE: &str = "Approve";
@@ -15281,7 +15276,12 @@ impl App {
         if link.is_some() {
             return Ok(link);
         }
-        let Some(path) = editor.buffer.path() else {
+        self.browser_page(self.active())
+    }
+
+    /// The page a file is or is written as, if it has one.
+    fn browser_page(&self, index: usize) -> Result<Option<String>, String> {
+        let Some(path) = self.editors[index].buffer.path() else {
             return Ok(None);
         };
         match path.extension().and_then(|e| e.to_str()) {
@@ -15341,6 +15341,9 @@ impl App {
         self.browser_failure = None;
         self.browser_offer = false;
         self.start_browser(&argv, &root);
+        if self.view.behalf.is_some() {
+            return self.dock.sessions.iter().any(|s| s.browser);
+        }
         self.dock.front == Front::Session
             && self.dock.session().is_some_and(|session| session.browser)
     }
@@ -15785,8 +15788,9 @@ impl App {
         folder: &Path,
         member: crate::hold::Member,
     ) {
-        self.dock.open = true;
+        self.dock.open |= self.view.behalf.is_none();
         match self.spawn_session(name, argv, env, folder, Some(member)) {
+            Ok(index) if self.show_state_program(index) => {}
             Ok(index) => self.show_started_session(name, index),
             Err(e) => self.say(crate::hold::start_failed_said(name, &e)),
         }
@@ -15835,7 +15839,7 @@ impl App {
     ) {
         // An explicitly launched program goes to the requesting state
         // window. Its focus and tab selection are independent of the frame.
-        if browser || self.view.behalf.is_none() {
+        if self.view.behalf.is_none() {
             self.dock.open = true;
         }
         // The browser is nobody's to message.
@@ -15846,7 +15850,6 @@ impl App {
             self.spawn_session(name, argv, env, folder, member)
         };
         match started {
-            Ok(index) if !browser && self.show_state_program(index) => {}
             Ok(index) => {
                 if browser {
                     let asker = self.page_asker.clone();
@@ -15854,7 +15857,9 @@ impl App {
                         session.browser_driver = asker;
                     }
                 }
-                self.show_started_session(name, index)
+                if !self.show_state_program(index) {
+                    self.show_started_session(name, index)
+                }
             }
             Err(e) if browser => {
                 let address = argv.last().map(String::as_str).unwrap_or("about:blank");
@@ -17763,28 +17768,13 @@ impl App {
     /// foot against 16 px at its sides (0.11.0's release check, P6). A press lands where it's
     /// painted (`card_at`). Nothing on cells or on the terminal's line.
     fn card_drop(&self, area: Rect, last: measures::DialogLast) -> f32 {
-        let Some((wide, tall)) = self.view.measure.cell_pixels() else {
-            return 0.0;
-        };
-        if !self.corner_cards_stand() || tall == 0 {
-            return 0.0;
-        }
-        let (wide, tall) = (wide as f32, tall as f32);
-        let sheet = self.card_sheet(area);
-        let line = measures::line_pixels(&*self.view.measure);
-        let (_, foot) = self.card_ends(last, self.card_lead(area));
-        let side = f32::from(sheet.right().saturating_sub(area.right())) * wide - line;
-        let rows = f32::from(sheet.bottom().saturating_sub(area.bottom()));
-        let under = (rows + foot) * tall - line;
-        // In whole pixels, so its panel's edges stay as sharp as `card_ends` makes them.
-        ((under - side).round() / tall).clamp(-0.5, 0.5)
+        (self.ask_surface()).card_drop(self.card_sheet(area), area, last)
     }
 
     /// Whether a card in a sheet's corner stands over the sheet's foot (`card_drop`): where
     /// there are pictures and a row has room.
     fn corner_cards_stand(&self) -> bool {
-        let measure = self.view.measure.as_ref();
-        !measure.in_cells() && measure.cell_pixels().is_some() && measures::roomy(measure)
+        self.ask_surface().corner_cards_stand()
     }
 
     /// Where a press at `at` (columns and rows, with their fractions) lands on a card dropped
@@ -17808,16 +17798,6 @@ impl App {
     ) {
         self.ask_surface()
             .draw_card_led(grid, area, (lead, last, drop));
-    }
-
-    /// How far into its first row a card's panel starts and how far short of its last row's
-    /// end it stops: on a row with room, where its title's capitals and its buttons' foot
-    /// have the air its sides have (`measures::card_parts`), its words being raised to stand
-    /// `DIALOG_GAP` over its buttons; on the terminal's line `CARD_TOP` and `CARD_BOTTOM`.
-    /// Moved to the nearest whole pixel where the cell's size is known, so the lines along its
-    /// top and bottom are as sharp as its sides'.
-    fn card_ends(&self, last: measures::DialogLast, lead: f32) -> (f32, f32) {
-        self.ask_surface().card_ends(last, lead)
     }
 
     /// How far a card's words are raised in their rows, so `last` stands `DIALOG_GAP` over its
@@ -17994,59 +17974,44 @@ impl App {
         true
     }
 
-    /// The card over a session that stopped without finishing, when one is showing.
-    fn stopped_card(&self) -> Option<Rect> {
-        let session = self.dock.session().filter(|_| !self.dock.listing())?;
-        if session.stopped.is_none() && session.browser_failure.is_none() {
-            return None;
-        }
+    /// The card over a session that stopped without finishing, when one is showing, with what
+    /// it says and where it may stand.
+    fn stopped_card(&self) -> Option<(stopped::Card, StoppedOffer, stopped::Place)> {
+        self.dock.session().filter(|_| !self.dock.listing())?;
         if self.dock.front != Front::Session {
             return None;
         }
-        let screen = self.dock_screen()?;
-        // A column in from each side of the pane, as every card over it stands (`card_lead`):
-        // a column into its screen, it stood 24 px from the pane's left and 33 from its right.
-        let pane = self.active_group_area()?;
-        let (x, width) = (pane.x + 1, pane.w.saturating_sub(2));
-        let (_, detail, buttons) = self.stopped_offer()?;
-        let lines = self.stopped_detail(&detail, width).len() as u16;
-        // Buttons that don't fit beside each other take another row.
-        let wide = Rect::new(x, 0, width, 0);
-        let rows = self.stopped_button_rows(wide, &buttons);
-        // Without the gap where a row has room: see `card_gap`.
-        let fixed = STOPPED_CARD_ROWS - 1 + self.card_gap();
-        let height = (fixed + lines + rows - 1).min(screen.h);
-        let end = self
-            .corner_card_end(x, screen.bottom().saturating_sub(1))
-            .min(screen.bottom());
-        Some(Rect::new(x, end.saturating_sub(height), width, height))
-    }
-
-    /// The card's detail, in the lines it takes in a card `width` wide.
-    fn stopped_detail(&self, detail: &str, width: u16) -> Vec<String> {
-        let room = f32::from(width.saturating_sub(4));
-        let mut lines = self.wrap(detail, room);
-        // A terminal cell takes more room than a proportional letter.
-        // Leave the last line of the setup instructions on the card.
-        let available = self
-            .dock_screen()
-            .map_or(0, |s| s.h.saturating_sub(STOPPED_CARD_ROWS + 3));
-        lines.truncate(STOPPED_DETAIL_LINES.max(usize::from(available)));
-        lines
-    }
-
-    /// How many rows the card's buttons take in a card as wide as `card`.
-    fn stopped_button_rows(&self, card: Rect, buttons: &[Offer]) -> u16 {
-        self.flow_buttons(card, buttons)
-            .iter()
-            .map(|(_, _, row, _)| row + 1)
-            .max()
-            .unwrap_or(1)
+        let offer = self.stopped_words(self.dock.session()?)?;
+        let place = stopped::Place {
+            sheet: self.dock_area()?,
+            pane: self.active_group_area()?,
+            screen: self.dock_screen()?,
+        };
+        Some((
+            stopped::Card::new(&self.ask_surface(), place, &offer),
+            offer,
+            place,
+        ))
     }
 
     /// What the card says, and the buttons it has, for the session showing.
     fn stopped_offer(&self) -> Option<(String, String, Vec<Offer>)> {
-        let session = self.dock.session()?;
+        self.stopped_choices(self.dock.session()?)
+    }
+
+    /// The same for any session here, in the words every window shows.
+    pub(crate) fn stopped_words(&self, session: &Session) -> Option<StoppedOffer> {
+        let (title, detail, buttons) = self.stopped_choices(session)?;
+        let asks = (session.stopped.as_ref()).is_some_and(|r| r.unsure || r.moving.is_some());
+        Some(StoppedOffer {
+            title,
+            detail,
+            buttons: buttons.iter().map(|(label, _)| (*label).into()).collect(),
+            asks,
+        })
+    }
+
+    fn stopped_choices(&self, session: &Session) -> Option<(String, String, Vec<Offer>)> {
         if session.browser_failure.is_some() {
             return self.browser_recovery_offer(session);
         }
@@ -18188,60 +18153,11 @@ impl App {
         Some((title, detail, buttons))
     }
 
-    /// The card's buttons as (cells, x, row counting from the first, choice), the answer, the
-    /// first of `buttons`, last: laid out from the left, onto another row where the card is too
-    /// narrow for them all, and each row then moved to end where the card's words do, as every
-    /// card's buttons stand (`card_buttons_right`).
-    fn flow_buttons(&self, card: Rect, buttons: &[Offer]) -> Vec<(String, u16, u16, Revive)> {
-        let start = card.x + 2;
-        let end = card.right().saturating_sub(2);
-        let (mut x, mut row) = (start, 0);
-        let mut placed: Vec<(String, u16, u16, Revive)> = Vec::new();
-        for (label, choice) in buttons.iter().rev() {
-            let cells = measures::button_cells(label, &*self.view.measure);
-            let width = cells.chars().count() as u16;
-            // They end inside the card's words, two columns short of its edge.
-            if x > start && x + width > end {
-                (x, row) = (start, row + 1);
-            }
-            placed.push((cells, x, row, *choice));
-            x += width + BUTTON_GAP;
-        }
-        for which in 0..=row {
-            let ends = placed
-                .iter()
-                .filter(|(_, _, r, _)| *r == which)
-                .map(|(cells, x, ..)| x + cells.chars().count() as u16)
-                .max()
-                .unwrap_or(end);
-            let by = end.saturating_sub(ends);
-            for button in placed.iter_mut().filter(|(_, _, r, _)| *r == which) {
-                button.1 += by;
-            }
-        }
-        placed
-    }
-
-    /// The card's buttons as (cells, x, y, choice).
-    fn stopped_buttons(&self, card: Rect, buttons: &[Offer]) -> Vec<(String, u16, u16, Revive)> {
-        let rows = self.stopped_button_rows(card, buttons);
-        let first = card.bottom().saturating_sub(1 + rows);
-        self.flow_buttons(card, buttons)
-            .into_iter()
-            .map(|(cells, x, row, choice)| (cells, x, first + row, choice))
-            .collect()
-    }
-
     /// The choice under a click on the card, if any.
     fn stopped_hit(&self, at: (f32, f32)) -> Option<Revive> {
-        let card = self.stopped_card()?;
-        let (_, _, buttons) = self.stopped_offer()?;
-        let placed = self.stopped_buttons(card, &buttons);
-        let at = self.card_at(at, self.card_drop(card, measures::DialogLast::Words));
-        placed.into_iter().find_map(|(cells, x, row, choice)| {
-            let width = cells.chars().count() as u16;
-            on_large_button((x, row), width, at).then_some(choice)
-        })
+        let (card, ..) = self.stopped_card()?;
+        let which = card.at(at)?;
+        Some(self.stopped_offer()?.2[which].1)
     }
 
     /// Whether the pointer is over a large button painted at `(x, y)`, `width` cells wide:
@@ -18251,69 +18167,12 @@ impl App {
     }
 
     fn draw_stopped(&self, grid: &mut Grid) {
-        let (Some(card), Some((title, detail, buttons))) =
-            (self.stopped_card(), self.stopped_offer())
-        else {
+        let Some((card, offer, place)) = self.stopped_card() else {
             return;
         };
-        // A record that may be running somewhere: its start asks first, and neither button
-        // is drawn as the one to press, as the card says to look for it first.
-        let marked = (self.dock.session())
-            .and_then(|s| s.stopped.as_ref())
-            .is_some_and(|r| r.unsure || r.moving.is_some());
         // What a press on it answers: this record, as drawn now.
         *self.view.card_drawn.borrow_mut() = self.dock.session().map(Session::tab_key);
-        let theme = &self.view.theme;
-        // What it last showed stays readable, but dimmed, so it doesn't look alive.
-        if let Some(screen) = self.dock_screen() {
-            // Dimmed as far as the quiet text's colour and no further: at 150 its words
-            // were 3 to 1, and they're what's read to see why it stopped.
-            grid.wash(
-                Bounds::inset(screen, 0.0, 0.0),
-                0,
-                (theme.sidebar.bg, 90),
-                None,
-            );
-        }
-        self.draw_card(grid, card, measures::DialogLast::Words);
-        let base = Style {
-            fg: theme.text.fg,
-            bg: theme.popup,
-            ..theme.bar
-        };
-        let strong = Style {
-            bold: true,
-            fg: theme.heading,
-            ..base
-        };
-        let dim = Style {
-            fg: theme.popup_dim,
-            ..base
-        };
-        let right = card.right().saturating_sub(2);
-        let words = grid.painted_so_far();
-        grid.label(card.x + 2, card.y + 1, &title, strong, right);
-        for (i, line) in self.stopped_detail(&detail, card.w).iter().enumerate() {
-            grid.label(card.x + 2, card.y + 2 + i as u16, line, dim, right);
-        }
-        let lead = self.card_lead(card);
-        grid.lift_since(words, self.card_lift(measures::DialogLast::Words, lead));
-        let placed = self.stopped_buttons(card, &buttons);
-        let mut rows: Vec<u16> = placed.iter().map(|(_, _, y, _)| *y).collect();
-        rows.dedup();
-        let drop = self.card_drop(card, measures::DialogLast::Words);
-        let last = rows.len().saturating_sub(1);
-        for (index, y) in rows.into_iter().enumerate() {
-            let (spots, labels): (Vec<(String, u16)>, Vec<&str>) = placed
-                .iter()
-                .zip(buttons.iter().rev())
-                .filter(|((_, _, row, _), _)| *row == y)
-                .map(|((cells, x, _, _), (label, _))| ((cells.clone(), *x), *label))
-                .unzip();
-            let filled = (index == last && !marked).then(|| labels.len().saturating_sub(1));
-            self.draw_card_buttons(grid, (y, drop), &spots, (&labels, filled));
-        }
-        grid.lift_since(words, -drop);
+        card.draw(&self.ask_surface(), place.screen, &offer, grid);
     }
 
     /// Breaks text into lines that fit `width` cells, by words.
@@ -18558,6 +18417,7 @@ impl App {
         let stopped = self.dock.sessions[index].stopped.clone().unwrap_or(stopped);
         let previous = self.current_splits();
         let key = layouts::key(&self.dock.sessions[index]);
+        let front = (self.dock.active).and_then(|i| Some(self.dock.sessions.get(i)?.object));
         stopped.forget();
         self.dock.close(index);
         if choice == Revive::Close {
@@ -18574,7 +18434,7 @@ impl App {
                 let started = self.dock.sessions.remove(count);
                 let at = index.min(count);
                 self.dock.sessions.insert(at, started);
-                self.dock.active = Some(at);
+                self.bring_revived(at, front);
                 self.dock.splits = previous;
                 self.dock
                     .splits
@@ -18615,7 +18475,7 @@ impl App {
             let started = self.dock.sessions.remove(count);
             let at = index.min(count);
             self.dock.sessions.insert(at, started);
-            self.dock.active = Some(at);
+            self.bring_revived(at, front);
             self.dock.splits = previous;
             self.dock
                 .splits
@@ -18623,6 +18483,14 @@ impl App {
             self.fit_dock();
         }
         true
+    }
+
+    /// Brings what came back at `at` to the front: of the state window that asked, whose choice
+    /// leaves the tab the frames had in `front` there, or of the frames.
+    fn bring_revived(&mut self, at: usize, front: Option<cellix_wire::state::ObjectId>) {
+        let kept = (self.dock.sessions.iter()).position(|s| Some(s.object) == front);
+        let asked = self.show_state_program(at);
+        self.dock.active = kept.filter(|_| asked).or(Some(at));
     }
 
     /// Resumes everything here that stopped without finishing, or starts it again where it
@@ -37969,6 +37837,8 @@ fn disk_hash(path: &Path) -> Option<u64> {
 
 /// A button on the card of a session that stopped without finishing, and what it does.
 type Offer = (&'static str, Revive);
+use cellix_components::stopped;
+use cellix_wire::state::program::Stopped as StoppedOffer;
 
 /// When a record was last seen running, as its card and question say it: "at 09:41" today,
 /// which stays true, unlike "just now"; how long ago on an earlier day.
@@ -46550,7 +46420,9 @@ chmod +x terminal-browser"#,
                 SoftwareRasterizer::new(cell.0, cell.1).expect("fonts are in the binary");
             let image = rasterizer.row(&grid, area.y);
             // Over the panel: the rows of pixels above its top line, in the card's columns.
-            let ends = app.card_ends(measures::DialogLast::Words, 0.0);
+            let ends = app
+                .ask_surface()
+                .card_ends(measures::DialogLast::Words, 0.0);
             let over = (ends.0 * cell.1 as f32) as usize - 1;
             let (from, to) = (
                 usize::from(area.x) * cell.0,

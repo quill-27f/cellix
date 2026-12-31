@@ -2273,7 +2273,7 @@ fn a_state_window_saves_a_layout_and_another_opens_it_with_its_sessions() {
     settle(&mut core, &mut [&mut first, &mut second]);
 
     // From the button at the top right.
-    let button = cellix_components::state::window::Hit::Corner(2);
+    let button = cellix_components::state::window::Hit::Corner(3);
     let x = (0..170u16)
         .find(|x| first.state.window.hit(*x, 0) == Some(button))
         .expect("the layout button");
@@ -2609,4 +2609,175 @@ fn a_state_windows_foot_keeps_the_files_facts_and_says_what_cellix_waits_on() {
         !c[0].grid.row_text(39).contains("Committing")
     });
     assert!(client.grid.row_text(39).contains("Ln 1, Col 1"));
+}
+
+/// Presses `words` where the window has them, in columns past `from`.
+#[cfg(unix)]
+fn press_on(core: &mut Core, client: &mut StateClient, words: &str) {
+    let text = client.grid.text();
+    let (y, x) = (text.lines().enumerate())
+        .find_map(|(y, row)| Some((y, row[..row.find(words)?].chars().count())))
+        .unwrap_or_else(|| panic!("no {words}:\n{text}"));
+    for kind in [MouseKind::Left, MouseKind::Up] {
+        client.input(Input::Mouse {
+            kind,
+            x: x as f32 + 1.5,
+            y: y as f32 + 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+    }
+    settle(core, &mut [client]);
+}
+
+/// Presses the tab of `id`, turning the strip until it's in view.
+#[cfg(unix)]
+fn go_to(core: &mut Core, client: &mut StateClient, id: cellix_wire::state::ObjectId) {
+    let tab = Some(cellix_components::state::window::Hit::Program(id));
+    client.state.window.side.open = true;
+    settle(core, &mut [client]);
+    for _ in 0..8 {
+        let side = client.state.window.layout().side.expect("the side pane");
+        let cell = (side.tabs.x..side.tabs.right()).find(|x| client.state.window.hit(*x, 0) == tab);
+        for kind in match cell {
+            Some(_) => vec![MouseKind::Left, MouseKind::Up],
+            None => vec![MouseKind::ScrollDown],
+        } {
+            client.input(Input::Mouse {
+                kind,
+                x: f32::from(cell.unwrap_or(side.tabs.x + 2)) + 1.5,
+                y: 0.5,
+                steps: 1,
+                mods: Default::default(),
+            });
+        }
+        settle(core, &mut [client]);
+        client.draw();
+        if cell.is_some() {
+            return;
+        }
+    }
+    panic!("never in view:\n{}", client.grid.text());
+}
+
+/// What stopped without finishing has the card that brings it back, as on frames: what starts
+/// takes the tab's place in the window that pressed, and Close forgets it.
+#[test]
+#[cfg(unix)]
+fn a_state_window_brings_back_what_stopped() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, mut core) = two_files();
+    let root = core.app().workspace.root().to_path_buf();
+    let folder = crate::hold::folder_of(&root);
+    let aside = folder.join("stopped");
+    std::fs::create_dir_all(&aside).unwrap();
+    for at in [&folder, &aside] {
+        std::fs::set_permissions(at, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    for key in ["1-1", "2-2"] {
+        let job = serde_json::json!({
+            "name": crate::agents::SHELL.0, "argv": ["sh"], "env": [], "folder": root,
+            "size": [80, 24], "pixels": [0, 0], "member": null,
+        });
+        std::fs::write(aside.join(format!("{key}.json")), job.to_string()).unwrap();
+        std::fs::write(aside.join(format!("{key}.quit")), "").unwrap();
+    }
+    core.app_mut()
+        .start_stand_in("Terminal", "echo running on; cat");
+    core.app_mut().recover_for_test();
+    let ids: Vec<_> = (core.app().state_shell().programs.iter())
+        .map(|p| p.id)
+        .collect();
+    assert_eq!(ids.len(), 3);
+    let mut a = StateClient::attach(&mut core, (300, 44));
+    let mut b = StateClient::attach(&mut core, (300, 44));
+    let mut old =
+        StateClient::attach_at(&mut core, (300, 44), cellix_wire::state::REVIVE_SINCE - 1);
+    settle(&mut core, &mut [&mut a, &mut b, &mut old]);
+    for window in [&mut a, &mut b, &mut old] {
+        go_to(&mut core, window, ids[1]);
+    }
+    let title = "Stopped when you quit";
+    settle_until(&mut core, &mut [&mut a, &mut b, &mut old], |c| {
+        c[0].grid.text().contains(title) && c[1].grid.text().contains(title)
+    });
+    assert!(!old.grid.text().contains(title), "{}", old.grid.text());
+    let frames = core.app().frames_front();
+    press_on(&mut core, &mut a, "Start Again");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        !c[0].grid.text().contains(title)
+    });
+    let now: Vec<_> = (core.app().state_shell().programs.iter())
+        .map(|p| (p.id, p.exited))
+        .collect();
+    assert_eq!(now.len(), 3);
+    assert!(!now[1].1 && now[1].0 != ids[1], "not in its place: {now:?}");
+    assert_eq!(a.state.window.side.active, Some(now[1].0));
+    assert_ne!(b.state.window.side.active, Some(now[1].0));
+    assert_eq!(core.app().frames_front(), frames, "the frames' tab moved");
+
+    // Closed, it's forgotten.
+    go_to(&mut core, &mut a, ids[2]);
+    settle_until(&mut core, &mut [&mut a], |c| {
+        c[0].grid.text().contains(title)
+    });
+    press_on(&mut core, &mut a, "Close");
+    settle(&mut core, &mut [&mut a]);
+    assert_eq!(core.app().state_shell().programs.len(), 2);
+    assert!(!aside.join("2-2.json").exists());
+}
+
+/// The browser's icon opens a browser in that window alone, one that can't start stays with why
+/// and what to do about it, and a second press goes to the browser there is.
+#[test]
+#[cfg(unix)]
+fn a_state_windows_browser_opens_and_says_why_it_cant() {
+    let (dir, mut core) = core_with(&[("page.html", "<h1>hi</h1>\n"), ("notes.txt", "one\n")]);
+    let program = dir.path().join("terminal-browser");
+    core.app_mut()
+        .browser_for_test(&program.display().to_string());
+    let minor = cellix_wire::MINOR;
+    let mut a = StateClient::attach_with_cell(&mut core, (170, 44), minor, Some((10, 20)));
+    let mut b = StateClient::attach_with_cell(&mut core, (170, 44), minor, Some((10, 20)));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    let icon = |a: &mut StateClient, core: &mut Core| {
+        let button = cellix_components::state::window::Hit::Corner(2);
+        let x = (0..170u16)
+            .find(|x| a.state.window.hit(*x, 0) == Some(button))
+            .expect("the browser's icon");
+        a.input(Input::Mouse {
+            kind: MouseKind::Left,
+            x: f32::from(x) + 0.5,
+            y: 0.5,
+            steps: 1,
+            mods: Default::default(),
+        });
+        settle(core, &mut [a]);
+    };
+    icon(&mut a, &mut core);
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("Install terminal-browser?")
+    });
+    assert!(a.grid.text().contains("Retry"), "{}", a.grid.text());
+    assert!(!b.state.window.side.open, "{}", b.grid.text());
+
+    // Once it's there, Retry opens the page of the file that was in front.
+    crate::test_program::write_program(
+        &program,
+        "#!/bin/sh\nprintf 'showing %s' \"$(basename \"$2\")\"\nsleep 30\n",
+    )
+    .unwrap();
+    press_on(&mut core, &mut a, "Retry");
+    settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+        c[0].grid.text().contains("showing page.html")
+    });
+    // A press in the other window goes to that browser, and never closes it.
+    for _ in 0..2 {
+        icon(&mut b, &mut core);
+        settle_until(&mut core, &mut [&mut a, &mut b], |c| {
+            c[1].grid.text().contains("showing page.html")
+        });
+    }
+    let browsers = core.app().state_shell().programs;
+    assert_eq!(browsers.iter().filter(|p| p.browser).count(), 1);
 }

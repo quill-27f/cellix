@@ -748,6 +748,8 @@ pub const VIM_SINCE: u16 = 107;
 /// First window that wraps ordinary files on request.
 pub const WRAP_SINCE: u16 = 107;
 
+/// First window with the card that brings a stopped program back.
+pub const REVIVE_SINCE: u16 = 107;
 /// Machine in a terminal window.
 pub const MACHINE_SINCE: u16 = 107;
 
@@ -1408,6 +1410,8 @@ pub enum Action {
         start: u32,
         choice: crate::source::Choice,
     },
+    /// Press this button of a stopped program's card (1.107).
+    Revive(String),
     /// On a notebook's document (1.107).
     Cells(crate::notebook::Press),
     /// Follow the source under this byte, never a path sent by the client (1.107).

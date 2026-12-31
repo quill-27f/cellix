@@ -41,8 +41,10 @@ impl App {
         session.browser_driver = self.page_asker.clone();
         let index = self.dock.sessions.len();
         self.dock.sessions.push(session);
-        self.dock.open = true;
-        self.show_started_session(BROWSER, index);
+        if !self.show_state_program(index) {
+            self.dock.open = true;
+            self.show_started_session(BROWSER, index);
+        }
     }
 
     pub(super) fn launch_browser_tab(&mut self, target: &str) {

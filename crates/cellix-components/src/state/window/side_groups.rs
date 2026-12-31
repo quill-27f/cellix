@@ -68,7 +68,7 @@ impl Side {
     }
 
     /// The whole of the pane, the line beside the file included.
-    fn whole(area: SideArea) -> Rect {
+    pub(super) fn whole(area: SideArea) -> Rect {
         let right = area.tabs.right();
         let left = area.divider.x;
         Rect::new(left, area.divider.y, right - left, area.divider.h)
@@ -203,6 +203,17 @@ impl Side {
             }
         }
         self.remember(programs);
+    }
+
+    /// `new` stands where `old` did, as the browser started again does.
+    pub(super) fn replaced(&mut self, old: ObjectId, new: ObjectId) {
+        if old == new {
+            return;
+        }
+        self.splits.replace(&key(old), key(new));
+        if self.active == Some(old) {
+            self.active = Some(new);
+        }
     }
 
     /// The program with the keyboard stays in front of its group when another takes over.

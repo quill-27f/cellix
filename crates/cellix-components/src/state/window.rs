@@ -49,6 +49,7 @@ mod side;
 mod side_groups;
 mod source;
 mod start;
+mod stopped;
 mod suggesting;
 mod todos;
 mod tree;
@@ -230,6 +231,10 @@ pub struct Window {
     /// The side pane's programs this window shows (1.30), each in the area the layout gives
     /// it: the parts draw and take input there, and say through `program_out` what goes.
     pub programs: Vec<ProgramPart>,
+    /// The card last drawn over a program that stopped.
+    stopped: Option<stopped::Drawn>,
+    /// The browser's tab: one that starts again is a program of its own in the same place.
+    browser: Option<ObjectId>,
     /// The pane with the keyboard.
     pub focus: usize,
     /// The editor in front has the window, until restored (`panes.rs`).
@@ -416,6 +421,8 @@ impl Window {
             words: None,
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
+            stopped: None,
+            browser: None,
             programs: Vec::new(),
             focus: 0,
             editor_maximized: false,
@@ -877,6 +884,12 @@ impl Window {
                 self.selection_bar.comment_label = None;
                 self.selection_bar.ask_label = None;
             }
+            let browser = (replica.shell.programs.iter()).find(|p| p.browser);
+            let browser = browser.map(|p| p.id);
+            if let (Some(old), Some(new)) = (self.browser, browser) {
+                self.side.replaced(old, new);
+            }
+            self.browser = browser;
             self.side.take_programs(
                 &replica.shell.programs,
                 applied.snapshot
@@ -1664,6 +1677,7 @@ impl Window {
         if !measure.in_cells() && !agents {
             sheet_edges(&theme, &layout, w, grid);
         }
+        self.draw_stopped(grid, look, replica);
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut details = Vec::new();
@@ -2002,7 +2016,7 @@ impl Window {
             return pointer;
         }
         let over = |r: Rect| r.contains(x, y);
-        if self.selection_bar.points(x, self.pointer.1) {
+        if self.over_stopped() || self.selection_bar.points(x, self.pointer.1) {
             return Pointer::Pointer;
         }
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
@@ -3015,6 +3029,9 @@ impl Window {
 
     /// Input for the program in front of the side pane, shown in `body`.
     fn send_to_program(&mut self, replica: &mut Replica, input: &Input, body: Rect) -> Vec<Out> {
+        if let Some(out) = self.press_stopped(replica, input) {
+            return out;
+        }
         let active = self.side.active;
         let document = self.active();
         let Some(part) = self.programs.iter_mut().find(|p| Some(p.id) == active) else {
@@ -3272,6 +3289,9 @@ impl Window {
         }
         if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
+        }
+        if command == Command::ShowBrowser {
+            return self.show_browser(replica);
         }
         Some(match command {
             Command::ToggleSidebar | Command::ListAgents => {

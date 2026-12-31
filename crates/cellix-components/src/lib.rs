@@ -54,6 +54,7 @@ pub mod sidebar;
 pub mod source;
 pub mod splits;
 pub mod state;
+pub mod stopped;
 pub mod suggest;
 pub mod support;
 pub mod tab_drag;

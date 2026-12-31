@@ -3048,6 +3048,7 @@ impl Session {
             bells: self.bells,
             exited: self.exited,
             conversation: None,
+            stopped: None,
         }
     }
 

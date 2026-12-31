@@ -149,6 +149,22 @@ pub struct Head {
     pub exited: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub conversation: Option<Box<Conversation>>,
+    /// It stopped without finishing, or a browser couldn't start, and can be brought back
+    /// (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<Box<Stopped>>,
+}
+
+/// The card over a program that stopped: why, and its buttons, the first the answer. A press
+/// names the button (`Action::Revive`), and holds only while the card is as it was shown.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Stopped {
+    pub title: String,
+    pub detail: String,
+    pub buttons: Vec<String>,
+    /// It may be running somewhere: a press asks first, and none is drawn as the one to press.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub asks: bool,
 }
 
 /// Recent messages and the shared input of an ACP session (1.101). The window

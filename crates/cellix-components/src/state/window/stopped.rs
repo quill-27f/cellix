@@ -1,0 +1,123 @@
+//! The card over a program that stopped, or a browser that couldn't start, in the window that
+//! has it in front (1.107). A press names the button it was drawn with, and the server holds it
+//! to the card as this window was sent it.
+
+use cellix_render::{Grid, Rect};
+use cellix_wire::state::program::Stopped;
+use cellix_wire::state::{Action, ObjectId};
+use cellix_wire::{Input, MouseKind};
+
+use super::side::Side;
+use super::{Layout, Out, Window, sheet_edges};
+use crate::ask::{Sheets, Surface};
+use crate::look::Look;
+use crate::state::replica::Replica;
+use crate::stopped::{Card, Place};
+
+#[derive(Debug)]
+pub(super) struct Drawn {
+    id: ObjectId,
+    card: Card,
+    offer: Stopped,
+}
+
+/// The sheets drawn again where the card covers only part of a row.
+struct Edges<'a> {
+    look: Look<'a>,
+    layout: &'a Layout,
+    width: u16,
+    agents: bool,
+}
+
+impl Sheets for Edges<'_> {
+    fn over_pane(&self, _: Rect) -> bool {
+        true
+    }
+
+    fn edges(&self, grid: &mut Grid) {
+        if !self.agents {
+            sheet_edges(self.look.theme, self.layout, self.width, grid);
+        }
+    }
+}
+
+impl Window {
+    fn stopped_surface<'a>(&self, look: Look<'a>, sheets: Option<&'a dyn Sheets>) -> Surface<'a> {
+        Surface {
+            measure: look.measure,
+            theme: look.theme,
+            markdown: self.comments.markdown.unwrap_or(&crate::markdown::Plain),
+            pointer: self.hover.map(|_| self.pointer),
+            sheets,
+        }
+    }
+
+    pub(super) fn draw_stopped(&mut self, grid: &mut Grid, look: Look, replica: &Replica) {
+        self.stopped = None;
+        let layout = self.layout();
+        let (Some(area), Some(id)) = (layout.side, self.side.active) else {
+            return;
+        };
+        if !self.side.on_programs() {
+            return;
+        }
+        let Some(offer) = replica.program(id).and_then(|p| p.head.stopped.as_deref()) else {
+            return;
+        };
+        let groups = self.side.group_rects(area);
+        let front = self.side.focus_group();
+        let sheet = Side::whole(area);
+        let pane = (groups.into_iter()).find_map(|(g, r)| (g == front).then_some(r));
+        let place = Place {
+            sheet,
+            pane: pane.unwrap_or(sheet),
+            screen: self.side.grouped(area).body,
+        };
+        let edges = Edges {
+            look,
+            layout: &layout,
+            width: self.size.0,
+            agents: self.agents_layout(),
+        };
+        let surface = self.stopped_surface(look, Some(&edges));
+        let card = Card::new(&surface, place, offer);
+        card.draw(&surface, place.screen, offer, grid);
+        self.stopped = Some(Drawn {
+            id,
+            card,
+            offer: offer.clone(),
+        });
+    }
+
+    /// Whether `at` is on one of its buttons, for the hand.
+    pub(super) fn over_stopped(&self) -> bool {
+        self.stopped
+            .as_ref()
+            .is_some_and(|d| d.card.at(self.pointer).is_some())
+    }
+
+    /// A press on the card, once for each time it's drawn: a second one before the next, or on
+    /// a card that changed, does nothing.
+    pub(super) fn press_stopped(&mut self, replica: &Replica, input: &Input) -> Option<Vec<Out>> {
+        let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
+        else {
+            return None;
+        };
+        let drawn = self.stopped.as_ref()?;
+        let which = drawn.card.at((*x, *y))?;
+        let drawn = self.stopped.take()?;
+        let now = replica
+            .program(drawn.id)
+            .and_then(|p| p.head.stopped.as_deref());
+        if self.side.active != Some(drawn.id) || now != Some(&drawn.offer) {
+            return Some(Vec::new());
+        }
+        let label = drawn.offer.buttons[which].clone();
+        Some(self.act_on(replica, drawn.id, Action::Revive(label)))
+    }
+}

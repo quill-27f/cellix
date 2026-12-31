@@ -1232,6 +1232,9 @@ impl Window {
         if command == Command::ShowOutline && replica.minor >= cellix_wire::state::OUTLINE_SINCE {
             return Some(self.show_outline(replica));
         }
+        if command == Command::ShowBrowser {
+            return self.show_browser(replica);
+        }
         if command == Command::ShowTodos && replica.minor >= cellix_wire::state::TODOS_SINCE {
             return Some(self.show_todos(replica));
         }

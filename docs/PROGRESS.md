@@ -12074,3 +12074,14 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - A line with an open comment has its mark in a page's margin.
 - Left: spelling marks on pages (the underline the review missed), comment marks beside source, and the count in
   the Comments tab. The state pictures of the selection's buttons need `CELLIX_STATE=on` for the whole tour.
+
+## 2026-12-31: what stopped comes back in a state window, and the Browser icon (#134)
+
+- A program that stopped without finishing had only its last screen in a state window: nothing there resumed it. Its
+  head now carries the card frames have (1.107), laid out and drawn by one module both use
+  (`cellix-components/src/stopped.rs`). A press names a button, and the server refuses it once the card has changed.
+  What comes back takes the tab's place in the window that pressed; the frames' own tab in front stays.
+- The Browser icon stands between Terminal and Layouts. It goes to the browser there is, or opens one at the page of
+  that window's file, and never closes it. One that's missing or fails keeps its tab, with Install and Retry.
+- Left: the Agents icon and tab, the button that shows and hides the pane, and "Open in system browser" on terminals
+  that can't show one.

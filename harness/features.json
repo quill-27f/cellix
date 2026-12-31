@@ -30389,6 +30389,20 @@
     "passes": true
   },
   {
+    "id": "state-revive-stopped",
+    "milestone": 17,
+    "title": "A state window brings back what stopped without finishing, from the card frames have (#134)",
+    "test": "a_state_window_brings_back_what_stopped",
+    "passes": true
+  },
+  {
+    "id": "state-browser",
+    "milestone": 17,
+    "title": "A state window's Browser icon opens the browser, or says why it can't start and offers to install or retry (#134)",
+    "test": "a_state_windows_browser_opens_and_says_why_it_cant",
+    "passes": true
+  },
+  {
     "id": "state-tree-git-letters",
     "milestone": 17,
     "title": "A state window's tree has git's letters as soon as the workspace does (#134)",
