@@ -1546,7 +1546,7 @@ pub struct Full;
     replying = [["click", *ON("Reply")], ["until", "Enter sends"],
                 ["keys", "At the bridge before eight"], ["until", "before eight"]]
     reply = [*cards, *replying]
-    delete_beside_reply = [*reply, ["click", *ON("Resolve", 22)], ["until", "Delete"],
+    delete_beside_reply = [*reply, ["click", *(ON("⋯", 0) if CELLS else ON("Resolve", 22))], ["until", "Delete"],
                            ["click", *ON("Delete")], ["until", "Delete comment #2?"]]
     undo_beside_reply = [*delete_beside_reply, ["wait", 0.45], ["keys", "y"],
                          ["until", "Comment deleted"], ["until", "before eight"]]
@@ -1559,7 +1559,7 @@ pub struct Full;
                 '<path d="M16 74 L88 24 164 72 220 20" fill="none" stroke="#925324" stroke-width="4"/>'
                 '</svg>')
     attach = [["paste", f"'{photo}'"], ["until", ".cellix/pasted"], ["wait", 1.2]]
-    picture_menu = [["click", *(ON("▣", 0) if CELLS else ON("👍", 8 * 3 + 5))],
+    picture_menu = [["click", *(ON(":) ▣", 3) if CELLS else ON("👍", 8 * 3 + 5))],
                     ["until", "From This Project"]]
     picker_steps = [*picture_menu, ["click", *ON("From This Project")], ["until", "rain map.svg"]]
     saved_picture = [*attach, ["keys", "\r"], ["gone", "Enter sends"],
@@ -1567,7 +1567,8 @@ pub struct Full;
     inspect_picture = [["click", *(ON(".cellix/pasted") if CELLS else ON("At the bridge", 7, 3))],
                        ["until", "bytes"]]
     # The overflow button is the small square at the end of the action row.
-    edit_menu = [*cards, ["click", *ON("Resolve", 22)], ["until", "Edit"]]
+    # The card's own menu, at its right: in cells its mark stands there by itself.
+    edit_menu = [*cards, ["click", *(ON("⋯", 0) if CELLS else ON("Resolve", 22))], ["until", "Edit"]]
     make_todo = [*cards, ["right", *ON("What time")], ["click", *ON("Make a To-do")], ["until", "New To-do"]]
     deleting = [*edit_menu, ["click", *ON("Delete")], ["until", "Delete comment #1?"]]
     deleted = [*deleting, ["wait", 0.45], ["keys", "y"], ["until", "Comment deleted"]]
