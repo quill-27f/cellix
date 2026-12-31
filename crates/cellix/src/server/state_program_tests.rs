@@ -860,8 +860,9 @@ fn opening_an_agent_brings_its_terminal_to_the_requesting_window_even_at_64_colu
         settle_until(&mut core, &mut [&mut a, &mut b], |c| {
             text_of(&c[0].grid).contains("NEW_AGENT_SCREEN")
         });
+        // The file's facts stay at the foot while a program has the keyboard, as on frames.
         assert!(
-            !text_of(&a.grid).contains("Ln 1, Col 1"),
+            text_of(&a.grid).contains("Ln 1, Col 1"),
             "{}",
             a.grid.text()
         );
@@ -2576,4 +2577,36 @@ fn a_state_window_lays_its_agents_out_under_their_own_header() {
     settle(&mut core, &mut [&mut client]);
     assert!(!client.state.window.agents_layout());
     assert!(!client.grid.text().contains("2 sessions"));
+}
+
+/// The foot keeps the file's facts while an agent has the keyboard, and says what Cellix waits
+/// on, as frames do. A window whose server is older has no wait to show.
+#[test]
+fn a_state_windows_foot_keeps_the_files_facts_and_says_what_cellix_waits_on() {
+    let (_dir, mut core) = two_files();
+    core.app_mut()
+        .start_stand_in("First", "printf READY; sleep 60");
+    core.app_mut().busy_for_test(Some("Committing…"));
+    let mut client = StateClient::attach(&mut core, (150, 40));
+    let mut old = StateClient::attach_at(&mut core, (150, 40), 106);
+    settle(&mut core, &mut [&mut client, &mut old]);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].grid.row_text(39).contains("Committing")
+    });
+    client.key(Key::Char('j'), true);
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        c[0].state.window.side.focused && c[0].grid.text().contains("READY")
+    });
+    let foot = client.grid.row_text(39);
+    let (wait, caret) = (foot.find("Committing"), foot.find("Ln 1, Col 1"));
+    assert!(wait.is_some() && wait < caret, "{foot}");
+    assert!(foot.contains("UTF-8"), "{foot}");
+    assert!(!old.grid.row_text(39).contains("Committing"));
+
+    core.app_mut().busy_for_test(None);
+    core.stale_all();
+    settle_until(&mut core, &mut [&mut client, &mut old], |c| {
+        !c[0].grid.row_text(39).contains("Committing")
+    });
+    assert!(client.grid.row_text(39).contains("Ln 1, Col 1"));
 }

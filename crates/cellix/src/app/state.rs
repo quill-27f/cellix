@@ -243,6 +243,12 @@ impl App {
         self.state_shell_for(&self.all_problems())
     }
 
+    /// Puts something Cellix waits on at the foot.
+    #[cfg(test)]
+    pub(crate) fn busy_for_test(&mut self, words: Option<&'static str>) {
+        self.source.busy = words;
+    }
+
     /// The bar and the watched lines use one merged set of task and language diagnostics.
     pub(crate) fn state_shell_for(&self, problems: &HashMap<PathBuf, Vec<Diagnostic>>) -> Shell {
         let root = self.workspace.root();
@@ -283,8 +289,11 @@ impl App {
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_default(),
             branch: self.branch.clone(),
-            memory_tip: self.memory_tip(),
+            memory_tip: self.memory_tip().map(Into::into),
             changed_files: self.changed_count() as u16,
+            waits: (self.waiting()).map(|words| {
+                Box::new(cellix_wire::state::Waits(words.chars().take(256).collect()))
+            }),
             // The state route has no Neovim input yet. Use the built-in
             // parser for "vim" even where this view has an idle Neovim.
             vim: self.settings.keymap.as_deref() == Some("vim"),

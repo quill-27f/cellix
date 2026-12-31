@@ -720,10 +720,13 @@ pub struct Shell {
     pub disabled_starters: DisabledStarters,
     /// The memory sign's tip, while this server's gauge says memory is short (1.107).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub memory_tip: Option<String>,
+    pub memory_tip: Option<Box<str>>,
     /// Changed files on the Git icon, even when Source Control is closed (1.107).
     #[serde(default, skip_serializing_if = "is_zero16")]
     pub changed_files: u16,
+    /// What Cellix itself waits on, for the foot: a language server, a build, a task (1.107).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<Box<Waits>>,
     /// This view uses the built-in Vim engine in its file editor (1.107).
     #[serde(default, skip_serializing_if = "is_false")]
     pub vim: bool,
@@ -734,6 +737,11 @@ pub struct Shell {
     #[serde(default, skip_serializing_if = "crate::layouts::List::is_empty")]
     pub layouts: Box<crate::layouts::List>,
 }
+
+/// The words of what Cellix waits on, on the wire as those words (1.107).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Waits(pub String);
 
 /// First window that runs the built-in Vim keymap on the replica.
 pub const VIM_SINCE: u16 = 107;

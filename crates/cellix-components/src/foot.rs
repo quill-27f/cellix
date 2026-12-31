@@ -607,6 +607,27 @@ pub fn draw_branch(
     chip
 }
 
+/// Columns what Cellix waits on takes besides its words: the spinner, the gap after it and the
+/// gap after the words.
+pub const WAIT_ROOM: u16 = 4;
+
+/// What Cellix itself is waiting on, with a spinner, from column `x`: a band of the bar to
+/// itself, so a step of the spinner sends that and not the bar. Says where what's after it starts.
+pub fn draw_waits(
+    grid: &mut Grid,
+    (x, y, limit): (u16, u16, u16),
+    words: &str,
+    theme: &Theme,
+) -> u16 {
+    let bar = theme.status;
+    let spin = crate::measures::WAIT_SPIN;
+    grid.spinner(f32::from(x) + 0.2, y, spin, theme.accent, bar);
+    let at = f32::from(x) + 1.8;
+    let end = grid.label_at(at, x + 2, y, words, bar, limit, STATUS_FONT.size) + 2;
+    grid.row_bands = Some((y, vec![x, end.saturating_sub(1)]));
+    end
+}
+
 /// The count of problems from column `x` on row `y`: errors' own mark, or warnings' where
 /// there are no errors, then `count`, ending short of `limit`. Its chip, where `spot` gives one
 /// at (`at`, `end`) with what fills it under the pointer. Gives where the words after it start,

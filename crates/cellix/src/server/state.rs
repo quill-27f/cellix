@@ -943,6 +943,9 @@ impl Link {
         if self.source.is_none() {
             shell.changed_files = 0;
         }
+        if !self.wrap {
+            shell.waits = None;
+        }
         if !self.layouts {
             shell.layouts = Default::default();
             for program in &mut shell.programs {

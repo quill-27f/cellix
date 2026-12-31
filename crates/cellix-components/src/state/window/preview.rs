@@ -491,7 +491,8 @@ impl Window {
     }
 
     pub(super) fn preview_status(&self) -> Option<String> {
-        let reader = self.readers.open.get(&self.focused_preview()?)?;
+        let id = self.file().filter(|id| self.preview_tab(*id))?;
+        let reader = self.readers.open.get(&Place(Some(self.focus), id))?;
         let sheet = &reader.sheet;
         sheet.has_sizes().then(|| {
             format!(
