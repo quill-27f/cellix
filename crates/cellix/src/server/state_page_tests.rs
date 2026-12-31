@@ -812,3 +812,32 @@ fn the_web_address_on_a_state_pages_menu_is_the_link_behind_the_words() {
         Some("https://example.org/notes")
     );
 }
+
+#[test]
+fn a_state_page_checkbox_is_one_undoable_edit_of_the_displayed_task() {
+    let source = "Start\n\n- [ ] first\n- [ ] next\n\nEnd\n";
+    let (_dir, mut core, mut a) = opened(source, (120, 44));
+    let mut b = StateClient::attach(&mut core, (120, 44));
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "☐ next", MouseKind::Left, Default::default());
+    assert!(a.grid.text().contains("☑ next"), "{}", a.grid.text());
+    assert_eq!(buffer_text(&core, "README.md"), source);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert!(b.grid.text().contains("☑ next"), "{}", b.grid.text());
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        source.replace("[ ] next", "[x] next")
+    );
+    a.key(Key::Char('z'), true);
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(buffer_text(&core, "README.md"), source);
+    a.hold_picture = true;
+    b.typed("- [ ] added\n");
+    settle(&mut core, &mut [&mut a, &mut b]);
+    page_mouse(&mut a, "☐ first", MouseKind::Left, Default::default());
+    settle(&mut core, &mut [&mut a, &mut b]);
+    assert_eq!(
+        buffer_text(&core, "README.md"),
+        format!("- [ ] added\n{source}")
+    );
+}

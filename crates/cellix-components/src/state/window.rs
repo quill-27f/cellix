@@ -2509,6 +2509,19 @@ impl Window {
             mods,
             ..
         } = input
+            && !mods.shift
+            && let Some(mut out) = self.tick_page(replica, *x, *y as u16)
+        {
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            mods,
+            ..
+        } = input
             && (mods.ctrl || mods.cmd)
             && let Some(link) = self.link_at_page(*x, *y as u16)
         {

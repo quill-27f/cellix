@@ -11948,3 +11948,9 @@ Both routes build the page menu in cellix-components. Cell colours and the selec
 Ctrl+press and the two menu rows name a byte in the displayed revision on unshipped 1.107. The host resolves the link from that text and folder. A pressed regular file may be outside the project, as on frames. Automatic figure loads keep the project boundary. State deliberately opens only HTTP and HTTPS in a browser and explains why it refuses other schemes. Frames keep their existing browser behaviour. Both routes now follow #heading through the live Markdown outline and recognise numbered lines in file links.
 
 All 15 wire goldens passed, along with 40 focused checks and three App tests forced to state. The new shared test waits for the long page to arrive and presses “the chart” to distinguish the link from chart.txt in the tree. Tour and Clippy follow.
+
+## 2026-12-31 · Task boxes on a state page (#486)
+
+The window asks the frame editor which mark the displayed box covers and rechecks its place before predicting the edit. The ordinary document edit sends it to the other window. One Undo restores the original task. A replacement page the window has yet to present takes no press.
+
+All 27 focused checks passed. clicking_a_checkbox_toggles_the_source passed again on state. Pictures, whole suites and Clippy follow the data sheets.

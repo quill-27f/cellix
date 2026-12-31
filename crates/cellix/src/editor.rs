@@ -2250,21 +2250,27 @@ impl Editor {
         }
     }
 
-    /// Toggles a task checkbox at a click. Returns true if there was one.
-    pub fn click_checkbox(&mut self, area: Rect, x: f32, y: u16) -> bool {
+    /// The source character behind the box under the pointer.
+    pub fn checkbox_at(&self, area: Rect, x: f32, y: u16) -> Option<usize> {
         if !self.rendered {
-            return false;
+            return None;
         }
         let area = self.text_area(area);
         let rows = self.page(area);
         let row = self.top + y.saturating_sub(area.y) as usize;
         let column = x - (area.x + self.page_margin(area)) as f32;
-        let Some((at, mark)) = rows.get(row).and_then(|r| r.checkbox) else {
+        let (at, mark) = rows.get(row)?.checkbox?;
+        if column < at || column >= at + rendered::MARKER {
+            return None;
+        }
+        Some(mark)
+    }
+
+    /// Toggles a task checkbox at a click. Returns true if there was one.
+    pub fn click_checkbox(&mut self, area: Rect, x: f32, y: u16) -> bool {
+        let Some(mark) = self.checkbox_at(area, x, y) else {
             return false;
         };
-        if column < at || column >= at + rendered::MARKER {
-            return false;
-        }
         let checked = self.buffer.rope().char(mark) != ' ';
         let text = if checked { " " } else { "x" };
         self.buffer

@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1342 if CELLS else 1366
+SCENES_IN_ALL = 1343 if CELLS else 1367
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -6968,6 +6968,9 @@ with scene_home.tour_root(binary) as made:
         # Once the file is drawn: before, a loaded machine shot its blank ground.
         return [["until", " lines", 60], ["wait", 1.0], *go(99999), *go(line), ["wait", 1.0]]
 
+    shoot("60-page-task", [*to_line(line_of(WRITING, "### Lists")),
+                           ["click", *ON("One still", -2)], ["wait", 0.6]],
+          WRITING, expect="One still", **light)
     sections = [
         ("lists", "### Lists", 0),
         ("callouts", "## Callouts", 0),

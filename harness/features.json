@@ -30317,5 +30317,12 @@
     "title": "A page opens its web address on the host from Ctrl+press or the menu (#486)",
     "test": "a_page_uses_the_hosts_browser_for_a_web_link",
     "passes": true
+  },
+  {
+    "id": "page-state-checkbox",
+    "milestone": 17,
+    "title": "Ticking a page task changes one source mark and one Undo restores it (#486)",
+    "test": "a_state_page_checkbox_is_one_undoable_edit_of_the_displayed_task",
+    "passes": true
   }
 ]

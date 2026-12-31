@@ -466,6 +466,34 @@ impl Window {
         Some(out)
     }
 
+    /// A box is one edit at the mark of the displayed task. A later layout
+    /// must never make this press toggle another task instead.
+    pub(super) fn tick_page(&mut self, replica: &Replica, x: f32, y: u16) -> Option<Vec<Out>> {
+        if self.over().is_some() {
+            return None;
+        }
+        let pane = self
+            .layout()
+            .panes
+            .iter()
+            .position(|a| a.contains(x as u16, y))?;
+        let id = self.panes[pane].doc?;
+        let open = self.page.open.get(&(pane, id))?;
+        let mark = open.page.checkbox(open.area, x, y)?;
+        let doc = self.shown(replica, id)?;
+        if !self.page_presented(pane, id)
+            || doc.head.revision != open.doc.head.revision
+            || doc.text(0, doc.head.bytes) != open.doc.text(0, open.doc.head.bytes)
+        {
+            self.said = Some("The page changed. Press the box again".into());
+            return Some(Vec::new());
+        }
+        self.focus = pane;
+        self.side.focused = false;
+        self.clear_carets();
+        self.page_edit(replica, false, |page, area| page.tick(area, x, y, mark))
+    }
+
     /// The place in the source at a spot of pane `i`, where it shows a page.
     pub(super) fn page_place(&self, i: usize, (x, y): (u16, u16)) -> Option<Place> {
         let open = self.page.open.get(&(i, self.panes[i].doc?))?;

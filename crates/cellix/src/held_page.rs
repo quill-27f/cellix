@@ -315,6 +315,21 @@ impl Document for HeldPage {
         self.editor.page_link(self.char(byte))?.file()
     }
 
+    fn checkbox(&self, area: Rect, x: f32, y: u16) -> Option<u64> {
+        self.editor
+            .checkbox_at(area, x, y)
+            .map(|mark| self.byte(mark))
+    }
+
+    fn tick(&mut self, area: Rect, x: f32, y: u16, mark: u64) -> Option<Edit> {
+        if self.checkbox(area, x, y) != Some(mark) {
+            return None;
+        }
+        self.made(|editor| {
+            editor.click_checkbox(area, x, y);
+        })
+    }
+
     fn menu_about(&self) -> cellix_components::page_menu::About {
         self.editor.menu_about(self.notebook.is_some())
     }

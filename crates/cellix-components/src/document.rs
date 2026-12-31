@@ -106,6 +106,8 @@ pub trait Document: Debug {
     /// The menu at the caret and whether a press keeps the selection.
     /// A link at a byte, true for a file and false for a browser address.
     fn file_link(&self, byte: u64) -> Option<bool>;
+    fn checkbox(&self, area: Rect, x: f32, y: u16) -> Option<u64>;
+    fn tick(&mut self, area: Rect, x: f32, y: u16, mark: u64) -> Option<Edit>;
     fn menu_about(&self) -> crate::page_menu::About;
     fn holds(&self, byte: u64) -> bool;
     /// Moves, or changes the text, as the page does, and says what changed for the window to
