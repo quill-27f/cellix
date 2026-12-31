@@ -818,6 +818,25 @@ impl Preview {
         self.reveal();
     }
 
+    /// A page number is one based, like a line number in the editor.
+    pub fn jump_to_page(&mut self, typed: &str) {
+        if let Ok(number) = typed.trim().parse::<usize>() {
+            self.cancel_keys();
+            self.show_page(number.clamp(1, self.page_count()));
+        }
+    }
+
+    /// Keep two rows of context under the reader's one-row bar.
+    pub fn move_by_view(&mut self, area: Rect, cells: bool, down: bool) {
+        let rows = area.h.saturating_sub(3).max(1) as isize;
+        let by = if down { rows } else { -rows };
+        if cells {
+            self.scroll_text(by);
+        } else {
+            self.pan(0., by as f32);
+        }
+    }
+
     /// Moves the pages to the top of a page, counting from one, as an older comment's page
     /// number asks.
     pub fn show_page(&mut self, page: usize) {

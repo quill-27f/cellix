@@ -14769,6 +14769,12 @@ impl App {
                 Ok(())
             }
             PromptAction::GoToLine => {
+                if !self.file_hidden()
+                    && let Some(view) = self.editor_mut().and_then(|editor| editor.pdf.as_mut())
+                {
+                    view.jump_to_page(name);
+                    return;
+                }
                 self.mark_jump();
                 let area = self.focused_area();
                 if let (Ok(line), Some(editor)) = (name.trim().parse(), self.editor_mut()) {
@@ -15424,7 +15430,17 @@ impl App {
                 self.poll();
                 self.refresh_suggestions();
             }
-            Command::GoToLine => self.ask("Go to line", PromptAction::GoToLine),
+            Command::GoToLine => {
+                let pdf = !self.file_hidden()
+                    && self
+                        .editors
+                        .get(self.active())
+                        .is_some_and(|editor| editor.pdf.is_some());
+                self.ask(
+                    if pdf { "Go to page" } else { "Go to line" },
+                    PromptAction::GoToLine,
+                );
+            }
             Command::RenameSymbol => self.ask("Rename to", PromptAction::RenameSymbol),
             Command::ShowContextMenu => {
                 let area = self.focused_area();
@@ -20529,6 +20545,17 @@ impl App {
                     "Marking a region on page {}: arrows move it, Shift+arrows resize, Enter marks it, Esc cancels",
                     page + 1
                 ));
+            }
+            return true;
+        }
+        if !dock
+            && !key.mods.ctrl
+            && !key.mods.alt
+            && matches!(key.key, Key::PageUp | Key::PageDown)
+        {
+            let area = self.focused_area();
+            if let Some(view) = self.pdf_view_at_mut(at) {
+                view.move_by_view(area, cells, key.key == Key::PageDown);
             }
             return true;
         }
@@ -74791,6 +74818,80 @@ def held():
                 }
             }
         }
+    }
+
+    #[test]
+    fn go_to_line_keeps_its_label_and_destination_on_a_text_file() {
+        let (_dir, mut app) = code("one\ntwo\nthree\n");
+        app.run(Command::GoToLine);
+        assert!(screen(&app).text().contains("Go to line"));
+        typed(&mut app, "2");
+        enter(&mut app);
+        shows(&mut app, "Ln 2");
+    }
+
+    #[test]
+    fn go_to_page_on_a_pdf_clamps_numbers_and_ignores_other_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("paper.pdf");
+        fs::write(&path, synthetic_paper()).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (130, 44));
+        app.open(&path).unwrap();
+        shows(&mut app, "A synthetic paper");
+        for (answer, words) in [
+            ("2", "The discussion follows"),
+            ("two", "The discussion follows"),
+            ("99", "Table 1 reports 36 plots"),
+            ("0", "A synthetic paper"),
+        ] {
+            app.handle(Event::Key(KeyEvent {
+                key: Key::Char('l'),
+                mods: Mods {
+                    ctrl: true,
+                    ..Mods::default()
+                },
+            }));
+            let text = screen(&app).text();
+            assert!(text.contains("Go to page"), "{text}");
+            typed(&mut app, answer);
+            enter(&mut app);
+            shows(&mut app, words);
+        }
+    }
+
+    #[test]
+    fn the_pdf_page_keys_keep_two_rows_in_sight() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("list.pdf");
+        let labels: Vec<_> = (1..=48).map(|i| format!("Entry {i:02}")).collect();
+        let lines = labels
+            .iter()
+            .enumerate()
+            .map(|(i, text)| (40., 30. + 15. * i as f32, 10., text.as_str()))
+            .collect();
+        fs::write(&path, cellix_doc::pdf::text_pages(&[lines])).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (110, 20));
+        app.open(&path).unwrap();
+        shows(&mut app, "Entry 01");
+        let visible = |app: &App| {
+            let text = screen(app).text();
+            labels
+                .iter()
+                .filter(|label| text.contains(label.as_str()))
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        let first = visible(&app);
+        assert!(first.len() > 2);
+        key(&mut app, Key::PageDown);
+        let next = visible(&app);
+        assert_eq!(
+            &first[first.len() - 2..],
+            &next[..2],
+            "{first:?} followed by {next:?}"
+        );
+        key(&mut app, Key::PageUp);
+        assert_eq!(visible(&app), first);
     }
 
     #[test]

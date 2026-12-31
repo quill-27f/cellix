@@ -331,6 +331,20 @@ impl Window {
         self.readers.open.contains_key(&Place(self.focus, id))
     }
 
+    pub(super) fn preview_prompt(&self) -> Option<&'static str> {
+        self.focused_preview().map(|_| "Go to page")
+    }
+
+    pub(super) fn go_to_page(&mut self, typed: &str) -> bool {
+        let Some(place) = self.focused_preview() else {
+            return false;
+        };
+        if let Some(reader) = self.readers.open.get_mut(&place) {
+            reader.sheet.jump_to_page(typed);
+        }
+        true
+    }
+
     pub(super) fn preview_status(&self) -> Option<String> {
         let reader = self.readers.open.get(&self.focused_preview()?)?;
         let sheet = &reader.sheet;
@@ -611,6 +625,9 @@ impl Reader {
                 } else {
                     "This page has no text layer.".into()
                 });
+            }
+            Key::PageUp | Key::PageDown => {
+                sheet.move_by_view(self.area, self.cells, key == Key::PageDown)
             }
             Key::Left | Key::Right if self.cells => {
                 sheet.turn(if key == Key::Left { -1 } else { 1 })

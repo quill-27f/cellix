@@ -11789,3 +11789,17 @@ PDF comments are still missing here. The path row shows the folder,
 since the reader names the file. The Find and path App tests passed on
 both routes, as did three component tests and both state client tests.
 Next are Go to page and the page keys (#495).
+
+## 2026-12-31 · Go to page and scroll a view at a time in PDF tabs (#495)
+
+Both routes use the existing Ctrl+L prompt. A PDF asks for a page,
+clamps page numbers to the first and last pages and ignores non-numbers.
+Text files keep Go to line. PageUp and PageDown move the paper or its
+cell text by a view with two rows of overlap. Fixed on frames too and
+recorded in CHANGELOG.
+
+On 4f068637a plus the preview series, 66 host, 14 component and 2 wire
+tests passed. The seven shared App checks passed on state too. Clippy
+passed on five crates. The three Desktop tests passed on the earlier
+9be58bcf2 tip and are queued again. Images in the side pane follow
+this PDF-only series.

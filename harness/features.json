@@ -30037,5 +30037,26 @@
     "title": "Name just the folder above the PDF reader (#486)",
     "test": "a_pdf_names_the_file_on_its_bar_and_only_the_folder_on_the_path_row",
     "passes": true
+  },
+  {
+    "id": "pdf-go-to-page",
+    "milestone": 17,
+    "title": "Ctrl+L asks for a page in a PDF and handles numbers like Go to line (#495)",
+    "test": "go_to_page_on_a_pdf_clamps_numbers_and_ignores_other_answers",
+    "passes": true
+  },
+  {
+    "id": "pdf-by-view",
+    "milestone": 17,
+    "title": "PageUp and PageDown keep two rows in sight when scrolling a PDF (#495)",
+    "test": "the_pdf_page_keys_keep_two_rows_in_sight",
+    "passes": true
+  },
+  {
+    "id": "text-go-to-line",
+    "milestone": 17,
+    "title": "Ctrl+L keeps its prompt and destination in a text file (#495)",
+    "test": "go_to_line_keeps_its_label_and_destination_on_a_text_file",
+    "passes": true
   }
 ]
