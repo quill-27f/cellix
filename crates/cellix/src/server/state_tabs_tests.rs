@@ -57,22 +57,22 @@ impl Both {
         let mut frame = FrameClient::attach(&mut frame_core, (100, 30));
         frame.settle(&mut frame_core);
         let area = frame_core.app_mut().tab_row();
-        // A state window whose strip, after its tree, is as wide as the frame window's.
-        use cellix_components::tree::{COMPACT_WIDTH, LEAST_WIDTH, WIDTH};
-        let tree = |w: u16| match w {
-            w if w < COMPACT_WIDTH => 0,
-            w => (w / 4).clamp(LEAST_WIDTH, WIDTH),
-        };
-        // Its row has what stands at the window's top right after the strip, as the frame's
-        // row has, which `tab_row` leaves out.
-        const CORNER: u16 = 10;
-        let width = (area.w..area.w + CORNER + 2 * WIDTH)
-            .find(|w| w - tree(*w) == area.w + CORNER)
-            .expect("a width for the strip");
-        let mut state = StateClient::attach(&mut state_core, (width, 30));
+        // A state window as wide as leaves its strip, between its tree and what stands at the
+        // window's top right, as wide as the frame window's.
+        let mut state = StateClient::attach(&mut state_core, (100, 30));
         settle(&mut state_core, &mut [&mut state]);
-        let replica = &state.state.replica;
-        let tabs = (state.state.window).file_strip(replica, &cellix_render::CellMeasure);
+        let strip = |state: &StateClient| {
+            (state.state.window).file_strip(&state.state.replica, &cellix_render::CellMeasure)
+        };
+        for width in 80..200 {
+            let out = state.state.resize((width, 30));
+            state.out(out);
+            settle(&mut state_core, &mut [&mut state]);
+            if strip(&state).w == area.w {
+                break;
+            }
+        }
+        let tabs = strip(&state);
         assert_eq!(tabs.w, area.w, "the state window's strip");
         Self {
             frame_dir,

@@ -610,7 +610,7 @@ pub fn runs(command: Command) -> Runs {
         | AcceptBoth
         | Command::Format(_) => Runs::File,
         OpenClaude | OpenCodex | OpenGemini | NewTerminal | ToggleTerminal | ImportVsCode
-        | Quit => Runs::Workspace,
+        | ShowBrowser | Quit => Runs::Workspace,
         AcceptProposal | RejectProposal | ApprovePlan | SendBackPlan | MergeAgentWork
         | DiscardAgentWork => Runs::Unseen,
         // Each opens a page, a list or a picker only frames can draw.
@@ -713,7 +713,6 @@ pub fn runs(command: Command) -> Runs {
         | ShowInbox
         | ShowWorkspaces
         | ShowMachine
-        | ShowBrowser
         | ShowPorts
         | RunCell
         | ClearOutputs

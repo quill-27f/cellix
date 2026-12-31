@@ -243,6 +243,25 @@ impl App {
         self.state_shell_for(&self.all_problems())
     }
 
+    /// Takes in the records of what stopped, as opening the workspace does.
+    #[cfg(test)]
+    pub(crate) fn recover_for_test(&mut self) {
+        let root = self.workspace.root().to_path_buf();
+        self.recover_stopped(&crate::hold::folder_of(&root));
+    }
+
+    /// A browser that isn't on this machine, for windows that could show one.
+    #[cfg(test)]
+    pub(crate) fn browser_for_test(&mut self, program: &str) {
+        self.settings.browser = Some(vec![program.into()]);
+    }
+
+    /// The tab the frames have in front.
+    #[cfg(test)]
+    pub(crate) fn frames_front(&self) -> Option<ObjectId> {
+        Some(self.dock.sessions.get(self.dock.active?)?.object)
+    }
+
     /// Puts something Cellix waits on at the foot.
     #[cfg(test)]
     pub(crate) fn busy_for_test(&mut self, words: Option<&'static str>) {

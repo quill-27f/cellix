@@ -62,6 +62,8 @@ pub enum LinkPick {
     },
     /// A program whose tab its group's strip has no room for.
     ShowProgram(cellix_wire::state::ObjectId),
+    /// A view whose tab the side pane's strip has no room for.
+    ShowPanel(super::side::Panel),
     /// Runs one of the window's own commands.
     Run(cellix_input::Command),
     NewWorktree,
@@ -360,6 +362,10 @@ impl Window {
                 out
             }
             LinkPick::Run(command) => self.pane_command(replica, command).unwrap_or_default(),
+            LinkPick::ShowPanel(panel) => {
+                self.side.show(panel, self.compact());
+                Vec::new()
+            }
             LinkPick::ShowProgram(id) => {
                 self.show_program(replica, id);
                 Vec::new()

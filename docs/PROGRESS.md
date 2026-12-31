@@ -12074,3 +12074,32 @@ Reviewed 68 pictures in target/tour-askb-{frame,state}-{cells,pixels}. Both rout
 - A line with an open comment has its mark in a page's margin.
 - Left: spelling marks on pages (the underline the review missed), comment marks beside source, and the count in
   the Comments tab. The state pictures of the selection's buttons need `CELLIX_STATE=on` for the whole tour.
+
+## 2026-12-31: what stopped comes back in a state window, and the Browser icon (#134)
+
+- A program that stopped without finishing had only its last screen in a state window: nothing there resumed it. Its
+  head now carries the card frames have (1.107), laid out and drawn by one module both use
+  (`cellix-components/src/stopped.rs`). A press names a button, and the server refuses it once the card has changed.
+  What comes back takes the tab's place in the window that pressed; the frames' own tab in front stays.
+- The Browser icon stands between Terminal and Layouts. It goes to the browser there is, or opens one at the page of
+  that window's file, and never closes it. One that's missing or fails keeps its tab, with Install and Retry.
+- Left: "Open in system browser" on terminals that can't show one.
+
+
+## 2026-12-31: the side pane's row is one row on both routes (#134, #506)
+
+- In a narrow pane a state window hid tabs behind "2 more ›", kept Maximize at the far right and had no button to hide
+  the pane. The frame's row (tabs cut short together, the +, Maximize, the button that hides the pane) moved whole out
+  of `dock.rs` into `cellix-components/src/pane_tabs.rs`, and both routes lay out, draw and press it there. A test
+  compares the two rows column by column at six widths.
+- New in a state window: the Agents icon, which lists the agents to pick from; the button that hides the pane and shows
+  it, and its command; a double press on a tab maximizes; open comments are counted on their tab; a tab cut short says
+  its whole name in a tip; Show Browser is in the palette.
+- The wheel over the row does nothing now, since every tab is in it. The two tests that found the icons by their old
+  places and Maximize by its old tip were changed to the new ones.
+- Found in the pictures and built the same way (`cellix-components/src/pane_lines.rs`): what an agent asks, over its
+  first row (`Head::asking`, 1.107), and the line under a program that has ended. One that ended shows no cursor, and
+  the Browser icon takes the accent while its page is in front, as on frames.
+- On cells, in both windows, the + and Maximize are now filled while they're lit, where only their ink changed on frames.
+- Left: the Agents tab in the side pane, a helper's lead colour, how full the context is in a tab's tip, and the start
+  page when no file is open (#507).

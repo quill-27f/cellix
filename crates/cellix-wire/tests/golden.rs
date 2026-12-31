@@ -701,6 +701,13 @@ fn golden_program() -> Vec<Either> {
             caret: 4,
             ..Default::default()
         })),
+        stopped: Some(Box::new(cellix_wire::state::program::Stopped {
+            title: "Stopped when you quit".into(),
+            detail: "The conversation is saved.".into(),
+            buttons: vec!["Resume".into(), "Close".into()],
+            asks: true,
+        })),
+        asking: Some("Codex is asking: Which port?".into()),
     };
     let line = |at, text: &str| Line {
         at,
@@ -2931,6 +2938,13 @@ fn golden_notebook() -> Vec<Either> {
             target: 33,
             revision: 4,
             action: Action::PageLink { at: 6, copy: false },
+        })),
+        Either::Client(ClientMsg::Act(Act {
+            epoch: 3,
+            serial: 31,
+            target: 42,
+            revision: 0,
+            action: Action::Revive("Resume".into()),
         })),
         press(30, run),
         press(31, Press::Interrupt),

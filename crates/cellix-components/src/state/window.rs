@@ -49,6 +49,7 @@ mod side;
 mod side_groups;
 mod source;
 mod start;
+mod stopped;
 mod suggesting;
 mod todos;
 mod tree;
@@ -164,6 +165,10 @@ pub enum Hit {
     /// What lists the tabs a group's strip has no room for.
     MoreTabs(usize),
     MaximizeSide,
+    /// The button at the far end that hides the side pane, or shows it where it's hidden.
+    SideToggle,
+    /// The chevron on the tab in front, which lists those its strip has no room for.
+    PickTab,
     /// One of the icons at the top right, by its place there.
     Corner(usize),
     Ports,
@@ -230,6 +235,10 @@ pub struct Window {
     /// The side pane's programs this window shows (1.30), each in the area the layout gives
     /// it: the parts draw and take input there, and say through `program_out` what goes.
     pub programs: Vec<ProgramPart>,
+    /// The card last drawn over a program that stopped.
+    stopped: Option<stopped::Drawn>,
+    /// The browser's tab: one that starts again is a program of its own in the same place.
+    browser: Option<ObjectId>,
     /// The pane with the keyboard.
     pub focus: usize,
     /// The editor in front has the window, until restored (`panes.rs`).
@@ -416,6 +425,8 @@ impl Window {
             words: None,
             chrome: Chrome::default(),
             panes: vec![Pane::default()],
+            stopped: None,
+            browser: None,
             programs: Vec::new(),
             focus: 0,
             editor_maximized: false,
@@ -877,6 +888,12 @@ impl Window {
                 self.selection_bar.comment_label = None;
                 self.selection_bar.ask_label = None;
             }
+            let browser = (replica.shell.programs.iter()).find(|p| p.browser);
+            let browser = browser.map(|p| p.id);
+            if let (Some(old), Some(new)) = (self.browser, browser) {
+                self.side.replaced(old, new);
+            }
+            self.browser = browser;
             self.side.take_programs(
                 &replica.shell.programs,
                 applied.snapshot
@@ -1627,6 +1644,7 @@ impl Window {
                 {
                     let ground = theme.sidebar.bg;
                     crate::measures::inset_program(grid, area.body, from, ground, measure);
+                    self.draw_pane_lines(look, replica, (area, part.id), grid);
                 }
                 if part.permission_well().is_none_or(|r| r.h == 0)
                     && let Some(chat) = replica
@@ -1664,6 +1682,7 @@ impl Window {
         if !measure.in_cells() && !agents {
             sheet_edges(&theme, &layout, w, grid);
         }
+        self.draw_stopped(grid, look, replica);
         // As the frame route's status row: what's said at the left, where the caret is at the
         // right, and no path, which the tab names.
         let mut details = Vec::new();
@@ -1884,6 +1903,7 @@ impl Window {
             self.sidebar_tip(grid, look);
             self.memory_tip(grid, look, replica);
             self.corner_tip(grid, look);
+            self.side_tab_tip(grid, look, replica);
         }
         self.machine_menu(measure, !floats);
         self.reviewer_menu(measure, !floats);
@@ -2002,7 +2022,7 @@ impl Window {
             return pointer;
         }
         let over = |r: Rect| r.contains(x, y);
-        if self.selection_bar.points(x, self.pointer.1) {
+        if self.over_stopped() || self.selection_bar.points(x, self.pointer.1) {
             return Pointer::Pointer;
         }
         // With Ctrl or Cmd held, a hand over what a press there opens, as on frames.
@@ -2533,6 +2553,24 @@ impl Window {
             y,
             ..
         } = input
+            && let Some(hit @ (Hit::SideToggle | Hit::PickTab)) = self.hit(*x as u16, *y as u16)
+        {
+            let mut out = if hit == Hit::PickTab {
+                self.list_side_tabs(replica, *x as u16, measure);
+                Vec::new()
+            } else {
+                self.toggle_side(replica)
+            };
+            self.lay_out();
+            out.extend(self.watch(replica));
+            return out;
+        }
+        if let Input::Mouse {
+            kind: MouseKind::Left,
+            x,
+            y,
+            ..
+        } = input
             && let Some(Hit::View(index)) = self.hit(*x as u16, *y as u16)
         {
             let mut out = self.press_view(replica, index, measure);
@@ -2980,6 +3018,10 @@ impl Window {
                             Some(self.press_agents_header(replica, press, measure))
                         }
                         Some(Hit::Program(id)) => {
+                            // A second press soon after maximizes the pane, or restores it.
+                            if self.count_press(at) == 2 && self.side.active == Some(id) {
+                                self.side.maximized = !self.side.maximized;
+                            }
                             self.side.remember(&replica.shell.programs);
                             self.side.active = Some(id);
                             self.side.focused = true;
@@ -2995,10 +3037,10 @@ impl Window {
                             None
                         }
                     },
+                    // Every tab stands in the row, so there's nothing to turn.
                     MouseKind::ScrollDown | MouseKind::ScrollUp
                         if area.tabs.contains(at.0, at.1) =>
                     {
-                        self.side.turn(replica, *kind == MouseKind::ScrollDown);
                         Some(Vec::new())
                     }
                     MouseKind::Move => None,
@@ -3015,6 +3057,9 @@ impl Window {
 
     /// Input for the program in front of the side pane, shown in `body`.
     fn send_to_program(&mut self, replica: &mut Replica, input: &Input, body: Rect) -> Vec<Out> {
+        if let Some(out) = self.press_stopped(replica, input) {
+            return out;
+        }
         let active = self.side.active;
         let document = self.active();
         let Some(part) = self.programs.iter_mut().find(|p| Some(p.id) == active) else {
@@ -3272,6 +3317,12 @@ impl Window {
         }
         if let Some(out) = self.notebook_command(replica, command, false) {
             return Some(out);
+        }
+        if command == Command::ShowBrowser {
+            return self.show_browser(replica);
+        }
+        if command == Command::TogglePanel {
+            return Some(self.toggle_side(replica));
         }
         Some(match command {
             Command::ToggleSidebar | Command::ListAgents => {
@@ -3602,6 +3653,8 @@ impl Window {
                     Hit::View(_)
                     | Hit::Program(_)
                     | Hit::MaximizeSide
+                    | Hit::SideToggle
+                    | Hit::PickTab
                     | Hit::Corner(_)
                     | Hit::StartProgram
                     | Hit::CloseProgram(_)

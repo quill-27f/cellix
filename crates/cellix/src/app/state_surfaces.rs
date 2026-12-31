@@ -149,6 +149,9 @@ impl App {
             self.state_open_review();
             return Ok(());
         }
+        if command == Command::ShowBrowser {
+            return self.state_show_browser(target);
+        }
         if target == cellix_wire::state::SHELL {
             // The agents and the terminal work on the workspace, with no file open as well,
             // and Settings opens in the window.
@@ -189,6 +192,61 @@ impl App {
                 Err(format!("{title} can't run here now"))
             }
         })
+    }
+
+    /// Presses `button` of a stopped program's card, which `card` is as the window was sent it.
+    /// What comes back takes its place, in front of that window alone.
+    pub(crate) fn state_revive(
+        &mut self,
+        id: ObjectId,
+        card: &cellix_wire::state::program::Stopped,
+        button: &str,
+    ) -> Result<(), String> {
+        let gone = "That was already brought back or closed";
+        let index = (self.dock.sessions.iter().position(|s| s.object == id)).ok_or(gone)?;
+        let session = &self.dock.sessions[index];
+        let (_, _, choices) = self.stopped_choices(session).ok_or(gone)?;
+        if self.stopped_words(session).as_ref() != Some(card) {
+            return Err("What it says changed. Read it before choosing".into());
+        }
+        let (_, choice) = (choices.into_iter().find(|(label, _)| *label == button))
+            .ok_or("It has no such button")?;
+        self.in_front(None, |app| match choice {
+            Revive::Browser(_) | Revive::All => app.revive(choice),
+            _ => _ = app.revive_at(index, choice),
+        });
+        Ok(())
+    }
+
+    /// The browser there is, or a new one, in the window that asked alone. It opens the page of
+    /// that window's file, never what this process's own caret stands on.
+    fn state_show_browser(&mut self, file: ObjectId) -> Result<(), String> {
+        let live = (self.dock.sessions.iter()).position(|s| s.browser && !s.exited);
+        if let Some(index) = live {
+            self.show_state_program(index);
+            return Ok(());
+        }
+        let page = match self.failed_browser_target() {
+            Some(target) => Some(target),
+            None => match self.state_index(file) {
+                Some(index) => self.browser_page(index)?,
+                None => None,
+            },
+        };
+        if self.view.native_browser && self.settings.browser.is_none() {
+            let page = page.filter(|url| is_web_address(Path::new(url)));
+            let page = page.unwrap_or_else(|| "about:blank".into());
+            self.view.page_request = Some((page, None));
+            return Ok(());
+        }
+        if self.pane_browser().is_none() {
+            // This window can't show one: the page opens in the person's own.
+            let page = page.ok_or("There's no browser that can run in the pane here")?;
+            self.open_page(page);
+            return Ok(());
+        }
+        self.launch_browser_tab(&page.unwrap_or_else(|| "about:blank".into()));
+        Ok(())
     }
 
     /// Closes a document without saving it, as Don't Save does, where it is still at the

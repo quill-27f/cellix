@@ -353,6 +353,34 @@ impl Surface<'_> {
         }
     }
 
+    /// How far a card in a corner of `sheet` is painted under its rows, in rows, so its panel's
+    /// foot stands as far over the line at its sheet's foot as its side stands in from the
+    /// sheet's side line. Nothing on cells or on the terminal's line.
+    pub fn card_drop(&self, sheet: Rect, area: Rect, last: measures::DialogLast) -> f32 {
+        let Some((wide, tall)) = self.measure.cell_pixels() else {
+            return 0.0;
+        };
+        if !self.corner_cards_stand() || tall == 0 {
+            return 0.0;
+        }
+        let (wide, tall) = (wide as f32, tall as f32);
+        let line = measures::line_pixels(self.measure);
+        let (_, foot) = self.card_ends(last, self.card_lead(area));
+        let side = f32::from(sheet.right().saturating_sub(area.right())) * wide - line;
+        let rows = f32::from(sheet.bottom().saturating_sub(area.bottom()));
+        let under = (rows + foot) * tall - line;
+        // In whole pixels, so its panel's edges stay as sharp as `card_ends` makes them.
+        ((under - side).round() / tall).clamp(-0.5, 0.5)
+    }
+
+    /// Whether a card in a sheet's corner stands over the sheet's foot (`card_drop`): where
+    /// there are pictures and a row has room.
+    pub fn corner_cards_stand(&self) -> bool {
+        !self.measure.in_cells()
+            && self.measure.cell_pixels().is_some()
+            && measures::roomy(self.measure)
+    }
+
     /// How far right of their cells a card's buttons are painted, in columns, so the last ends
     /// `card_room` from the card's right edge, 24 px of its ground inside its line, as its words'
     /// ink starts from its left: their cells end two columns in, which left 34 px (the release

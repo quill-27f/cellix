@@ -226,7 +226,7 @@ impl ProgramPart {
         };
         let screen_top = prog.screen().start;
         let cursor = (prog.head.cursor)
-            .filter(|_| focused && self.back == 0 && top == screen_top)
+            .filter(|_| focused && !prog.head.exited && self.back == 0 && top == screen_top)
             .map(|c| terminal::Cursor {
                 at: (c.column, c.row),
                 shape: match c.shape {

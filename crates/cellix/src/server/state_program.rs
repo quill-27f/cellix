@@ -73,6 +73,10 @@ impl Watched {
 
 fn program_head(app: &App, session: &crate::dock::Session, minor: u16) -> Head {
     let mut head = session.program_head();
+    if minor >= cellix_wire::state::REVIVE_SINCE {
+        head.stopped = app.stopped_words(session).map(Box::new);
+        head.asking = app.asking_words(session);
+    }
     if minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
         && let Some(tab) = &session.acp
     {
@@ -221,6 +225,11 @@ impl ProgramLink {
                 _ => watched.asked_at,
             },
         ))
+    }
+
+    /// The card over a stopped program, as this connection was sent it.
+    pub fn stopped(&self, id: ObjectId) -> Option<&cellix_wire::state::program::Stopped> {
+        self.watched.get(&id)?.head.as_ref()?.stopped.as_deref()
     }
 
     /// The programs it watches.

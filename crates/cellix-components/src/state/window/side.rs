@@ -3,14 +3,13 @@
 //! of program tabs, and the line between it and the editor that's dragged to size it. The
 //! editor's splits divide only what's left of it (claude-surfaces' layout).
 
-use cellix_render::{Bounds, Grid, Rect};
+use cellix_render::{Bounds, Grid, Measure, Rect};
 use cellix_wire::state::{ObjectId, ProgramTab};
 
 use super::Hit;
-use super::corner::PILL;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Panel {
+pub enum Panel {
     Ports,
     Comments,
     Preview(ObjectId),
@@ -32,8 +31,9 @@ impl Panel {
     }
 }
 use crate::look::Look;
+use crate::pane_tabs::{Face, Row, RowHit};
+use crate::program_tabs::TabMark;
 use crate::state::replica::Replica;
-use crate::tabs;
 
 use crate::side_pane;
 
@@ -99,13 +99,6 @@ pub struct Side {
     pub(super) held: Option<(ObjectId, crate::tab_drag::Held)>,
     /// What's asked of the server about its layouts (`side_groups`).
     pub(super) layouts: super::side_groups::Asked,
-    strip: tabs::Strip,
-    turned: Option<(usize, usize)>,
-}
-
-/// Where a button's chip starts, in its middle: the chip the icons beside it have.
-fn chip_at(button: Rect) -> f32 {
-    f32::from(button.x) + (f32::from(button.w) - PILL) / 2.0
 }
 
 impl super::Window {
@@ -123,13 +116,54 @@ impl super::Window {
     }
 }
 
+impl super::Window {
+    /// What its agent asks over its first row, and under one that has ended what to do next.
+    pub(super) fn draw_pane_lines(
+        &self,
+        look: Look,
+        replica: &Replica,
+        (area, id): (SideArea, ObjectId),
+        grid: &mut Grid,
+    ) {
+        let Some(head) = replica.program(id).map(|p| &p.head) else {
+            return;
+        };
+        let theme = (look.theme, look.measure);
+        let tab = replica.shell.programs.iter().find(|p| p.id == id);
+        if let Some(line) = &head.asking {
+            let asks = (tab.and_then(|t| t.mark).and_then(TabMark::of))
+                .unwrap_or(TabMark::NeedsYou { question: false });
+            let beside = area.divider.w > 0 && area.body.x > area.divider.right();
+            let sheet = beside.then(|| (area.divider.x + 1, f32::from(area.divider.x) + 0.5));
+            crate::pane_lines::asking(grid, (area.screen(), sheet), (line, asks), theme);
+            // The wash covered the sheet's own half of the column beside the file, and the line
+            // under the tabs, which are drawn last on frames.
+            if area.divider.w > 0 && !look.measure.in_cells() {
+                let (x, y) = (
+                    f32::from(area.divider.x) + 0.5,
+                    f32::from(area.tabs.y) + 1.0,
+                );
+                let own = Bounds::cells(x, y, 0.5, f32::from(area.divider.h) - y);
+                grid.panel(own, 0, Some(look.theme.sidebar.bg), None);
+                let across = f32::from(area.tabs.right()) - x;
+                grid.hairline(Bounds::cells(x, y, across, 0.0), look.theme.border);
+            }
+        }
+        if let Some(tab) = tab.filter(|_| head.exited && head.stopped.is_none()) {
+            let kept = self.corner_room(replica, area.tabs.right(), look.measure);
+            let another = self.side.row(replica, (area, kept), look.measure).another();
+            crate::pane_lines::ended(grid, area.screen(), (&tab.name, another), theme);
+        }
+    }
+}
+
 impl Side {
     pub(super) fn crowded(&self, width: u16) -> bool {
         self.open && self.holds() && width < side_pane::CROWDED_WIDTH
     }
 
     /// Whether it has anything to show: a program, a view, or a chosen layout's empty groups.
-    fn holds(&self) -> bool {
+    pub(super) fn holds(&self) -> bool {
         self.active.is_some() || !self.panels.is_empty() || !self.splits.cuts.is_empty()
     }
 
@@ -165,6 +199,12 @@ impl Side {
         }
         if !self.has(panel) {
             self.panels.push(panel);
+            // In the order the frame's views come in.
+            self.panels.sort_by_key(|panel| match panel {
+                Panel::Comments => 0,
+                Panel::Preview(_) => 1,
+                Panel::Ports => 2,
+            });
         }
         self.panel = Some(panel);
         self.open = true;
@@ -188,18 +228,15 @@ impl Side {
         }
     }
 
+    /// The place of the tab in front among them all, its views' before its programs'.
     fn front(&self, programs: &[ProgramTab]) -> usize {
-        programs
-            .iter()
-            .position(|p| Some(p.id) == self.active)
-            .unwrap_or_else(|| {
-                programs.len()
-                    + self
-                        .panels
-                        .iter()
-                        .position(|p| Some(*p) == self.panel)
-                        .unwrap_or_default()
-            })
+        let program = (programs.iter()).position(|p| Some(p.id) == self.active);
+        match program {
+            Some(at) => self.panels.len() + at,
+            None => (self.panels.iter())
+                .position(|p| Some(*p) == self.panel)
+                .unwrap_or_default(),
+        }
     }
 
     /// Takes the shell's programs: the pane opens the first time it lists any, and the
@@ -418,150 +455,155 @@ impl Side {
             0.0,
         );
         grid.hairline(under, theme.border);
-        let programs = &replica.shell.programs;
-        let mut each: Vec<tabs::Tab> = (programs.iter().enumerate())
-            .map(|(i, p)| tabs::Tab {
-                name: &p.label,
-                mark: tabs::Mark::Program(crate::icons::program_icon(&p.name, p.shell, p.browser)),
-                dirty: false,
-                front: Some(p.id) == self.active,
-                key: tabs::key(i, &p.label),
-            })
-            .collect();
-        for panel in &self.panels {
-            let (name, icon, _, _) = panel.tab();
-            each.push(tabs::Tab {
-                name,
-                mark: tabs::Mark::Program(icon),
-                dirty: false,
-                front: self.shows(*panel),
-                key: tabs::key(each.len(), name),
+        let row = self.row(replica, (area, kept), look.measure);
+        row.draw_tabs(grid, (hover, self.maximized), look.theme);
+        // Where each press lands, in runs of columns that mean the same.
+        let starts = replica.minor >= cellix_wire::state::STARTERS_SINCE;
+        let mut run: Option<(u16, Hit)> = None;
+        for x in row.area.x..=row.area.right() {
+            let hit = (row.hit(x).filter(|_| x < row.area.right())).and_then(|hit| match hit {
+                RowHit::Tab(at) => Some(self.tab_hit(replica, at, false)),
+                RowHit::Close(at) => Some(self.tab_hit(replica, at, true)),
+                RowHit::New => starts.then_some(Hit::StartProgram),
+                RowHit::Maximize => Some(Hit::MaximizeSide),
+                RowHit::Hide => Some(Hit::SideToggle),
+                RowHit::Pick => Some(Hit::PickTab),
             });
-        }
-        let widths: Vec<u16> = each.iter().map(|t| tabs::width(look.measure, t)).collect();
-        let front = self.front(programs);
-        let plus = replica.minor >= cellix_wire::state::STARTERS_SINCE && tabs_area.w >= 7;
-        let mut slots = tabs_area;
-        // Maximized, the strip reaches the rail. Its first tab still
-        // stands one column in from the edge of the sheet.
-        if area.divider.w == 0 && slots.w >= side_pane::MIN_MAIN + side_pane::MIN_WIDTH {
-            slots.x += 1;
-            slots.w -= 1;
-        }
-        if tabs_area.w >= 11 {
-            use cellix_render::Icon;
-            // A column clear of the pane's edge, which its chip would touch.
-            slots.w -= 4;
-            let button = Rect::new(slots.right(), slots.y, 3, 1);
-            let lit = hover.is_some_and(|(x, y)| button.contains(x, y));
-            let (icon, bg) = if self.maximized {
-                (Icon::Minimize, theme.tint)
-            } else {
-                (Icon::Maximize, theme.row_hover)
-            };
-            let fg = if self.maximized || lit {
-                crate::measures::bar_chip(
-                    grid,
-                    (chip_at(button), slots.y, PILL),
-                    (tabs::PILL_RADIUS, bg),
-                    look.measure,
-                );
-                theme.text.fg
-            } else {
-                theme.gutter.fg
-            };
-            // Where chips can't be painted, the cells say it's on.
-            let ground = cellix_render::Style {
-                bg: if self.maximized && look.measure.in_cells() {
-                    theme.tint
-                } else {
-                    theme.tab.bg
-                },
-                ..theme.tab
-            };
-            grid.fill(button, ground);
-            crate::icons::draw_icon(grid, (icon, cellix_render::GLYPH), button, fg, ground);
-            hits.push((button, Hit::MaximizeSide));
-            // Those at the window's top right stand before it, their room counted from the end.
-            slots.w = slots.w.saturating_sub(kept.saturating_sub(4));
-        }
-        if plus {
-            slots.w -= 3;
-        }
-        let strip = tabs::strip(look.measure, slots, &widths, front, self.turned);
-        tabs::draw(grid, look, slots, &each, &strip, hover);
-        if plus {
-            let edge = strip.tabs.last().map_or(slots.x, |&(_, x, w)| x + w);
-            let x = if strip.after.is_some() {
-                slots.right()
-            } else {
-                edge.min(slots.right())
-            };
-            let button = Rect::new(x, slots.y, 3, 1);
-            let lit = hover.is_some_and(|(x, y)| button.contains(x, y));
-            let font = cellix_render::Font {
-                size: 125,
-                ..Default::default()
-            };
-            let left = f32::from(x) + (3.0 - look.measure.width("+", font)) / 2.0;
-            let mut style = theme.tab;
-            style.fg = if lit { theme.text.fg } else { theme.gutter.fg };
-            if lit {
-                crate::measures::bar_chip(
-                    grid,
-                    (chip_at(button), slots.y, PILL),
-                    (tabs::PILL_RADIUS, theme.row_hover),
-                    look.measure,
-                );
-                if !pictures {
-                    style.bg = theme.row_hover;
-                    grid.fill(button, style);
-                }
+            if run.as_ref().map(|r| &r.1) == hit.as_ref() {
+                continue;
             }
-            grid.label_at(left, x + 1, slots.y, "+", style, button.right(), font.size);
-            hits.push((button, Hit::StartProgram));
-        }
-        for &(i, x, w) in &strip.tabs {
-            if let Some(program) = programs.get(i) {
-                let close = if replica.minor >= cellix_wire::state::WRAP_SINCE {
-                    3.min(w)
-                } else {
-                    0
-                };
-                let name = Rect::new(x, tabs_area.y, w - close, 1);
-                hits.push((name, Hit::Program(program.id)));
-                if close > 0 {
-                    let close = Rect::new(name.right(), tabs_area.y, close, 1);
-                    hits.push((close, Hit::CloseProgram(program.id)));
-                }
-            } else {
-                let (_, _, pick, close) = self.panels[i - programs.len()].tab();
-                let name = w.saturating_sub(3);
-                hits.push((Rect::new(x, tabs_area.y, name, 1), pick));
-                hits.push((Rect::new(x + name, tabs_area.y, w - name, 1), close));
+            let ended = std::mem::replace(&mut run, hit.map(|hit| (x, hit)));
+            if let Some((from, hit)) = ended {
+                hits.push((Rect::new(from, row.area.y, x - from, 1), hit));
             }
         }
-        self.strip = strip;
+    }
+
+    /// Its row of tabs, its views' before its programs', as the frame's: `kept` columns of its
+    /// end are the icons' at the window's top right.
+    pub(super) fn row<'a>(
+        &self,
+        replica: &Replica,
+        (area, kept): (SideArea, u16),
+        measure: &'a dyn Measure,
+    ) -> Row<'a> {
+        let pictures = !measure.in_cells();
+        let threads = (replica.comments.as_ref()).map_or(0, |c| {
+            c.threads.iter().filter(|t| !t.thread.resolved).count()
+        });
+        let views = self.panels.iter().map(|panel| {
+            let (name, icon, _, _) = panel.tab();
+            let counted = *panel == Panel::Comments && threads > 0;
+            let text = if counted {
+                format!("{name} {threads}")
+            } else {
+                name.to_string()
+            };
+            let columns = match panel {
+                Panel::Comments => {
+                    14 + if counted {
+                        2 + u16::from(threads > 9)
+                    } else {
+                        0
+                    }
+                }
+                Panel::Preview(_) => 13,
+                Panel::Ports => 11,
+            };
+            Face {
+                text,
+                whole: name.to_string(),
+                icon: pictures.then_some(icon),
+                mark: icon,
+                context: None,
+                state: None,
+                serial: None,
+                exited: false,
+                lead: None,
+                tabbed: true,
+                columns: Some(columns),
+            }
+        });
+        let programs = replica.shell.programs.iter().map(|p| {
+            let icon = match &p.agent {
+                Some(agent) => crate::icons::program_icon(agent, false, false),
+                None => crate::icons::program_icon(&p.name, p.shell || p.task, p.browser),
+            };
+            let marked = pictures || (!p.browser && (!p.shell || p.running));
+            Face {
+                text: p.label.clone(),
+                whole: p.whole.clone(),
+                icon: marked.then_some(icon),
+                mark: icon,
+                context: p.context.map(|percent| format!("{percent}%")),
+                state: p.mark.and_then(TabMark::of),
+                serial: Some(p.serial),
+                exited: p.exited,
+                lead: None,
+                // A helper with no tab of its own has one while it's in front.
+                tabbed: !p.helper || Some(p.id) == self.active,
+                columns: None,
+            }
+        });
+        // A column short of the window's edge, which the button that hides the pane keeps.
+        let tabs = area.tabs;
+        // Maximized, the row reaches the rail: its first tab still stands a column in from the
+        // edge of the sheet.
+        let whole = area.divider.w == 0 && tabs.w >= side_pane::MIN_MAIN + side_pane::MIN_WIDTH;
+        let lead = u16::from(whole);
+        let row = Rect::new(tabs.x + lead, tabs.y, tabs.w.saturating_sub(1 + lead), 1);
+        let (end, air) = match kept {
+            0 => (row.right().saturating_sub(3), 0),
+            kept => (tabs.right().saturating_sub(kept), 1),
+        };
+        let faces: Vec<Face> = views.chain(programs).collect();
+        let front = Some(self.front(&replica.shell.programs)).filter(|at| *at < faces.len());
+        Row {
+            faces,
+            front,
+            area: row,
+            end,
+            air,
+            under: false,
+            hides: true,
+            starts: replica.minor >= cellix_wire::state::STARTERS_SINCE,
+            measure,
+        }
+    }
+
+    fn tab_hit(&self, replica: &Replica, at: usize, closes: bool) -> Hit {
+        if let Some(panel) = self.panels.get(at) {
+            let (_, _, pick, close) = panel.tab();
+            return if closes { close } else { pick };
+        }
+        let id = replica.shell.programs[at - self.panels.len()].id;
+        if closes && replica.minor >= cellix_wire::state::WRAP_SINCE {
+            Hit::CloseProgram(id)
+        } else {
+            Hit::Program(id)
+        }
+    }
+
+    /// Every tab in its row and what it's called, a program's or a view's, for the list the
+    /// chevron opens.
+    pub(super) fn every_tab(&self, replica: &Replica) -> Vec<(String, Result<ObjectId, Panel>)> {
+        let views = (self.panels.iter()).map(|panel| (panel.tab().0.to_string(), Err(*panel)));
+        let programs = (replica.shell.programs.iter())
+            .filter(|p| !p.helper || Some(p.id) == self.active)
+            .map(|p| (p.label.clone(), Ok(p.id)));
+        views.chain(programs).collect()
     }
 
     /// Draw after the conversation. A tip covering even the heading
     /// keeps the permission from counting as seen on either tier.
     pub(super) fn zoom_tip(&self, grid: &mut Grid, look: Look, tabs: Rect, button: Rect) {
         let words = if self.maximized {
-            "Restore pane"
+            "Restore or double-click the tab"
         } else {
-            "Maximize pane"
+            "Maximize or double-click the tab"
         };
         let middle = f32::from(button.x) + f32::from(button.w) / 2.0;
         let within = (tabs.x, tabs.right());
         crate::tip::draw(grid, look, words, (middle, tabs.bottom()), within);
-    }
-
-    /// Turns its strip a tab on, or back, as the wheel over it does.
-    pub fn turn(&mut self, replica: &Replica, on: bool) {
-        let front = self.front(&replica.shell.programs);
-        if let Some(turned) = self.strip.turned(on, front) {
-            self.turned = Some(turned);
-        }
     }
 }

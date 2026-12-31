@@ -280,7 +280,7 @@ impl StateClient {
     /// a question before answering it: what it shows first stood there the 300 ms a button
     /// that can't be taken back waits for (`QUESTION_WAIT`), as a unit test's `App` doesn't
     /// wait unless it's armed.
-    fn draw(&mut self) {
+    pub(crate) fn draw(&mut self) {
         self.state.draw(&mut self.grid, &self.measure);
         if self.hold_picture {
             return;

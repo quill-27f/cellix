@@ -30389,6 +30389,41 @@
     "passes": true
   },
   {
+    "id": "state-revive-stopped",
+    "milestone": 17,
+    "title": "A state window brings back what stopped without finishing, from the card frames have (#134)",
+    "test": "a_state_window_brings_back_what_stopped",
+    "passes": true
+  },
+  {
+    "id": "state-browser",
+    "milestone": 17,
+    "title": "A state window's Browser icon opens the browser, or says why it can't start and offers to install or retry (#134)",
+    "test": "a_state_windows_browser_opens_and_says_why_it_cant",
+    "passes": true
+  },
+  {
+    "id": "state-side-row",
+    "milestone": 17,
+    "title": "A state window's side pane has the frame's row at every width: every tab kept and cut short together, Maximize after the +, five icons and the button that hides the pane (#134, #506)",
+    "test": "the_side_panes_row_is_the_same_on_frames_and_on_state",
+    "passes": true
+  },
+  {
+    "id": "state-side-toggle",
+    "milestone": 17,
+    "title": "A button at a state window's top right hides the side pane and brings it back, and a double press on a tab maximizes it (#134, #506)",
+    "test": "a_state_windows_side_pane_hides_and_comes_back",
+    "passes": true
+  },
+  {
+    "id": "state-asking-line",
+    "milestone": 17,
+    "title": "A state window says over an agent's first row what it asks, and at the foot of a program that ended what starts another (#134)",
+    "test": "a_state_window_says_what_an_agent_asks_and_that_one_ended",
+    "passes": true
+  },
+  {
     "id": "state-tree-git-letters",
     "milestone": 17,
     "title": "A state window's tree has git's letters as soon as the workspace does (#134)",

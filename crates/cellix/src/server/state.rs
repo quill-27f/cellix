@@ -2227,6 +2227,10 @@ impl Link {
                     app.state_acp(id, chat, since, press)
                         .map_err(|why| (Outcome::Rejected, why))
                 }),
+            Action::Revive(button) => (self.programs.stopped(id))
+                .ok_or_else(|| "That was already brought back or closed".into())
+                .and_then(|card| app.state_revive(id, card, &button))
+                .map_err(|why| (Outcome::Rejected, why)),
             // 1.30's input to a program, from a window that reads programs.
             Action::Key { .. }
             | Action::Paste(_)
