@@ -11991,3 +11991,7 @@ The CSV=false case of only_markdown_and_notebooks_are_held_pages was superseded.
 The final focused run passed 40 tests with the existing timing measurement ignored. Of 15 shared App tests on state, 14 passed and the selection bar accounts for the one failure. Whole suites passed for cellix-components (479), cellix-doc (134) and cellix-wire (88), including all 15 goldens. Clippy passed for all targets in those three crates, cellix and cellix-core. Full verification belongs to the merge.
 
 Nine scenes per tier and route were reviewed, including a press that must show the checked task. Cell air found no new marks. Pixel air flags the same eight marks on both routes. The crops match pixel for pixel around all eight. Five are at the menu over the page in 49-table-menu, starting at (921,1609), (916,378), (917,664), (1340,664) and (1340,1048). One touches the menu at (1429,1756) in 225-table-cell-menu. In 59-page-link and 60-page-task the line at (1094,559) is the link underline, 1 px from its words. The baseline is unchanged.
+
+## 2026-12-31 · A stale Add Comment on a page (#486)
+
+After the target changed, the page menu refused Add Comment but said the page had changed. It now gives the file menu’s exact words about the selection. Other page actions keep their message. The unchanged the_state_file_menu_keeps_a_selection_and_rejects_a_changed_target and both focused page menu checks passed.
