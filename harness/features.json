@@ -30443,5 +30443,40 @@
     "title": "An older link keeps its selection controls without Ask (#504)",
     "test": "state_ask_is_absent_before_107",
     "passes": true
+  },
+  {
+    "id": "state-ask-preview",
+    "milestone": 17,
+    "title": "Preview shows the selection and file while the draft stays private (#504)",
+    "test": "state_ask_previews_the_quote_without_running_or_losing_the_question",
+    "passes": true
+  },
+  {
+    "id": "state-ask-comment",
+    "milestone": 17,
+    "title": "Make a Comment uses the host’s question and answer once and opens Comments only in the asking window (#504)",
+    "test": "state_ask_makes_one_comment_from_the_hosts_own_answer_only_on_its_link",
+    "passes": true
+  },
+  {
+    "id": "state-ask-no-session",
+    "milestone": 17,
+    "title": "With no session, Ask refuses to reuse a range on changed text (#504)",
+    "test": "state_ask_without_a_session_never_marks_a_replacement_for_a_follow_up_or_comment",
+    "passes": true
+  },
+  {
+    "id": "state-ask-copy",
+    "milestone": 17,
+    "title": "Ask in a copy forks the offered session and continues the copy on Follow Up (#504)",
+    "test": "state_ask_forks_only_the_offered_conversation_and_follows_up_in_its_copy",
+    "passes": true
+  },
+  {
+    "id": "state-ask-select",
+    "milestone": 17,
+    "title": "A drag replaces the selected words of the question without touching the file (#504)",
+    "test": "state_ask_drag_replaces_only_the_selected_words_in_the_field",
+    "passes": true
   }
 ]

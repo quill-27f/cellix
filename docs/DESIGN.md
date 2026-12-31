@@ -1208,6 +1208,15 @@ the words have changed. The document's saved conversation is shared
 with frames. When another window is using it a new question starts fresh
 and leaves that conversation alone.
 
+If a command line finishes without naming a session, a follow-up that
+would need to send the selection again checks the original revision.
+On a mismatch the window keeps the follow-up and asks for a new selection.
+Preview uses the file and quote held by the window. Asking in a copy names
+the offer, so the host can check that the working conversation is still
+the one offered without sending its session id. Make a Comment names a
+completed turn on this link. The host checks the original file and
+revision and records the question and its own copy of the answer once.
+
 Only the asking connection receives progress and answer text. A slow
 window catches up in pieces of at most 16 KiB. Selection, question and
 answer are limited to 1 MiB, 8 KiB and 256 KiB respectively, with one

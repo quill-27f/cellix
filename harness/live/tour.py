@@ -328,7 +328,7 @@ EXPECT = {
 # About how many scenes there are, to cut the tour into parts of a size. Count them with
 # TOUR_LIST=1 when scenes are added: too low a count puts every scene past it in the last part,
 # which then runs out of the guard's time (0.11.0's tour lost ten scenes that way).
-SCENES_IN_ALL = 1347 if CELLS else 1371
+SCENES_IN_ALL = 1348 if CELLS else 1372
 # Scenes come to, shot, and those that never reached their surface.
 SEEN, SHOT, FAILED = [0], [], []
 # The scene shot last, with its picture's digest and what it was taken from; and this one's.
@@ -3451,11 +3451,8 @@ def ask_scenes(scratch):
     if CELLS:
         field = cell_field
     asked = [*field, ["keys", "What does it do here?\r"]]
-    # A complete answer on the state route has Follow Up before it can
-    # become a comment. Keep the Make a Comment check on frames.
-    answered = "Follow Up" if os.environ.get("CELLIX_STATE") == "on" else "Make a Comment"
-    done = [*asked, ["until", answered], ["wait", 0.6]]
-    md_done = [*field, ["keys", "Why not divide by the sum?\r"], ["until", answered],
+    done = [*asked, ["until", "Make a Comment"], ["wait", 0.6]]
+    md_done = [*field, ["keys", "Why not divide by the sum?\r"], ["until", "Make a Comment"],
                ["wait", 0.6]]
     # On cells the word's letters are the page's own, where the pixels' cells hold others, and
     # Ask is its key, Alt+A.
@@ -3468,6 +3465,8 @@ def ask_scenes(scratch):
     long = [*field, ["keys", long_question], ["wait", 0.6]]
     scenes = [
         ("q1-ask-field", field, tools, {}),
+        ("q1-ask-preview", [*field, ["click", *ON("Preview")], ["until", "What Ask will send"],
+                            ["wait", 0.4]], tools, {}),
         ("q1-ask-field-long", long, tools, {}),
         ("q1-ask-field-light", field, tools, {"background": "eff1f5"}),
         ("q2-ask-streaming", [*asked, ["until", "Softmax turns"], ["wait", 0.8]], slow, {}),

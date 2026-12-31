@@ -1759,3 +1759,31 @@ fn ask_on_selected_words_answers_and_follows_up_in_the_same_window() {
     press(&mut app, "Dismiss");
     assert!(!screen(&app).text().contains("Follow Up"));
 }
+
+#[test]
+fn ask_on_selected_words_previews_and_makes_a_comment_on_the_page() {
+    let (dir, mut app) = page();
+    stand_in(dir.path(), "claude", CLAUDE);
+    fs::write(dir.path().join("go"), "").unwrap();
+    select_word(&mut app, "ICL");
+    press(&mut app, "Ask (Alt");
+    typed(&mut app, "Which method?");
+    press(&mut app, "Preview");
+    let text = screen(&app).text();
+    assert!(
+        text.contains("What Ask will send") && text.contains("The words the question is on: ICL"),
+        "{text}"
+    );
+    assert_eq!(runs(dir.path(), "claude"), 0);
+    press(&mut app, "Back");
+    assert!(screen(&app).text().contains("Which method?"));
+    key(&mut app, Key::Enter);
+    shows(&mut app, "Make a Comment");
+    press(&mut app, "Make a Comment");
+    let text = shows(&mut app, "Check My").text();
+    assert!(
+        text.contains("Which method?") && text.contains("In-context"),
+        "{text}"
+    );
+    assert!(!text.contains("Make a Comment"));
+}

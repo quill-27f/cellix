@@ -207,6 +207,29 @@ pub struct Model<'a> {
     pub sign_in: bool,
 }
 
+/// The file and the exact passage the question is about, before any
+/// question is sent. No agent or host round trip is needed to show it.
+pub fn page_preview(file: &str, quote: &str, width: f32, measure: &dyn Measure) -> Vec<Row> {
+    let mut rows = vec![
+        Row::Head("What Ask will send".into(), String::new()),
+        Row::Words(file.to_string()),
+    ];
+    let quote = quote.split_whitespace().collect::<Vec<_>>().join(" ");
+    if !quote.is_empty() {
+        for line in threads::wrap(
+            &format!("The words the question is on: {quote}"),
+            width,
+            measure,
+        ) {
+            rows.push(Row::Words(line));
+        }
+    }
+    rows.push(Row::Words(
+        "The whole document is sent with the question.".to_string(),
+    ));
+    rows
+}
+
 pub trait Sheets {
     fn over_pane(&self, area: Rect) -> bool;
     fn edges(&self, grid: &mut Grid);
@@ -640,7 +663,9 @@ impl Surface<'_> {
         }
         // Edges, rows, a gap where a row has no room, and the buttons.
         let fixed = 2 + self.card_gap() + lines.len() as u16;
-        let wanted = rows.len() as u16 + fixed;
+        let wanted = u16::try_from(rows.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(fixed);
         let under = area.bottom().saturating_sub(last + 1);
         let over = first.saturating_sub(area.y);
         let (top, tall) = if wanted <= under {
@@ -771,7 +796,6 @@ impl Surface<'_> {
         }
         let quick = QUICK.iter().map(|(label, _)| *label);
         match side.phase {
-            Phase::Asking if side.state => quick.chain([ASK]).collect(),
             Phase::Asking => quick.chain([PREVIEW, ASK]).collect(),
             _ if side.field.is_some() => vec![CANCEL, ASK],
             Phase::Waiting if side.state => vec![STOP, DISMISS],
@@ -785,9 +809,7 @@ impl Surface<'_> {
                 if !local {
                     labels.push(FOLLOW_UP);
                 }
-                if !side.state {
-                    labels.push(MAKE_COMMENT);
-                }
+                labels.push(MAKE_COMMENT);
                 // A question about a document can be kept in its own Notes, outside it.
                 if side.pdf.is_some() {
                     labels.push(KEEP);
