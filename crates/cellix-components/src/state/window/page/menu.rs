@@ -208,7 +208,12 @@ impl Window {
         {
             return true;
         }
-        self.said = Some("The page changed. Open the menu again".into());
+        let why = if target.pick == Pick::Run(Command::AddComment) {
+            "The selection changed. Open the menu again"
+        } else {
+            "The page changed. Open the menu again"
+        };
+        self.said = Some(why.into());
         false
     }
 
