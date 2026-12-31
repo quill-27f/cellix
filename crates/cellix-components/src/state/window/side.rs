@@ -13,6 +13,7 @@ use super::corner::PILL;
 pub(super) enum Panel {
     Ports,
     Comments,
+    Preview(ObjectId),
 }
 
 impl Panel {
@@ -21,6 +22,12 @@ impl Panel {
         match self {
             Self::Ports => ("Ports", Icon::Ports, Hit::Ports, Hit::PortsClose),
             Self::Comments => ("Comments", Icon::Comment, Hit::Comments, Hit::CommentsClose),
+            Self::Preview(id) => (
+                "Preview",
+                Icon::Picture,
+                Hit::Preview(id),
+                Hit::PreviewClose(id),
+            ),
         }
     }
 }

@@ -30100,5 +30100,26 @@
     "title": "The views bring back the tree when the program needs its columns (#134)",
     "test": "the_side_pane_keeps_the_views_and_the_tree_can_open_in_a_crowded_window",
     "passes": true
+  },
+  {
+    "id": "state-preview-side-image",
+    "milestone": 17,
+    "title": "PNG, JPEG, GIF and WebP open beside the file and only the pictured Preview can close (#486)",
+    "test": "state_images_open_beside_the_file_and_binaries_say_what_they_are",
+    "passes": true
+  },
+  {
+    "id": "state-preview-image-zoom",
+    "milestone": 17,
+    "title": "An image opened at startup zooms and pans and follows changes on disk (#486)",
+    "test": "the_state_image_opened_at_start_pans_zooms_and_follows_the_file_on_disk",
+    "passes": true
+  },
+  {
+    "id": "state-preview-image-place",
+    "milestone": 17,
+    "title": "Preview keeps the program's divider and centers the image on the whole sheet (#486)",
+    "test": "the_preview_and_program_share_the_divider_and_the_picture_uses_the_whole_sheet",
+    "passes": true
   }
 ]

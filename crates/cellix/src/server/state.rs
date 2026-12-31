@@ -1914,6 +1914,24 @@ impl Link {
             Action::Setup(press) if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, Some(*press))
             }
+            Action::Close
+                if self.preview.is_some()
+                    && self
+                        .shell
+                        .as_ref()
+                        .and_then(|s| s.preview.as_ref())
+                        .is_some_and(|shown| shown.id == id) =>
+            {
+                if app.state_image_id() == Some(id) {
+                    app.view.state_image = None;
+                    Ok(())
+                } else {
+                    Err((
+                        Outcome::Conflict,
+                        "The preview changed. Check it before closing.".into(),
+                    ))
+                }
+            }
             Action::Close if self.setup.on && id == SETUP => {
                 self.setup.act(app, act.revision, None)
             }
@@ -1954,7 +1972,13 @@ impl Link {
                 .map_err(|why| (Outcome::Rejected, why)),
             Action::Open(name) => app
                 .state_open(&name)
-                .map(|_| ())
+                .map(|id| {
+                    if self.preview.is_some() && app.state_image_id() == Some(id) {
+                        self.programs
+                            .pending
+                            .push(Change::Opened { id, line: None });
+                    }
+                })
                 .map_err(|why| (Outcome::Rejected, why)),
             // 1.16's actions, from a window that reads 1.16's kinds alone.
             Action::Command(_)

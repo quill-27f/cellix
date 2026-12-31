@@ -11848,3 +11848,20 @@ flags 108-terminal-state at (2553,75)–(2555,84), 4 px by the last
 letter of the first command. The surrounding 180×30 pixels match the
 known 108-terminal-ask frame mark byte for byte. Baseline untouched.
 Next are images in this same pane.
+
+## 2026-12-31 · Open images beside the file in state windows (#486)
+
+Each window has its own Preview tab for PNG, JPEG, GIF and WebP. It
+keeps the file open and shares the PDF reader's server worker and
+bitmap budget. Cells get the name and dimensions without pixels.
+Closing checks both the presented tab and the image still open on
+the server. Zoom, pan, replacement and removal run through the
+real client. Preview uses the last column of the sheet as on frames.
+
+171 host, 16 component and 2 wire tests passed, plus Clippy on five
+crates. Four cell scenes passed air. Six pixel scenes completed.
+The chart crops for 90–94 match frames byte for byte, including zoom,
+pan and maximize. Of 28 pixel marks, 25 match the frame marks exactly.
+The other three are the Markdown alt text “Loss by step” at
+(757,504)–(806,511) in 90, 91 and 92. Figures in the page remain with
+the page work. No baseline changes. Full verify belongs to the merge.

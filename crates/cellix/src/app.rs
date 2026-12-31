@@ -3776,7 +3776,11 @@ impl App {
             return self.open_pdf(path);
         }
         if extension.is_some_and(|e| PICTURES.contains(&e.to_lowercase().as_str())) {
-            self.show_pdf(path);
+            if self.view.draws_previews || self.view.behalf.is_some_and(|w| w.previews) {
+                self.state_show_image(path);
+            } else {
+                self.show_pdf(path);
+            }
             return Ok(());
         }
         self.settings_page = None;

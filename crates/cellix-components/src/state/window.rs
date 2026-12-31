@@ -158,6 +158,8 @@ pub enum Hit {
     PortsClose,
     Comments,
     CommentsClose,
+    Preview(ObjectId),
+    PreviewClose(ObjectId),
     /// The line between the editor and the side pane, dragged to size it.
     SideLine,
     /// Compass's button at the status row's right end.
@@ -842,6 +844,7 @@ impl Window {
                     && replica.minor >= cellix_wire::state::ACP_CONVERSATION_SINCE
                     && replica.shell.tabs.is_empty(),
             );
+            self.take_image(replica);
             let programs = &replica.shell.programs;
             self.programs
                 .retain(|p| programs.iter().any(|t| t.id == p.id));
@@ -1454,7 +1457,7 @@ impl Window {
                 }
                 continue;
             };
-            if self.draw_preview(i, id, grid, *area) {
+            if self.draw_preview_at(Some(i), id, grid, *area) {
                 continue;
             }
             if let Some(doc) = self.shown(replica, id) {
@@ -1531,6 +1534,8 @@ impl Window {
                     measure,
                     !floats && self.plan.feedback.is_none(),
                 );
+            } else if let Some(id) = self.visible_image() {
+                self.draw_preview_at(None, id, grid, area.screen());
             } else if let Some(part) =
                 (self.programs.iter()).find(|p| Some(p.id) == self.side.active)
             {
@@ -1980,7 +1985,7 @@ impl Window {
         self.outline.visible = self.outline.drawn;
         self.source.present();
         self.compass.present();
-        self.readers.present();
+        self.readers.present(&self.hits);
         self.todos.presented(now);
         self.comments.presented();
         self.asking.presented(now);
@@ -2620,7 +2625,9 @@ impl Window {
         {
             if self.side.active.is_none()
                 && self.side.focused
-                && (self.side.shows_ports() || self.side.shows(side::Panel::Comments))
+                && (self.side.shows_ports()
+                    || self.side.shows(side::Panel::Comments)
+                    || self.visible_image().is_some())
             {
                 self.side.put_away();
                 return Some(Vec::new());
@@ -2671,6 +2678,11 @@ impl Window {
             && !self.side.dragging
             && let Some(area) = area
             && let Some(out) = self.ports_input(replica, input, area)
+        {
+            return Some(out);
+        }
+        if !self.side.dragging
+            && let Some(out) = self.image_input(replica, input)
         {
             return Some(out);
         }
@@ -3325,6 +3337,8 @@ impl Window {
                     | Hit::PortsClose
                     | Hit::Comments
                     | Hit::CommentsClose
+                    | Hit::Preview(_)
+                    | Hit::PreviewClose(_)
                     | Hit::SideLine
                     | Hit::Find
                     | Hit::Suggest
@@ -3571,6 +3585,11 @@ impl Window {
         let Some((id, line)) = self.going else {
             return;
         };
+        if self.open_image(replica, id) {
+            self.going = None;
+            self.opening = None;
+            return;
+        }
         if let Some(program) = replica.shell.programs.iter().find(|p| p.id == id) {
             self.going = None;
             self.opening = None;

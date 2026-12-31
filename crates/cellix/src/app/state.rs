@@ -288,7 +288,19 @@ impl App {
             // The state route has no Neovim input yet. Use the built-in
             // parser for "vim" even where this view has an idle Neovim.
             vim: self.settings.keymap.as_deref() == Some("vim"),
-            preview: None,
+            preview: self.view.state_image.as_ref().map(|(id, path)| {
+                Box::new(cellix_wire::preview::Side {
+                    id: *id,
+                    kind: cellix_wire::preview::Kind::Image,
+                    label: path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .chars()
+                        .take(256)
+                        .collect(),
+                })
+            }),
             programs: self.state_programs(),
             // The view's, which Desktop's keyboard replaces (`use_keyboard`), in an order that
             // encodes the same each time.
@@ -623,7 +635,39 @@ impl App {
         Some((editor.buffer.revision(), all as u64, paper))
     }
 
+    pub(super) fn state_show_image(&mut self, path: &std::path::Path) {
+        if self
+            .view
+            .state_image
+            .as_ref()
+            .is_none_or(|(_, old)| old != path)
+        {
+            self.view.state_image = Some((crate::editor::next_object(), path.to_path_buf()));
+        }
+    }
+
+    /// The command line can have opened a picture before the first
+    /// window attached. Take its path only. This view has its own watch.
+    pub(crate) fn state_initial_image(&mut self) {
+        if self.dock.open
+            && self.dock.front == Front::Pdf
+            && let Some(picture) = self.dock.pdf.as_ref().filter(|p| p.is_image())
+        {
+            let path = picture.path.clone();
+            self.state_show_image(&path);
+        }
+    }
+
+    pub(crate) fn state_image_id(&self) -> Option<ObjectId> {
+        self.view.state_image.as_ref().map(|(id, _)| *id)
+    }
+
     pub(crate) fn state_preview_path(&self, id: ObjectId) -> Option<&std::path::Path> {
+        if let Some((key, path)) = &self.view.state_image
+            && *key == id
+        {
+            return Some(path.as_path());
+        }
         self.editors
             .get(self.state_index(id)?)?
             .pdf
@@ -963,8 +1007,13 @@ impl App {
             .ok_or_else(|| format!("{name} isn't a text file"))
     }
 
-    /// The document of the file at `path`, where it's open here as text.
+    /// The preview or document open for this path in this view.
     pub(crate) fn state_id_of(&self, path: &std::path::Path) -> Option<ObjectId> {
+        if let Some((id, opened)) = &self.view.state_image
+            && opened == path
+        {
+            return Some(*id);
+        }
         (self.editors.iter())
             .find(|e| e.buffer.path() == Some(path))
             .map(|e| e.object)
@@ -1078,9 +1127,7 @@ impl App {
         let path = self.workspace.root().join(name);
         self.open(&path)
             .map_err(|e| format!("Could not open {name}: {e}"))?;
-        (self.editors.iter())
-            .find(|e| e.buffer.path() == Some(path.as_path()))
-            .map(|e| e.object)
+        self.state_id_of(&path)
             .ok_or_else(|| format!("{name} isn't a text file"))
     }
 }

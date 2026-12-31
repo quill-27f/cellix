@@ -127,6 +127,8 @@ pub struct View {
     pub(super) state_setup: Option<crate::setup_page::Page>,
     pub(crate) draws_setup: bool,
     pub(crate) draws_previews: bool,
+    /// The one picture explicitly opened beside the file in this window.
+    pub(crate) state_image: Option<(u64, PathBuf)>,
     /// The file it shows as git's index holds it, read once for each state of the index.
     pub(super) state_index: std::cell::RefCell<Option<review_state::Staged>>,
     /// A press in the Preview, until it's let go.
@@ -428,6 +430,7 @@ impl View {
             state_setup: None,
             draws_setup: false,
             draws_previews: false,
+            state_image: None,
             state_index: std::cell::RefCell::default(),
             preview_press: None,
             pdf_drag: None,
