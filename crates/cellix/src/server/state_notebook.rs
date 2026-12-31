@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use cellix_doc::notebook::{self, Cells as _, Notebook};
+use cellix_doc::notebook::{self, Notebook};
 use cellix_wire::notebook::{Cell, Cells, Kernel, Kind, MOST_BYTES, MOST_LINE, Output};
 use cellix_wire::state::ObjectId;
 
@@ -42,11 +42,11 @@ fn cut(text: &str) -> String {
 }
 
 /// Everything under a notebook's cells now. Pictures are the kernel's words for them.
-fn under(book: &Notebook) -> Under {
+fn under(book: &Notebook, stamp: u64) -> Under {
     let mut room = MOST_BYTES;
     let mut all = Under::new();
     for number in 0..book.len() {
-        let outputs = book.shown(number, false).into_iter().filter_map(|shown| {
+        let outputs = book.alternatives(number).filter_map(|(shown, picture)| {
             let (kind, text) = match &shown.output {
                 notebook::Output::Text(text) => (Kind::Text, text),
                 notebook::Output::Error(text) => (Kind::Error, text),
@@ -56,6 +56,7 @@ fn under(book: &Notebook) -> Under {
                 kind,
                 text: cut(text),
                 more: shown.more as u64,
+                picture: picture.map(|index| (index, stamp)),
             })
         });
         let mut cell = Cell {
@@ -79,7 +80,7 @@ fn under(book: &Notebook) -> Under {
 
 /// The whole of it, for a window that holds nothing of it.
 pub(super) fn whole(id: ObjectId, now: &Book, told: &mut Option<Told>) -> Cells {
-    let cells = under(now.book);
+    let cells = under(now.book, now.stamp);
     let sent = cells.iter().map(|(n, cell)| (*n, cell.clone())).collect();
     *told = Some(Told {
         stamp: now.stamp,
@@ -108,7 +109,7 @@ pub(super) fn changed(id: ObjectId, now: &Book, told: &mut Option<Told>) -> Opti
     let mut cells: Vec<(u32, Cell)> = Vec::new();
     if held.stamp != now.stamp {
         held.stamp = now.stamp;
-        let all = under(now.book);
+        let all = under(now.book, now.stamp);
         cells.extend(
             (all.iter())
                 .filter(|(n, cell)| held.cells.get(n) != Some(cell))

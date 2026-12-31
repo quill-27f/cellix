@@ -587,6 +587,8 @@ pub enum ClientMsg {
     Redraw,
     /// What a state window wants held of an object (1.13).
     Watch(crate::state::Watch),
+    /// Visible figures on this window’s pages (1.107).
+    WatchFigures(crate::figures::Watch),
     /// What the person did, to the workspace's data (1.13).
     Act(crate::state::Act),
     /// The state window has applied the batch of this number (1.13).

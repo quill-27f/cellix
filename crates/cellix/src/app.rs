@@ -59207,6 +59207,66 @@ long/way/past/the/edge/of/any/page/there/could/ever/be/in/a/window/this/size.htm
         (dir, app)
     }
 
+    #[test]
+    fn project_pictures_on_a_page_keep_their_own_size_and_the_share_the_page_asks_for() {
+        let (_dir, app) =
+            picture_page("Results\n\n![Plot](plot.png)\n\n![Again](plot.png){width=50%}\n");
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let grid = screen(&app);
+            let plots: Vec<_> = grid
+                .paint
+                .iter()
+                .filter_map(|p| match p {
+                    cellix_render::Paint::Image { bitmap, bounds, .. }
+                        if bitmap.width == 40 && bitmap.height == 20 =>
+                    {
+                        Some(*bounds)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if let [first, second] = plots.as_slice() {
+                assert_eq!((first.w, first.h), (4 * 64, 64));
+                assert!(second.w > first.w * 4 && second.y > first.y);
+                assert_eq!(second.w, 4 * second.h);
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{plots:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn the_notebook_page_draws_its_printed_chart_in_place_of_the_text_alternative() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("chart.ipynb");
+        fs::write(&path, include_str!("../../../samples/notebook.ipynb")).unwrap();
+        let mut app = App::new(dir.path().to_path_buf(), (164, 64));
+        app.set_measure(Rc::new(
+            cellix_render::FontMeasure::new(19, 56).with_type_row(40),
+        ));
+        app.open(&path).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        loop {
+            let grid = screen(&app);
+            if let Some(bitmap) = grid.paint.iter().find_map(|p| match p {
+                cellix_render::Paint::Image { bitmap, .. }
+                    if bitmap.width == 900 && bitmap.height == 500 =>
+                {
+                    Some(bitmap)
+                }
+                _ => None,
+            }) {
+                assert_eq!(bitmap.pixels.len(), 900 * 500 * 4);
+                assert!(!painted_text(&app).contains("<Figure 900x500>"));
+                return;
+            }
+            assert!(std::time::Instant::now() < until, "{}", painted_text(&app));
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
     fn pictures(app: &App) -> Vec<cellix_render::Bounds> {
         let grid = screen(app);
         let bounds = grid.paint.iter().filter_map(|p| match p {

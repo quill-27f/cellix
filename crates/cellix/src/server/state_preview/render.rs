@@ -8,7 +8,7 @@ use cellix_wire::preview::{self, Book, Kind, Page, State, Word};
 use std::{path::Path, sync::Arc};
 
 pub(super) const FILE_LIMIT: u64 = 512 << 20;
-const IMAGE_PIXELS: u64 = 32_000_000;
+pub(super) const IMAGE_PIXELS: u64 = 32_000_000;
 const LONG_SIDE: u32 = 8192;
 
 /// Page dimensions in points, or an image's original pixel dimensions.
@@ -157,7 +157,7 @@ impl Source {
     }
 }
 
-fn sheet(doc: &Document, index: usize) -> Option<(f32, f32)> {
+pub(super) fn sheet(doc: &Document, index: usize) -> Option<(f32, f32)> {
     let (w, h) = cellix_doc::contain::contained(|| doc.size(index))??;
     ((0.01..=1_000_000.).contains(&w)
         && (0.01..=1_000_000.).contains(&h)
@@ -183,7 +183,7 @@ pub(super) fn checked_book(sizes: Vec<(f32, f32)>) -> Result<Book, String> {
     Ok(book)
 }
 
-fn bitmap(width: u32, height: u32, pixels: Arc<Vec<u8>>) -> Bitmap {
+pub(super) fn bitmap(width: u32, height: u32, pixels: Arc<Vec<u8>>) -> Bitmap {
     use std::hash::{Hash, Hasher};
     let mut hash = std::collections::hash_map::DefaultHasher::new();
     ("preview", width, height, &pixels).hash(&mut hash);
@@ -239,7 +239,7 @@ pub(super) fn pages(
     result
 }
 
-fn picture(source: &Source, i: usize, size: Size) -> Result<Option<Bitmap>, String> {
+pub(super) fn picture(source: &Source, i: usize, size: Size) -> Result<Option<Bitmap>, String> {
     let picture = match source {
         _ if size.width == 0 => None,
         Source::Pdf(paper) => {
